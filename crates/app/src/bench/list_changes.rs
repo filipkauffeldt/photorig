@@ -5,7 +5,7 @@ use rune::{Key, Tx};
 use super::harness::Harness;
 use super::report::{median_and_worst, milliseconds, percentile};
 use crate::error::AppError;
-use crate::state::{LibraryCounts, State};
+use crate::state::{LibraryCounts, State, TagOption};
 
 const REPEATS: usize = 6;
 const RECOUNTS: usize = 50;
@@ -19,7 +19,7 @@ pub(super) fn report(harness: &mut Harness) -> Result<(), AppError> {
     })?;
     print_timing(harness, "toggle the Tagged filter", |harness| {
         change(harness, |state, transaction| {
-            state.filter.tagged_only = !state.filter.tagged_only;
+            state.filter.marks.toggle_tag(TagOption::Untagged);
             state.refresh_order(transaction);
         })
     })?;

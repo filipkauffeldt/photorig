@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use cull_core::ImageRecord;
 
-use super::filter::FILTERED_MINIMUM_RATING;
+use super::mark_filter::{LabelOption, MOST_STARS};
 use super::{Filter, Placeholders, State};
 use crate::metadata::EditedPhotos;
 
@@ -10,7 +10,8 @@ use crate::metadata::EditedPhotos;
 pub(crate) struct LibraryCounts {
     pub(crate) in_scope: usize,
     pub(crate) tagged_in_scope: usize,
-    pub(crate) rated_in_scope: usize,
+    pub(crate) by_stars: [usize; MOST_STARS + 1],
+    pub(crate) by_label: [usize; LabelOption::ALL.len()],
     pub(crate) tagged: usize,
     pub(crate) by_camera: BTreeMap<String, usize>,
 }
@@ -31,7 +32,8 @@ impl LibraryCounts {
             if !placeholders.is_withdrawn(index) && filter.is_in_scope(record, metadata) {
                 counts.in_scope += 1;
                 counts.tagged_in_scope += usize::from(record.tagged);
-                counts.rated_in_scope += usize::from(record.rating >= FILTERED_MINIMUM_RATING);
+                counts.by_stars[usize::from(record.rating.0).min(MOST_STARS)] += 1;
+                counts.by_label[LabelOption::of(record.label).position()] += 1;
             }
         }
         counts
@@ -39,6 +41,10 @@ impl LibraryCounts {
 }
 
 impl LibraryCounts {
+    pub(crate) fn untagged_in_scope(&self) -> usize {
+        self.in_scope - self.tagged_in_scope
+    }
+
     fn count_camera(&mut self, model: &str) {
         match self.by_camera.get_mut(model) {
             Some(count) => *count += 1,
@@ -90,14 +96,10 @@ mod tests {
             &EditedPhotos::new(MemoryStore::default()),
         );
 
-        assert_eq!(
-            (
-                counts.in_scope,
-                counts.tagged_in_scope,
-                counts.rated_in_scope
-            ),
-            (1, 1, 0)
-        );
+        assert_eq!((counts.in_scope, counts.tagged_in_scope), (1, 1));
+        assert_eq!(counts.untagged_in_scope(), 0);
+        assert_eq!(counts.by_stars, [1, 0, 0, 0, 0, 0]);
+        assert_eq!(counts.by_label[LabelOption::NoLabel.position()], 1);
         assert_eq!(counts.tagged, 1);
         assert_eq!(counts.by_camera["NIKON D5"], 1);
         assert_eq!(counts.by_camera["NIKON Z 6"], 1);

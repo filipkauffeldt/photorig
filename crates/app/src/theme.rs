@@ -181,6 +181,8 @@ pub(crate) mod size {
     pub(crate) const STRIP_MEMO_MARK: f32 = 10.0;
 
     pub(crate) const DOT_BUTTON: f32 = 22.0;
+    pub(crate) const FILTER_CELL: f32 = 18.0;
+    pub(crate) const UNCHECKED: f32 = 0.3;
     pub(crate) const SEARCH_FIELD: f32 = 180.0;
     pub(crate) const SLIDER: f32 = 96.0;
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);

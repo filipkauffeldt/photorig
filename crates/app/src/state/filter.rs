@@ -1,23 +1,21 @@
 use std::borrow::Cow;
 
-use cull_core::{ColorLabel, ImageRecord, Rating};
+use cull_core::ImageRecord;
+use rune::Tx;
 
+use super::{MarkFilter, State};
 use crate::metadata::EditedPhotos;
-
-pub(crate) const FILTERED_MINIMUM_RATING: Rating = Rating(3);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Filter {
-    pub(crate) tagged_only: bool,
-    pub(crate) rated_only: bool,
-    pub(crate) labels: Vec<ColorLabel>,
+    pub(crate) marks: MarkFilter,
     pub(crate) camera: Option<String>,
     pub(crate) search_text: String,
 }
 
 impl Filter {
     pub(crate) fn matches(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
-        self.is_in_scope(record, metadata) && self.passes_marks(record)
+        self.is_in_scope(record, metadata) && self.marks.shows(record)
     }
 
     pub(crate) fn is_in_scope(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
@@ -29,22 +27,11 @@ impl Filter {
     }
 
     pub(crate) fn filters_marks(&self) -> bool {
-        self.tagged_only || self.rated_only || !self.labels.is_empty()
+        self.marks.hides_something()
     }
 
     pub(crate) fn clear_mark_filters(&mut self) {
-        self.tagged_only = false;
-        self.rated_only = false;
-        self.labels.clear();
-    }
-
-    pub(crate) fn toggle_label(&mut self, label: ColorLabel) {
-        match self.labels.iter().position(|&chosen| chosen == label) {
-            Some(position) => {
-                self.labels.remove(position);
-            }
-            None => self.labels.push(label),
-        }
+        self.marks = MarkFilter::default();
     }
 
     pub(crate) fn toggle_camera(&mut self, camera: &str) {
@@ -52,16 +39,6 @@ impl Filter {
             true => None,
             false => Some(camera.to_owned()),
         };
-    }
-
-    fn passes_marks(&self, record: &ImageRecord) -> bool {
-        let tag_passes = !self.tagged_only || record.tagged;
-        let rating_passes = !self.rated_only || record.rating >= FILTERED_MINIMUM_RATING;
-        let label_passes = self.labels.is_empty()
-            || record
-                .label
-                .is_some_and(|label| self.labels.contains(&label));
-        tag_passes && rating_passes && label_passes
     }
 
     fn is_from_chosen_camera(&self, record: &ImageRecord) -> bool {
@@ -89,6 +66,17 @@ fn searchable_texts<'a>(
         .chain(std::iter::once(metadata.search_text(record.id)))
 }
 
+impl State {
+    pub(crate) fn change_mark_filter(
+        &mut self,
+        change: impl FnOnce(&mut MarkFilter),
+        transaction: &mut Tx,
+    ) {
+        change(&mut self.filter.marks);
+        self.refresh_order(transaction);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,28 +84,6 @@ mod tests {
 
     use crate::metadata::MemoryStore;
     use crate::state::tests::record_named;
-
-    #[test]
-    fn combines_tag_rating_and_label_filters() {
-        let mut record = record_named("a.NEF");
-        record.tagged = true;
-        record.rating = Rating(4);
-        record.label = Some(ColorLabel::Red);
-        let mut filter = Filter {
-            tagged_only: true,
-            rated_only: true,
-            ..Filter::default()
-        };
-        filter.toggle_label(ColorLabel::Green);
-
-        let metadata = EditedPhotos::new(MemoryStore::default());
-
-        assert!(!filter.matches(&record, &metadata));
-        filter.toggle_label(ColorLabel::Red);
-        assert!(filter.matches(&record, &metadata));
-        record.rating = Rating(2);
-        assert!(!filter.matches(&record, &metadata));
-    }
 
     #[test]
     fn searches_file_names_without_regard_to_case() {
