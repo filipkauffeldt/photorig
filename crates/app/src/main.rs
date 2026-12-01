@@ -1,24 +1,38 @@
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, col, text};
+mod app;
+mod bench;
+mod decode;
+mod embedded;
+mod error;
+mod keys;
+mod library;
+mod loader;
+mod options;
+mod sample;
+mod scenes;
+mod state;
+mod synthetic;
+mod theme;
+mod view;
 
-#[derive(Default)]
-struct State;
+use std::process::ExitCode;
 
-fn view(_: &State, _: &mut Cx<State>) -> El {
-    let t = tok::theme(true);
-    col()
-        .w_full()
-        .h_full()
-        .center()
-        .fill(t.bg)
-        .child(text("culling experiment").font(type_::TITLE).color(t.text))
+use crate::error::{AppError, describe};
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("cull-app: {}", describe(&error));
+            ExitCode::FAILURE
+        }
+    }
 }
 
-fn main() {
-    rune::run(AppSpec::new(
-        "Culling Experiment",
-        (1280.0, 800.0),
-        State::default,
-        view,
-    ));
+fn run() -> Result<(), AppError> {
+    let options = options::parse(std::env::args().skip(1))?;
+    if options.bench {
+        return bench::run(&options);
+    }
+    app::build(&options)?.run();
+    Ok(())
 }
