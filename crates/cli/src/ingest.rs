@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use cull_core::{CardId, ImageId, IngestEvent};
 use cull_ingest::{
-    Card, CardOutcome, CardSummary, IngestPlan, IngestSession, Layout, ReadLimit,
-    default_ledger_path, watch_cards,
+    Card, CardOutcome, CardSummary, IngestPlan, IngestSession, Layout, default_ledger_path,
+    watch_cards,
 };
 
 const EVENT_QUEUE_LENGTH: usize = 64;
@@ -33,12 +33,6 @@ pub struct Args {
     backup: Option<PathBuf>,
     #[arg(long, help = "Read every written file back and compare hashes")]
     verify: bool,
-    #[arg(
-        long = "throttle-mbps",
-        value_name = "MB_PER_SECOND",
-        help = "Read each card no faster than this many megabytes per second"
-    )]
-    throttle_megabytes_per_second: Option<u32>,
     #[arg(
         long,
         default_value = "{date}",
@@ -93,20 +87,11 @@ fn report_cards_until_interrupted() -> Result<()> {
 }
 
 fn open_cards(arguments: &Args) -> Result<Vec<Card>> {
-    let read_limit = arguments
-        .throttle_megabytes_per_second
-        .map(|megabytes| {
-            ReadLimit::megabytes_per_second(megabytes).context("--throttle-mbps must not be 0")
-        })
-        .transpose()?;
-    let mut cards = Vec::new();
-    for path in &arguments.cards {
-        let card = Card::open(path)?;
-        cards.push(match read_limit {
-            Some(read_limit) => card.with_read_limit(read_limit),
-            None => card,
-        });
-    }
+    let cards = arguments
+        .cards
+        .iter()
+        .map(|path| Card::open(path))
+        .collect::<Result<_, _>>()?;
     Ok(cards)
 }
 
@@ -204,8 +189,11 @@ fn describe_event(
             (card, format!("skipped   {name}: {reason}"))
         }
         IngestEvent::FileFailed { card, id, error } => {
-            let name = names.get(&id).map_or("?", String::as_str);
-            (card, format!("FAILED    {name}: {error}"))
+            let line = match names.get(&id) {
+                Some(name) => format!("FAILED    {name}: {error}"),
+                None => format!("FAILED    {error}"),
+            };
+            (card, line)
         }
         IngestEvent::Progress {
             card,

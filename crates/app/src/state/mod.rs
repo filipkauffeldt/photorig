@@ -376,6 +376,7 @@ fn unculled_record(index: usize, item: &Item) -> ImageRecord {
         id: ImageId(index as u64),
         path: item.path(),
         companion: item.companion(),
+        voice_memo: None,
         source: None,
         capture_time: None,
         camera: CameraInfo::default(),

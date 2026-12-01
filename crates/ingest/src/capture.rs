@@ -35,7 +35,11 @@ fn tiff_part_of(kind: FileKind, file_bytes: &[u8]) -> Option<&[u8]> {
     match kind {
         FileKind::Raw => Some(file_bytes),
         FileKind::Jpeg => exif_block_of_jpeg(file_bytes),
-        FileKind::OtherPhoto | FileKind::UnsupportedMedia => None,
+        FileKind::OtherPhoto
+        | FileKind::VoiceMemo
+        | FileKind::CardSidecar
+        | FileKind::Video
+        | FileKind::Other => None,
     }
 }
 

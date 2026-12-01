@@ -23,6 +23,8 @@ pub enum IngestError {
     DestinationOnCard { destination: PathBuf, card: PathBuf },
     #[error("the backup folder is the destination folder")]
     BackupIsDestination,
+    #[error("ingest was cancelled")]
+    Cancelled,
     #[error("this card is already being ingested")]
     CardAlreadyRunning,
     #[error("metadata: {0}")]

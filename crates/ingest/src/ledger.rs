@@ -60,6 +60,12 @@ impl FileKey {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShotToEnlist {
+    pub(crate) keys: Vec<FileKey>,
+    pub(crate) takes_sequence_number: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Enlistment {
     pub(crate) sequence_number: u32,
@@ -82,6 +88,9 @@ impl Ledger {
         let connection = Connection::open(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
+        // A commit lost to a power cut only means the copy is recognised again by its content,
+        // so no card has to wait for another card's fsync.
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self {
             connection: Mutex::new(connection),
@@ -99,14 +108,14 @@ impl Ledger {
 
     pub(crate) fn enlist_shots(
         &self,
-        shots: &[Vec<FileKey>],
+        shots: &[ShotToEnlist],
         next_sequence_number: &mut u32,
     ) -> Result<Vec<Enlistment>, IngestError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let mut enlistments = Vec::with_capacity(shots.len());
-        for keys in shots {
-            let enlistment = enlist_shot(&transaction, keys, next_sequence_number)?;
+        for shot in shots {
+            let enlistment = enlist_shot(&transaction, shot, next_sequence_number)?;
             enlistments.push(enlistment);
         }
         transaction.commit()?;
@@ -121,18 +130,18 @@ impl Ledger {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         for (key, hash) in files {
-            transaction.execute(
+            let mut statement = transaction.prepare_cached(
                 "UPDATE files SET destination_stem = ?5, hash = ?6
                  WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4",
-                params![
-                    key.card,
-                    key.relative_path,
-                    key.size as i64,
-                    key.modified_nanos,
-                    destination_stem,
-                    format!("{hash:016x}"),
-                ],
             )?;
+            statement.execute(params![
+                key.card,
+                key.relative_path,
+                key.size as i64,
+                key.modified_nanos,
+                destination_stem,
+                format!("{hash:016x}"),
+            ])?;
         }
         transaction.commit()?;
         Ok(())
@@ -178,9 +187,10 @@ struct LedgerRow {
 
 fn enlist_shot(
     connection: &Connection,
-    keys: &[FileKey],
+    shot: &ShotToEnlist,
     next_sequence_number: &mut u32,
 ) -> Result<Enlistment, IngestError> {
+    let keys = &shot.keys;
     let mut rows = Vec::with_capacity(keys.len());
     for key in keys {
         rows.push(find_row(connection, key)?);
@@ -190,11 +200,12 @@ fn enlist_shot(
         .all(|row| row.as_ref().is_some_and(|row| row.is_ingested));
     let sequence_number = match rows.iter().flatten().next() {
         Some(row) => row.sequence_number,
-        None => {
+        None if shot.takes_sequence_number => {
             let assigned = *next_sequence_number;
             *next_sequence_number += 1;
             assigned
         }
+        None => 0,
     };
     for (key, row) in keys.iter().zip(&rows) {
         if row.is_none() {
@@ -261,6 +272,13 @@ fn nanos_since_epoch(time: SystemTime) -> i64 {
 mod tests {
     use super::*;
 
+    fn numbered(name: &str) -> ShotToEnlist {
+        ShotToEnlist {
+            keys: vec![key(name)],
+            takes_sequence_number: true,
+        }
+    }
+
     fn key(name: &str) -> FileKey {
         FileKey {
             card: "card".to_owned(),
@@ -277,7 +295,7 @@ mod tests {
         let mut next = 1;
         let ledger = Ledger::open(&path).unwrap();
         ledger
-            .enlist_shots(&[vec![key("a")], vec![key("b")]], &mut next)
+            .enlist_shots(&[numbered("a"), numbered("b")], &mut next)
             .unwrap();
         ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
         drop(ledger);
@@ -286,7 +304,7 @@ mod tests {
         assert_eq!(reopened.highest_sequence_number().unwrap(), Some(2));
         let mut next = 3;
         let again = reopened
-            .enlist_shots(&[vec![key("a")], vec![key("b")], vec![key("c")]], &mut next)
+            .enlist_shots(&[numbered("a"), numbered("b"), numbered("c")], &mut next)
             .unwrap();
 
         let summary: Vec<(u32, bool)> = again
@@ -300,7 +318,7 @@ mod tests {
     fn a_stem_belongs_to_the_files_recorded_under_it() {
         let folder = tempfile::tempdir().unwrap();
         let ledger = Ledger::open(&folder.path().join("ledger.sqlite")).unwrap();
-        ledger.enlist_shots(&[vec![key("a")]], &mut 1).unwrap();
+        ledger.enlist_shots(&[numbered("a")], &mut 1).unwrap();
         ledger.record_ingested(&[(key("a"), 5)], "stem").unwrap();
 
         assert!(

@@ -70,6 +70,8 @@ pub struct ImageRecord {
     pub id: ImageId,
     pub path: PathBuf,
     pub companion: Option<PathBuf>,
+    #[serde(default)]
+    pub voice_memo: Option<PathBuf>,
     pub source: Option<SourceInfo>,
     pub capture_time: Option<NaiveDateTime>,
     pub camera: CameraInfo,

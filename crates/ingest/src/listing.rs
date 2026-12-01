@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,14 +11,31 @@ const RAW_EXTENSIONS: &[&str] = &[
 ];
 const JPEG_EXTENSIONS: &[&str] = &["jpg", "jpeg"];
 const OTHER_PHOTO_EXTENSIONS: &[&str] = &["tif", "tiff", "heic", "heif", "hif"];
-const UNSUPPORTED_MEDIA_EXTENSIONS: &[&str] = &["mov", "mp4", "avi", "wav"];
+const VOICE_MEMO_EXTENSIONS: &[&str] = &["wav"];
+const CARD_SIDECAR_EXTENSIONS: &[&str] = &["xmp"];
+const VIDEO_EXTENSIONS: &[&str] = &["mov", "mp4", "avi", "nev"];
+const PHOTO_KINDS_IN_PRIMARY_ORDER: [FileKind; 3] =
+    [FileKind::Raw, FileKind::Jpeg, FileKind::OtherPhoto];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FileKind {
     Raw,
     Jpeg,
     OtherPhoto,
-    UnsupportedMedia,
+    VoiceMemo,
+    CardSidecar,
+    Video,
+    Other,
+}
+
+impl FileKind {
+    pub(crate) fn is_photo(self) -> bool {
+        PHOTO_KINDS_IN_PRIMARY_ORDER.contains(&self)
+    }
+
+    pub(crate) fn takes_template_name(self) -> bool {
+        !matches!(self, Self::CardSidecar | Self::Other)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -52,25 +69,39 @@ impl SourceFile {
 pub(crate) struct Shot {
     pub(crate) primary: SourceFile,
     pub(crate) companion: Option<SourceFile>,
+    pub(crate) voice_memo: Option<SourceFile>,
+    pub(crate) sidecar: Option<SourceFile>,
 }
 
 impl Shot {
+    fn single_file(primary: SourceFile) -> Self {
+        Self {
+            primary,
+            companion: None,
+            voice_memo: None,
+            sidecar: None,
+        }
+    }
+
     pub(crate) fn files(&self) -> impl Iterator<Item = &SourceFile> {
-        std::iter::once(&self.primary).chain(&self.companion)
+        std::iter::once(&self.primary)
+            .chain(&self.companion)
+            .chain(&self.voice_memo)
+            .chain(&self.sidecar)
     }
 
     pub(crate) fn total_bytes(&self) -> u64 {
         self.files().map(|file| file.size).sum()
     }
 
-    pub(crate) fn is_unsupported(&self) -> bool {
-        self.primary.kind == FileKind::UnsupportedMedia
+    pub(crate) fn is_photo(&self) -> bool {
+        self.primary.kind.is_photo()
     }
 }
 
 pub(crate) fn list_shots_in_filename_order(card_root: &Path) -> Result<Vec<Shot>, IngestError> {
-    let files = list_media_files(card_root, &folder_to_walk(card_root))?;
-    Ok(pair_raw_with_jpeg(files))
+    let files = list_files(card_root, &folder_to_walk(card_root))?;
+    Ok(group_into_shots(files))
 }
 
 fn folder_to_walk(card_root: &Path) -> PathBuf {
@@ -82,7 +113,7 @@ fn folder_to_walk(card_root: &Path) -> PathBuf {
     }
 }
 
-fn list_media_files(card_root: &Path, start: &Path) -> Result<Vec<SourceFile>, IngestError> {
+fn list_files(card_root: &Path, start: &Path) -> Result<Vec<SourceFile>, IngestError> {
     let mut files = Vec::new();
     let mut unvisited_folders = vec![start.to_owned()];
     while let Some(folder) = unvisited_folders.pop() {
@@ -101,18 +132,14 @@ fn list_media_files(card_root: &Path, start: &Path) -> Result<Vec<SourceFile>, I
                 unvisited_folders.push(entry.path());
                 continue;
             }
-            let Some(kind) = file_type
-                .is_file()
-                .then(|| kind_of(&entry.path()))
-                .flatten()
-            else {
+            if !file_type.is_file() {
                 continue;
-            };
+            }
             let metadata = entry.metadata().map_err(listing_failure)?;
             files.push(SourceFile {
                 relative_path: relative_to(card_root, &entry.path()),
+                kind: kind_of(&entry.path()),
                 path: entry.path(),
-                kind,
                 size: metadata.len(),
                 modified: metadata.modified().map_err(listing_failure)?,
             });
@@ -130,43 +157,93 @@ fn relative_to(card_root: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(card_root).unwrap_or(path).to_owned()
 }
 
-fn kind_of(path: &Path) -> Option<FileKind> {
-    let extension = path.extension()?.to_string_lossy().to_ascii_lowercase();
+fn kind_of(path: &Path) -> FileKind {
+    let extension = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
     let kinds = [
         (RAW_EXTENSIONS, FileKind::Raw),
         (JPEG_EXTENSIONS, FileKind::Jpeg),
         (OTHER_PHOTO_EXTENSIONS, FileKind::OtherPhoto),
-        (UNSUPPORTED_MEDIA_EXTENSIONS, FileKind::UnsupportedMedia),
+        (VOICE_MEMO_EXTENSIONS, FileKind::VoiceMemo),
+        (CARD_SIDECAR_EXTENSIONS, FileKind::CardSidecar),
+        (VIDEO_EXTENSIONS, FileKind::Video),
     ];
     kinds
         .into_iter()
         .find(|(extensions, _)| extensions.contains(&extension.as_str()))
-        .map(|(_, kind)| kind)
+        .map_or(FileKind::Other, |(_, kind)| kind)
 }
 
-fn pair_raw_with_jpeg(files: Vec<SourceFile>) -> Vec<Shot> {
-    let mut unpaired_jpegs: BTreeMap<PathBuf, SourceFile> = files
-        .iter()
-        .filter(|file| file.kind == FileKind::Jpeg)
-        .map(|jpeg| (pairing_key(jpeg), jpeg.clone()))
+fn group_into_shots(files: Vec<SourceFile>) -> Vec<Shot> {
+    let mut attachments = Attachments::among(&files);
+    let mut shots = Vec::new();
+    for photo_kind in PHOTO_KINDS_IN_PRIMARY_ORDER {
+        for primary in files.iter().filter(|file| file.kind == photo_kind) {
+            if attachments.is_attached(primary) {
+                continue;
+            }
+            let companion = match photo_kind {
+                FileKind::Raw => attachments.attach(primary, FileKind::Jpeg),
+                _ => None,
+            };
+            shots.push(Shot {
+                companion,
+                voice_memo: attachments.attach(primary, FileKind::VoiceMemo),
+                sidecar: attachments.attach(primary, FileKind::CardSidecar),
+                primary: primary.clone(),
+            });
+        }
+    }
+    let on_their_own: Vec<Shot> = files
+        .into_iter()
+        .filter(|file| !file.kind.is_photo() && !attachments.is_attached(file))
+        .map(Shot::single_file)
         .collect();
-    let companions: BTreeMap<PathBuf, SourceFile> = files
-        .iter()
-        .filter(|file| file.kind == FileKind::Raw)
-        .filter_map(|raw| {
-            let jpeg = unpaired_jpegs.remove(&pairing_key(raw))?;
-            Some((raw.path.clone(), jpeg))
-        })
-        .collect();
-    let paired_jpeg_paths: Vec<&PathBuf> = companions.values().map(|jpeg| &jpeg.path).collect();
-    files
-        .iter()
-        .filter(|file| !paired_jpeg_paths.contains(&&file.path))
-        .map(|file| Shot {
-            primary: file.clone(),
-            companion: companions.get(&file.path).cloned(),
-        })
-        .collect()
+    shots.extend(on_their_own);
+    shots.sort_by(|first, second| {
+        first
+            .primary
+            .relative_path
+            .cmp(&second.primary.relative_path)
+    });
+    shots
+}
+
+struct Attachments {
+    waiting: BTreeMap<(PathBuf, FileKind), SourceFile>,
+    attached: BTreeSet<PathBuf>,
+}
+
+impl Attachments {
+    fn among(files: &[SourceFile]) -> Self {
+        let waiting = files
+            .iter()
+            .filter(|file| {
+                matches!(
+                    file.kind,
+                    FileKind::Jpeg | FileKind::VoiceMemo | FileKind::CardSidecar
+                )
+            })
+            .map(|file| ((pairing_key(file), file.kind), file.clone()))
+            .collect();
+        Self {
+            waiting,
+            attached: BTreeSet::new(),
+        }
+    }
+
+    fn attach(&mut self, primary: &SourceFile, kind: FileKind) -> Option<SourceFile> {
+        let attachment = self.waiting.remove(&(pairing_key(primary), kind))?;
+        self.attached.insert(attachment.path.clone());
+        Some(attachment)
+    }
+
+    fn is_attached(&self, file: &SourceFile) -> bool {
+        self.attached.contains(&file.path)
+    }
 }
 
 fn pairing_key(file: &SourceFile) -> PathBuf {
@@ -184,8 +261,13 @@ mod tests {
         fs::write(path, b"x").unwrap();
     }
 
-    fn names(shots: &[Shot]) -> Vec<String> {
-        shots
+    fn listed(relative_paths: &[&str]) -> Vec<String> {
+        let card = tempfile::tempdir().unwrap();
+        for relative_path in relative_paths {
+            write(card.path(), relative_path);
+        }
+        list_shots_in_filename_order(card.path())
+            .unwrap()
             .iter()
             .map(|shot| {
                 shot.files()
@@ -198,24 +280,18 @@ mod tests {
 
     #[test]
     fn lists_dcim_in_relative_path_order_and_pairs_raw_with_jpeg() {
-        let card = tempfile::tempdir().unwrap();
-        for relative_path in [
+        let shots = listed(&[
             "DCIM/101NCZ_6/_DSC0001.NEF",
             "DCIM/100NCZ_6/_DSC0003.JPG",
             "DCIM/100NCZ_6/_DSC0002.NEF",
             "DCIM/100NCZ_6/_DSC0002.JPG",
             "DCIM/100NCZ_6/_DSC0001.NEF",
             "DCIM/100NCZ_6/._DSC0001.NEF",
-            "DCIM/NC_FLLST.DAT",
-            "MISC/ignored.JPG",
-        ] {
-            write(card.path(), relative_path);
-        }
-
-        let shots = list_shots_in_filename_order(card.path()).unwrap();
+            "MISC/outside_dcim.JPG",
+        ]);
 
         assert_eq!(
-            names(&shots),
+            shots,
             [
                 "DCIM/100NCZ_6/_DSC0001.NEF",
                 "DCIM/100NCZ_6/_DSC0002.NEF + DCIM/100NCZ_6/_DSC0002.JPG",
@@ -226,12 +302,34 @@ mod tests {
     }
 
     #[test]
+    fn a_voice_memo_and_sidecar_travel_with_their_photo_and_everything_else_stands_alone() {
+        let shots = listed(&[
+            "DCIM/100ND5/DSC_0001.JPG",
+            "DCIM/100ND5/DSC_0001.NEF",
+            "DCIM/100ND5/DSC_0001.WAV",
+            "DCIM/100ND5/DSC_0001.xmp",
+            "DCIM/100ND5/DSC_0002.JPG",
+            "DCIM/100ND5/DSC_0002.WAV",
+            "DCIM/100ND5/DSC_0003.MOV",
+            "DCIM/100ND5/DSC_0004.WAV",
+            "DCIM/NC_FLLST.DAT",
+        ]);
+
+        assert_eq!(
+            shots,
+            [
+                "DCIM/100ND5/DSC_0001.NEF + DCIM/100ND5/DSC_0001.JPG + \
+                 DCIM/100ND5/DSC_0001.WAV + DCIM/100ND5/DSC_0001.xmp",
+                "DCIM/100ND5/DSC_0002.JPG + DCIM/100ND5/DSC_0002.WAV",
+                "DCIM/100ND5/DSC_0003.MOV",
+                "DCIM/100ND5/DSC_0004.WAV",
+                "DCIM/NC_FLLST.DAT",
+            ]
+        );
+    }
+
+    #[test]
     fn a_folder_without_dcim_is_listed_whole() {
-        let folder = tempfile::tempdir().unwrap();
-        write(folder.path(), "a/_DSC0001.NEF");
-
-        let shots = list_shots_in_filename_order(folder.path()).unwrap();
-
-        assert_eq!(names(&shots), ["a/_DSC0001.NEF"]);
+        assert_eq!(listed(&["a/_DSC0001.NEF"]), ["a/_DSC0001.NEF"]);
     }
 }

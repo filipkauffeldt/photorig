@@ -1,23 +1,20 @@
 use std::fs;
-use std::io;
 use std::path::{self, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::mpsc::SyncSender;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 use cull_core::{CardId, ImageId, IngestEvent};
 use cull_preview::THUMBNAIL_EDGE;
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::copy::{
-    CopiedShot, CopyContext, CopySettings, PendingShot, ShotBytes, SkipReason, copy_shot,
-};
-use crate::destination::ReservedStems;
-use crate::ledger::{Enlistment, FileKey, Ledger};
-use crate::listing::{Shot, SourceFile, list_shots_in_filename_order};
-use crate::source::read_whole_file;
+use crate::card_job::{CardJob, CardSummary, ingest_card};
+use crate::card_slots::CardSlots;
+use crate::claim::ReservedStems;
+use crate::copy::{CopyContext, CopySettings, PendingShot};
+use crate::ledger::{Enlistment, FileKey, Ledger, ShotToEnlist};
+use crate::listing::{Shot, list_shots_in_filename_order};
 use crate::{Card, IngestError, Layout, MetadataWriter};
 
 pub const MAX_CONCURRENT_CARDS: usize = 5;
@@ -46,25 +43,6 @@ impl IngestPlan {
             metadata: None,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CardOutcome {
-    Completed,
-    Cancelled,
-    Removed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CardSummary {
-    pub card: CardId,
-    pub outcome: CardOutcome,
-    pub files_total: u32,
-    pub files_copied: u32,
-    pub files_skipped: u32,
-    pub files_failed: u32,
-    pub bytes_copied: u64,
-    pub elapsed: Duration,
 }
 
 #[derive(Debug)]
@@ -142,16 +120,18 @@ impl IngestSession {
     ) -> Result<Vec<PendingShot>, IngestError> {
         self.reject_running_card(card.id())?;
         reject_destination_on_card(&self.context.settings.roots, card)?;
-        let keys_to_enlist: Vec<Vec<FileKey>> = shots
+        let shots_to_enlist: Vec<ShotToEnlist> = shots
             .iter()
-            .filter(|shot| !shot.is_unsupported())
-            .map(|shot| file_keys(card, shot))
+            .map(|shot| ShotToEnlist {
+                keys: file_keys(card, shot),
+                takes_sequence_number: shot.primary.kind.takes_template_name(),
+            })
             .collect();
         let enlistments = self
             .context
             .ledger
-            .enlist_shots(&keys_to_enlist, &mut self.next_sequence_number)?;
-        Ok(pending_shots(card, shots, enlistments))
+            .enlist_shots(&shots_to_enlist, &mut self.next_sequence_number)?;
+        Ok(pending_shots(shots, shots_to_enlist, enlistments))
     }
 
     fn reject_running_card(&self, card: CardId) -> Result<(), IngestError> {
@@ -177,257 +157,6 @@ impl IngestSession {
         };
         self.workers
             .push((id, thread::spawn(move || ingest_card(job))));
-    }
-}
-
-struct CardJob {
-    card: Card,
-    shots: Vec<PendingShot>,
-    context: Arc<CopyContext>,
-    events: SyncSender<IngestEvent>,
-    slots: Arc<CardSlots>,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl CardJob {
-    fn emit(&self, event: IngestEvent) {
-        let _ = self.events.send(event);
-    }
-}
-
-enum StagedShot<'a> {
-    Skipped(&'a PendingShot, SkipReason),
-    Read(&'a PendingShot, Result<ShotBytes, IngestError>),
-}
-
-enum ShotOutcome {
-    Copied(Box<CopiedShot>),
-    Skipped(SkipReason),
-    Failed(IngestError),
-}
-
-fn ingest_card(job: CardJob) -> CardSummary {
-    emit_card_listed(&job);
-    let _slot = job.slots.occupy();
-    let started = Instant::now();
-    let mut tally = Tally::new(&job);
-    let outcome = thread::scope(|scope| {
-        let (staged_sender, staged_shots) = mpsc::sync_channel(0);
-        let reader = scope.spawn(|| read_in_filename_order(&job, staged_sender));
-        write_in_filename_order(&job, staged_shots, &mut tally);
-        reader.join().expect("the card reader never panics")
-    });
-    emit_card_ended(&job, outcome);
-    tally.into_summary(job.card.id(), outcome, started.elapsed())
-}
-
-fn read_in_filename_order<'a>(
-    job: &'a CardJob,
-    staged_shots: SyncSender<StagedShot<'a>>,
-) -> CardOutcome {
-    for pending in &job.shots {
-        if job.cancelled.load(Ordering::Relaxed) {
-            return CardOutcome::Cancelled;
-        }
-        let staged = match pending.skip_reason {
-            Some(reason) => StagedShot::Skipped(pending, reason),
-            None => StagedShot::Read(pending, read_shot(&job.card, &pending.shot)),
-        };
-        if was_card_removed(&staged) {
-            return CardOutcome::Removed;
-        }
-        if staged_shots.send(staged).is_err() {
-            return CardOutcome::Cancelled;
-        }
-    }
-    CardOutcome::Completed
-}
-
-fn read_shot(card: &Card, shot: &Shot) -> Result<ShotBytes, IngestError> {
-    let read = |file: &SourceFile| {
-        read_whole_file(file, card.read_limit()).map_err(|source| IngestError::ReadSource {
-            path: file.path.clone(),
-            source,
-        })
-    };
-    Ok(ShotBytes {
-        primary: read(&shot.primary)?,
-        companion: shot.companion.as_ref().map(read).transpose()?,
-    })
-}
-
-fn was_card_removed(staged: &StagedShot) -> bool {
-    let StagedShot::Read(pending, Err(IngestError::ReadSource { source, .. })) = staged else {
-        return false;
-    };
-    let folder_is_gone = pending
-        .shot
-        .primary
-        .path
-        .parent()
-        .is_some_and(|folder| !folder.is_dir());
-    source.kind() != io::ErrorKind::UnexpectedEof && folder_is_gone
-}
-
-fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, tally: &mut Tally) {
-    for staged in staged_shots {
-        let (pending, outcome) = copy_staged_shot(job, staged);
-        tally.record(pending, &outcome);
-        job.emit(shot_event(job.card.id(), pending, outcome));
-        job.emit(tally.progress_event(job.card.id()));
-    }
-}
-
-fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> (&'a PendingShot, ShotOutcome) {
-    match staged {
-        StagedShot::Skipped(pending, reason) => (pending, ShotOutcome::Skipped(reason)),
-        StagedShot::Read(pending, read) => {
-            let copied = read.and_then(|bytes| copy_shot(&job.context, &job.card, pending, &bytes));
-            let outcome = match copied {
-                Ok(copied) => ShotOutcome::Copied(Box::new(copied)),
-                Err(failure) => ShotOutcome::Failed(failure),
-            };
-            (pending, outcome)
-        }
-    }
-}
-
-fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> IngestEvent {
-    let id = pending.id;
-    match outcome {
-        ShotOutcome::Copied(copied) => IngestEvent::FileCopied {
-            card,
-            record: copied.record,
-            preview_jpeg: copied.preview_jpeg,
-        },
-        ShotOutcome::Skipped(reason) => IngestEvent::FileSkipped {
-            card,
-            id,
-            reason: reason.description().to_owned(),
-        },
-        ShotOutcome::Failed(failure) => IngestEvent::FileFailed {
-            card,
-            id,
-            error: failure.to_string(),
-        },
-    }
-}
-
-fn emit_card_listed(job: &CardJob) {
-    let files = job
-        .shots
-        .iter()
-        .map(|pending| (pending.id, pending.shot.primary.path.clone()))
-        .collect();
-    job.emit(IngestEvent::CardListed {
-        card: job.card.id(),
-        files,
-        total_bytes: total_bytes(&job.shots),
-    });
-}
-
-fn emit_card_ended(job: &CardJob, outcome: CardOutcome) {
-    let card = job.card.id();
-    job.emit(match outcome {
-        CardOutcome::Completed | CardOutcome::Cancelled => IngestEvent::CardFinished { card },
-        CardOutcome::Removed => IngestEvent::CardRemoved { card },
-    });
-}
-
-struct Tally {
-    files_total: u32,
-    bytes_total: u64,
-    bytes_done: u64,
-    bytes_copied: u64,
-    files_copied: u32,
-    files_skipped: u32,
-    files_failed: u32,
-}
-
-impl Tally {
-    fn new(job: &CardJob) -> Self {
-        Self {
-            files_total: job.shots.len() as u32,
-            bytes_total: total_bytes(&job.shots),
-            bytes_done: 0,
-            bytes_copied: 0,
-            files_copied: 0,
-            files_skipped: 0,
-            files_failed: 0,
-        }
-    }
-
-    fn record(&mut self, pending: &PendingShot, outcome: &ShotOutcome) {
-        let shot_bytes = pending.shot.total_bytes();
-        self.bytes_done += shot_bytes;
-        match outcome {
-            ShotOutcome::Copied(_) => {
-                self.files_copied += 1;
-                self.bytes_copied += shot_bytes;
-            }
-            ShotOutcome::Skipped(_) => self.files_skipped += 1,
-            ShotOutcome::Failed(_) => self.files_failed += 1,
-        }
-    }
-
-    fn progress_event(&self, card: CardId) -> IngestEvent {
-        IngestEvent::Progress {
-            card,
-            files_done: self.files_copied + self.files_skipped + self.files_failed,
-            files_total: self.files_total,
-            bytes_done: self.bytes_done,
-            bytes_total: self.bytes_total,
-        }
-    }
-
-    fn into_summary(self, card: CardId, outcome: CardOutcome, elapsed: Duration) -> CardSummary {
-        CardSummary {
-            card,
-            outcome,
-            files_total: self.files_total,
-            files_copied: self.files_copied,
-            files_skipped: self.files_skipped,
-            files_failed: self.files_failed,
-            bytes_copied: self.bytes_copied,
-            elapsed,
-        }
-    }
-}
-
-struct CardSlots {
-    free: Mutex<usize>,
-    freed: Condvar,
-}
-
-impl CardSlots {
-    fn new(count: usize) -> Self {
-        Self {
-            free: Mutex::new(count),
-            freed: Condvar::new(),
-        }
-    }
-
-    fn occupy(&self) -> OccupiedSlot<'_> {
-        let free = self.free.lock().expect("the slot count is never poisoned");
-        let mut free = self
-            .freed
-            .wait_while(free, |free| *free == 0)
-            .expect("the slot count is never poisoned");
-        *free -= 1;
-        OccupiedSlot(self)
-    }
-}
-
-struct OccupiedSlot<'a>(&'a CardSlots);
-
-impl Drop for OccupiedSlot<'_> {
-    fn drop(&mut self) {
-        *self
-            .0
-            .free
-            .lock()
-            .expect("the slot count is never poisoned") += 1;
-        self.0.freed.notify_one();
     }
 }
 
@@ -485,29 +214,21 @@ fn reject_destination_on_card(roots: &[PathBuf], card: &Card) -> Result<(), Inge
     }
 }
 
-fn pending_shots(card: &Card, shots: Vec<Shot>, enlistments: Vec<Enlistment>) -> Vec<PendingShot> {
-    let mut enlistments = enlistments.into_iter();
+fn pending_shots(
+    shots: Vec<Shot>,
+    enlisted: Vec<ShotToEnlist>,
+    enlistments: Vec<Enlistment>,
+) -> Vec<PendingShot> {
     shots
         .into_iter()
-        .map(|shot| {
-            let keys = file_keys(card, &shot);
-            let enlistment = match shot.is_unsupported() {
-                true => None,
-                false => enlistments.next(),
-            };
-            let skip_reason = match enlistment {
-                None => Some(SkipReason::UnsupportedMedia),
-                Some(enlisted) => enlisted
-                    .already_ingested
-                    .then_some(SkipReason::AlreadyIngested),
-            };
-            PendingShot {
-                id: image_id(&keys[0]),
-                sequence_number: enlistment.map_or(0, |enlisted| enlisted.sequence_number),
-                shot,
-                keys,
-                skip_reason,
-            }
+        .zip(enlisted)
+        .zip(enlistments)
+        .map(|((shot, to_enlist), enlistment)| PendingShot {
+            id: image_id(&to_enlist.keys[0]),
+            shot,
+            keys: to_enlist.keys,
+            sequence_number: enlistment.sequence_number,
+            already_ingested: enlistment.already_ingested,
         })
         .collect()
 }
@@ -520,8 +241,4 @@ fn file_keys(card: &Card, shot: &Shot) -> Vec<FileKey> {
 
 fn image_id(primary_key: &FileKey) -> ImageId {
     ImageId(xxh3_64(primary_key.fingerprint().as_bytes()))
-}
-
-fn total_bytes(shots: &[PendingShot]) -> u64 {
-    shots.iter().map(|pending| pending.shot.total_bytes()).sum()
 }

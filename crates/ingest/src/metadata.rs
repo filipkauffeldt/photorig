@@ -8,6 +8,7 @@ pub struct FileForMetadata<'a> {
     pub destination: &'a Path,
     pub sequence_number: u32,
     pub bytes: &'a [u8],
+    pub card_sidecar: Option<&'a [u8]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

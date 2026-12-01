@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cull_core::{CardId, IngestEvent};
+use cull_core::{CardId, ImageRecord, IngestEvent};
 use cull_ingest::{
     Card, CardOutcome, CardSummary, IngestError, IngestPlan, IngestSession, Layout,
-    MAX_CONCURRENT_CARDS, MetadataOutput, ReadLimit,
+    MAX_CONCURRENT_CARDS, MetadataOutput,
 };
 use tempfile::TempDir;
 
@@ -33,6 +34,16 @@ impl Run {
             .collect()
     }
 
+    fn records(&self) -> Vec<&ImageRecord> {
+        self.events
+            .iter()
+            .filter_map(|event| match event {
+                IngestEvent::FileCopied { record, .. } => Some(record),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn totals(&self) -> (u32, u32, u32) {
         self.summaries.iter().fold((0, 0, 0), |totals, summary| {
             (
@@ -45,8 +56,21 @@ impl Run {
 }
 
 fn ingest(plan: IngestPlan, cards: Vec<Card>) -> Run {
-    let (sender, receiver) = mpsc::sync_channel(16);
-    let collector = thread::spawn(move || receiver.into_iter().collect::<Vec<_>>());
+    ingest_with_a_consumer_this_slow(Duration::ZERO, plan, cards)
+}
+
+fn ingest_with_a_consumer_this_slow(
+    delay_per_event: Duration,
+    plan: IngestPlan,
+    cards: Vec<Card>,
+) -> Run {
+    let (sender, receiver) = mpsc::sync_channel(0);
+    let collector = thread::spawn(move || {
+        receiver
+            .into_iter()
+            .inspect(|_| thread::sleep(delay_per_event))
+            .collect::<Vec<_>>()
+    });
     let mut session = IngestSession::start(plan, sender).unwrap();
     assert!(session.add_cards(cards).is_empty());
     let summaries = session.finish();
@@ -139,23 +163,46 @@ fn three_cards(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn add_voice_memos_and_a_clip(card: &Path) {
+    let name = card.file_name().unwrap().to_string_lossy().into_owned();
+    for number in [2, 7, 11, 16, 20] {
+        write_file(
+            &card.join(format!("DCIM/100NCZ_6/{name}_{number:04}.WAV")),
+            &content_of(&format!("{name}-memo"), number, 50_000),
+        );
+    }
+    write_file(
+        &card.join(format!("DCIM/100NCZ_6/{name}_0010_clip.MOV")),
+        &content_of(&format!("{name}-clip"), 1, 9_000_000),
+    );
+}
+
+fn lockstep_for_the_first_file_of_each_card(plan: IngestPlan, card_count: usize) -> IngestPlan {
+    let barrier = Barrier::new(card_count);
+    let arrivals = AtomicUsize::new(0);
+    IngestPlan {
+        metadata: Some(Box::new(move |_| {
+            if arrivals.fetch_add(1, Ordering::SeqCst) < card_count {
+                barrier.wait();
+            }
+            Ok(MetadataOutput::Unchanged)
+        })),
+        ..plan
+    }
+}
+
 #[test]
-fn three_throttled_cards_ingest_concurrently_with_events_in_filename_order() {
+fn three_cards_ingest_concurrently_with_events_in_filename_order() {
     let root = TempDir::new().unwrap();
-    let card_roots = three_cards(root.path());
-    let limit = ReadLimit::megabytes_per_second(10).unwrap();
-    let cards: Vec<Card> = card_roots
+    let cards: Vec<Card> = three_cards(root.path())
         .iter()
-        .map(|card| open(card).with_read_limit(limit))
+        .map(|card| open(card))
         .collect();
-    let started = Instant::now();
+    let plan = lockstep_for_the_first_file_of_each_card(plan_in(root.path()), cards.len());
 
-    let run = ingest(plan_in(root.path()), cards.clone());
+    let run = ingest(plan, cards.clone());
 
-    let elapsed = started.elapsed();
     assert_eq!(run.totals(), (60, 0, 0));
-    let seconds_per_card = 20.0 * 200_000.0 / 10e6;
-    assert!(elapsed >= Duration::from_secs_f64(seconds_per_card));
     for card in &cards {
         let copied = run.copied_source_paths(card.id());
         let mut in_filename_order = copied.clone();
@@ -163,19 +210,6 @@ fn three_throttled_cards_ingest_concurrently_with_events_in_filename_order() {
         assert_eq!(copied.len(), 20);
         assert_eq!(copied, in_filename_order);
     }
-    let first_finished = run
-        .events
-        .iter()
-        .position(|event| matches!(event, IngestEvent::CardFinished { .. }))
-        .unwrap();
-    let cards_copying_before_any_finished: BTreeSet<CardId> = run.events[..first_finished]
-        .iter()
-        .filter_map(|event| match event {
-            IngestEvent::FileCopied { card, .. } => Some(*card),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(cards_copying_before_any_finished.len(), 3);
     let destination = files_below(&root.path().join("destination"));
     assert_eq!(destination.len(), 60);
     assert_eq!(destination, files_below(&root.path().join("backup")));
@@ -200,13 +234,16 @@ fn a_second_run_skips_everything_and_a_new_file_is_still_copied() {
 fn killing_the_process_mid_run_and_running_again_completes_without_duplicates() {
     if let Some(root) = std::env::var_os(KILLED_CHILD_ROOT) {
         let root = PathBuf::from(root);
-        let limit = ReadLimit::megabytes_per_second(4).unwrap();
-        let cards = ["A", "B", "C"].map(|name| open(&root.join(name)).with_read_limit(limit));
-        ingest(numbered_plan_in(&root), cards.to_vec());
+        let cards = ["A", "B", "C"].map(|name| open(&root.join(name)));
+        let delay = Duration::from_millis(5);
+        ingest_with_a_consumer_this_slow(delay, numbered_plan_in(&root), cards.to_vec());
         return;
     }
     let root = TempDir::new().unwrap();
     let card_roots = three_cards(root.path());
+    card_roots
+        .iter()
+        .for_each(|card| add_voice_memos_and_a_clip(card));
     let destination = root.path().join("destination");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -226,12 +263,14 @@ fn killing_the_process_mid_run_and_running_again_completes_without_duplicates() 
     child.wait().unwrap();
     let copied_before_the_kill = count_published_files(&destination);
     assert!(copied_before_the_kill < 60);
+    let every_file = 3 * (20 + 5 + 1);
+    let every_shot = 3 * (20 + 1);
 
     let cards = card_roots.iter().map(|card| open(card)).collect();
     let resumed = ingest(numbered_plan_in(root.path()), cards);
 
     let (copied, skipped, failed) = resumed.totals();
-    assert_eq!((copied + skipped, failed), (60, 0));
+    assert_eq!((copied + skipped, failed), (every_shot, 0));
     assert!(skipped > 0);
     let written = files_below(&destination);
     let originals: BTreeMap<String, Vec<u8>> = card_roots
@@ -241,10 +280,17 @@ fn killing_the_process_mid_run_and_running_again_completes_without_duplicates() 
         .map(|(index, (_, content))| (index.to_string(), content))
         .collect();
     assert_eq!(sorted_contents(&written), sorted_contents(&originals));
-    assert!(written.keys().all(|name| name.ends_with(".NEF")));
+    assert_eq!(written.len(), every_file);
+    assert!(written.keys().all(|name| !name.ends_with(".part")));
     assert_eq!(written, files_below(&root.path().join("backup")));
     let sequence_numbers: BTreeSet<&str> = written.keys().map(|name| &name[..4]).collect();
-    assert_eq!(sequence_numbers.len(), 60);
+    assert_eq!(sequence_numbers.len(), every_shot as usize);
+    assert!(
+        written
+            .keys()
+            .filter_map(|name| name.strip_suffix(".WAV"))
+            .all(|stem| written.contains_key(&format!("{stem}.NEF")))
+    );
 }
 
 fn numbered_plan_in(root: &Path) -> IngestPlan {
@@ -258,6 +304,8 @@ fn numbered_plan_in(root: &Path) -> IngestPlan {
 fn files_published_but_never_recorded_are_adopted_instead_of_duplicated() {
     let root = TempDir::new().unwrap();
     let card = make_card(root.path(), "A", "_DSC", 3, 1000);
+    write_file(&card.join("DCIM/100NCZ_6/_DSC0001.WAV"), b"memo");
+    write_file(&card.join("DCIM/100NCZ_6/_DSC0009.MOV"), b"clip");
     ingest(plan_in(root.path()), vec![open(&card)]);
     fs::remove_file(root.path().join("ledger.sqlite")).unwrap();
     fs::remove_file(root.path().join("backup/_DSC0002.NEF")).unwrap();
@@ -265,9 +313,9 @@ fn files_published_but_never_recorded_are_adopted_instead_of_duplicated() {
 
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
 
-    assert_eq!(again.totals(), (3, 0, 0));
+    assert_eq!(again.totals(), (4, 0, 0));
     let destination = files_below(&root.path().join("destination"));
-    assert_eq!(destination.len(), 3);
+    assert_eq!(destination.len(), 5);
     assert_eq!(destination, files_below(&root.path().join("backup")));
 }
 
@@ -276,7 +324,9 @@ fn equal_names_from_different_cards_never_overwrite_each_other() {
     let root = TempDir::new().unwrap();
     let first = make_card(root.path(), "A", "DSC_", 10, 1000);
     let second = make_card(root.path(), "B", "DSC_", 10, 1000);
-    let identical_to_first = make_card(root.path(), "C", "DSC_", 0, 0);
+    write_file(&first.join("DCIM/100NCZ_6/DSC_0099.MOV"), b"first clip");
+    write_file(&second.join("DCIM/100NCZ_6/DSC_0099.MOV"), b"second clip");
+    let identical_to_first = root.path().join("C");
     for (name, content) in files_below(&first) {
         write_file(&identical_to_first.join(name), &content);
     }
@@ -286,11 +336,12 @@ fn equal_names_from_different_cards_never_overwrite_each_other() {
         vec![open(&first), open(&second), open(&identical_to_first)],
     );
 
-    assert_eq!(run.totals(), (30, 0, 0));
+    assert_eq!(run.totals(), (33, 0, 0));
     let destination = files_below(&root.path().join("destination"));
-    assert_eq!(destination.len(), 30);
+    assert_eq!(destination.len(), 33);
     assert!(destination.contains_key("DSC_0001.NEF"));
     assert!(destination.contains_key("DSC_0001_2.NEF"));
+    assert!(destination.contains_key("DSC_0099_2.MOV"));
 }
 
 #[test]
@@ -321,12 +372,12 @@ fn sequence_numbers_continue_across_cards_in_the_order_they_were_added() {
 }
 
 #[test]
-fn a_raw_and_jpeg_pair_is_one_record_with_a_shared_name_and_a_sidecar() {
+fn a_raw_jpeg_and_voice_memo_are_one_record_with_a_shared_name_and_a_sidecar() {
     let root = TempDir::new().unwrap();
     let card = root.path().join("card");
-    write_file(&card.join("DCIM/100NIKON/DSC_0001.NEF"), b"raw");
-    write_file(&card.join("DCIM/100NIKON/DSC_0001.JPG"), b"jpeg");
-    write_file(&card.join("DCIM/100NIKON/DSC_0002.MOV"), b"movie");
+    write_file(&card.join("DCIM/100ND5/DSC_0001.NEF"), b"raw");
+    write_file(&card.join("DCIM/100ND5/DSC_0001.JPG"), b"jpeg");
+    write_file(&card.join("DCIM/100ND5/DSC_0001.WAV"), b"memo");
     let plan = IngestPlan {
         layout: Layout::new("{card}", "{seq:3}").unwrap(),
         metadata: Some(Box::new(|file| {
@@ -340,53 +391,182 @@ fn a_raw_and_jpeg_pair_is_one_record_with_a_shared_name_and_a_sidecar() {
 
     let run = ingest(plan, vec![open(&card)]);
 
-    let records: Vec<_> = run
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            IngestEvent::FileCopied { record, .. } => Some(record),
-            _ => None,
-        })
-        .collect();
+    let records = run.records();
     assert_eq!(records.len(), 1);
     assert!(records[0].path.ends_with("destination/card/001.NEF"));
-    assert!(
-        records[0]
-            .companion
-            .as_ref()
-            .unwrap()
-            .ends_with("destination/card/001.JPG")
-    );
-    assert_eq!(run.totals(), (1, 1, 0));
+    let companion = records[0].companion.as_ref().unwrap();
+    assert!(companion.ends_with("destination/card/001.JPG"));
+    let voice_memo = records[0].voice_memo.as_ref().unwrap();
+    assert!(voice_memo.ends_with("destination/card/001.WAV"));
+    assert_eq!(run.totals(), (1, 0, 0));
     let destination = files_below(&root.path().join("destination/card"));
     assert_eq!(destination["001.NEF"], b"raw");
     assert_eq!(destination["001.JPG"], b"jpeg+iptc");
+    assert_eq!(destination["001.WAV"], b"memo");
     assert_eq!(destination["001.xmp"], b"<xmp/>");
+}
+
+#[test]
+fn nothing_in_dcim_is_left_behind() {
+    let root = TempDir::new().unwrap();
+    let card = root.path().join("card");
+    let on_the_card: [(&str, &[u8]); 8] = [
+        ("DCIM/100ND5/DSC_0001.NEF", b"raw"),
+        ("DCIM/100ND5/DSC_0001.WAV", b"memo"),
+        ("DCIM/100ND5/DSC_0002.MOV", b"movie"),
+        ("DCIM/100ND5/DSC_0003.MP4", b"another movie"),
+        ("DCIM/100ND5/DSC_0004.WAV", b"memo without a photo"),
+        ("DCIM/100ND5/DSC_0005.NDF", b"dust reference"),
+        ("DCIM/100ND5/README", b"no extension"),
+        ("DCIM/NC_FLLST.DAT", b"camera index"),
+    ];
+    for (relative_path, content) in on_the_card {
+        write_file(&card.join(relative_path), content);
+    }
+    let plan = IngestPlan {
+        layout: Layout::new("", "{seq}_{filename}").unwrap(),
+        ..plan_in(root.path())
+    };
+
+    let run = ingest(plan, vec![open(&card)]);
+
+    let names: Vec<String> = files_below(&root.path().join("destination"))
+        .into_keys()
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "0001_DSC_0001.NEF",
+            "0001_DSC_0001.WAV",
+            "0002_DSC_0002.MOV",
+            "0003_DSC_0003.MP4",
+            "0004_DSC_0004.WAV",
+            "DSC_0005.NDF",
+            "NC_FLLST.DAT",
+            "README",
+        ]
+    );
+    assert_eq!(run.totals(), (7, 0, 0));
+}
+
+#[test]
+fn videos_reach_every_destination_and_count_as_copied_without_becoming_records() {
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 1000);
+    let clip = content_of("clip", 1, 13_000_000);
+    write_file(&card.join("DCIM/100NCZ_6/_DSC0003.MOV"), &clip);
+
+    let run = ingest(plan_in(root.path()), vec![open(&card)]);
+
+    let listed = run.events.iter().find_map(|event| match event {
+        IngestEvent::CardListed {
+            files, total_bytes, ..
+        } => Some((files.len(), *total_bytes)),
+        _ => None,
+    });
+    assert_eq!(listed, Some((2, 13_002_000)));
+    assert_eq!(run.records().len(), 2);
+    let last_progress = run.events.iter().rev().find_map(|event| match event {
+        IngestEvent::Progress {
+            files_done,
+            bytes_done,
+            ..
+        } => Some((*files_done, *bytes_done)),
+        _ => None,
+    });
+    assert_eq!(last_progress, Some((3, 13_002_000)));
+    assert_eq!(run.totals(), (3, 0, 0));
+    assert_eq!(run.summaries[0].bytes_copied, 13_002_000);
+    assert_eq!(
+        files_below(&root.path().join("destination"))["_DSC0003.MOV"],
+        clip
+    );
+    assert_eq!(
+        files_below(&root.path().join("backup"))["_DSC0003.MOV"],
+        clip
+    );
+    let again = ingest(plan_in(root.path()), vec![open(&card)]);
+    assert_eq!(again.totals(), (0, 3, 0));
+}
+
+#[test]
+fn a_voice_memo_recorded_after_ingest_joins_its_photo() {
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 1000);
+    ingest(plan_in(root.path()), vec![open(&card)]);
+    write_file(&card.join("DCIM/100NCZ_6/_DSC0002.WAV"), b"late memo");
+
+    let again = ingest(plan_in(root.path()), vec![open(&card)]);
+
+    assert_eq!(again.totals(), (1, 1, 0));
+    let voice_memo = again.records()[0].voice_memo.clone().unwrap();
+    assert!(voice_memo.ends_with("destination/_DSC0002.WAV"));
+    let names: Vec<String> = files_below(&root.path().join("destination"))
+        .into_keys()
+        .collect();
+    assert_eq!(names, ["_DSC0001.NEF", "_DSC0002.NEF", "_DSC0002.WAV"]);
+}
+
+#[test]
+fn a_sidecar_on_the_card_follows_its_photo_unless_the_metadata_writer_replaces_it() {
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 1, 100);
+    write_file(&card.join("DCIM/100NCZ_6/_DSC0001.xmp"), b"from card");
+    let as_is = IngestPlan {
+        layout: Layout::new("as_is", "renamed").unwrap(),
+        ..plan_in(root.path())
+    };
+    ingest(as_is, vec![open(&card)]);
+    let seen_by_writer = Arc::new(Mutex::new(None));
+    let recorded = Arc::clone(&seen_by_writer);
+    let merged = IngestPlan {
+        layout: Layout::new("merged", "renamed").unwrap(),
+        metadata: Some(Box::new(move |file| {
+            *recorded.lock().unwrap() = file.card_sidecar.map(<[u8]>::to_vec);
+            Ok(MetadataOutput::Sidecar(b"merged".into()))
+        })),
+        ledger_path: root.path().join("other-ledger.sqlite"),
+        ..plan_in(root.path())
+    };
+
+    ingest(merged, vec![open(&card)]);
+
+    let destination = files_below(&root.path().join("destination"));
+    assert_eq!(destination["as_is/renamed.xmp"], b"from card");
+    assert_eq!(destination["merged/renamed.xmp"], b"merged");
+    assert_eq!(*seen_by_writer.lock().unwrap(), Some(b"from card".to_vec()));
 }
 
 #[test]
 fn cancelling_stops_early_and_the_next_run_copies_the_rest() {
     let root = TempDir::new().unwrap();
-    let card = make_card(root.path(), "A", "_DSC", 20, 100_000);
-    let limit = ReadLimit::megabytes_per_second(2).unwrap();
-    let (sender, receiver) = mpsc::sync_channel(64);
+    let card = make_card(root.path(), "A", "_DSC", 1, 1000);
+    write_file(
+        &card.join("DCIM/100NCZ_6/_DSC0002.MOV"),
+        &content_of("clip", 1, 9_000_000),
+    );
+    write_file(&card.join("DCIM/100NCZ_6/_DSC0003.NEF"), b"later");
+    let (sender, receiver) = mpsc::sync_channel(0);
     let mut session = IngestSession::start(plan_in(root.path()), sender).unwrap();
-    session.add_cards(vec![open(&card).with_read_limit(limit)]);
+    session.add_cards(vec![open(&card)]);
     receiver
         .iter()
         .find(|event| matches!(event, IngestEvent::FileCopied { .. }))
         .unwrap();
 
     session.cancel();
+    let drain = thread::spawn(move || receiver.into_iter().count());
     let cancelled = session.finish().remove(0);
-    let rest = ingest(plan_in(root.path()), vec![open(&card)]);
+    drain.join().unwrap();
 
     assert_eq!(cancelled.outcome, CardOutcome::Cancelled);
-    assert!(cancelled.files_copied < 20);
-    assert_eq!(
-        rest.totals(),
-        (20 - cancelled.files_copied, cancelled.files_copied, 0)
-    );
+    assert_eq!((cancelled.files_copied, cancelled.files_failed), (1, 0));
+    let names: Vec<String> = files_below(&root.path().join("destination"))
+        .into_keys()
+        .collect();
+    assert_eq!(names, ["_DSC0001.NEF"]);
+    let rest = ingest(plan_in(root.path()), vec![open(&card)]);
+    assert_eq!(rest.totals(), (2, 1, 0));
 }
 
 #[test]
@@ -427,26 +607,19 @@ fn never_writes_to_a_card() {
 fn pulling_a_card_mid_run_reports_it_removed() {
     let root = TempDir::new().unwrap();
     let card = make_card(root.path(), "A", "_DSC", 50, 100_000);
-    let limit = ReadLimit::megabytes_per_second(2).unwrap();
-    let (sender, receiver) = mpsc::sync_channel(16);
+    let (sender, receiver) = mpsc::sync_channel(0);
     let mut session = IngestSession::start(plan_in(root.path()), sender).unwrap();
-    session.add_cards(vec![open(&card).with_read_limit(limit)]);
+    session.add_cards(vec![open(&card)]);
 
-    let mut events = Vec::new();
-    for event in receiver {
-        let first_copy = matches!(event, IngestEvent::FileCopied { .. })
-            && !events
-                .iter()
-                .any(|seen| matches!(seen, IngestEvent::FileCopied { .. }));
-        if first_copy {
-            fs::rename(&card, root.path().join("pulled")).unwrap();
-        }
-        let ended = matches!(event, IngestEvent::CardRemoved { .. });
-        events.push(event);
-        if ended {
-            break;
-        }
-    }
+    receiver
+        .iter()
+        .find(|event| matches!(event, IngestEvent::FileCopied { .. }))
+        .unwrap();
+    fs::rename(&card, root.path().join("pulled")).unwrap();
+    receiver
+        .iter()
+        .find(|event| matches!(event, IngestEvent::CardRemoved { .. }))
+        .unwrap();
 
     assert_eq!(session.finish()[0].outcome, CardOutcome::Removed);
 }

@@ -7,15 +7,14 @@ use cull_core::{ImageId, ImageRecord, Rating, SourceInfo};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::capture::{CaptureFacts, read_capture_facts};
+use crate::claim::{Claim, ReservedStems, claim_free_stem, stem_key};
 use crate::destination::{
-    OutputFile, ReservedStems, StemState, file_path, inspect_stem, publish_missing_files, stem_key,
+    OutputFile, SIDECAR_EXTENSION, file_path, inspect_stem, publish_missing_files,
 };
 use crate::ledger::{FileKey, Ledger};
-use crate::listing::{Shot, SourceFile};
+use crate::listing::{FileKind, Shot, SourceFile};
 use crate::naming::{Layout, NameValues};
 use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
-
-const MAX_NAME_ATTEMPTS: u32 = 10_000;
 
 pub(crate) struct CopySettings {
     pub(crate) roots: Vec<PathBuf>,
@@ -37,34 +36,7 @@ pub(crate) struct PendingShot {
     pub(crate) shot: Shot,
     pub(crate) keys: Vec<FileKey>,
     pub(crate) sequence_number: u32,
-    pub(crate) skip_reason: Option<SkipReason>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SkipReason {
-    AlreadyIngested,
-    UnsupportedMedia,
-}
-
-impl SkipReason {
-    pub(crate) fn description(self) -> &'static str {
-        match self {
-            Self::AlreadyIngested => "already ingested",
-            Self::UnsupportedMedia => "not a photo, not copied",
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct ShotBytes {
-    pub(crate) primary: Vec<u8>,
-    pub(crate) companion: Option<Vec<u8>>,
-}
-
-impl ShotBytes {
-    fn files(&self) -> impl Iterator<Item = &[u8]> {
-        std::iter::once(self.primary.as_slice()).chain(self.companion.as_deref())
-    }
+    pub(crate) already_ingested: bool,
 }
 
 #[derive(Debug)]
@@ -73,28 +45,50 @@ pub(crate) struct CopiedShot {
     pub(crate) preview_jpeg: Option<Vec<u8>>,
 }
 
-struct PreparedOutputs<'a> {
-    record: ImageRecord,
-    files: Vec<OutputFile<'a>>,
-    sidecar: Option<OutputFile<'static>>,
+pub(crate) struct DestinationName {
+    pub(crate) folder: PathBuf,
+    pub(crate) wanted_stem: String,
 }
 
-struct ClaimedName<'a> {
-    folder: PathBuf,
-    stem: String,
-    key: String,
-    outputs: PreparedOutputs<'a>,
+pub(crate) fn destination_name(
+    context: &CopyContext,
+    card: &Card,
+    pending: &PendingShot,
+    facts: &CaptureFacts,
+) -> DestinationName {
+    let primary = &pending.shot.primary;
+    let original_stem = primary.stem();
+    let values = NameValues {
+        captured: capture_time_or_modification_time(facts, primary),
+        camera: facts
+            .info
+            .as_ref()
+            .and_then(|info| info.camera.model.as_deref()),
+        card: card.label(),
+        sequence_number: pending.sequence_number,
+        original_stem: &original_stem,
+    };
+    let folder = context.settings.layout.relative_folder(&values);
+    let wanted_stem = match primary.kind.takes_template_name() {
+        true => context.settings.layout.file_stem(&values),
+        false => original_stem.clone(),
+    };
+    DestinationName {
+        folder,
+        wanted_stem,
+    }
 }
 
 pub(crate) fn copy_shot(
     context: &CopyContext,
     card: &Card,
     pending: &PendingShot,
-    bytes: &ShotBytes,
+    bytes_per_file: &[Vec<u8>],
 ) -> Result<CopiedShot, IngestError> {
-    let shot = read_shot_facts(context, card, pending, bytes);
-    let claimed = claim_free_name(&shot)?;
-    let record = write_claimed_name(&shot, claimed)?;
+    let shot = read_shot_facts(context, card, pending, bytes_per_file);
+    let name = destination_name(context, card, pending, &shot.facts);
+    let claim = claim_name_for_shot(&shot, &name)?;
+    let record = write_claimed_name(&shot, &name.folder, claim)?;
     Ok(CopiedShot {
         record,
         preview_jpeg: shot.facts.preview_jpeg,
@@ -105,98 +99,86 @@ struct ShotInMemory<'a> {
     context: &'a CopyContext,
     card: &'a Card,
     pending: &'a PendingShot,
-    bytes: &'a ShotBytes,
+    bytes_per_file: &'a [Vec<u8>],
     source_hashes: Vec<u64>,
     facts: CaptureFacts,
+}
+
+struct PreparedOutputs<'a> {
+    record: ImageRecord,
+    files: Vec<OutputFile<'a>>,
+    sidecar: Option<OutputFile<'a>>,
 }
 
 fn read_shot_facts<'a>(
     context: &'a CopyContext,
     card: &'a Card,
     pending: &'a PendingShot,
-    bytes: &'a ShotBytes,
+    bytes_per_file: &'a [Vec<u8>],
 ) -> ShotInMemory<'a> {
     ShotInMemory {
         context,
         card,
         pending,
-        bytes,
-        source_hashes: bytes.files().map(xxh3_64).collect(),
+        bytes_per_file,
+        source_hashes: bytes_per_file.iter().map(|bytes| xxh3_64(bytes)).collect(),
         facts: read_capture_facts(
             pending.shot.primary.kind,
-            &bytes.primary,
+            &bytes_per_file[0],
             context.settings.preview_long_edge,
         ),
     }
 }
 
-fn claim_free_name<'a>(shot: &ShotInMemory<'a>) -> Result<ClaimedName<'a>, IngestError> {
-    let original_stem = shot.pending.shot.primary.stem();
-    let values = NameValues {
-        captured: capture_time_or_modification_time(&shot.facts, &shot.pending.shot.primary),
-        camera: shot
-            .facts
-            .info
-            .as_ref()
-            .and_then(|info| info.camera.model.as_deref()),
-        card: shot.card.label(),
-        sequence_number: shot.pending.sequence_number,
-        original_stem: &original_stem,
-    };
-    let folder = shot.context.settings.layout.relative_folder(&values);
-    let wanted_stem = shot.context.settings.layout.file_stem(&values);
-    let reserved_stems = &shot.context.reserved_stems;
+fn claim_name_for_shot<'a>(
+    shot: &ShotInMemory<'a>,
+    name: &DestinationName,
+) -> Result<Claim<PreparedOutputs<'a>>, IngestError> {
+    let roots = &shot.context.settings.roots;
+    claim_free_stem(
+        shot.context,
+        &shot.pending.keys,
+        &name.wanted_stem,
+        |stem| stem_key(&roots[0], &name.folder, stem),
+        |stem| {
+            let outputs = prepare_outputs(shot, &name.folder, stem)?;
+            let state = inspect_stem(roots, &name.folder, stem, &outputs.files)?;
+            Ok((state, outputs))
+        },
+    )
+}
 
-    for attempt in 0..MAX_NAME_ATTEMPTS {
-        let stem = stem_for_attempt(&wanted_stem, attempt);
-        let key = stem_key(&shot.context.settings.roots[0], &folder, &stem);
-        if !reserved_stems.try_reserve(&key) {
-            continue;
-        }
-        match prepare_if_usable(shot, &folder, &stem, &key) {
-            Ok(Some(outputs)) => {
-                return Ok(ClaimedName {
-                    folder,
-                    stem,
-                    key,
-                    outputs,
-                });
-            }
-            Ok(None) => reserved_stems.release(&key),
-            Err(failure) => {
-                reserved_stems.release(&key);
-                return Err(failure);
-            }
+#[derive(Clone, Copy)]
+struct FileInMemory<'a> {
+    source: &'a SourceFile,
+    bytes: &'a [u8],
+    hash: u64,
+}
+
+impl<'a> FileInMemory<'a> {
+    fn unchanged_output(self) -> OutputFile<'a> {
+        OutputFile {
+            extension: self.source.extension(),
+            bytes: Cow::Borrowed(self.bytes),
+            hash: self.hash,
+            modified: self.source.modified,
         }
     }
-    Err(IngestError::NoFreeName(wanted_stem))
 }
 
-fn prepare_if_usable<'a>(
-    shot: &ShotInMemory<'a>,
-    folder: &Path,
-    stem: &str,
-    key: &str,
-) -> Result<Option<PreparedOutputs<'a>>, IngestError> {
-    let outputs = prepare_outputs(shot, folder, stem)?;
-    let state = inspect_stem(&shot.context.settings.roots, folder, stem, &outputs.files)?;
-    let is_usable = match state {
-        StemState::Vacant => true,
-        StemState::HoldsSameContent => is_left_over_from_an_interrupted_run(shot, key)?,
-        StemState::Occupied => false,
-    };
-    Ok(is_usable.then_some(outputs))
-}
-
-fn is_left_over_from_an_interrupted_run(
-    shot: &ShotInMemory,
-    stem_key: &str,
-) -> Result<bool, IngestError> {
-    let is_owned_by_another_file = shot
-        .context
-        .ledger
-        .is_stem_owned_by_other_files(stem_key, &shot.pending.keys)?;
-    Ok(!is_owned_by_another_file)
+impl<'a> ShotInMemory<'a> {
+    fn files(&self) -> impl Iterator<Item = FileInMemory<'a>> {
+        self.pending
+            .shot
+            .files()
+            .zip(self.bytes_per_file)
+            .zip(&self.source_hashes)
+            .map(|((source, bytes), &hash)| FileInMemory {
+                source,
+                bytes,
+                hash,
+            })
+    }
 }
 
 fn prepare_outputs<'a>(
@@ -206,20 +188,23 @@ fn prepare_outputs<'a>(
 ) -> Result<PreparedOutputs<'a>, IngestError> {
     let directory = shot.context.settings.roots[0].join(folder);
     let mut record = describe_record(shot, &directory, stem);
+    let is_card_sidecar = |file: &FileInMemory| file.source.kind == FileKind::CardSidecar;
+    let card_sidecar = shot.files().find(is_card_sidecar);
     let mut files = Vec::new();
-    let mut sidecar = None;
-    let sources = shot.pending.shot.files().zip(shot.bytes.files());
-    for ((source, file_bytes), &source_hash) in sources.zip(&shot.source_hashes) {
-        let mut output = OutputFile {
-            extension: source.extension(),
-            bytes: Cow::Borrowed(file_bytes),
-            hash: source_hash,
-            modified: source.modified,
-        };
+    let mut written_sidecar = None;
+    for file in shot.files().filter(|file| !is_card_sidecar(file)) {
+        let mut output = file.unchanged_output();
         let destination = file_path(&directory, stem, &output.extension);
-        match metadata_for(shot, &record, &destination, file_bytes)? {
+        let request = FileForMetadata {
+            record: &record,
+            destination: &destination,
+            sequence_number: shot.pending.sequence_number,
+            bytes: file.bytes,
+            card_sidecar: card_sidecar.map(|sidecar| sidecar.bytes),
+        };
+        match metadata_for(shot, file.source.kind, request)? {
             MetadataOutput::Unchanged => {}
-            MetadataOutput::Sidecar(xmp) => sidecar = Some(sidecar_output(xmp)),
+            MetadataOutput::Sidecar(xmp) => written_sidecar = Some(sidecar_output(xmp)),
             MetadataOutput::RewrittenFile(rewritten) => {
                 output.hash = xxh3_64(&rewritten);
                 output.bytes = Cow::Owned(rewritten);
@@ -228,6 +213,7 @@ fn prepare_outputs<'a>(
         files.push(output);
     }
     record.file_size = files[0].bytes.len() as u64;
+    let sidecar = written_sidecar.or_else(|| card_sidecar.map(FileInMemory::unchanged_output));
     Ok(PreparedOutputs {
         record,
         files,
@@ -237,25 +223,19 @@ fn prepare_outputs<'a>(
 
 fn metadata_for(
     shot: &ShotInMemory,
-    record: &ImageRecord,
-    destination: &Path,
-    file_bytes: &[u8],
+    kind: FileKind,
+    request: FileForMetadata,
 ) -> Result<MetadataOutput, IngestError> {
-    let Some(write_metadata) = &shot.context.settings.metadata else {
+    let writer = shot.context.settings.metadata.as_ref();
+    let Some(write_metadata) = writer.filter(|_| kind.is_photo()) else {
         return Ok(MetadataOutput::Unchanged);
     };
-    write_metadata(FileForMetadata {
-        record,
-        destination,
-        sequence_number: shot.pending.sequence_number,
-        bytes: file_bytes,
-    })
-    .map_err(IngestError::Metadata)
+    write_metadata(request).map_err(IngestError::Metadata)
 }
 
 fn sidecar_output(xmp: Vec<u8>) -> OutputFile<'static> {
     OutputFile {
-        extension: "xmp".to_owned(),
+        extension: SIDECAR_EXTENSION.to_owned(),
         hash: xxh3_64(&xmp),
         bytes: Cow::Owned(xmp),
         modified: SystemTime::now(),
@@ -264,11 +244,12 @@ fn sidecar_output(xmp: Vec<u8>) -> OutputFile<'static> {
 
 fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRecord {
     let primary = &shot.pending.shot.primary;
-    let companion = shot.pending.shot.companion.as_ref();
+    let destination_of = |source: &SourceFile| file_path(directory, stem, &source.extension());
     let mut record = ImageRecord {
         id: shot.pending.id,
-        path: file_path(directory, stem, &primary.extension()),
-        companion: companion.map(|jpeg| file_path(directory, stem, &jpeg.extension())),
+        path: destination_of(primary),
+        companion: shot.pending.shot.companion.as_ref().map(destination_of),
+        voice_memo: shot.pending.shot.voice_memo.as_ref().map(destination_of),
         source: Some(SourceInfo {
             card: shot.card.id(),
             original_path: primary.path.clone(),
@@ -289,7 +270,8 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
 
 fn write_claimed_name(
     shot: &ShotInMemory,
-    claimed: ClaimedName,
+    folder: &Path,
+    claim: Claim<PreparedOutputs>,
 ) -> Result<ImageRecord, IngestError> {
     let hashed_keys: Vec<(FileKey, u64)> = shot
         .pending
@@ -300,28 +282,21 @@ fn write_claimed_name(
         .collect();
     let written = publish_missing_files(
         &shot.context.settings.roots,
-        &claimed.folder,
-        &claimed.stem,
-        &claimed.outputs.files,
-        claimed.outputs.sidecar.as_ref(),
+        folder,
+        &claim.stem,
+        &claim.prepared.files,
+        claim.prepared.sidecar.as_ref(),
         shot.context.settings.verify,
     )
     .and_then(|()| {
         shot.context
             .ledger
-            .record_ingested(&hashed_keys, &claimed.key)
+            .record_ingested(&hashed_keys, &claim.key)
     });
     if written.is_err() {
-        shot.context.reserved_stems.release(&claimed.key);
+        shot.context.reserved_stems.release(&claim.key);
     }
-    written.map(|()| claimed.outputs.record)
-}
-
-fn stem_for_attempt(wanted_stem: &str, attempt: u32) -> String {
-    match attempt {
-        0 => wanted_stem.to_owned(),
-        suffix => format!("{wanted_stem}_{suffix}"),
-    }
+    written.map(|()| claim.prepared.record)
 }
 
 fn capture_time_or_modification_time(facts: &CaptureFacts, file: &SourceFile) -> NaiveDateTime {
