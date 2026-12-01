@@ -152,6 +152,8 @@ fn time<T>(iterations: usize, mut f: impl FnMut() -> Result<T>) -> Result<f64> {
     Ok(samples[samples.len() / 2])
 }
 
+/// One row per step, one column per file. Labels must not depend on the file, so that every
+/// file fills every row and the columns stay aligned across camera models.
 #[derive(Default)]
 struct Table {
     rows: Vec<(String, Vec<f64>)>,
@@ -193,7 +195,8 @@ fn bench(files: &[PathBuf], out: &Path, n: usize) -> Result<()> {
         let info = NefInfo::from_bytes(&data)?;
         let preview =
             |edge| -> Result<Preview> { Ok(*info.preview_for(edge).context("no preview")?) };
-        // Roughly: grid cell, quick loupe, sharp loupe, 100% view.
+        // Grid cell, quick loupe, sharp loupe, 100% view. The sizes of the JPEGs these
+        // come from are listed per file above.
         let thumb = preview(THUMBNAIL_EDGE)?;
         let quick = preview(1600)?;
         let screen = preview(SCREEN_EDGE)?;
@@ -208,9 +211,8 @@ fn bench(files: &[PathBuf], out: &Path, n: usize) -> Result<()> {
             time(n, || Ok(NefFile::open(path)?))?,
         );
         for (name, p) in [("thumbnail", thumb), ("full", full)] {
-            let size = format!("{}x{}", p.width, p.height);
             table.add(
-                format!("extract {name} JPEG {size}, slice (parse + copy)"),
+                format!("extract {name} JPEG, slice (parse + copy)"),
                 time(n, || {
                     let info = NefInfo::from_bytes(&data)?;
                     let found = info.previews.iter().find(|x| x.offset == p.offset);
@@ -218,7 +220,7 @@ fn bench(files: &[PathBuf], out: &Path, n: usize) -> Result<()> {
                 })?,
             );
             table.add(
-                format!("extract {name} JPEG {size}, file (open + parse + read)"),
+                format!("extract {name} JPEG, file (open + parse + read)"),
                 time(n, || Ok(NefFile::open(path)?.read(&p)?))?,
             );
         }
@@ -232,16 +234,8 @@ fn bench(files: &[PathBuf], out: &Path, n: usize) -> Result<()> {
         for (name, p, edge) in cases {
             let jpeg = p.slice(&data)?;
             for &backend in Backend::available() {
-                let img = decode_jpeg_with(backend, jpeg, edge)?;
                 table.add(
-                    format!(
-                        "decode {name}: {}x{} -> {}x{}, {}",
-                        p.width,
-                        p.height,
-                        img.width,
-                        img.height,
-                        backend.name()
-                    ),
+                    format!("decode {name}, {}", backend.name()),
                     time(n, || Ok(decode_jpeg_with(backend, jpeg, edge)?))?,
                 );
             }
