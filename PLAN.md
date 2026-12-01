@@ -107,7 +107,7 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - Default shortcuts are in `cull_core::Keymap::default_bindings()` (from editing-experiment):
   T tag; 0–5 rating; ⌘1–5 labels, ⌘0 clears; G / E / V grid / single / compare; Tab panels;
   ? and F1 shortcut list; ⌘F search; ⌘←/→ rotate; ⌘Z / ⌘⇧Z undo / redo; ⌘I / ⌘K caption /
-  keywords; Ctrl+Space expand; ⌘C copy default metadata, ⌘⇧C copy with field picker, ⌘V / ⌘⇧V paste, ⌘⌥V same as previous (all undoable); ⌘E open in editor; ⌘⌥U upload
+  keywords; Ctrl+Space expand; ⌘⇧C / ⌘C copy metadata (default fields), ⌘⇧V / ⌘V paste, ⌘⌥V same as previous (all undoable); ⌘E open in editor; ⌘⌥U upload
   dialog; ⌘⇧E export; ⌘, settings. Everything is remappable.
 
 ## Settings, external editor, metadata copy/paste, upload dialog
@@ -121,13 +121,12 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - **Open in external editor** (⌘E): opens the selected photos in a configurable app
   (Settings → Editor: app path or command, arguments with `{files}`; default to the OS
   "open with" when unset). Option for which file to send for RAW+JPEG pairs (RAW or JPEG).
-- **Copy / paste metadata:** ⌘C copies the focused photo's default field set at once, with no
-  dialog; the default set is configured in Settings → Metadata (initially all IPTC fields).
-  ⌘⇧C opens a field picker over the IPTC fields (caption, headline, keywords, location, credit,
-  copyright…; All / None; the last choice is remembered) and copies the checked ones. Neither
-  ever copies capture time, camera / EXIF data, file names, ratings, labels or tags. ⌘V or ⌘⇧V
-  writes the copied fields to every selected photo. Inside a text field ⌘C / ⌘V stay ordinary
-  text copy and paste.
+- **Copy / paste metadata:** ⌘⇧C (or ⌘C) copies the focused photo's default field set at once,
+  with no dialog; the default set is configured in Settings → Metadata (initially all IPTC
+  fields). It never copies capture time, camera / EXIF data, file names, ratings, labels or
+  tags. ⌘⇧V (or ⌘V) writes the copied fields to every selected photo. Inside a text field ⌘C /
+  ⌘V stay ordinary text copy and paste. A per-copy field picker is deferred; `CopyMetadata`
+  stays unbound until then.
 - **Same as previous** (⌘⌥V): fills the selected photo(s) with the default field set of the
   photo just before the first selected one in the current sort order, without copying first.
   For captioning a sequence: caption one, step to the next, ⌘⌥V, tweak.
@@ -276,7 +275,7 @@ Port logic into idiomatic Rust; don't copy its architecture.
   template), wire `cull-ingest` hooks to `cull-preview` and `cull-meta`, grid fills live as files
   land, cull while copying.
 - **G. Metadata UI:** the right sidebar's caption and keyword editing exactly as in "Caption and
-  keyword editing", IPTC fields, batch caption, template editor, ⌘⇧C/⌘⇧V field picker.
+  keyword editing", IPTC fields, batch caption, template editor, metadata copy/paste/same-as-previous with undo.
 - **H. Settings window and culling polish:** the Settings window (all tabs, including the keymap
   editor with conflict detection), open in external editor, ratings/labels/tags filters, sort
   toggle, multi-select, auto-advance.

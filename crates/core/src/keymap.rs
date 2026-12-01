@@ -175,7 +175,7 @@ impl Keymap {
             ("mod+i", FocusCaption),
             ("mod+k", FocusKeywords),
             ("ctrl+space", ExpandCodes),
-            ("mod+shift+c", CopyMetadata),
+            ("mod+shift+c", CopyMetadataDefault),
             ("mod+c", CopyMetadataDefault),
             ("mod+shift+v", PasteMetadata),
             ("mod+v", PasteMetadata),
