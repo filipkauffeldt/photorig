@@ -225,6 +225,12 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
   TOML), mode Replace / Fill empty, applied to every selected photo with codes and variables
   expanded per photo. One undo step, with the same toast as paste. The picked template becomes
   the active one used for `≠ template` marks.
+- **Buttons at the bottom of the metadata sidebar:** Copy, Paste, Previous, pinned to the
+  sidebar's bottom edge. **Copy is a split button**: the main area copies the default field set;
+  a small `⋯` area inside the button's right edge (a button within the button, divided by a
+  hairline) opens a field picker popover (checkboxes per field, All / None, remembered) and the
+  copy uses the checked fields. Paste is disabled until something is copied. Previous = same as
+  previous. Same undo and toast as the keyboard versions.
 - **Same as previous** (⌘⌥V): fills the selected photo(s) with the default field set of the
   photo just before the first selected one in the current sort order, without copying first.
   For captioning a sequence: caption one, step to the next, ⌘⌥V, tweak.
