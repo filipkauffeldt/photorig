@@ -1,19 +1,36 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::ops::Range;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
 use rune::Pixels;
 
-use super::{Loader, Shared, lock};
+use super::{Loader, LoaderEvent, Shared, lock};
 use crate::error::describe;
+
+pub(crate) const BASE_THUMBNAIL_EDGE: u32 = 320;
+const THUMBNAIL_EDGES: [u32; 3] = [BASE_THUMBNAIL_EDGE, 640, 1280];
+const ASSUMED_ASPECT: f32 = 1.5;
+const ASPECT_TOLERANCE: f32 = 0.02;
+
+pub(crate) fn thumbnail_edge_covering(device_pixels: f32) -> u32 {
+    let [.., largest] = THUMBNAIL_EDGES;
+    THUMBNAIL_EDGES
+        .into_iter()
+        .find(|&edge| edge as f32 >= device_pixels)
+        .unwrap_or(largest)
+}
+
+struct Job {
+    texture: Pixels,
+    edge: u32,
+}
 
 #[derive(Default)]
 struct Pending {
-    textures: HashMap<usize, Pixels>,
-    focus: usize,
+    jobs: HashMap<usize, Job>,
+    ranks: HashMap<usize, usize>,
     running: usize,
     closed: bool,
 }
@@ -25,28 +42,27 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    fn push(&self, index: usize, texture: Pixels) {
-        lock(&self.pending).textures.insert(index, texture);
+    fn push(&self, index: usize, job: Job) {
+        lock(&self.pending).jobs.insert(index, job);
         self.ready.notify_one();
     }
 
-    fn take_nearest_to_focus(&self) -> Option<(usize, Pixels)> {
+    fn take_most_urgent(&self) -> Option<(usize, Job)> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
                 return None;
             }
-            let focus = pending.focus;
-            let nearest = pending
-                .textures
+            let most_urgent = pending
+                .jobs
                 .keys()
                 .copied()
-                .min_by_key(|index| index.abs_diff(focus));
-            if let Some(index) = nearest
-                && let Some(texture) = pending.textures.remove(&index)
+                .min_by_key(|index| pending.ranks.get(index).copied().unwrap_or(usize::MAX));
+            if let Some(index) = most_urgent
+                && let Some(job) = pending.jobs.remove(&index)
             {
                 pending.running += 1;
-                return Some((index, texture));
+                return Some((index, job));
             }
             pending = self
                 .ready
@@ -59,15 +75,20 @@ impl Queue {
         lock(&self.pending).running -= 1;
     }
 
-    fn keep_only(&self, kept: &Range<usize>, focus: usize) {
+    fn keep_only(&self, most_urgent_first: &[usize]) {
         let mut pending = lock(&self.pending);
-        pending.focus = focus;
-        pending.textures.retain(|index, _| kept.contains(index));
+        pending.ranks = most_urgent_first
+            .iter()
+            .enumerate()
+            .map(|(rank, &index)| (index, rank))
+            .collect();
+        let Pending { jobs, ranks, .. } = &mut *pending;
+        jobs.retain(|index, _| ranks.contains_key(index));
     }
 
     pub(super) fn outstanding(&self) -> usize {
         let pending = lock(&self.pending);
-        pending.textures.len() + pending.running
+        pending.jobs.len() + pending.running
     }
 
     pub(super) fn close(&self) {
@@ -77,25 +98,29 @@ impl Queue {
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some((index, texture)) = shared.thumbnails.take_nearest_to_focus() {
-        decode_into(shared, index, &texture);
+    while let Some((index, job)) = shared.thumbnails.take_most_urgent() {
+        decode_into(shared, index, &job);
         shared.thumbnails.finish_one();
     }
 }
 
-fn decode_into(shared: &Shared, index: usize, texture: &Pixels) {
+fn decode_into(shared: &Shared, index: usize, job: &Job) {
     let Some(item) = shared.items.get(index) else {
         return;
     };
     let started = Instant::now();
-    match item.thumbnail() {
+    match item.thumbnail(job.edge) {
         Ok(image) => {
             let microseconds = started.elapsed().as_micros() as u64;
             shared
                 .decode_microseconds
                 .fetch_add(microseconds, Ordering::Relaxed);
             shared.decoded.fetch_add(1, Ordering::Relaxed);
-            texture.set(image.width, image.height, image.pixels);
+            let aspect = image.width as f32 / image.height.max(1) as f32;
+            job.texture.set(image.width, image.height, image.pixels);
+            if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
+                shared.publish(LoaderEvent::PictureShapeChanged);
+            }
         }
         Err(error) => {
             shared.failed.fetch_add(1, Ordering::Relaxed);
@@ -109,45 +134,55 @@ pub(crate) struct CacheUsage {
     pub(crate) bytes: usize,
 }
 
+#[derive(Clone)]
+struct Held {
+    texture: Pixels,
+    edge: u32,
+}
+
 #[derive(Default)]
 pub(crate) struct ThumbnailCache {
-    held: RefCell<HashMap<usize, Pixels>>,
+    held: RefCell<HashMap<usize, Held>>,
 }
 
 impl ThumbnailCache {
-    pub(crate) fn texture(&self, index: usize, loader: &Loader) -> Pixels {
-        if let Some(texture) = self.peek(index) {
-            return texture;
+    pub(crate) fn texture_at(&self, index: usize, edge: u32, loader: &Loader) -> Pixels {
+        let held = self.held.borrow().get(&index).cloned();
+        match held {
+            Some(held) if held.edge == edge => held.texture,
+            Some(held) => self.decode(index, held.texture, edge, loader),
+            None => self.decode(index, Pixels::new(), edge, loader),
         }
-        let texture = Pixels::new();
-        self.held.borrow_mut().insert(index, texture.clone());
-        if loader.decode_inline {
-            decode_into(&loader.shared, index, &texture);
-        } else {
-            loader.shared.thumbnails.push(index, texture.clone());
+    }
+
+    pub(crate) fn any_texture(&self, index: usize, loader: &Loader) -> Pixels {
+        match self.peek(index) {
+            Some(texture) => texture,
+            None => self.decode(index, Pixels::new(), BASE_THUMBNAIL_EDGE, loader),
         }
-        texture
     }
 
     pub(crate) fn peek(&self, index: usize) -> Option<Pixels> {
-        self.held.borrow().get(&index).cloned()
+        self.held
+            .borrow()
+            .get(&index)
+            .map(|held| held.texture.clone())
     }
 
-    pub(crate) fn retain_around(&self, visible: Range<usize>, margin: usize, loader: &Loader) {
-        let kept = visible.start.saturating_sub(margin)..visible.end.saturating_add(margin);
+    pub(crate) fn retain_only(&self, most_urgent_first: &[usize], loader: &Loader) {
+        let kept: HashSet<usize> = most_urgent_first.iter().copied().collect();
         self.held
             .borrow_mut()
             .retain(|index, _| kept.contains(index));
-        let focus = visible.start + visible.len() / 2;
-        loader.shared.thumbnails.keep_only(&kept, focus);
+        loader.shared.thumbnails.keep_only(most_urgent_first);
     }
 
     pub(crate) fn usage(&self) -> CacheUsage {
         let held = self.held.borrow();
         let bytes = held
             .values()
-            .map(|texture| {
-                let (width, height) = texture.size();
+            .map(|held| {
+                let (width, height) = held.texture.size();
                 width as usize * height as usize * 4
             })
             .sum();
@@ -155,6 +190,24 @@ impl ThumbnailCache {
             textures: held.len(),
             bytes,
         }
+    }
+
+    fn decode(&self, index: usize, texture: Pixels, edge: u32, loader: &Loader) -> Pixels {
+        let held = Held {
+            texture: texture.clone(),
+            edge,
+        };
+        self.held.borrow_mut().insert(index, held);
+        let job = Job {
+            texture: texture.clone(),
+            edge,
+        };
+        if loader.decode_inline {
+            decode_into(&loader.shared, index, &job);
+        } else {
+            loader.shared.thumbnails.push(index, job);
+        }
+        texture
     }
 }
 
@@ -168,24 +221,43 @@ mod tests {
         let loader = Loader::new(synthetic_items(4), false);
         let cache = ThumbnailCache::default();
 
-        let texture = cache.texture(2, &loader);
+        let texture = cache.texture_at(2, BASE_THUMBNAIL_EDGE, &loader);
 
         wait_until("thumbnail", || texture.size() == (320, 213));
         assert_eq!(cache.usage().bytes, 320 * 213 * 4);
     }
 
     #[test]
-    fn drops_textures_outside_the_retained_range() {
+    fn a_larger_size_is_decoded_into_the_same_texture() {
+        let loader = Loader::new(synthetic_items(4), true);
+        let cache = ThumbnailCache::default();
+        let small = cache.texture_at(2, BASE_THUMBNAIL_EDGE, &loader);
+
+        cache.texture_at(2, 640, &loader);
+
+        assert_eq!(small.size(), (640, 426));
+        assert_eq!(cache.usage().textures, 1);
+    }
+
+    #[test]
+    fn drops_textures_that_are_not_retained() {
         let loader = Loader::new(synthetic_items(100), true);
         let cache = ThumbnailCache::default();
         for index in 0..100 {
-            cache.texture(index, &loader);
+            cache.any_texture(index, &loader);
         }
 
-        cache.retain_around(50..60, 10, &loader);
+        cache.retain_only(&[50, 7, 99], &loader);
 
-        assert_eq!(cache.usage().textures, 30);
-        assert!(cache.peek(39).is_none() && cache.peek(40).is_some());
-        assert!(cache.peek(69).is_some() && cache.peek(70).is_none());
+        assert_eq!(cache.usage().textures, 3);
+        assert!(cache.peek(7).is_some() && cache.peek(8).is_none());
+    }
+
+    #[test]
+    fn picks_the_smallest_edge_that_covers_the_cell() {
+        assert_eq!(thumbnail_edge_covering(150.0), 320);
+        assert_eq!(thumbnail_edge_covering(321.0), 640);
+        assert_eq!(thumbnail_edge_covering(840.0), 1280);
+        assert_eq!(thumbnail_edge_covering(4000.0), 1280);
     }
 }

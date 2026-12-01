@@ -8,6 +8,9 @@ pub(crate) struct Options {
     pub(crate) folder: Option<PathBuf>,
     pub(crate) synthetic_count: u32,
     pub(crate) keymap: Option<PathBuf>,
+    pub(crate) sidebar_layout: Option<PathBuf>,
+    pub(crate) settings: Option<PathBuf>,
+    pub(crate) config_directory: Option<PathBuf>,
     pub(crate) loupe_prefetch: usize,
     pub(crate) bench: bool,
     pub(crate) bench_scale: f32,
@@ -19,6 +22,9 @@ impl Default for Options {
             folder: None,
             synthetic_count: 10_000,
             keymap: None,
+            sidebar_layout: None,
+            settings: None,
+            config_directory: None,
             loupe_prefetch: 1,
             bench: false,
             bench_scale: 2.0,
@@ -38,6 +44,9 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Optio
         match flag.as_str() {
             "--folder" => options.folder = Some(PathBuf::from(value()?)),
             "--keymap" => options.keymap = Some(PathBuf::from(value()?)),
+            "--settings" => options.settings = Some(PathBuf::from(value()?)),
+            "--sidebar-layout" => options.sidebar_layout = Some(PathBuf::from(value()?)),
+            "--config" => options.config_directory = Some(PathBuf::from(value()?)),
             "--synthetic" => options.synthetic_count = number(&flag, value()?)?,
             "--prefetch" => options.loupe_prefetch = number(&flag, value()?)?,
             "--bench-scale" => options.bench_scale = number(&flag, value()?)?,
@@ -71,12 +80,15 @@ mod tests {
             "out.png",
             "--folder",
             "/photos",
+            "--config",
+            "/settings",
             "--prefetch",
             "2",
         ])
         .unwrap();
 
         assert_eq!(options.folder, Some(PathBuf::from("/photos")));
+        assert_eq!(options.config_directory, Some(PathBuf::from("/settings")));
         assert_eq!(options.loupe_prefetch, 2);
         assert_eq!(options.synthetic_count, 10_000);
     }

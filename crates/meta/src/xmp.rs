@@ -22,6 +22,10 @@ pub struct PhotoMetadata {
     pub rating: Rating,
     pub label: Option<ColorLabel>,
     pub tagged: bool,
+    #[serde(skip)]
+    pub raw_rating: Option<i32>,
+    #[serde(skip)]
+    pub raw_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,44 +231,65 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         let texts = property_texts(document, property.spec);
         assign_field(&mut fields, property.field, texts);
     }
+    let (rating, raw_rating) = rating_of(document);
+    let (label, raw_label) = label_of(document);
     PhotoMetadata {
         fields,
-        rating: rating_of(document),
-        label: label_of(document),
+        rating,
+        label,
         tagged: tagged_of(document),
+        raw_rating,
+        raw_label,
     }
 }
 
 pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
-    remove_known_properties(document);
+    let current = read_metadata(document);
     for property in FIELD_PROPERTIES {
+        let new_value = fields::value(&metadata.fields, property.field);
+        if new_value == fields::value(&current.fields, property.field) {
+            continue;
+        }
+        remove_property(document, property.spec);
         let texts = field_texts(&metadata.fields, property.field);
         if !texts.is_empty() {
             append_property(document, property.spec, texts);
         }
     }
-    let rating = metadata.rating.0;
-    if rating > 0 {
-        append_property(document, RATING_PROPERTY, vec![rating.to_string()]);
+    if metadata.rating != current.rating {
+        remove_property(document, RATING_PROPERTY);
+        if metadata.rating.0 > 0 {
+            append_property(
+                document,
+                RATING_PROPERTY,
+                vec![metadata.rating.0.to_string()],
+            );
+        }
     }
-    if let Some(label) = metadata.label {
-        append_property(
-            document,
-            LABEL_PROPERTY,
-            vec![color_label_name(label).to_owned()],
-        );
+    if metadata.label != current.label {
+        remove_property(document, LABEL_PROPERTY);
+        if let Some(label) = metadata.label {
+            append_property(
+                document,
+                LABEL_PROPERTY,
+                vec![color_label_name(label).to_owned()],
+            );
+        }
     }
-    if metadata.tagged {
-        append_property(document, TAGGED_PROPERTY, vec!["True".to_owned()]);
+    if metadata.tagged != current.tagged {
+        remove_property(document, TAGGED_PROPERTY);
+        if metadata.tagged {
+            append_property(document, TAGGED_PROPERTY, vec!["True".to_owned()]);
+        }
     }
 }
 
 fn field_texts(fields: &MetadataFields, field: FieldName) -> Vec<String> {
     match fields::value(fields, field) {
-        Some(FieldValue::Text(text)) => vec![text],
+        Some(FieldValue::Text(text)) if !text.trim().is_empty() => vec![text],
         Some(FieldValue::Number(number)) => vec![number.to_string()],
         Some(FieldValue::List(items)) => items,
-        None => Vec::new(),
+        _ => Vec::new(),
     }
 }
 
@@ -284,19 +309,29 @@ fn assign_field(fields: &mut MetadataFields, field: FieldName, texts: Vec<String
     }
 }
 
-fn rating_of(document: &XmlElement) -> Rating {
-    property_texts(document, RATING_PROPERTY)
-        .first()
-        .and_then(|text| text.trim().parse::<u8>().ok())
-        .filter(|rating| *rating <= 5)
-        .map(Rating)
-        .unwrap_or_default()
+fn rating_of(document: &XmlElement) -> (Rating, Option<i32>) {
+    let texts = property_texts(document, RATING_PROPERTY);
+    let Some(text) = texts.first() else {
+        return (Rating::default(), None);
+    };
+    match text.trim().parse::<i32>() {
+        Ok(value) if (0..=5).contains(&value) => (Rating(value as u8), None),
+        Ok(value) => (Rating::default(), Some(value)),
+        Err(_) => (Rating::default(), None),
+    }
 }
 
-fn label_of(document: &XmlElement) -> Option<ColorLabel> {
-    property_texts(document, LABEL_PROPERTY)
-        .first()
-        .and_then(|text| color_label_of(text.trim()))
+fn label_of(document: &XmlElement) -> (Option<ColorLabel>, Option<String>) {
+    let texts = property_texts(document, LABEL_PROPERTY);
+    let Some(text) = texts.first() else {
+        return (None, None);
+    };
+    let trimmed = text.trim();
+    match color_label_of(trimmed) {
+        Some(label) => (Some(label), None),
+        None if trimmed.is_empty() => (None, None),
+        None => (None, Some(trimmed.to_owned())),
+    }
 }
 
 fn tagged_of(document: &XmlElement) -> bool {
@@ -417,15 +452,6 @@ fn ensure_namespace(description: &mut XmlElement, namespace: &str, prefix: &str)
         local: format!("xmlns:{prefix}"),
         value: namespace.to_owned(),
     });
-}
-
-fn remove_known_properties(document: &mut XmlElement) {
-    for property in FIELD_PROPERTIES {
-        remove_property(document, property.spec);
-    }
-    remove_property(document, RATING_PROPERTY);
-    remove_property(document, LABEL_PROPERTY);
-    remove_property(document, TAGGED_PROPERTY);
 }
 
 fn remove_property(element: &mut XmlElement, spec: PropertySpec) {
@@ -557,6 +583,8 @@ mod tests {
             rating: Rating(4),
             label: Some(ColorLabel::Green),
             tagged: true,
+            raw_rating: None,
+            raw_label: None,
         }
     }
 
@@ -624,6 +652,8 @@ mod tests {
             rating: Rating(0),
             label: None,
             tagged: false,
+            raw_rating: None,
+            raw_label: None,
         };
         merge_metadata(&mut document, &second);
         let read_back = read_metadata(&document);
@@ -689,5 +719,144 @@ mod tests {
         .unwrap();
         let read_back = read_metadata(&document);
         assert_eq!(read_back.fields.description.as_deref(), Some("Caption"));
+    }
+
+    const PRESERVATION_PACKET: &str = r###"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">
+ <rdf:RDF>
+  <rdf:Description rdf:about="">
+   <xmp:Rating>-1</xmp:Rating>
+   <xmp:Label>Select</xmp:Label>
+   <photoshop:City>Göteborg</photoshop:City>
+   <photoshop:Headline>Keep me</photoshop:Headline>
+   <photomechanic:Tagged>True</photomechanic:Tagged>
+   <crs:Exposure2012>+0.35</crs:Exposure2012>
+   <crs:Presence><crs:Clarity>5</crs:Clarity></crs:Presence>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"###;
+
+    fn preservation_document() -> XmlElement {
+        parse_xmp(PRESERVATION_PACKET).expect("a parseable packet")
+    }
+
+    #[test]
+    fn editing_one_field_leaves_every_other_property_untouched() {
+        let document = preservation_document();
+        let mut edited = read_metadata(&document);
+        edited.fields.city = Some("Stockholm".to_owned());
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &edited);
+        let serialized = serialize_document(&merged);
+        assert!(serialized.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(serialized.contains("<xmp:Label>Select</xmp:Label>"));
+        assert!(serialized.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
+        assert!(serialized.contains("<photomechanic:Tagged>True</photomechanic:Tagged>"));
+        assert!(serialized.contains("<crs:Exposure2012>+0.35</crs:Exposure2012>"));
+        assert!(serialized.contains("<crs:Clarity>5</crs:Clarity>"));
+        assert!(serialized.contains("<photoshop:City>Stockholm</photoshop:City>"));
+        assert!(!serialized.contains("Göteborg"));
+        let read_back = read_metadata(&merged);
+        assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
+        assert_eq!(read_back.fields.headline.as_deref(), Some("Keep me"));
+        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
+        assert!(read_back.tagged);
+    }
+
+    #[test]
+    fn merging_metadata_equal_to_the_document_changes_nothing() {
+        let document = preservation_document();
+        let unchanged = read_metadata(&document);
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &unchanged);
+        assert_eq!(serialize_document(&merged), serialize_document(&document));
+    }
+
+    #[test]
+    fn a_rejected_rating_and_an_arbitrary_label_are_read_as_written() {
+        let document = preservation_document();
+        let read_back = read_metadata(&document);
+        assert_eq!(read_back.rating, Rating(0));
+        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.label, None);
+        assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
+    }
+
+    #[test]
+    fn a_representable_rating_and_label_do_not_report_raw_values() {
+        let mut document = new_document();
+        merge_metadata(
+            &mut document,
+            &PhotoMetadata {
+                rating: Rating(4),
+                label: Some(ColorLabel::Green),
+                ..PhotoMetadata::default()
+            },
+        );
+        let read_back = read_metadata(&document);
+        assert_eq!(read_back.rating, Rating(4));
+        assert_eq!(read_back.raw_rating, None);
+        assert_eq!(read_back.label, Some(ColorLabel::Green));
+        assert_eq!(read_back.raw_label, None);
+    }
+
+    #[test]
+    fn clearing_a_field_the_model_holds_removes_the_property() {
+        let document = preservation_document();
+        let mut cleared = read_metadata(&document);
+        cleared.fields.headline = None;
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &cleared);
+        let serialized = serialize_document(&merged);
+        assert!(!serialized.contains("photoshop:Headline"));
+        assert!(serialized.contains("<xmp:Rating>-1</xmp:Rating>"));
+    }
+
+    #[test]
+    fn setting_a_rating_over_a_rejected_one_replaces_it() {
+        let document = preservation_document();
+        let mut rerated = read_metadata(&document);
+        rerated.rating = Rating(3);
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &rerated);
+        let read_back = read_metadata(&merged);
+        assert_eq!(read_back.rating, Rating(3));
+        assert_eq!(read_back.raw_rating, None);
+        assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
+    }
+
+    #[test]
+    fn an_unparseable_known_value_is_left_untouched() {
+        let mut handcrafted = preservation_document();
+        let rdf = handcrafted
+            .content
+            .iter_mut()
+            .find_map(|item| match item {
+                crate::xml::XmlContent::Element(element) => Some(element),
+                crate::xml::XmlContent::Text(_) => None,
+            })
+            .expect("an rdf:RDF element");
+        let description = rdf
+            .content
+            .iter_mut()
+            .find_map(|item| match item {
+                crate::xml::XmlContent::Element(element) => Some(element),
+                crate::xml::XmlContent::Text(_) => None,
+            })
+            .expect("an rdf:Description element");
+        description.content.push(crate::xml::XmlContent::Element(
+            XmlElement::qualified("http://ns.adobe.com/photoshop/1.0/", "Urgency", "photoshop")
+                .with_text("high"),
+        ));
+        let mut metadata = read_metadata(&handcrafted);
+        metadata.fields.city = Some("Stockholm".to_owned());
+        let mut merged = handcrafted.clone();
+        merge_metadata(&mut merged, &metadata);
+        let serialized = serialize_document(&merged);
+        assert!(serialized.contains("<photoshop:Urgency>high</photoshop:Urgency>"));
+        let read_back = read_metadata(&merged);
+        assert_eq!(read_back.fields.urgency, None);
+        assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
     }
 }

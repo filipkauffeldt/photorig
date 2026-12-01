@@ -1,6 +1,50 @@
 use cull_core::MetadataFields;
 
 use crate::error::{MetaError, Result};
+use crate::fields::{self, FieldName, FieldValue};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IimKind {
+    Scalar,
+    List,
+    DateCreated,
+}
+
+const FIELD_IIM_DATASETS: [(FieldName, (u8, u8), IimKind); 21] = [
+    (FieldName::Title, OBJECT_NAME, IimKind::Scalar),
+    (FieldName::Urgency, URGENCY, IimKind::Scalar),
+    (FieldName::Category, CATEGORY, IimKind::Scalar),
+    (
+        FieldName::SupplementalCategories,
+        SUPPLEMENTAL_CATEGORIES,
+        IimKind::List,
+    ),
+    (FieldName::Keywords, KEYWORDS, IimKind::List),
+    (
+        FieldName::Instructions,
+        SPECIAL_INSTRUCTIONS,
+        IimKind::Scalar,
+    ),
+    (FieldName::Creator, BY_LINE, IimKind::Scalar),
+    (FieldName::CreatorJobTitle, BY_LINE_TITLE, IimKind::Scalar),
+    (FieldName::City, CITY, IimKind::Scalar),
+    (FieldName::Sublocation, SUB_LOCATION, IimKind::Scalar),
+    (FieldName::ProvinceState, PROVINCE_STATE, IimKind::Scalar),
+    (FieldName::CountryCode, COUNTRY_CODE, IimKind::Scalar),
+    (FieldName::Country, COUNTRY, IimKind::Scalar),
+    (FieldName::JobId, TRANSMISSION_REFERENCE, IimKind::Scalar),
+    (FieldName::Headline, HEADLINE, IimKind::Scalar),
+    (FieldName::CreditLine, CREDIT, IimKind::Scalar),
+    (FieldName::Source, SOURCE, IimKind::Scalar),
+    (
+        FieldName::CopyrightNotice,
+        COPYRIGHT_NOTICE,
+        IimKind::Scalar,
+    ),
+    (FieldName::Description, CAPTION, IimKind::Scalar),
+    (FieldName::DescriptionWriter, WRITER_EDITOR, IimKind::Scalar),
+    (FieldName::DateCreated, DATE_CREATED, IimKind::DateCreated),
+];
 
 pub const UTF8_MARKER: &[u8] = b"\x1b%G";
 const RECORD_VERSION: &[u8] = &[0x00, 0x04];
@@ -41,7 +85,51 @@ pub struct ImageResource {
 }
 
 pub fn encode_iim(fields: &MetadataFields) -> Result<Vec<u8>> {
-    let mut datasets: Vec<(u8, u8, Vec<u8>)> = vec![
+    let mut datasets = header_datasets();
+    push_field_datasets(&mut datasets, fields)?;
+    finish_block(datasets)
+}
+
+pub fn encode_iim_merged(fields: &MetadataFields, existing_block: &[u8]) -> Result<Vec<u8>> {
+    let existing = match reusable_datasets(existing_block) {
+        Some(existing) => existing,
+        None => return encode_iim(fields),
+    };
+    let current = decode_iim(existing_block)?;
+    let mut datasets = header_datasets();
+    let mut touched: Vec<(u8, u8)> = vec![UTF8_CODED_CHARACTER_SET, RECORD_VERSION_DATASET];
+    for (field, dataset, kind) in FIELD_IIM_DATASETS {
+        if fields::value(fields, field) == fields::value(&current, field) {
+            continue;
+        }
+        touched.push(dataset);
+        if kind == IimKind::DateCreated {
+            touched.push(TIME_CREATED);
+        }
+    }
+    push_changed_field_datasets(&mut datasets, fields, &touched)?;
+    for (record, dataset, data) in existing {
+        if touched.contains(&(record, dataset)) {
+            continue;
+        }
+        datasets.push((record, dataset, data));
+    }
+    finish_block(datasets)
+}
+
+fn reusable_datasets(existing_block: &[u8]) -> Option<Vec<(u8, u8, Vec<u8>)>> {
+    if existing_block.is_empty() {
+        return None;
+    }
+    let datasets = parse_datasets(existing_block).ok()?;
+    let is_utf8 = datasets.iter().any(|(record, dataset, data)| {
+        (*record, *dataset) == UTF8_CODED_CHARACTER_SET && data == UTF8_MARKER
+    });
+    is_utf8.then_some(datasets)
+}
+
+fn header_datasets() -> Vec<(u8, u8, Vec<u8>)> {
+    vec![
         (
             UTF8_CODED_CHARACTER_SET.0,
             UTF8_CODED_CHARACTER_SET.1,
@@ -52,68 +140,77 @@ pub fn encode_iim(fields: &MetadataFields) -> Result<Vec<u8>> {
             RECORD_VERSION_DATASET.1,
             RECORD_VERSION.to_vec(),
         ),
-    ];
-    for (dataset, value) in scalar_datasets(fields) {
-        datasets.push((dataset.0, dataset.1, value.into_bytes()));
+    ]
+}
+
+fn push_field_datasets(
+    datasets: &mut Vec<(u8, u8, Vec<u8>)>,
+    fields: &MetadataFields,
+) -> Result<()> {
+    for (field, dataset, kind) in FIELD_IIM_DATASETS {
+        push_one_field_datasets(datasets, fields, field, dataset, kind)?;
     }
-    for (dataset, items) in list_datasets(fields) {
-        for item in items {
-            datasets.push((dataset.0, dataset.1, item.into_bytes()));
+    Ok(())
+}
+
+fn push_changed_field_datasets(
+    datasets: &mut Vec<(u8, u8, Vec<u8>)>,
+    fields: &MetadataFields,
+    touched: &[(u8, u8)],
+) -> Result<()> {
+    for (field, dataset, kind) in FIELD_IIM_DATASETS {
+        if !touched.contains(&dataset) {
+            continue;
+        }
+        push_one_field_datasets(datasets, fields, field, dataset, kind)?;
+    }
+    Ok(())
+}
+
+fn push_one_field_datasets(
+    datasets: &mut Vec<(u8, u8, Vec<u8>)>,
+    fields: &MetadataFields,
+    field: FieldName,
+    dataset: (u8, u8),
+    kind: IimKind,
+) -> Result<()> {
+    match kind {
+        IimKind::Scalar => {
+            if let Some(FieldValue::Text(text)) = fields::value(fields, field) {
+                if !text.trim().is_empty() {
+                    datasets.push((dataset.0, dataset.1, text.into_bytes()));
+                }
+            } else if let Some(FieldValue::Number(number)) = fields::value(fields, field) {
+                datasets.push((dataset.0, dataset.1, number.to_string().into_bytes()));
+            }
+        }
+        IimKind::List => {
+            if let Some(FieldValue::List(items)) = fields::value(fields, field) {
+                for item in items {
+                    datasets.push((dataset.0, dataset.1, item.into_bytes()));
+                }
+            }
+        }
+        IimKind::DateCreated => {
+            if let Some(FieldValue::Text(date_created)) = fields::value(fields, field) {
+                let (date, time) = split_date_created(&date_created)?;
+                datasets.push((DATE_CREATED.0, DATE_CREATED.1, date.into_bytes()));
+                if let Some(time) = time {
+                    datasets.push((TIME_CREATED.0, TIME_CREATED.1, time.into_bytes()));
+                }
+            }
         }
     }
-    if let Some(date_created) = &fields.date_created {
-        let (date, time) = split_date_created(date_created)?;
-        datasets.push((DATE_CREATED.0, DATE_CREATED.1, date.into_bytes()));
-        if let Some(time) = time {
-            datasets.push((TIME_CREATED.0, TIME_CREATED.1, time.into_bytes()));
-        }
-    }
+    Ok(())
+}
+
+fn finish_block(mut datasets: Vec<(u8, u8, Vec<u8>)>) -> Result<Vec<u8>> {
     datasets.sort_by_key(|(record, dataset, _)| (*record, *dataset));
     let mut block = Vec::new();
     for (record, dataset, data) in datasets {
         push_dataset(&mut block, record, dataset, &data);
     }
     Ok(block)
-}
-
-fn scalar_datasets(fields: &MetadataFields) -> Vec<((u8, u8), String)> {
-    [
-        (OBJECT_NAME, fields.title.clone()),
-        (URGENCY, fields.urgency.map(|urgency| urgency.to_string())),
-        (CATEGORY, fields.category.clone()),
-        (SPECIAL_INSTRUCTIONS, fields.instructions.clone()),
-        (BY_LINE, fields.creator.clone()),
-        (BY_LINE_TITLE, fields.creator_job_title.clone()),
-        (CITY, fields.city.clone()),
-        (SUB_LOCATION, fields.sublocation.clone()),
-        (PROVINCE_STATE, fields.province_state.clone()),
-        (COUNTRY_CODE, fields.country_code.clone()),
-        (COUNTRY, fields.country.clone()),
-        (TRANSMISSION_REFERENCE, fields.job_id.clone()),
-        (HEADLINE, fields.headline.clone()),
-        (CREDIT, fields.credit_line.clone()),
-        (SOURCE, fields.source.clone()),
-        (COPYRIGHT_NOTICE, fields.copyright_notice.clone()),
-        (CAPTION, fields.description.clone()),
-        (WRITER_EDITOR, fields.description_writer.clone()),
-    ]
-    .into_iter()
-    .filter_map(|(dataset, value)| {
-        value
-            .filter(|text| !text.trim().is_empty())
-            .map(|text| (dataset, text))
-    })
-    .collect()
-}
-
-fn list_datasets(fields: &MetadataFields) -> Vec<((u8, u8), Vec<String>)> {
-    vec![
-        (
-            SUPPLEMENTAL_CATEGORIES,
-            fields.supplemental_categories.clone(),
-        ),
-        (KEYWORDS, fields.keywords.clone()),
-    ]
 }
 
 pub fn split_date_created(value: &str) -> Result<(String, Option<String>)> {
@@ -578,5 +675,104 @@ mod tests {
         ];
         let found: Vec<&[u8]> = iptc_resources(&resources).collect();
         assert_eq!(found, vec![iim_block.as_slice()]);
+    }
+
+    fn dataset(record: u8, data: &[u8], dataset_number: u8) -> Vec<u8> {
+        let mut block = vec![0x1c, record, dataset_number];
+        block.extend_from_slice(&(data.len() as u16).to_be_bytes());
+        block.extend_from_slice(data);
+        block
+    }
+
+    #[test]
+    fn merging_iim_keeps_unknown_datasets_and_untouched_fields_byte_identical() {
+        let mut existing = Vec::new();
+        existing.extend_from_slice(&dataset(1, UTF8_MARKER, 90));
+        existing.extend_from_slice(&dataset(2, &[0x00, 0x04], 0));
+        existing.extend_from_slice(&dataset(2, b"football", 25));
+        existing.extend_from_slice(&dataset(2, b"FIXTURE", 22));
+        existing.extend_from_slice(&dataset(2, "Malmö".as_bytes(), 90));
+        let fields = MetadataFields {
+            keywords: vec!["football".to_owned()],
+            city: Some("Stockholm".to_owned()),
+            ..MetadataFields::default()
+        };
+        let merged = encode_iim_merged(&fields, &existing).unwrap();
+        let datasets = parse_datasets(&merged).unwrap();
+        let keywords_dataset = datasets
+            .iter()
+            .find(|(record, number, _)| (*record, *number) == (2, 25))
+            .expect("the untouched keywords dataset");
+        assert_eq!(keywords_dataset.2, b"football".to_vec());
+        let fixture_dataset = datasets
+            .iter()
+            .find(|(record, number, _)| (*record, *number) == (2, 22))
+            .expect("the unknown dataset kept as is");
+        assert_eq!(fixture_dataset.2, b"FIXTURE".to_vec());
+        let city_dataset = datasets
+            .iter()
+            .find(|(record, number, _)| (*record, *number) == (2, 90))
+            .expect("the replaced city dataset");
+        assert_eq!(city_dataset.2, b"Stockholm".to_vec());
+        let decoded = decode_iim(&merged).unwrap();
+        assert_eq!(decoded.keywords, ["football"]);
+        assert_eq!(decoded.city.as_deref(), Some("Stockholm"));
+    }
+
+    #[test]
+    fn merging_iim_without_the_utf8_marker_regenerates_the_whole_block() {
+        let mut latin1_block = Vec::new();
+        latin1_block.extend_from_slice(&dataset(2, &[0x00, 0x04], 0));
+        let latin1_city: Vec<u8> = "Malm\u{f6}"
+            .chars()
+            .map(|character| character as u32 as u8)
+            .collect();
+        latin1_block.extend_from_slice(&dataset(2, &latin1_city, 90));
+        let fields = MetadataFields {
+            city: Some("Malm\u{f6}".to_owned()),
+            ..MetadataFields::default()
+        };
+        let merged = encode_iim_merged(&fields, &latin1_block).unwrap();
+        assert_eq!(merged, encode_iim(&fields).unwrap());
+    }
+
+    #[test]
+    fn merging_iim_into_an_empty_block_encodes_everything() {
+        let fields = MetadataFields {
+            city: Some("Stockholm".to_owned()),
+            ..MetadataFields::default()
+        };
+        assert_eq!(
+            encode_iim_merged(&fields, &[]).unwrap(),
+            encode_iim(&fields).unwrap()
+        );
+    }
+
+    #[test]
+    fn merging_iim_over_a_broken_block_encodes_everything() {
+        let fields = MetadataFields {
+            city: Some("Stockholm".to_owned()),
+            ..MetadataFields::default()
+        };
+        assert_eq!(
+            encode_iim_merged(&fields, &[0x1c, 2, 25, 0]).unwrap(),
+            encode_iim(&fields).unwrap()
+        );
+    }
+
+    #[test]
+    fn merging_iim_drops_a_cleared_field() {
+        let existing = encode_iim(&MetadataFields {
+            city: Some("Malm\u{f6}".to_owned()),
+            ..MetadataFields::default()
+        })
+        .unwrap();
+        let merged = encode_iim_merged(&MetadataFields::default(), &existing).unwrap();
+        let datasets = parse_datasets(&merged).unwrap();
+        assert!(
+            !datasets
+                .iter()
+                .any(|(record, number, _)| (*record, *number) == (2, 90))
+        );
     }
 }

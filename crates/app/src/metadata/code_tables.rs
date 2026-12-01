@@ -1,0 +1,92 @@
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use cull_meta::{CodeReplacementSet, MetaError, load_code_replacement_file};
+
+pub(crate) struct CodeTables {
+    files: Vec<PathBuf>,
+    modified_when_read: Option<Vec<Option<SystemTime>>>,
+    set: CodeReplacementSet,
+}
+
+impl Default for CodeTables {
+    fn default() -> Self {
+        Self::from_files(Vec::new())
+    }
+}
+
+impl CodeTables {
+    pub(crate) fn from_files(files: Vec<PathBuf>) -> Self {
+        Self {
+            files,
+            modified_when_read: None,
+            set: CodeReplacementSet::empty(None),
+        }
+    }
+
+    pub(crate) fn set(&self) -> &CodeReplacementSet {
+        &self.set
+    }
+
+    pub(crate) fn reload_if_changed(&mut self) -> Vec<MetaError> {
+        let modified = self.files.iter().map(modification_time).collect();
+        if self.modified_when_read.as_ref() == Some(&modified) {
+            return Vec::new();
+        }
+        self.modified_when_read = Some(modified);
+        let mut tables = Vec::new();
+        let mut unreadable = Vec::new();
+        for file in &self.files {
+            match load_code_replacement_file(file) {
+                Ok(table) => tables.push(table),
+                Err(error) => unreadable.push(error),
+            }
+        }
+        self.set = CodeReplacementSet::merged(&tables, None, None);
+        unreadable
+    }
+}
+
+fn modification_time(file: &PathBuf) -> Option<SystemTime> {
+    std::fs::metadata(file)
+        .and_then(|file| file.modified())
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn reads_the_files_again_only_once_they_changed() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("codes.txt");
+        std::fs::write(&file, "jd\tJane Doe\n").unwrap();
+        let mut tables = CodeTables::from_files(vec![file.clone()]);
+        tables.reload_if_changed();
+
+        std::fs::write(&file, "jd\tJohn Doe\n").unwrap();
+        let later = SystemTime::now() + Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        tables.reload_if_changed();
+
+        assert_eq!(tables.set().lookup("jd").unwrap(), ["John Doe"]);
+    }
+
+    #[test]
+    fn reports_a_missing_file_once() {
+        let mut tables = CodeTables::from_files(vec![PathBuf::from("no/such/codes.txt")]);
+
+        let first = tables.reload_if_changed();
+        let second = tables.reload_if_changed();
+
+        assert_eq!((first.len(), second.len()), (1, 0));
+    }
+}

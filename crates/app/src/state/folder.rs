@@ -1,0 +1,137 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rune::{FileDialogOptions, Tx};
+
+use super::{Filter, State, ViewMode, unculled_records};
+use crate::error::AppError;
+use crate::library::{self, Item};
+use crate::loader::Loader;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Folder {
+    pub(crate) name: String,
+    pub(crate) display_path: String,
+    pub(crate) path: Option<PathBuf>,
+}
+
+impl Folder {
+    pub(crate) fn at(path: &Path) -> Self {
+        let absolute = canonical(path);
+        Self {
+            name: library::file_name(&absolute),
+            display_path: shortened_below_home(&absolute),
+            path: Some(absolute),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RecentFolder {
+    pub(crate) path: PathBuf,
+    pub(crate) name: String,
+    pub(crate) photo_count: usize,
+}
+
+pub(crate) fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}
+
+fn shortened_below_home(path: &Path) -> String {
+    let below_home = dirs::home_dir().and_then(|home| path.strip_prefix(home).ok());
+    match below_home {
+        Some(below) => format!("~/{}", below.display()),
+        None => path.display().to_string(),
+    }
+}
+
+fn describe_recent(path: &Path) -> Option<RecentFolder> {
+    let photo_count = library::items_in_folder(path).ok()?.len();
+    Some(RecentFolder {
+        path: path.to_owned(),
+        name: library::file_name(path),
+        photo_count,
+    })
+}
+
+impl State {
+    pub(crate) fn choose_folder(&mut self, transaction: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Open folder".into(),
+            ..FileDialogOptions::default()
+        };
+        transaction.open_folder(options, |state: &mut State, chosen, transaction| {
+            transaction.instant();
+            match chosen {
+                Ok(Some(path)) => state.open_folder(&path, transaction),
+                Ok(None) => {}
+                Err(error) => state.report_problem("Folder dialog failed", &error),
+            }
+        });
+    }
+
+    pub(crate) fn open_folder(&mut self, path: &Path, transaction: &mut Tx) {
+        if let Err(error) = self.try_open_folder(path, transaction) {
+            self.report_problem("Cannot open folder", &error);
+        }
+    }
+
+    pub(crate) fn remember_current_folder(&mut self) {
+        if let Some(path) = self.folder.path.clone() {
+            self.settings.remember_folder(path);
+            self.save_settings();
+        }
+        self.refresh_recent_folders();
+    }
+
+    pub(crate) fn refresh_recent_folders(&mut self) {
+        self.recent_folders = self
+            .settings
+            .recent_folders
+            .iter()
+            .filter_map(|path| describe_recent(path))
+            .collect();
+    }
+
+    fn try_open_folder(&mut self, path: &Path, transaction: &mut Tx) -> Result<(), AppError> {
+        let items: Arc<[Item]> = library::items_in_folder(path)?.into();
+        self.forget_metadata_of_the_open_folder();
+        self.replace_photos(&items);
+        self.folder = Folder::at(path);
+        self.remember_current_folder();
+        self.read_metadata_of_the_new_photos();
+        self.apply_loader_events(transaction);
+        transaction.scroll_to_instant("grid", 0.0, 0.0);
+        Ok(())
+    }
+
+    fn read_metadata_of_the_new_photos(&mut self) {
+        self.read_metadata_from_files();
+        if let Some(waker) = self.waker.clone() {
+            self.connect_metadata_waker(waker);
+        }
+        self.apply_metadata_settings();
+        self.show_current_photo_in_inspector();
+    }
+
+    fn replace_photos(&mut self, items: &Arc<[Item]>) {
+        let loader = Loader::new(items.clone(), self.loader.decodes_inline());
+        if let Some(waker) = &self.waker {
+            loader.set_waker(waker.clone());
+        }
+        self.loader = Arc::new(loader);
+        self.records = unculled_records(items);
+        self.thumbnails = Default::default();
+        self.loupe.images.clear();
+        self.rotations.clear();
+        self.compare_panes.clear();
+        self.copying = 0..0;
+        self.shows_sample_content = false;
+        self.view_mode = ViewMode::Grid;
+        self.filter = Filter::default();
+        self.search = Default::default();
+        self.grid.scroll_offset.set(0.0);
+        self.grid.visible_positions = 0..0;
+        self.start_at_first_photo();
+    }
+}

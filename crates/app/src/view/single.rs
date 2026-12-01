@@ -1,8 +1,11 @@
-use rune::{Color, El, SurfaceFit, Tx, col, el, row};
+use cull_core::ImageRecord;
+use rune::{El, SurfaceFit, Tx, col, el, row, text};
 
+use super::grid::selection_outline;
 use super::marks::cover;
+use super::picture::{shown_aspect, turned_picture};
 use crate::state::State;
-use crate::theme::{colors, size, space};
+use crate::theme::{self, colors, size, space, type_};
 
 pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El {
     col()
@@ -29,33 +32,40 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
 
 fn actual_pixels(state: &State, display_scale: f32) -> Option<El> {
     let image = state.loupe.images.get(&state.cursor)?;
-    let (width, height) = image.full_size?;
-    let one_to_one = el()
-        .size(width as f32 / display_scale, height as f32 / display_scale)
-        .pixels(&image.textures.full);
-    Some(cover().key("zoom").scroll_xy().child(one_to_one))
+    let (width, height) = state.zoomed_content_size(display_scale)?;
+    let content = el().size(width, height).child(turned_picture(
+        &image.textures.full,
+        state.turns_of(state.cursor),
+        width,
+        height,
+    ));
+    Some(cover().key("zoom").scroll_xy().child(content))
 }
 
 fn fitted_picture(state: &State) -> El {
-    let area = el().pin(
-        Some(size::SHEET_PAD),
-        Some(space::XS),
-        Some(size::SHEET_PAD),
-        Some(space::L),
-    );
+    let width = state.stage_size[0] - 2.0 * size::SHEET_PAD;
+    let height = state.stage_size[1] - space::XS - space::L;
+    let area = el()
+        .key("fitted")
+        .absolute(size::SHEET_PAD, space::XS)
+        .size(width.max(0.0), height.max(0.0));
+    photo_layers(state, state.cursor, area, width, height)
+}
+
+pub(super) fn photo_layers(state: &State, index: usize, area: El, width: f32, height: f32) -> El {
+    let turns = state.turns_of(index);
     let thumbnail_underlay = state
         .thumbnails
-        .peek(state.cursor)
-        .map(|thumbnail| cover().pixels_fit(&thumbnail, SurfaceFit::Fit));
-    let loaded_picture = state.loupe.images.get(&state.cursor).map(|image| {
-        cover()
-            .key("picture")
-            .pixels_fit(&image.textures.screen, SurfaceFit::Fit)
-    });
+        .peek(index)
+        .map(|thumbnail| turned_picture(&thumbnail, turns, width, height));
+    let loaded_picture =
+        state.loupe.images.get(&index).map(|image| {
+            turned_picture(&image.textures.screen, turns, width, height).key("picture")
+        });
     area.children(thumbnail_underlay.into_iter().chain(loaded_picture))
 }
 
-// Rune has no horizontal virtual list, so only the thumbnails that fit are built.
+// Rune has no horizontal virtual list, so only the frames that fit are built.
 fn filmstrip(state: &State) -> El {
     row()
         .key("filmstrip")
@@ -64,61 +74,116 @@ fn filmstrip(state: &State) -> El {
         .px(size::SHEET_PAD)
         .gap(size::STRIP_GAP)
         .center_y()
+        .justify_center()
         .clip_rounded(0.0)
-        .children(filmstrip_window(state).map(|index| filmstrip_thumbnail(state, index)))
-}
-
-fn filmstrip_window(state: &State) -> std::ops::Range<usize> {
-    let (width, _) = size::STRIP_THUMB;
-    let room = state.stage_size[0] - 2.0 * size::SHEET_PAD;
-    let fits = (((room + size::STRIP_GAP) / (width + size::STRIP_GAP)) as usize).max(1);
-    let first = state
-        .cursor
-        .saturating_sub(fits / 2)
-        .min(state.image_count().saturating_sub(fits));
-    first..(first + fits + 1).min(state.image_count())
-}
-
-fn filmstrip_thumbnail(state: &State, index: usize) -> El {
-    let (width, height) = size::STRIP_THUMB;
-    let current = index == state.cursor;
-    let frame = el()
-        .key(format!("s{index}"))
-        .size(width, height)
-        .radius(size::IMAGE_RADIUS);
-    let frame = match state.copying.contains(&index) {
-        true => frame.fill(colors().raised),
-        false => frame.child(cover().pixels_fit(
-            &state.thumbnails.texture(index, &state.loader),
-            SurfaceFit::Fit,
-        )),
-    };
-    let tag_mark = state
-        .records
-        .get(index)
-        .filter(|record| record.tagged)
-        .map(|_| filmstrip_tag_mark());
-    frame
-        .children(tag_mark)
-        .outline(
-            size::OUTLINE,
-            size::OUTLINE_OFFSET,
-            if current {
-                colors().text
-            } else {
-                Color::TRANSPARENT
-            },
+        .children(
+            filmstrip_window(state)
+                .into_iter()
+                .filter_map(|index| Some(filmstrip_frame(state, index, state.records.get(index)?))),
         )
-        .opacity(if current { 1.0 } else { size::STRIP_DIMMED })
+}
+
+fn frame_width(state: &State, index: usize) -> f32 {
+    let aspect = shown_aspect(state, index).clamp(size::STRIP_NARROWEST, size::STRIP_WIDEST);
+    (size::STRIP_FRAME * aspect).round()
+}
+
+fn filmstrip_window(state: &State) -> Vec<usize> {
+    let Some(current) = state.order.position_of(state.cursor) else {
+        return Vec::new();
+    };
+    let room = state.stage_size[0] - 2.0 * size::SHEET_PAD;
+    let width_at = |position: usize| {
+        let index = state.order.get(position)?;
+        Some(frame_width(state, index) + size::STRIP_GAP)
+    };
+    let (mut first, mut end) = (current, current + 1);
+    let mut used = width_at(current).unwrap_or_default();
+    loop {
+        let before = first.checked_sub(1).and_then(width_at);
+        let after = width_at(end);
+        let prefers_after = end - current <= current - first || before.is_none();
+        let next = match prefers_after && after.is_some() {
+            true => after.map(|width| (width, false)),
+            false => before.map(|width| (width, true)),
+        };
+        let Some((width, goes_before)) = next.filter(|&(width, _)| used + width <= room) else {
+            break;
+        };
+        used += width;
+        match goes_before {
+            true => first -= 1,
+            false => end += 1,
+        }
+    }
+    state.order.visible()[first..end].to_vec()
+}
+
+fn filmstrip_frame(state: &State, index: usize, record: &ImageRecord) -> El {
+    let width = frame_width(state, index);
+    let current = index == state.cursor;
+    col()
+        .key(format!("s{index}"))
+        .w(width)
+        .gap(space::S)
+        .child(
+            filmstrip_picture(state, index, width)
+                .outline(
+                    size::OUTLINE,
+                    size::OUTLINE_OFFSET,
+                    selection_outline(state, index),
+                )
+                .opacity(if current { 1.0 } else { size::STRIP_DIMMED }),
+        )
+        .child(filmstrip_marks(index, record))
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.select(index);
+            let mods = transaction.mods();
+            state.click(index, mods);
         })
 }
 
-fn filmstrip_tag_mark() -> El {
-    el().size(size::DOT, size::DOT)
-        .radius(size::IMAGE_RADIUS)
-        .fill(colors().text)
-        .pin(None, Some(space::XS), Some(space::XS), None)
+fn filmstrip_picture(state: &State, index: usize, width: f32) -> El {
+    let frame = el()
+        .w(width)
+        .h(size::STRIP_FRAME)
+        .radius(size::IMAGE_RADIUS);
+    if state.copying.contains(&index) {
+        return frame.fill(colors().raised);
+    }
+    let texture = state.thumbnails.any_texture(index, &state.loader);
+    let turns = state.turns_of(index);
+    let picture = match texture.size() {
+        (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),
+        _ => turned_picture(&texture, turns, width, size::STRIP_FRAME),
+    };
+    frame.child(picture)
+}
+
+fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
+    let stars = text("★".repeat(usize::from(record.rating.0)))
+        .grow(1.0)
+        .font(type_::SMALL_STARS)
+        .color(colors().text);
+    let dot = record.label.map(|label| {
+        el().size(size::STRIP_DOT, size::STRIP_DOT)
+            .radius(size::STRIP_DOT / 2.0)
+            .fill(theme::label_color(label))
+    });
+    let tag = el()
+        .key(format!("tag{index}"))
+        .size(size::STRIP_TAG, size::STRIP_TAG)
+        .radius(size::IMAGE_RADIUS);
+    let tag = match record.tagged {
+        true => tag.fill(colors().text),
+        false => tag.border(size::HAIRLINE, colors().dim),
+    };
+    row()
+        .w_full()
+        .h(size::STRIP_MARKS)
+        .gap(space::XXS)
+        .center_y()
+        .child(stars)
+        .children(dot)
+        .child(tag)
 }

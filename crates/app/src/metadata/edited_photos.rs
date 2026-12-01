@@ -1,0 +1,350 @@
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use cull_core::{ColorLabel, ImageId, MetadataFields, Rating};
+use cull_meta::{MetaError, PhotoMetadata};
+use rune::Waker;
+
+use super::field::changed_fields;
+use super::history::{History, PhotoChange, Step, StepId, replace_where_unchanged};
+use super::store::MetadataStore;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum MetadataError {
+    #[error("could not read the metadata of {path}")]
+    Load { path: PathBuf, source: MetaError },
+    #[error("could not save the metadata of {path}")]
+    Save { path: PathBuf, source: MetaError },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) step: StepId,
+    pub(crate) field_count: usize,
+    pub(crate) photo_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Marks {
+    pub(crate) rating: Rating,
+    pub(crate) label: Option<ColorLabel>,
+    pub(crate) tagged: bool,
+}
+
+struct OpenPhoto {
+    path: PathBuf,
+    metadata: PhotoMetadata,
+}
+
+pub(crate) struct EditedPhotos {
+    store: Box<dyn MetadataStore>,
+    open: HashMap<ImageId, OpenPhoto>,
+    history: History,
+}
+
+impl EditedPhotos {
+    pub(crate) fn new(store: impl MetadataStore + 'static) -> Self {
+        Self {
+            store: Box::new(store),
+            open: HashMap::new(),
+            history: History::default(),
+        }
+    }
+
+    pub(crate) fn open(&mut self, photo: ImageId, path: &Path) -> Result<(), MetadataError> {
+        if self.open.contains_key(&photo) {
+            return Ok(());
+        }
+        let metadata = self
+            .store
+            .load(path)
+            .map_err(|source| MetadataError::Load {
+                path: path.to_owned(),
+                source,
+            })?;
+        let path = path.to_owned();
+        self.open.insert(photo, OpenPhoto { path, metadata });
+        Ok(())
+    }
+
+    pub(crate) fn is_open(&self, photo: ImageId) -> bool {
+        self.open.contains_key(&photo)
+    }
+
+    pub(crate) fn fields(&self, photo: ImageId) -> Option<&MetadataFields> {
+        self.open.get(&photo).map(|open| &open.metadata.fields)
+    }
+
+    pub(crate) fn marks(&self, photo: ImageId) -> Option<Marks> {
+        let metadata = &self.open.get(&photo)?.metadata;
+        Some(Marks {
+            rating: metadata.rating,
+            label: metadata.label,
+            tagged: metadata.tagged,
+        })
+    }
+
+    pub(crate) fn save_marks(&mut self, photo: ImageId, marks: Marks) {
+        if self.marks(photo).is_none_or(|current| current == marks) {
+            return;
+        }
+        if let Some(open) = self.open.get_mut(&photo) {
+            open.metadata.rating = marks.rating;
+            open.metadata.label = marks.label;
+            open.metadata.tagged = marks.tagged;
+        }
+        self.save(photo);
+    }
+
+    pub(crate) fn unsaved_fields_mut(&mut self, photo: ImageId) -> Option<&mut MetadataFields> {
+        self.open
+            .get_mut(&photo)
+            .map(|open| &mut open.metadata.fields)
+    }
+
+    pub(crate) fn commit_edits_since(&mut self, photo: ImageId, before: MetadataFields) {
+        let Some(after) = self.fields(photo).filter(|after| **after != before) else {
+            return;
+        };
+        let after = after.clone();
+        self.history.record(vec![PhotoChange {
+            photo,
+            before,
+            after,
+        }]);
+        self.save(photo);
+    }
+
+    pub(crate) fn write(&mut self, writes: Vec<(ImageId, MetadataFields)>) -> Option<Written> {
+        let changes = self.apply_writes(writes);
+        if changes.is_empty() {
+            return None;
+        }
+        let photos: Vec<ImageId> = changes.iter().map(|change| change.photo).collect();
+        let field_count = count_changed_fields(&changes);
+        let step = self.history.record(changes);
+        for &photo in &photos {
+            self.save(photo);
+        }
+        Some(Written {
+            step,
+            field_count,
+            photo_count: photos.len(),
+        })
+    }
+
+    pub(crate) fn undo_latest_on(&mut self, photo: ImageId) -> bool {
+        let step = self.history.undo_latest_on(photo);
+        self.revert(step)
+    }
+
+    pub(crate) fn undo_step(&mut self, id: StepId) -> bool {
+        let step = self.history.undo_step(id);
+        self.revert(step)
+    }
+
+    pub(crate) fn redo_latest_on(&mut self, photo: ImageId) -> bool {
+        let Some(step) = self.history.redo_latest_on(photo) else {
+            return false;
+        };
+        for change in &step.changes {
+            self.replace_and_save(change.photo, &change.before, &change.after);
+        }
+        true
+    }
+
+    pub(crate) fn take_save_failures(&mut self) -> Vec<MetadataError> {
+        self.store
+            .take_save_failures()
+            .into_iter()
+            .map(|failure| MetadataError::Save {
+                path: failure.photo,
+                source: failure.source,
+            })
+            .collect()
+    }
+
+    pub(crate) fn wake_through(&mut self, waker: Waker) {
+        self.store.wake_through(waker);
+    }
+
+    pub(crate) fn wait_for_saves(&mut self) {
+        self.store.wait_for_saves();
+    }
+
+    fn revert(&mut self, step: Option<Step>) -> bool {
+        let Some(step) = step else {
+            return false;
+        };
+        for change in &step.changes {
+            self.replace_and_save(change.photo, &change.after, &change.before);
+        }
+        true
+    }
+
+    fn replace_and_save(
+        &mut self,
+        photo: ImageId,
+        expected: &MetadataFields,
+        replacement: &MetadataFields,
+    ) {
+        if let Some(current) = self.unsaved_fields_mut(photo) {
+            replace_where_unchanged(current, expected, replacement);
+        }
+        self.save(photo);
+    }
+
+    fn apply_writes(&mut self, writes: Vec<(ImageId, MetadataFields)>) -> Vec<PhotoChange> {
+        let mut changes = Vec::new();
+        for (photo, after) in writes {
+            let Some(current) = self.unsaved_fields_mut(photo) else {
+                continue;
+            };
+            if *current == after {
+                continue;
+            }
+            let before = std::mem::replace(current, after.clone());
+            changes.push(PhotoChange {
+                photo,
+                before,
+                after,
+            });
+        }
+        changes
+    }
+
+    fn save(&mut self, photo: ImageId) {
+        if let Some(open) = self.open.get(&photo) {
+            self.store.save(&open.path, open.metadata.clone());
+        }
+    }
+}
+
+fn count_changed_fields(changes: &[PhotoChange]) -> usize {
+    changes
+        .iter()
+        .flat_map(|change| changed_fields(&change.before, &change.after))
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metadata::store::MemoryStore;
+
+    const FIRST: ImageId = ImageId(1);
+    const SECOND: ImageId = ImageId(2);
+    const THIRD: ImageId = ImageId(3);
+
+    fn three_photos() -> EditedPhotos {
+        let mut photos = EditedPhotos::new(MemoryStore::default());
+        for photo in [FIRST, SECOND, THIRD] {
+            let path = PathBuf::from(format!("{}.NEF", photo.0));
+            photos.open(photo, &path).unwrap();
+        }
+        photos
+    }
+
+    fn in_city(city: &str) -> MetadataFields {
+        MetadataFields {
+            city: Some(city.into()),
+            ..MetadataFields::default()
+        }
+    }
+
+    fn city_of(photos: &EditedPhotos, photo: ImageId) -> Option<&str> {
+        photos.fields(photo).unwrap().city.as_deref()
+    }
+
+    #[test]
+    fn one_write_to_several_photos_is_one_undo_step_restoring_each_exactly() {
+        let mut photos = three_photos();
+        let detailed = MetadataFields {
+            headline: Some(String::new()),
+            keywords: vec!["derby".into()],
+            urgency: Some(3),
+            ..MetadataFields::default()
+        };
+        photos.write(vec![(FIRST, detailed)]);
+        photos.write(vec![(SECOND, in_city("Bonn"))]);
+        let originals = [FIRST, SECOND, THIRD].map(|photo| photos.fields(photo).cloned());
+
+        let pasted = [FIRST, SECOND, THIRD].map(|photo| (photo, in_city("Leipzig")));
+        let written = photos.write(pasted.to_vec()).unwrap();
+        photos.undo_latest_on(SECOND);
+
+        assert_eq!(written.photo_count, 3);
+        assert_eq!(
+            [FIRST, SECOND, THIRD].map(|photo| photos.fields(photo).cloned()),
+            originals
+        );
+        photos.redo_latest_on(FIRST);
+        assert_eq!(city_of(&photos, THIRD), Some("Leipzig"));
+    }
+
+    #[test]
+    fn undo_follows_the_photo_not_the_order_of_all_edits() {
+        let mut photos = three_photos();
+        photos.write(vec![(FIRST, in_city("Bonn"))]);
+        photos.write(vec![(SECOND, in_city("Kiel"))]);
+
+        photos.undo_latest_on(FIRST);
+
+        assert_eq!(city_of(&photos, FIRST), None);
+        assert_eq!(city_of(&photos, SECOND), Some("Kiel"));
+    }
+
+    #[test]
+    fn undoing_an_older_step_leaves_later_values_alone() {
+        let mut photos = three_photos();
+        let both = vec![(FIRST, in_city("Bonn")), (SECOND, in_city("Bonn"))];
+        let pasted = photos.write(both).unwrap();
+        photos.write(vec![(SECOND, in_city("Kiel"))]);
+
+        photos.undo_step(pasted.step);
+
+        assert_eq!(city_of(&photos, FIRST), None);
+        assert_eq!(city_of(&photos, SECOND), Some("Kiel"));
+    }
+
+    #[test]
+    fn a_new_edit_forgets_what_could_be_redone_on_that_photo() {
+        let mut photos = three_photos();
+        photos.write(vec![(FIRST, in_city("Bonn"))]);
+        photos.undo_latest_on(FIRST);
+        photos.write(vec![(FIRST, in_city("Kiel"))]);
+
+        assert!(!photos.redo_latest_on(FIRST));
+    }
+
+    struct UnreadableStore;
+
+    impl MetadataStore for UnreadableStore {
+        fn load(&self, _: &Path) -> cull_meta::Result<PhotoMetadata> {
+            Err(MetaError::XmpParse("corrupt sidecar".into()))
+        }
+
+        fn save(&mut self, _: &Path, _: PhotoMetadata) {
+            panic!("an unreadable photo must never be overwritten")
+        }
+    }
+
+    #[test]
+    fn a_photo_that_could_not_be_read_is_never_written() {
+        let mut photos = EditedPhotos::new(UnreadableStore);
+
+        let opened = photos.open(FIRST, Path::new("a.NEF"));
+        let written = photos.write(vec![(FIRST, in_city("Bonn"))]);
+        photos.save_marks(
+            FIRST,
+            Marks {
+                tagged: true,
+                ..Marks::default()
+            },
+        );
+
+        assert!(matches!(opened, Err(MetadataError::Load { .. })));
+        assert_eq!(written, None);
+    }
+}

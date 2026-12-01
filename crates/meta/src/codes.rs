@@ -337,7 +337,7 @@ fn line_end_after(text: &str, caret: usize) -> usize {
 }
 
 pub fn map_caret(position: usize, edits: &[ReplacedRange]) -> usize {
-    let mut shift = 0;
+    let mut shift: i64 = 0;
     for edit in edits {
         if position <= edit.from {
             break;
@@ -345,9 +345,9 @@ pub fn map_caret(position: usize, edits: &[ReplacedRange]) -> usize {
         if position <= edit.to {
             return edit.new_to;
         }
-        shift = edit.new_to - edit.to;
+        shift = edit.new_to as i64 - edit.to as i64;
     }
-    position + shift
+    (position as i64 + shift).max(0) as usize
 }
 
 pub fn map_caret_through(position: usize, passes: &[&[ReplacedRange]]) -> usize {
@@ -868,6 +868,66 @@ mod tests {
         assert_eq!(map_caret(4, &edits), 10);
         assert_eq!(map_caret(6, &edits), 10);
         assert_eq!(map_caret(8, &edits), 12);
+    }
+
+    #[test]
+    fn map_caret_survives_a_replacement_shorter_than_its_code() {
+        let shrinking = [ReplacedRange {
+            from: 0,
+            to: 10,
+            new_from: 0,
+            new_to: 2,
+        }];
+        assert_eq!(map_caret(10, &shrinking), 2);
+        assert_eq!(map_caret(12, &shrinking), 4);
+        assert_eq!(map_caret(11, &shrinking), 3);
+    }
+
+    #[test]
+    fn map_caret_survives_a_replacement_longer_than_its_code() {
+        let growing = [ReplacedRange {
+            from: 0,
+            to: 4,
+            new_from: 0,
+            new_to: 20,
+        }];
+        assert_eq!(map_caret(4, &growing), 20);
+        assert_eq!(map_caret(6, &growing), 22);
+    }
+
+    #[test]
+    fn map_caret_handles_shrinking_and_growing_edits_in_one_pass() {
+        let edits = [
+            ReplacedRange {
+                from: 1,
+                to: 5,
+                new_from: 1,
+                new_to: 3,
+            },
+            ReplacedRange {
+                from: 6,
+                to: 10,
+                new_from: 4,
+                new_to: 9,
+            },
+        ];
+        assert_eq!(map_caret(5, &edits), 3);
+        assert_eq!(map_caret(10, &edits), 9);
+        assert_eq!(map_caret(12, &edits), 11);
+    }
+
+    #[test]
+    fn map_caret_through_a_real_expansion_never_panics() {
+        let set = CodeReplacementSet::merged(
+            &[parse_code_replacement_file("long\tALLSVENSKAN\nab\tx")],
+            None,
+            None,
+        );
+        let expansion = expand_code_replacements("=long= and =ab=", &set, None);
+        assert_eq!(expansion.text, "ALLSVENSKAN and x");
+        for position in 0.."=long= and =ab=".len() + 1 {
+            let _ = map_caret(position, &expansion.edits);
+        }
     }
 
     #[test]

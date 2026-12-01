@@ -3,7 +3,7 @@ use std::sync::{Condvar, Mutex};
 
 use rune::Pixels;
 
-use super::{LoupeEvent, Shared, lock};
+use super::{LoaderEvent, Shared, lock};
 use crate::decode;
 use crate::error::{AppError, describe};
 use crate::library::Item;
@@ -16,15 +16,23 @@ pub(crate) struct LoupeTextures {
     pub(crate) full: Pixels,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoupeResolution {
+    Screen,
+    Full,
+}
+
+#[derive(Clone)]
 pub(crate) struct LoupeRequest {
     pub(crate) index: usize,
     pub(crate) textures: LoupeTextures,
+    pub(crate) resolution: LoupeResolution,
     pub(crate) is_new: bool,
 }
 
 #[derive(Default)]
 struct Pending {
-    in_priority_order: Vec<(usize, LoupeTextures)>,
+    in_priority_order: Vec<LoupeRequest>,
     wanted: HashSet<usize>,
     closed: bool,
 }
@@ -41,19 +49,19 @@ impl Queue {
         let not_started: HashSet<usize> = pending
             .in_priority_order
             .iter()
-            .map(|(index, _)| *index)
+            .map(|request| request.index)
             .collect();
         pending.wanted = requests.iter().map(|request| request.index).collect();
         pending.in_priority_order = requests
             .iter()
             .filter(|request| request.is_new || not_started.contains(&request.index))
-            .map(|request| (request.index, request.textures.clone()))
+            .cloned()
             .collect();
         drop(pending);
         self.ready.notify_all();
     }
 
-    fn take_first(&self) -> Option<(usize, LoupeTextures)> {
+    fn take_first(&self) -> Option<LoupeRequest> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
@@ -80,32 +88,47 @@ impl Queue {
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some((index, textures)) = shared.loupe.take_first() {
-        decode_into(shared, index, &textures, || shared.loupe.still_wants(index));
+    while let Some(request) = shared.loupe.take_first() {
+        decode_into(shared, &request, || shared.loupe.still_wants(request.index));
     }
 }
 
 pub(super) fn decode_into(
     shared: &Shared,
-    index: usize,
-    textures: &LoupeTextures,
+    request: &LoupeRequest,
     still_wanted: impl Fn() -> bool,
 ) {
+    let index = request.index;
     let Some(item) = shared.items.get(index) else {
         return;
     };
-    match show_preview_then_full(item, textures, still_wanted) {
-        Ok(Some((width, height))) => shared.publish(LoupeEvent::FullDecoded {
+    let outcome = match request.resolution {
+        LoupeResolution::Screen => show_screen_size(item, &request.textures).map(|()| None),
+        LoupeResolution::Full => show_preview_then_full(item, &request.textures, still_wanted),
+    };
+    match outcome {
+        Ok(Some((width, height))) => shared.publish(LoaderEvent::FullDecoded {
             index,
             width,
             height,
         }),
-        Ok(None) => {}
-        Err(error) => shared.publish(LoupeEvent::Failed {
+        Ok(None) => shared.publish(LoaderEvent::PictureShapeChanged),
+        Err(error) => shared.publish(LoaderEvent::Failed {
             index,
             reason: describe(&error),
         }),
     }
+}
+
+fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
+    let screen = match item.preview()? {
+        Some(preview) => preview,
+        None => decode::scaled_copy(&item.full()?, SCREEN_EDGE)?,
+    };
+    textures
+        .screen
+        .set(screen.width, screen.height, screen.pixels);
+    Ok(())
 }
 
 fn show_preview_then_full(
@@ -145,17 +168,23 @@ mod tests {
         loader.want_loupe(&[LoupeRequest {
             index: 0,
             textures: textures.clone(),
+            resolution: LoupeResolution::Full,
             is_new: true,
         }]);
 
         let mut events = Vec::new();
         wait_until("full image", || {
-            events.extend(loader.take_events());
+            events.extend(
+                loader
+                    .take_events()
+                    .into_iter()
+                    .filter(|event| matches!(event, LoaderEvent::FullDecoded { .. })),
+            );
             !events.is_empty()
         });
         assert!(matches!(
             events[0],
-            LoupeEvent::FullDecoded {
+            LoaderEvent::FullDecoded {
                 index: 0,
                 width: 6048,
                 height: 4024

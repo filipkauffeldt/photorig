@@ -1,0 +1,95 @@
+use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, row};
+use rune_kit::{Button, ButtonVariant, SegmentedControl, TextInput};
+
+use super::setting_row;
+use crate::settings::PairFile;
+use crate::state::State;
+use crate::theme::{self, kit, space};
+
+const PAIR_FILES: [PairFile; 2] = [PairFile::Raw, PairFile::Jpeg];
+
+pub(super) fn editor_settings(state: &State) -> El {
+    col()
+        .w_full()
+        .gap(space::M)
+        .child(setting_row("Application", application_field(state)))
+        .child(setting_row("Arguments", arguments_field(state)))
+        .child(setting_row("RAW + JPEG", pair_file_choice(state)))
+}
+
+fn application_field(state: &State) -> El {
+    let input = TextInput::new(&state.settings_window.editor_command)
+        .label("Application")
+        .placeholder("System default")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.settings_window.editor_command)
+        .on_change(|state: &mut State, _: &mut Tx| {
+            let command = state.settings_window.editor_command.text.clone();
+            state.set_editor_command(command);
+        })
+        .build(kit());
+    let browse = Button::new("Browse")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|_: &mut State, transaction: &mut Tx| choose_application(transaction))
+        .build(kit())
+        .key("editor-browse");
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::M)
+        .center_y()
+        .child(el().key("editor-command").grow(1.0).child(input))
+        .child(browse)
+}
+
+fn choose_application(transaction: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Editor".into(),
+        ..FileDialogOptions::default()
+    };
+    transaction.open_file(options, |state: &mut State, chosen, transaction| {
+        transaction.instant();
+        match chosen {
+            Ok(Some(path)) => {
+                let command = path.display().to_string();
+                state.settings_window.editor_command = TextEdit::new(&command);
+                state.set_editor_command(command);
+            }
+            Ok(None) => {}
+            Err(error) => state.report_problem("File dialog failed", &error),
+        }
+    });
+}
+
+fn arguments_field(state: &State) -> El {
+    let input = TextInput::new(&state.settings_window.editor_arguments)
+        .label("Arguments")
+        .placeholder("{files}")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.settings_window.editor_arguments)
+        .on_change(|state: &mut State, _: &mut Tx| {
+            let arguments = state.settings_window.editor_arguments.text.clone();
+            state.set_editor_arguments(arguments);
+        })
+        .build(kit());
+    el().key("editor-arguments")
+        .grow(1.0)
+        .min_w(0.0)
+        .child(input)
+}
+
+fn pair_file_choice(state: &State) -> El {
+    let selected = PAIR_FILES
+        .iter()
+        .position(|&send| send == state.settings.editor.send);
+    SegmentedControl::new(&["RAW", "JPEG"], selected)
+        .label("File to send")
+        .fit()
+        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
+            transaction.instant();
+            if let Some(&send) = PAIR_FILES.get(picked) {
+                state.set_editor_pair_file(send);
+            }
+        })
+        .build(theme::segmented_kit())
+}

@@ -6,12 +6,11 @@ use cull_core::MetadataFields;
 
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
-use crate::iim::{decode_iim, encode_iim, iptc_resources};
+use crate::iim::{decode_iim, encode_iim_merged, iptc_resources};
 use crate::jpeg::{JpegMetadataEmbed, embed_metadata, read_jpeg_segments};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
 use crate::xmp::{
-    PhotoMetadata, merge_metadata, new_document, packet_for, parse_xmp, read_metadata,
-    serialize_packet,
+    PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,
 };
 
 pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
@@ -76,11 +75,7 @@ fn read_jpeg_metadata(path: &Path) -> Result<PhotoMetadata> {
         }
         None => PhotoMetadata::default(),
     };
-    let resources = segments.photoshop_resources()?;
-    let mut iim_blocks = Vec::new();
-    for resource_data in iptc_resources(&resources) {
-        iim_blocks.extend(resource_data.iter().copied());
-    }
+    let iim_blocks = concatenated_iim_blocks(&segments)?;
     if !iim_blocks.is_empty() {
         let iim_fields = decode_iim(&iim_blocks)?;
         fill_fields_missing_in_xmp(&mut metadata.fields, &iim_fields);
@@ -106,9 +101,13 @@ fn write_jpeg_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
             path: path.display().to_string(),
         });
     }
+    let existing_segments = read_jpeg_segments(fs::File::open(path)?)?;
+    let mut document = existing_packet_document(&existing_segments);
+    merge_metadata(&mut document, metadata);
+    let existing_iim = concatenated_iim_blocks(&existing_segments)?;
     let embed = JpegMetadataEmbed {
-        xmp_packet: packet_for(metadata).into_bytes(),
-        iim_block: encode_iim(&metadata.fields)?,
+        xmp_packet: serialize_packet(&document).into_bytes(),
+        iim_block: encode_iim_merged(&metadata.fields, &existing_iim)?,
     };
     let part_path = part_path_for(path);
     {
@@ -119,6 +118,21 @@ fn write_jpeg_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
     }
     fs::rename(&part_path, path)?;
     Ok(())
+}
+
+fn existing_packet_document(segments: &crate::jpeg::JpegSegments) -> crate::xml::XmlElement {
+    let parseable_packet = segments
+        .xmp_packet()
+        .and_then(|packet| parse_xmp(&String::from_utf8_lossy(packet)).ok());
+    parseable_packet.unwrap_or_else(new_document)
+}
+
+fn concatenated_iim_blocks(segments: &crate::jpeg::JpegSegments) -> Result<Vec<u8>> {
+    let mut iim_blocks = Vec::new();
+    for resource_data in iptc_resources(&segments.photoshop_resources()?) {
+        iim_blocks.extend(resource_data.iter().copied());
+    }
+    Ok(iim_blocks)
 }
 
 fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -176,6 +190,8 @@ mod tests {
             rating: Rating(4),
             label: Some(ColorLabel::Green),
             tagged: true,
+            raw_rating: None,
+            raw_label: None,
         }
     }
 
@@ -287,5 +303,160 @@ mod tests {
         fs::write(&raw_path, b"not really a nef").unwrap();
         fs::write(directory.path().join("broken.xmp"), b"<x:xmpmeta").unwrap();
         assert!(read_photo_metadata(&raw_path).is_err());
+    }
+
+    const PRESERVATION_PACKET: &str = r###"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">
+ <rdf:RDF>
+  <rdf:Description rdf:about="">
+   <xmp:Rating>-1</xmp:Rating>
+   <xmp:Label>Select</xmp:Label>
+   <photoshop:City>Göteborg</photoshop:City>
+   <photoshop:Headline>Keep me</photoshop:Headline>
+   <photomechanic:Tagged>True</photomechanic:Tagged>
+   <crs:Exposure2012>+0.35</crs:Exposure2012>
+   <crs:Presence><crs:Clarity>5</crs:Clarity></crs:Presence>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"###;
+
+    fn iim_dataset(record: u8, dataset: u8, data: &[u8]) -> Vec<u8> {
+        let mut block = vec![0x1c, record, dataset];
+        block.extend_from_slice(&(data.len() as u16).to_be_bytes());
+        block.extend_from_slice(data);
+        block
+    }
+
+    #[test]
+    fn editing_one_field_of_a_sidecar_preserves_every_other_property() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("sample.NEF");
+        fs::write(&raw_path, b"a raw file").unwrap();
+        fs::write(directory.path().join("sample.xmp"), PRESERVATION_PACKET).unwrap();
+
+        let mut metadata = read_photo_metadata(&raw_path).unwrap();
+        assert_eq!(metadata.rating, Rating(0));
+        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
+        assert!(metadata.tagged);
+        metadata.fields.city = Some("Stockholm".to_owned());
+        write_photo_metadata(&raw_path, &metadata).unwrap();
+
+        let sidecar = fs::read_to_string(directory.path().join("sample.xmp")).unwrap();
+        assert!(sidecar.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(sidecar.contains("<xmp:Label>Select</xmp:Label>"));
+        assert!(sidecar.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
+        assert!(sidecar.contains("<photomechanic:Tagged>True</photomechanic:Tagged>"));
+        assert!(sidecar.contains("<crs:Exposure2012>+0.35</crs:Exposure2012>"));
+        assert!(sidecar.contains("<photoshop:City>Stockholm</photoshop:City>"));
+        assert!(!sidecar.contains("G\u{f6}teborg"));
+
+        let read_back = read_photo_metadata(&raw_path).unwrap();
+        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
+        assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
+        assert!(read_back.tagged);
+    }
+
+    #[test]
+    fn editing_one_field_of_a_jpeg_preserves_every_other_property() {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("sample.jpg");
+        let jpeg =
+            crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(PRESERVATION_PACKET.as_bytes());
+        fs::write(&jpeg_path, jpeg).unwrap();
+
+        let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
+        metadata.fields.city = Some("Stockholm".to_owned());
+        write_photo_metadata(&jpeg_path, &metadata).unwrap();
+
+        let segments =
+            crate::jpeg::read_jpeg_segments(fs::File::open(&jpeg_path).unwrap()).unwrap();
+        let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
+        assert!(packet.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(packet.contains("<xmp:Label>Select</xmp:Label>"));
+        assert!(packet.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
+        assert!(packet.contains("<crs:Exposure2012>+0.35</crs:Exposure2012>"));
+        assert!(packet.contains("<photoshop:City>Stockholm</photoshop:City>"));
+        assert!(!packet.contains("G\u{f6}teborg"));
+
+        let read_back = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
+        assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
+    }
+
+    #[test]
+    fn editing_one_field_of_a_jpeg_keeps_unknown_iim_datasets_and_the_digest_is_dropped() {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("sample.jpg");
+        let mut iim = iim_dataset(1, 90, crate::iim::UTF8_MARKER);
+        iim.extend_from_slice(&iim_dataset(2, 0, &[0x00, 0x04]));
+        iim.extend_from_slice(&iim_dataset(2, 25, b"football"));
+        iim.extend_from_slice(&iim_dataset(2, 22, b"FIXTURE"));
+        iim.extend_from_slice(&iim_dataset(2, 90, "Malm\u{f6}".as_bytes()));
+        let digest = crate::iim::ImageResource {
+            id: 0x0425,
+            name: Vec::new(),
+            data: vec![0xaa, 0xbb, 0xcc, 0xdd],
+        };
+        let mut jpeg = vec![0xff, 0xd8];
+        crate::jpeg::tests_support::push_segment(&mut jpeg, 0xe0, b"JFIF\x00");
+        crate::jpeg::tests_support::push_segment(
+            &mut jpeg,
+            0xed,
+            &crate::jpeg::tests_support::build_app13(&[digest, crate::iim::iim_resource(&iim)]),
+        );
+        crate::jpeg::tests_support::push_segment(&mut jpeg, 0xda, &[0, 4, 1, 0x3f, 0x00]);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        fs::write(&jpeg_path, jpeg).unwrap();
+
+        let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(metadata.fields.city.as_deref(), Some("Malm\u{f6}"));
+        assert_eq!(metadata.fields.keywords, ["football"]);
+        metadata.fields.city = Some("Stockholm".to_owned());
+        write_photo_metadata(&jpeg_path, &metadata).unwrap();
+
+        let segments =
+            crate::jpeg::read_jpeg_segments(fs::File::open(&jpeg_path).unwrap()).unwrap();
+        let resources = segments.photoshop_resources().unwrap();
+        assert!(!resources.iter().any(|resource| resource.id == 0x0425));
+        let mut merged_iim = Vec::new();
+        for resource_data in crate::iim::iptc_resources(&resources) {
+            merged_iim.extend(resource_data.iter().copied());
+        }
+        let datasets = crate::iim::parse_datasets(&merged_iim).unwrap();
+        let fixture = datasets
+            .iter()
+            .find(|(record, dataset, _)| (*record, *dataset) == (2, 22))
+            .expect("the unknown dataset kept as is");
+        assert_eq!(fixture.2, b"FIXTURE".to_vec());
+        let keywords = datasets
+            .iter()
+            .find(|(record, dataset, _)| (*record, *dataset) == (2, 25))
+            .expect("the untouched keywords dataset");
+        assert_eq!(keywords.2, b"football".to_vec());
+        let read_back = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
+        assert_eq!(read_back.fields.keywords, ["football"]);
+    }
+
+    #[test]
+    fn clearing_a_field_removes_it_from_the_sidecar() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("sample.NEF");
+        fs::write(&raw_path, b"a raw file").unwrap();
+        fs::write(directory.path().join("sample.xmp"), PRESERVATION_PACKET).unwrap();
+
+        let mut metadata = read_photo_metadata(&raw_path).unwrap();
+        metadata.fields.headline = None;
+        write_photo_metadata(&raw_path, &metadata).unwrap();
+
+        let sidecar = fs::read_to_string(directory.path().join("sample.xmp")).unwrap();
+        assert!(!sidecar.contains("photoshop:Headline"));
+        assert!(sidecar.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(sidecar.contains("<xmp:Label>Select</xmp:Label>"));
     }
 }
