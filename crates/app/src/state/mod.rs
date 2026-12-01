@@ -40,7 +40,7 @@ use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
-use crate::settings::Settings;
+use crate::settings::{PanelEdge, Settings};
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
@@ -207,10 +207,10 @@ impl State {
         let panels = self.settings.panels;
         let mut width = self.grid.width;
         if !panels.sidebar {
-            width -= size::SIDEBAR - size::INSET;
+            width -= self.panel_length(PanelEdge::Sidebar) - size::INSET;
         }
         if !panels.metadata {
-            width -= size::INSPECTOR + size::HAIRLINE;
+            width -= self.panel_length(PanelEdge::Metadata) + size::HANDLE;
         }
         width
     }

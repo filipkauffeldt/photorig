@@ -5,6 +5,7 @@ use rune_theme_opencode::icons;
 
 use super::cards;
 use super::marks::grouped_thousands;
+use crate::settings::PanelEdge;
 use crate::state::{Overlay, RecentFolder, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::queued_upload_count;
@@ -12,7 +13,7 @@ use crate::upload::queued_upload_count;
 pub(super) fn sidebar(state: &State) -> El {
     col()
         .key("sidebar")
-        .w(size::SIDEBAR)
+        .w(state.panel_length(PanelEdge::Sidebar))
         .h_full()
         .px(space::L)
         .pt(space::S)

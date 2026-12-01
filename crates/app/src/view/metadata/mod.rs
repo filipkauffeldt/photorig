@@ -9,8 +9,9 @@ use rune::{El, ScrollSpec, col};
 use crate::metadata::{
     ALWAYS_SHOWN, Field, FoldedGroup, Shared, differs_from_template, field_text, shared,
 };
+use crate::settings::PanelEdge;
 use crate::state::State;
-use crate::theme::{size, space};
+use crate::theme::space;
 
 struct Panel<'state> {
     state: &'state State,
@@ -41,7 +42,7 @@ impl Panel<'_> {
 pub(super) fn metadata_sidebar(state: &State) -> El {
     let sidebar = col()
         .key("inspector")
-        .w(size::INSPECTOR)
+        .w(state.panel_length(PanelEdge::Metadata))
         .h_full()
         .scroll(ScrollSpec {
             stick_bottom: false,

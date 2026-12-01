@@ -1,3 +1,4 @@
+use crate::settings::PanelEdge;
 use cull_core::Action;
 use rune::Key;
 
@@ -82,4 +83,124 @@ fn no_shortcut_hint_is_shown_outside_the_shortcut_list() {
     }
 
     assert!(!app.shows_text("Panels"));
+}
+
+fn drag_handle(app: &mut Harness, key: &str, (dx, dy): (f32, f32)) {
+    let (x, y) = app.position(key);
+    app.runtime.pointer_move(x, y);
+    app.runtime.pointer_down(x, y);
+    app.runtime.pointer_move(x + dx / 2.0, y + dy / 2.0);
+    app.runtime.pointer_move(x + dx, y + dy);
+    app.runtime.pointer_up(x + dx, y + dy);
+    app.settle();
+}
+
+fn width_of(app: &Harness, key: &str) -> f32 {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"))
+        .rect[2]
+}
+
+fn height_of(app: &Harness, key: &str) -> f32 {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"))
+        .rect[3]
+}
+
+#[test]
+fn dragging_the_sidebar_edge_resizes_it_within_limits_and_remembers_it() {
+    let mut app = synthetic(50);
+    assert_eq!(
+        width_of(&app, "sidebar"),
+        PanelEdge::Sidebar.default_length()
+    );
+
+    drag_handle(&mut app, "resize-sidebar", (60.0, 0.0));
+    assert_eq!(
+        width_of(&app, "sidebar"),
+        PanelEdge::Sidebar.default_length() + 60.0
+    );
+    assert!(app.saved_settings().contains("sidebar_width = 292"));
+    drag_handle(&mut app, "resize-sidebar", (-900.0, 0.0));
+
+    assert_eq!(
+        width_of(&app, "sidebar"),
+        *PanelEdge::Sidebar.lengths().start()
+    );
+}
+
+#[test]
+fn dragging_the_metadata_edge_toward_the_grid_widens_the_inspector_and_shrinks_the_grid() {
+    let mut app = synthetic(50);
+    let grid_before = width_of(&app, "grid");
+
+    drag_handle(&mut app, "resize-metadata", (-80.0, 0.0));
+
+    assert_eq!(
+        width_of(&app, "inspector"),
+        PanelEdge::Metadata.default_length() + 80.0
+    );
+    assert!(width_of(&app, "grid") < grid_before);
+}
+
+#[test]
+fn the_filmstrip_grows_when_its_edge_is_dragged_up_and_its_thumbnails_scale() {
+    let mut app = synthetic(50);
+    app.type_text("e");
+    let strip_before = height_of(&app, "filmstrip");
+    let frame_before = height_of(&app, "s0");
+
+    drag_handle(&mut app, "resize-filmstrip", (0.0, -50.0));
+
+    assert_eq!(height_of(&app, "filmstrip"), strip_before + 50.0);
+    assert!(height_of(&app, "s0") > frame_before + 40.0);
+}
+
+#[test]
+fn a_double_click_on_an_edge_puts_the_panel_back() {
+    let mut app = synthetic(50);
+    drag_handle(&mut app, "resize-sidebar", (50.0, 0.0));
+
+    app.click("resize-sidebar");
+    app.click("resize-sidebar");
+
+    assert_eq!(
+        width_of(&app, "sidebar"),
+        PanelEdge::Sidebar.default_length()
+    );
+}
+
+#[test]
+fn panel_sizes_come_back_after_a_restart() {
+    let mut app = synthetic(50);
+    drag_handle(&mut app, "resize-sidebar", (40.0, 0.0));
+    drag_handle(&mut app, "resize-metadata", (-30.0, 0.0));
+    let Harness { runtime, config } = app;
+    drop(runtime);
+
+    let restarted = launch_with_config(Options::default(), config);
+
+    assert_eq!(
+        width_of(&restarted, "sidebar"),
+        PanelEdge::Sidebar.default_length() + 40.0
+    );
+    assert_eq!(
+        width_of(&restarted, "inspector"),
+        PanelEdge::Metadata.default_length() + 30.0
+    );
+}
+
+#[test]
+fn a_collapsed_sidebar_has_no_edge_to_drag() {
+    let mut app = synthetic(50);
+
+    app.click("toggle-sidebar");
+
+    assert!(!app.shows("resize-sidebar"));
 }
