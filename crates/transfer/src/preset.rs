@@ -55,6 +55,8 @@ pub struct DestinationPreset {
     pub passive_mode: bool,
     #[serde(default)]
     pub auth: AuthMethod,
+    #[serde(default)]
+    pub pinned_certificate: Option<String>,
 }
 
 impl DestinationPreset {
@@ -74,6 +76,14 @@ impl DestinationPreset {
         if self.protocol != Protocol::Sftp && matches!(self.auth, AuthMethod::KeyFile { .. }) {
             return Err(TransferError::PresetAuthUnsupported {
                 name: self.name.clone(),
+            });
+        }
+        if let Some(fingerprint) = &self.pinned_certificate
+            && !is_sha256_fingerprint(fingerprint)
+        {
+            return Err(TransferError::PinnedCertificateInvalid {
+                name: self.name.clone(),
+                fingerprint: fingerprint.clone(),
             });
         }
         Ok(())
@@ -97,8 +107,13 @@ impl DestinationPreset {
             remote_directory: self.remote_directory.clone(),
             passive_mode: self.passive_mode,
             credential,
+            pinned_certificate: self.pinned_certificate.clone(),
         })
     }
+}
+
+pub fn is_sha256_fingerprint(fingerprint: &str) -> bool {
+    fingerprint.len() == 64 && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn passive_mode_by_default() -> bool {
@@ -200,6 +215,7 @@ mod tests {
             remote_directory: "/incoming/{date}".into(),
             passive_mode: true,
             auth: AuthMethod::Password,
+            pinned_certificate: None,
         }
     }
 
@@ -259,6 +275,7 @@ mod tests {
             auth: AuthMethod::KeyFile {
                 path: "/home/photographer/keys/id_ed25519".into(),
             },
+            pinned_certificate: None,
         };
         let destination = preset.resolve().unwrap();
         assert_eq!(destination.port, 2222);
@@ -283,6 +300,7 @@ mod tests {
             auth: AuthMethod::KeyFile {
                 path: "~/.ssh/id_ed25519".into(),
             },
+            pinned_certificate: None,
         }
         .validate()
         .unwrap_err();
@@ -319,6 +337,7 @@ mod tests {
             auth: AuthMethod::KeyFile {
                 path: "~/.ssh/id_ed25519".into(),
             },
+            pinned_certificate: None,
         };
         let credential = preset.resolve().unwrap().credential;
         match (credential, dirs::home_dir()) {
@@ -330,5 +349,62 @@ mod tests {
             }
             other => panic!("expected a key file credential, got {other:?}"),
         }
+    }
+
+    const SAMPLE_FINGERPRINT: &str =
+        "a3f5c3e0d6c9f7b1e4a2d8c6b0a9d7e5f3c1b8a6d4c2e0f8a6b4d2c0e8f6a4b2";
+
+    #[test]
+    fn a_pinned_certificate_round_trips_through_toml_and_resolves() {
+        let preset = DestinationPreset {
+            pinned_certificate: Some(SAMPLE_FINGERPRINT.into()),
+            ..wire_preset()
+        };
+        let file = PresetFile {
+            presets: vec![preset],
+        };
+        let text = file.to_toml();
+        assert!(text.contains(&format!("pinned-certificate = \"{SAMPLE_FINGERPRINT}\"")));
+        assert_eq!(PresetFile::from_toml(&text).unwrap(), file);
+        let destination = file.presets[0].resolve().unwrap();
+        assert_eq!(
+            destination.pinned_certificate.as_deref(),
+            Some(SAMPLE_FINGERPRINT)
+        );
+    }
+
+    #[test]
+    fn an_unpinned_preset_omits_the_field_from_toml() {
+        let text = PresetFile {
+            presets: vec![wire_preset()],
+        }
+        .to_toml();
+        assert!(!text.contains("pinned-certificate"));
+    }
+
+    #[test]
+    fn an_invalid_pinned_fingerprint_is_rejected() {
+        for fingerprint in ["", "a3f5", "z".repeat(64).as_str()] {
+            let failure = DestinationPreset {
+                pinned_certificate: Some(fingerprint.into()),
+                ..wire_preset()
+            }
+            .validate()
+            .unwrap_err();
+            assert!(
+                matches!(failure, TransferError::PinnedCertificateInvalid { .. }),
+                "expected {fingerprint:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn a_valid_fingerprint_passes_validation() {
+        DestinationPreset {
+            pinned_certificate: Some(SAMPLE_FINGERPRINT.to_ascii_uppercase()),
+            ..wire_preset()
+        }
+        .validate()
+        .unwrap();
     }
 }

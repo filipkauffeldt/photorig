@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use cull_core::MetadataFields;
+use cull_core::{ColorLabel, MetadataFields};
 use serde::{Deserialize, Serialize};
 
 use crate::codes::CodeReplacementSet;
@@ -8,7 +8,9 @@ use crate::error::{MetaError, Result};
 use crate::expand::expand_codes_then_variables;
 use crate::fields::{self, FieldName, FieldValue};
 use crate::variables::ExpansionContext;
-use crate::xmp::{parse_xmp, read_metadata};
+use crate::xmp::{
+    parse_xmp, photomechanic_marks_to_apply, preserved_creator_contact_info, read_metadata,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -35,8 +37,16 @@ pub struct TemplateEntry {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetadataTemplate {
-    #[serde(rename = "entry")]
+    #[serde(rename = "entry", default)]
     pub entries: Vec<TemplateEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<ColorLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagged: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserved_xmp: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +54,10 @@ pub struct TemplateApplication {
     pub fields: MetadataFields,
     pub overwritten: MetadataFields,
     pub unresolved: Vec<String>,
+    pub rating: Option<u8>,
+    pub label: Option<ColorLabel>,
+    pub tagged: Option<bool>,
+    pub preserved_xmp: Option<String>,
 }
 
 impl MetadataTemplate {
@@ -58,7 +72,10 @@ impl MetadataTemplate {
             }
             entries.push(TemplateEntry { field, mode, value });
         }
-        MetadataTemplate { entries }
+        MetadataTemplate {
+            entries,
+            ..MetadataTemplate::default()
+        }
     }
 
     pub fn to_toml(&self) -> Result<String> {
@@ -90,6 +107,17 @@ pub fn load_template_file(path: &Path) -> Result<MetadataTemplate> {
     })
 }
 
+pub fn load_template(path: &Path, mode: FieldMode) -> Result<MetadataTemplate> {
+    let is_photomechanic = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("xmp"));
+    if is_photomechanic {
+        import_photomechanic_template(path, mode)
+    } else {
+        load_template_file(path)
+    }
+}
+
 pub fn import_photomechanic_template(path: &Path, mode: FieldMode) -> Result<MetadataTemplate> {
     let packet = std::fs::read_to_string(path).map_err(|failure| MetaError::TemplateInvalid {
         path: path.display().to_string(),
@@ -100,7 +128,13 @@ pub fn import_photomechanic_template(path: &Path, mode: FieldMode) -> Result<Met
         message: failure.to_string(),
     })?;
     let metadata = read_metadata(&document);
-    Ok(MetadataTemplate::from_fields(&metadata.fields, mode))
+    let marks = photomechanic_marks_to_apply(&document, &metadata);
+    let mut template = MetadataTemplate::from_fields(&metadata.fields, mode);
+    template.rating = marks.rating;
+    template.label = marks.label;
+    template.tagged = marks.tagged;
+    template.preserved_xmp = preserved_creator_contact_info(&document);
+    Ok(template)
 }
 
 pub fn apply_template(
@@ -129,6 +163,10 @@ pub fn apply_template(
         fields,
         overwritten,
         unresolved,
+        rating: template.rating,
+        label: template.label,
+        tagged: template.tagged,
+        preserved_xmp: template.preserved_xmp.clone(),
     }
 }
 
@@ -475,7 +513,8 @@ mod tests {
                         mode: FieldMode::FillEmpty,
                         value: TemplateValue::Text("Stockholm".to_owned()),
                     },
-                ]
+                ],
+                ..MetadataTemplate::default()
             }
         );
     }

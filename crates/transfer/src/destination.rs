@@ -18,6 +18,7 @@ pub struct ResolvedDestination {
     pub remote_directory: String,
     pub passive_mode: bool,
     pub credential: Credential,
+    pub pinned_certificate: Option<String>,
 }
 
 impl ResolvedDestination {
@@ -38,6 +39,7 @@ impl ResolvedDestination {
             remote_directory: parsed.remote_directory,
             passive_mode: true,
             credential,
+            pinned_certificate: None,
         })
     }
 

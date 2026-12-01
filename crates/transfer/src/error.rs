@@ -46,6 +46,37 @@ pub enum TransferError {
         to: String,
         message: String,
     },
+    #[error(
+        "host key for {host} changed: remembered {remembered_fingerprint}, server presented {presented_fingerprint}"
+    )]
+    HostKeyChanged {
+        host: String,
+        remembered_fingerprint: String,
+        presented_fingerprint: String,
+    },
+    #[error("cannot read the known-hosts file {path}: {message}")]
+    KnownHostsUnreadable { path: String, message: String },
+    #[error("invalid known-hosts file {path}: {message}")]
+    KnownHostsInvalid { path: String, message: String },
+    #[error("cannot write the known-hosts file {path}: {message}")]
+    KnownHostsUnwritable { path: String, message: String },
+    #[error("cannot find the user config directory for the SFTP known-hosts store")]
+    KnownHostsStoreUnavailable,
+    #[error(
+        "the server certificate for {host} does not match the pinned fingerprint SHA-256 {expected_fingerprint}"
+    )]
+    PinnedCertificateMismatch {
+        host: String,
+        expected_fingerprint: String,
+    },
+    #[error("the preset {name} pins an invalid SHA-256 fingerprint: {fingerprint}")]
+    PinnedCertificateInvalid { name: String, fingerprint: String },
+    #[error(
+        "a certificate fingerprint can only be fetched for an FTPS destination, not {protocol}"
+    )]
+    FingerprintFetchUnsupported { protocol: &'static str },
+    #[error("the server {host} presented no certificate")]
+    ServerCertificateMissing { host: String },
     #[error("cannot open the local file {path}: {message}")]
     LocalFileUnreadable { path: String, message: String },
     #[error("the file name of {path} is not valid UTF-8")]

@@ -10,7 +10,8 @@ use crate::iim::{decode_iim, encode_iim_merged, iptc_resources};
 use crate::jpeg::{JpegMetadataEmbed, embed_metadata, read_jpeg_segments};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
 use crate::xmp::{
-    PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,
+    PhotoMetadata, merge_metadata, merge_preserved_fragment, new_document, parse_xmp,
+    read_metadata, serialize_packet,
 };
 
 pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
@@ -22,10 +23,22 @@ pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
 }
 
 pub fn write_photo_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
+    write_photo_metadata_with_preserved_xmp(path, metadata, None)
+}
+
+pub fn write_photo_metadata_with_preserved_xmp(
+    path: &Path,
+    metadata: &PhotoMetadata,
+    preserved_xmp: Option<&str>,
+) -> Result<()> {
     match metadata_target(path) {
-        MetadataTarget::Embedded if is_jpeg_path(path) => write_jpeg_metadata(path, metadata),
-        MetadataTarget::Embedded => write_xmp_file_metadata(path, metadata),
-        MetadataTarget::Sidecar(sidecar) => write_sidecar_metadata(&sidecar, metadata),
+        MetadataTarget::Embedded if is_jpeg_path(path) => {
+            write_jpeg_metadata(path, metadata, preserved_xmp)
+        }
+        MetadataTarget::Embedded => write_xmp_file_metadata(path, metadata, preserved_xmp),
+        MetadataTarget::Sidecar(sidecar) => {
+            write_xmp_file_metadata(&sidecar, metadata, preserved_xmp)
+        }
     }
 }
 
@@ -46,7 +59,11 @@ fn read_xmp_file_metadata(path: &Path) -> Result<PhotoMetadata> {
     Ok(read_metadata(&document))
 }
 
-fn write_xmp_file_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
+fn write_xmp_file_metadata(
+    path: &Path,
+    metadata: &PhotoMetadata,
+    preserved_xmp: Option<&str>,
+) -> Result<()> {
     let document = match path.exists() {
         true => {
             let packet = fs::read_to_string(path)?;
@@ -56,11 +73,18 @@ fn write_xmp_file_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> 
     };
     let mut merged = document;
     merge_metadata(&mut merged, metadata);
+    merge_preserved_xmp_into(&mut merged, preserved_xmp)?;
     write_bytes_atomically(path, serialize_packet(&merged).as_bytes())
 }
 
-fn write_sidecar_metadata(sidecar: &Path, metadata: &PhotoMetadata) -> Result<()> {
-    write_xmp_file_metadata(sidecar, metadata)
+fn merge_preserved_xmp_into(
+    document: &mut crate::xml::XmlElement,
+    preserved_xmp: Option<&str>,
+) -> Result<()> {
+    match preserved_xmp {
+        Some(preserved_xmp) => merge_preserved_fragment(document, preserved_xmp),
+        None => Ok(()),
+    }
 }
 
 fn read_jpeg_metadata(path: &Path) -> Result<PhotoMetadata> {
@@ -95,7 +119,11 @@ fn fill_fields_missing_in_xmp(xmp_fields: &mut MetadataFields, iim_fields: &Meta
     }
 }
 
-fn write_jpeg_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
+fn write_jpeg_metadata(
+    path: &Path,
+    metadata: &PhotoMetadata,
+    preserved_xmp: Option<&str>,
+) -> Result<()> {
     if !path.exists() {
         return Err(MetaError::MetadataMissing {
             path: path.display().to_string(),
@@ -104,6 +132,7 @@ fn write_jpeg_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
     let existing_segments = read_jpeg_segments(fs::File::open(path)?)?;
     let mut document = existing_packet_document(&existing_segments);
     merge_metadata(&mut document, metadata);
+    merge_preserved_xmp_into(&mut document, preserved_xmp)?;
     let existing_iim = concatenated_iim_blocks(&existing_segments)?;
     let embed = JpegMetadataEmbed {
         xmp_packet: serialize_packet(&document).into_bytes(),
@@ -459,5 +488,61 @@ mod tests {
         assert!(!sidecar.contains("photoshop:Headline"));
         assert!(sidecar.contains("<xmp:Rating>-1</xmp:Rating>"));
         assert!(sidecar.contains("<xmp:Label>Select</xmp:Label>"));
+    }
+
+    #[test]
+    fn explicitly_clearing_an_unrepresentable_rating_and_label_removes_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("sample.NEF");
+        fs::write(&raw_path, b"a raw file").unwrap();
+        fs::write(directory.path().join("sample.xmp"), PRESERVATION_PACKET).unwrap();
+
+        let mut metadata = read_photo_metadata(&raw_path).unwrap();
+        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
+        metadata.set_rating(Rating(0));
+        metadata.set_label(None);
+        write_photo_metadata(&raw_path, &metadata).unwrap();
+
+        let sidecar = fs::read_to_string(directory.path().join("sample.xmp")).unwrap();
+        assert!(!sidecar.contains("xmp:Rating"));
+        assert!(!sidecar.contains("xmp:Label"));
+        assert!(sidecar.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
+        assert!(sidecar.contains("<crs:Exposure2012>+0.35</crs:Exposure2012>"));
+
+        let read_back = read_photo_metadata(&raw_path).unwrap();
+        assert_eq!(read_back.rating, Rating(0));
+        assert_eq!(read_back.raw_rating, None);
+        assert_eq!(read_back.label, None);
+        assert_eq!(read_back.raw_label, None);
+    }
+
+    #[test]
+    fn explicitly_clearing_an_unrepresentable_rating_and_label_removes_them_from_a_jpeg() {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("sample.jpg");
+        let jpeg =
+            crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(PRESERVATION_PACKET.as_bytes());
+        fs::write(&jpeg_path, jpeg).unwrap();
+
+        let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
+        metadata.set_rating(Rating(0));
+        metadata.set_label(None);
+        write_photo_metadata(&jpeg_path, &metadata).unwrap();
+
+        let segments =
+            crate::jpeg::read_jpeg_segments(fs::File::open(&jpeg_path).unwrap()).unwrap();
+        let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
+        assert!(!packet.contains("xmp:Rating"));
+        assert!(!packet.contains("xmp:Label"));
+        assert!(packet.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
+
+        let read_back = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(read_back.rating, Rating(0));
+        assert_eq!(read_back.raw_rating, None);
+        assert_eq!(read_back.label, None);
+        assert_eq!(read_back.raw_label, None);
     }
 }

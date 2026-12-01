@@ -35,10 +35,12 @@ pub use paths::{
     MetadataTarget, extension_of, is_jpeg_path, is_raw_path, is_xmp_path, metadata_target,
     sidecar_path_for,
 };
-pub use photo::{read_photo_metadata, sidecar_of, write_photo_metadata};
+pub use photo::{
+    read_photo_metadata, sidecar_of, write_photo_metadata, write_photo_metadata_with_preserved_xmp,
+};
 pub use template::{
     FieldMode, MetadataTemplate, TemplateApplication, TemplateEntry, TemplateValue, apply_template,
-    import_photomechanic_template, load_template_file,
+    import_photomechanic_template, load_template, load_template_file,
 };
 pub use variables::{ExpansionContext, VariableExpansion, expand_variables};
 pub use xmp::{

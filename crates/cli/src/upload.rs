@@ -2,11 +2,13 @@ use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use cull_transfer::{
     AuthMethod, Credential, DestinationPreset, JobId, PresetFile, Protocol, QueueOptions,
-    ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue, keychain,
+    ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue,
+    ftps_certificate_fingerprint, keychain,
 };
 
 #[derive(clap::Args)]
@@ -87,6 +89,11 @@ enum PresetsCommand {
     },
     #[command(about = "Remove a preset and delete its keychain password")]
     Remove {
+        #[arg(required = true, help = "Preset name")]
+        name: String,
+    },
+    #[command(about = "Fetch an FTPS preset's certificate fingerprint and pin it")]
+    Trust {
         #[arg(required = true, help = "Preset name")]
         name: String,
     },
@@ -311,10 +318,12 @@ fn run_preset_command(command: PresetsCommand) -> Result<()> {
                 remote_directory,
                 passive_mode: !active,
                 auth,
+                pinned_certificate: None,
             };
             add_preset(&name, preset)
         }
         PresetsCommand::Remove { name } => remove_preset(&name),
+        PresetsCommand::Trust { name } => trust_preset(&name),
     }
 }
 
@@ -337,20 +346,26 @@ fn list_presets() -> Result<()> {
             AuthMethod::Password => "keychain".into(),
             AuthMethod::KeyFile { path } => path.clone(),
         };
+        let pin = if preset.pinned_certificate.is_some() {
+            " pinned"
+        } else {
+            ""
+        };
         let remote_directory = if resolved.remote_directory.is_empty() {
             "(login directory)".to_string()
         } else {
             resolved.remote_directory.clone()
         };
         println!(
-            "{:<16} {:<5} {}@{}:{}  {}  {}",
+            "{:<16} {:<5} {}@{}:{}  {}  {}{}",
             preset.name,
             protocol_label(resolved.protocol),
             resolved.username,
             resolved.host,
             resolved.port,
             remote_directory,
-            auth
+            auth,
+            pin
         );
     }
     Ok(())
@@ -375,6 +390,12 @@ fn add_preset(name: &str, preset: DestinationPreset) -> Result<()> {
     }
     let path = presets_path()?;
     let mut file = PresetFile::load(&path)?;
+    let pinned_certificate = file
+        .find(name)
+        .filter(|existing| existing.host == preset.host)
+        .and_then(|existing| existing.pinned_certificate.clone());
+    let mut preset = preset;
+    preset.pinned_certificate = pinned_certificate;
     file.upsert(preset);
     file.save(&path)?;
     println!("saved preset {name} in {}", path.display());
@@ -393,6 +414,47 @@ fn remove_preset(name: &str) -> Result<()> {
     }
     println!("removed preset {name}");
     Ok(())
+}
+
+fn trust_preset(name: &str) -> Result<()> {
+    let path = presets_path()?;
+    let mut file = PresetFile::load(&path)?;
+    let preset = file
+        .find(name)
+        .ok_or_else(|| anyhow!(TransferError::PresetNotFound { name: name.into() }))?
+        .clone();
+    if preset.protocol != Protocol::Ftps {
+        bail!("preset {name:?} is not an FTPS destination; only FTPS presets pin a certificate");
+    }
+    let destination = preset
+        .resolve()
+        .with_context(|| format!("resolving preset {name:?}"))?;
+    let fingerprint = ftps_certificate_fingerprint(&destination, Duration::from_secs(30))
+        .with_context(|| format!("fetching the certificate of {}", destination.host))?;
+    println!("certificate SHA-256 fingerprint of {}:", destination.host);
+    println!("{fingerprint}");
+    if !confirm(&format!(
+        "trust this certificate and pin it to preset {name}? [y/N] "
+    ))? {
+        println!("not pinned");
+        return Ok(());
+    }
+    let mut trusted = preset;
+    trusted.pinned_certificate = Some(fingerprint);
+    file.upsert(trusted);
+    file.save(&path)?;
+    println!("pinned the certificate of preset {name}");
+    Ok(())
+}
+
+fn confirm(prompt: &str) -> Result<bool> {
+    print!("{prompt}");
+    std::io::stdout().flush().ok();
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .with_context(|| "cannot read the confirmation from the terminal")?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 fn prompt_preset_password(name: &str) -> Result<String> {
