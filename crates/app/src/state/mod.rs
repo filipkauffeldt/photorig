@@ -30,6 +30,7 @@ mod toast;
 mod upload_commands;
 mod uploads;
 mod voice_memo;
+mod wheel_travel;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -77,6 +78,7 @@ pub(crate) use uploads::{UploadJobView, UploadMark, UploadPhase, Uploads};
 pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::Mark;
+pub(crate) use wheel_travel::WheelTravel;
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
@@ -109,6 +111,7 @@ pub(crate) struct State {
     pub(crate) selection: Selection,
     pub(crate) compare_panes: Vec<usize>,
     pub(crate) orientations: HashMap<usize, Orientation>,
+    pub(crate) wheel_travel: WheelTravel,
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
@@ -167,6 +170,7 @@ impl State {
             selection: Selection::default(),
             compare_panes: Vec::new(),
             orientations: HashMap::new(),
+            wheel_travel: WheelTravel::default(),
             search: Search::default(),
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
