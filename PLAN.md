@@ -300,6 +300,9 @@ Port logic into idiomatic Rust; don't copy its architecture.
   in-flight files per card).
 - Destination layout and renaming with variables (`{date}`, `{camera}`, `{card}`, `{seq}`,
   `{filename}`), sequence numbers that continue across cards in one session, collision safety.
+- **Renaming is optional and off by default:** files keep their camera names. A Rename toggle
+  enables the rename template; the folder template is optional too (empty = straight into the
+  destination). A name clash only adds a numeric suffix.
 - **Ingest options** (per ingest, remembered): file types RAW / JPEG / All; lock state
   Locked only / Unlocked only / All (camera-protected files carry the read-only attribute);
   **incremental ingest**, i.e. skip what the ledger says was already copied (on by default).
