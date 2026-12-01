@@ -1,0 +1,582 @@
+use cull_core::MetadataFields;
+
+use crate::error::{MetaError, Result};
+
+pub const UTF8_MARKER: &[u8] = b"\x1b%G";
+const RECORD_VERSION: &[u8] = &[0x00, 0x04];
+const UTF8_CODED_CHARACTER_SET: (u8, u8) = (1, 90);
+const RECORD_VERSION_DATASET: (u8, u8) = (2, 0);
+const OBJECT_NAME: (u8, u8) = (2, 5);
+const URGENCY: (u8, u8) = (2, 10);
+const CATEGORY: (u8, u8) = (2, 15);
+const SUPPLEMENTAL_CATEGORIES: (u8, u8) = (2, 20);
+const KEYWORDS: (u8, u8) = (2, 25);
+const SPECIAL_INSTRUCTIONS: (u8, u8) = (2, 40);
+const DATE_CREATED: (u8, u8) = (2, 55);
+const TIME_CREATED: (u8, u8) = (2, 60);
+const BY_LINE: (u8, u8) = (2, 80);
+const BY_LINE_TITLE: (u8, u8) = (2, 85);
+const CITY: (u8, u8) = (2, 90);
+const SUB_LOCATION: (u8, u8) = (2, 92);
+const PROVINCE_STATE: (u8, u8) = (2, 95);
+const COUNTRY_CODE: (u8, u8) = (2, 100);
+const COUNTRY: (u8, u8) = (2, 101);
+const TRANSMISSION_REFERENCE: (u8, u8) = (2, 103);
+const HEADLINE: (u8, u8) = (2, 105);
+const CREDIT: (u8, u8) = (2, 110);
+const SOURCE: (u8, u8) = (2, 115);
+const COPYRIGHT_NOTICE: (u8, u8) = (2, 116);
+const CAPTION: (u8, u8) = (2, 120);
+const WRITER_EDITOR: (u8, u8) = (2, 122);
+
+pub const PHOTOSHOP_SIGNATURE: &[u8] = b"Photoshop 3.0\x00";
+const IRB_SIGNATURE: &[u8] = b"8BIM";
+const IPTC_RESOURCE_ID: u16 = 0x0404;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageResource {
+    pub id: u16,
+    pub name: Vec<u8>,
+    pub data: Vec<u8>,
+}
+
+pub fn encode_iim(fields: &MetadataFields) -> Result<Vec<u8>> {
+    let mut datasets: Vec<(u8, u8, Vec<u8>)> = vec![
+        (
+            UTF8_CODED_CHARACTER_SET.0,
+            UTF8_CODED_CHARACTER_SET.1,
+            UTF8_MARKER.to_vec(),
+        ),
+        (
+            RECORD_VERSION_DATASET.0,
+            RECORD_VERSION_DATASET.1,
+            RECORD_VERSION.to_vec(),
+        ),
+    ];
+    for (dataset, value) in scalar_datasets(fields) {
+        datasets.push((dataset.0, dataset.1, value.into_bytes()));
+    }
+    for (dataset, items) in list_datasets(fields) {
+        for item in items {
+            datasets.push((dataset.0, dataset.1, item.into_bytes()));
+        }
+    }
+    if let Some(date_created) = &fields.date_created {
+        let (date, time) = split_date_created(date_created)?;
+        datasets.push((DATE_CREATED.0, DATE_CREATED.1, date.into_bytes()));
+        if let Some(time) = time {
+            datasets.push((TIME_CREATED.0, TIME_CREATED.1, time.into_bytes()));
+        }
+    }
+    datasets.sort_by_key(|(record, dataset, _)| (*record, *dataset));
+    let mut block = Vec::new();
+    for (record, dataset, data) in datasets {
+        push_dataset(&mut block, record, dataset, &data);
+    }
+    Ok(block)
+}
+
+fn scalar_datasets(fields: &MetadataFields) -> Vec<((u8, u8), String)> {
+    [
+        (OBJECT_NAME, fields.title.clone()),
+        (URGENCY, fields.urgency.map(|urgency| urgency.to_string())),
+        (CATEGORY, fields.category.clone()),
+        (SPECIAL_INSTRUCTIONS, fields.instructions.clone()),
+        (BY_LINE, fields.creator.clone()),
+        (BY_LINE_TITLE, fields.creator_job_title.clone()),
+        (CITY, fields.city.clone()),
+        (SUB_LOCATION, fields.sublocation.clone()),
+        (PROVINCE_STATE, fields.province_state.clone()),
+        (COUNTRY_CODE, fields.country_code.clone()),
+        (COUNTRY, fields.country.clone()),
+        (TRANSMISSION_REFERENCE, fields.job_id.clone()),
+        (HEADLINE, fields.headline.clone()),
+        (CREDIT, fields.credit_line.clone()),
+        (SOURCE, fields.source.clone()),
+        (COPYRIGHT_NOTICE, fields.copyright_notice.clone()),
+        (CAPTION, fields.description.clone()),
+        (WRITER_EDITOR, fields.description_writer.clone()),
+    ]
+    .into_iter()
+    .filter_map(|(dataset, value)| {
+        value
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| (dataset, text))
+    })
+    .collect()
+}
+
+fn list_datasets(fields: &MetadataFields) -> Vec<((u8, u8), Vec<String>)> {
+    vec![
+        (
+            SUPPLEMENTAL_CATEGORIES,
+            fields.supplemental_categories.clone(),
+        ),
+        (KEYWORDS, fields.keywords.clone()),
+    ]
+}
+
+pub fn split_date_created(value: &str) -> Result<(String, Option<String>)> {
+    let invalid = || MetaError::InvalidDateCreated {
+        text: value.to_owned(),
+    };
+    if value.len() < 10 {
+        return Err(invalid());
+    }
+    let bytes = value.as_bytes();
+    if !bytes[..4].iter().all(u8::is_ascii_digit)
+        || bytes[4] != b'-'
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || bytes[7] != b'-'
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err(invalid());
+    }
+    let date = format!("{}{}{}", &value[0..4], &value[5..7], &value[8..10]);
+    let rest = &value[10..];
+    if rest.is_empty() {
+        return Ok((date, None));
+    }
+    let Some(time) = rest.strip_prefix('T') else {
+        return Err(invalid());
+    };
+    if time.len() < 5
+        || !time[..2].bytes().all(|byte| byte.is_ascii_digit())
+        || time.as_bytes()[2] != b':'
+        || !time[3..5].bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+    let second = match time.get(6..8) {
+        Some(second) if time.as_bytes()[5] == b':' => second.to_owned(),
+        _ => "00".to_owned(),
+    };
+    let after_seconds = &time[8.min(time.len())..];
+    let zone = after_seconds
+        .find(['+', '-', 'Z'])
+        .map(|index| &after_seconds[index..]);
+    let zone = match zone {
+        None => String::new(),
+        Some("Z") => "+0000".to_owned(),
+        Some(zone) => zone.replace(':', ""),
+    };
+    Ok((
+        date,
+        Some(format!("{}{}{second}{zone}", &time[0..2], &time[3..5])),
+    ))
+}
+
+fn push_dataset(block: &mut Vec<u8>, record: u8, dataset: u8, data: &[u8]) {
+    block.push(0x1c);
+    block.push(record);
+    block.push(dataset);
+    let length = data.len();
+    if length < 0x8000 {
+        block.extend_from_slice(&(length as u16).to_be_bytes());
+    } else {
+        block.extend_from_slice(&0x8000u16.to_be_bytes());
+        block.extend_from_slice(&(length as u32).to_be_bytes());
+    }
+    block.extend_from_slice(data);
+}
+
+pub fn decode_iim(block: &[u8]) -> Result<MetadataFields> {
+    let datasets = parse_datasets(block)?;
+    let is_utf8 = datasets.iter().any(|(record, dataset, data)| {
+        *record == UTF8_CODED_CHARACTER_SET.0
+            && *dataset == UTF8_CODED_CHARACTER_SET.1
+            && data == UTF8_MARKER
+    });
+    let decode = |bytes: &[u8]| -> String {
+        if is_utf8 || std::str::from_utf8(bytes).is_ok() {
+            String::from_utf8_lossy(bytes).into_owned()
+        } else {
+            bytes.iter().map(|byte| latin1_char(*byte)).collect()
+        }
+    };
+    let mut fields = MetadataFields::default();
+    for (record, dataset, data) in datasets {
+        if record != 2 {
+            continue;
+        }
+        match dataset {
+            5 => fields.title = non_empty(decode(&data)),
+            10 => fields.urgency = decode(&data).trim().parse().ok(),
+            15 => fields.category = non_empty(decode(&data)),
+            20 => push_unique(&mut fields.supplemental_categories, decode(&data)),
+            25 => push_unique(&mut fields.keywords, decode(&data)),
+            40 => fields.instructions = non_empty(decode(&data)),
+            55 => remember_iim_date(&mut fields, &decode(&data)),
+            60 => remember_iim_time(&mut fields, &decode(&data)),
+            80 => fields.creator = non_empty(decode(&data)),
+            85 => fields.creator_job_title = non_empty(decode(&data)),
+            90 => fields.city = non_empty(decode(&data)),
+            92 => fields.sublocation = non_empty(decode(&data)),
+            95 => fields.province_state = non_empty(decode(&data)),
+            100 => fields.country_code = non_empty(decode(&data)),
+            101 => fields.country = non_empty(decode(&data)),
+            103 => fields.job_id = non_empty(decode(&data)),
+            105 => fields.headline = non_empty(decode(&data)),
+            110 => fields.credit_line = non_empty(decode(&data)),
+            115 => fields.source = non_empty(decode(&data)),
+            116 => fields.copyright_notice = non_empty(decode(&data)),
+            120 => fields.description = non_empty(decode(&data)),
+            122 => fields.description_writer = non_empty(decode(&data)),
+            _ => {}
+        }
+    }
+    Ok(fields)
+}
+
+fn latin1_char(byte: u8) -> char {
+    char::from_u32(u32::from(byte)).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+fn non_empty(text: String) -> Option<String> {
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn push_unique(items: &mut Vec<String>, item: String) {
+    if !item.trim().is_empty() && !items.contains(&item) {
+        items.push(item);
+    }
+}
+
+fn remember_iim_date(fields: &mut MetadataFields, date: &str) {
+    let digits: String = date.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() != 8 {
+        return;
+    }
+    fields.date_created = Some(format!(
+        "{}-{}-{}",
+        &digits[0..4],
+        &digits[4..6],
+        &digits[6..8]
+    ));
+}
+
+fn remember_iim_time(fields: &mut MetadataFields, time: &str) {
+    let Some(existing) = fields.date_created.clone() else {
+        return;
+    };
+    if existing.len() < 10 {
+        return;
+    }
+    let digits: String = time.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 6 {
+        return;
+    }
+    let mut iso_time = format!("{}:{}:{}", &digits[0..2], &digits[2..4], &digits[4..6]);
+    if let Some(zone_position) = time[6..].find(['+', '-']) {
+        let zone_digits: String = time[6 + zone_position + 1..]
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(4)
+            .collect();
+        if zone_digits.len() == 4 {
+            iso_time.push_str(&format!(
+                "{}{}:{}",
+                &time[6 + zone_position..7 + zone_position],
+                &zone_digits[0..2],
+                &zone_digits[2..4]
+            ));
+        }
+    }
+    fields.date_created = Some(format!("{}T{iso_time}", &existing[..10]));
+}
+
+pub fn parse_datasets(block: &[u8]) -> Result<Vec<(u8, u8, Vec<u8>)>> {
+    let mut datasets = Vec::new();
+    let mut cursor = 0;
+    while cursor < block.len() {
+        if block[cursor] != 0x1c {
+            return Err(MetaError::iim_corrupt(format!(
+                "expected a dataset marker at byte {cursor}"
+            )));
+        }
+        let Some(&record) = block.get(cursor + 1) else {
+            return Err(MetaError::iim_corrupt("truncated record number"));
+        };
+        let Some(&dataset) = block.get(cursor + 2) else {
+            return Err(MetaError::iim_corrupt("truncated dataset number"));
+        };
+        let mut length_cursor = cursor + 3;
+        let Some(length_bytes) = block.get(length_cursor..length_cursor + 2) else {
+            return Err(MetaError::iim_corrupt("truncated data length"));
+        };
+        let mut data_length = usize::from(length_bytes[0]) << 8 | usize::from(length_bytes[1]);
+        length_cursor += 2;
+        if data_length == 0x8000 {
+            let Some(extended) = block.get(length_cursor..length_cursor + 4) else {
+                return Err(MetaError::iim_corrupt("truncated extended data length"));
+            };
+            data_length =
+                u32::from_be_bytes([extended[0], extended[1], extended[2], extended[3]]) as usize;
+            length_cursor += 4;
+        }
+        let data_end = length_cursor + data_length;
+        let data = block
+            .get(length_cursor..data_end)
+            .ok_or_else(|| MetaError::iim_corrupt("truncated dataset data"))?
+            .to_vec();
+        datasets.push((record, dataset, data));
+        cursor = data_end;
+    }
+    Ok(datasets)
+}
+
+pub fn encode_irb(resources: &[ImageResource]) -> Vec<u8> {
+    let mut block = Vec::new();
+    for resource in resources {
+        block.extend_from_slice(IRB_SIGNATURE);
+        block.extend_from_slice(&resource.id.to_be_bytes());
+        block.push(resource.name.len() as u8);
+        block.extend_from_slice(&resource.name);
+        if (1 + resource.name.len()) % 2 == 1 {
+            block.push(0);
+        }
+        block.extend_from_slice(&(resource.data.len() as u32).to_be_bytes());
+        block.extend_from_slice(&resource.data);
+        if resource.data.len() % 2 == 1 {
+            block.push(0);
+        }
+    }
+    block
+}
+
+pub fn parse_irb(resources: &[u8]) -> Result<Vec<ImageResource>> {
+    let mut cursor = 0;
+    let mut parsed = Vec::new();
+    while cursor < resources.len() {
+        let has_signature =
+            matches!(resources.get(cursor..cursor + 4), Some(bytes) if bytes == IRB_SIGNATURE);
+        if !has_signature {
+            return Err(MetaError::jpeg_corrupt(format!(
+                "bad image resource signature at byte {cursor}"
+            )));
+        }
+        cursor += 4;
+        let Some(id_bytes) = resources.get(cursor..cursor + 2) else {
+            return Err(MetaError::jpeg_corrupt("truncated resource id"));
+        };
+        let id = u16::from_be_bytes([id_bytes[0], id_bytes[1]]);
+        cursor += 2;
+        let Some(&name_length) = resources.get(cursor) else {
+            return Err(MetaError::jpeg_corrupt("truncated resource name"));
+        };
+        cursor += 1;
+        let name = resources
+            .get(cursor..cursor + name_length as usize)
+            .unwrap_or_default()
+            .to_vec();
+        cursor += name_length as usize;
+        if (1 + name_length as usize) % 2 == 1 {
+            cursor += 1;
+        }
+        let Some(size_bytes) = resources.get(cursor..cursor + 4) else {
+            return Err(MetaError::jpeg_corrupt("truncated resource size"));
+        };
+        let size = u32::from_be_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]]);
+        cursor += 4;
+        let data_end = cursor + size as usize;
+        let data = resources
+            .get(cursor..data_end)
+            .ok_or_else(|| MetaError::jpeg_corrupt("truncated resource data"))?
+            .to_vec();
+        parsed.push(ImageResource { id, name, data });
+        cursor = data_end;
+        if size % 2 == 1 {
+            cursor += 1;
+        }
+    }
+    Ok(parsed)
+}
+
+pub fn iim_resource(iim_block: &[u8]) -> ImageResource {
+    ImageResource {
+        id: IPTC_RESOURCE_ID,
+        name: Vec::new(),
+        data: iim_block.to_vec(),
+    }
+}
+
+pub fn iptc_resources(resources: &[ImageResource]) -> impl Iterator<Item = &[u8]> {
+    resources
+        .iter()
+        .filter(|resource| resource.id == IPTC_RESOURCE_ID)
+        .map(|resource| resource.data.as_slice())
+}
+
+pub fn app13_payload(resources: &[ImageResource]) -> Vec<u8> {
+    let mut payload = PHOTOSHOP_SIGNATURE.to_vec();
+    payload.extend(encode_irb(resources));
+    payload
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_fields() -> MetadataFields {
+        MetadataFields {
+            headline: Some("FCB 2–1 Sevilla".to_owned()),
+            description: Some("Lewandowski scores\nthe winner".to_owned()),
+            description_writer: Some("Ada Lind".to_owned()),
+            title: Some("FCB-SEV-001".to_owned()),
+            keywords: vec!["football".to_owned(), "la liga".to_owned()],
+            creator: Some("Ada Lind".to_owned()),
+            creator_job_title: Some("Staff photographer".to_owned()),
+            credit_line: Some("Sportfotografen".to_owned()),
+            source: Some("Sportfotografen".to_owned()),
+            copyright_notice: Some("© Ada Lind".to_owned()),
+            instructions: Some("Credit required".to_owned()),
+            job_id: Some("JOB-2026-042".to_owned()),
+            date_created: Some("2026-10-27T20:15:04".to_owned()),
+            sublocation: Some("Spotify Camp Nou".to_owned()),
+            city: Some("Barcelona".to_owned()),
+            province_state: Some("Catalonia".to_owned()),
+            country: Some("Spain".to_owned()),
+            country_code: Some("ES".to_owned()),
+            category: Some("SPO".to_owned()),
+            supplemental_categories: vec!["soccer".to_owned()],
+            urgency: Some(3),
+            event: Some("La Liga".to_owned()),
+            persons_shown: vec!["Lewandowski".to_owned()],
+        }
+    }
+
+    #[test]
+    fn round_trips_every_iim_field_with_the_utf8_marker() {
+        let fields = sample_fields();
+        let block = encode_iim(&fields).unwrap();
+        assert!(block.windows(3).any(|window| window == UTF8_MARKER));
+        let decoded = decode_iim(&block).unwrap();
+        let mut expected = fields.clone();
+        expected.event = None;
+        expected.persons_shown = Vec::new();
+        assert_eq!(decoded, expected);
+    }
+
+    #[test]
+    fn an_empty_date_created_stays_absent() {
+        let fields = MetadataFields {
+            keywords: vec!["k".to_owned()],
+            ..MetadataFields::default()
+        };
+        let block = encode_iim(&fields).unwrap();
+        let datasets = parse_datasets(&block).unwrap();
+        assert!(
+            !datasets
+                .iter()
+                .any(|(record, dataset, _)| (*record, *dataset) == (DATE_CREATED.0, DATE_CREATED.1))
+        );
+        assert!(decode_iim(&block).unwrap().date_created.is_none());
+    }
+
+    #[test]
+    fn a_broken_date_created_is_rejected() {
+        let fields = MetadataFields {
+            date_created: Some("2026-10-27 20:15".to_owned()),
+            ..MetadataFields::default()
+        };
+        assert!(encode_iim(&fields).is_err());
+    }
+
+    #[test]
+    fn a_date_only_value_round_trips_without_a_time() {
+        let fields = MetadataFields {
+            date_created: Some("2026-10-27".to_owned()),
+            ..MetadataFields::default()
+        };
+        let decoded = decode_iim(&encode_iim(&fields).unwrap()).unwrap();
+        assert_eq!(decoded.date_created.as_deref(), Some("2026-10-27"));
+    }
+
+    #[test]
+    fn a_datetime_with_a_zone_round_trips_through_the_iim_pair() {
+        let fields = MetadataFields {
+            date_created: Some("2026-10-27T20:15:04+01:00".to_owned()),
+            ..MetadataFields::default()
+        };
+        let decoded = decode_iim(&encode_iim(&fields).unwrap()).unwrap();
+        assert_eq!(
+            decoded.date_created.as_deref(),
+            Some("2026-10-27T20:15:04+01:00")
+        );
+    }
+
+    #[test]
+    fn datasets_are_sorted_by_record_and_dataset_number() {
+        let block = encode_iim(&sample_fields()).unwrap();
+        let datasets = parse_datasets(&block).unwrap();
+        let keys: Vec<(u8, u8)> = datasets.iter().map(|(r, d, _)| (*r, *d)).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+    }
+
+    #[test]
+    fn latin1_datasets_without_the_utf8_marker_decode_losslessly() {
+        let mut block = vec![0x1c, 2, 25];
+        block.extend_from_slice(&[0, 4]);
+        let latin1: Vec<u8> = "ÅMÅL"
+            .chars()
+            .map(|character| character as u32 as u8)
+            .collect();
+        block.extend_from_slice(&latin1);
+        let decoded = decode_iim(&block).unwrap();
+        assert_eq!(decoded.keywords, ["ÅMÅL"]);
+    }
+
+    #[test]
+    fn a_truncated_dataset_is_an_error() {
+        assert!(parse_datasets(&[0x1c, 2, 25, 0]).is_err());
+        assert!(parse_datasets(&[0x00]).is_err());
+    }
+
+    #[test]
+    fn wraps_and_unwraps_a_photoshop_irb() {
+        let iim_block = encode_iim(&sample_fields()).unwrap();
+        let resources = vec![
+            ImageResource {
+                id: 0x0305,
+                name: b"resolution".to_vec(),
+                data: vec![1, 2, 3, 4],
+            },
+            iim_resource(&iim_block),
+        ];
+        let irb = encode_irb(&resources);
+        assert_eq!(parse_irb(&irb).unwrap(), resources);
+        let wrapped = app13_payload(&resources);
+        assert!(wrapped.starts_with(PHOTOSHOP_SIGNATURE));
+        let after_signature = &wrapped[PHOTOSHOP_SIGNATURE.len()..];
+        assert_eq!(parse_irb(after_signature).unwrap(), resources);
+    }
+
+    #[test]
+    fn an_odd_resource_size_is_padded_to_an_even_boundary() {
+        let resources = vec![ImageResource {
+            id: 0x0404,
+            name: Vec::new(),
+            data: vec![1, 2, 3],
+        }];
+        let irb = encode_irb(&resources);
+        assert_eq!(irb.len() % 2, 0);
+        assert_eq!(parse_irb(&irb).unwrap(), resources);
+    }
+
+    #[test]
+    fn finds_the_iptc_resources_among_others() {
+        let iim_block = encode_iim(&MetadataFields::default()).unwrap();
+        let resources = vec![
+            ImageResource {
+                id: 0x0305,
+                name: Vec::new(),
+                data: vec![0, 1],
+            },
+            iim_resource(&iim_block),
+        ];
+        let found: Vec<&[u8]> = iptc_resources(&resources).collect();
+        assert_eq!(found, vec![iim_block.as_slice()]);
+    }
+}
