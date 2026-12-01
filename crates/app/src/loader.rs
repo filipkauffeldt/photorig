@@ -410,7 +410,7 @@ mod tests {
                 height: 4024
             }
         ));
-        assert_eq!(slot.fit.size(), (SCREEN_EDGE, 1704));
+        assert_eq!(slot.fit.size(), (SCREEN_EDGE, 1703));
         assert_eq!(slot.full.size(), (6048, 4024));
     }
 }

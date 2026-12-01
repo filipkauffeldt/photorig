@@ -73,6 +73,14 @@ impl Keys {
         }
     }
 
+    /// How to show the chord bound to `action` on this platform, such as "Ctrl+G" or "⌘G".
+    pub fn label(&self, action: Action) -> Option<String> {
+        self.bindings
+            .iter()
+            .find(|(_, a)| *a == action)
+            .map(|(chord, _)| chord.label())
+    }
+
     /// The action of a key press. `tx` lets a chord follow the keyboard layout.
     pub fn action(&self, event: &KeyEvent, tx: &Tx) -> Option<Action> {
         self.bindings

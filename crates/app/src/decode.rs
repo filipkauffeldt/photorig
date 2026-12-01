@@ -39,7 +39,7 @@ pub enum Item {
 impl Item {
     pub fn name(&self) -> String {
         match self {
-            Item::Synthetic(n) => format!("SYN_{n:05}.NEF"),
+            Item::Synthetic(n) => format!("_DSC{:04}.NEF", 8330 + n),
             Item::File(path) => path
                 .file_name()
                 .unwrap_or_default()
@@ -252,7 +252,7 @@ pub fn orient(image: Rgba, orientation: Orientation) -> Rgba {
     }
 }
 
-/// A generated landscape: muted sky, sun and two ridges, varied by `n`, with `n` in a corner.
+/// A generated landscape: muted sky, sun and two ridges, varied by `n`.
 /// Every seventh image is upright, so the grid shows both shapes.
 fn synthetic(n: u32, long: u32, short: u32) -> Rgba {
     let (width, height) = if n % 7 == 3 {
@@ -333,36 +333,10 @@ fn synthetic(n: u32, long: u32, short: u32) -> Rgba {
             data.extend_from_slice(&[color[0] as u8, color[1] as u8, color[2] as u8, 255]);
         }
     }
-    let mut image = Rgba {
+    Rgba {
         width,
         height,
         data,
-    };
-    draw_number(&mut image, n, short / 70);
-    image
-}
-
-/// Writes `n` near the lower left in a 3×5 pixel font of `unit`-sized dots.
-fn draw_number(image: &mut Rgba, n: u32, unit: u32) {
-    const DIGITS: [u16; 10] = [
-        0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71111, 0o75757, 0o75717,
-    ];
-    let (left, top) = (unit * 5, image.height.saturating_sub(unit * 10));
-    for (i, c) in format!("{n:05}").bytes().enumerate() {
-        let glyph = DIGITS[(c - b'0') as usize];
-        for row in 0..5 {
-            for col in 0..3 {
-                if glyph >> ((4 - row) * 3 + (2 - col)) & 1 == 0 {
-                    continue;
-                }
-                let x0 = left + (i as u32 * 4 + col) * unit;
-                let y0 = top + row * unit;
-                for y in y0..y0 + unit {
-                    let at = ((y * image.width + x0) * 4) as usize;
-                    image.data[at..at + unit as usize * 4].fill(200);
-                }
-            }
-        }
     }
 }
 

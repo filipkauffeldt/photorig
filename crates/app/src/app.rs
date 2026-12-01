@@ -11,9 +11,9 @@ use crate::decode::{self, Item};
 use crate::keys::{self, Keys};
 use crate::loader::Loader;
 use crate::state::State;
-use crate::view;
+use crate::{sample, theme, view};
 
-pub const WINDOW: (f32, f32) = (1280.0, 800.0);
+pub const WINDOW: (f32, f32) = (1440.0, 900.0);
 
 pub struct Options {
     pub folder: Option<PathBuf>,
@@ -39,19 +39,25 @@ impl Default for Options {
 }
 
 impl Options {
-    /// What the top bar calls the images shown.
-    fn title(&self) -> String {
-        match &self.folder {
-            Some(dir) => dir
-                .canonicalize()
-                .unwrap_or_else(|_| dir.clone())
-                .file_name()
-                .map_or_else(
-                    || dir.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                ),
-            None => "Synthetic".into(),
-        }
+    /// The folder's name and where it is, for the header and footer.
+    fn place(&self) -> (String, String) {
+        let Some(dir) = &self.folder else {
+            let (name, _) = sample::FOLDERS[0];
+            return (name.into(), format!("~/Pictures/2026/{name}"));
+        };
+        let full = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        let name = full.file_name().map_or_else(
+            || full.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let path = match dirs::home_dir().and_then(|home| {
+            let below = full.strip_prefix(home).ok()?;
+            Some(format!("~/{}", below.display()))
+        }) {
+            Some(short) => short,
+            None => full.display().to_string(),
+        };
+        (name, path)
     }
 
     pub fn items(&self) -> Result<Vec<Item>> {
@@ -71,11 +77,14 @@ pub fn build(options: &Options) -> Result<App<State>> {
         eprintln!("keymap: {warning}");
     }
     let prefetch = options.prefetch;
-    let title = options.title();
+    let (title, path) = options.place();
+    let sample = options.folder.is_none();
     let spec = AppSpec {
         setup: Some(setup),
         poll: Some(poll),
         scenes: SCENES,
+        fonts: theme::FONTS,
+        families: theme::FAMILIES,
         ..AppSpec::new("Culling Experiment", WINDOW, unused_init, view::view)
     };
     Ok(App::new(spec)
@@ -87,6 +96,8 @@ pub fn build(options: &Options) -> Result<App<State>> {
             let mut state = State::new(items, loader, keys, WINDOW.0);
             state.prefetch = prefetch;
             state.title = title;
+            state.path = path;
+            state.sample = sample;
             state
         })
         // Capture, so a cell that took focus from a click can't swallow arrows or Return.
@@ -114,40 +125,40 @@ fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     state.apply(action, tx)
 }
 
-/// States for `--scene`.
+/// States for `--scene`, matching the mockups where there is one.
 const SCENES: &[(&str, fn(&mut State))] = &[
     ("marked", marked),
-    ("loupe", |s| {
+    ("single", |s| {
         marked(s);
-        s.select(1);
         s.open_loupe();
+    }),
+    ("tab", |s| {
+        marked(s);
+        s.panels = false;
     }),
     ("zoom", |s| {
         s.select(2);
         s.open_loupe();
         s.apply(Action::ZoomToggle, &mut Tx::default());
     }),
-    // Cells as they look before their thumbnails arrive.
-    ("placeholders", |s| {
-        marked(s);
-        s.loader = Arc::new(Loader::new(Vec::new().into(), false));
-    }),
 ];
 
-/// A few culled images, to show every mark.
+/// A few culled images, to show every mark, the third selected and some still copying.
 fn marked(s: &mut State) {
     let labels = [
         ColorLabel::Red,
-        ColorLabel::Yellow,
         ColorLabel::Green,
+        ColorLabel::Yellow,
         ColorLabel::Blue,
         ColorLabel::Purple,
     ];
-    for (i, record) in s.records.iter_mut().enumerate().take(40) {
-        record.tagged = i % 3 == 1;
-        record.rating = Rating(if i % 2 == 1 { (i % 5 + 1) as u8 } else { 0 });
-        record.label = (i % 4 == 1).then(|| labels[i / 4 % labels.len()]);
+    for (i, record) in s.records.iter_mut().enumerate().take(21) {
+        record.tagged = i % 5 == 0 || i == 2;
+        record.rating = Rating(if i % 2 == 0 { (i % 5 + 1) as u8 } else { 0 });
+        record.label = (i % 4 == 2).then(|| labels[i / 4 % labels.len()]);
     }
+    s.copying = 21..25;
+    s.select(2);
 }
 
 #[cfg(test)]
@@ -259,6 +270,31 @@ mod tests {
         assert!(rt.find("c0").is_some() && rt.find("c5000").is_none());
         let (held, _) = rt.state.thumbs.usage();
         assert!(held < 400, "{held} thumbnails held for 10,000 images");
+    }
+
+    #[test]
+    fn tab_hides_the_panels_and_the_grid_takes_the_width() {
+        let mut rt = runtime(200);
+        let columns = rt.state.layout().columns;
+        assert!(rt.find("sidebar").is_some() && rt.find("inspector").is_some());
+
+        press(&mut rt, Key::Tab);
+
+        assert!(rt.find("sidebar").is_none() && rt.find("inspector").is_none());
+        assert!(rt.state.layout().columns > columns);
+        press(&mut rt, Key::Tab);
+        assert_eq!(rt.state.layout().columns, columns);
+    }
+
+    #[test]
+    fn e_and_g_switch_between_single_and_grid() {
+        let mut rt = runtime(50);
+
+        typed(&mut rt, "e");
+        assert!(rt.state.loupe_open && rt.find("filmstrip").is_some());
+        typed(&mut rt, "g");
+
+        assert!(!rt.state.loupe_open);
     }
 
     #[test]

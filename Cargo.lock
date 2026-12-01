@@ -849,6 +849,7 @@ dependencies = [
  "memchr",
  "rune",
  "rune-kit",
+ "rune-theme-opencode",
  "tempfile",
  "wgpu",
  "zune-core",
@@ -3233,6 +3234,16 @@ dependencies = [
  "windows-core",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "rune-theme-opencode"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=502c90e114b24169758089b31e6cfccba8ded608#502c90e114b24169758089b31e6cfccba8ded608"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "serde_json",
 ]
 
 [[package]]

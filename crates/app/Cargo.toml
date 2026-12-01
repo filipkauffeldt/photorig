@@ -11,6 +11,7 @@ cull-core.workspace = true
 rune.workspace = true
 # Same URL and rev as the workspace's `rune`.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608", default-features = false }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
 
 anyhow.workspace = true
 dirs = "6"

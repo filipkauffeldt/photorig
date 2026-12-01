@@ -92,6 +92,7 @@ impl Harness {
         let blank = s
             .visible
             .clone()
+            .filter(|&i| !s.copying.contains(&i))
             .filter(|&i| s.thumbs.peek(i).is_none_or(|p| p.size() == (0, 0)))
             .count();
         blank as f64 / s.visible.len().max(1) as f64
@@ -193,7 +194,7 @@ pub fn run(options: &Options) -> Result<()> {
          | scenario (per frame) | cpu p50 | cpu p95 | cpu max | gpu p50 | gpu p95 | gpu max | total >16.7 ms | blank cells (mean) |\n\
          |---|---|---|---|---|---|---|---|---|"
     );
-    let row_height = h.rt.state.layout().cell;
+    let row_height = h.rt.state.layout().row_height;
     let slow = h.run(240, |h, _| h.scroll(8.0));
     report("slow, 8 pt", &slow);
     let fast = h.run(240, |h, _| h.scroll(60.0));

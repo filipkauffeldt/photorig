@@ -4,11 +4,12 @@
 //! cargo run -p cull-app --release                       # 10,000 synthetic images
 //! cargo run -p cull-app --release -- --folder <dir>     # NEFs and JPEGs
 //! cargo run -p cull-app --release -- --bench            # headless measurements
-//! cargo run -p cull-app -- --snap grid.png              # headless screenshot (debug builds)
+//! cargo run -p cull-app -- --scene marked --settle --snap grid.png   # debug builds only
 //! ```
 //!
 //! App flags: `--folder <dir>`, `--synthetic <count>`, `--keymap <file>`, `--prefetch <n>`,
-//! `--bench`, `--bench-scale <device pixels per point>`. Scenes for `--scene`: `marked`, `loupe`, `zoom`, `placeholders`.
+//! `--bench`, `--bench-scale <device pixels per point>`. Scenes for `--scene`: `marked`, `single`, `zoom`, `tab`. Add `--settle` so snapshots are
+//! taken after layout has been measured.
 
 mod app;
 mod bench;
@@ -16,6 +17,7 @@ mod decode;
 mod embedded;
 mod keys;
 mod loader;
+mod sample;
 mod state;
 mod theme;
 mod view;

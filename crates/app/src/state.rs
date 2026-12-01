@@ -12,32 +12,38 @@ use rune::Tx;
 use crate::decode::Item;
 use crate::keys::Keys;
 use crate::loader::{Loader, LoupeEvent, LoupeSlot, ThumbCache};
-use crate::theme::{size, space};
+use crate::theme::size;
 
 /// How many viewports of thumbnails stay decoded on each side of the visible rows. Must exceed
 /// the rows Rune keeps mounted (two viewports of overscan), or they would lose their handles.
 const RETAIN_VIEWPORTS: usize = 3;
+/// How many thumbnails the single view keeps on each side of the current image.
+const STRIP_RETAINED: usize = 200;
+/// What the sidebar, inspector and sheet inset take from the window's width.
+const SIDE_PANELS: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
-/// Grid geometry for a given viewport width. Cells are square, gutters included.
+/// Grid geometry for a given viewport width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
     pub columns: usize,
-    /// A cell's width and height, gutter included.
-    pub cell: f32,
-    pub picture_height: f32,
+    pub cell_width: f32,
+    /// The 4:3 box a picture is fitted into.
+    pub frame_height: f32,
+    /// A cell and the gap below it.
+    pub row_height: f32,
 }
 
 impl Layout {
     pub fn for_width(width: f32) -> Self {
-        let inner = (width - 2.0 * size::GRID_PAD).max(size::CELL_MIN);
-        let columns = (inner / size::CELL_MIN) as usize;
-        let cell = (inner / columns as f32).floor();
-        // The gutter and the inset around the picture, on both sides, and the caption.
-        let picture_height = cell - 4.0 * space::XS - size::CAPTION;
+        let inner = (width - 2.0 * size::SHEET_PAD).max(size::CELL_MIN);
+        let columns = ((inner + size::GAP_X) / (size::CELL_MIN + size::GAP_X)) as usize;
+        let cell_width = ((inner - (columns - 1) as f32 * size::GAP_X) / columns as f32).floor();
+        let frame_height = (cell_width * 3.0 / 4.0).round();
         Self {
             columns,
-            cell,
-            picture_height,
+            cell_width,
+            frame_height,
+            row_height: frame_height + size::CAPTION_GAP + size::CAPTION + size::GAP_Y,
         }
     }
 }
@@ -49,8 +55,15 @@ pub struct LoupeImage {
 }
 
 pub struct State {
-    /// The folder shown.
+    /// The folder shown, and where it is.
     pub title: String,
+    pub path: String,
+    /// Fill the panels with the mockups' sample content, for synthetic images.
+    pub sample: bool,
+    /// Both side panels; Tab toggles them.
+    pub panels: bool,
+    /// Images still on their way from a card.
+    pub copying: Range<usize>,
     pub records: Vec<ImageRecord>,
     pub loader: Arc<Loader>,
     pub thumbs: ThumbCache,
@@ -92,7 +105,11 @@ impl State {
             })
             .collect();
         Self {
-            title: "Synthetic".into(),
+            title: String::new(),
+            path: String::new(),
+            sample: false,
+            panels: true,
+            copying: 0..0,
             records,
             loader,
             thumbs: ThumbCache::default(),
@@ -103,8 +120,9 @@ impl State {
             loupe: HashMap::new(),
             prefetch: 1,
             direction: 1,
-            grid_width: window_width,
-            stage_size: [window_width, 600.0],
+            // Until the first layouts report them.
+            grid_width: window_width - SIDE_PANELS,
+            stage_size: [window_width - SIDE_PANELS, 600.0],
             grid_offset: Rc::default(),
             visible: 0..0,
         }
@@ -166,7 +184,7 @@ impl State {
         self.reveal_cursor(tx);
     }
 
-    fn reveal_cursor(&self, tx: &mut Tx) {
+    pub fn reveal_cursor(&self, tx: &mut Tx) {
         tx.scroll_into_view(format!("r{}", self.cursor / self.layout().columns));
     }
 
@@ -186,6 +204,9 @@ impl State {
     }
 
     fn update_loupe(&mut self) {
+        // The filmstrip asks for thumbnails as it walks, with no grid to report what's visible.
+        self.thumbs
+            .retain_around(self.cursor..self.cursor + 1, STRIP_RETAINED, &self.loader);
         let wanted = self.loupe_window();
         self.loupe.retain(|i, _| wanted.contains(i));
         let work: Vec<(usize, LoupeSlot, bool)> = wanted
@@ -252,6 +273,10 @@ impl State {
     /// Runs `action`. False when it does nothing here, so the key stays available.
     pub fn apply(&mut self, action: Action, tx: &mut Tx) -> bool {
         use Action::*;
+        if action == TogglePanels {
+            self.panels = !self.panels;
+            return true;
+        }
         if self.records.is_empty() {
             return false;
         }
@@ -297,8 +322,8 @@ impl State {
             LabelBlue => toggle(&mut record.label, ColorLabel::Blue),
             LabelPurple => toggle(&mut record.label, ColorLabel::Purple),
             LabelClear => record.label = None,
-            OpenLoupe if !self.loupe_open => self.open_loupe(),
-            CloseLoupe if self.loupe_open => self.close_loupe(tx),
+            OpenLoupe | SingleView if !self.loupe_open => self.open_loupe(),
+            CloseLoupe | GridView if self.loupe_open => self.close_loupe(tx),
             ZoomToggle if self.loupe_open => self.set_zoom(!self.zoomed, tx),
             _ => return false,
         }
@@ -318,7 +343,10 @@ mod tests {
     fn state(count: u32) -> State {
         let items: Vec<Item> = (0..count).map(Item::Synthetic).collect();
         let loader = Arc::new(Loader::new(items.clone().into(), false));
-        State::new(items, loader, Keys::new(None), 1000.0)
+        let mut state = State::new(items, loader, Keys::new(None), 1440.0);
+        // Five columns.
+        state.grid_width = 868.0;
+        state
     }
 
     fn apply(state: &mut State, action: Action) -> bool {
@@ -327,8 +355,9 @@ mod tests {
 
     #[test]
     fn columns_follow_the_width() {
-        assert_eq!(Layout::for_width(1000.0).columns, 5);
-        assert_eq!(Layout::for_width(1600.0).columns, 8);
+        // The mockup: five columns beside both panels in a 1440 pt window.
+        assert_eq!(Layout::for_width(868.0).columns, 5);
+        assert_eq!(Layout::for_width(1600.0).columns, 9);
         assert_eq!(Layout::for_width(100.0).columns, 1);
     }
 
@@ -380,6 +409,18 @@ mod tests {
         assert_eq!(held, [3, 4, 5]);
         apply(&mut s, Action::CloseLoupe);
         assert!(s.loupe.is_empty() && !s.loupe_open);
+    }
+
+    #[test]
+    fn views_and_panels_switch_by_action() {
+        let mut s = state(3);
+
+        apply(&mut s, Action::SingleView);
+        apply(&mut s, Action::TogglePanels);
+
+        assert!(s.loupe_open && !s.panels);
+        apply(&mut s, Action::GridView);
+        assert!(!s.loupe_open);
     }
 
     #[test]
