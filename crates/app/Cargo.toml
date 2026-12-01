@@ -9,3 +9,16 @@ publish.workspace = true
 [dependencies]
 cull-core.workspace = true
 rune.workspace = true
+
+anyhow.workspace = true
+dirs = "6"
+fast_image_resize = "5"
+memchr = "2"
+# Only for `--bench`, which waits for the GPU to finish each frame. Same version as Rune's.
+wgpu = { version = "~30.0.1", default-features = false }
+# Already built for Rune's own image decoding.
+zune-core = "0.5"
+zune-jpeg = "0.5"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,24 +1,52 @@
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, col, text};
+//! The Rune desktop UI: package D's grid and loupe spike.
+//!
+//! ```sh
+//! cargo run -p cull-app --release                       # 10,000 synthetic images
+//! cargo run -p cull-app --release -- --folder <dir>     # NEFs and JPEGs
+//! cargo run -p cull-app --release -- --bench            # headless measurements
+//! cargo run -p cull-app -- --snap grid.png              # headless screenshot (debug builds)
+//! ```
+//!
+//! App flags: `--folder <dir>`, `--synthetic <count>`, `--keymap <file>`, `--prefetch <n>`,
+//! `--bench`. Scenes for `--scene`: `marked`, `loupe`, `zoom`, `placeholders`.
 
-#[derive(Default)]
-struct State;
+mod app;
+mod bench;
+mod decode;
+mod embedded;
+mod keys;
+mod loader;
+mod state;
+mod view;
 
-fn view(_: &State, _: &mut Cx<State>) -> El {
-    let t = tok::theme(true);
-    col()
-        .w_full()
-        .h_full()
-        .center()
-        .fill(t.bg)
-        .child(text("culling experiment").font(type_::TITLE).color(t.text))
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+
+use crate::app::Options;
+
+fn options(mut args: impl Iterator<Item = String>) -> Result<Options> {
+    let mut options = Options::default();
+    // Flags that aren't ours are Rune's (`--snap`, `--scene`, ...), which it reads itself.
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--folder" => options.folder = Some(PathBuf::from(value()?)),
+            "--synthetic" => options.synthetic = value()?.parse().context("--synthetic")?,
+            "--keymap" => options.keymap = Some(PathBuf::from(value()?)),
+            "--prefetch" => options.prefetch = value()?.parse().context("--prefetch")?,
+            "--bench" => options.bench = true,
+            _ => {}
+        }
+    }
+    Ok(options)
 }
 
-fn main() {
-    rune::run(AppSpec::new(
-        "Culling Experiment",
-        (1280.0, 800.0),
-        State::default,
-        view,
-    ));
+fn main() -> Result<()> {
+    let options = options(std::env::args().skip(1))?;
+    if options.bench {
+        return bench::run(&options);
+    }
+    app::build(&options)?.run();
+    Ok(())
 }
