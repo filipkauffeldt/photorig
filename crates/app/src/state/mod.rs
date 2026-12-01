@@ -1,5 +1,6 @@
 mod actions;
 mod arriving_photos;
+mod closing;
 mod compare;
 mod counts;
 mod external;

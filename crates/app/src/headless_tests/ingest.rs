@@ -1,12 +1,14 @@
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use cull_core::{Action, Rating};
 use cull_ingest::{Card, MetadataWriter};
 use cull_meta::{PhotoMetadata, read_photo_metadata};
-use rune::Key;
+use rune::{CloseResponse, Key};
 
 use super::*;
 use crate::facts::tests::exif_tiff;
@@ -685,4 +687,76 @@ fn the_sheet_fields_are_free_again_once_every_card_is_done() {
             .resolve_file_dialog(Some(shoot.root.path().into()))
             .is_ok()
     );
+}
+
+fn close_response_while(app: &mut Harness) -> CloseResponse {
+    let answer = Rc::new(Cell::new(CloseResponse::Close));
+    let given = answer.clone();
+    app.runtime
+        .update(move |state, _| given.set(state.ask_before_closing()));
+    app.settle();
+    answer.get()
+}
+
+#[test]
+fn closing_while_ingest_runs_asks_first_and_keeps_running_leaves_it_alone() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    assert_eq!(close_response_while(&mut app), CloseResponse::Close);
+    start_ingest(&mut app);
+    app.wait_until("placeholders", |state| {
+        names_still_copying(state).len() == 2
+    });
+
+    assert_eq!(close_response_while(&mut app), CloseResponse::Defer);
+    assert!(app.shows_text("Ingest is running"));
+    assert!(app.shows("quit") && app.shows("keep-running"));
+    app.click("keep-running");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(!app.state().ingest.is_idle());
+    close_response_while(&mut app);
+    app.press(Key::Escape);
+    assert_eq!(app.state().overlay, Overlay::None);
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    assert_eq!(close_response_while(&mut app), CloseResponse::Close);
+}
+
+#[test]
+fn the_question_goes_away_when_the_last_card_finishes() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    app.wait_until("a placeholder", |state| {
+        names_still_copying(state).len() == 1
+    });
+    close_response_while(&mut app);
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert_eq!(app.state().overlay, Overlay::None);
+}
+
+#[test]
+fn quitting_from_the_question_closes_the_dialog() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    app.wait_until("a placeholder", |state| {
+        names_still_copying(state).len() == 1
+    });
+    close_response_while(&mut app);
+
+    app.click("quit");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    gate.release_everything();
 }

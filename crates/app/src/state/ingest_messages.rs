@@ -32,6 +32,7 @@ impl State {
         }
         if !was_idle && self.ingest.is_idle() {
             self.ingest.retire_finished_sessions();
+            self.drop_quit_confirmation_once_ingest_ends();
         }
         true
     }

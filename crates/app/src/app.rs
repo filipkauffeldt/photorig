@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rune::{App, AppSpec, Cx, El, Tx, Waker};
+use rune::{App, AppSpec, CloseResponse, Cx, El, QuitReason, QuitResponse, Tx, Waker};
 
 use crate::config_files::{self, ConfigFiles};
 use crate::dispatch::dispatch_key;
@@ -32,6 +32,8 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
     Ok(App::new(spec)
         .init(move || initial_state(&options, &items))
         .on_key_capture(dispatch_key)
+        .on_close_request(ask_before_closing)
+        .on_quit_request_with_reason(ask_before_quitting)
         .on_close(save_before_closing))
 }
 
@@ -157,6 +159,17 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.ingest.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
     state.waker = Some(waker);
+}
+
+fn ask_before_closing(state: &mut State, _: &mut Tx) -> CloseResponse {
+    state.ask_before_closing()
+}
+
+fn ask_before_quitting(state: &mut State, reason: QuitReason, _: &mut Tx) -> QuitResponse {
+    match reason.is_session_end() {
+        true => QuitResponse::Quit,
+        false => state.ask_before_quitting(),
+    }
 }
 
 fn save_before_closing(state: &mut State, _: &mut Tx) {
