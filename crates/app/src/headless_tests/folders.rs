@@ -78,3 +78,23 @@ fn an_editor_that_cannot_start_is_reported() {
         Some("Cannot start editor")
     );
 }
+
+#[test]
+fn a_folder_opens_with_the_photos_of_its_date_subfolders() {
+    let shoot = tempfile::tempdir().unwrap();
+    for (name, second) in [("2026-12-01/a.jpg", "00"), ("2026-12-02/b.jpg", "01")] {
+        let path = shoot.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let taken = format!("2026:12:01 10:00:{second}");
+        std::fs::write(path, jpeg_taken_with("NIKON Z 6", &taken, 1)).unwrap();
+    }
+    let elsewhere = photo_folder(TWO_PHOTOS);
+    let mut app = open(&elsewhere);
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder(shoot.path(), transaction);
+    });
+    app.settle();
+
+    assert_eq!(app.visible_names(), ["a.jpg", "b.jpg"]);
+}

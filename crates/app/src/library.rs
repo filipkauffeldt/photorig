@@ -86,12 +86,26 @@ impl Item {
 }
 
 pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
-    let (mut image_files, voice_memos) = list_images_and_voice_memos(folder)?;
+    let (mut image_files, mut voice_memos) = list_images_and_voice_memos(folder)?;
+    for subfolder in immediate_subfolders(folder) {
+        match list_images_and_voice_memos(&subfolder) {
+            Ok((images, memos)) => {
+                image_files.extend(images);
+                voice_memos.extend(memos);
+            }
+            Err(error) => eprintln!("{}", crate::error::describe(&error)),
+        }
+    }
     image_files.sort();
     Ok(attach_voice_memos(
         pair_jpegs_with_raws(image_files),
         voice_memos,
     ))
+}
+
+pub(crate) fn lists(folder: &Path, file: &Path) -> bool {
+    let beside = file.parent();
+    beside == Some(folder) || beside.and_then(Path::parent) == Some(folder)
 }
 
 pub(crate) fn file_name(path: &Path) -> String {
@@ -101,13 +115,27 @@ pub(crate) fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
+fn immediate_subfolders(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect()
+}
+
 fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
     let entries = std::fs::read_dir(folder).map_err(|source| AppError::ListFolder {
         path: folder.to_owned(),
         source,
     })?;
     let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = entries
-        .filter_map(|entry| Some(entry.ok()?.path()))
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+        .map(|entry| entry.path())
         .partition(|path| is_jpeg(path) || is_raw(path));
     let voice_memos = others.into_iter().filter(|path| is_wav(path)).collect();
     Ok((images, voice_memos))
@@ -228,6 +256,40 @@ mod tests {
         assert_eq!(items[1].companion(), Some(folder.path().join("b.jpg")));
         assert_eq!(items[1].voice_memo(), Some(folder.path().join("b.WAV")));
         assert_eq!(items[0].voice_memo(), None);
+    }
+
+    #[test]
+    fn lists_photos_of_the_immediate_subfolders_but_not_hidden_or_deeper_ones() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["top.jpg", "2026-12-01/day.NEF", "2026-12-01/day.WAV"] {
+            let path = folder.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        for name in ["2026-12-01/deeper/deep.jpg", ".hidden/secret.jpg"] {
+            let path = folder.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+
+        let items = items_in_folder(folder.path()).unwrap();
+
+        let names: Vec<String> = items.iter().map(Item::name).collect();
+        assert_eq!(names, ["day.NEF", "top.jpg"]);
+        assert_eq!(
+            items[0].voice_memo(),
+            Some(folder.path().join("2026-12-01/day.WAV"))
+        );
+    }
+
+    #[test]
+    fn a_folder_lists_files_in_it_and_in_its_subfolders() {
+        let folder = Path::new("/photos");
+
+        assert!(lists(folder, Path::new("/photos/a.NEF")));
+        assert!(lists(folder, Path::new("/photos/2026-12-01/a.NEF")));
+        assert!(!lists(folder, Path::new("/photos/2026-12-01/deeper/a.NEF")));
+        assert!(!lists(folder, Path::new("/elsewhere/a.NEF")));
     }
 
     #[test]
