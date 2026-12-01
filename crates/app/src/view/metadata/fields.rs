@@ -1,4 +1,3 @@
-use cull_core::Action;
 use rune::{El, KeyEvent, Tx, col, edit_access, row, text};
 use rune_kit::{TextArea, TextInput};
 
@@ -28,11 +27,6 @@ fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
     let replaced = editor
         .just_replaced_code()
         .filter(|_| editor.text.focused && panel.edits_one_photo())?;
-    let undo = panel.state.keys.label(Action::Undo).map(|chord| {
-        text(format!("{chord} undoes"))
-            .font(type_::SMALL)
-            .color(colors().dim)
-    });
     let line = row()
         .key(format!("replaced-{}", field_slug(field)))
         .w_full()
@@ -50,8 +44,7 @@ fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
-        )
-        .children(undo);
+        );
     Some(line)
 }
 
