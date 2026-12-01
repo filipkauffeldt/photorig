@@ -744,3 +744,23 @@ fn cancelling_one_card_leaves_the_others_copying() {
     assert_eq!(of(cards[1].id()).outcome, CardOutcome::Completed);
     assert_eq!(of(cards[1].id()).files_copied, 40);
 }
+
+#[test]
+fn the_same_card_ingested_to_a_new_destination_is_copied_there() {
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 3, 1000);
+    ingest(plan_in(root.path()), vec![open(&card)]);
+    let second_destination = root.path().join("second destination");
+    let to_the_second = IngestPlan {
+        destination: second_destination.clone(),
+        backup: None,
+        ..plan_in(root.path())
+    };
+
+    let second = ingest(to_the_second, vec![open(&card)]);
+    let again_to_the_first = ingest(plan_in(root.path()), vec![open(&card)]);
+
+    assert_eq!(second.totals(), (3, 0, 0));
+    assert_eq!(files_below(&second_destination).len(), 3);
+    assert_eq!(again_to_the_first.totals(), (0, 3, 0));
+}

@@ -3,23 +3,27 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::IngestError;
 use crate::listing::SourceFile;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
+const LEGACY_DESTINATION: &str = "";
+const FILES_BEFORE_DESTINATIONS: &str = "files_before_destinations";
+
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS files (
         card TEXT NOT NULL,
+        destination TEXT NOT NULL,
         relative_path TEXT NOT NULL,
         size INTEGER NOT NULL,
         modified_nanos INTEGER NOT NULL,
         sequence_number INTEGER NOT NULL,
         destination_stem TEXT,
         hash TEXT,
-        PRIMARY KEY (card, relative_path, size, modified_nanos)
+        PRIMARY KEY (card, destination, relative_path, size, modified_nanos)
     );
     CREATE INDEX IF NOT EXISTS files_by_destination_stem ON files (destination_stem);
 ";
@@ -75,24 +79,27 @@ pub(crate) struct Enlistment {
 #[derive(Debug)]
 pub(crate) struct Ledger {
     connection: Mutex<Connection>,
+    destination: String,
 }
 
 impl Ledger {
-    pub(crate) fn open(path: &Path) -> Result<Self, IngestError> {
+    pub(crate) fn open(path: &Path, destination: &Path) -> Result<Self, IngestError> {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|source| IngestError::LedgerFolder {
                 path: folder.to_owned(),
                 source,
             })?;
         }
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         // SQLite then skips the fsync per commit; a copy lost from the ledger is re-recognised.
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        keep_files_per_destination(&mut connection)?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            destination: destination.to_string_lossy().into_owned(),
         })
     }
 
@@ -114,7 +121,8 @@ impl Ledger {
         let transaction = connection.transaction()?;
         let mut enlistments = Vec::with_capacity(shots.len());
         for shot in shots {
-            let enlistment = enlist_shot(&transaction, shot, next_sequence_number)?;
+            let enlistment =
+                enlist_shot(&transaction, &self.destination, shot, next_sequence_number)?;
             enlistments.push(enlistment);
         }
         transaction.commit()?;
@@ -131,7 +139,8 @@ impl Ledger {
         for (key, hash) in files {
             let mut statement = transaction.prepare_cached(
                 "UPDATE files SET destination_stem = ?5, hash = ?6
-                 WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4",
+                 WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
+                   AND destination = ?7",
             )?;
             statement.execute(params![
                 key.card,
@@ -140,6 +149,7 @@ impl Ledger {
                 key.modified_nanos,
                 destination_stem,
                 format!("{hash:016x}"),
+                self.destination,
             ])?;
         }
         transaction.commit()?;
@@ -186,13 +196,14 @@ struct LedgerRow {
 
 fn enlist_shot(
     connection: &Connection,
+    destination: &str,
     shot: &ShotToEnlist,
     next_sequence_number: &mut u32,
 ) -> Result<Enlistment, IngestError> {
     let keys = &shot.keys;
     let mut rows = Vec::with_capacity(keys.len());
     for key in keys {
-        rows.push(find_row(connection, key)?);
+        rows.push(find_or_adopt_row(connection, destination, key)?);
     }
     let already_ingested = rows
         .iter()
@@ -208,7 +219,7 @@ fn enlist_shot(
     };
     for (key, row) in keys.iter().zip(&rows) {
         if row.is_none() {
-            insert_pending_row(connection, key, sequence_number)?;
+            insert_pending_row(connection, destination, key, sequence_number)?;
         }
     }
     Ok(Enlistment {
@@ -217,10 +228,26 @@ fn enlist_shot(
     })
 }
 
-fn find_row(connection: &Connection, key: &FileKey) -> Result<Option<LedgerRow>, IngestError> {
+fn find_or_adopt_row(
+    connection: &Connection,
+    destination: &str,
+    key: &FileKey,
+) -> Result<Option<LedgerRow>, IngestError> {
+    match find_row(connection, destination, key)? {
+        Some(row) => Ok(Some(row)),
+        None => adopt_row_from_before_destinations(connection, destination, key),
+    }
+}
+
+fn find_row(
+    connection: &Connection,
+    destination: &str,
+    key: &FileKey,
+) -> Result<Option<LedgerRow>, IngestError> {
     let mut statement = connection.prepare_cached(
         "SELECT sequence_number, destination_stem IS NOT NULL FROM files
-         WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4",
+         WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
+           AND destination = ?5",
     )?;
     let row = statement
         .query_row(
@@ -228,7 +255,8 @@ fn find_row(connection: &Connection, key: &FileKey) -> Result<Option<LedgerRow>,
                 key.card,
                 key.relative_path,
                 key.size as i64,
-                key.modified_nanos
+                key.modified_nanos,
+                destination
             ],
             |row| {
                 Ok(LedgerRow {
@@ -241,16 +269,72 @@ fn find_row(connection: &Connection, key: &FileKey) -> Result<Option<LedgerRow>,
     Ok(row)
 }
 
+fn adopt_row_from_before_destinations(
+    connection: &Connection,
+    destination: &str,
+    key: &FileKey,
+) -> Result<Option<LedgerRow>, IngestError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT sequence_number, destination_stem FROM files
+         WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
+           AND destination = ?5",
+    )?;
+    let legacy: Option<(u32, Option<String>)> = statement
+        .query_row(
+            params![
+                key.card,
+                key.relative_path,
+                key.size as i64,
+                key.modified_nanos,
+                LEGACY_DESTINATION
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((sequence_number, stem)) = legacy else {
+        return Ok(None);
+    };
+    if !stem
+        .as_deref()
+        .is_none_or(|stem| is_written_below(stem, destination))
+    {
+        return Ok(None);
+    }
+    connection.execute(
+        "UPDATE files SET destination = ?5
+         WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
+           AND destination = ?6",
+        params![
+            key.card,
+            key.relative_path,
+            key.size as i64,
+            key.modified_nanos,
+            destination,
+            LEGACY_DESTINATION
+        ],
+    )?;
+    Ok(Some(LedgerRow {
+        sequence_number,
+        is_ingested: stem.is_some(),
+    }))
+}
+
+fn is_written_below(destination_stem: &str, destination: &str) -> bool {
+    Path::new(destination_stem).starts_with(destination.to_lowercase())
+}
+
 fn insert_pending_row(
     connection: &Connection,
+    destination: &str,
     key: &FileKey,
     sequence_number: u32,
 ) -> Result<(), IngestError> {
     connection.execute(
-        "INSERT INTO files (card, relative_path, size, modified_nanos, sequence_number)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO files (card, destination, relative_path, size, modified_nanos, sequence_number)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             key.card,
+            destination,
             key.relative_path,
             key.size as i64,
             key.modified_nanos,
@@ -258,6 +342,32 @@ fn insert_pending_row(
         ],
     )?;
     Ok(())
+}
+
+fn keep_files_per_destination(connection: &mut Connection) -> Result<(), IngestError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if has_files_before_destinations(&transaction)? {
+        transaction.execute_batch(&format!(
+            "ALTER TABLE files RENAME TO {FILES_BEFORE_DESTINATIONS};
+             {SCHEMA}
+             INSERT INTO files (card, destination, relative_path, size, modified_nanos,
+                                sequence_number, destination_stem, hash)
+             SELECT card, '{LEGACY_DESTINATION}', relative_path, size, modified_nanos,
+                    sequence_number, destination_stem, hash
+             FROM {FILES_BEFORE_DESTINATIONS};
+             DROP TABLE {FILES_BEFORE_DESTINATIONS};"
+        ))?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+fn has_files_before_destinations(connection: &Connection) -> Result<bool, IngestError> {
+    let mut statement = connection.prepare("PRAGMA table_info(files)")?;
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get(1))?
+        .collect::<Result<_, _>>()?;
+    Ok(!columns.is_empty() && !columns.iter().any(|column| column == "destination"))
 }
 
 fn nanos_since_epoch(time: SystemTime) -> i64 {
@@ -292,14 +402,14 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("ledger.sqlite");
         let mut next = 1;
-        let ledger = Ledger::open(&path).unwrap();
+        let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
         ledger
             .enlist_shots(&[numbered("a"), numbered("b")], &mut next)
             .unwrap();
         ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
         drop(ledger);
 
-        let reopened = Ledger::open(&path).unwrap();
+        let reopened = Ledger::open(&path, Path::new("/photos")).unwrap();
         assert_eq!(reopened.highest_sequence_number().unwrap(), Some(2));
         let mut next = 3;
         let again = reopened
@@ -316,7 +426,8 @@ mod tests {
     #[test]
     fn a_stem_belongs_to_the_files_recorded_under_it() {
         let folder = tempfile::tempdir().unwrap();
-        let ledger = Ledger::open(&folder.path().join("ledger.sqlite")).unwrap();
+        let ledger =
+            Ledger::open(&folder.path().join("ledger.sqlite"), Path::new("/photos")).unwrap();
         ledger.enlist_shots(&[numbered("a")], &mut 1).unwrap();
         ledger.record_ingested(&[(key("a"), 5)], "stem").unwrap();
 
@@ -330,5 +441,93 @@ mod tests {
                 .is_stem_owned_by_other_files("stem", &[key("b")])
                 .unwrap()
         );
+    }
+
+    fn ledger_for(path: &Path, destination: &str) -> Ledger {
+        Ledger::open(path, Path::new(destination)).unwrap()
+    }
+
+    fn already_ingested(ledger: &Ledger, name: &str) -> (u32, bool) {
+        let enlisted = ledger.enlist_shots(&[numbered(name)], &mut 100).unwrap();
+        (enlisted[0].sequence_number, enlisted[0].already_ingested)
+    }
+
+    #[test]
+    fn a_file_ingested_to_one_destination_is_new_to_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ledger.sqlite");
+        let first = ledger_for(&path, "/photos/monday");
+        first.enlist_shots(&[numbered("a")], &mut 1).unwrap();
+        first
+            .record_ingested(&[(key("a"), 5)], "/photos/monday/a")
+            .unwrap();
+
+        let second = ledger_for(&path, "/photos/tuesday");
+
+        assert_eq!(already_ingested(&first, "a"), (1, true));
+        assert_eq!(already_ingested(&second, "a"), (100, false));
+        second
+            .record_ingested(&[(key("a"), 5)], "/photos/tuesday/a")
+            .unwrap();
+        assert_eq!(already_ingested(&second, "a"), (100, true));
+        assert_eq!(already_ingested(&first, "a"), (1, true));
+    }
+
+    fn write_ledger_from_before_destinations(path: &Path) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE files (
+                    card TEXT NOT NULL,
+                    relative_path TEXT NOT NULL,
+                    size INTEGER NOT NULL,
+                    modified_nanos INTEGER NOT NULL,
+                    sequence_number INTEGER NOT NULL,
+                    destination_stem TEXT,
+                    hash TEXT,
+                    PRIMARY KEY (card, relative_path, size, modified_nanos)
+                );
+                CREATE INDEX files_by_destination_stem ON files (destination_stem);
+                INSERT INTO files VALUES ('card', 'done', 1, 2, 7, '/photos/2026-12-01/a', 'ff');
+                INSERT INTO files VALUES ('card', 'unfinished', 1, 2, 8, NULL, NULL);",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_ledger_from_before_destinations_keeps_what_was_written_below_its_destination() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ledger.sqlite");
+        write_ledger_from_before_destinations(&path);
+
+        let same_destination = ledger_for(&path, "/photos");
+        let elsewhere = ledger_for(&path, "/other");
+
+        assert_eq!(same_destination.highest_sequence_number().unwrap(), Some(8));
+        assert_eq!(already_ingested(&same_destination, "done"), (7, true));
+        assert_eq!(already_ingested(&elsewhere, "done"), (100, false));
+    }
+
+    #[test]
+    fn an_unfinished_file_from_before_destinations_keeps_its_sequence_number() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ledger.sqlite");
+        write_ledger_from_before_destinations(&path);
+
+        let ledger = ledger_for(&path, "/photos");
+
+        assert_eq!(already_ingested(&ledger, "unfinished"), (8, false));
+    }
+
+    #[test]
+    fn migrating_twice_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ledger.sqlite");
+        write_ledger_from_before_destinations(&path);
+        drop(ledger_for(&path, "/photos"));
+
+        let reopened = ledger_for(&path, "/photos");
+
+        assert_eq!(reopened.highest_sequence_number().unwrap(), Some(8));
     }
 }
