@@ -139,6 +139,11 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - **`{variables}` and unknown codes** expand on blur or **Ctrl+Space** (expand everything now).
   Codes expand before variables, so a code's replacement may contain variables. Unresolved
   tokens are listed under the field.
+- **Alt+→ / Alt+←: save and move on.** Works while a field has focus (it is a command, not
+  text). It commits the field as a blur would (expanding codes and variables, saving), moves to
+  the next / previous photo in the current order, and puts focus back in the same field on the
+  new photo, with the caret placed as ⌘I / ⌘K would. Outside a field it just saves and moves.
+  For captioning a sequence without touching the mouse.
 - **Escape** leaves a field. While a text field has focus, plain-key shortcuts (T, 1–5, G…)
   type text; `mod` chords still work. Dead keys, IME composition and AltGr never fire shortcuts.
 - **Auto-advance** (off by default): tagging, rating or labelling a single photo moves to the
@@ -146,7 +151,7 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - Default shortcuts are in `cull_core::Keymap::default_bindings()` (from editing-experiment):
   T tag; 0–5 rating; ⌘1–5 labels, ⌘0 clears; G / E / V grid / single / compare; Tab panels;
   ? and F1 shortcut list; ⌘F search; ⌘←/→ rotate; ⌘Z / ⌘⇧Z undo / redo; ⌘I / ⌘K caption /
-  keywords; Ctrl+Space expand; ⌘⇧C copy metadata (default fields), ⌘⇧V paste, ⌘⌥V same as previous (all undoable); ⌘E open in editor; ⌘⌥U upload
+  keywords; Ctrl+Space expand; Alt+→ / Alt+← save and move to next / previous; ⌘⇧C copy metadata (default fields), ⌘⇧V paste, ⌘⌥V same as previous (all undoable); ⌘E open in editor; ⌘⌥U upload
   dialog; ⌘⇧E export; ⌘, settings. Everything is remappable.
 
 ## Settings, external editor, metadata copy/paste, upload dialog
