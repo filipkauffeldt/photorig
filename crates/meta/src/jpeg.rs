@@ -10,6 +10,7 @@ const SOS_MARKER: u8 = 0xda;
 const APP1_MARKER: u8 = 0xe1;
 const APP13_MARKER: u8 = 0xed;
 const IPTC_RESOURCE_ID: u16 = 0x0404;
+const IPTC_DIGEST_RESOURCE_ID: u16 = 0x0425;
 const READ_CHUNK: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,7 +131,9 @@ fn preserved_photoshop_resources(header: &JpegSegments) -> Result<Vec<ImageResou
     Ok(header
         .photoshop_resources()?
         .into_iter()
-        .filter(|resource| resource.id != IPTC_RESOURCE_ID)
+        .filter(|resource| {
+            resource.id != IPTC_RESOURCE_ID && resource.id != IPTC_DIGEST_RESOURCE_ID
+        })
         .collect())
 }
 
@@ -240,17 +243,19 @@ pub(crate) mod tests_support {
     use super::*;
 
     pub fn sample_jpeg_bytes() -> Vec<u8> {
+        sample_jpeg_with_xmp_packet(b"old packet")
+    }
+
+    pub fn sample_jpeg_with_xmp_packet(packet: &[u8]) -> Vec<u8> {
+        let mut app1_payload = XMP_APP1_SIGNATURE.to_vec();
+        app1_payload.extend_from_slice(packet);
         let mut jpeg = vec![0xff, 0xd8];
         push_segment(
             &mut jpeg,
             0xe0,
             b"JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00",
         );
-        push_segment(
-            &mut jpeg,
-            0xe1,
-            b"http://ns.adobe.com/xap/1.0/\x00old packet",
-        );
+        push_segment(&mut jpeg, 0xe1, &app1_payload);
         push_segment(
             &mut jpeg,
             0xed,
@@ -459,5 +464,43 @@ mod tests {
                 .any(|resource| resource.id == 0x0305 && resource.name == b"named".to_vec())
         );
         assert!(resources.iter().any(|resource| resource.id == 0x0404));
+    }
+
+    #[test]
+    fn the_iptc_digest_resource_is_dropped_when_the_iim_is_rewritten() {
+        let mut jpeg = vec![0xff, 0xd8];
+        support::push_segment(
+            &mut jpeg,
+            0xed,
+            &support::build_app13(&[
+                ImageResource {
+                    id: 0x0425,
+                    name: Vec::new(),
+                    data: vec![0xaa, 0xbb, 0xcc, 0xdd],
+                },
+                ImageResource {
+                    id: 0x0305,
+                    name: Vec::new(),
+                    data: vec![1, 2, 3, 4],
+                },
+            ]),
+        );
+        support::push_segment(&mut jpeg, 0xda, &[0, 4, 1, 0x3f, 0x00]);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        let embed = JpegMetadataEmbed {
+            xmp_packet: packet_for(&PhotoMetadata::default()).into_bytes(),
+            iim_block: crate::iim::encode_iim(&MetadataFields::default()).unwrap(),
+        };
+        let mut sink = Vec::new();
+        embed_metadata(&mut &jpeg[..], &mut sink, &embed).unwrap();
+        let segments = read_jpeg_segments(&mut &sink[..]).unwrap();
+        let resource_ids: Vec<u16> = segments
+            .photoshop_resources()
+            .unwrap()
+            .iter()
+            .map(|resource| resource.id)
+            .collect();
+        assert!(resource_ids.contains(&0x0305));
+        assert!(!resource_ids.contains(&0x0425));
     }
 }

@@ -77,6 +77,8 @@ fn sample_metadata() -> PhotoMetadata {
         rating: Rating(4),
         label: Some(ColorLabel::Green),
         tagged: true,
+        raw_rating: None,
+        raw_label: None,
     }
 }
 

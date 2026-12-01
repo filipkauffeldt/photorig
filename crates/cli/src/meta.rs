@@ -236,11 +236,16 @@ fn print_metadata(metadata: &PhotoMetadata) {
             field_display(&metadata.fields, field)
         );
     }
-    println!("rating = {}", metadata.rating.0);
-    match &metadata.label {
-        Some(label) => println!("label = {:?}", color_label_name(*label)),
-        None => println!("label = \"\""),
+    match metadata.raw_rating {
+        Some(raw_rating) => println!("rating = {raw_rating}"),
+        None => println!("rating = {}", metadata.rating.0),
     }
+    let label = metadata.raw_label.clone().or_else(|| {
+        metadata
+            .label
+            .map(|label| color_label_name(label).to_owned())
+    });
+    println!("label = {}", toml::Value::String(label.unwrap_or_default()));
     println!("tagged = {}", metadata.tagged);
 }
 
@@ -251,6 +256,7 @@ fn field_display(fields: &MetadataFields, field: FieldName) -> String {
         Some(FieldValue::List(items)) => {
             toml::Value::Array(items.iter().cloned().map(toml::Value::String).collect()).to_string()
         }
+        None if field.takes_a_list() => "[]".to_owned(),
         None => "\"\"".to_owned(),
     }
 }

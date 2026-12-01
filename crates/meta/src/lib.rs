@@ -23,7 +23,8 @@ pub use expand::{ExpansionOutcome, expand_codes_then_variables, map_caret_throug
 pub use fields::{FieldName, FieldSelection, FieldValue};
 pub use iim::{
     ImageResource, PHOTOSHOP_SIGNATURE, UTF8_MARKER, app13_payload, decode_iim, encode_iim,
-    encode_irb, iim_resource, iptc_resources, parse_datasets, parse_irb, split_date_created,
+    encode_iim_merged, encode_irb, iim_resource, iptc_resources, parse_datasets, parse_irb,
+    split_date_created,
 };
 pub use jpeg::{
     JpegMetadataEmbed, JpegSegment, JpegSegments, XMP_APP1_SIGNATURE, embed_metadata,
