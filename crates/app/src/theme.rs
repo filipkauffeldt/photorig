@@ -195,6 +195,7 @@ pub(crate) mod size {
     pub(crate) const SLIDER: f32 = 96.0;
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);
     pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
+    pub(crate) const TEMPLATE_DIALOG: f32 = 440.0;
     pub(crate) const COPY_FIELDS_POPOVER: f32 = 230.0;
     pub(crate) const DIALOG_TABS: f32 = 172.0;
     pub(crate) const SETTINGS_ROW: f32 = 34.0;

@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::metadata::Field;
-use crate::state::SettingsTab;
+use crate::state::{Overlay, SettingsTab};
 
 const PHOTOS: &[(&str, &str, &str)] = &[
     ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:09"),
@@ -313,4 +313,138 @@ fn paste_waits_for_a_copy_and_previous_fills_from_the_photo_before() {
     assert_eq!(filled.city.as_deref(), Some("Bonn"));
     app.click_text("Undo");
     assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
+}
+
+const MATCH_TEMPLATE: &str = r#"
+[[entry]]
+field = "description"
+mode = "replace"
+value = "{camera} {filenamebase}"
+
+[[entry]]
+field = "city"
+mode = "replace"
+value = "Leipzig"
+"#;
+
+fn saved_template(app: &Harness, name: &str, contents: &str) -> std::path::PathBuf {
+    let folder = app.config_file("templates");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(name);
+    std::fs::write(&path, contents).unwrap();
+    path
+}
+
+fn select_first_three(app: &mut Harness) {
+    app.click("c0");
+    app.click_holding("c2", shift());
+}
+
+fn city_in(app: &Harness, index: usize) -> Option<String> {
+    fields_of(app, index).city
+}
+
+#[test]
+fn applying_a_template_fills_every_selected_photo_from_its_own_name_as_one_undo_step() {
+    let mut app = synthetic(5);
+    let template = saved_template(&app, "match.toml", MATCH_TEMPLATE);
+    app.click("c3");
+    let untouched = fields_of(&app, 3);
+    select_first_three(&mut app);
+
+    app.click("apply-template");
+    assert!(app.shows_text("match.toml") && app.shows("template0"));
+    app.click("template0");
+
+    for index in 0..3 {
+        let fields = fields_of(&app, index);
+        let expected = format!("NIKON Z 6 _DSC{}", 8330 + index);
+        assert_eq!(fields.description.as_deref(), Some(expected.as_str()));
+        assert_eq!(fields.city.as_deref(), Some("Leipzig"));
+    }
+    assert_eq!(fields_of(&app, 3), untouched);
+    assert!(app.shows_text("Applied 1 field to 3 photos"));
+    assert_eq!(app.state().overlay, Overlay::None);
+    app.click_text("Undo");
+    assert!((0..3).all(|index| fields_of(&app, index) == untouched));
+    assert_eq!(app.state().settings.metadata_template, Some(template));
+    let expected = app.state().template_values_of(app.state().records[0].id);
+    assert_eq!(expected.unwrap().city.as_deref(), Some("Leipzig"));
+}
+
+#[test]
+fn fill_empty_leaves_what_a_photo_already_has() {
+    let mut app = synthetic(5);
+    saved_template(&app, "match.toml", MATCH_TEMPLATE);
+    app.click("c1");
+    app.click("c0");
+    for (index, city) in [(0, None), (1, Some("Bonn"))] {
+        let photo = app.state().records[index].id;
+        app.runtime.update(move |state, _| {
+            let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
+            fields.city = city.map(str::to_owned);
+        });
+    }
+    app.click_holding("c1", shift());
+
+    app.command_key('t');
+    app.click_text("Fill empty");
+    app.click("template0");
+
+    assert_eq!(city_in(&app, 0).as_deref(), Some("Leipzig"));
+    assert_eq!(city_in(&app, 1).as_deref(), Some("Bonn"));
+    assert!(app.saved_settings().contains("apply_mode = \"fill_empty\""));
+}
+
+#[test]
+fn a_photo_mechanic_xmp_template_applies_like_a_toml_one() {
+    let mut app = synthetic(5);
+    let from_photo_mechanic = cull_meta::packet_for(&PhotoMetadata {
+        fields: MetadataFields {
+            city: Some("Dresden".into()),
+            ..MetadataFields::default()
+        },
+        ..PhotoMetadata::default()
+    });
+    saved_template(&app, "pm.XMP", &from_photo_mechanic);
+
+    app.command_key('t');
+    app.click("template0");
+
+    assert_eq!(city_in(&app, 0).as_deref(), Some("Dresden"));
+}
+
+#[test]
+fn the_picker_opens_from_the_key_and_the_button_closes_on_escape_and_remembers_browsed_templates() {
+    let mut app = synthetic(5);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let browsed = elsewhere.path().join("press.toml");
+    std::fs::write(&browsed, MATCH_TEMPLATE).unwrap();
+
+    app.command_key('t');
+    assert!(app.shows("template-picker") && app.shows_text("No templates"));
+    app.press(Key::Escape);
+    assert_eq!(app.state().overlay, Overlay::None);
+    app.click("apply-template");
+    app.click("template-browse-file");
+    app.runtime.resolve_file_dialog(Some(browsed)).unwrap();
+    app.settle();
+    assert_eq!(city_in(&app, 0).as_deref(), Some("Leipzig"));
+
+    app.command_key('t');
+    assert!(app.shows_text("press.toml") && app.shows_text("Recent"));
+}
+
+#[test]
+fn a_template_that_cannot_be_read_changes_nothing_and_says_so() {
+    let mut app = synthetic(5);
+    saved_template(&app, "broken.toml", "this is [not a template");
+    let before = fields_of(&app, 0);
+
+    app.command_key('t');
+    app.click("template0");
+
+    assert_eq!(fields_of(&app, 0), before);
+    assert!(app.shows_text("Unreadable template"));
+    assert_eq!(app.state().settings.metadata_template, None);
 }

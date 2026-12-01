@@ -25,6 +25,7 @@ pub(crate) enum Overlay {
     UploadDialog,
     Export,
     CopyFields,
+    TemplatePicker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

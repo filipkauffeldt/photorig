@@ -82,6 +82,7 @@ fn scrolling_panel(state: &State) -> El {
     }
     sidebar
         .child(always_shown_fields(&panel))
+        .child(actions::template_header(state))
         .child(folded_groups(&panel))
 }
 

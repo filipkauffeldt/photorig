@@ -24,6 +24,7 @@ impl State {
             Action::CopyMetadataDefault => self.copy_current_metadata(),
             Action::PasteMetadata => self.paste_copied_metadata(),
             Action::PastePreviousMetadata => self.paste_previous_metadata(),
+            Action::ApplyTemplate => self.open_template_picker(),
             Action::Undo => self.undo_metadata(),
             Action::Redo => self.redo_metadata(),
             _ => false,
@@ -162,7 +163,7 @@ fn pasted_message(written: Written) -> String {
     )
 }
 
-fn counted(count: usize, noun: &str) -> String {
+pub(super) fn counted(count: usize, noun: &str) -> String {
     match count {
         1 => format!("1 {noun}"),
         _ => format!("{count} {noun}s"),

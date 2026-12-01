@@ -9,7 +9,9 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::Settings => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
-        Overlay::QuitConfirmation | Overlay::CopyFields => dispatch_to_small_dialog(state, event),
+        Overlay::QuitConfirmation | Overlay::CopyFields | Overlay::TemplatePicker => {
+            dispatch_to_small_dialog(state, event)
+        }
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::Rename => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),

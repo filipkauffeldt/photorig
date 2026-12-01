@@ -26,6 +26,7 @@ mod resize_choice;
 mod rotation;
 mod search;
 mod selection;
+mod template_picker;
 mod toast;
 mod upload_commands;
 mod uploads;
@@ -73,6 +74,7 @@ pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
+pub(crate) use template_picker::{TemplateChoice, TemplateSource};
 pub(crate) use toast::Toast;
 pub(crate) use uploads::{UploadJobView, UploadMark, UploadPhase, Uploads};
 
@@ -124,6 +126,7 @@ pub(crate) struct State {
     pub(crate) inspector: Inspector,
     pub(crate) codes: CodeTables,
     pub(crate) copied_metadata: Option<CopiedMetadata>,
+    pub(crate) template_choices: Vec<TemplateChoice>,
     pub(crate) toast: Option<Toast>,
     counts_stale: bool,
     template: Option<MetadataTemplate>,
@@ -183,6 +186,7 @@ impl State {
             inspector: Inspector::default(),
             codes: CodeTables::default(),
             copied_metadata: None,
+            template_choices: Vec::new(),
             toast: None,
             counts_stale: false,
             template: None,

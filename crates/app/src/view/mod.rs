@@ -19,6 +19,7 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod single;
+mod template_picker;
 mod toast;
 mod upload_dialog;
 mod uploads_list;
@@ -81,6 +82,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::ShiftTime => file_ops::shift_time_dialog(state),
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
         Overlay::Export => export::export_dialog(state),
+        Overlay::TemplatePicker => template_picker::template_dialog(state),
     };
     let scrim = el()
         .key("scrim")

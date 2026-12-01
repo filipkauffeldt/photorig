@@ -9,7 +9,10 @@ use rune::{Key, KeyEvent, Mods, Tx};
 use crate::ingest::{CardOrigin, CardRun, Media};
 use crate::metadata::{Field, FoldedGroup};
 use crate::settings::{IngestFileTypes, PanelEdge};
-use crate::state::{Placeholder, SettingsTab, State, UploadJobView, UploadMark, UploadPhase};
+use crate::state::{
+    Overlay, Placeholder, SettingsTab, State, TemplateChoice, TemplateSource, UploadJobView,
+    UploadMark, UploadPhase,
+};
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -45,6 +48,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("upload-dialog", show_upload_dialog),
     ("uploads", show_uploads_mid_send),
     ("copy-fields", show_copy_field_picker),
+    ("template-picker", show_template_picker),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -331,6 +335,24 @@ fn show_copy_field_picker(state: &mut State) {
         state.toggle_copy_field(field);
     }
     state.open_copy_fields();
+}
+
+fn show_template_picker(state: &mut State) {
+    show_single_view(state);
+    state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
+    let choice = |path: &str, source| TemplateChoice {
+        path: path.into(),
+        source,
+    };
+    state.template_choices = vec![
+        choice("/home/alex/templates/match-day.toml", TemplateSource::Saved),
+        choice("/home/alex/templates/press-room.xmp", TemplateSource::Saved),
+        choice(
+            "/home/alex/Downloads/agency-credit.xmp",
+            TemplateSource::Recent,
+        ),
+    ];
+    state.overlay = Overlay::TemplatePicker;
 }
 
 fn show_quit_question(state: &mut State) {

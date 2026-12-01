@@ -1,10 +1,42 @@
 use cull_core::Action;
 use rune::{El, Tx, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;
 
+use crate::library::file_name;
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
+
+pub(super) fn template_header(state: &State) -> El {
+    let name = match &state.settings.metadata_template {
+        Some(path) => (file_name(path), colors().muted),
+        None => ("No template".to_owned(), colors().dim),
+    };
+    let apply = Button::new("Apply")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Regular)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.apply(Action::ApplyTemplate, transaction);
+        })
+        .build(kit())
+        .key("apply-template");
+    row()
+        .key("template-header")
+        .w_full()
+        .gap(space::M)
+        .center_y()
+        .child(
+            text(name.0)
+                .key("template-name")
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(type_::SECONDARY)
+                .color(name.1),
+        )
+        .child(apply)
+}
 
 pub(super) fn action_bar(state: &State) -> El {
     let paste =
