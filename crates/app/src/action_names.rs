@@ -45,6 +45,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::Ingest, "Ingest"),
     (Action::OpenInEditor, "Open in editor"),
     (Action::OpenUploadDialog, "Upload dialog"),
+    (Action::UploadToDefaultDestination, "Send"),
     (Action::UploadSelection, "Upload selection"),
     (Action::ExportSelection, "Export"),
     (Action::EditMetadata, "Edit metadata"),
