@@ -1,0 +1,568 @@
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{Seek, SeekFrom};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crate::job::{JobId, UploadEvent, UploadJob};
+use crate::transport::connect_transport;
+use crate::{Result, TransferError};
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+const COMPLETION_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+#[derive(Debug, Clone)]
+pub struct QueueOptions {
+    pub parallel_uploads_per_destination: usize,
+    pub max_attempts: u32,
+    pub first_retry_delay: Duration,
+    pub connect_timeout: Duration,
+}
+
+impl Default for QueueOptions {
+    fn default() -> Self {
+        Self {
+            parallel_uploads_per_destination: 2,
+            max_attempts: 5,
+            first_retry_delay: Duration::from_secs(1),
+            connect_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct UploadQueue {
+    commands: Sender<Command>,
+    next_job_id: Arc<AtomicU64>,
+    dispatcher_thread: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+enum Command {
+    Enqueue(JobId, UploadJob),
+    Cancel(JobId),
+    Retry(JobId),
+    Shutdown,
+}
+
+struct Completion(JobId, UploadOutcome);
+
+enum UploadOutcome {
+    Succeeded,
+    Failed,
+    Canceled,
+}
+
+impl UploadQueue {
+    pub fn start(events: Sender<UploadEvent>) -> Self {
+        Self::start_with(events, QueueOptions::default())
+    }
+
+    pub fn start_with(events: Sender<UploadEvent>, options: QueueOptions) -> Self {
+        let (commands, command_receiver) = mpsc::channel();
+        let (completions, completion_receiver) = mpsc::channel::<Completion>();
+        let events_for_dispatcher = events.clone();
+        let dispatcher_thread = std::thread::Builder::new()
+            .name("upload-queue".into())
+            .spawn(move || {
+                dispatch_commands(
+                    command_receiver,
+                    completion_receiver,
+                    completions,
+                    events_for_dispatcher,
+                    options,
+                )
+            })
+            .expect("the upload queue can spawn its dispatcher thread");
+        Self {
+            commands,
+            next_job_id: Arc::new(AtomicU64::new(0)),
+            dispatcher_thread: Arc::new(Mutex::new(Some(dispatcher_thread))),
+        }
+    }
+
+    pub fn enqueue(&self, job: UploadJob) -> JobId {
+        let job_id = JobId(self.next_job_id.fetch_add(1, Ordering::Relaxed));
+        let _ = self.commands.send(Command::Enqueue(job_id, job));
+        job_id
+    }
+
+    pub fn cancel(&self, job_id: JobId) {
+        let _ = self.commands.send(Command::Cancel(job_id));
+    }
+
+    pub fn retry(&self, job_id: JobId) {
+        let _ = self.commands.send(Command::Retry(job_id));
+    }
+
+    pub fn shutdown(self) {
+        let _ = self.commands.send(Command::Shutdown);
+        let dispatcher_thread = self
+            .dispatcher_thread
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(dispatcher_thread) = dispatcher_thread {
+            let _ = dispatcher_thread.join();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobState {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+    Canceled,
+}
+
+struct JobEntry {
+    job: UploadJob,
+    file_name: String,
+    destination_key: String,
+    state: JobState,
+}
+
+struct Dispatcher {
+    options: QueueOptions,
+    entries: HashMap<JobId, JobEntry>,
+    pending: VecDeque<JobId>,
+    running_counts: HashMap<String, usize>,
+    cancel_flags: HashMap<JobId, Arc<AtomicBool>>,
+    worker_threads: Vec<JoinHandle<()>>,
+    events: Sender<UploadEvent>,
+    completions: Sender<Completion>,
+}
+
+fn dispatch_commands(
+    commands: Receiver<Command>,
+    completions: Receiver<Completion>,
+    completion_sender: Sender<Completion>,
+    events: Sender<UploadEvent>,
+    options: QueueOptions,
+) {
+    let mut dispatcher = Dispatcher {
+        options,
+        entries: HashMap::new(),
+        pending: VecDeque::new(),
+        running_counts: HashMap::new(),
+        cancel_flags: HashMap::new(),
+        worker_threads: Vec::new(),
+        events,
+        completions: completion_sender,
+    };
+    loop {
+        let received = commands.recv_timeout(COMPLETION_POLL_INTERVAL);
+        while let Ok(Completion(job_id, outcome)) = completions.try_recv() {
+            dispatcher.worker_finished(job_id, outcome);
+        }
+        match received {
+            Ok(Command::Enqueue(job_id, job)) => dispatcher.enqueue(job_id, job),
+            Ok(Command::Cancel(job_id)) => dispatcher.cancel(job_id),
+            Ok(Command::Retry(job_id)) => dispatcher.retry(job_id),
+            Ok(Command::Shutdown) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        dispatcher.start_ready_jobs();
+    }
+    dispatcher.wind_down();
+}
+
+impl Dispatcher {
+    fn enqueue(&mut self, job_id: JobId, job: UploadJob) {
+        let file_name = job
+            .local_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| job.local_path.display().to_string());
+        let destination_key = job.destination.connection_key();
+        let _ = self.events.send(UploadEvent::Queued {
+            job: job_id,
+            file_name: file_name.clone(),
+        });
+        self.entries.insert(
+            job_id,
+            JobEntry {
+                job,
+                file_name,
+                destination_key,
+                state: JobState::Pending,
+            },
+        );
+        self.pending.push_back(job_id);
+    }
+
+    fn cancel(&mut self, job_id: JobId) {
+        if let Some(cancel_flag) = self.cancel_flags.get(&job_id) {
+            cancel_flag.store(true, Ordering::Relaxed);
+            return;
+        }
+        let pending_position = match self.pending.iter().position(|pending| *pending == job_id) {
+            Some(position) => position,
+            None => return,
+        };
+        self.pending.remove(pending_position);
+        let entry = match self.entries.get_mut(&job_id) {
+            Some(entry) => entry,
+            None => return,
+        };
+        entry.state = JobState::Canceled;
+        let _ = self.events.send(UploadEvent::Canceled {
+            job: job_id,
+            file_name: entry.file_name.clone(),
+        });
+    }
+
+    fn retry(&mut self, job_id: JobId) {
+        let entry = match self.entries.get_mut(&job_id) {
+            Some(entry) => entry,
+            None => return,
+        };
+        match entry.state {
+            JobState::Failed | JobState::Canceled => {
+                entry.state = JobState::Pending;
+                let _ = self.events.send(UploadEvent::Queued {
+                    job: job_id,
+                    file_name: entry.file_name.clone(),
+                });
+            }
+            _ => return,
+        }
+        self.pending.push_back(job_id);
+    }
+
+    fn worker_finished(&mut self, job_id: JobId, outcome: UploadOutcome) {
+        self.cancel_flags.remove(&job_id);
+        let entry = match self.entries.get_mut(&job_id) {
+            Some(entry) => entry,
+            None => return,
+        };
+        entry.state = match outcome {
+            UploadOutcome::Succeeded => JobState::Succeeded,
+            UploadOutcome::Failed => JobState::Failed,
+            UploadOutcome::Canceled => JobState::Canceled,
+        };
+        if let Some(running) = self.running_counts.get_mut(&entry.destination_key) {
+            *running = running.saturating_sub(1);
+        }
+    }
+
+    fn start_ready_jobs(&mut self) {
+        let parallel_limit = self.options.parallel_uploads_per_destination;
+        let mut index = 0;
+        while index < self.pending.len() {
+            let job_id = self.pending[index];
+            let destination_key = self
+                .entries
+                .get(&job_id)
+                .expect("a pending job has an entry")
+                .destination_key
+                .clone();
+            let running = self
+                .running_counts
+                .get(&destination_key)
+                .copied()
+                .unwrap_or(0);
+            if running < parallel_limit {
+                self.pending.remove(index);
+                self.spawn_worker(job_id);
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    fn spawn_worker(&mut self, job_id: JobId) {
+        let entry = self
+            .entries
+            .get_mut(&job_id)
+            .expect("a dispatched job has an entry");
+        entry.state = JobState::Running;
+        let job = entry.job.clone();
+        let file_name = entry.file_name.clone();
+        let destination_key = entry.destination_key.clone();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        self.cancel_flags.insert(job_id, cancel_flag.clone());
+        *self.running_counts.entry(destination_key).or_insert(0) += 1;
+        let events = self.events.clone();
+        let options = self.options.clone();
+        let completions = self.completions.clone();
+        let worker_thread = std::thread::Builder::new()
+            .name("upload-worker".into())
+            .spawn(move || {
+                run_upload(
+                    job_id,
+                    job,
+                    file_name,
+                    options,
+                    events,
+                    completions,
+                    cancel_flag,
+                )
+            })
+            .expect("the upload queue can spawn worker threads");
+        self.worker_threads.push(worker_thread);
+    }
+
+    fn wind_down(mut self) {
+        self.pending.clear();
+        for entry in self.entries.values_mut() {
+            if entry.state == JobState::Pending {
+                entry.state = JobState::Canceled;
+            }
+        }
+        for cancel_flag in self.cancel_flags.values() {
+            cancel_flag.store(true, Ordering::Relaxed);
+        }
+        for worker_thread in self.worker_threads.drain(..) {
+            let _ = worker_thread.join();
+        }
+    }
+}
+
+fn run_upload(
+    job_id: JobId,
+    job: UploadJob,
+    file_name: String,
+    options: QueueOptions,
+    events: Sender<UploadEvent>,
+    completions: Sender<Completion>,
+    cancel_flag: Arc<AtomicBool>,
+) {
+    let _ = events.send(UploadEvent::Started {
+        job: job_id,
+        file_name: file_name.clone(),
+    });
+    let (outcome, terminal_event) =
+        match upload_with_retries(job_id, &job, &file_name, &options, &events, &cancel_flag) {
+            Ok(()) => (
+                UploadOutcome::Succeeded,
+                UploadEvent::Succeeded {
+                    job: job_id,
+                    file_name,
+                },
+            ),
+            Err(TransferError::Canceled) => (
+                UploadOutcome::Canceled,
+                UploadEvent::Canceled {
+                    job: job_id,
+                    file_name,
+                },
+            ),
+            Err(failure) => (
+                UploadOutcome::Failed,
+                UploadEvent::Failed {
+                    job: job_id,
+                    file_name,
+                    reason: failure.to_string(),
+                },
+            ),
+        };
+    let _ = events.send(terminal_event);
+    let _ = completions.send(Completion(job_id, outcome));
+}
+
+fn upload_with_retries(
+    job_id: JobId,
+    job: &UploadJob,
+    file_name: &str,
+    options: &QueueOptions,
+    events: &Sender<UploadEvent>,
+    cancel_flag: &AtomicBool,
+) -> Result<()> {
+    let mut source =
+        File::open(&job.local_path).map_err(|failure| TransferError::LocalFileUnreadable {
+            path: job.local_path.display().to_string(),
+            message: failure.to_string(),
+        })?;
+    let source_metadata =
+        source
+            .metadata()
+            .map_err(|failure| TransferError::LocalFileUnreadable {
+                path: job.local_path.display().to_string(),
+                message: failure.to_string(),
+            })?;
+    let total_bytes = source_metadata.len();
+    let remote_file_name = remote_file_name_of(&job.local_path, job.remote_file_name.as_deref())?;
+    let (part_path, final_path) =
+        remote_paths(&job.destination.remote_directory, &remote_file_name);
+    let plan = TransferPlan {
+        part_path,
+        final_path,
+        total_bytes,
+    };
+    let mut progress = ProgressReporter {
+        job_id,
+        events: events.clone(),
+        last_report: None,
+    };
+    let mut attempt: u32 = 1;
+    loop {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err(TransferError::Canceled);
+        }
+        match attempt_upload(job, &mut source, &plan, cancel_flag, &mut progress, options) {
+            Ok(()) => return Ok(()),
+            Err(TransferError::Canceled) => return Err(TransferError::Canceled),
+            Err(failure) if failure.is_retryable() && attempt < options.max_attempts => {
+                let delay = retry_delay(options.first_retry_delay, attempt);
+                let _ = events.send(UploadEvent::Retrying {
+                    job: job_id,
+                    file_name: file_name.into(),
+                    attempt: attempt + 1,
+                    delay,
+                });
+                wait_while_cancelable(delay, cancel_flag)?;
+                attempt += 1;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+}
+
+struct TransferPlan {
+    part_path: String,
+    final_path: String,
+    total_bytes: u64,
+}
+
+fn attempt_upload(
+    job: &UploadJob,
+    source: &mut File,
+    plan: &TransferPlan,
+    cancel_flag: &AtomicBool,
+    progress: &mut ProgressReporter,
+    options: &QueueOptions,
+) -> Result<()> {
+    let mut transport = connect_transport(&job.destination, options.connect_timeout)?;
+    transport.ensure_remote_directory(&job.destination.remote_directory)?;
+    let resume_offset = match transport.remote_file_size(&plan.part_path)? {
+        Some(remote_size) if remote_size < plan.total_bytes => remote_size,
+        _ => 0,
+    };
+    if resume_offset < plan.total_bytes {
+        source.seek(SeekFrom::Start(resume_offset))?;
+        transport.upload_file(source, &plan.part_path, resume_offset, &mut |bytes_sent| {
+            progress.report(bytes_sent, plan.total_bytes, cancel_flag)
+        })?;
+    }
+    transport.rename_file(&plan.part_path, &plan.final_path)?;
+    Ok(())
+}
+
+fn remote_file_name_of(local_path: &Path, override_name: Option<&str>) -> Result<String> {
+    if let Some(name) = override_name {
+        return Ok(name.into());
+    }
+    let file_name = local_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| TransferError::LocalFileNameNotUtf8 {
+            path: local_path.display().to_string(),
+        })?;
+    Ok(file_name.into())
+}
+
+fn remote_paths(remote_directory: &str, remote_file_name: &str) -> (String, String) {
+    let directory = remote_directory.trim_end_matches('/');
+    let prefix = if directory.is_empty() {
+        String::new()
+    } else {
+        format!("{directory}/")
+    };
+    let final_path = format!("{prefix}{remote_file_name}");
+    (format!("{final_path}.part"), final_path)
+}
+
+fn retry_delay(first_retry_delay: Duration, attempt: u32) -> Duration {
+    let backoff_shift = attempt.saturating_sub(1).min(16);
+    first_retry_delay
+        .saturating_mul(1u32 << backoff_shift)
+        .min(MAX_RETRY_DELAY)
+}
+
+fn wait_while_cancelable(delay: Duration, cancel_flag: &AtomicBool) -> Result<()> {
+    let wake_at = Instant::now() + delay;
+    while Instant::now() < wake_at {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err(TransferError::Canceled);
+        }
+        let remaining = wake_at.saturating_duration_since(Instant::now());
+        std::thread::sleep(remaining.min(CANCEL_POLL_INTERVAL));
+    }
+    Ok(())
+}
+
+struct ProgressReporter {
+    job_id: JobId,
+    events: Sender<UploadEvent>,
+    last_report: Option<Instant>,
+}
+
+impl ProgressReporter {
+    fn report(
+        &mut self,
+        bytes_sent: u64,
+        bytes_total: u64,
+        cancel_flag: &AtomicBool,
+    ) -> Result<()> {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err(TransferError::Canceled);
+        }
+        let now = Instant::now();
+        let due = self
+            .last_report
+            .is_none_or(|last| now - last >= PROGRESS_INTERVAL);
+        if due || bytes_sent == bytes_total {
+            let _ = self.events.send(UploadEvent::Progress {
+                job: self.job_id,
+                bytes_sent,
+                bytes_total,
+            });
+            self.last_report = Some(now);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_delays_double_and_cap_at_sixty_seconds() {
+        let first = Duration::from_secs(1);
+        assert_eq!(retry_delay(first, 1), Duration::from_secs(1));
+        assert_eq!(retry_delay(first, 2), Duration::from_secs(2));
+        assert_eq!(retry_delay(first, 4), Duration::from_secs(8));
+        assert_eq!(retry_delay(first, 10), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn remote_paths_put_the_file_in_the_remote_directory_with_a_part_suffix() {
+        let (part_path, final_path) = remote_paths("/incoming/2026", "photo.NEF");
+        assert_eq!(part_path, "/incoming/2026/photo.NEF.part");
+        assert_eq!(final_path, "/incoming/2026/photo.NEF");
+
+        let (relative_part, relative_final) = remote_paths("incoming/2026", "photo.NEF");
+        assert_eq!(relative_part, "incoming/2026/photo.NEF.part");
+        assert_eq!(relative_final, "incoming/2026/photo.NEF");
+
+        let (bare_part, bare_final) = remote_paths("", "photo.NEF");
+        assert_eq!(bare_part, "photo.NEF.part");
+        assert_eq!(bare_final, "photo.NEF");
+    }
+
+    #[test]
+    fn a_trailing_slash_in_the_remote_directory_is_ignored() {
+        let (part_path, _) = remote_paths("/incoming/", "photo.NEF");
+        assert_eq!(part_path, "/incoming/photo.NEF.part");
+    }
+}

@@ -1,6 +1,402 @@
-#[derive(clap::Args)]
-pub struct Args {}
+use std::collections::HashSet;
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 
-pub fn run(_args: Args) -> anyhow::Result<()> {
-    anyhow::bail!("`cull upload` is not implemented yet")
+use anyhow::{Context, Result, anyhow, bail};
+use cull_transfer::{
+    AuthMethod, Credential, DestinationPreset, JobId, PresetFile, Protocol, QueueOptions,
+    ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue, keychain,
+};
+
+#[derive(clap::Args)]
+pub struct Args {
+    #[arg(value_name = "FILE", help = "Files to upload")]
+    files: Vec<PathBuf>,
+    #[arg(
+        short,
+        long,
+        value_name = "URL",
+        help = "Destination, e.g. sftp://user@host:22/incoming"
+    )]
+    to: Option<String>,
+    #[arg(short, long, value_name = "NAME", help = "A saved destination preset")]
+    preset: Option<String>,
+    #[arg(
+        long,
+        value_name = "PASSWORD",
+        help = "Password for --to when the URL has none; presets keep theirs in the OS keychain"
+    )]
+    password: Option<String>,
+    #[arg(long, value_name = "KEY", help = "Private key file for SFTP --to")]
+    key_file: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Parallel uploads per destination (default 2)"
+    )]
+    parallel: Option<usize>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    #[command(about = "Manage destination presets")]
+    Presets {
+        #[command(subcommand)]
+        action: PresetsCommand,
+    },
+}
+
+#[derive(clap::Subcommand)]
+enum PresetsCommand {
+    #[command(about = "List saved destination presets")]
+    List,
+    #[command(about = "Add or update a preset; the password is stored in the OS keychain")]
+    Add {
+        #[arg(required = true, help = "Preset name")]
+        name: String,
+        #[arg(value_enum, required = true, help = "ftp, ftps or sftp")]
+        protocol: ProtocolArg,
+        #[arg(required = true, help = "Server host")]
+        host: String,
+        #[arg(
+            long,
+            value_name = "PORT",
+            help = "Default: the protocol's standard port"
+        )]
+        port: Option<u16>,
+        #[arg(required = true, help = "User name on the server")]
+        user: String,
+        #[arg(
+            long,
+            value_name = "DIR",
+            default_value = "",
+            help = "Remote directory, created if missing; {variables} allowed"
+        )]
+        remote_directory: String,
+        #[arg(long, help = "Use active instead of passive data connections")]
+        active: bool,
+        #[arg(
+            long,
+            value_name = "KEY",
+            help = "Private key file (SFTP only) instead of a password"
+        )]
+        key_file: Option<PathBuf>,
+    },
+    #[command(about = "Remove a preset and delete its keychain password")]
+    Remove {
+        #[arg(required = true, help = "Preset name")]
+        name: String,
+    },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum ProtocolArg {
+    Ftp,
+    Ftps,
+    Sftp,
+}
+
+impl ProtocolArg {
+    fn protocol(self) -> Protocol {
+        match self {
+            Self::Ftp => Protocol::Ftp,
+            Self::Ftps => Protocol::Ftps,
+            Self::Sftp => Protocol::Sftp,
+        }
+    }
+}
+
+pub fn run(arguments: Args) -> Result<()> {
+    match arguments.command {
+        Some(Command::Presets { action }) => run_preset_command(action),
+        None => run_upload(arguments),
+    }
+}
+
+fn run_upload(arguments: Args) -> Result<()> {
+    if arguments.files.is_empty() {
+        bail!("no files given: `cull upload <files>… --to <url> | --preset <name>`");
+    }
+    let destination = resolve_destination(&arguments)?;
+    let total_jobs = arguments.files.len();
+    let (events, event_receiver) = mpsc::channel();
+    let options = QueueOptions {
+        parallel_uploads_per_destination: arguments.parallel.unwrap_or(2),
+        ..QueueOptions::default()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    for file in &arguments.files {
+        queue.enqueue(UploadJob {
+            local_path: file.clone(),
+            destination: destination.clone(),
+            remote_file_name: None,
+        });
+    }
+    let failed_jobs = print_events_until_settled(&event_receiver, total_jobs)?;
+    queue.shutdown();
+    if failed_jobs > 0 {
+        bail!("{failed_jobs} of {total_jobs} uploads failed");
+    }
+    Ok(())
+}
+
+fn resolve_destination(arguments: &Args) -> Result<ResolvedDestination> {
+    match (&arguments.to, &arguments.preset) {
+        (Some(_), Some(_)) => bail!("choose either --to or --preset, not both"),
+        (Some(url), None) => {
+            ResolvedDestination::from_url(url, || credential_from_arguments(arguments))
+                .with_context(|| format!("parsing destination {url:?}"))
+        }
+        (None, Some(name)) => resolve_preset(name),
+        (None, None) => bail!("give a destination with --to <url> or --preset <name>"),
+    }
+}
+
+fn credential_from_arguments(arguments: &Args) -> std::result::Result<Credential, TransferError> {
+    if let Some(password) = &arguments.password {
+        return Ok(Credential::Password(password.clone()));
+    }
+    if let Some(key_file) = &arguments.key_file {
+        return Ok(Credential::KeyFile {
+            path: key_file.clone(),
+        });
+    }
+    match rpassword::prompt_password(format!(
+        "Password for {}: ",
+        arguments.to.clone().unwrap_or_default()
+    )) {
+        Ok(password) => Ok(Credential::Password(password)),
+        Err(failure) => Err(TransferError::CredentialUnresolved {
+            message: format!("cannot read a password from the terminal: {failure}"),
+        }),
+    }
+}
+
+fn resolve_preset(name: &str) -> Result<ResolvedDestination> {
+    let path = presets_path()?;
+    let file = PresetFile::load(&path)?;
+    let preset = file
+        .find(name)
+        .ok_or_else(|| anyhow!(TransferError::PresetNotFound { name: name.into() }))?;
+    preset
+        .resolve()
+        .with_context(|| format!("resolving preset {name:?}"))
+}
+
+fn print_events_until_settled(events: &Receiver<UploadEvent>, total_jobs: usize) -> Result<usize> {
+    let mut settled: HashSet<JobId> = HashSet::new();
+    let mut failed_jobs = 0;
+    let mut progress_line_pending = false;
+    while settled.len() < total_jobs {
+        let event = events
+            .recv()
+            .context("the upload queue stopped sending events")?;
+        match event {
+            UploadEvent::Queued { file_name, .. } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                println!("queued   {file_name}");
+            }
+            UploadEvent::Started { file_name, .. } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                println!("start    {file_name}");
+            }
+            UploadEvent::Progress {
+                bytes_sent,
+                bytes_total,
+                ..
+            } => {
+                let percent = percent_of(bytes_sent, bytes_total);
+                print!(
+                    "\rprogress {percent:>3}%  {} / {}",
+                    format_bytes(bytes_sent),
+                    format_bytes(bytes_total)
+                );
+                std::io::stdout().flush().ok();
+                progress_line_pending = true;
+            }
+            UploadEvent::Retrying {
+                file_name,
+                attempt,
+                delay,
+                ..
+            } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                println!("retry    {file_name} (attempt {attempt}, waiting {delay:?})");
+            }
+            UploadEvent::Succeeded { job, file_name } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                settled.insert(job);
+                println!("done     {file_name}");
+            }
+            UploadEvent::Failed {
+                job,
+                file_name,
+                reason,
+            } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                settled.insert(job);
+                failed_jobs += 1;
+                println!("failed   {file_name}: {reason}");
+            }
+            UploadEvent::Canceled { job, file_name } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                settled.insert(job);
+                println!("canceled {file_name}");
+            }
+        }
+    }
+    end_progress_line(progress_line_pending);
+    Ok(failed_jobs)
+}
+
+fn end_progress_line(progress_line_pending: bool) {
+    if progress_line_pending {
+        println!();
+    }
+}
+
+fn percent_of(bytes_sent: u64, bytes_total: u64) -> u64 {
+    if bytes_total == 0 {
+        return 100;
+    }
+    bytes_sent * 100 / bytes_total
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * 1024;
+    if bytes >= MIB {
+        format!("{:.1} MiB", bytes as f64 / MIB as f64)
+    } else if bytes >= KIB {
+        format!("{:.1} KiB", bytes as f64 / KIB as f64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn run_preset_command(command: PresetsCommand) -> Result<()> {
+    match command {
+        PresetsCommand::List => list_presets(),
+        PresetsCommand::Add {
+            name,
+            protocol,
+            host,
+            port,
+            user,
+            remote_directory,
+            active,
+            key_file,
+        } => {
+            let auth = match &key_file {
+                Some(path) => AuthMethod::KeyFile {
+                    path: path.display().to_string(),
+                },
+                None => AuthMethod::Password,
+            };
+            let preset = DestinationPreset {
+                name: name.clone(),
+                protocol: protocol.protocol(),
+                host,
+                port,
+                user,
+                remote_directory,
+                passive_mode: !active,
+                auth,
+            };
+            add_preset(&name, preset)
+        }
+        PresetsCommand::Remove { name } => remove_preset(&name),
+    }
+}
+
+fn presets_path() -> Result<PathBuf> {
+    PresetFile::in_config_directory().context("cannot find the user config directory")
+}
+
+fn list_presets() -> Result<()> {
+    let path = presets_path()?;
+    let file = PresetFile::load(&path)?;
+    if file.presets.is_empty() {
+        println!("no presets in {}", path.display());
+        return Ok(());
+    }
+    for preset in &file.presets {
+        let resolved = preset
+            .resolve()
+            .with_context(|| format!("preset {:?} is incomplete", preset.name))?;
+        let auth = match &preset.auth {
+            AuthMethod::Password => "keychain".into(),
+            AuthMethod::KeyFile { path } => path.clone(),
+        };
+        let remote_directory = if resolved.remote_directory.is_empty() {
+            "(login directory)".to_string()
+        } else {
+            resolved.remote_directory.clone()
+        };
+        println!(
+            "{:<16} {:<5} {}@{}:{}  {}  {}",
+            preset.name,
+            protocol_label(resolved.protocol),
+            resolved.username,
+            resolved.host,
+            resolved.port,
+            remote_directory,
+            auth
+        );
+    }
+    Ok(())
+}
+
+fn protocol_label(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Ftp => "ftp",
+        Protocol::Ftps => "ftps",
+        Protocol::Sftp => "sftp",
+    }
+}
+
+fn add_preset(name: &str, preset: DestinationPreset) -> Result<()> {
+    preset
+        .validate()
+        .with_context(|| format!("adding preset {name:?}"))?;
+    if matches!(preset.auth, AuthMethod::Password) {
+        let password = prompt_preset_password(name)?;
+        keychain::store_password(name, &password)
+            .context("storing the password in the OS keychain")?;
+    }
+    let path = presets_path()?;
+    let mut file = PresetFile::load(&path)?;
+    file.upsert(preset);
+    file.save(&path)?;
+    println!("saved preset {name} in {}", path.display());
+    Ok(())
+}
+
+fn remove_preset(name: &str) -> Result<()> {
+    let path = presets_path()?;
+    let mut file = PresetFile::load(&path)?;
+    if !file.remove(name) {
+        bail!("no preset named {name:?} in {}", path.display());
+    }
+    file.save(&path)?;
+    if let Err(failure) = keychain::delete_password(name) {
+        println!("note: the keychain password was not deleted: {failure}");
+    }
+    println!("removed preset {name}");
+    Ok(())
+}
+
+fn prompt_preset_password(name: &str) -> Result<String> {
+    rpassword::prompt_password(format!("Password for preset {name}: ")).with_context(
+        || "cannot read a password from the terminal; enable a secret service or pass --key-file",
+    )
 }

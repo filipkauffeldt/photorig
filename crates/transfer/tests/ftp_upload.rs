@@ -1,0 +1,747 @@
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use cull_transfer::{
+    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent, UploadJob,
+    UploadQueue,
+};
+
+#[derive(Clone, Default)]
+struct ServerBehavior {
+    refuse_login: bool,
+    reject_stor_with_full_disk: bool,
+    drop_after_bytes: Option<u64>,
+    read_delay: Duration,
+    wait_for_two_concurrent_uploads: bool,
+}
+
+#[derive(Default)]
+struct SharedState {
+    commands: Mutex<Vec<String>>,
+    bytes_written: AtomicU64,
+    dropped: AtomicBool,
+    concurrent_uploads: AtomicUsize,
+    two_concurrent_uploads_reached: AtomicBool,
+    concurrent_gate_consumed: AtomicBool,
+}
+
+enum DataOutcome {
+    Complete,
+    Dropped,
+}
+
+struct ScriptedFtpServer {
+    root: PathBuf,
+    behavior: ServerBehavior,
+    shared: Arc<SharedState>,
+}
+
+impl ScriptedFtpServer {
+    fn spawn(root: &Path, behavior: ServerBehavior) -> (SocketAddr, Arc<SharedState>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binding the control listener");
+        let address = listener
+            .local_addr()
+            .expect("reading the control listener address");
+        let shared = Arc::new(SharedState::default());
+        let root = root.to_path_buf();
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            for control in listener.incoming() {
+                let Ok(control) = control else { break };
+                let server = ScriptedFtpServer {
+                    root: root.clone(),
+                    behavior: behavior.clone(),
+                    shared: server_shared.clone(),
+                };
+                std::thread::spawn(move || server.handle_control_connection(control));
+            }
+        });
+        (address, shared)
+    }
+
+    fn handle_control_connection(&self, control: TcpStream) {
+        let mut control = control;
+        control
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("setting the control read timeout");
+        let _ = control.write_all(b"220 scripted FTP server\r\n");
+        let reader = BufReader::new(control.try_clone().expect("cloning the control stream"));
+        let mut rest_offset: u64 = 0;
+        let mut data_listener: Option<TcpListener> = None;
+        let mut rename_source: Option<String> = None;
+        for line in reader.lines() {
+            let Ok(line) = line else { break };
+            if line.is_empty() {
+                continue;
+            }
+            self.shared.commands.lock().unwrap().push(line.clone());
+            let (command, argument) = match line.split_once(' ') {
+                Some((command, argument)) => (command, argument),
+                None => (line.as_str(), ""),
+            };
+            match command {
+                "USER" => {
+                    let _ = self.reply(&mut control, "331 password needed");
+                }
+                "PASS" => {
+                    if self.behavior.refuse_login {
+                        let _ = self.reply(&mut control, "530 login refused");
+                    } else {
+                        let _ = self.reply(&mut control, "230 logged in");
+                    }
+                }
+                "TYPE" => {
+                    let _ = self.reply(&mut control, "200 type set");
+                }
+                "SYST" => {
+                    let _ = self.reply(&mut control, "215 UNIX Type: L8");
+                }
+                "NOOP" => {
+                    let _ = self.reply(&mut control, "200 ok");
+                }
+                "PWD" => {
+                    let _ = self.reply(&mut control, "257 \"/\"");
+                }
+                "PASV" => {
+                    let listener =
+                        TcpListener::bind("127.0.0.1:0").expect("binding the data listener");
+                    let address = listener
+                        .local_addr()
+                        .expect("reading the data listener address");
+                    data_listener = Some(listener);
+                    let _ = self.reply(
+                        &mut control,
+                        &format!(
+                            "227 Entering Passive Mode ({})",
+                            passive_reply_tail(address)
+                        ),
+                    );
+                }
+                "EPSV" => {
+                    let listener =
+                        TcpListener::bind("127.0.0.1:0").expect("binding the data listener");
+                    let address = listener
+                        .local_addr()
+                        .expect("reading the data listener address");
+                    data_listener = Some(listener);
+                    let _ = self.reply(
+                        &mut control,
+                        &format!(
+                            "229 Entering Extended Passive Mode (|||{}|)",
+                            address.port()
+                        ),
+                    );
+                }
+                "CWD" => {
+                    if self.root.join(relative_path(argument)).is_dir() {
+                        let _ = self.reply(&mut control, "250 directory changed");
+                    } else {
+                        let _ = self.reply(&mut control, "550 no such directory");
+                    }
+                }
+                "MKD" => match std::fs::create_dir(self.root.join(relative_path(argument))) {
+                    Ok(()) => {
+                        let _ = self.reply(&mut control, "257 directory created");
+                    }
+                    Err(_) => {
+                        let _ = self.reply(&mut control, "550 cannot create the directory");
+                    }
+                },
+                "SIZE" => match std::fs::metadata(self.root.join(relative_path(argument))) {
+                    Ok(metadata) if metadata.is_file() => {
+                        let _ = self.reply(&mut control, &format!("213 {}", metadata.len()));
+                    }
+                    _ => {
+                        let _ = self.reply(&mut control, "550 no such file");
+                    }
+                },
+                "REST" => {
+                    rest_offset = argument.parse().unwrap_or(0);
+                    let _ = self.reply(&mut control, &format!("350 restarting at {rest_offset}"));
+                }
+                "STOR" => {
+                    if self.behavior.reject_stor_with_full_disk {
+                        let _ = self.reply(&mut control, "552 exceeded storage allocation");
+                        continue;
+                    }
+                    let listener = match data_listener.take() {
+                        Some(listener) => listener,
+                        None => {
+                            let _ = self.reply(&mut control, "425 no data connection");
+                            continue;
+                        }
+                    };
+                    let _ = self.reply(&mut control, "150 opening data connection");
+                    let data = match listener.accept() {
+                        Ok((data, _)) => data,
+                        Err(_) => {
+                            let _ = self.reply(&mut control, "425 no data connection");
+                            continue;
+                        }
+                    };
+                    let outcome = self.receive_file_data(data, argument, rest_offset);
+                    if matches!(outcome, DataOutcome::Dropped) {
+                        let _ = control.shutdown(Shutdown::Both);
+                        return;
+                    }
+                    rest_offset = 0;
+                    let _ = self.reply(&mut control, "226 transfer complete");
+                }
+                "RNFR" => {
+                    rename_source = Some(argument.into());
+                    let _ = self.reply(&mut control, "350 ready for the destination");
+                }
+                "RNTO" => {
+                    let from = rename_source.take().unwrap_or_default();
+                    let from_path = self.root.join(relative_path(&from));
+                    let to_path = self.root.join(relative_path(argument));
+                    match std::fs::rename(&from_path, &to_path) {
+                        Ok(()) => {
+                            let _ = self.reply(&mut control, "250 renamed");
+                        }
+                        Err(_) => {
+                            let _ = self.reply(&mut control, "550 cannot rename");
+                        }
+                    }
+                }
+                "QUIT" => {
+                    let _ = self.reply(&mut control, "221 bye");
+                    break;
+                }
+                _ => {
+                    let _ = self.reply(&mut control, "502 command not implemented");
+                }
+            }
+        }
+    }
+
+    fn receive_file_data(
+        &self,
+        mut data: TcpStream,
+        remote_path: &str,
+        offset: u64,
+    ) -> DataOutcome {
+        self.shared
+            .concurrent_uploads
+            .fetch_add(1, Ordering::SeqCst);
+        if self.behavior.wait_for_two_concurrent_uploads
+            && !self
+                .shared
+                .concurrent_gate_consumed
+                .swap(true, Ordering::SeqCst)
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if self.shared.concurrent_uploads.load(Ordering::SeqCst) >= 2 {
+                    self.shared
+                        .two_concurrent_uploads_reached
+                        .store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let outcome = self.write_received_bytes(&mut data, remote_path, offset);
+        self.shared
+            .concurrent_uploads
+            .fetch_sub(1, Ordering::SeqCst);
+        if matches!(outcome, DataOutcome::Dropped) {
+            let _ = data.shutdown(Shutdown::Both);
+        }
+        outcome
+    }
+
+    fn write_received_bytes(
+        &self,
+        data: &mut TcpStream,
+        remote_path: &str,
+        offset: u64,
+    ) -> DataOutcome {
+        let target = self.root.join(relative_path(remote_path));
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).expect("creating the upload directory");
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(offset == 0)
+            .open(&target)
+            .expect("opening the uploaded file");
+        if offset > 0 {
+            file.seek(SeekFrom::Start(offset))
+                .expect("seeking to the resume offset");
+        }
+        let mut buffer = [0u8; 8192];
+        loop {
+            std::thread::sleep(self.behavior.read_delay);
+            match data.read(&mut buffer) {
+                Ok(0) => return DataOutcome::Complete,
+                Ok(read_bytes) => {
+                    file.write_all(&buffer[..read_bytes])
+                        .expect("writing received upload bytes");
+                    let total = self
+                        .shared
+                        .bytes_written
+                        .fetch_add(read_bytes as u64, Ordering::SeqCst)
+                        + read_bytes as u64;
+                    if let Some(drop_after_bytes) = self.behavior.drop_after_bytes
+                        && total >= drop_after_bytes
+                        && !self.shared.dropped.swap(true, Ordering::SeqCst)
+                    {
+                        return DataOutcome::Dropped;
+                    }
+                }
+                Err(_) => return DataOutcome::Complete,
+            }
+        }
+    }
+
+    fn reply(&self, control: &mut TcpStream, text: &str) -> std::io::Result<()> {
+        control.write_all(text.as_bytes())?;
+        control.write_all(b"\r\n")
+    }
+}
+
+fn passive_reply_tail(address: SocketAddr) -> String {
+    let octets = match address.ip() {
+        std::net::IpAddr::V4(ip) => ip.octets(),
+        std::net::IpAddr::V6(_) => [127, 0, 0, 1],
+    };
+    let port = address.port();
+    format!(
+        "{},{},{},{},{},{}",
+        octets[0],
+        octets[1],
+        octets[2],
+        octets[3],
+        port / 256,
+        port % 256
+    )
+}
+
+fn relative_path(remote_path: &str) -> PathBuf {
+    PathBuf::from(remote_path.trim_start_matches('/'))
+}
+
+fn quick_options() -> QueueOptions {
+    QueueOptions {
+        parallel_uploads_per_destination: 2,
+        max_attempts: 4,
+        first_retry_delay: Duration::from_millis(50),
+        connect_timeout: Duration::from_secs(5),
+    }
+}
+
+fn ftp_destination(address: SocketAddr, remote_directory: &str) -> ResolvedDestination {
+    ResolvedDestination {
+        protocol: Protocol::Ftp,
+        host: "127.0.0.1".into(),
+        port: address.port(),
+        username: "photographer".into(),
+        remote_directory: remote_directory.into(),
+        passive_mode: true,
+        credential: Credential::Password("correct horse".into()),
+    }
+}
+
+fn upload_job(source: &Path, destination: ResolvedDestination) -> UploadJob {
+    UploadJob {
+        local_path: source.to_path_buf(),
+        destination,
+        remote_file_name: None,
+    }
+}
+
+fn collect_events_until_settled(
+    events: &std::sync::mpsc::Receiver<UploadEvent>,
+    total_jobs: usize,
+) -> Vec<UploadEvent> {
+    let mut settled: HashSet<JobId> = HashSet::new();
+    let mut collected = Vec::new();
+    while settled.len() < total_jobs {
+        let event = events
+            .recv_timeout(Duration::from_secs(60))
+            .expect("an upload event arrives");
+        if let Some(job) = terminal_job_of(&event) {
+            settled.insert(job);
+        }
+        collected.push(event);
+    }
+    collected
+}
+
+fn terminal_job_of(event: &UploadEvent) -> Option<JobId> {
+    match event {
+        UploadEvent::Succeeded { job, .. }
+        | UploadEvent::Failed { job, .. }
+        | UploadEvent::Canceled { job, .. } => Some(*job),
+        _ => None,
+    }
+}
+
+fn assert_succeeded(events: &[UploadEvent], expected: JobId) {
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            UploadEvent::Succeeded { job, .. } if *job == expected
+        )),
+        "expected a Succeeded event for job {expected:?} in {events:?}"
+    );
+}
+
+fn assert_failed_with(events: &[UploadEvent], expected: JobId, reason_part: &str) {
+    let failure = events
+        .iter()
+        .find(|event| matches!(event, UploadEvent::Failed { job, .. } if *job == expected));
+    let UploadEvent::Failed { reason, .. } = failure.expect("a Failed event") else {
+        unreachable!("the find matched a Failed event")
+    };
+    assert!(
+        reason.contains(reason_part),
+        "expected the failure reason to contain {reason_part:?}, got {reason:?}"
+    );
+}
+
+fn count_events_matching(
+    events: &[UploadEvent],
+    predicate: impl Fn(&UploadEvent) -> bool,
+) -> usize {
+    events.iter().filter(|event| predicate(event)).count()
+}
+
+fn upload_source_file(directory: &Path) -> PathBuf {
+    let samples_directory = std::env::var("CULL_SAMPLES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_default();
+            PathBuf::from(home).join("ee-samples/nef")
+        });
+    if let Ok(entries) = std::fs::read_dir(&samples_directory) {
+        for entry in entries.flatten() {
+            let is_nef = entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("nef"));
+            if is_nef {
+                let target = directory.join(entry.file_name());
+                std::fs::copy(entry.path(), &target).expect("copying a sample NEF");
+                return target;
+            }
+        }
+    }
+    write_generated_file(directory, "_DSC0001.NEF", 2 * 1024 * 1024)
+}
+
+fn write_generated_file(directory: &Path, name: &str, size: usize) -> PathBuf {
+    let target = directory.join(name);
+    let mut bytes = Vec::with_capacity(size);
+    let mut value = 0x5Au8;
+    for _ in 0..size {
+        bytes.push(value);
+        value = value.wrapping_mul(31).wrapping_add(17);
+    }
+    std::fs::write(&target, bytes).expect("writing a generated file");
+    target
+}
+
+#[test]
+fn uploads_a_file_through_a_part_name_then_a_rename() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    let source = upload_source_file(temp.path());
+    let source_bytes = std::fs::read(&source).unwrap();
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let uploaded = server_root
+        .join("incoming")
+        .join(source.file_name().unwrap());
+    assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
+    let commands = shared.commands.lock().unwrap();
+    let stor = commands
+        .iter()
+        .find(|command| command.starts_with("STOR /incoming/") && command.ends_with(".part"));
+    assert!(
+        stor.is_some(),
+        "expected an STOR of a .part file in {commands:?}"
+    );
+    let rename = commands
+        .iter()
+        .find(|command| command.starts_with("RNTO /incoming/") && !command.ends_with(".part"));
+    assert!(
+        rename.is_some(),
+        "expected an RNTO to the final name in {commands:?}"
+    );
+    drop(commands);
+    let leftover_part = format!("{}.part", source.file_name().unwrap().to_string_lossy());
+    assert!(!server_root.join("incoming").join(leftover_part).exists());
+}
+
+#[test]
+fn resumes_a_dropped_connection_mid_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        drop_after_bytes: Some(64 * 1024),
+        ..ServerBehavior::default()
+    };
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let source = upload_source_file(temp.path());
+    let source_bytes = std::fs::read(&source).unwrap();
+    assert!(source_bytes.len() as u64 > 128 * 1024);
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let retried = count_events_matching(&collected, |event| {
+        matches!(event, UploadEvent::Retrying { .. })
+    });
+    assert_eq!(
+        retried, 1,
+        "expected exactly one Retrying event in {collected:?}"
+    );
+    let commands = shared.commands.lock().unwrap();
+    assert!(
+        commands.iter().any(|command| command.starts_with("REST ")),
+        "expected an FTP REST command to resume in {commands:?}"
+    );
+    let uploaded = server_root
+        .join("incoming")
+        .join(source.file_name().unwrap());
+    assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
+}
+
+#[test]
+fn reports_login_refused_for_a_wrong_password() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        refuse_login: true,
+        ..ServerBehavior::default()
+    };
+    let (address, _shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_failed_with(&collected, job, "login refused");
+    let retried = count_events_matching(&collected, |event| {
+        matches!(event, UploadEvent::Retrying { .. })
+    });
+    assert_eq!(retried, 0, "a refused login must not be retried");
+}
+
+#[test]
+fn reports_a_full_remote_disk_clearly() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        reject_stor_with_full_disk: true,
+        ..ServerBehavior::default()
+    };
+    let (address, _shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_failed_with(&collected, job, "disk is full");
+    let retried = count_events_matching(&collected, |event| {
+        matches!(event, UploadEvent::Retrying { .. })
+    });
+    assert_eq!(retried, 0, "a full disk must not be retried");
+}
+
+#[test]
+fn creates_missing_nested_remote_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(
+        &source,
+        ftp_destination(address, "/incoming/2026-12-01"),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let commands = shared.commands.lock().unwrap();
+    assert!(
+        commands.iter().any(|command| command == "MKD /incoming"),
+        "expected MKD /incoming in {commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|command| command == "MKD /incoming/2026-12-01"),
+        "expected MKD /incoming/2026-12-01 in {commands:?}"
+    );
+    let uploaded = server_root
+        .join("incoming")
+        .join("2026-12-01")
+        .join(source.file_name().unwrap());
+    assert!(uploaded.is_file(), "the uploaded file should exist");
+}
+
+#[test]
+fn runs_two_uploads_in_parallel_per_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        wait_for_two_concurrent_uploads: true,
+        ..ServerBehavior::default()
+    };
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let first = write_generated_file(temp.path(), "first.NEF", 256 * 1024);
+    let second = write_generated_file(temp.path(), "second.NEF", 256 * 1024);
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let destination = ftp_destination(address, "/incoming");
+    let first_job = queue.enqueue(upload_job(&first, destination.clone()));
+    let second_job = queue.enqueue(upload_job(&second, destination));
+    let collected = collect_events_until_settled(&event_receiver, 2);
+    queue.shutdown();
+
+    assert_succeeded(&collected, first_job);
+    assert_succeeded(&collected, second_job);
+    assert!(
+        shared.two_concurrent_uploads_reached.load(Ordering::SeqCst),
+        "two uploads should have been in flight at once"
+    );
+}
+
+#[test]
+fn a_parallel_limit_of_one_serializes_uploads_to_a_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        wait_for_two_concurrent_uploads: true,
+        ..ServerBehavior::default()
+    };
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let first = write_generated_file(temp.path(), "first.NEF", 256 * 1024);
+    let second = write_generated_file(temp.path(), "second.NEF", 256 * 1024);
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let options = QueueOptions {
+        parallel_uploads_per_destination: 1,
+        ..quick_options()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    let destination = ftp_destination(address, "/incoming");
+    let first_job = queue.enqueue(upload_job(&first, destination.clone()));
+    let second_job = queue.enqueue(upload_job(&second, destination));
+    let collected = collect_events_until_settled(&event_receiver, 2);
+    queue.shutdown();
+
+    assert_succeeded(&collected, first_job);
+    assert_succeeded(&collected, second_job);
+    assert!(
+        !shared.two_concurrent_uploads_reached.load(Ordering::SeqCst),
+        "a parallel limit of one must keep uploads to a destination serial"
+    );
+}
+
+#[test]
+fn cancels_a_pending_job_before_it_starts() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        read_delay: Duration::from_millis(5),
+        ..ServerBehavior::default()
+    };
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let first = write_generated_file(temp.path(), "first.NEF", 512 * 1024);
+    let second = write_generated_file(temp.path(), "second.NEF", 512 * 1024);
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let options = QueueOptions {
+        parallel_uploads_per_destination: 1,
+        ..quick_options()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    let destination = ftp_destination(address, "/incoming");
+    let first_job = queue.enqueue(upload_job(&first, destination.clone()));
+    let second_job = queue.enqueue(upload_job(&second, destination));
+    queue.cancel(second_job);
+    let collected = collect_events_until_settled(&event_receiver, 2);
+    queue.shutdown();
+
+    assert_succeeded(&collected, first_job);
+    assert!(
+        collected
+            .iter()
+            .any(|event| matches!(event, UploadEvent::Canceled { job, .. } if *job == second_job)),
+        "expected a Canceled event in {collected:?}"
+    );
+    let commands = shared.commands.lock().unwrap();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command.contains("second.NEF")),
+        "a canceled job must never reach the server: {commands:?}"
+    );
+}
+
+#[test]
+fn retrying_a_failed_job_runs_it_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        reject_stor_with_full_disk: true,
+        ..ServerBehavior::default()
+    };
+    let (address, _shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let first_round = collect_events_until_settled(&event_receiver, 1);
+    queue.retry(job);
+    let second_round = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_failed_with(&first_round, job, "disk is full");
+    assert_failed_with(&second_round, job, "disk is full");
+    let queued_again = second_round
+        .iter()
+        .any(|event| matches!(event, UploadEvent::Queued { .. }));
+    assert!(queued_again, "expected a fresh Queued event after retry");
+}

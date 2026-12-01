@@ -1,0 +1,35 @@
+use std::fs::File;
+use std::time::Duration;
+
+use crate::ftp::FtpTransport;
+use crate::sftp::SftpTransport;
+use crate::{Protocol, ResolvedDestination, Result};
+
+pub(crate) trait Transport {
+    fn ensure_remote_directory(&mut self, remote_directory: &str) -> Result<()>;
+    fn remote_file_size(&mut self, remote_path: &str) -> Result<Option<u64>>;
+    fn upload_file(
+        &mut self,
+        source: &mut File,
+        remote_path: &str,
+        offset: u64,
+        on_chunk: &mut dyn FnMut(u64) -> Result<()>,
+    ) -> Result<()>;
+    fn rename_file(&mut self, from: &str, to: &str) -> Result<()>;
+}
+
+pub(crate) fn connect_transport(
+    destination: &ResolvedDestination,
+    connect_timeout: Duration,
+) -> Result<Box<dyn Transport>> {
+    match destination.protocol {
+        Protocol::Ftp | Protocol::Ftps => Ok(Box::new(FtpTransport::connect(
+            destination,
+            connect_timeout,
+        )?)),
+        Protocol::Sftp => Ok(Box::new(SftpTransport::connect(
+            destination,
+            connect_timeout,
+        )?)),
+    }
+}
