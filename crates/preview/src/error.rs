@@ -1,0 +1,19 @@
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("not a TIFF-based RAW file")]
+    NotTiff,
+    #[error("damaged file: {0}")]
+    Corrupt(&'static str),
+    #[error("no embedded preview found")]
+    NoPreview,
+    #[error("JPEG decode failed: {0}")]
+    Decode(String),
+    #[error("JPEG encode failed: {0}")]
+    Encode(String),
+    #[error("the {0} decoder was not compiled in")]
+    BackendUnavailable(&'static str),
+}
