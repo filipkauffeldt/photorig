@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use cull_core::{ImageId, MetadataFields};
 use cull_meta::{FieldMode, MetadataTemplate, apply_template, load_template_file};
-use rune::Waker;
+use rune::{Tx, Waker};
 
 use super::State;
 use crate::metadata::{
@@ -10,7 +10,6 @@ use crate::metadata::{
     expansion_context,
 };
 use crate::sample;
-use crate::settings::Settings;
 use crate::shooting_info::read_shooting_info;
 use crate::sidebar_layout;
 
@@ -19,10 +18,7 @@ impl State {
         self.shows_sample_content = true;
         let sample_fields = sample::metadata_fields();
         self.metadata = EditedPhotos::new(MemoryStore::with_unsaved_photos_holding(sample_fields));
-        self.template = Some(MetadataTemplate::from_fields(
-            &sample::template_fields(),
-            FieldMode::Replace,
-        ));
+        self.template = Some(sample_template());
     }
 
     pub(crate) fn read_metadata_from_files(&mut self) {
@@ -38,15 +34,33 @@ impl State {
         }
     }
 
-    pub(crate) fn use_settings(&mut self, settings: Settings) {
-        self.codes = CodeTables::from_files(settings.code_replacement_files);
+    pub(crate) fn apply_metadata_settings(&mut self) {
+        self.codes = CodeTables::from_files(self.settings.code_replacement_files.clone());
         self.reload_code_tables();
-        let Some(template_file) = settings.metadata_template else {
-            return;
+        self.template = self.configured_template();
+        self.expand_template_for_open_photos();
+    }
+
+    fn configured_template(&mut self) -> Option<MetadataTemplate> {
+        let Some(template_file) = self.settings.metadata_template.clone() else {
+            return self.shows_sample_content.then(sample_template);
         };
         match load_template_file(&template_file) {
-            Ok(template) => self.template = Some(template),
-            Err(error) => self.report_problem("Unreadable template", &error),
+            Ok(template) => Some(template),
+            Err(error) => {
+                self.report_problem("Unreadable template", &error);
+                None
+            }
+        }
+    }
+
+    fn expand_template_for_open_photos(&mut self) {
+        self.template_values.clear();
+        let open: Vec<usize> = (0..self.records.len())
+            .filter(|&index| self.metadata.is_open(self.records[index].id))
+            .collect();
+        for index in open {
+            self.expand_template_for(index);
         }
     }
 
@@ -63,7 +77,7 @@ impl State {
         self.metadata.wake_through(waker);
     }
 
-    pub(crate) fn apply_metadata_events(&mut self) -> bool {
+    pub(crate) fn apply_metadata_events(&mut self, transaction: &mut Tx) -> bool {
         let failures = self.metadata.take_save_failures();
         let scanned = self
             .mark_scan
@@ -74,10 +88,14 @@ impl State {
         for failure in failures {
             self.report::<()>(Err(failure));
         }
+        let marks_arrived = !scanned.is_empty();
         for (photo, marks) in scanned {
             if !self.metadata.is_open(photo) {
                 self.show_marks_read_from_disk(photo, marks);
             }
+        }
+        if marks_arrived && self.filter.filters_marks() {
+            self.reorder(transaction);
         }
         changed
     }
@@ -117,6 +135,15 @@ impl State {
 
     pub(crate) fn template_values_of(&self, photo: ImageId) -> Option<&MetadataFields> {
         self.template_values.get(&photo)
+    }
+
+    pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
+        self.save_before_closing();
+        self.inspector = Default::default();
+        self.toast = None;
+        self.mark_scan = None;
+        self.template_values.clear();
+        self.shooting_info.clear();
     }
 
     pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
@@ -182,4 +209,8 @@ impl State {
                 false => read_shooting_info(record),
             });
     }
+}
+
+fn sample_template() -> MetadataTemplate {
+    MetadataTemplate::from_fields(&sample::template_fields(), FieldMode::Replace)
 }

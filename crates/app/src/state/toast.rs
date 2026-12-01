@@ -35,7 +35,7 @@ impl State {
     }
 
     pub(crate) fn report_problem(&mut self, message: &str, error: &dyn Error) {
-        eprintln!("metadata: {}", describe(error));
+        eprintln!("{message}: {}", describe(error));
         self.toast = Some(Toast {
             message: message.to_owned(),
             undo: None,

@@ -1,0 +1,155 @@
+use cull_core::Action;
+use rune::{Chord, El, ScrollSpec, Tx, col, el, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, ScrollBar, TextInput};
+
+use crate::action_names::{NAMED_ACTIONS, action_name};
+use crate::state::{Capture, State};
+use crate::theme::{colors, kit, size, space, type_};
+
+pub(super) fn keyboard_settings(state: &State) -> El {
+    let rows = NAMED_ACTIONS
+        .iter()
+        .filter(|&&(action, name)| matches_search(state, action, name))
+        .map(|&(action, name)| binding_row(state, action, name));
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(space::M)
+        .child(toolbar(state))
+        .child(
+            col()
+                .key("bindings")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_bar(kit())
+                .children(rows),
+        )
+}
+
+fn matches_search(state: &State, action: Action, name: &str) -> bool {
+    let wanted = state.settings_window.action_search.text.to_lowercase();
+    name.to_lowercase().contains(&wanted)
+        || state
+            .keys
+            .chords_of(action)
+            .any(|chord| chord.label().to_lowercase() == wanted)
+}
+
+fn toolbar(state: &State) -> El {
+    let search = TextInput::new(&state.settings_window.action_search)
+        .label("Search actions")
+        .placeholder("Search actions")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.settings_window.action_search)
+        .build(kit());
+    let reset = Button::new("Reset to defaults")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.reset_keymap();
+        })
+        .build(kit())
+        .key("reset-keymap");
+    row()
+        .w_full()
+        .gap(space::M)
+        .center_y()
+        .child(el().key("action-search").grow(1.0).child(search))
+        .child(reset)
+}
+
+fn binding_row(state: &State, action: Action, name: &'static str) -> El {
+    let line = row()
+        .key(format!("row-{action:?}"))
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .pr(space::M)
+        .gap(space::M)
+        .center_y()
+        .child(text(name).font(type_::BODY).color(colors().muted))
+        .child(spacer());
+    match state.settings_window.capture {
+        Capture::Conflict {
+            action: wanting,
+            chord,
+            holder,
+        } if wanting == action => line.children(conflict(chord, holder)),
+        Capture::Recording(recording) if recording == action => line.child(recording_chip(action)),
+        _ => line.child(binding_button(state, action)),
+    }
+}
+
+fn binding_button(state: &State, action: Action) -> El {
+    let chords: Vec<Chord> = state.keys.chords_of(action).collect();
+    let chips = row().gap(space::XS).center_y();
+    let chips = match chords.is_empty() {
+        true => chips.child(text("—").font(type_::SECONDARY).color(colors().dim)),
+        false => chips.children(chords.iter().map(keycap)),
+    };
+    chips
+        .key(format!("bind-{action:?}"))
+        .px(space::S)
+        .h(size::CHIP)
+        .radius(size::CHIP_RADIUS)
+        .role("button")
+        .label(format!("Change {}", action_name(action)))
+        .hover_fill(colors().raised)
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.start_recording(action);
+        })
+}
+
+fn keycap(chord: &Chord) -> El {
+    Keybind::new(&[chord.label()]).keep_case().build(kit())
+}
+
+fn recording_chip(action: Action) -> El {
+    row()
+        .key(format!("recording-{action:?}"))
+        .px(space::M)
+        .h(size::CHIP)
+        .radius(size::CHIP_RADIUS)
+        .border(size::HAIRLINE, colors().text)
+        .center_y()
+        .child(
+            text("Press keys")
+                .font(type_::SECONDARY)
+                .color(colors().text),
+        )
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.cancel_recording();
+        })
+}
+
+fn conflict(chord: Chord, holder: Action) -> [El; 4] {
+    let replace = Button::new("Replace")
+        .variant(ButtonVariant::Contrast)
+        .control_size(ControlSize::Small)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.replace_conflicting_binding();
+        })
+        .build(kit())
+        .key("replace-binding");
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.cancel_recording();
+        })
+        .build(kit())
+        .key("cancel-binding");
+    let holder_name = text(action_name(holder))
+        .key("conflict")
+        .font(type_::SECONDARY)
+        .color(colors().text);
+    [keycap(&chord), holder_name, replace, cancel]
+}

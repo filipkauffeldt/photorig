@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,10 +10,6 @@ use crate::metadata::FoldedGroup;
 #[serde(default)]
 pub(crate) struct SidebarLayout {
     pub(crate) open_groups: BTreeSet<FoldedGroup>,
-}
-
-pub(crate) fn default_path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("culling-experiment/sidebar.toml"))
 }
 
 pub(crate) fn load_or_default(path: &Path) -> SidebarLayout {

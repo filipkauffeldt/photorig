@@ -8,9 +8,8 @@ use crate::metadata::Written;
 impl State {
     pub(super) fn apply_metadata_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
         match action {
-            Action::SaveAndNextImage => self.save_and_move_to(self.cursor + 1, transaction),
-            Action::SaveAndPreviousImage => {
-                self.save_and_move_to(self.cursor.saturating_sub(1), transaction)
+            Action::SaveAndNextImage | Action::SaveAndPreviousImage => {
+                self.save_and_move(action, transaction)
             }
             Action::FocusCaption => self.focus_caption(),
             Action::FocusKeywords => self.focus_keywords(),
@@ -24,13 +23,13 @@ impl State {
         }
     }
 
-    fn save_and_move_to(&mut self, wanted: usize, transaction: &mut Tx) -> bool {
+    fn save_and_move(&mut self, action: Action, transaction: &mut Tx) -> bool {
         let field_to_return_to = self.focused_field();
         self.commit_open_field();
-        let target = wanted.min(self.image_count() - 1);
-        if target == self.cursor {
+        let next = self.navigation_target(action);
+        let Some(target) = next.filter(|&target| target != self.cursor) else {
             return true;
-        }
+        };
         self.move_cursor(target, transaction);
         if let Some(field) = field_to_return_to {
             self.focus_field(field);
@@ -54,8 +53,7 @@ impl State {
 
     fn paste_previous_metadata(&mut self) -> bool {
         self.commit_typing();
-        let first_selected = self.selected_indices().first().copied();
-        let Some(previous) = first_selected.and_then(|index| index.checked_sub(1)) else {
+        let Some(previous) = self.photo_before_the_selection() else {
             return false;
         };
         let Some(photo) = self.open_metadata(previous) else {
@@ -66,6 +64,12 @@ impl State {
         };
         let copied = copy_metadata(source, &default_copy_set());
         self.paste_onto_selection(&copied)
+    }
+
+    fn photo_before_the_selection(&self) -> Option<usize> {
+        let first_selected = self.selected_indices().first().copied()?;
+        let position = self.order.position_of(first_selected)?;
+        self.order.get(position.checked_sub(1)?)
     }
 
     fn paste_onto_selection(&mut self, copied: &MetadataFields) -> bool {

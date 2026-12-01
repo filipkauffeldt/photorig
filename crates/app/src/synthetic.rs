@@ -1,4 +1,4 @@
-use crate::decode::RgbaImage;
+use cull_preview::RgbaImage;
 
 type Rgb = [f32; 3];
 

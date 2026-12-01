@@ -2,11 +2,12 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use cull_preview::RgbaImage;
 use rune::{ImageCache, Pixels};
 
 use super::report::{milliseconds, percentile};
 use crate::app;
-use crate::decode::{self, RgbaImage};
+use crate::decode;
 use crate::error::AppError;
 use crate::loader::SCREEN_EDGE;
 use crate::options::Options;
@@ -17,7 +18,7 @@ pub(super) fn report(options: &Options) -> Result<(), AppError> {
     println!("\n## Decode cost without Rune (median of 5, one thread, file already cached)\n");
     println!(
         "thumbnail: {:.1} ms",
-        median_time(|| item.thumbnail().map(drop))?
+        median_time(|| item.thumbnail(320).map(drop))?
     );
     println!(
         "loupe preview: {:.1} ms",

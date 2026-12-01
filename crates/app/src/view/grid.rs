@@ -1,13 +1,17 @@
 use cull_core::ImageRecord;
-use rune::{Color, El, GrowthSpec, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 
 use super::marks::{cover, label_dot, rating_stars, tag_square};
-use crate::state::{GridLayout, State, grid_row_key};
+use super::picture::turned_picture;
+use crate::settings::ThumbnailsPerRow;
+use crate::state::{GridLayout, PointerPosition, State, grid_row_key};
 use crate::theme::{colors, size, space, type_};
 
+const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
+
 pub(super) fn thumbnail_grid(state: &State) -> El {
-    if state.records.is_empty() {
-        return empty_folder();
+    if state.order.is_empty() {
+        return empty_grid();
     }
     let scroll_offset = state.grid.scroll_offset.clone();
     col()
@@ -20,12 +24,44 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         })
         .on_scroll_offset(move |position| scroll_offset.set(position.offset[1]))
         .on_layout_tx(|state: &mut State, rect, transaction: &mut Tx| {
-            state.resize_grid(rect[2], transaction)
+            let scale = transaction.scale();
+            state.resize_grid(rect[2], rect[3], scale, transaction)
         })
+        .on_wheel(scale_on_command_wheel)
+        .on_magnify(scale_on_pinch)
         .child(virtual_rows_of_cells(state))
 }
 
-fn empty_folder() -> El {
+fn scale_on_command_wheel(state: &mut State, wheel: WheelEvent, transaction: &mut Tx) -> bool {
+    if !wheel.mods.cmd {
+        return false;
+    }
+    let fraction = state.settings.general.thumbnails_per_row.size_fraction();
+    let per_row = ThumbnailsPerRow::from_size_fraction(
+        fraction + wheel.dy / WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE,
+    );
+    scale_around(state, per_row, (wheel.x, wheel.y), transaction);
+    true
+}
+
+fn scale_on_pinch(state: &mut State, pinch: MagnifyEvent, transaction: &mut Tx) -> bool {
+    let per_row = state.settings.general.thumbnails_per_row.count();
+    let per_row = ThumbnailsPerRow::new(per_row / (1.0 + pinch.delta).max(0.1));
+    scale_around(state, per_row, (pinch.x, pinch.y), transaction);
+    true
+}
+
+fn scale_around(
+    state: &mut State,
+    per_row: ThumbnailsPerRow,
+    (x, y): (f32, f32),
+    transaction: &mut Tx,
+) {
+    transaction.instant();
+    state.resize_thumbnails(per_row, Some(PointerPosition { x, y }), transaction);
+}
+
+fn empty_grid() -> El {
     el().grow(1.0)
         .h_full()
         .center()
@@ -35,7 +71,7 @@ fn empty_folder() -> El {
 // Rune virtualizes rows, not a 2D grid, so one row of cells is the virtual unit.
 fn virtual_rows_of_cells(state: &State) -> El {
     let layout = state.grid_layout();
-    let row_count = state.image_count().div_ceil(layout.columns);
+    let row_count = state.order.len().div_ceil(layout.columns);
     col()
         .key("rows")
         .w_full()
@@ -44,10 +80,14 @@ fn virtual_rows_of_cells(state: &State) -> El {
         .virtual_rows(
             row_count,
             layout.row_height,
-            |_: &State, row| grid_row_key(row).into(),
+            |state: &State, row| grid_row_key(row, state.grid_layout()).into(),
             row_of_cells,
         )
-        .virtual_rows_version((layout.columns, state.image_count()))
+        .virtual_rows_version((
+            layout.columns,
+            state.order.len(),
+            layout.row_height.to_bits(),
+        ))
         .on_visible_rows(|state: &mut State, rows| {
             state.show_grid_rows(rows);
             false
@@ -57,15 +97,17 @@ fn virtual_rows_of_cells(state: &State) -> El {
 fn row_of_cells(state: &State, row_index: usize) -> El {
     let layout = state.grid_layout();
     let first = row_index * layout.columns;
-    let end = (first + layout.columns).min(state.image_count());
+    let end = (first + layout.columns).min(state.order.len());
+    let indices = state.order.visible().get(first..end).unwrap_or_default();
     row()
         .w_full()
         .h(layout.row_height)
-        .px(size::SHEET_PAD)
+        .pl(layout.side_margin)
         .gap(size::GAP_X)
         .children(
-            (first..end)
-                .filter_map(|index| Some(cell(state, index, state.records.get(index)?, layout))),
+            indices
+                .iter()
+                .filter_map(|&index| Some(cell(state, index, state.records.get(index)?, layout))),
         )
 }
 
@@ -79,7 +121,8 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
         .hover_group()
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.select(index);
+            let mods = transaction.mods();
+            state.click(index, mods);
         })
         .on_double_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -87,24 +130,42 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
         })
 }
 
+pub(super) fn selection_outline(state: &State, index: usize) -> Color {
+    let focused = index == state.cursor;
+    let selected = state.selection.contains(index);
+    match (focused, selected) {
+        (true, true) => colors().text,
+        (false, true) => colors().muted,
+        (true, false) => colors().line_strong,
+        (false, false) => Color::TRANSPARENT,
+    }
+}
+
 fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
-    let outline = if index == state.cursor {
-        colors().text
-    } else {
-        Color::TRANSPARENT
-    };
     let frame = el().w_full().h(layout.frame_height);
     let frame = match state.copying.contains(&index) {
         true => frame.fill(colors().raised).radius(size::PLACEHOLDER_RADIUS),
-        false => frame
-            .radius(size::IMAGE_RADIUS)
-            .child(placeholder())
-            .child(cover().pixels_fit(
-                &state.thumbnails.texture(index, &state.loader),
-                SurfaceFit::Fit,
-            )),
+        false => {
+            let texture =
+                state
+                    .thumbnails
+                    .texture_at(index, state.grid_thumbnail_edge(), &state.loader);
+            frame
+                .radius(size::IMAGE_RADIUS)
+                .child(placeholder())
+                .child(turned_picture(
+                    &texture,
+                    state.turns_of(index),
+                    layout.cell_width,
+                    layout.frame_height,
+                ))
+        }
     };
-    frame.outline(size::OUTLINE, size::OUTLINE_OFFSET, outline)
+    frame.outline(
+        size::OUTLINE,
+        size::OUTLINE_OFFSET,
+        selection_outline(state, index),
+    )
 }
 
 fn placeholder() -> El {

@@ -17,14 +17,25 @@ pub(crate) enum AppError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("no JPEG inside {}", path.display())]
-    NoEmbeddedJpeg { path: PathBuf },
-    #[error("cannot decode JPEG: {reason}")]
-    DecodeJpeg { reason: String },
+    #[error("cannot write {}", path.display())]
+    WriteFile {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("cannot start {program}")]
+    StartEditor {
+        program: String,
+        source: std::io::Error,
+    },
+    #[error("no preview from {}", path.display())]
+    Preview {
+        path: PathBuf,
+        source: cull_preview::Error,
+    },
     #[error("cannot resize image: {reason}")]
     Resize { reason: String },
-    #[error("cannot start a decode thread")]
-    SpawnDecodeThread { source: std::io::Error },
+    #[error("cannot start a worker thread")]
+    SpawnWorkerThread { source: std::io::Error },
     #[error("no images to benchmark")]
     NothingToBenchmark,
     #[error("timed out waiting for {awaited}")]

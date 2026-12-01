@@ -3,9 +3,12 @@ use std::collections::HashMap;
 use rune::Tx;
 
 use super::{State, ViewMode};
-use crate::loader::{LoupeEvent, LoupeRequest, LoupeTextures};
+use crate::loader::{LoupeRequest, LoupeResolution, LoupeTextures};
+use crate::theme::size;
 
 const FILMSTRIP_RETAINED_THUMBNAILS: usize = 200;
+const ZOOM_LEVELS: [f32; 5] = [0.25, 0.5, 1.0, 2.0, 4.0];
+const SAME_ZOOM: f32 = 0.001;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Travel {
@@ -13,14 +16,22 @@ enum Travel {
     Backward,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZoomStep {
+    In,
+    Out,
+}
+
 pub(crate) struct LoupeImage {
     pub(crate) textures: LoupeTextures,
     pub(crate) full_size: Option<(u32, u32)>,
+    resolution: LoupeResolution,
 }
 
 pub(crate) struct Loupe {
     pub(crate) images: HashMap<usize, LoupeImage>,
     pub(crate) prefetch: usize,
+    pub(crate) zoom_level: f32,
     travel: Travel,
 }
 
@@ -29,6 +40,7 @@ impl Default for Loupe {
         Self {
             images: HashMap::new(),
             prefetch: 1,
+            zoom_level: 1.0,
             travel: Travel::Forward,
         }
     }
@@ -43,17 +55,17 @@ impl Loupe {
         };
     }
 
-    fn window(&self, cursor: usize, image_count: usize) -> Vec<usize> {
+    fn window(&self, position: usize, photo_count: usize) -> Vec<usize> {
         let ahead: isize = match self.travel {
             Travel::Forward => 1,
             Travel::Backward => -1,
         };
         let neighbour = |distance: usize, direction: isize| {
-            cursor
+            position
                 .checked_add_signed(distance as isize * direction)
-                .filter(|&index| index < image_count)
+                .filter(|&neighbour| neighbour < photo_count)
         };
-        let mut window = vec![cursor];
+        let mut window = vec![position];
         for distance in 1..=self.prefetch {
             window.extend(neighbour(distance, ahead));
             window.extend(neighbour(distance, -ahead));
@@ -62,24 +74,60 @@ impl Loupe {
     }
 }
 
+fn next_zoom(current: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
+    match step {
+        ZoomStep::In => {
+            let from = current.unwrap_or(fit);
+            ZOOM_LEVELS
+                .into_iter()
+                .find(|&level| level > from + SAME_ZOOM)
+                .or(current)
+        }
+        ZoomStep::Out => {
+            let from = current?;
+            ZOOM_LEVELS
+                .into_iter()
+                .rev()
+                .find(|&level| level < from - SAME_ZOOM && level > fit)
+        }
+    }
+}
+
 impl State {
     pub(super) fn load_loupe_window(&mut self) {
-        self.thumbnails.retain_around(
-            self.cursor..self.cursor + 1,
-            FILMSTRIP_RETAINED_THUMBNAILS,
-            &self.loader,
-        );
-        let window = self.loupe.window(self.cursor, self.image_count());
-        self.loupe.images.retain(|index, _| window.contains(index));
-        let requests: Vec<LoupeRequest> = window
-            .iter()
-            .map(|&index| self.request_loupe_image(index))
+        let wanted = self.photos_wanted_by_the_loupe();
+        self.loupe
+            .images
+            .retain(|index, _| wanted.iter().any(|(wanted, _)| wanted == index));
+        let requests: Vec<LoupeRequest> = wanted
+            .into_iter()
+            .map(|(index, resolution)| self.request_loupe_image(index, resolution))
             .collect();
         self.loader.want_loupe(&requests);
     }
 
-    fn request_loupe_image(&mut self, index: usize) -> LoupeRequest {
-        let is_new = !self.loupe.images.contains_key(&index);
+    fn photos_wanted_by_the_loupe(&self) -> Vec<(usize, LoupeResolution)> {
+        if self.view_mode == ViewMode::Compare {
+            return self
+                .compare_panes
+                .iter()
+                .map(|&index| (index, LoupeResolution::Screen))
+                .collect();
+        }
+        let Some(position) = self.order.position_of(self.cursor) else {
+            return Vec::new();
+        };
+        self.retain_thumbnails_around(position..position + 1, FILMSTRIP_RETAINED_THUMBNAILS);
+        self.loupe
+            .window(position, self.order.len())
+            .into_iter()
+            .filter_map(|position| self.order.get(position))
+            .map(|index| (index, LoupeResolution::Full))
+            .collect()
+    }
+
+    fn request_loupe_image(&mut self, index: usize, resolution: LoupeResolution) -> LoupeRequest {
+        let is_missing = !self.loupe.images.contains_key(&index);
         let image = self
             .loupe
             .images
@@ -87,11 +135,18 @@ impl State {
             .or_insert_with(|| LoupeImage {
                 textures: LoupeTextures::default(),
                 full_size: None,
+                resolution,
             });
+        let needs_upgrade =
+            resolution == LoupeResolution::Full && image.resolution == LoupeResolution::Screen;
+        if needs_upgrade {
+            image.resolution = LoupeResolution::Full;
+        }
         LoupeRequest {
             index,
             textures: image.textures.clone(),
-            is_new,
+            resolution: image.resolution,
+            is_new: is_missing || needs_upgrade,
         }
     }
 
@@ -107,19 +162,44 @@ impl State {
         }
     }
 
+    pub(crate) fn toggle_actual_size(&mut self, zoomed: bool, transaction: &mut Tx) {
+        self.loupe.zoom_level = 1.0;
+        self.set_zoom(!zoomed, transaction);
+    }
+
+    pub(super) fn step_zoom(&mut self, zoomed: bool, step: ZoomStep, transaction: &mut Tx) {
+        let current = zoomed.then_some(self.loupe.zoom_level);
+        let next = next_zoom(current, self.fit_zoom(transaction.scale()), step);
+        if let Some(level) = next {
+            self.loupe.zoom_level = level;
+        }
+        self.set_zoom(next.is_some(), transaction);
+    }
+
+    pub(crate) fn zoomed_content_size(&self, display_scale: f32) -> Option<(f32, f32)> {
+        let (width, height) = self.loupe.images.get(&self.cursor)?.full_size?;
+        let points = |pixels: u32| pixels as f32 * self.loupe.zoom_level / display_scale.max(1.0);
+        let (width, height) = (points(width), points(height));
+        match self.turns_of(self.cursor).swaps_sides() {
+            true => Some((height, width)),
+            false => Some((width, height)),
+        }
+    }
+
+    fn fit_zoom(&self, display_scale: f32) -> f32 {
+        let Some((width, height)) = self.zoomed_content_size(display_scale) else {
+            return 0.0;
+        };
+        let at_actual_size = |side: f32| side / self.loupe.zoom_level;
+        let stage_width = self.stage_size[0] - 2.0 * size::SHEET_PAD;
+        (stage_width / at_actual_size(width)).min(self.stage_size[1] / at_actual_size(height))
+    }
+
     fn scroll_zoom_to_center(&self, transaction: &mut Tx) {
-        let full_size = self
-            .loupe
-            .images
-            .get(&self.cursor)
-            .and_then(|image| image.full_size);
-        let Some((width, height)) = full_size else {
+        let Some((width, height)) = self.zoomed_content_size(transaction.scale()) else {
             return;
         };
-        let scale = transaction.scale().max(1.0);
-        let centered = |image_side: u32, stage_side: f32| {
-            ((image_side as f32 / scale - stage_side) / 2.0).max(0.0)
-        };
+        let centered = |content: f32, stage: f32| ((content - stage) / 2.0).max(0.0);
         transaction.scroll_to_instant(
             "zoom",
             centered(width, self.stage_size[0]),
@@ -127,24 +207,12 @@ impl State {
         );
     }
 
-    pub(crate) fn apply_loader_events(&mut self, transaction: &mut Tx) -> bool {
-        let mut view_changed = false;
-        for event in self.loader.take_events() {
-            match event {
-                LoupeEvent::FullDecoded {
-                    index,
-                    width,
-                    height,
-                } => view_changed |= self.record_full_size(index, (width, height), transaction),
-                LoupeEvent::Failed { index, reason } => {
-                    eprintln!("loupe {}: {reason}", self.image_name(index));
-                }
-            }
-        }
-        view_changed
-    }
-
-    fn record_full_size(&mut self, index: usize, size: (u32, u32), transaction: &mut Tx) -> bool {
+    pub(super) fn record_full_size(
+        &mut self,
+        index: usize,
+        size: (u32, u32),
+        transaction: &mut Tx,
+    ) -> bool {
         let Some(image) = self.loupe.images.get_mut(&index) else {
             return false;
         };
@@ -167,6 +235,7 @@ mod tests {
     use cull_core::Action;
     use rune::Tx;
 
+    use super::*;
     use crate::loader::Loader;
     use crate::state::tests::five_column_state;
 
@@ -204,5 +273,17 @@ mod tests {
         state.apply(Action::CloseLoupe, &mut Tx::default());
 
         assert!(state.loupe.images.is_empty());
+    }
+
+    #[test]
+    fn zoom_steps_climb_from_fit_and_fall_back_to_it() {
+        let fit = 0.18;
+
+        assert_eq!(next_zoom(None, fit, ZoomStep::In), Some(0.25));
+        assert_eq!(next_zoom(Some(1.0), fit, ZoomStep::In), Some(2.0));
+        assert_eq!(next_zoom(Some(4.0), fit, ZoomStep::In), Some(4.0));
+        assert_eq!(next_zoom(Some(0.5), fit, ZoomStep::Out), Some(0.25));
+        assert_eq!(next_zoom(Some(0.25), fit, ZoomStep::Out), None);
+        assert_eq!(next_zoom(None, fit, ZoomStep::Out), None);
     }
 }

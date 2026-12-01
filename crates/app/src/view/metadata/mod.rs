@@ -50,6 +50,12 @@ pub(super) fn metadata_sidebar(state: &State) -> El {
         .pt(space::S)
         .pb(space::XL)
         .gap(space::XXL);
+    if state.records.is_empty() {
+        return sidebar;
+    }
+    if state.has_too_many_selected_to_summarize() {
+        return sidebar.child(info::selection_count(state));
+    }
     let panel = Panel {
         state,
         photos: state
@@ -58,9 +64,6 @@ pub(super) fn metadata_sidebar(state: &State) -> El {
             .filter_map(|photo| Some((photo, state.metadata.fields(photo)?)))
             .collect(),
     };
-    if state.records.is_empty() {
-        return sidebar;
-    }
     let sidebar = sidebar.child(info::info_rows(state));
     if panel.photos.is_empty() {
         return sidebar;

@@ -109,9 +109,10 @@ impl Harness {
 
     fn share_of_visible_cells_without_picture(&self) -> f64 {
         let state = self.state();
-        let visible = state.grid.visible_items.clone();
+        let visible = state.grid.visible_positions.clone();
         let visible_count = visible.len().max(1);
         let blank = visible
+            .filter_map(|position| state.order.get(position))
             .filter(|index| !state.copying.contains(index))
             .filter(|&index| {
                 state

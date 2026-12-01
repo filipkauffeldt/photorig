@@ -1,7 +1,7 @@
 use cull_core::ImageRecord;
 use rune::{El, col, el, row, text};
 
-use super::super::marks::{label_dot, rating_stars, tag_square};
+use super::super::marks::{grouped_thousands, label_dot, rating_stars, tag_square};
 use crate::metadata::{Shared, shared};
 use crate::shooting_info::ShootingInfo;
 use crate::state::State;
@@ -39,6 +39,14 @@ pub(super) fn info_rows(state: &State) -> El {
             shared_value(&infos, |info| info.lens.clone().unwrap_or_default()),
         ))
         .child(info_row("Rating", marks_value(&selected)))
+}
+
+pub(super) fn selection_count(state: &State) -> El {
+    let count = format!("{} selected", grouped_thousands(state.selection.len()));
+    col()
+        .key("info")
+        .w_full()
+        .child(info_row("File", value_text(count)))
 }
 
 fn info_row(name: &'static str, value: El) -> El {
