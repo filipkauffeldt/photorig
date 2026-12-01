@@ -112,6 +112,20 @@ fn files_below(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     found
 }
 
+fn count_published_files(folder: &Path) -> usize {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "NEF")
+        })
+        .count()
+}
+
 fn sorted_contents(files: &BTreeMap<String, Vec<u8>>) -> Vec<Vec<u8>> {
     let mut contents: Vec<_> = files.values().cloned().collect();
     contents.sort();
@@ -204,13 +218,13 @@ fn killing_the_process_mid_run_and_running_again_completes_without_duplicates() 
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
-    while files_below(&destination).len() < 12 {
+    while count_published_files(&destination) < 12 {
         assert!(Instant::now() < deadline, "the child never copied anything");
         thread::sleep(Duration::from_millis(5));
     }
     child.kill().unwrap();
     child.wait().unwrap();
-    let copied_before_the_kill = files_below(&destination).len();
+    let copied_before_the_kill = count_published_files(&destination);
     assert!(copied_before_the_kill < 60);
 
     let cards = card_roots.iter().map(|card| open(card)).collect();

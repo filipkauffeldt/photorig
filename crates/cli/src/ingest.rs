@@ -253,7 +253,7 @@ fn fail_unless_every_file_is_safe(summaries: &[CardSummary], rejected_count: usi
         .count()
         + rejected_count;
     if failed_files > 0 || unfinished_cards > 0 {
-        bail!("{failed_files} files failed, {unfinished_cards} cards did not complete");
+        bail!("failed files: {failed_files}, incomplete cards: {unfinished_cards}");
     }
     Ok(())
 }

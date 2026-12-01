@@ -205,7 +205,7 @@ fn prepare_outputs<'a>(
     stem: &str,
 ) -> Result<PreparedOutputs<'a>, IngestError> {
     let directory = shot.context.settings.roots[0].join(folder);
-    let record = describe_record(shot, &directory, stem);
+    let mut record = describe_record(shot, &directory, stem);
     let mut files = Vec::new();
     let mut sidecar = None;
     let sources = shot.pending.shot.files().zip(shot.bytes.files());
@@ -227,6 +227,7 @@ fn prepare_outputs<'a>(
         }
         files.push(output);
     }
+    record.file_size = files[0].bytes.len() as u64;
     Ok(PreparedOutputs {
         record,
         files,
@@ -275,7 +276,7 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
         capture_time: None,
         camera: Default::default(),
         orientation: Default::default(),
-        file_size: primary.size,
+        file_size: 0,
         tagged: false,
         rating: Rating::default(),
         label: None,

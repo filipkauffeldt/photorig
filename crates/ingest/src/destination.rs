@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -12,11 +13,13 @@ use crate::IngestError;
 
 const HASHING_CHUNK_BYTES: usize = 1 << 20;
 const SIDECAR_EXTENSION: &str = "xmp";
+const EXTENSIONS_THAT_BIND_TO_A_STEM: &[&str] =
+    &["xmp", "XMP", "NEF", "nef", "JPG", "jpg", "JPEG", "jpeg"];
 
 #[derive(Debug)]
 pub(crate) struct OutputFile<'a> {
     pub(crate) extension: String,
-    pub(crate) bytes: std::borrow::Cow<'a, [u8]>,
+    pub(crate) bytes: Cow<'a, [u8]>,
     pub(crate) hash: u64,
     pub(crate) modified: SystemTime,
 }
@@ -63,10 +66,10 @@ pub(crate) fn inspect_stem(
     outputs: &[OutputFile],
 ) -> Result<StemState, IngestError> {
     let mut found_same_content = false;
-    let mut found_sidecar = false;
+    let mut found_related_file = false;
     for root in roots {
         let directory = root.join(folder);
-        found_sidecar |= exists(&sidecar_path(&directory, stem))?;
+        found_related_file |= has_related_file(&directory, stem)?;
         for output in outputs {
             let path = file_path(&directory, stem, &output.extension);
             if !exists(&path)? {
@@ -78,12 +81,21 @@ pub(crate) fn inspect_stem(
             found_same_content = true;
         }
     }
-    let state = match (found_same_content, found_sidecar) {
+    let state = match (found_same_content, found_related_file) {
         (true, _) => StemState::HoldsSameContent,
         (false, true) => StemState::Occupied,
         (false, false) => StemState::Vacant,
     };
     Ok(state)
+}
+
+fn has_related_file(directory: &Path, stem: &str) -> Result<bool, IngestError> {
+    for extension in EXTENSIONS_THAT_BIND_TO_A_STEM {
+        if exists(&file_path(directory, stem, extension))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn publish_missing_files(
@@ -250,8 +262,6 @@ fn sync_directory(_directory: &Path) -> Result<(), IngestError> {
 
 #[cfg(test)]
 mod tests {
-    use std::borrow::Cow;
-
     use xxhash_rust::xxh3::xxh3_64;
 
     use super::*;
@@ -281,6 +291,7 @@ mod tests {
         );
         assert_eq!(state_after_writing("shot.NEF", b"old"), StemState::Occupied);
         assert_eq!(state_after_writing("shot.xmp", b"old"), StemState::Occupied);
+        assert_eq!(state_after_writing("shot.JPG", b"old"), StemState::Occupied);
     }
 
     #[test]
