@@ -74,6 +74,10 @@ view). Match them.
   rounded inputs, with the active template name. When a code was replaced, a quiet hint line
   shows `=code= → replacement` and "⌘Z undoes".
 - **Tab** hides both side panels and leaves the full-width grid or photo.
+- **A collapsed panel can always be reopened** by the same button. When the left sidebar is
+  collapsed, its toggle moves into the sheet header just before the breadcrumb (as OpenCode
+  Desktop does: `demo/opencode/sidebar-closed.png` in the Rune checkout). ⌘B toggles the left
+  sidebar, ⌘⇧B the metadata sidebar, Tab both. Panel visibility is remembered.
 - **Scalable grid:** thumbnail size is continuous, from about 6 small thumbnails per row up to
   2 large ones. ⌘= / ⌘− step it (in single view the same keys zoom the photo),
   ⌘ + wheel or pinch scale smoothly around the pointer, and a slim slider sits in the footer.
