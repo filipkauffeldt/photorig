@@ -9,7 +9,7 @@ the goal is a build the owner can test with real cards, not polish.
 1. **Ingest up to five cards at once** (CFexpress Type B, XQD, SD). Each card copies in filename
    order, and images appear in the browser as they land, so culling starts while ingest runs.
 2. **Apply an IPTC metadata template during ingest.**
-3. **Code replacement** in metadata text (`\23\` → "Jane Doe (23)"), Photo Mechanic-style.
+3. **Code replacement** in metadata text (`=23=` → "Jane Doe (23)"), Photo Mechanic-style.
 4. **Copy and paste metadata** between images, per field.
 5. **Fast previews** from the JPEG embedded in each RAW file.
 6. **Upload** over FTP, FTPS and SFTP.
@@ -35,33 +35,80 @@ Cameras that must work: **Nikon D5, Nikon Z6, Nikon D750** (NEF only to start).
 - **Ratings, labels and tags** go to XMP: `xmp:Rating`, `xmp:Label`, and `photomechanic:Tagged`
   (namespace `http://ns.camerabits.com/photomechanic/1.0/`) for interoperability.
 
-## Design: clean and stylish
+## Design: OpenCode Desktop style, monochrome
 
-The UI must look deliberate and calm, like a modern pro photo tool, not a prototype. Every UI PR
-is reviewed on screenshots, and "works but looks rough" is sent back.
+The owner chose this direction. Every UI PR is reviewed on screenshots, and "works but looks
+rough" is sent back. Reference mockups (PNG + HTML source) are in
+`~/.cache/culling-experiment/mockups/`: `o1-library.png` (grid) and `o2-single.png` (single
+view). Match them.
 
-- **Neutral dark chrome.** Photos are judged on screen, so surfaces are neutral greys with no
-  colour cast (background around `#1c1c1e`, cells and panels a step lighter). One restrained
-  accent colour, used only for focus, selection and primary actions. Colour labels and the tag
-  are the only other colours. A light theme can come later.
-- **Images first.** Thumbnails and the loupe image get the space; chrome is thin. No gradients,
-  glass or shadows on or around photos. Even, generous grid gutters; images letterboxed inside
-  square-ish cells, never cropped.
-- **Quiet metadata on cells.** Filename, stars, colour label and tag as small, low-contrast
-  overlays or a slim caption row that brightens on hover/selection. Selection is a clear
-  accent ring, not a fill.
-- **Type and spacing.** Inter (Rune's default), a small type scale (11/12/13/15/20 pt),
-  tabular numerals for counts and progress. One spacing scale (4/8/12/16/24), consistent
-  corner radii, hairline 1 px separators.
-- **Components from `rune-kit`** (buttons, selects, switches, segmented controls, keybind
-  chips, tooltips, menus) themed through one `Kit` built with `Kit::from_palette`, defined
-  once in `crates/app/src/theme.rs`. No ad-hoc colours or sizes in views; read them from the
-  theme.
-- **Motion:** snappy and short. Culling must never wait on an animation; key presses update
-  instantly, and springs are only for panel and overlay transitions.
-- **Progress:** ingest and upload progress is calm and informative (per-card rows with thin
-  progress bars, counts, MB/s), never modal.
+- **Base Rune's OpenCode theme.** Build the app's `Kit` from `rune-theme-opencode` (in the Rune
+  checkout under `themes/opencode`) and use `rune-kit` components (buttons, segmented control,
+  selects, text fields, keybind chips, tooltips, menus). Override the accent to white. Define it
+  once in `crates/app/src/theme.rs`; views never hard-code colours or sizes.
+- **Structure:** the left sidebar sits directly on a near-black base (~`#0a0a0b`), with no
+  border. All content lives in one raised sheet (~`#161617`) with ~12 px rounded corners and a
+  hairline border, inset 8 px from the window edge. Inside the sheet: a header row (breadcrumb
+  `Library / <folder>`, filter pills, sort, a Grid/Single/Compare segmented control), the body,
+  and a muted footer (folder path, counts, hints).
+- **Very little colour.** Grey surfaces with no tint. White is the only accent: selection
+  outline, filled tag square, active pill and segment, primary button, progress fill. Colour
+  appears only in the photos and in 7 px colour-label dots. No blue buttons or coloured badges.
+- **Sidebar:** icon + label nav rows (Ingest, Search, Uploads) with soft rounded (~7 px)
+  hover and selected fills. Sections Cards (per card: name, MB/s, a 2 px white progress line,
+  `done / total`, media type, ETA), Folders and Cameras, each with counts.
+- **Grid:** bare thumbnails, with no cell boxes and never cropped, on the sheet background.
+  Generous gutters. Caption line under each image: filename in mono (dim; bright when selected),
+  stars, label dot, tag square. Selection is a 2 px white outline with a 3 px offset. Files
+  still copying show as plain raised placeholders labelled "copying".
+- **Single view:** the photo fits the stage, with a filmstrip below (current frame outlined,
+  others dimmed, tagged frames marked with a small white square). The metadata sidebar sits on
+  the right.
+- **Metadata sidebar (right, inside the sheet, hairline divider):** filename, stars, label,
+  tag; Taken / Camera / Exposure rows; Caption (filled rounded box, ⌘I hint chip); Keywords
+  (rounded chips with ✕, then an inline "Add keyword…" field, ⌘K hint); IPTC fields as filled
+  rounded inputs, with the active template name. When a code was replaced, a quiet hint line
+  shows `=code= → replacement` and "⌘Z undoes".
+- **Tab** hides both side panels and leaves the full-width grid or photo.
+- **Type:** Inter (13 px body, 12 px secondary, 14 px breadcrumb). Mono for filenames, counts
+  and timestamps (JetBrains Mono, or Rune's bundled mono), with tabular figures.
+- **Motion:** snappy. Key presses update instantly, and culling never waits on an animation.
 - Every UI PR attaches headless `--snap` screenshots of each screen it touches.
+
+## Caption and keyword editing (port from editing-experiment)
+
+The owner's previous app, `~/source/repos/editing-experiment` (Electron + TS; read-only
+reference), has the caption and keyword behaviour to copy. Port the logic, not the code style:
+`apps/desktop/src/renderer/components/CaptionArea.tsx`, `caption-expansion.ts`,
+`caption-caret.ts`, `keyboard.ts`, `components/LibraryInspector.tsx` (KeywordsEditor), and
+`packages/metadata/src/{code-replacement-tokens,caption,variables,template}.ts`.
+
+- **⌘I** focuses the caption. If the caption starts with an 8-digit date (`20261201 `), the
+  caret goes after the date (and its spaces); otherwise to the start. Nothing is selected.
+  If panels are hidden (Tab), they are shown first. With several photos selected, ⌘I opens
+  batch caption instead.
+- **⌘K** focuses the keyword input, empty, ready for a new keyword. Enter adds it (no
+  duplicates); Backspace in an empty input removes the last chip; blur adds what was typed.
+  Several selected: batch caption on keywords.
+- **Instant code replacement:** the code delimiter is `=` (Photo Mechanic 6+). A known `=code=`
+  is replaced the moment a typed edit completes it: typing its closing `=`, or a character,
+  Backspace or Delete leaving the caret inside or right after it. Pastes, undo/redo and IME
+  composition never trigger it. The code must sit on one line.
+- **⌘Z right after a replacement** removes the code and what it wrote, as if the code had never
+  been typed (one of two spaces collapses). The next ⌘Z continues with normal undo; Redo brings
+  the replacement back.
+- **`{variables}` and unknown codes** expand on blur or **Ctrl+Space** (expand everything now).
+  Codes expand before variables, so a code's replacement may contain variables. Unresolved
+  tokens are listed under the field.
+- **Escape** leaves a field. While a text field has focus, plain-key shortcuts (T, 1–5, G…)
+  type text; `mod` chords still work. Dead keys, IME composition and AltGr never fire shortcuts.
+- **Auto-advance** (off by default): tagging, rating or labelling a single photo moves to the
+  next one.
+- Default shortcuts are in `cull_core::Keymap::default_bindings()` (from editing-experiment):
+  T tag; 0–5 rating; ⌘1–5 labels, ⌘0 clears; G / E / V grid / single / compare; Tab panels;
+  ? and F1 shortcut list; ⌘F search; ⌘←/→ rotate; ⌘Z / ⌘⇧Z undo / redo; ⌘I / ⌘K caption /
+  keywords; Ctrl+Space expand; ⌘⇧C / ⌘⇧V copy / paste metadata; ⌘U upload; ⌘⇧E export.
+  Everything is remappable.
 
 ## Crates
 
@@ -76,6 +123,13 @@ is reviewed on screenshots, and "works but looks rough" is sent back.
 | `cull-cli` | `crates/cli` | `cull` binary; one module per package (`src/<package>.rs`) |
 
 Library crates never depend on Rune. Only `cull-app` does.
+
+## Prior art
+
+`~/source/repos/editing-experiment` is the owner's earlier Electron app with the same goals and a
+Rust core. Use it as a read-only reference for behaviour and formats: `crates/core/src/`
+(`preview.rs`, `drives.rs`, `orient.rs`, `info.rs`), `packages/ingest`, `packages/metadata`.
+Port logic into idiomatic Rust; don't copy its architecture.
 
 ## Test data
 
@@ -119,9 +173,15 @@ Library crates never depend on Rune. Only `cull-app` does.
 - Templates: `MetadataFields` values plus a per-field mode (replace / append / leave). Variables
   such as `{filename}`, `{filenamebase}`, `{camera}`, `{serial}`, `{date:%Y-%m-%d}`, `{seq}`,
   `{city}`. Templates save/load as TOML.
-- Code replacement: configurable delimiter (default `\`); tab-delimited files with
-  `code<TAB>replacement` per line; several files active at once; an `expand(text)` function used
-  both while typing and when applying templates.
+- Code replacement: Photo Mechanic format and semantics, delimiter `=` by default (configurable);
+  tab-delimited files with `code<TAB>replacement` per line; several files active at once (later
+  ones override). Provide `instant_replacement(text, caret)` for as-you-type replacement and
+  `expand(text, context)` (codes first, then variables, reporting replaced ranges and unresolved
+  tokens) for blur / Ctrl+Space / templates. Port the rules from editing-experiment's
+  `packages/metadata/src/code-replacement-tokens.ts` and `variables.ts` (see "Caption and
+  keyword editing").
+- Import Photo Mechanic `.XMP` metadata templates (editing-experiment's `template.ts` shows how),
+  with Replace or Fill-empty mode.
 - Copy/paste: given source fields, a per-field mask and a mode, produce the result for a target.
 - `cull meta read|write|apply-template|expand` subcommands.
 - If `exiftool` is installed, tests use it as an oracle for round trips; skip those tests when

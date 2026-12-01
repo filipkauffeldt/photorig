@@ -20,6 +20,14 @@ pub enum Action {
     OpenLoupe,
     CloseLoupe,
     ZoomToggle,
+    // Views and panels
+    GridView,
+    SingleView,
+    CompareView,
+    /// Tab: hide or show the side panels.
+    TogglePanels,
+    ShowShortcuts,
+    Search,
     // Culling
     ToggleTag,
     Rate0,
@@ -38,8 +46,19 @@ pub enum Action {
     SelectAll,
     SelectNone,
     SelectTagged,
+    RotateLeft,
+    RotateRight,
+    Undo,
+    Redo,
     // Metadata
+    /// Superseded by `FocusCaption`; kept so existing keymap files still parse.
     EditMetadata,
+    /// Focus the caption field (one photo) or open batch caption (several).
+    FocusCaption,
+    /// Focus the keywords field (one photo) or open batch caption on keywords (several).
+    FocusKeywords,
+    /// Expand every code and `{variable}` in the focused text field now.
+    ExpandCodes,
     CopyMetadata,
     PasteMetadata,
     ApplyTemplate,
@@ -49,6 +68,8 @@ pub enum Action {
     UploadSelection,
     ExportSelection,
     OpenKeymapEditor,
+    /// Tagging, rating or labelling one photo moves to the next.
+    ToggleAutoAdvance,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -98,7 +119,8 @@ impl Keymap {
         toml::to_string_pretty(self).expect("keymap serializes")
     }
 
-    /// Photo Mechanic-like defaults.
+    /// Defaults, carried over from the owner's editing-experiment app. `mod` is ⌘ on macOS and
+    /// Ctrl elsewhere. Text fields swallow plain keys; `mod` chords still work while typing.
     pub fn default_bindings() -> Self {
         use Action::*;
         let mut k = Self::default();
@@ -112,6 +134,13 @@ impl Keymap {
             ("enter", OpenLoupe),
             ("escape", CloseLoupe),
             ("z", ZoomToggle),
+            ("g", GridView),
+            ("e", SingleView),
+            ("v", CompareView),
+            ("tab", TogglePanels),
+            ("shift+/", ShowShortcuts),
+            ("f1", ShowShortcuts),
+            ("mod+f", Search),
             ("t", ToggleTag),
             ("0", Rate0),
             ("1", Rate1),
@@ -119,20 +148,29 @@ impl Keymap {
             ("3", Rate3),
             ("4", Rate4),
             ("5", Rate5),
-            ("6", LabelRed),
-            ("7", LabelYellow),
-            ("8", LabelGreen),
-            ("9", LabelBlue),
+            ("mod+1", LabelRed),
+            ("mod+2", LabelYellow),
+            ("mod+3", LabelGreen),
+            ("mod+4", LabelBlue),
+            ("mod+5", LabelPurple),
+            ("mod+0", LabelClear),
+            ("mod+left", RotateLeft),
+            ("mod+right", RotateRight),
+            ("mod+z", Undo),
+            ("mod+shift+z", Redo),
+            ("mod+y", Redo),
             ("mod+a", SelectAll),
             ("mod+d", SelectNone),
-            ("mod+i", EditMetadata),
+            ("mod+i", FocusCaption),
+            ("mod+k", FocusKeywords),
+            ("ctrl+space", ExpandCodes),
             ("mod+shift+c", CopyMetadata),
             ("mod+shift+v", PasteMetadata),
             ("mod+g", Ingest),
             ("mod+o", OpenFolder),
             ("mod+u", UploadSelection),
-            ("mod+e", ExportSelection),
-            ("mod+k", OpenKeymapEditor),
+            ("mod+shift+e", ExportSelection),
+            ("mod+,", OpenKeymapEditor),
         ] {
             k.bind(chord, action);
         }
