@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::ftp::FtpTransport;
@@ -21,6 +22,7 @@ pub(crate) trait Transport {
 pub(crate) fn connect_transport(
     destination: &ResolvedDestination,
     connect_timeout: Duration,
+    known_hosts_store: Option<&Path>,
 ) -> Result<Box<dyn Transport>> {
     match destination.protocol {
         Protocol::Ftp | Protocol::Ftps => Ok(Box::new(FtpTransport::connect(
@@ -30,6 +32,7 @@ pub(crate) fn connect_transport(
         Protocol::Sftp => Ok(Box::new(SftpTransport::connect(
             destination,
             connect_timeout,
+            known_hosts_store,
         )?)),
     }
 }

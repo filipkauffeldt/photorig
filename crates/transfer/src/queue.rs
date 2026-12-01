@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,7 @@ pub struct QueueOptions {
     pub max_attempts: u32,
     pub first_retry_delay: Duration,
     pub connect_timeout: Duration,
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 impl Default for QueueOptions {
@@ -32,6 +33,7 @@ impl Default for QueueOptions {
             max_attempts: 5,
             first_retry_delay: Duration::from_secs(1),
             connect_timeout: Duration::from_secs(30),
+            known_hosts_path: None,
         }
     }
 }
@@ -441,7 +443,11 @@ fn attempt_upload(
     progress: &mut ProgressReporter,
     options: &QueueOptions,
 ) -> Result<()> {
-    let mut transport = connect_transport(&job.destination, options.connect_timeout)?;
+    let mut transport = connect_transport(
+        &job.destination,
+        options.connect_timeout,
+        options.known_hosts_path.as_deref(),
+    )?;
     transport.ensure_remote_directory(&job.destination.remote_directory)?;
     let resume_offset = match transport.remote_file_size(&plan.part_path)? {
         Some(remote_size) if remote_size < plan.total_bytes => remote_size,

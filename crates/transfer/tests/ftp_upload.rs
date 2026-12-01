@@ -334,6 +334,7 @@ fn quick_options() -> QueueOptions {
         max_attempts: 4,
         first_retry_delay: Duration::from_millis(50),
         connect_timeout: Duration::from_secs(5),
+        known_hosts_path: None,
     }
 }
 
@@ -346,6 +347,7 @@ fn ftp_destination(address: SocketAddr, remote_directory: &str) -> ResolvedDesti
         remote_directory: remote_directory.into(),
         passive_mode: true,
         credential: Credential::Password("correct horse".into()),
+        pinned_certificate: None,
     }
 }
 

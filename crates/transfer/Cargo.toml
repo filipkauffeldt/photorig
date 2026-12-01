@@ -15,11 +15,13 @@ dirs = "7"
 keyring = "4"
 russh = "0.65"
 russh-sftp = "4.0"
+sha2 = "0.11"
 suppaftp = { version = "13", features = ["rustls-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util"] }
 webpki-roots = "1"
 
 [dev-dependencies]
 rand = "0.10"
+rcgen = "0.14"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }

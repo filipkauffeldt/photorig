@@ -1,9 +1,11 @@
 use std::fs::File;
 use std::io::Read as _;
-use std::sync::{Arc, LazyLock};
+use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::Duration;
 
 use russh::keys::PrivateKeyWithHashAlg;
+use russh::keys::ssh_key::PublicKey;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{OpenFlags, StatusCode};
@@ -11,29 +13,67 @@ use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 
 use crate::keychain;
 use crate::transport::Transport;
-use crate::{Credential, ResolvedDestination, Result, TransferError};
+use crate::{Credential, ResolvedDestination, Result, TransferError, known_hosts};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 
 static SFTP_RUNTIME: LazyLock<tokio::runtime::Runtime> =
     LazyLock::new(|| tokio::runtime::Runtime::new().expect("the SFTP runtime starts"));
 
-struct TrustingClientHandler;
+enum HostKeyCheck {
+    Pending,
+    FirstUse {
+        key: PublicKey,
+    },
+    Matched,
+    Changed {
+        remembered: PublicKey,
+        presented: PublicKey,
+    },
+}
 
-impl russh::client::Handler for TrustingClientHandler {
+struct HostKeyCheckingHandler {
+    remembered: Vec<PublicKey>,
+    outcome: Arc<StdMutex<HostKeyCheck>>,
+}
+
+impl russh::client::Handler for HostKeyCheckingHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
-        Ok(true)
+        let presented = server_public_key.public_key();
+        let first_remembered = self.remembered.first();
+        let verdict = if self.remembered.contains(&presented) {
+            HostKeyCheck::Matched
+        } else if let Some(first_remembered) = first_remembered {
+            HostKeyCheck::Changed {
+                remembered: first_remembered.clone(),
+                presented,
+            }
+        } else {
+            HostKeyCheck::FirstUse {
+                key: presented.clone(),
+            }
+        };
+        let trusted = !matches!(verdict, HostKeyCheck::Changed { .. });
+        *lock_verdict(&self.outcome) = verdict;
+        Ok(trusted)
+    }
+}
+
+fn lock_verdict(outcome: &Arc<StdMutex<HostKeyCheck>>) -> std::sync::MutexGuard<'_, HostKeyCheck> {
+    match outcome.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
     }
 }
 
 pub(crate) struct SftpTransport {
     host: String,
-    session: russh::client::Handle<TrustingClientHandler>,
+    session: russh::client::Handle<HostKeyCheckingHandler>,
     sftp: SftpSession,
 }
 
@@ -41,27 +81,43 @@ impl SftpTransport {
     pub(crate) fn connect(
         destination: &ResolvedDestination,
         connect_timeout: Duration,
+        known_hosts_store: Option<&Path>,
     ) -> Result<Self> {
         let host = destination.host.clone();
         let username = destination.username.clone();
         let credential = destination.credential.clone();
         let port = destination.port;
+        let store = known_hosts_store
+            .map(Path::to_path_buf)
+            .or_else(known_hosts::path_in_config_directory)
+            .ok_or(TransferError::KnownHostsStoreUnavailable)?;
+        let remembered = known_hosts::remembered_keys(&store, &host, port)?;
+        let outcome = Arc::new(StdMutex::new(HostKeyCheck::Pending));
+        let handler = HostKeyCheckingHandler {
+            remembered,
+            outcome: outcome.clone(),
+        };
         SFTP_RUNTIME.block_on(async move {
             let mut session = tokio::time::timeout(
                 connect_timeout,
                 russh::client::connect(
                     Arc::new(russh::client::Config::default()),
                     (host.as_str(), port),
-                    TrustingClientHandler,
+                    handler,
                 ),
             )
             .await
             .map_err(|_| TransferError::HostUnreachable { host: host.clone() })?
-            .map_err(|_| TransferError::HostUnreachable { host: host.clone() })?;
-            match authenticate(&mut session, &username, &credential, &host).await {
-                Ok(()) => {}
-                Err(failure) => return Err(failure),
+            .map_err(|_| host_key_failure(&outcome, &host))?;
+            match &*lock_verdict(&outcome) {
+                HostKeyCheck::FirstUse { key } => {
+                    known_hosts::remember_host_key(&store, &host, port, key)?;
+                }
+                HostKeyCheck::Matched => {}
+                HostKeyCheck::Changed { .. } => return Err(host_key_failure(&outcome, &host)),
+                HostKeyCheck::Pending => return Err(TransferError::HostUnreachable { host }),
             }
+            authenticate(&mut session, &username, &credential, &host).await?;
             let channel = session
                 .channel_open_session()
                 .await
@@ -82,8 +138,22 @@ impl SftpTransport {
     }
 }
 
+fn host_key_failure(outcome: &Arc<StdMutex<HostKeyCheck>>, host: &str) -> TransferError {
+    match &*lock_verdict(outcome) {
+        HostKeyCheck::Changed {
+            remembered,
+            presented,
+        } => TransferError::HostKeyChanged {
+            host: host.into(),
+            remembered_fingerprint: known_hosts::fingerprint_of(remembered),
+            presented_fingerprint: known_hosts::fingerprint_of(presented),
+        },
+        _ => TransferError::HostUnreachable { host: host.into() },
+    }
+}
+
 async fn authenticate(
-    session: &mut russh::client::Handle<TrustingClientHandler>,
+    session: &mut russh::client::Handle<HostKeyCheckingHandler>,
     username: &str,
     credential: &Credential,
     host: &str,

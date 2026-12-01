@@ -15,7 +15,7 @@ use russh_sftp::protocol::{
 
 use cull_transfer::{
     Credential, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent, UploadJob,
-    UploadQueue,
+    UploadQueue, known_hosts,
 };
 
 #[derive(Default)]
@@ -290,12 +290,13 @@ fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
         .expect("the test SSH server reports its port")
 }
 
-fn quick_options() -> QueueOptions {
+fn quick_options(known_hosts: &Path) -> QueueOptions {
     QueueOptions {
         parallel_uploads_per_destination: 2,
         max_attempts: 4,
         first_retry_delay: Duration::from_millis(50),
         connect_timeout: Duration::from_secs(5),
+        known_hosts_path: Some(known_hosts.to_path_buf()),
     }
 }
 
@@ -312,6 +313,7 @@ fn sftp_destination(
         remote_directory: remote_directory.into(),
         passive_mode: true,
         credential,
+        pinned_certificate: None,
     }
 }
 
@@ -428,7 +430,7 @@ fn uploads_a_file_through_a_part_name_then_a_rename() {
     let source_bytes = std::fs::read(&source).unwrap();
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options());
+    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", password_credential()),
@@ -454,7 +456,7 @@ fn reports_login_refused_for_a_wrong_password() {
     let source = upload_source_file(temp.path());
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options());
+    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", Credential::Password("wrong".into())),
@@ -474,7 +476,7 @@ fn creates_missing_nested_remote_directories() {
     let source = upload_source_file(temp.path());
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options());
+    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming/2026-12-01", password_credential()),
@@ -504,7 +506,7 @@ fn resumes_a_dropped_connection_mid_file() {
     assert!(source_bytes.len() as u64 > 128 * 1024);
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options());
+    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", password_credential()),
@@ -539,7 +541,7 @@ fn authenticates_with_a_private_key_file() {
     let source = upload_source_file(temp.path());
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options());
+    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", Credential::KeyFile { path: key_path }),
@@ -553,4 +555,98 @@ fn authenticates_with_a_private_key_file() {
         .join("incoming")
         .join(source.file_name().unwrap());
     assert!(uploaded.is_file(), "the uploaded file should exist");
+}
+
+fn unrelated_host_key() -> russh::keys::ssh_key::PublicKey {
+    russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+        .expect("generating a decoy host key")
+        .public_key()
+        .clone()
+}
+
+fn run_one_upload(port: u16, source: &Path, known_hosts_store: &Path) -> (Vec<UploadEvent>, JobId) {
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options(known_hosts_store));
+    let job = queue.enqueue(upload_job(
+        source,
+        sftp_destination(port, "/incoming", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+    (collected, job)
+}
+
+#[test]
+fn the_first_connection_is_trusted_and_records_the_host_key() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+    let known_hosts_store = temp.path().join("known_hosts");
+
+    let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
+
+    assert_succeeded(&collected, job);
+    let recorded = std::fs::read_to_string(&known_hosts_store).expect("the store was created");
+    assert!(
+        recorded.contains(&format!("[127.0.0.1]:{port}")),
+        "{recorded}"
+    );
+    assert!(recorded.contains("ssh-ed25519"), "{recorded}");
+    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
+    assert_eq!(remembered.len(), 1);
+}
+
+#[test]
+fn a_later_connection_with_the_same_host_key_is_accepted() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+    let second_source = write_generated_file(temp.path(), "_DSC0002.NEF", 64 * 1024);
+    let known_hosts_store = temp.path().join("known_hosts");
+
+    let (first_run, first_job) = run_one_upload(port, &source, &known_hosts_store);
+    let (second_run, second_job) = run_one_upload(port, &second_source, &known_hosts_store);
+
+    assert_succeeded(&first_run, first_job);
+    assert_succeeded(&second_run, second_job);
+    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
+    assert_eq!(remembered.len(), 1);
+}
+
+#[test]
+fn a_changed_host_key_fails_the_connection_without_retrying() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+    let known_hosts_store = temp.path().join("known_hosts");
+    known_hosts::remember_host_key(&known_hosts_store, "127.0.0.1", port, &unrelated_host_key())
+        .unwrap();
+
+    let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
+
+    assert_failed_with(&collected, job, "host key for 127.0.0.1 changed");
+    assert_eq!(count_retrying_events(&collected), 0);
+    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
+    assert_eq!(remembered.len(), 1, "the changed key was not recorded");
+}
+
+#[test]
+fn forgetting_the_host_key_lets_the_next_connection_record_the_new_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+    let known_hosts_store = temp.path().join("known_hosts");
+    known_hosts::remember_host_key(&known_hosts_store, "127.0.0.1", port, &unrelated_host_key())
+        .unwrap();
+
+    assert!(known_hosts::forget_host(&known_hosts_store, "127.0.0.1", port).unwrap());
+    let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
+
+    assert_succeeded(&collected, job);
+    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
+    assert_eq!(remembered.len(), 1);
 }
