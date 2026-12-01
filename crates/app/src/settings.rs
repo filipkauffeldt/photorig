@@ -1,31 +1,34 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 
-#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+const MOST_RECENT_FOLDERS: usize = 8;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) code_replacement_files: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) metadata_template: Option<PathBuf>,
+    pub(crate) recent_folders: Vec<PathBuf>,
+    pub(crate) general: General,
+    pub(crate) panels: Panels,
+    pub(crate) editor: ExternalEditor,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SettingsError {
-    #[error("could not read {path}: {source}")]
+    #[error("could not read {path}")]
     Unreadable {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("invalid settings {path}: {source}")]
+    #[error("invalid settings {path}")]
     Invalid {
         path: PathBuf,
         source: toml::de::Error,
     },
-}
-
-pub(crate) fn default_path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("culling-experiment/settings.toml"))
 }
 
 pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
@@ -45,9 +48,163 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
     })
 }
 
+impl Settings {
+    pub(crate) fn to_toml(&self) -> String {
+        toml::to_string_pretty(self).expect("settings serialize")
+    }
+
+    pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
+        if self.recent_folders.contains(&folder) {
+            return;
+        }
+        self.recent_folders.insert(0, folder);
+        self.recent_folders.truncate(MOST_RECENT_FOLDERS);
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct General {
+    pub(crate) auto_advance: bool,
+    pub(crate) sort: SortOrder,
+    pub(crate) thumbnails_per_row: ThumbnailsPerRow,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SortOrder {
+    #[default]
+    CaptureTime,
+    Filename,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub(crate) struct ThumbnailsPerRow(f32);
+
+impl ThumbnailsPerRow {
+    pub(crate) const FEWEST: f32 = 2.0;
+    pub(crate) const MOST: f32 = 6.0;
+
+    pub(crate) fn new(per_row: f32) -> Self {
+        match per_row.is_finite() {
+            true => Self(per_row.clamp(Self::FEWEST, Self::MOST)),
+            false => Self::default(),
+        }
+    }
+
+    pub(crate) fn from_size_fraction(fraction: f32) -> Self {
+        Self::new(Self::MOST * (Self::FEWEST / Self::MOST).powf(fraction.clamp(0.0, 1.0)))
+    }
+
+    pub(crate) fn size_fraction(self) -> f32 {
+        (self.0 / Self::MOST).ln() / (Self::FEWEST / Self::MOST).ln()
+    }
+
+    pub(crate) fn count(self) -> f32 {
+        self.0
+    }
+
+    pub(crate) fn one_fewer(self) -> Self {
+        Self::new(self.0.ceil() - 1.0)
+    }
+
+    pub(crate) fn one_more(self) -> Self {
+        Self::new(self.0.floor() + 1.0)
+    }
+}
+
+impl Default for ThumbnailsPerRow {
+    fn default() -> Self {
+        Self(5.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ThumbnailsPerRow {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        f32::deserialize(deserializer).map(Self::new)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Panels {
+    pub(crate) sidebar: bool,
+    pub(crate) metadata: bool,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Self {
+            sidebar: true,
+            metadata: true,
+        }
+    }
+}
+
+impl Panels {
+    pub(crate) fn toggle_both(&mut self) {
+        let show = !self.sidebar && !self.metadata;
+        self.sidebar = show;
+        self.metadata = show;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ExternalEditor {
+    pub(crate) command: String,
+    pub(crate) arguments: String,
+    pub(crate) send: PairFile,
+}
+
+impl Default for ExternalEditor {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            arguments: "{files}".into(),
+            send: PairFile::Raw,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PairFile {
+    #[default]
+    Raw,
+    Jpeg,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_round_trip_through_toml() {
+        let mut settings = Settings::default();
+        settings.general.auto_advance = true;
+        settings.general.sort = SortOrder::Filename;
+        settings.general.thumbnails_per_row = ThumbnailsPerRow::new(3.5);
+        settings.panels.sidebar = false;
+        settings.editor.command = "/usr/bin/darktable".into();
+        settings.editor.send = PairFile::Jpeg;
+        settings.remember_folder("/photos/match day".into());
+        settings.code_replacement_files = vec!["/codes.txt".into()];
+        settings.metadata_template = Some("/template.toml".into());
+
+        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+
+        assert_eq!(read_back, settings);
+    }
+
+    #[test]
+    fn missing_entries_fall_back_to_defaults_and_sizes_are_clamped() {
+        let settings: Settings = toml::from_str("[general]\nthumbnails_per_row = 40.0\n").unwrap();
+
+        assert_eq!(settings.general.thumbnails_per_row.count(), 6.0);
+        assert_eq!(settings.panels, Panels::default());
+        assert_eq!(settings.editor.arguments, "{files}");
+    }
 
     #[test]
     fn reads_the_metadata_keys_and_ignores_the_rest() {
@@ -66,5 +223,36 @@ mod tests {
             [PathBuf::from("/codes.txt")]
         );
         assert_eq!(settings.metadata_template, None);
+    }
+
+    #[test]
+    fn the_size_fraction_runs_from_six_per_row_to_two() {
+        assert_eq!(ThumbnailsPerRow::from_size_fraction(0.0).count(), 6.0);
+        assert!((ThumbnailsPerRow::from_size_fraction(1.0).count() - 2.0).abs() < 1e-5);
+        assert!((ThumbnailsPerRow::new(2.0).size_fraction() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn key_steps_land_on_whole_thumbnails_per_row() {
+        let between = ThumbnailsPerRow::new(3.4);
+
+        assert_eq!(between.one_fewer().count(), 3.0);
+        assert_eq!(between.one_more().count(), 4.0);
+        assert_eq!(ThumbnailsPerRow::new(2.0).one_fewer().count(), 2.0);
+        assert_eq!(ThumbnailsPerRow::new(6.0).one_more().count(), 6.0);
+    }
+
+    #[test]
+    fn remembers_each_folder_once_newest_first() {
+        let mut settings = Settings::default();
+
+        for folder in ["/a", "/b", "/a"] {
+            settings.remember_folder(folder.into());
+        }
+
+        assert_eq!(
+            settings.recent_folders,
+            [PathBuf::from("/b"), PathBuf::from("/a")]
+        );
     }
 }

@@ -1,0 +1,163 @@
+use cull_core::ColorLabel;
+use rune::Key;
+
+use super::*;
+use crate::state::ViewMode;
+
+fn marked_app() -> Harness {
+    let mut app = synthetic(40);
+    app.click("c1");
+    app.type_text("t");
+    app.type_text("5");
+    app.click("c2");
+    app.type_text("t");
+    app.command_key('1');
+    app.click("c4");
+    app.type_text("3");
+    app.command_key('3');
+    app
+}
+
+#[test]
+fn filter_pills_combine_and_all_clears_them() {
+    let mut app = marked_app();
+
+    app.click("filter-tagged");
+    assert_eq!(app.state().order.visible(), [1, 2]);
+    app.click("filter-rated");
+    assert_eq!(app.state().order.visible(), [1]);
+    app.click("filter-tagged");
+    assert_eq!(app.state().order.visible(), [1, 4]);
+    app.click("filter-all");
+
+    assert_eq!(app.state().order.len(), 40);
+}
+
+#[test]
+fn label_filters_show_any_of_the_chosen_colours() {
+    let mut app = marked_app();
+
+    app.click("filter-red");
+    assert_eq!(app.state().order.visible(), [2]);
+    app.click("filter-green");
+
+    assert_eq!(
+        app.state().filter.labels,
+        [ColorLabel::Red, ColorLabel::Green]
+    );
+    assert_eq!(app.state().order.visible(), [2, 4]);
+}
+
+#[test]
+fn navigation_and_the_filmstrip_stay_inside_the_filter() {
+    let mut app = marked_app();
+    app.click("filter-tagged");
+    app.press(Key::Home);
+
+    app.press(Key::Right);
+    assert_eq!(app.state().cursor, 2);
+    app.press(Key::Right);
+    assert_eq!(app.state().cursor, 2);
+    app.press(Key::Enter);
+
+    assert!(app.shows("s1") && app.shows("s2") && !app.shows("s3"));
+}
+
+#[test]
+fn a_photo_that_leaves_the_filter_hands_the_cursor_to_the_next_one() {
+    let mut app = marked_app();
+    app.click("filter-tagged");
+    app.click("c1");
+
+    app.type_text("t");
+
+    assert_eq!(app.state().order.visible(), [2]);
+    assert_eq!((app.state().cursor, app.selected()), (2, vec![2]));
+    app.type_text("t");
+    assert!(app.state().order.is_empty() && !app.shows("inspector"));
+}
+
+#[test]
+fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
+    let mut app = synthetic(40);
+    app.click("c3");
+
+    app.click("filter-tagged");
+    assert!(app.state().order.is_empty());
+    app.click("filter-all");
+
+    assert_eq!((app.state().cursor, app.selected()), (3, vec![3]));
+}
+
+#[test]
+fn counts_follow_the_marks_and_the_filter() {
+    let mut app = marked_app();
+
+    app.click("filter-tagged");
+
+    assert!(app.shows_text("2 / 40 photos · 2 tagged · 1 selected"));
+}
+
+#[test]
+fn search_narrows_by_file_name_and_escape_clears_it() {
+    let mut app = synthetic(40);
+
+    app.command_key('f');
+    app.type_text("8339");
+
+    assert_eq!(app.visible_names(), ["_DSC8339.NEF"]);
+    assert_eq!(app.state().records[0].rating.0, 0);
+    app.press(Key::Escape);
+    assert_eq!(app.state().order.len(), 40);
+    assert!(!app.shows("search"));
+}
+
+#[test]
+fn plain_keys_type_into_the_search_field_and_return_hands_them_back() {
+    let mut app = synthetic(40);
+    app.click("nav-search");
+
+    app.type_text("t");
+    assert!(!app.state().records[0].tagged);
+    assert_eq!(app.state().search.edit.text, "t");
+    app.key_with(Key::Backspace, rune::Mods::default());
+    app.press(Key::Enter);
+    app.type_text("t");
+
+    assert!(app.state().records[0].tagged);
+    assert_eq!(app.state().view_mode, ViewMode::Grid);
+}
+
+#[test]
+fn clicking_a_camera_shows_only_its_photos_until_clicked_again() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON D5", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
+    ]);
+    let mut app = open(&folder);
+    assert!(app.shows_text("NIKON D5") && app.shows_text("NIKON Z 6"));
+
+    app.click("camera0");
+    assert_eq!(app.visible_names(), ["b.jpg"]);
+    app.click("camera0");
+
+    assert_eq!(app.state().order.len(), 3);
+}
+
+#[test]
+fn sorts_by_capture_time_first_and_by_name_on_a_click() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:09"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:05"),
+    ]);
+    let mut app = open(&folder);
+
+    assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "a.jpg"]);
+    assert_eq!(app.state().image_name(app.state().cursor), "b.jpg");
+    app.click("sort");
+
+    assert_eq!(app.visible_names(), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert!(app.saved_settings().contains("sort = \"filename\""));
+}

@@ -1,0 +1,82 @@
+use std::path::{Path, PathBuf};
+
+use crate::error::AppError;
+use crate::settings::{self, Settings, SettingsError};
+
+const SETTINGS_FILE: &str = "settings.toml";
+const KEYMAP_FILE: &str = "keymap.toml";
+const SIDEBAR_LAYOUT_FILE: &str = "sidebar.toml";
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ConfigFiles {
+    pub(crate) settings: Option<PathBuf>,
+    pub(crate) keymap: Option<PathBuf>,
+    pub(crate) sidebar_layout: Option<PathBuf>,
+    pub(crate) writable: bool,
+}
+
+impl ConfigFiles {
+    pub(crate) fn in_directory(directory: &Path, writable: bool) -> Self {
+        Self {
+            settings: Some(directory.join(SETTINGS_FILE)),
+            keymap: Some(directory.join(KEYMAP_FILE)),
+            sidebar_layout: Some(directory.join(SIDEBAR_LAYOUT_FILE)),
+            writable,
+        }
+    }
+
+    pub(crate) fn load_settings(&self) -> Result<Settings, SettingsError> {
+        match &self.settings {
+            Some(path) => settings::load(path),
+            None => Ok(Settings::default()),
+        }
+    }
+
+    pub(crate) fn save_settings(&self, settings: &Settings) -> Result<(), AppError> {
+        self.write(self.settings.as_deref(), &settings.to_toml())
+    }
+
+    pub(crate) fn save_keymap(&self, keymap_toml: &str) -> Result<(), AppError> {
+        self.write(self.keymap.as_deref(), keymap_toml)
+    }
+
+    pub(crate) fn back_up_keymap(&self) -> Result<(), AppError> {
+        let Some(path) = self
+            .keymap
+            .as_deref()
+            .filter(|path| self.writable && path.exists())
+        else {
+            return Ok(());
+        };
+        let backup = path.with_extension("toml.bak");
+        std::fs::copy(path, &backup)
+            .map(drop)
+            .map_err(|source| AppError::WriteFile {
+                path: backup,
+                source,
+            })
+    }
+
+    fn write(&self, path: Option<&Path>, contents: &str) -> Result<(), AppError> {
+        let Some(path) = path.filter(|_| self.writable) else {
+            return Ok(());
+        };
+        replace_file(path, contents).map_err(|source| AppError::WriteFile {
+            path: path.to_owned(),
+            source,
+        })
+    }
+}
+
+pub(crate) fn default_directory() -> Option<PathBuf> {
+    Some(dirs::config_dir()?.join("culling-experiment"))
+}
+
+fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    let partial = path.with_extension("toml.part");
+    std::fs::write(&partial, contents)?;
+    std::fs::rename(&partial, path)
+}

@@ -1,0 +1,201 @@
+mod culling;
+mod filters;
+mod folders;
+mod metadata;
+mod panels;
+mod scaling;
+mod selection;
+mod settings;
+mod views;
+
+use std::path::PathBuf;
+
+use rune::{Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
+use tempfile::TempDir;
+
+use crate::app::build;
+use crate::facts::tests::jpeg_taken_with;
+use crate::options::Options;
+use crate::state::State;
+
+const SIZE: (f32, f32) = (1440.0, 900.0);
+
+struct Harness {
+    runtime: Runtime<State>,
+    config: TempDir,
+}
+
+fn synthetic(image_count: u32) -> Harness {
+    launch(Options {
+        synthetic_count: image_count,
+        ..Options::default()
+    })
+}
+
+fn launch(options: Options) -> Harness {
+    let config = tempfile::tempdir().unwrap();
+    launch_with_config(options, config)
+}
+
+fn launch_with_config(options: Options, config: TempDir) -> Harness {
+    let options = Options {
+        config_directory: Some(config.path().to_owned()),
+        ..options
+    };
+    let runtime = build(&options)
+        .unwrap()
+        .headless_runtime(SIZE, Env::new(true, 1.0));
+    let mut harness = Harness { runtime, config };
+    harness.settle();
+    harness
+}
+
+fn photo_folder(photos: &[(&str, &str, &str)]) -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, camera, capture_time) in photos {
+        std::fs::write(
+            folder.path().join(name),
+            jpeg_taken_with(camera, capture_time, 1),
+        )
+        .unwrap();
+    }
+    folder
+}
+
+fn open(folder: &TempDir) -> Harness {
+    let mut harness = launch(Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    });
+    harness.wait_until("capture facts", |state| {
+        state
+            .records
+            .iter()
+            .all(|record| record.capture_time.is_some())
+    });
+    harness
+}
+
+fn command() -> Mods {
+    Mods {
+        cmd: true,
+        ctrl: !cfg!(target_os = "macos"),
+        logo: cfg!(target_os = "macos"),
+        ..Mods::default()
+    }
+}
+
+fn shift() -> Mods {
+    Mods {
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+impl Harness {
+    fn state(&self) -> &State {
+        &self.runtime.state
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..3 {
+            self.runtime.frame(1.0 / 60.0);
+        }
+    }
+
+    fn wait_until(&mut self, awaited: &str, done: impl Fn(&State) -> bool) {
+        for _ in 0..2_000 {
+            self.settle();
+            if done(&self.runtime.state) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("timed out waiting for {awaited}");
+    }
+
+    fn key_with(&mut self, key: Key, mods: Mods) {
+        self.runtime.key(KeyEvent { key, mods });
+        self.settle();
+    }
+
+    fn press(&mut self, key: Key) {
+        self.key_with(key, Mods::default());
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.press(Key::Text(text.into()));
+    }
+
+    fn command_key(&mut self, character: char) {
+        self.key_with(Key::Command(character), command());
+    }
+
+    fn position(&self, key: &str) -> (f32, f32) {
+        self.runtime
+            .find(key)
+            .unwrap_or_else(|| panic!("no element {key:?}"))
+    }
+
+    fn click_at(&mut self, (x, y): (f32, f32)) {
+        self.runtime.pointer_move(x, y);
+        self.runtime.pointer_down(x, y);
+        self.runtime.pointer_up(x, y);
+        self.settle();
+    }
+
+    fn click(&mut self, key: &str) {
+        self.click_at(self.position(key));
+    }
+
+    fn click_holding(&mut self, key: &str, mods: Mods) {
+        self.runtime.physical_input(PhysicalInput::Modifiers(mods));
+        self.click(key);
+        self.runtime
+            .physical_input(PhysicalInput::Modifiers(Mods::default()));
+    }
+
+    fn click_text(&mut self, wanted: &str) {
+        let element = self
+            .runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some(wanted))
+            .unwrap_or_else(|| panic!("no text {wanted:?}"));
+        let [x, y, width, height] = element.rect;
+        self.click_at((x + width / 2.0, y + height / 2.0));
+    }
+
+    fn shows(&self, key: &str) -> bool {
+        self.runtime.find(key).is_some()
+    }
+
+    fn shows_text(&self, wanted: &str) -> bool {
+        self.runtime
+            .elements()
+            .iter()
+            .any(|element| element.text.as_deref() == Some(wanted))
+    }
+
+    fn visible_names(&self) -> Vec<String> {
+        let state = self.state();
+        state
+            .order
+            .visible()
+            .iter()
+            .map(|&index| state.image_name(index))
+            .collect()
+    }
+
+    fn selected(&self) -> Vec<usize> {
+        self.state().selection.in_order(&self.state().order)
+    }
+
+    fn config_file(&self, name: &str) -> PathBuf {
+        self.config.path().join(name)
+    }
+
+    fn saved_settings(&self) -> String {
+        std::fs::read_to_string(self.config_file("settings.toml")).unwrap_or_default()
+    }
+}

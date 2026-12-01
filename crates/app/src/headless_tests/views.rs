@@ -1,0 +1,133 @@
+use rune::Key;
+
+use super::*;
+use crate::state::{Overlay, ViewMode};
+
+#[test]
+fn e_and_g_switch_between_single_view_and_grid() {
+    let mut app = synthetic(50);
+
+    app.type_text("e");
+    assert!(app.shows("filmstrip"));
+    app.type_text("g");
+
+    assert!(app.shows("grid"));
+}
+
+#[test]
+fn the_segmented_control_switches_views() {
+    let mut app = synthetic(50);
+
+    app.click_text("Single");
+    assert!(app.shows("filmstrip"));
+    app.click_text("Compare");
+    assert!(app.shows("compare"));
+    app.click_text("Grid");
+
+    assert!(app.shows("grid"));
+}
+
+#[test]
+fn compare_shows_the_selection_and_arrows_move_the_active_pane() {
+    let mut app = synthetic(50);
+    app.click("c3");
+    app.click_holding("c5", command());
+    app.click_holding("c9", command());
+    app.click_holding("c3", command());
+    app.click_holding("c3", command());
+
+    app.type_text("v");
+    assert!(app.shows("pane3") && app.shows("pane5") && app.shows("pane9"));
+    app.press(Key::Right);
+    assert_eq!(app.state().cursor, 5);
+    app.type_text("t");
+
+    assert!(app.state().records[5].tagged);
+    assert!(!app.state().records[3].tagged && !app.state().records[9].tagged);
+    assert_eq!(app.selected(), [3, 5, 9]);
+}
+
+#[test]
+fn shift_arrows_leave_the_selection_alone_while_comparing() {
+    let mut app = synthetic(50);
+    app.type_text("v");
+
+    app.key_with(Key::Right, shift());
+
+    assert_eq!(app.selected(), [0]);
+}
+
+#[test]
+fn comparing_one_photo_pairs_it_with_the_next() {
+    let mut app = synthetic(50);
+
+    app.type_text("v");
+
+    assert!(app.shows("pane0") && app.shows("pane1") && !app.shows("pane2"));
+    app.click("pane1");
+    assert_eq!(app.state().cursor, 1);
+    app.press(Key::Escape);
+    assert_eq!(app.state().view_mode, ViewMode::Grid);
+}
+
+fn rect_of(app: &Harness, key: &str) -> [f32; 4] {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"))
+        .rect
+}
+
+#[test]
+fn portrait_photos_get_narrow_frames_whose_marks_stay_inside() {
+    let mut app = synthetic(20);
+    app.click("c3");
+    app.type_text("t");
+    app.type_text("5");
+    app.command_key('1');
+
+    app.type_text("e");
+    app.wait_until("the portrait thumbnail", |state| {
+        state
+            .thumbnails
+            .peek(3)
+            .is_some_and(|texture| texture.size().0 > 0)
+    });
+    app.runtime.update(|_, transaction| transaction.instant());
+    app.settle();
+
+    let [portrait_left, _, portrait_width, _] = rect_of(&app, "s3");
+    let [_, _, landscape_width, _] = rect_of(&app, "s4");
+    assert!(portrait_width < landscape_width * 0.5);
+    let [mark_left, _, mark_width, _] = rect_of(&app, "tag3");
+    assert!(mark_left + mark_width <= portrait_left + portrait_width + 0.5);
+}
+
+#[test]
+fn zoom_keys_step_the_photo_in_the_single_view() {
+    let mut app = synthetic(5);
+    app.type_text("e");
+
+    app.command_key('=');
+    assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: true });
+    app.command_key('-');
+
+    assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: false });
+}
+
+#[test]
+fn question_mark_and_f1_open_the_shortcut_list_and_it_swallows_keys() {
+    let mut app = synthetic(5);
+
+    app.key_with(Key::Text("?".into()), shift());
+    assert!(app.shows("shortcuts"));
+    app.type_text("t");
+    assert!(!app.state().records[0].tagged);
+    app.press(Key::Escape);
+    assert!(!app.shows("shortcuts"));
+    app.press(Key::Function(1));
+    app.press(Key::Function(1));
+
+    assert_eq!(app.state().overlay, Overlay::None);
+}

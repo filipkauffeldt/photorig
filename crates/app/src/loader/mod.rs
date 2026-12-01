@@ -1,23 +1,25 @@
+mod facts_scan;
 mod loupe;
 mod thumbnails;
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use rune::Waker;
 
 use crate::error::{AppError, describe};
+use crate::facts::CaptureFacts;
 use crate::library::Item;
 
-pub(crate) use loupe::{LoupeRequest, LoupeTextures, SCREEN_EDGE};
-pub(crate) use thumbnails::ThumbnailCache;
+pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
+pub(crate) use thumbnails::{ThumbnailCache, thumbnail_edge_covering};
 
 const LOUPE_WORKERS: usize = 3;
 const MOST_THUMBNAIL_WORKERS: usize = 6;
 
 #[derive(Debug)]
-pub(crate) enum LoupeEvent {
+pub(crate) enum LoaderEvent {
     FullDecoded {
         index: usize,
         width: u32,
@@ -27,6 +29,8 @@ pub(crate) enum LoupeEvent {
         index: usize,
         reason: String,
     },
+    FactsRead(Vec<(usize, CaptureFacts)>),
+    PictureShapeChanged,
 }
 
 pub(crate) struct ThumbnailStats {
@@ -39,15 +43,16 @@ struct Shared {
     items: Arc<[Item]>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
-    events: Mutex<Vec<LoupeEvent>>,
+    events: Mutex<Vec<LoaderEvent>>,
     waker: OnceLock<Waker>,
+    closed: AtomicBool,
     decoded: AtomicUsize,
     decode_microseconds: AtomicU64,
     failed: AtomicUsize,
 }
 
 impl Shared {
-    fn publish(&self, event: LoupeEvent) {
+    fn publish(&self, event: LoaderEvent) {
         lock(&self.events).push(event);
         if let Some(wake) = self.waker.get() {
             wake()
@@ -74,43 +79,37 @@ impl Loader {
             loupe: loupe::Queue::default(),
             events: Mutex::default(),
             waker: OnceLock::new(),
+            closed: AtomicBool::new(false),
             decoded: AtomicUsize::new(0),
             decode_microseconds: AtomicU64::new(0),
             failed: AtomicUsize::new(0),
         });
+        let decode_inline = decode_inline || !started_workers(&shared);
         if decode_inline {
-            return Self {
-                shared,
-                decode_inline,
-            };
+            facts_scan::scan(&shared);
         }
-        match start_workers(&shared) {
-            Ok(()) => Self {
-                shared,
-                decode_inline: false,
-            },
-            Err(error) => {
-                eprintln!("{}; decoding on the UI thread", describe(&error));
-                Self {
-                    shared,
-                    decode_inline: true,
-                }
-            }
+        Self {
+            shared,
+            decode_inline,
         }
+    }
+
+    pub(crate) fn decodes_inline(&self) -> bool {
+        self.decode_inline
     }
 
     pub(crate) fn set_waker(&self, waker: Waker) {
         self.shared.waker.set(waker).ok();
     }
 
-    pub(crate) fn take_events(&self) -> Vec<LoupeEvent> {
+    pub(crate) fn take_events(&self) -> Vec<LoaderEvent> {
         std::mem::take(&mut lock(&self.shared.events))
     }
 
     pub(crate) fn want_loupe(&self, requests: &[LoupeRequest]) {
         if self.decode_inline {
             for request in requests.iter().filter(|request| request.is_new) {
-                loupe::decode_into(&self.shared, request.index, &request.textures, || true);
+                loupe::decode_into(&self.shared, request, || true);
             }
             return;
         }
@@ -136,8 +135,19 @@ impl Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
+        self.shared.closed.store(true, Ordering::Relaxed);
         self.shared.thumbnails.close();
         self.shared.loupe.close();
+    }
+}
+
+fn started_workers(shared: &Arc<Shared>) -> bool {
+    match start_workers(shared) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("{}; decoding on the UI thread", describe(&error));
+            false
+        }
     }
 }
 
@@ -149,7 +159,7 @@ fn start_workers(shared: &Arc<Shared>) -> Result<(), AppError> {
     for number in 0..LOUPE_WORKERS {
         spawn_worker(format!("loupe-{number}"), shared, loupe::work)?;
     }
-    Ok(())
+    spawn_worker("capture-facts".into(), shared, facts_scan::scan)
 }
 
 fn spawn_worker(name: String, shared: &Arc<Shared>, work: fn(&Shared)) -> Result<(), AppError> {
@@ -157,7 +167,7 @@ fn spawn_worker(name: String, shared: &Arc<Shared>, work: fn(&Shared)) -> Result
     std::thread::Builder::new()
         .name(name)
         .spawn(move || work(&shared))
-        .map_err(|source| AppError::SpawnDecodeThread { source })?;
+        .map_err(|source| AppError::SpawnWorkerThread { source })?;
     Ok(())
 }
 

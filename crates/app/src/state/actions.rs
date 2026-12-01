@@ -1,119 +1,156 @@
-use cull_core::{Action, ColorLabel, Rating};
+use cull_core::Action;
 use rune::Tx;
 
-use super::{State, ViewMode};
+use super::marking::Mark;
+use super::{Overlay, QuarterTurns, SettingsTab, State, ViewMode, ZoomStep};
+use crate::{ingest, upload};
 
 impl State {
     pub(crate) fn apply(&mut self, action: Action, transaction: &mut Tx) -> bool {
-        if action == Action::TogglePanels {
-            self.panels_visible = !self.panels_visible;
-            return true;
+        match self.apply_window_action(action, transaction) {
+            Some(handled) => handled,
+            None => self.apply_photo_action(action, transaction),
         }
-        if self.records.is_empty() {
-            return false;
+    }
+
+    fn apply_window_action(&mut self, action: Action, transaction: &mut Tx) -> Option<bool> {
+        match action {
+            Action::TogglePanels => self.toggle_both_panels(transaction),
+            Action::ToggleLeftSidebar => self.toggle_sidebar(transaction),
+            Action::ToggleMetadataSidebar => self.toggle_metadata_panel(transaction),
+            Action::ShowShortcuts => self.overlay = Overlay::Shortcuts,
+            Action::OpenSettings => self.open_settings(SettingsTab::General),
+            Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
+            Action::Search => self.open_search(),
+            Action::OpenFolder => self.choose_folder(transaction),
+            Action::ToggleAutoAdvance => self.toggle_auto_advance(),
+            Action::CloseLoupe if self.search.open => self.close_search(transaction),
+            Action::Ingest => return Some(ingest::open_ingest(self)),
+            Action::OpenUploadDialog | Action::UploadSelection => {
+                return Some(upload::open_upload_dialog(self));
+            }
+            _ => return None,
+        }
+        Some(true)
+    }
+
+    fn apply_photo_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
+        if !self.records.is_empty() && self.apply_metadata_action(action, transaction) {
+            return true;
         }
         if let Some(target) = self.navigation_target(action) {
             self.move_cursor(target, transaction);
             return true;
         }
-        self.switch_view(action, transaction)
-            || self.mark_current_image(action)
-            || self.apply_metadata_action(action, transaction)
-    }
-
-    fn navigation_target(&self, action: Action) -> Option<usize> {
-        let columns = self.grid_layout().columns;
-        let cursor = self.cursor;
-        let last = self.image_count() - 1;
-        let in_grid = self.view_mode == ViewMode::Grid;
+        if self.switch_view(action, transaction) {
+            return true;
+        }
+        if self.focused_index().is_none() {
+            return false;
+        }
+        if let Some(mark) = Mark::from_action(action) {
+            self.mark(mark, transaction);
+            return true;
+        }
         match action {
-            Action::NextImage => Some((cursor + 1).min(last)),
-            Action::PrevImage => Some(cursor.saturating_sub(1)),
-            Action::NextRow if in_grid && cursor + columns <= last => Some(cursor + columns),
-            Action::PrevRow if in_grid && cursor >= columns => Some(cursor - columns),
-            Action::NextRow | Action::PrevRow if in_grid => Some(cursor),
-            Action::FirstImage => Some(0),
-            Action::LastImage => Some(last),
-            _ => None,
+            Action::SelectAll => self.select_all(),
+            Action::SelectNone => self.select_none(),
+            Action::SelectTagged => self.select_tagged(),
+            Action::RotateLeft => self.rotate_targets(QuarterTurns::turned_counter_clockwise),
+            Action::RotateRight => self.rotate_targets(QuarterTurns::turned_clockwise),
+            Action::OpenInEditor => self.open_in_editor(transaction),
+            _ => return false,
         }
+        true
     }
 
-    pub(super) fn move_cursor(&mut self, target: usize, transaction: &mut Tx) {
-        self.select(target);
-        if self.view_mode == ViewMode::Grid {
-            self.reveal_cursor_in_grid(transaction);
+    pub(crate) fn navigation_target(&self, action: Action) -> Option<usize> {
+        if self.view_mode == ViewMode::Compare {
+            return match action {
+                Action::NextImage | Action::SaveAndNextImage => self.neighbouring_pane(1),
+                Action::PrevImage | Action::SaveAndPreviousImage => self.neighbouring_pane(-1),
+                _ => None,
+            };
         }
+        let position = self.order.position_of(self.cursor)?;
+        let last = self.order.len() - 1;
+        let columns = self.grid_layout().columns;
+        let in_grid = self.view_mode == ViewMode::Grid;
+        let target = match action {
+            Action::NextImage | Action::SaveAndNextImage => (position + 1).min(last),
+            Action::PrevImage | Action::SaveAndPreviousImage => position.saturating_sub(1),
+            Action::NextRow if in_grid && position + columns <= last => position + columns,
+            Action::PrevRow if in_grid && position >= columns => position - columns,
+            Action::NextRow | Action::PrevRow if in_grid => position,
+            Action::FirstImage => 0,
+            Action::LastImage => last,
+            _ => return None,
+        };
+        self.order.get(target)
     }
 
     fn switch_view(&mut self, action: Action, transaction: &mut Tx) -> bool {
         match (action, self.view_mode) {
-            (Action::OpenLoupe | Action::SingleView, ViewMode::Grid) => self.open_single_view(),
-            (Action::CloseLoupe | Action::GridView, ViewMode::Single { .. }) => {
-                self.return_to_grid(transaction)
+            (Action::OpenLoupe | Action::SingleView, ViewMode::Grid | ViewMode::Compare) => {
+                self.open_single_view()
             }
+            (
+                Action::CloseLoupe | Action::GridView,
+                ViewMode::Single { .. } | ViewMode::Compare,
+            ) => self.return_to_grid(transaction),
+            (Action::CompareView, ViewMode::Grid | ViewMode::Single { .. }) => self.open_compare(),
             (Action::ZoomToggle, ViewMode::Single { zoomed }) => {
-                self.set_zoom(!zoomed, transaction)
+                self.toggle_actual_size(zoomed, transaction)
+            }
+            (Action::ZoomIn, ViewMode::Single { zoomed }) => {
+                self.step_zoom(zoomed, ZoomStep::In, transaction)
+            }
+            (Action::ZoomOut, ViewMode::Single { zoomed }) => {
+                self.step_zoom(zoomed, ZoomStep::Out, transaction)
+            }
+            (Action::ZoomIn, ViewMode::Grid) => self.step_thumbnail_size(ZoomStep::In, transaction),
+            (Action::ZoomOut, ViewMode::Grid) => {
+                self.step_thumbnail_size(ZoomStep::Out, transaction)
             }
             _ => return false,
         }
         true
     }
 
-    fn mark_current_image(&mut self, action: Action) -> bool {
-        if !is_mark(action) {
-            return false;
-        }
-        self.open_metadata(self.cursor);
-        let Some(record) = self.records.get_mut(self.cursor) else {
-            return false;
-        };
-        match action {
-            Action::ToggleTag => record.tagged = !record.tagged,
-            Action::Rate0 => record.rating = Rating(0),
-            Action::Rate1 => record.rating = Rating(1),
-            Action::Rate2 => record.rating = Rating(2),
-            Action::Rate3 => record.rating = Rating(3),
-            Action::Rate4 => record.rating = Rating(4),
-            Action::Rate5 => record.rating = Rating(5),
-            Action::LabelRed => toggle_label(&mut record.label, ColorLabel::Red),
-            Action::LabelYellow => toggle_label(&mut record.label, ColorLabel::Yellow),
-            Action::LabelGreen => toggle_label(&mut record.label, ColorLabel::Green),
-            Action::LabelBlue => toggle_label(&mut record.label, ColorLabel::Blue),
-            Action::LabelPurple => toggle_label(&mut record.label, ColorLabel::Purple),
-            Action::LabelClear => record.label = None,
-            _ => return false,
-        }
-        self.save_marks_of(self.cursor);
-        true
+    fn select_all(&mut self) {
+        let everything = self.order.visible().to_vec();
+        self.select_several(everything);
     }
-}
 
-fn is_mark(action: Action) -> bool {
-    use Action::*;
-    matches!(
-        action,
-        ToggleTag
-            | Rate0
-            | Rate1
-            | Rate2
-            | Rate3
-            | Rate4
-            | Rate5
-            | LabelRed
-            | LabelYellow
-            | LabelGreen
-            | LabelBlue
-            | LabelPurple
-            | LabelClear
-    )
-}
+    fn select_none(&mut self) {
+        let mut selection = self.selection.clone();
+        selection.clear();
+        self.save_open_field_and_adopt(self.cursor, selection);
+    }
 
-fn toggle_label(label: &mut Option<ColorLabel>, chosen: ColorLabel) {
-    *label = (*label != Some(chosen)).then_some(chosen);
+    fn select_tagged(&mut self) {
+        let tagged = self
+            .order
+            .visible()
+            .iter()
+            .copied()
+            .filter(|&index| self.records[index].tagged)
+            .collect();
+        self.select_several(tagged);
+    }
+
+    fn rotate_targets(&mut self, turn: fn(QuarterTurns) -> QuarterTurns) {
+        for index in self.action_targets() {
+            let turns = turn(self.turns_of(index));
+            self.rotations.insert(index, turns);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use cull_core::{ColorLabel, Rating};
+
     use super::*;
     use crate::state::tests::five_column_state;
 
@@ -137,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn culling_marks_only_the_current_image() {
+    fn culling_marks_only_the_selected_photo() {
         let mut state = five_column_state(3);
         state.select(1);
 
@@ -164,6 +201,32 @@ mod tests {
     }
 
     #[test]
+    fn marks_the_focused_photo_when_nothing_is_selected() {
+        let mut state = five_column_state(3);
+        state.select(1);
+
+        apply(&mut state, Action::SelectNone);
+        apply(&mut state, Action::Rate2);
+
+        assert_eq!(state.records[1].rating, Rating(2));
+        assert_eq!(state.selection.len(), 0);
+    }
+
+    #[test]
+    fn auto_advance_moves_on_after_marking_one_photo_only() {
+        let mut state = five_column_state(4);
+        apply(&mut state, Action::ToggleAutoAdvance);
+
+        apply(&mut state, Action::ToggleTag);
+        assert_eq!(state.cursor, 1);
+        apply(&mut state, Action::SelectAll);
+        apply(&mut state, Action::Rate1);
+
+        assert_eq!(state.cursor, 1);
+        assert!(state.records[0].tagged && !state.records[1].tagged);
+    }
+
+    #[test]
     fn switches_views_and_hides_panels() {
         let mut state = five_column_state(3);
 
@@ -171,7 +234,7 @@ mod tests {
         apply(&mut state, Action::TogglePanels);
 
         assert_eq!(state.view_mode, ViewMode::Single { zoomed: false });
-        assert!(!state.panels_visible);
+        assert!(!state.settings.panels.sidebar && !state.settings.panels.metadata);
         apply(&mut state, Action::GridView);
         assert_eq!(state.view_mode, ViewMode::Grid);
     }

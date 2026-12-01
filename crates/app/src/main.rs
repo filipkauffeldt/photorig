@@ -1,8 +1,16 @@
+mod action_names;
 mod app;
 mod bench;
+mod chords;
+mod config_files;
 mod decode;
-mod embedded;
+mod dispatch;
 mod error;
+mod external_editor;
+mod facts;
+#[cfg(test)]
+mod headless_tests;
+mod ingest;
 mod keys;
 mod library;
 mod loader;
@@ -13,9 +21,12 @@ mod scenes;
 mod settings;
 mod shooting_info;
 mod sidebar_layout;
+#[cfg(test)]
+mod sidebar_tests;
 mod state;
 mod synthetic;
 mod theme;
+mod upload;
 mod view;
 
 use std::process::ExitCode;
@@ -40,6 +51,3 @@ fn run() -> Result<(), AppError> {
     app::build(&options)?.run();
     Ok(())
 }
-
-#[cfg(test)]
-mod sidebar_tests;

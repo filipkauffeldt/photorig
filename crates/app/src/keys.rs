@@ -1,13 +1,9 @@
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cull_core::{Action, Keymap};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Tx};
-
-pub(crate) fn default_path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("culling-experiment/keymap.toml"))
-}
 
 pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool {
     match action {
@@ -21,7 +17,7 @@ pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool 
 // A character with Ctrl+Alt arrives as `Key::Text` where it is AltGr, so it stays typing.
 fn is_shortcut_chord(event: &KeyEvent) -> bool {
     match &event.key {
-        Key::Command(_) => true,
+        Key::Command(_) | Key::Function(_) => true,
         Key::Text(text) => text == " " && event.mods.ctrl && !event.mods.alt,
         _ => false,
     }
@@ -68,10 +64,32 @@ impl Keys {
     }
 
     pub(crate) fn label(&self, action: Action) -> Option<String> {
-        self.bindings
+        self.chords_of(action).next().map(|chord| chord.label())
+    }
+
+    pub(crate) fn chords_of(&self, action: Action) -> impl Iterator<Item = Chord> {
+        chords_bound_to(&self.bindings, action)
+    }
+
+    pub(crate) fn action_with(&self, chord: Chord) -> Option<Action> {
+        action_bound_to(&self.bindings, &chord)
+    }
+
+    pub(crate) fn rebound(&self, action: Action, chord: Chord) -> Self {
+        let mut bindings: Bindings = self
+            .bindings
             .iter()
-            .find(|(_, bound)| *bound == action)
-            .map(|(chord, _)| chord.label())
+            .filter(|(other, bound)| {
+                *bound != action && !other.same_keys(&chord, KeyPlatform::current())
+            })
+            .copied()
+            .collect();
+        bindings.push((chord, action));
+        Self::new(Some(&keymap_toml_of_changes(&bindings)))
+    }
+
+    pub(crate) fn user_toml(&self) -> String {
+        keymap_toml_of_changes(&self.bindings)
     }
 
     pub(crate) fn action(&self, event: &KeyEvent, transaction: &Tx) -> Option<Action> {
@@ -80,6 +98,29 @@ impl Keys {
             .find(|(chord, _)| chord.matches_tx(event, transaction))
             .map(|(_, action)| *action)
     }
+}
+
+fn chords_bound_to(bindings: &Bindings, action: Action) -> impl Iterator<Item = Chord> {
+    bindings
+        .iter()
+        .filter(move |(_, bound)| *bound == action)
+        .map(|(chord, _)| *chord)
+}
+
+fn keymap_toml_of_changes(bindings: &Bindings) -> String {
+    let defaults = Keys::new(None).bindings;
+    let spelled = |bindings: &Bindings, action| -> BTreeSet<String> {
+        chords_bound_to(bindings, action)
+            .map(|chord| chord.to_string())
+            .collect()
+    };
+    let mut changes = Keymap::default();
+    for &(chord, action) in bindings {
+        if spelled(bindings, action) != spelled(&defaults, action) {
+            changes.bind(chord.to_string(), action);
+        }
+    }
+    changes.to_toml()
 }
 
 fn parse_user_keymap(user_toml: Option<&str>, problems: &mut Vec<String>) -> Keymap {
@@ -142,7 +183,7 @@ fn action_bound_to(bindings: &Bindings, chord: &Chord) -> Option<Action> {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Key, Mods};
+    use rune::Mods;
 
     use super::*;
 
@@ -188,6 +229,32 @@ mod tests {
 
         assert_eq!(type_text(&keys, "z"), Some(Action::Rate5));
         assert_eq!(type_text(&keys, "5"), None);
+    }
+
+    #[test]
+    fn a_rebinding_takes_the_chord_over_and_saves_only_what_changed() {
+        let defaults = Keys::new(None);
+        let chord = Chord::parse("t").unwrap();
+        assert_eq!(defaults.action_with(chord), Some(Action::ToggleTag));
+
+        let rebound = defaults.rebound(Action::Rate5, chord);
+        let saved = rebound.user_toml();
+
+        assert_eq!(type_text(&rebound, "t"), Some(Action::Rate5));
+        assert_eq!(type_text(&rebound, "5"), None);
+        assert_eq!(
+            Keymap::from_toml(&saved)
+                .unwrap()
+                .bindings
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [("t".to_owned(), Action::Rate5)]
+        );
+        assert_eq!(
+            type_text(&Keys::new(Some(&saved)), "t"),
+            Some(Action::Rate5)
+        );
+        assert!(defaults.user_toml().trim().ends_with("[bindings]"));
     }
 
     #[test]

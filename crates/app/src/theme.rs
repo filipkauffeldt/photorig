@@ -17,6 +17,7 @@ pub(crate) struct Colors {
     pub(crate) text: Color,
     pub(crate) muted: Color,
     pub(crate) dim: Color,
+    pub(crate) scrim: Color,
 }
 
 pub(crate) fn colors() -> &'static Colors {
@@ -30,6 +31,7 @@ pub(crate) fn colors() -> &'static Colors {
         text: palette_color("#ededed"),
         muted: palette_color("#a0a0a3"),
         dim: palette_color("#6a6a6e"),
+        scrim: palette_color("#000000").alpha(0.55),
     });
     &COLORS
 }
@@ -140,7 +142,6 @@ pub(crate) mod size {
     pub(crate) const ICON: f32 = 16.0;
     pub(crate) const PROGRESS: f32 = 2.0;
 
-    pub(crate) const CELL_MIN: f32 = 150.0;
     pub(crate) const GAP_X: f32 = 16.0;
     pub(crate) const GAP_Y: f32 = 20.0;
     pub(crate) const GRID_TOP: f32 = 8.0;
@@ -156,10 +157,25 @@ pub(crate) mod size {
     pub(crate) const PLACEHOLDER_RADIUS: f32 = 4.0;
     pub(crate) const PLACEHOLDER: f32 = 20.0;
 
-    pub(crate) const STRIP: f32 = 86.0;
-    pub(crate) const STRIP_GAP: f32 = 6.0;
-    pub(crate) const STRIP_THUMB: (f32, f32) = (90.0, 60.0);
+    pub(crate) const STRIP: f32 = 122.0;
+    pub(crate) const STRIP_GAP: f32 = 10.0;
+    pub(crate) const STRIP_FRAME: f32 = 84.0;
+    pub(crate) const STRIP_NARROWEST: f32 = 0.66;
+    pub(crate) const STRIP_WIDEST: f32 = 2.0;
+    pub(crate) const STRIP_MARKS: f32 = 12.0;
+    pub(crate) const STRIP_DOT: f32 = 5.0;
+    pub(crate) const STRIP_TAG: f32 = 7.0;
     pub(crate) const STRIP_DIMMED: f32 = 0.42;
+
+    pub(crate) const DOT_BUTTON: f32 = 22.0;
+    pub(crate) const SEARCH_FIELD: f32 = 180.0;
+    pub(crate) const SLIDER: f32 = 96.0;
+    pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);
+    pub(crate) const DIALOG_TABS: f32 = 172.0;
+    pub(crate) const SETTINGS_ROW: f32 = 34.0;
+    pub(crate) const SETTINGS_LABEL: f32 = 120.0;
+    pub(crate) const SHORTCUT_COLUMN: f32 = 250.0;
+    pub(crate) const SHORTCUT_ROW: f32 = 22.0;
 
     pub(crate) const FIELD: f32 = 30.0;
     pub(crate) const FIELD_RADIUS: f32 = 7.0;
@@ -201,6 +217,8 @@ pub(crate) mod type_ {
     pub(crate) const SMALL: TextStyle = sans(11.5);
     pub(crate) const CAPTION_BOX: TextStyle = sans(13.0).lh(20.0);
     pub(crate) const STARS: TextStyle = sans(10.0).tracking(1.0);
+    pub(crate) const SMALL_STARS: TextStyle = sans(8.0).tracking(-0.5);
+    pub(crate) const TITLE: TextStyle = TextStyle::new(14.0, 500.0);
     pub(crate) const MONO: TextStyle = sans(11.0).mono();
     pub(crate) const KEYCAP: TextStyle = sans(10.0).mono().lh(11.0);
 }

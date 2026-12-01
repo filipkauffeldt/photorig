@@ -318,14 +318,16 @@ impl State {
     }
 
     fn can_edit_fields(&self) -> bool {
-        !self.has_several_selected() && self.current_fields().is_some()
+        self.focused_index().is_some()
+            && !self.has_several_selected()
+            && self.current_fields().is_some()
     }
 
     pub(crate) fn focus_caption(&mut self) -> bool {
         if !self.can_edit_fields() {
             return false;
         }
-        self.panels_visible = true;
+        self.show_metadata_panel();
         let caption = &mut self.inspector.editor_mut(Field::Description).text;
         let caret = caption_caret_position(&caption.text);
         caption.set_caret(caret);
@@ -337,7 +339,7 @@ impl State {
         if !self.can_edit_fields() {
             return false;
         }
-        self.panels_visible = true;
+        self.show_metadata_panel();
         self.add_typed_keyword();
         let input = &mut self.inspector.editor_mut(Field::Keywords).text;
         input.focused = true;

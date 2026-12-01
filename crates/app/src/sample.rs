@@ -2,53 +2,6 @@ use cull_core::MetadataFields;
 
 use crate::shooting_info::ShootingInfo;
 
-pub(crate) struct Card {
-    pub(crate) name: &'static str,
-    pub(crate) speed: &'static str,
-    pub(crate) done: u32,
-    pub(crate) total: u32,
-    pub(crate) media: &'static str,
-    pub(crate) time_left: &'static str,
-}
-
-pub(crate) const CARDS: &[Card] = &[
-    Card {
-        name: "NIKON Z 6",
-        speed: "318 MB/s",
-        done: 612,
-        total: 980,
-        media: "CFexpress B",
-        time_left: "1:42",
-    },
-    Card {
-        name: "NIKON D5",
-        speed: "402 MB/s",
-        done: 241,
-        total: 640,
-        media: "XQD",
-        time_left: "1:42",
-    },
-    Card {
-        name: "NIKON D750",
-        speed: "88 MB/s",
-        done: 395,
-        total: 488,
-        media: "SD",
-        time_left: "1:42",
-    },
-];
-
-pub(crate) const FOLDERS: &[(&str, usize)] = &[
-    ("2026-12-01 Match day", 1_248),
-    ("2026-11-29 Training", 412),
-    ("2026-11-24 Cup final", 2_031),
-];
-
-pub(crate) const CAMERAS: &[(&str, usize)] =
-    &[("NIKON Z 6", 612), ("NIKON D5", 241), ("NIKON D750", 395)];
-
-pub(crate) const UPLOADS: usize = 12;
-
 pub(crate) fn metadata_fields() -> MetadataFields {
     let text = |value: &str| Some(value.to_owned());
     MetadataFields {

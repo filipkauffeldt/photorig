@@ -1,9 +1,19 @@
 mod actions;
+mod compare;
+mod external;
+mod filter;
+mod folder;
 mod grid;
 mod inspector;
 mod loupe;
+mod marking;
 mod metadata_commands;
 mod metadata_sources;
+mod order;
+mod overlay;
+mod preferences;
+mod rotation;
+mod search;
 mod selection;
 mod toast;
 
@@ -14,19 +24,30 @@ use std::sync::Arc;
 
 use cull_core::{CameraInfo, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
 use cull_meta::MetadataTemplate;
-use rune::Tx;
+use rune::{Mods, Tx, Waker};
 
+use crate::config_files::ConfigFiles;
+use crate::facts::{CaptureFacts, synthetic_capture_facts};
+use crate::ingest::CardProgress;
 use crate::keys::Keys;
 use crate::library::{self, Item};
-use crate::loader::{Loader, ThumbnailCache};
+use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
+use crate::settings::Settings;
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 
-pub(crate) use grid::{GridLayout, GridViewport, grid_row_key};
+pub(crate) use filter::{Filter, count_for_filters};
+pub(crate) use folder::{Folder, RecentFolder, canonical};
+pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use inspector::Inspector;
-pub(crate) use loupe::Loupe;
+pub(crate) use loupe::{Loupe, ZoomStep};
+pub(crate) use order::Order;
+pub(crate) use overlay::{Capture, Overlay, SettingsTab, SettingsWindow};
+pub(crate) use rotation::QuarterTurns;
+pub(crate) use search::Search;
+pub(crate) use selection::Selection;
 pub(crate) use toast::Toast;
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
@@ -35,18 +56,12 @@ const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INS
 pub(crate) enum ViewMode {
     Grid,
     Single { zoomed: bool },
-}
-
-#[derive(Default)]
-pub(crate) struct Folder {
-    pub(crate) name: String,
-    pub(crate) display_path: String,
+    Compare,
 }
 
 pub(crate) struct State {
     pub(crate) folder: Folder,
     pub(crate) shows_sample_content: bool,
-    pub(crate) panels_visible: bool,
     pub(crate) copying: Range<usize>,
     pub(crate) records: Vec<ImageRecord>,
     pub(crate) cursor: usize,
@@ -57,6 +72,20 @@ pub(crate) struct State {
     pub(crate) loader: Arc<Loader>,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
+    pub(crate) keymap_problems: Vec<String>,
+    pub(crate) settings: Settings,
+    pub(crate) config: ConfigFiles,
+    pub(crate) filter: Filter,
+    pub(crate) order: Order,
+    pub(crate) selection: Selection,
+    pub(crate) compare_panes: Vec<usize>,
+    pub(crate) rotations: HashMap<usize, QuarterTurns>,
+    pub(crate) search: Search,
+    pub(crate) overlay: Overlay,
+    pub(crate) settings_window: SettingsWindow,
+    pub(crate) recent_folders: Vec<RecentFolder>,
+    pub(crate) ingest_cards: Vec<CardProgress>,
+    pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
     pub(crate) inspector: Inspector,
     pub(crate) codes: CodeTables,
@@ -68,16 +97,14 @@ pub(crate) struct State {
     pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
-    pub(crate) selection: Vec<usize>,
 }
 
 impl State {
     pub(crate) fn new(items: &[Item], loader: Arc<Loader>, keys: Keys, window_width: f32) -> Self {
         let width_beside_panels = window_width - SIDE_PANELS_WIDTH;
-        Self {
+        let mut state = Self {
             folder: Folder::default(),
             shows_sample_content: false,
-            panels_visible: true,
             copying: 0..0,
             records: unculled_records(items),
             cursor: 0,
@@ -87,7 +114,21 @@ impl State {
             stage_size: [width_beside_panels, 600.0],
             loader,
             thumbnails: ThumbnailCache::default(),
+            keymap_problems: keys.problems.clone(),
             keys,
+            settings: Settings::default(),
+            config: ConfigFiles::default(),
+            filter: Filter::default(),
+            order: Order::default(),
+            selection: Selection::default(),
+            compare_panes: Vec::new(),
+            rotations: HashMap::new(),
+            search: Search::default(),
+            overlay: Overlay::default(),
+            settings_window: SettingsWindow::default(),
+            recent_folders: Vec::new(),
+            ingest_cards: Vec::new(),
+            waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),
             inspector: Inspector::default(),
             codes: CodeTables::default(),
@@ -99,8 +140,9 @@ impl State {
             shooting_info: HashMap::new(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
-            selection: Vec::new(),
-        }
+        };
+        state.start_at_first_photo();
+        state
     }
 
     pub(crate) fn image_count(&self) -> usize {
@@ -122,37 +164,202 @@ impl State {
         matches!(self.view_mode, ViewMode::Single { .. })
     }
 
+    pub(crate) fn focused_index(&self) -> Option<usize> {
+        self.order.contains(self.cursor).then_some(self.cursor)
+    }
+
+    pub(crate) fn turns_of(&self, index: usize) -> QuarterTurns {
+        self.rotations.get(&index).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn grid_width_beside_panels(&self) -> f32 {
+        let panels = self.settings.panels;
+        let mut width = self.grid.width;
+        if !panels.sidebar {
+            width -= size::SIDEBAR - size::INSET;
+        }
+        if !panels.metadata {
+            width -= size::INSPECTOR + size::HAIRLINE;
+        }
+        width
+    }
+
     pub(crate) fn select(&mut self, index: usize) {
-        if self.records.is_empty() {
+        if index < self.image_count() {
+            self.save_open_field_and_adopt(index, Selection::only(index));
+        }
+    }
+
+    pub(crate) fn click(&mut self, index: usize, mods: Mods) {
+        if self.view_mode == ViewMode::Compare {
+            self.focus(index);
             return;
         }
-        let index = index.min(self.image_count() - 1);
-        let collapses_a_selection = !self.selection.is_empty();
-        self.selection.clear();
-        if index != self.cursor || collapses_a_selection {
-            self.commit_open_field();
-            self.loupe.note_travel(self.cursor, index);
-            self.cursor = index;
-            self.show_current_photo_in_inspector();
+        if mods.shift {
+            self.extend_selection_to(index);
+        } else if mods.cmd {
+            self.toggle_selected(index);
+        } else {
+            self.select(index);
         }
-        if self.is_single_view() {
-            self.load_loupe_window();
+    }
+
+    pub(crate) fn extend_selection_to(&mut self, index: usize) {
+        let mut selection = self.selection.clone();
+        selection.extend_to(index, &self.order);
+        self.save_open_field_and_adopt(index, selection);
+    }
+
+    fn toggle_selected(&mut self, index: usize) {
+        let mut selection = self.selection.clone();
+        selection.toggle(index);
+        self.save_open_field_and_adopt(index, selection);
+    }
+
+    pub(crate) fn focus(&mut self, index: usize) {
+        if index < self.image_count() {
+            self.save_open_field_and_adopt(index, self.selection.clone());
+        }
+    }
+
+    pub(crate) fn move_cursor(&mut self, target: usize, transaction: &mut Tx) {
+        match self.view_mode {
+            ViewMode::Compare => self.focus(target),
+            ViewMode::Single { .. } => self.select(target),
+            ViewMode::Grid => {
+                self.select(target);
+                self.reveal_cursor_in_grid(transaction);
+            }
+        }
+    }
+
+    pub(crate) fn extend_cursor(&mut self, target: usize, transaction: &mut Tx) {
+        self.extend_selection_to(target);
+        if self.view_mode == ViewMode::Grid {
+            self.reveal_cursor_in_grid(transaction);
         }
     }
 
     pub(crate) fn open_single_view(&mut self) {
-        if self.records.is_empty() {
+        if self.focused_index().is_none() {
             return;
         }
         self.view_mode = ViewMode::Single { zoomed: false };
+        self.keep_selection_around_the_cursor();
         self.load_loupe_window();
     }
 
     pub(crate) fn return_to_grid(&mut self, transaction: &mut Tx) {
         self.view_mode = ViewMode::Grid;
+        self.keep_selection_around_the_cursor();
         self.release_loupe_window();
         transaction.scroll_to_instant("grid", 0.0, self.grid.scroll_offset.get());
         self.reveal_cursor_in_grid(transaction);
+    }
+
+    fn keep_selection_around_the_cursor(&mut self) {
+        if !self.selection.contains(self.cursor) {
+            let cursor = self.cursor;
+            self.save_open_field_and_adopt(cursor, Selection::only(cursor));
+        }
+    }
+
+    pub(crate) fn refresh_order(&mut self, transaction: &mut Tx) {
+        self.reorder(transaction);
+        if self.view_mode == ViewMode::Grid {
+            self.reveal_cursor_in_grid(transaction);
+        }
+    }
+
+    pub(crate) fn reorder(&mut self, transaction: &mut Tx) {
+        let previous = std::mem::take(&mut self.order);
+        self.order = Order::of(&self.records, &self.filter, self.settings.general.sort);
+        self.keep_cursor_visible(&previous);
+        match self.view_mode {
+            ViewMode::Grid => {}
+            ViewMode::Single { .. } => self.reload_or_leave_single_view(transaction),
+            ViewMode::Compare => self.reload_or_leave_compare(transaction),
+        }
+    }
+
+    pub(crate) fn apply_loader_events(&mut self, transaction: &mut Tx) -> bool {
+        let mut view_changed = false;
+        for event in self.loader.take_events() {
+            match event {
+                LoaderEvent::FullDecoded {
+                    index,
+                    width,
+                    height,
+                } => view_changed |= self.record_full_size(index, (width, height), transaction),
+                LoaderEvent::Failed { index, reason } => {
+                    eprintln!("loupe {}: {reason}", self.image_name(index));
+                }
+                LoaderEvent::FactsRead(facts) => {
+                    self.record_capture_facts(facts, transaction);
+                    view_changed = true;
+                }
+                LoaderEvent::PictureShapeChanged => view_changed = true,
+            }
+        }
+        view_changed
+    }
+
+    fn record_capture_facts(&mut self, facts: Vec<(usize, CaptureFacts)>, transaction: &mut Tx) {
+        let untouched = self.order.first() == Some(self.cursor) && self.selection.len() <= 1;
+        for (index, facts) in facts {
+            if let Some(record) = self.records.get_mut(index) {
+                facts.apply_to(record);
+            }
+        }
+        self.reorder(transaction);
+        if untouched && let Some(first) = self.order.first() {
+            self.move_cursor(first, transaction);
+        }
+    }
+
+    fn start_at_first_photo(&mut self) {
+        self.order = Order::of(&self.records, &self.filter, self.settings.general.sort);
+        self.cursor = self.order.first().unwrap_or(0);
+        self.selection = match self.order.first() {
+            Some(first) => Selection::only(first),
+            None => Selection::default(),
+        };
+    }
+
+    fn keep_cursor_visible(&mut self, previous: &Order) {
+        let mut selection = self.selection.clone();
+        selection.retain_visible(&self.order);
+        if self.order.contains(self.cursor) {
+            let came_back_into_view = !previous.contains(self.cursor);
+            if came_back_into_view && selection.is_empty() {
+                selection = Selection::only(self.cursor);
+            }
+            self.save_open_field_and_adopt(self.cursor, selection);
+            return;
+        }
+        let Some(survivor) = self.order.nearest_survivor(previous, self.cursor) else {
+            self.save_open_field_and_adopt(self.cursor, selection);
+            return;
+        };
+        if selection.is_empty() {
+            selection = Selection::only(survivor);
+        }
+        self.save_open_field_and_adopt(survivor, selection);
+    }
+
+    fn reload_or_leave_single_view(&mut self, transaction: &mut Tx) {
+        match self.order.is_empty() {
+            true => self.return_to_grid(transaction),
+            false => self.load_loupe_window(),
+        }
+    }
+
+    fn reload_or_leave_compare(&mut self, transaction: &mut Tx) {
+        self.drop_hidden_panes();
+        match self.compare_panes.is_empty() {
+            true => self.return_to_grid(transaction),
+            false => self.load_loupe_window(),
+        }
     }
 }
 
@@ -160,20 +367,28 @@ fn unculled_records(items: &[Item]) -> Vec<ImageRecord> {
     items
         .iter()
         .enumerate()
-        .map(|(index, item)| ImageRecord {
-            id: ImageId(index as u64),
-            path: item.path(),
-            companion: None,
-            source: None,
-            capture_time: None,
-            camera: CameraInfo::default(),
-            orientation: Orientation::Normal,
-            file_size: 0,
-            tagged: false,
-            rating: Rating(0),
-            label: None,
-        })
+        .map(|(index, item)| unculled_record(index, item))
         .collect()
+}
+
+fn unculled_record(index: usize, item: &Item) -> ImageRecord {
+    let mut record = ImageRecord {
+        id: ImageId(index as u64),
+        path: item.path(),
+        companion: item.companion(),
+        source: None,
+        capture_time: None,
+        camera: CameraInfo::default(),
+        orientation: Orientation::Normal,
+        file_size: 0,
+        tagged: false,
+        rating: Rating(0),
+        label: None,
+    };
+    if let Item::Synthetic(number) = item {
+        synthetic_capture_facts(*number).apply_to(&mut record);
+    }
+    record
 }
 
 #[cfg(test)]
@@ -187,5 +402,15 @@ pub(crate) mod tests {
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
         state.grid.width = 868.0;
         state
+    }
+
+    pub(crate) fn record_named(name: &str) -> ImageRecord {
+        unculled_record(
+            0,
+            &Item::File {
+                path: name.into(),
+                companion: None,
+            },
+        )
     }
 }

@@ -1,0 +1,103 @@
+use cull_core::Action;
+use rune::{Key, KeyEvent, Mods, Tx};
+
+use crate::keys::belongs_to_a_text_field;
+use crate::state::{Overlay, State, ViewMode};
+
+pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    let handled = match state.overlay {
+        Overlay::Settings => dispatch_to_settings(state, event, transaction),
+        Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
+        Overlay::None if transaction.text_focused() => {
+            dispatch_past_text_field(state, event, transaction)
+        }
+        Overlay::None => dispatch_to_library(state, event, transaction),
+    };
+    if handled {
+        transaction.instant();
+    }
+    handled
+}
+
+fn dispatch_to_library(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    match state.keys.action(event, transaction) {
+        Some(action) => state.apply(action, transaction),
+        None => extend_selection(state, event, transaction),
+    }
+}
+
+fn extend_selection(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if !event.mods.shift || state.view_mode == ViewMode::Compare {
+        return false;
+    }
+    let without_shift = KeyEvent {
+        key: event.key.clone(),
+        mods: Mods {
+            shift: false,
+            ..event.mods
+        },
+    };
+    let Some(target) = state
+        .keys
+        .action(&without_shift, transaction)
+        .and_then(|action| state.navigation_target(action))
+    else {
+        return false;
+    };
+    state.extend_cursor(target, transaction);
+    true
+}
+
+fn dispatch_past_text_field(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if event.key == Key::Escape && transaction.focus_within("search") {
+        state.close_search(transaction);
+        return true;
+    }
+    match state.keys.action(event, transaction) {
+        Some(action) if !belongs_to_a_text_field(event, action) => state.apply(action, transaction),
+        _ => false,
+    }
+}
+
+fn dispatch_to_shortcut_list(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    match state.keys.action(event, transaction) {
+        Some(Action::ShowShortcuts) => state.close_overlay(),
+        Some(action @ (Action::OpenSettings | Action::OpenKeymapEditor)) => {
+            state.apply(action, transaction);
+        }
+        _ if event.key == Key::Escape => state.close_overlay(),
+        _ => {}
+    }
+    true
+}
+
+fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if state.is_recording_a_chord() {
+        record_or_cancel(state, event, transaction);
+        return true;
+    }
+    if event.key == Key::Escape {
+        close_settings_or_leave_field(state, transaction);
+        return true;
+    }
+    let reopens = state.keys.action(event, transaction) == Some(Action::OpenSettings);
+    if reopens {
+        state.close_overlay();
+    }
+    reopens
+}
+
+fn record_or_cancel(state: &mut State, event: &KeyEvent, transaction: &mut Tx) {
+    let cancels = event.key == Key::Escape && event.mods == Mods::default();
+    match cancels {
+        true => state.cancel_recording(),
+        false => state.record_chord(event, transaction),
+    }
+}
+
+fn close_settings_or_leave_field(state: &mut State, transaction: &mut Tx) {
+    match transaction.text_focused() {
+        true => transaction.blur(),
+        false => state.close_overlay(),
+    }
+}
