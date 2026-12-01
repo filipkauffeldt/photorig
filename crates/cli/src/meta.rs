@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cull_core::{ColorLabel, MetadataFields};
+use cull_core::{ColorLabel, MetadataFields, Rating};
 use cull_meta::{
-    CodeReplacementSet, ExpansionContext, FieldMode, FieldName, FieldValue, MetadataTemplate,
-    PhotoMetadata, expand_codes_then_variables, fields, read_photo_metadata, write_photo_metadata,
+    CodeReplacementSet, ExpansionContext, FieldMode, FieldName, FieldValue, PhotoMetadata,
+    expand_codes_then_variables, fields, read_photo_metadata,
+    write_photo_metadata_with_preserved_xmp,
 };
 
 #[derive(clap::Args)]
@@ -116,7 +117,7 @@ fn write(file: &Path, sets: &[String], clears: &[String]) -> Result<()> {
         );
         changes.push(field);
     }
-    write_photo_metadata(file, &metadata)
+    write_photo_metadata_with_preserved_xmp(file, &metadata, None)
         .with_context(|| format!("writing metadata of {}", file.display()))?;
     for field in changes {
         println!(
@@ -134,7 +135,9 @@ fn apply_template(
     mode: Option<TemplateMode>,
     codes: &[PathBuf],
 ) -> Result<()> {
-    let template = load_template(template_path, mode)?;
+    let field_mode = mode.unwrap_or(TemplateMode::Replace).field_mode();
+    let template = cull_meta::load_template(template_path, field_mode)
+        .with_context(|| format!("loading template {}", template_path.display()))?;
     let code_set = load_codes(codes)?;
     for file in files {
         let current = read_photo_metadata(file)
@@ -149,12 +152,21 @@ fn apply_template(
         };
         let application =
             cull_meta::apply_template(&template, &current.fields, &context, code_set.as_ref());
-        write_photo_metadata(
+        let mut updated = current.clone();
+        updated.fields = application.fields.clone();
+        if let Some(rating) = application.rating {
+            updated.set_rating(Rating(rating));
+        }
+        if let Some(label) = application.label {
+            updated.set_label(Some(label));
+        }
+        if let Some(tagged) = application.tagged {
+            updated.tagged = tagged;
+        }
+        write_photo_metadata_with_preserved_xmp(
             file,
-            &PhotoMetadata {
-                fields: application.fields.clone(),
-                ..current
-            },
+            &updated,
+            application.preserved_xmp.as_deref(),
         )
         .with_context(|| format!("writing metadata of {}", file.display()))?;
         print!("{}", file.display());
@@ -176,22 +188,6 @@ fn expand(text: &str, codes: &[PathBuf]) -> Result<()> {
         eprintln!("unresolved: {}", outcome.unresolved.join(" "));
     }
     Ok(())
-}
-
-fn load_template(path: &Path, mode: Option<TemplateMode>) -> Result<MetadataTemplate> {
-    let is_photomechanic = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("xmp"));
-    if is_photomechanic {
-        cull_meta::import_photomechanic_template(
-            path,
-            mode.unwrap_or(TemplateMode::Replace).field_mode(),
-        )
-        .with_context(|| format!("importing template {}", path.display()))
-    } else {
-        cull_meta::load_template_file(path)
-            .with_context(|| format!("loading template {}", path.display()))
-    }
 }
 
 fn load_codes(paths: &[PathBuf]) -> Result<Option<CodeReplacementSet>> {
