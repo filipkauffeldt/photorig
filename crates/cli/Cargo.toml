@@ -1,0 +1,20 @@
+[package]
+name = "cull-cli"
+description = "The `cull` command-line tool for exercising each crate without the UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cull-core.workspace = true
+cull-preview.workspace = true
+cull-meta.workspace = true
+cull-ingest.workspace = true
+cull-transfer.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+
+[[bin]]
+name = "cull"
+path = "src/main.rs"

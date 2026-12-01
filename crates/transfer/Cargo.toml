@@ -1,0 +1,10 @@
+[package]
+name = "cull-transfer"
+description = "FTP, FTPS and SFTP upload queue."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cull-core.workspace = true

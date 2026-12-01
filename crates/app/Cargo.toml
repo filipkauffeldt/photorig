@@ -1,0 +1,11 @@
+[package]
+name = "cull-app"
+description = "The Rune desktop UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cull-core.workspace = true
+rune.workspace = true

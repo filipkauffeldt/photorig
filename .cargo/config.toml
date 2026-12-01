@@ -1,0 +1,11 @@
+# Several agents build this repo at once from separate worktrees on one machine.
+# A shared target dir reuses compiled dependencies across worktrees, and cargo's lock on it
+# serializes concurrent builds instead of letting them all fight for CPU and RAM.
+[build]
+target-dir = "/home/filip/.cache/culling-experiment/target"
+jobs = 8
+
+# This machine has libxkbcommon.so.0 but not the libxkbcommon-dev link Rune's Linux build wants.
+# Remove once `sudo apt install libxkbcommon-dev` is done.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-L", "/home/filip/.cache/culling-experiment/syslibs"]

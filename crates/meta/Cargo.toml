@@ -1,0 +1,10 @@
+[package]
+name = "cull-meta"
+description = "XMP sidecars, IPTC-IIM, JPEG metadata embedding, templates, variables and code replacement."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cull-core.workspace = true
