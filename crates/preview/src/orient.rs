@@ -1,55 +1,65 @@
-//! Turn decoded pixels upright according to EXIF orientation.
-
 use cull_core::Orientation;
 
 use crate::RgbaImage;
 
-/// Side of the square blocks processed at a time, to stay inside the CPU cache when rows
-/// become columns.
-const BLOCK: usize = 32;
+const CACHE_FRIENDLY_BLOCK_SIDE: usize = 32;
 
-pub fn orient(img: RgbaImage, orientation: Orientation) -> RgbaImage {
-    use Orientation as O;
-    if orientation == O::Normal {
-        return img;
+pub fn orient(stored_image: RgbaImage, orientation: Orientation) -> RgbaImage {
+    match orientation {
+        Orientation::Normal => stored_image,
+        _ => remap_to_upright(&stored_image, orientation),
     }
-    let (w, h) = (img.width as usize, img.height as usize);
-    let (out_w, out_h) = if orientation.swaps_dimensions() {
-        (h, w)
+}
+
+fn remap_to_upright(stored_image: &RgbaImage, orientation: Orientation) -> RgbaImage {
+    let stored_width = stored_image.width as usize;
+    let stored_height = stored_image.height as usize;
+    let (upright_width, upright_height) = if orientation.swaps_dimensions() {
+        (stored_height, stored_width)
     } else {
-        (w, h)
-    };
-    // Where the output pixel (x, y) comes from.
-    let source = |x: usize, y: usize| -> (usize, usize) {
-        match orientation {
-            O::Normal => (x, y),
-            O::FlipH => (w - 1 - x, y),
-            O::Rotate180 => (w - 1 - x, h - 1 - y),
-            O::FlipV => (x, h - 1 - y),
-            O::Transpose => (y, x),
-            O::Rotate90 => (y, h - 1 - x),
-            O::Transverse => (w - 1 - y, h - 1 - x),
-            O::Rotate270 => (w - 1 - y, x),
-        }
+        (stored_width, stored_height)
     };
 
-    let (src, _) = img.pixels.as_chunks::<4>();
-    let mut pixels = vec![0; img.pixels.len()];
-    let (dst, _) = pixels.as_chunks_mut::<4>();
-    for by in (0..out_h).step_by(BLOCK) {
-        for bx in (0..out_w).step_by(BLOCK) {
-            for y in by..(by + BLOCK).min(out_h) {
-                for x in bx..(bx + BLOCK).min(out_w) {
-                    let (sx, sy) = source(x, y);
-                    dst[y * out_w + x] = src[sy * w + sx];
+    let (stored_pixels, _) = stored_image.pixels.as_chunks::<4>();
+    let mut upright_bytes = vec![0; stored_image.pixels.len()];
+    let (upright_pixels, _) = upright_bytes.as_chunks_mut::<4>();
+    for block_top in (0..upright_height).step_by(CACHE_FRIENDLY_BLOCK_SIDE) {
+        for block_left in (0..upright_width).step_by(CACHE_FRIENDLY_BLOCK_SIDE) {
+            let rows = block_top..(block_top + CACHE_FRIENDLY_BLOCK_SIDE).min(upright_height);
+            let columns = block_left..(block_left + CACHE_FRIENDLY_BLOCK_SIDE).min(upright_width);
+            for row in rows {
+                for column in columns.clone() {
+                    let (stored_column, stored_row) =
+                        stored_position(orientation, (column, row), (stored_width, stored_height));
+                    upright_pixels[row * upright_width + column] =
+                        stored_pixels[stored_row * stored_width + stored_column];
                 }
             }
         }
     }
     RgbaImage {
-        width: out_w as u32,
-        height: out_h as u32,
-        pixels,
+        width: upright_width as u32,
+        height: upright_height as u32,
+        pixels: upright_bytes,
+    }
+}
+
+fn stored_position(
+    orientation: Orientation,
+    (column, row): (usize, usize),
+    (stored_width, stored_height): (usize, usize),
+) -> (usize, usize) {
+    let last_column = stored_width - 1;
+    let last_row = stored_height - 1;
+    match orientation {
+        Orientation::Normal => (column, row),
+        Orientation::FlipH => (last_column - column, row),
+        Orientation::Rotate180 => (last_column - column, last_row - row),
+        Orientation::FlipV => (column, last_row - row),
+        Orientation::Transpose => (row, column),
+        Orientation::Rotate90 => (row, last_row - column),
+        Orientation::Transverse => (last_column - row, last_row - column),
+        Orientation::Rotate270 => (last_column - row, column),
     }
 }
 
@@ -57,17 +67,16 @@ pub fn orient(img: RgbaImage, orientation: Orientation) -> RgbaImage {
 mod tests {
     use super::*;
 
-    /// A 3x2 image whose pixels are numbered row by row:  0 1 2 / 3 4 5
-    fn numbered() -> RgbaImage {
+    fn three_by_two_numbered_row_by_row() -> RgbaImage {
         RgbaImage {
             width: 3,
             height: 2,
-            pixels: (0..6u8).flat_map(|i| [i, 0, 0, 255]).collect(),
+            pixels: (0..6u8).flat_map(|number| [number, 0, 0, 255]).collect(),
         }
     }
 
     #[test]
-    fn every_exif_orientation() {
+    fn turns_pixels_upright_for_every_exif_orientation() {
         let cases: [(u16, u32, [u8; 6]); 8] = [
             (1, 3, [0, 1, 2, 3, 4, 5]),
             (2, 3, [2, 1, 0, 5, 4, 3]),
@@ -78,23 +87,30 @@ mod tests {
             (7, 2, [5, 2, 4, 1, 3, 0]),
             (8, 2, [2, 5, 1, 4, 0, 3]),
         ];
-        for (exif, width, expected) in cases {
-            let out = orient(numbered(), Orientation::from_exif(exif));
-            let got: Vec<u8> = out.pixels.chunks(4).map(|p| p[0]).collect();
-            assert_eq!((out.width, got), (width, expected.to_vec()), "{exif}");
+        for (exif_value, expected_width, expected_numbers) in cases {
+            let upright = orient(
+                three_by_two_numbered_row_by_row(),
+                Orientation::from_exif(exif_value),
+            );
+            let numbers: Vec<u8> = upright.pixels.chunks(4).map(|pixel| pixel[0]).collect();
+            assert_eq!(
+                (upright.width, numbers),
+                (expected_width, expected_numbers.to_vec()),
+                "{exif_value}"
+            );
         }
     }
 
     #[test]
-    fn images_larger_than_a_block_are_fully_covered() {
-        let (w, h) = (70, 45);
-        let img = RgbaImage {
-            width: w,
-            height: h,
-            pixels: (0..w * h).flat_map(|i| i.to_le_bytes()).collect(),
+    fn covers_every_pixel_of_images_larger_than_one_block() {
+        let (width, height) = (70, 45);
+        let original = RgbaImage {
+            width,
+            height,
+            pixels: (0..width * height).flat_map(u32::to_le_bytes).collect(),
         };
-        let there = orient(img.clone(), Orientation::Rotate90);
-        assert_eq!((there.width, there.height), (h, w));
-        assert_eq!(orient(there, Orientation::Rotate270), img);
+        let rotated = orient(original.clone(), Orientation::Rotate90);
+        assert_eq!((rotated.width, rotated.height), (height, width));
+        assert_eq!(orient(rotated, Orientation::Rotate270), original);
     }
 }

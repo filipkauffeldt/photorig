@@ -1,72 +1,70 @@
-//! Finds the capture facts and embedded images in a NEF.
-//!
-//! Nothing here depends on where a particular camera puts things. We walk every IFD
-//! reachable from the header (the next-IFD chain and SubIFDs, nested or not), then Exif,
-//! then the Nikon MakerNote, and classify the images found by their actual pixel size.
-//!
-//! The MakerNote is `Nikon\0`, four version bytes, then a complete TIFF header of its own
-//! with its own byte order; offsets inside it are relative to that header.
-
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use cull_core::{CameraInfo, ImageRecord, Orientation};
 
-use crate::tiff::{Ifd, PagedSource, SliceSource, Source, Tiff, lenient};
-use crate::{Error, Result, RgbaImage, decode_jpeg, orient, resize_to_fit};
+use crate::decode::resize_to_optional_edge;
+use crate::tiff::{Ifd, PagedSource, SliceSource, Source, Tiff, none_if_damaged};
+use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
+
+const MAX_VISITED_IFDS: usize = 32;
+const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
+
+const START_OF_IMAGE: [u8; 2] = [0xFF, 0xD8];
+const MARKER_PREFIX: u8 = 0xFF;
+const END_OF_IMAGE: u8 = 0xD9;
+const START_OF_SCAN: u8 = 0xDA;
+const NOT_A_VIEWABLE_JPEG: Error = Error::Corrupt("not a viewable JPEG");
+
+const NIKON_MAKER_NOTE_SIGNATURE: &[u8; 6] = b"Nikon\0";
+const NIKON_TIFF_HEADER_POSITION: u64 = 10;
 
 mod tag {
-    pub const IMAGE_WIDTH: u16 = 0x0100;
-    pub const IMAGE_HEIGHT: u16 = 0x0101;
-    pub const BITS_PER_SAMPLE: u16 = 0x0102;
-    pub const COMPRESSION: u16 = 0x0103;
-    pub const PHOTOMETRIC: u16 = 0x0106;
-    pub const MODEL: u16 = 0x0110;
-    pub const STRIP_OFFSETS: u16 = 0x0111;
-    pub const ORIENTATION: u16 = 0x0112;
-    pub const SAMPLES_PER_PIXEL: u16 = 0x0115;
-    pub const STRIP_BYTE_COUNTS: u16 = 0x0117;
-    pub const SUB_IFDS: u16 = 0x014A;
-    pub const JPEG_OFFSET: u16 = 0x0201;
-    pub const JPEG_LENGTH: u16 = 0x0202;
-    pub const EXIF_IFD: u16 = 0x8769;
-    pub const DATE_TIME_ORIGINAL: u16 = 0x9003;
-    pub const MAKER_NOTE: u16 = 0x927C;
-    pub const SUBSEC_TIME_ORIGINAL: u16 = 0x9291;
-    pub const BODY_SERIAL: u16 = 0xA431;
-    pub const NIKON_SERIAL: u16 = 0x001D;
-    pub const NIKON_PREVIEW_IFD: u16 = 0x0011;
+    pub(super) const IMAGE_WIDTH: u16 = 0x0100;
+    pub(super) const IMAGE_HEIGHT: u16 = 0x0101;
+    pub(super) const BITS_PER_SAMPLE: u16 = 0x0102;
+    pub(super) const COMPRESSION: u16 = 0x0103;
+    pub(super) const PHOTOMETRIC: u16 = 0x0106;
+    pub(super) const MODEL: u16 = 0x0110;
+    pub(super) const STRIP_OFFSETS: u16 = 0x0111;
+    pub(super) const ORIENTATION: u16 = 0x0112;
+    pub(super) const SAMPLES_PER_PIXEL: u16 = 0x0115;
+    pub(super) const STRIP_BYTE_COUNTS: u16 = 0x0117;
+    pub(super) const SUB_IFDS: u16 = 0x014A;
+    pub(super) const JPEG_OFFSET: u16 = 0x0201;
+    pub(super) const JPEG_LENGTH: u16 = 0x0202;
+    pub(super) const EXIF_IFD: u16 = 0x8769;
+    pub(super) const DATE_TIME_ORIGINAL: u16 = 0x9003;
+    pub(super) const MAKER_NOTE: u16 = 0x927C;
+    pub(super) const SUBSEC_TIME_ORIGINAL: u16 = 0x9291;
+    pub(super) const BODY_SERIAL: u16 = 0xA431;
+    pub(super) const NIKON_SERIAL: u16 = 0x001D;
+    pub(super) const NIKON_PREVIEW_IFD: u16 = 0x0011;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewKind {
-    /// IFD0 or an IFD chained to it: the tiny thumbnail on current bodies.
-    Ifd,
-    /// A SubIFD: the full-size `JpgFromRaw`, and on newer bodies a mid-size JPEG too.
-    SubIfd,
-    /// The Nikon MakerNote's PreviewIFD.
-    MakerNote,
+    ChainedIfdThumbnail,
+    SubIfdPreview,
+    MakerNotePreview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewFormat {
     Jpeg,
-    /// Uncompressed 8-bit RGB (the IFD0 thumbnail).
-    Rgb8,
+    UncompressedRgb,
 }
 
-/// One embedded image: where it is, how big, and in what form. Pixels are stored as the
-/// sensor saw them; apply [`NefInfo::orientation`] after decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Preview {
     pub kind: PreviewKind,
     pub format: PreviewFormat,
-    /// Absolute position in the file.
-    pub offset: u64,
-    pub len: u64,
+    pub file_offset: u64,
+    pub byte_length: u64,
     pub width: u32,
     pub height: u32,
 }
@@ -76,111 +74,99 @@ impl Preview {
         self.width.max(self.height)
     }
 
-    /// Borrow the image's bytes from the whole file in memory.
-    pub fn slice<'a>(&self, file: &'a [u8]) -> Result<&'a [u8]> {
-        let start = usize::try_from(self.offset).ok();
-        let end = self
-            .offset
-            .checked_add(self.len)
-            .and_then(|e| usize::try_from(e).ok());
-        start
-            .zip(end)
-            .and_then(|(s, e)| file.get(s..e))
+    pub fn slice<'a>(&self, file_bytes: &'a [u8]) -> Result<&'a [u8]> {
+        self.byte_range()
+            .and_then(|byte_range| file_bytes.get(byte_range))
             .ok_or(Error::Corrupt("preview lies outside the file"))
     }
 
-    /// Read just this image's bytes from the file.
     pub fn read(&self, reader: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
-        reader.seek(SeekFrom::Start(self.offset))?;
-        // Sized up front, but not trusting a length far beyond any real preview.
-        let mut data = Vec::with_capacity(self.len.min(32 << 20) as usize);
-        reader.take(self.len).read_to_end(&mut data)?;
-        if data.len() as u64 != self.len {
+        reader.seek(SeekFrom::Start(self.file_offset))?;
+        let preview_bytes = read_at_most(reader, self.byte_length)?;
+        if preview_bytes.len() as u64 != self.byte_length {
             return Err(Error::Corrupt("preview is truncated"));
         }
-        Ok(data)
+        Ok(preview_bytes)
     }
 
-    /// Decode these bytes to RGBA, no larger than `max_edge`, without rotating.
-    pub fn decode(&self, data: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
+    pub fn decode(&self, preview_bytes: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
         match self.format {
-            PreviewFormat::Jpeg => decode_jpeg(data, max_edge),
-            PreviewFormat::Rgb8 => {
-                let pixels = (self.width as usize) * (self.height as usize);
-                if data.len() < pixels * 3 {
-                    return Err(Error::Corrupt("thumbnail is truncated"));
-                }
-                let rgba = data[..pixels * 3]
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .flat_map(|&[r, g, b]| [r, g, b, 255])
-                    .collect();
-                let img = RgbaImage {
-                    width: self.width,
-                    height: self.height,
-                    pixels: rgba,
-                };
-                match max_edge {
-                    Some(edge) => resize_to_fit(img, edge),
-                    None => Ok(img),
-                }
+            PreviewFormat::Jpeg => decode_jpeg(preview_bytes, max_edge),
+            PreviewFormat::UncompressedRgb => {
+                let full_size_image = self.expand_rgb_to_rgba(preview_bytes)?;
+                resize_to_optional_edge(full_size_image, max_edge)
             }
         }
     }
+
+    fn is_jpeg(&self) -> bool {
+        self.format == PreviewFormat::Jpeg
+    }
+
+    fn byte_range(&self) -> Option<Range<usize>> {
+        let start = usize::try_from(self.file_offset).ok()?;
+        let end = self.file_offset.checked_add(self.byte_length)?;
+        Some(start..usize::try_from(end).ok()?)
+    }
+
+    fn expand_rgb_to_rgba(&self, rgb_bytes: &[u8]) -> Result<RgbaImage> {
+        let rgb_length = (self.width as usize) * (self.height as usize) * 3;
+        let Some(rgb_pixels) = rgb_bytes.get(..rgb_length) else {
+            return Err(Error::Corrupt("thumbnail is truncated"));
+        };
+        let pixels = rgb_pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[red, green, blue]| [red, green, blue, 255])
+            .collect();
+        Ok(RgbaImage {
+            width: self.width,
+            height: self.height,
+            pixels,
+        })
+    }
 }
 
-/// What the header of a NEF says.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NefInfo {
-    /// `DateTimeOriginal` plus `SubSecTimeOriginal`, camera-local.
     pub capture_time: Option<NaiveDateTime>,
     pub camera: CameraInfo,
     pub orientation: Orientation,
-    /// Every embedded image, smallest first.
     pub previews: Vec<Preview>,
 }
 
 impl NefInfo {
-    /// Parse a whole file held in memory. Only the header is touched.
-    pub fn from_bytes(data: &[u8]) -> Result<Self> {
-        parse(&mut SliceSource(data))
+    pub fn from_bytes(file_bytes: &[u8]) -> Result<Self> {
+        parse_header(&mut SliceSource(file_bytes))
     }
 
-    /// Parse from a seekable reader, reading only the pages the header lives in.
     pub fn from_reader(reader: &mut (impl Read + Seek)) -> Result<Self> {
-        parse(&mut PagedSource::new(reader)?)
+        parse_header(&mut PagedSource::new(reader)?)
     }
 
-    /// The cheapest image that still fills `long_edge` pixels: the smallest JPEG at least
-    /// that big, else the largest JPEG, else the uncompressed thumbnail.
     pub fn preview_for(&self, long_edge: u32) -> Option<&Preview> {
-        let jpegs = || {
-            self.previews
-                .iter()
-                .filter(|p| p.format == PreviewFormat::Jpeg)
-        };
-        jpegs()
-            .find(|p| p.long_edge() >= long_edge)
-            .or_else(|| jpegs().next_back())
+        self.jpeg_previews()
+            .find(|preview| preview.long_edge() >= long_edge)
+            .or_else(|| self.full_jpeg())
             .or_else(|| self.previews.last())
     }
 
-    /// The largest embedded JPEG (`JpgFromRaw` on a healthy file), for 100% view.
     pub fn full_jpeg(&self) -> Option<&Preview> {
-        self.preview_for(u32::MAX)
-            .filter(|p| p.format == PreviewFormat::Jpeg)
+        self.jpeg_previews().next_back()
     }
 
-    /// Fill the fields of a record that come from the file's own header.
     pub fn apply_to(&self, record: &mut ImageRecord) {
         record.capture_time = self.capture_time;
         record.camera = self.camera.clone();
         record.orientation = self.orientation;
     }
+
+    fn jpeg_previews(&self) -> impl DoubleEndedIterator<Item = &Preview> {
+        self.previews.iter().filter(|preview| preview.is_jpeg())
+    }
 }
 
-/// An open NEF whose header has been parsed.
 #[derive(Debug)]
 pub struct NefFile {
     file: File,
@@ -198,264 +184,424 @@ impl NefFile {
         preview.read(&mut self.file)
     }
 
-    /// Upright RGBA with the longest edge at most `long_edge`. Falls back to the next best
-    /// embedded image when one turns out to be damaged.
     pub fn render(&mut self, long_edge: u32) -> Result<RgbaImage> {
         let file = &mut self.file;
-        render_with(&self.info, long_edge, |p| {
-            let data = p.read(file)?;
-            p.decode(&data, Some(long_edge))
-        })
+        let stored_image = decode_best_available_preview(&self.info, long_edge, |preview| {
+            let preview_bytes = preview.read(file)?;
+            preview.decode(&preview_bytes, Some(long_edge))
+        })?;
+        Ok(orient(stored_image, self.info.orientation))
     }
 }
 
-/// [`NefFile::render`] for a file already in memory.
-pub fn render_from_bytes(info: &NefInfo, file: &[u8], long_edge: u32) -> Result<RgbaImage> {
-    render_with(info, long_edge, |p| {
-        p.decode(p.slice(file)?, Some(long_edge))
-    })
+pub fn render_from_bytes(info: &NefInfo, file_bytes: &[u8], long_edge: u32) -> Result<RgbaImage> {
+    let stored_image = decode_best_available_preview(info, long_edge, |preview| {
+        preview.decode(preview.slice(file_bytes)?, Some(long_edge))
+    })?;
+    Ok(orient(stored_image, info.orientation))
 }
 
-fn render_with(
+fn decode_best_available_preview(
     info: &NefInfo,
     long_edge: u32,
     mut decode: impl FnMut(&Preview) -> Result<RgbaImage>,
 ) -> Result<RgbaImage> {
-    let best = *info.preview_for(long_edge).ok_or(Error::NoPreview)?;
-    let mut result = decode(&best);
-    // Largest first: quality matters more than speed once something is broken.
-    for other in info.previews.iter().rev().filter(|p| **p != best) {
-        if result.is_ok() {
-            break;
-        }
-        result = decode(other).or(result);
+    let preferred = *info.preview_for(long_edge).ok_or(Error::NoPreview)?;
+    match decode(&preferred) {
+        Ok(decoded_image) => Ok(decoded_image),
+        Err(preferred_failure) => info
+            .previews
+            .iter()
+            .rev()
+            .filter(|fallback| **fallback != preferred)
+            .find_map(|fallback| decode(fallback).ok())
+            .ok_or(preferred_failure),
     }
-    result.map(|img| orient(img, info.orientation))
 }
 
-/// Bounds on the walk, so a looping or hostile file cannot keep us busy.
-const MAX_IFDS: usize = 32;
+fn read_at_most(reader: &mut impl Read, byte_length: u64) -> Result<Vec<u8>> {
+    let capacity = byte_length.min(MAX_PREALLOCATED_PREVIEW_LENGTH) as usize;
+    let mut read_bytes = Vec::with_capacity(capacity);
+    reader.take(byte_length).read_to_end(&mut read_bytes)?;
+    Ok(read_bytes)
+}
 
-fn parse(src: &mut impl Source) -> Result<NefInfo> {
-    let (tiff, first) = Tiff::open(src, 0)?;
-    let mut info = NefInfo::default();
-    let mut seen = HashSet::new();
+fn parse_header(source: &mut impl Source) -> Result<NefInfo> {
+    let (tiff, main_ifd_offset) = Tiff::open(source, 0)?;
+    let main_ifd = tiff.read_ifd(source, main_ifd_offset)?;
+    let exif_ifd = read_exif_ifd(source, tiff, &main_ifd)?;
+    let maker_note = read_nikon_maker_note(source, exif_ifd.as_ref())?;
+    let capture_time = read_capture_time(source, tiff, &main_ifd, exif_ifd.as_ref())?;
+    let camera = read_camera(
+        source,
+        tiff,
+        &main_ifd,
+        exif_ifd.as_ref(),
+        maker_note.as_ref(),
+    )?;
+    let orientation = read_orientation(source, tiff, &main_ifd)?;
 
-    let ifd0 = tiff.ifd(src, first)?;
-    seen.insert(first);
-    info.camera.model = tiff.text(src, &ifd0, tag::MODEL)?;
-    if let Some(v) = tiff.uint(src, &ifd0, tag::ORIENTATION)? {
-        info.orientation = Orientation::from_exif(u16::try_from(v).unwrap_or(1));
+    let mut previews = read_maker_note_previews(source, maker_note.as_ref())?;
+    previews.extend(read_ifd_tree_previews(
+        source,
+        tiff,
+        main_ifd_offset,
+        &main_ifd,
+    )?);
+    sort_smallest_first_without_duplicates(&mut previews);
+
+    Ok(NefInfo {
+        capture_time,
+        camera,
+        orientation,
+        previews,
+    })
+}
+
+fn read_exif_ifd(source: &mut impl Source, tiff: Tiff, main_ifd: &Ifd) -> Result<Option<Ifd>> {
+    let Some(exif_offset) = tiff.first_unsigned_value(source, main_ifd, tag::EXIF_IFD)? else {
+        return Ok(None);
+    };
+    none_if_damaged(tiff.read_ifd(source, exif_offset))
+}
+
+struct MakerNote {
+    tiff: Tiff,
+    ifd: Ifd,
+}
+
+fn read_nikon_maker_note(
+    source: &mut impl Source,
+    exif_ifd: Option<&Ifd>,
+) -> Result<Option<MakerNote>> {
+    let Some(entry) = exif_ifd.and_then(|exif_ifd| exif_ifd.entry(tag::MAKER_NOTE)) else {
+        return Ok(None);
+    };
+    let parsed = none_if_damaged(parse_nikon_maker_note(source, entry.value_position))?;
+    Ok(parsed.flatten())
+}
+
+fn parse_nikon_maker_note(
+    source: &mut impl Source,
+    maker_note_start: u64,
+) -> Result<Option<MakerNote>> {
+    let mut signature = [0; 6];
+    source.read_at(maker_note_start, &mut signature)?;
+    if &signature != NIKON_MAKER_NOTE_SIGNATURE {
+        return Ok(None);
     }
+    // The MakerNote embeds its own TIFF header, with its own byte order and offset base.
+    let (tiff, ifd_offset) = Tiff::open(source, maker_note_start + NIKON_TIFF_HEADER_POSITION)?;
+    let ifd = tiff.read_ifd(source, ifd_offset)?;
+    Ok(Some(MakerNote { tiff, ifd }))
+}
 
-    let exif = match tiff.uint(src, &ifd0, tag::EXIF_IFD)? {
-        Some(at) => lenient(tiff.ifd(src, at))?,
+fn read_capture_time(
+    source: &mut impl Source,
+    tiff: Tiff,
+    main_ifd: &Ifd,
+    exif_ifd: Option<&Ifd>,
+) -> Result<Option<NaiveDateTime>> {
+    let exif_capture_time = match exif_ifd {
+        Some(exif_ifd) => read_exif_capture_time(source, tiff, exif_ifd)?,
         None => None,
     };
-    if let Some(exif) = &exif {
-        parse_exif(src, tiff, exif, &mut info)?;
+    match exif_capture_time {
+        Some(capture_time) => Ok(Some(capture_time)),
+        None => {
+            let date_time = tiff.read_text(source, main_ifd, tag::DATE_TIME_ORIGINAL)?;
+            Ok(date_time.and_then(|date_time| parse_capture_time(&date_time, None)))
+        }
     }
-    if info.capture_time.is_none() {
-        info.capture_time = tiff
-            .text(src, &ifd0, tag::DATE_TIME_ORIGINAL)?
-            .and_then(|t| parse_capture_time(&t, None));
-    }
+}
 
-    // Walk the IFD tree for embedded images.
-    let mut queue = Vec::new();
-    queue_children(src, tiff, &ifd0, PreviewKind::Ifd, &mut queue)?;
-    add_images(src, tiff, &ifd0, PreviewKind::Ifd, &mut info.previews)?;
-    while let Some((offset, kind)) = queue.pop() {
-        if seen.len() >= MAX_IFDS || !seen.insert(offset) {
+fn read_exif_capture_time(
+    source: &mut impl Source,
+    tiff: Tiff,
+    exif_ifd: &Ifd,
+) -> Result<Option<NaiveDateTime>> {
+    let subseconds = tiff.read_text(source, exif_ifd, tag::SUBSEC_TIME_ORIGINAL)?;
+    let date_time = tiff.read_text(source, exif_ifd, tag::DATE_TIME_ORIGINAL)?;
+    Ok(date_time.and_then(|date_time| parse_capture_time(&date_time, subseconds.as_deref())))
+}
+
+fn read_camera(
+    source: &mut impl Source,
+    tiff: Tiff,
+    main_ifd: &Ifd,
+    exif_ifd: Option<&Ifd>,
+    maker_note: Option<&MakerNote>,
+) -> Result<CameraInfo> {
+    let model = tiff.read_text(source, main_ifd, tag::MODEL)?;
+    let exif_serial = match exif_ifd {
+        Some(exif_ifd) => tiff.read_text(source, exif_ifd, tag::BODY_SERIAL)?,
+        None => None,
+    };
+    let serial = match (exif_serial, maker_note) {
+        (Some(serial), _) => Some(serial),
+        (None, Some(note)) => note.tiff.read_text(source, &note.ifd, tag::NIKON_SERIAL)?,
+        (None, None) => None,
+    };
+    Ok(CameraInfo { model, serial })
+}
+
+fn read_orientation(source: &mut impl Source, tiff: Tiff, main_ifd: &Ifd) -> Result<Orientation> {
+    let exif_value = tiff.first_unsigned_value(source, main_ifd, tag::ORIENTATION)?;
+    Ok(exif_value.map_or_else(Orientation::default, |value| {
+        Orientation::from_exif(u16::try_from(value).unwrap_or(1))
+    }))
+}
+
+fn read_maker_note_previews(
+    source: &mut impl Source,
+    maker_note: Option<&MakerNote>,
+) -> Result<Vec<Preview>> {
+    let Some(MakerNote { tiff, ifd }) = maker_note else {
+        return Ok(Vec::new());
+    };
+    let Some(preview_ifd_offset) =
+        tiff.first_unsigned_value(source, ifd, tag::NIKON_PREVIEW_IFD)?
+    else {
+        return Ok(Vec::new());
+    };
+    match none_if_damaged(tiff.read_ifd(source, preview_ifd_offset))? {
+        Some(preview_ifd) => {
+            read_previews_in_ifd(source, *tiff, &preview_ifd, PreviewKind::MakerNotePreview)
+        }
+        None => Ok(Vec::new()),
+    }
+}
+
+fn read_ifd_tree_previews(
+    source: &mut impl Source,
+    tiff: Tiff,
+    main_ifd_offset: u32,
+    main_ifd: &Ifd,
+) -> Result<Vec<Preview>> {
+    let main_kind = PreviewKind::ChainedIfdThumbnail;
+    let mut unvisited = linked_ifds(source, tiff, main_ifd, main_kind)?;
+    let mut previews = read_previews_in_ifd(source, tiff, main_ifd, main_kind)?;
+    let mut visited = HashSet::from([main_ifd_offset]);
+    while let Some((ifd_offset, kind)) = unvisited.pop() {
+        if visited.len() >= MAX_VISITED_IFDS || !visited.insert(ifd_offset) {
             continue;
         }
-        let Some(ifd) = lenient(tiff.ifd(src, offset))? else {
+        let Some(ifd) = none_if_damaged(tiff.read_ifd(source, ifd_offset))? else {
             continue;
         };
-        queue_children(src, tiff, &ifd, kind, &mut queue)?;
-        add_images(src, tiff, &ifd, kind, &mut info.previews)?;
+        unvisited.extend(linked_ifds(source, tiff, &ifd, kind)?);
+        previews.extend(read_previews_in_ifd(source, tiff, &ifd, kind)?);
     }
-
-    info.previews.sort_by_key(|p| (p.long_edge(), p.len));
-    info.previews.dedup_by_key(|p| p.offset);
-    Ok(info)
+    Ok(previews)
 }
 
-fn queue_children(
-    src: &mut impl Source,
+fn linked_ifds(
+    source: &mut impl Source,
     tiff: Tiff,
     ifd: &Ifd,
-    kind: PreviewKind,
-    queue: &mut Vec<(u32, PreviewKind)>,
-) -> Result<()> {
-    if ifd.next != 0 {
-        queue.push((ifd.next, kind));
+    chain_kind: PreviewKind,
+) -> Result<Vec<(u32, PreviewKind)>> {
+    let mut linked = Vec::new();
+    if ifd.next_ifd_offset != 0 {
+        linked.push((ifd.next_ifd_offset, chain_kind));
     }
-    if let Some(entry) = ifd.get(tag::SUB_IFDS)
-        && let Some(offsets) = lenient(tiff.uints(src, entry))?
+    if let Some(entry) = ifd.entry(tag::SUB_IFDS)
+        && let Some(offsets) = none_if_damaged(tiff.read_unsigned_values(source, entry))?
     {
-        queue.extend(offsets.into_iter().map(|o| (o, PreviewKind::SubIfd)));
+        linked.extend(
+            offsets
+                .into_iter()
+                .map(|offset| (offset, PreviewKind::SubIfdPreview)),
+        );
     }
-    Ok(())
+    Ok(linked)
 }
 
-fn parse_exif(src: &mut impl Source, tiff: Tiff, exif: &Ifd, info: &mut NefInfo) -> Result<()> {
-    let subsec = tiff.text(src, exif, tag::SUBSEC_TIME_ORIGINAL)?;
-    info.capture_time = tiff
-        .text(src, exif, tag::DATE_TIME_ORIGINAL)?
-        .and_then(|t| parse_capture_time(&t, subsec.as_deref()));
-    info.camera.serial = tiff.text(src, exif, tag::BODY_SERIAL)?;
-    if let Some(note) = exif.get(tag::MAKER_NOTE) {
-        let at = note.value_at;
-        lenient(parse_maker_note(src, at, info))?;
-    }
-    Ok(())
+fn sort_smallest_first_without_duplicates(previews: &mut Vec<Preview>) {
+    previews.sort_by_key(|preview| (preview.long_edge(), preview.byte_length));
+    previews.dedup_by_key(|preview| preview.file_offset);
 }
 
-fn parse_maker_note(src: &mut impl Source, at: u64, info: &mut NefInfo) -> Result<()> {
-    let mut magic = [0; 6];
-    src.read_at(at, &mut magic)?;
-    if &magic != b"Nikon\0" {
-        return Ok(());
-    }
-    let (tiff, first) = Tiff::open(src, at + 10)?;
-    let ifd = tiff.ifd(src, first)?;
-    if info.camera.serial.is_none() {
-        info.camera.serial = tiff.text(src, &ifd, tag::NIKON_SERIAL)?;
-    }
-    if let Some(offset) = tiff.uint(src, &ifd, tag::NIKON_PREVIEW_IFD)? {
-        let preview = tiff.ifd(src, offset)?;
-        add_images(
-            src,
-            tiff,
-            &preview,
-            PreviewKind::MakerNote,
-            &mut info.previews,
-        )?;
-    }
-    Ok(())
-}
-
-/// Add whatever viewable image this IFD describes.
-fn add_images(
-    src: &mut impl Source,
+fn read_previews_in_ifd(
+    source: &mut impl Source,
     tiff: Tiff,
     ifd: &Ifd,
     kind: PreviewKind,
-    out: &mut Vec<Preview>,
-) -> Result<()> {
-    // A JPEG stream given by the offset/length pair.
-    let offset = tiff.uint(src, ifd, tag::JPEG_OFFSET)?;
-    let len = tiff.uint(src, ifd, tag::JPEG_LENGTH)?;
-    if let (Some(offset), Some(len)) = (offset, len) {
-        let offset = tiff.base + u64::from(offset);
-        let len = u64::from(len);
-        if src.contains(offset, len)
-            && let Some((width, height)) = lenient(jpeg_dimensions(src, offset, len))?
-        {
-            out.push(Preview {
-                kind,
-                format: PreviewFormat::Jpeg,
-                offset,
-                len,
-                width,
-                height,
-            });
+) -> Result<Vec<Preview>> {
+    let jpeg_preview = read_jpeg_preview(source, tiff, ifd, kind)?;
+    let rgb_preview = read_uncompressed_rgb_preview(source, tiff, ifd, kind)?;
+    Ok([jpeg_preview, rgb_preview].into_iter().flatten().collect())
+}
+
+fn read_jpeg_preview(
+    source: &mut impl Source,
+    tiff: Tiff,
+    ifd: &Ifd,
+    kind: PreviewKind,
+) -> Result<Option<Preview>> {
+    let relative_offset = tiff.first_unsigned_value(source, ifd, tag::JPEG_OFFSET)?;
+    let stored_length = tiff.first_unsigned_value(source, ifd, tag::JPEG_LENGTH)?;
+    let (Some(relative_offset), Some(stored_length)) = (relative_offset, stored_length) else {
+        return Ok(None);
+    };
+    let file_offset = tiff.base + u64::from(relative_offset);
+    let byte_length = u64::from(stored_length);
+    if !source.contains(file_offset, byte_length) {
+        return Ok(None);
+    }
+    let frame_size = none_if_damaged(read_jpeg_frame_size(source, file_offset, byte_length))?;
+    Ok(frame_size.map(|(width, height)| Preview {
+        kind,
+        format: PreviewFormat::Jpeg,
+        file_offset,
+        byte_length,
+        width,
+        height,
+    }))
+}
+
+fn read_uncompressed_rgb_preview(
+    source: &mut impl Source,
+    tiff: Tiff,
+    ifd: &Ifd,
+    kind: PreviewKind,
+) -> Result<Option<Preview>> {
+    if !describes_single_strip_8_bit_rgb(source, tiff, ifd)? {
+        return Ok(None);
+    }
+    let width = tiff.first_unsigned_value(source, ifd, tag::IMAGE_WIDTH)?;
+    let height = tiff.first_unsigned_value(source, ifd, tag::IMAGE_HEIGHT)?;
+    let strip_offset = tiff.first_unsigned_value(source, ifd, tag::STRIP_OFFSETS)?;
+    let strip_length = tiff.first_unsigned_value(source, ifd, tag::STRIP_BYTE_COUNTS)?;
+    let (Some(width), Some(height), Some(strip_offset), Some(strip_length)) =
+        (width, height, strip_offset, strip_length)
+    else {
+        return Ok(None);
+    };
+    let preview = Preview {
+        kind,
+        format: PreviewFormat::UncompressedRgb,
+        file_offset: tiff.base + u64::from(strip_offset),
+        byte_length: u64::from(strip_length),
+        width,
+        height,
+    };
+    Ok(holds_all_its_pixels(source, &preview).then_some(preview))
+}
+
+fn describes_single_strip_8_bit_rgb(
+    source: &mut impl Source,
+    tiff: Tiff,
+    ifd: &Ifd,
+) -> Result<bool> {
+    let is_stored_in_several_strips = ifd
+        .entry(tag::STRIP_OFFSETS)
+        .is_some_and(|entry| entry.byte_length() > 4);
+    let required_values = [
+        (tag::COMPRESSION, 1),
+        (tag::PHOTOMETRIC, 2),
+        (tag::SAMPLES_PER_PIXEL, 3),
+        (tag::BITS_PER_SAMPLE, 8),
+    ];
+    for (required_tag, required_value) in required_values {
+        if tiff.first_unsigned_value(source, ifd, required_tag)? != Some(required_value) {
+            return Ok(false);
         }
     }
-
-    // An uncompressed RGB thumbnail stored as a single strip.
-    if tiff.uint(src, ifd, tag::COMPRESSION)? != Some(1)
-        || tiff.uint(src, ifd, tag::PHOTOMETRIC)? != Some(2)
-        || tiff.uint(src, ifd, tag::SAMPLES_PER_PIXEL)? != Some(3)
-        || tiff.uint(src, ifd, tag::BITS_PER_SAMPLE)? != Some(8)
-        || ifd.get(tag::STRIP_OFFSETS).map(|e| e.byte_len()) > Some(4)
-    {
-        return Ok(());
-    }
-    let (Some(width), Some(height), Some(offset), Some(len)) = (
-        tiff.uint(src, ifd, tag::IMAGE_WIDTH)?,
-        tiff.uint(src, ifd, tag::IMAGE_HEIGHT)?,
-        tiff.uint(src, ifd, tag::STRIP_OFFSETS)?,
-        tiff.uint(src, ifd, tag::STRIP_BYTE_COUNTS)?,
-    ) else {
-        return Ok(());
-    };
-    let offset = tiff.base + u64::from(offset);
-    let len = u64::from(len);
-    let needed = u64::from(width) * u64::from(height) * 3;
-    if needed > 0 && needed <= len && src.contains(offset, len) {
-        out.push(Preview {
-            kind,
-            format: PreviewFormat::Rgb8,
-            offset,
-            len,
-            width,
-            height,
-        });
-    }
-    Ok(())
+    Ok(!is_stored_in_several_strips)
 }
 
-/// Read the frame size from a JPEG's segment headers. Rejects anything but baseline,
-/// extended and progressive frames: lossless JPEG is sensor data, not a preview.
-fn jpeg_dimensions(src: &mut impl Source, start: u64, len: u64) -> Result<(u32, u32)> {
-    const BAD: Error = Error::Corrupt("not a viewable JPEG");
-    let end = start + len;
-    let mut head = [0; 2];
-    src.read_at(start, &mut head)?;
-    if head != [0xFF, 0xD8] {
-        return Err(BAD);
-    }
-    let mut pos = start + 2;
-    while pos + 4 <= end {
-        let mut seg = [0; 4];
-        src.read_at(pos, &mut seg)?;
-        let [ff, marker, hi, lo] = seg;
-        if ff != 0xFF {
-            return Err(BAD);
+fn holds_all_its_pixels(source: &impl Source, preview: &Preview) -> bool {
+    let pixel_bytes = u64::from(preview.width) * u64::from(preview.height) * 3;
+    pixel_bytes > 0
+        && pixel_bytes <= preview.byte_length
+        && source.contains(preview.file_offset, preview.byte_length)
+}
+
+fn read_jpeg_frame_size(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+) -> Result<(u32, u32)> {
+    let jpeg_end = jpeg_start + byte_length;
+    require_start_of_image(source, jpeg_start)?;
+    let mut segment_start = jpeg_start + 2;
+    while segment_start + 4 <= jpeg_end {
+        let mut segment_header = [0; 4];
+        source.read_at(segment_start, &mut segment_header)?;
+        let [prefix, marker, length_high, length_low] = segment_header;
+        if prefix != MARKER_PREFIX {
+            return Err(NOT_A_VIEWABLE_JPEG);
         }
         match marker {
-            0xFF => pos += 1, // fill byte
-            0xC0..=0xC2 => {
-                let mut frame = [0; 5];
-                src.read_at(pos + 4, &mut frame)?;
-                let height = u32::from(u16::from_be_bytes([frame[1], frame[2]]));
-                let width = u32::from(u16::from_be_bytes([frame[3], frame[4]]));
-                return if width > 0 && height > 0 {
-                    Ok((width, height))
-                } else {
-                    Err(BAD)
-                };
+            MARKER_PREFIX => segment_start += 1,
+            marker if is_viewable_frame_marker(marker) => {
+                return read_frame_header_size(source, segment_start);
             }
-            // Start of scan or end of image before any frame header.
-            0xDA | 0xD9 => return Err(BAD),
-            _ => pos += 2 + u64::from(u16::from_be_bytes([hi, lo])),
+            START_OF_SCAN | END_OF_IMAGE => return Err(NOT_A_VIEWABLE_JPEG),
+            _ => segment_start += 2 + u64::from(u16::from_be_bytes([length_high, length_low])),
         }
     }
-    Err(BAD)
+    Err(NOT_A_VIEWABLE_JPEG)
 }
 
-/// `"2026:10:03 18:13:16"` plus the sub-second digits (`"31"` means 0.31 s).
-/// Cameras with an unset clock write blanks or zeros, which give `None`.
-fn parse_capture_time(text: &str, subsec: Option<&str>) -> Option<NaiveDateTime> {
-    let mut parts = text.split([':', ' ']).map(|p| p.trim().parse::<u32>().ok());
-    let mut next = || parts.next().flatten();
-    let (year, month, day) = (next()?, next()?, next()?);
-    let (hour, minute, second) = (next()?, next()?, next()?);
+fn require_start_of_image(source: &mut impl Source, jpeg_start: u64) -> Result<()> {
+    let mut first_bytes = [0; 2];
+    source.read_at(jpeg_start, &mut first_bytes)?;
+    if first_bytes != START_OF_IMAGE {
+        return Err(NOT_A_VIEWABLE_JPEG);
+    }
+    Ok(())
+}
 
-    let digits: String = subsec
-        .unwrap_or("")
+fn is_viewable_frame_marker(marker: u8) -> bool {
+    // Baseline, extended and progressive only: lossless JPEG in a RAW file is sensor data.
+    matches!(marker, 0xC0..=0xC2)
+}
+
+fn read_frame_header_size(source: &mut impl Source, segment_start: u64) -> Result<(u32, u32)> {
+    let mut frame_header = [0; 5];
+    source.read_at(segment_start + 4, &mut frame_header)?;
+    let [_precision, height_high, height_low, width_high, width_low] = frame_header;
+    let width = u32::from(u16::from_be_bytes([width_high, width_low]));
+    let height = u32::from(u16::from_be_bytes([height_high, height_low]));
+    if width == 0 || height == 0 {
+        return Err(NOT_A_VIEWABLE_JPEG);
+    }
+    Ok((width, height))
+}
+
+fn parse_capture_time(date_time: &str, subseconds: Option<&str>) -> Option<NaiveDateTime> {
+    let [year, month, day, hour, minute, second] = parse_date_time_fields(date_time)?;
+    let nanoseconds = parse_subseconds_as_nanoseconds(subseconds.unwrap_or(""))?;
+    let date = NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)?;
+    let time = NaiveTime::from_hms_nano_opt(hour, minute, second, nanoseconds)?;
+    Some(date.and_time(time))
+}
+
+fn parse_date_time_fields(date_time: &str) -> Option<[u32; 6]> {
+    let mut fields = date_time
+        .split([':', ' '])
+        .map(|field| field.trim().parse::<u32>().ok());
+    let mut next_field = || fields.next().flatten();
+    Some([
+        next_field()?,
+        next_field()?,
+        next_field()?,
+        next_field()?,
+        next_field()?,
+        next_field()?,
+    ])
+}
+
+fn parse_subseconds_as_nanoseconds(subseconds: &str) -> Option<u32> {
+    let fraction_digits: String = subseconds
         .trim()
         .chars()
         .take_while(char::is_ascii_digit)
         .take(9)
         .collect();
-    let nanos: u32 = format!("{digits:0<9}").parse().ok()?;
-
-    let date = NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)?;
-    let time = NaiveTime::from_hms_nano_opt(hour, minute, second, nanos)?;
-    Some(date.and_time(time))
+    format!("{fraction_digits:0<9}").parse().ok()
 }
 
 #[cfg(test)]

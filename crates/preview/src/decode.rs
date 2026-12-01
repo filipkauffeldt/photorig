@@ -1,4 +1,4 @@
-//! JPEG to RGBA at a reduced size, and back to JPEG for the cache.
+use std::fmt::Display;
 
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
@@ -8,7 +8,6 @@ use zune_core::options::DecoderOptions;
 
 use crate::{Error, Result};
 
-/// Tightly packed 8-bit RGBA, row by row; alpha is always 255.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RgbaImage {
     pub width: u32,
@@ -17,22 +16,18 @@ pub struct RgbaImage {
 }
 
 impl std::fmt::Debug for RgbaImage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "RgbaImage({}x{})", self.width, self.height)
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "RgbaImage({}x{})", self.width, self.height)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
-    /// Pure Rust. Decodes at full size, then resizes.
     Zune,
-    /// libjpeg-turbo, which can skip work by decoding straight to a fraction of the size.
-    /// Only with the `turbojpeg` cargo feature.
     Turbo,
 }
 
 impl Backend {
-    /// The backends compiled into this build.
     pub fn available() -> &'static [Backend] {
         if cfg!(feature = "turbojpeg") {
             &[Backend::Zune, Backend::Turbo]
@@ -53,35 +48,64 @@ impl Backend {
     }
 }
 
-/// Decode a JPEG so its longest edge is at most `max_edge` (never upscaling).
-/// `None` keeps the full size.
 pub fn decode_jpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
     decode_jpeg_with(Backend::preferred(), jpeg, max_edge)
 }
 
 pub fn decode_jpeg_with(backend: Backend, jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
-    let img = match backend {
-        Backend::Zune => decode_zune(jpeg)?,
+    let decoded_image = match backend {
+        Backend::Zune => decode_with_zune(jpeg)?,
         #[cfg(feature = "turbojpeg")]
-        Backend::Turbo => decode_turbo(jpeg, max_edge)?,
+        Backend::Turbo => decode_with_turbojpeg(jpeg, max_edge)?,
         #[cfg(not(feature = "turbojpeg"))]
         Backend::Turbo => return Err(Error::BackendUnavailable("turbojpeg")),
     };
+    resize_to_optional_edge(decoded_image, max_edge)
+}
+
+pub(crate) fn resize_to_optional_edge(
+    image: RgbaImage,
+    max_edge: Option<u32>,
+) -> Result<RgbaImage> {
     match max_edge {
-        Some(edge) => resize_to_fit(img, edge),
-        None => Ok(img),
+        Some(edge) => resize_to_fit(image, edge),
+        None => Ok(image),
     }
 }
 
-fn decode_zune(jpeg: &[u8]) -> Result<RgbaImage> {
+pub fn resize_to_fit(image: RgbaImage, edge: u32) -> Result<RgbaImage> {
+    let (width, height) = fitted_size(image.width, image.height, edge.max(1));
+    if (width, height) == (image.width, image.height) {
+        Ok(image)
+    } else {
+        resize_bilinear(&image, width, height)
+    }
+}
+
+pub fn encode_jpeg(image: &RgbaImage, quality: u8) -> Result<Vec<u8>> {
+    let too_large = |_| Error::Encode("image too large for JPEG".into());
+    let width = u16::try_from(image.width).map_err(too_large)?;
+    let height = u16::try_from(image.height).map_err(too_large)?;
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, quality)
+        .encode(&image.pixels, width, height, jpeg_encoder::ColorType::Rgba)
+        .map_err(|failure| Error::Encode(failure.to_string()))?;
+    Ok(jpeg)
+}
+
+fn decode_failure(failure: impl Display) -> Error {
+    Error::Decode(failure.to_string())
+}
+
+fn decode_with_zune(jpeg: &[u8]) -> Result<RgbaImage> {
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
-    let pixels = decoder.decode().map_err(|e| Error::Decode(e.to_string()))?;
-    let (width, height) = decoder
-        .dimensions()
-        .ok_or_else(|| Error::Decode("no dimensions".into()))?;
+    let pixels = decoder.decode().map_err(decode_failure)?;
+    let Some((width, height)) = decoder.dimensions() else {
+        return Err(decode_failure("no dimensions"));
+    };
     if pixels.len() != width * height * 4 {
-        return Err(Error::Decode("unsupported colour format".into()));
+        return Err(decode_failure("unsupported colour format"));
     }
     Ok(RgbaImage {
         width: width as u32,
@@ -91,43 +115,68 @@ fn decode_zune(jpeg: &[u8]) -> Result<RgbaImage> {
 }
 
 #[cfg(feature = "turbojpeg")]
-fn decode_turbo(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
-    use turbojpeg::{Decompressor, Image, PixelFormat};
+const MAX_TURBOJPEG_OUTPUT_EDGE: usize = 1 << 14;
 
-    let failed = |e: turbojpeg::Error| Error::Decode(e.to_string());
-    let mut decoder = Decompressor::new().map_err(failed)?;
-    let header = decoder.read_header(jpeg).map_err(failed)?;
-    let long = header.width.max(header.height);
-    let mut size = header;
-    if let Some(edge) = max_edge {
-        // The smallest DCT scale that still covers the target; the resize does the rest.
-        let wanted = (edge as usize).min(long);
-        let scale = Decompressor::supported_scaling_factors()
-            .into_iter()
-            .filter(|s| s.num() <= s.denom() && s.scale(long) >= wanted)
-            .min_by_key(|s| s.scale(long));
-        if let Some(scale) = scale {
-            decoder.set_scaling_factor(scale).map_err(failed)?;
-            size = header.scaled(scale);
+#[cfg(feature = "turbojpeg")]
+fn decode_with_turbojpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
+    let mut decompressor = turbojpeg::Decompressor::new().map_err(decode_failure)?;
+    let full_size = decompressor.read_header(jpeg).map_err(decode_failure)?;
+    let output_size = apply_smallest_covering_scale(&mut decompressor, full_size, max_edge)?;
+    if output_size.width.max(output_size.height) > MAX_TURBOJPEG_OUTPUT_EDGE {
+        return Err(decode_failure("image too large"));
+    }
+    decompress_to_rgba(&mut decompressor, jpeg, output_size)
+}
+
+#[cfg(feature = "turbojpeg")]
+fn apply_smallest_covering_scale(
+    decompressor: &mut turbojpeg::Decompressor,
+    full_size: turbojpeg::DecompressHeader,
+    max_edge: Option<u32>,
+) -> Result<turbojpeg::DecompressHeader> {
+    match max_edge.and_then(|max_edge| smallest_covering_scale(full_size, max_edge)) {
+        Some(scale) => {
+            decompressor
+                .set_scaling_factor(scale)
+                .map_err(decode_failure)?;
+            Ok(full_size.scaled(scale))
         }
+        None => Ok(full_size),
     }
-    // Match zune's limit so a bogus header cannot ask for gigabytes.
-    if size.width.max(size.height) > 1 << 14 {
-        return Err(Error::Decode("image too large".into()));
-    }
+}
+
+#[cfg(feature = "turbojpeg")]
+fn smallest_covering_scale(
+    full_size: turbojpeg::DecompressHeader,
+    max_edge: u32,
+) -> Option<turbojpeg::ScalingFactor> {
+    let full_long_edge = full_size.width.max(full_size.height);
+    let wanted_long_edge = (max_edge as usize).min(full_long_edge);
+    turbojpeg::Decompressor::supported_scaling_factors()
+        .into_iter()
+        .filter(|scale| {
+            scale.num() <= scale.denom() && scale.scale(full_long_edge) >= wanted_long_edge
+        })
+        .min_by_key(|scale| scale.scale(full_long_edge))
+}
+
+#[cfg(feature = "turbojpeg")]
+fn decompress_to_rgba(
+    decompressor: &mut turbojpeg::Decompressor,
+    jpeg: &[u8],
+    size: turbojpeg::DecompressHeader,
+) -> Result<RgbaImage> {
     let mut pixels = vec![0; size.width * size.height * 4];
-    decoder
-        .decompress(
-            jpeg,
-            Image {
-                pixels: &mut pixels[..],
-                width: size.width,
-                pitch: size.width * 4,
-                height: size.height,
-                format: PixelFormat::RGBA,
-            },
-        )
-        .map_err(failed)?;
+    let output = turbojpeg::Image {
+        pixels: &mut pixels[..],
+        width: size.width,
+        pitch: size.width * 4,
+        height: size.height,
+        format: turbojpeg::PixelFormat::RGBA,
+    };
+    decompressor
+        .decompress(jpeg, output)
+        .map_err(decode_failure)?;
     Ok(RgbaImage {
         width: size.width as u32,
         height: size.height as u32,
@@ -135,52 +184,36 @@ fn decode_turbo(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
     })
 }
 
-/// Dimensions that fit within `edge`, keeping the aspect ratio.
-fn fit(width: u32, height: u32, edge: u32) -> (u32, u32) {
-    let long = width.max(height);
-    if long <= edge {
-        return (width, height);
-    }
-    let scale = |v: u32| {
-        let v = (u64::from(v) * u64::from(edge) + u64::from(long) / 2) / u64::from(long);
-        (v as u32).max(1)
+fn fitted_size(width: u32, height: u32, edge: u32) -> (u32, u32) {
+    let long_edge = width.max(height);
+    let scaled = |side: u32| {
+        let rounded =
+            (u64::from(side) * u64::from(edge) + u64::from(long_edge) / 2) / u64::from(long_edge);
+        (rounded as u32).max(1)
     };
-    (scale(width), scale(height))
+    if long_edge <= edge {
+        (width, height)
+    } else {
+        (scaled(width), scaled(height))
+    }
 }
 
-/// Shrink so the longest edge is at most `edge`; smaller images are returned unchanged.
-pub fn resize_to_fit(img: RgbaImage, edge: u32) -> Result<RgbaImage> {
-    let edge = edge.max(1);
-    let (width, height) = fit(img.width, img.height, edge);
-    if (width, height) == (img.width, img.height) {
-        return Ok(img);
-    }
-    let failed = |e: &dyn std::fmt::Display| Error::Decode(format!("resize: {e}"));
-    let src = ImageRef::new(img.width, img.height, &img.pixels, PixelType::U8x4)
-        .map_err(|e| failed(&e))?;
-    let mut dst = Image::new(width, height, PixelType::U8x4);
+fn resize_bilinear(image: &RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
+    let resize_failure = |failure: &dyn Display| Error::Decode(format!("resize: {failure}"));
+    let source = ImageRef::new(image.width, image.height, &image.pixels, PixelType::U8x4)
+        .map_err(|failure| resize_failure(&failure))?;
+    let mut destination = Image::new(width, height, PixelType::U8x4);
     let options = ResizeOptions::new()
         .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
         .use_alpha(false);
     Resizer::new()
-        .resize(&src, &mut dst, &options)
-        .map_err(|e| failed(&e))?;
+        .resize(&source, &mut destination, &options)
+        .map_err(|failure| resize_failure(&failure))?;
     Ok(RgbaImage {
         width,
         height,
-        pixels: dst.into_vec(),
+        pixels: destination.into_vec(),
     })
-}
-
-pub fn encode_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>> {
-    let too_big = || Error::Encode("image too large for JPEG".into());
-    let width = u16::try_from(img.width).map_err(|_| too_big())?;
-    let height = u16::try_from(img.height).map_err(|_| too_big())?;
-    let mut out = Vec::new();
-    jpeg_encoder::Encoder::new(&mut out, quality)
-        .encode(&img.pixels, width, height, jpeg_encoder::ColorType::Rgba)
-        .map_err(|e| Error::Encode(e.to_string()))?;
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -189,8 +222,12 @@ mod tests {
 
     fn gradient(width: u32, height: u32) -> RgbaImage {
         let pixels = (0..height)
-            .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .flat_map(|(x, y)| [(x * 255 / width) as u8, (y * 255 / height) as u8, 128, 255])
+            .flat_map(|row| (0..width).map(move |column| (column, row)))
+            .flat_map(|(column, row)| {
+                let red = (column * 255 / width) as u8;
+                let green = (row * 255 / height) as u8;
+                [red, green, 128, 255]
+            })
             .collect();
         RgbaImage {
             width,
@@ -203,23 +240,26 @@ mod tests {
     fn decodes_to_the_requested_size_on_every_backend() {
         let jpeg = encode_jpeg(&gradient(640, 424), 95).unwrap();
         for &backend in Backend::available() {
-            let full = decode_jpeg_with(backend, &jpeg, None).unwrap();
-            assert_eq!((full.width, full.height), (640, 424));
-            let small = decode_jpeg_with(backend, &jpeg, Some(320)).unwrap();
-            assert_eq!((small.width, small.height), (320, 212));
-            assert_eq!(small.pixels.len(), 320 * 212 * 4);
-            let bigger = decode_jpeg_with(backend, &jpeg, Some(4000)).unwrap();
-            assert_eq!(bigger.width, 640, "never upscales");
-            // The middle pixel survives the round trip, so channels are not swapped.
-            let mid = (106 * 320 + 160) * 4;
-            for (got, want) in small.pixels[mid..mid + 4].iter().zip([127, 127, 128, 255]) {
-                assert!(got.abs_diff(want) < 6, "{backend:?}: {got} vs {want}");
+            let full_size = decode_jpeg_with(backend, &jpeg, None).unwrap();
+            assert_eq!((full_size.width, full_size.height), (640, 424));
+            let shrunk = decode_jpeg_with(backend, &jpeg, Some(320)).unwrap();
+            assert_eq!((shrunk.width, shrunk.height), (320, 212));
+            assert_eq!(shrunk.pixels.len(), 320 * 212 * 4);
+            let larger_limit = decode_jpeg_with(backend, &jpeg, Some(4000)).unwrap();
+            assert_eq!(larger_limit.width, 640, "never upscales");
+            let middle = (106 * 320 + 160) * 4;
+            let expected = [127, 127, 128, 255];
+            for (actual, wanted) in shrunk.pixels[middle..middle + 4].iter().zip(expected) {
+                assert!(
+                    actual.abs_diff(wanted) < 6,
+                    "{backend:?}: {actual} vs {wanted}"
+                );
             }
         }
     }
 
     #[test]
-    fn garbage_is_an_error() {
+    fn reports_an_error_for_bytes_that_are_not_a_jpeg() {
         for &backend in Backend::available() {
             assert!(decode_jpeg_with(backend, b"not a jpeg", None).is_err());
             assert!(decode_jpeg_with(backend, &[0xFF, 0xD8, 0xFF], Some(10)).is_err());

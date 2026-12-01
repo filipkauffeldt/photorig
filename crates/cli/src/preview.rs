@@ -1,5 +1,3 @@
-//! `cull preview`: show what is inside a RAW file, write its JPEGs out, and time the work.
-
 use std::fs::{self, File};
 use std::hint::black_box;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -9,264 +7,383 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use cull_core::Orientation;
 use cull_preview::{
-    Backend, CacheLevel, NefFile, NefInfo, Preview, PreviewCache, PreviewFormat, SCREEN_EDGE,
-    THUMBNAIL_EDGE, decode_jpeg_with, encode_jpeg, orient, render_from_bytes,
+    Backend, CacheKey, CacheLevel, NefFile, NefInfo, Preview, PreviewCache, PreviewFormat,
+    SCREEN_EDGE, THUMBNAIL_EDGE, decode_jpeg_with, encode_jpeg, orient, render_from_bytes,
 };
+
+const QUICK_LOUPE_EDGE: u32 = 1600;
+const OUTPUT_JPEG_QUALITY: u8 = 90;
+const THUMBNAIL_BITMAP_JPEG_QUALITY: u8 = 95;
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// NEF files to read. They are never modified.
-    #[arg(required = true)]
+    #[arg(required = true, help = "NEF files to read. They are never modified")]
     files: Vec<PathBuf>,
-    /// Where to write the extracted JPEGs and the upright thumbnail and screen previews.
-    #[arg(long)]
-    out: PathBuf,
-    /// Also time every step repeatedly and print a table of medians (use a --release build).
-    #[arg(long)]
-    bench: bool,
-    /// Repetitions per measurement with --bench.
-    #[arg(long, default_value_t = 15)]
+    #[arg(
+        long = "out",
+        value_name = "OUT",
+        help = "Where to write the extracted JPEGs and the upright thumbnail and screen previews"
+    )]
+    output_directory: PathBuf,
+    #[arg(
+        long = "bench",
+        help = "Also time every step repeatedly and print a table of medians (use a --release build)"
+    )]
+    benchmark: bool,
+    #[arg(
+        long,
+        default_value_t = 15,
+        help = "Repetitions per measurement with --bench"
+    )]
     iterations: usize,
 }
 
-pub fn run(args: Args) -> Result<()> {
-    fs::create_dir_all(&args.out).with_context(|| format!("creating {}", args.out.display()))?;
-    let mut failed = 0;
-    for path in &args.files {
-        if let Err(e) = extract(path, &args.out) {
-            eprintln!("{}: {e:#}", path.display());
-            failed += 1;
-        }
-    }
-    if failed > 0 {
-        bail!("{failed} of {} files failed", args.files.len());
-    }
-    if args.bench {
-        bench(&args.files, &args.out, args.iterations.max(1))?;
+pub fn run(arguments: Args) -> Result<()> {
+    create_output_directory(&arguments.output_directory)?;
+    extract_every_file(&arguments.files, &arguments.output_directory)?;
+    if arguments.benchmark {
+        benchmark_every_file(
+            &arguments.files,
+            &arguments.output_directory,
+            arguments.iterations.max(1),
+        )?;
     }
     Ok(())
 }
 
-/// Counts what is actually read from the file.
-struct Counting {
+fn create_output_directory(output_directory: &Path) -> Result<()> {
+    fs::create_dir_all(output_directory)
+        .with_context(|| format!("creating {}", output_directory.display()))
+}
+
+fn extract_every_file(nef_paths: &[PathBuf], output_directory: &Path) -> Result<()> {
+    let mut failed_count = 0;
+    for nef_path in nef_paths {
+        if let Err(failure) = extract_file(nef_path, output_directory) {
+            eprintln!("{}: {failure:#}", nef_path.display());
+            failed_count += 1;
+        }
+    }
+    if failed_count > 0 {
+        bail!("{failed_count} of {} files failed", nef_paths.len());
+    }
+    Ok(())
+}
+
+fn extract_file(nef_path: &Path, output_directory: &Path) -> Result<()> {
+    let mut header = read_header_timed(nef_path)?;
+    print_header_summary(nef_path, &header)?;
+    for preview in &header.info.previews {
+        write_embedded_preview(&mut header.reader, preview, nef_path, output_directory)?;
+    }
+    write_upright_renders(nef_path, output_directory)
+}
+
+struct CountingReader {
     file: File,
-    bytes: u64,
+    bytes_read: u64,
 }
 
-impl Read for Counting {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.file.read(buf)?;
-        self.bytes += n as u64;
-        Ok(n)
+impl Read for CountingReader {
+    fn read(&mut self, destination: &mut [u8]) -> io::Result<usize> {
+        let read_length = self.file.read(destination)?;
+        self.bytes_read += read_length as u64;
+        Ok(read_length)
     }
 }
 
-impl Seek for Counting {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        self.file.seek(to)
+impl Seek for CountingReader {
+    fn seek(&mut self, target: SeekFrom) -> io::Result<u64> {
+        self.file.seek(target)
     }
 }
 
-fn millis(since: Instant) -> f64 {
-    since.elapsed().as_secs_f64() * 1e3
+struct TimedHeader {
+    reader: CountingReader,
+    info: NefInfo,
+    milliseconds: f64,
 }
 
-fn stem(path: &Path) -> String {
+fn read_header_timed(nef_path: &Path) -> Result<TimedHeader> {
+    let started = Instant::now();
+    let mut reader = CountingReader {
+        file: File::open(nef_path)?,
+        bytes_read: 0,
+    };
+    let info = NefInfo::from_reader(&mut reader)?;
+    let milliseconds = elapsed_milliseconds(started);
+    Ok(TimedHeader {
+        reader,
+        info,
+        milliseconds,
+    })
+}
+
+fn print_header_summary(nef_path: &Path, header: &TimedHeader) -> Result<()> {
+    let camera = &header.info.camera;
+    let capture_time = header.info.capture_time.map_or_else(
+        || "unknown".to_owned(),
+        |capture_time| capture_time.format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
+    );
+    println!("{}", nef_path.display());
+    println!(
+        "  {} (serial {}), captured {capture_time}, orientation {:?}",
+        camera.model.as_deref().unwrap_or("unknown camera"),
+        camera.serial.as_deref().unwrap_or("unknown"),
+        header.info.orientation,
+    );
+    println!(
+        "  header: {:.2} ms, {} of {} bytes read",
+        header.milliseconds,
+        header.reader.bytes_read,
+        header.reader.file.metadata()?.len()
+    );
+    Ok(())
+}
+
+fn write_embedded_preview(
+    reader: &mut CountingReader,
+    preview: &Preview,
+    nef_path: &Path,
+    output_directory: &Path,
+) -> Result<()> {
+    let started = Instant::now();
+    let preview_bytes = preview.read(reader)?;
+    let read_milliseconds = elapsed_milliseconds(started);
+    let size = format!("{}x{}", preview.width, preview.height);
+    let file_name = format!("{}_{size}.jpg", file_stem_of(nef_path));
+    let jpeg = as_jpeg(preview, preview_bytes)?;
+    fs::write(output_directory.join(&file_name), jpeg)?;
+    println!(
+        "  {size:>9} {:>19} {:?}: {:>9} bytes at {:>9}, read {read_milliseconds:.2} ms -> {file_name}",
+        format!("{:?}", preview.kind),
+        preview.format,
+        preview.byte_length,
+        preview.file_offset,
+    );
+    Ok(())
+}
+
+fn as_jpeg(preview: &Preview, preview_bytes: Vec<u8>) -> Result<Vec<u8>> {
+    match preview.format {
+        PreviewFormat::Jpeg => Ok(preview_bytes),
+        PreviewFormat::UncompressedRgb => {
+            let decoded_image = preview.decode(&preview_bytes, None)?;
+            Ok(encode_jpeg(&decoded_image, THUMBNAIL_BITMAP_JPEG_QUALITY)?)
+        }
+    }
+}
+
+fn write_upright_renders(nef_path: &Path, output_directory: &Path) -> Result<()> {
+    let mut nef_file = NefFile::open(nef_path)?;
+    for (render_name, long_edge) in [("thumb", THUMBNAIL_EDGE), ("screen", SCREEN_EDGE)] {
+        let started = Instant::now();
+        let rendered_image = nef_file.render(long_edge)?;
+        let render_milliseconds = elapsed_milliseconds(started);
+        let file_name = format!("{}_{render_name}.jpg", file_stem_of(nef_path));
+        let jpeg = encode_jpeg(&rendered_image, OUTPUT_JPEG_QUALITY)?;
+        fs::write(output_directory.join(&file_name), jpeg)?;
+        println!(
+            "  {render_name}: {}x{} upright, read+decode {render_milliseconds:.2} ms -> {file_name}",
+            rendered_image.width, rendered_image.height
+        );
+    }
+    Ok(())
+}
+
+fn elapsed_milliseconds(started: Instant) -> f64 {
+    started.elapsed().as_secs_f64() * 1e3
+}
+
+fn file_stem_of(path: &Path) -> String {
     path.file_stem()
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
 }
 
-fn extract(path: &Path, out: &Path) -> Result<()> {
-    // The first timings are the interesting ones when the file is not in the page cache.
-    let start = Instant::now();
-    let mut reader = Counting {
-        file: File::open(path)?,
-        bytes: 0,
-    };
-    let info = NefInfo::from_reader(&mut reader)?;
-    let parsed = millis(start);
+struct LoadedNef<'a> {
+    path: &'a Path,
+    file_bytes: Vec<u8>,
+    info: NefInfo,
+}
 
-    println!("{}", path.display());
-    println!(
-        "  {} (serial {}), captured {}, orientation {:?}",
-        info.camera.model.as_deref().unwrap_or("unknown camera"),
-        info.camera.serial.as_deref().unwrap_or("unknown"),
-        info.capture_time.map_or("unknown".into(), |t| t
-            .format("%Y-%m-%d %H:%M:%S%.3f")
-            .to_string()),
-        info.orientation,
-    );
-    println!(
-        "  header: {parsed:.2} ms, {} of {} bytes read",
-        reader.bytes,
-        reader.file.metadata()?.len()
-    );
-
-    for preview in &info.previews {
-        let start = Instant::now();
-        let data = preview.read(&mut reader)?;
-        let read = millis(start);
-        let name = format!("{}_{}x{}.jpg", stem(path), preview.width, preview.height);
-        let jpeg = match preview.format {
-            PreviewFormat::Jpeg => data,
-            PreviewFormat::Rgb8 => encode_jpeg(&preview.decode(&data, None)?, 95)?,
-        };
-        fs::write(out.join(&name), &jpeg)?;
-        println!(
-            "  {:>9} {:>9?} {:?}: {:>9} bytes at {:>9}, read {read:.2} ms -> {name}",
-            format!("{}x{}", preview.width, preview.height),
-            preview.kind,
-            preview.format,
-            preview.len,
-            preview.offset,
-        );
+impl LoadedNef<'_> {
+    fn preview_for(&self, long_edge: u32) -> Result<Preview> {
+        let preview = self.info.preview_for(long_edge).context("no preview")?;
+        Ok(*preview)
     }
+}
 
-    let mut nef = NefFile::open(path)?;
-    for (suffix, edge) in [("thumb", THUMBNAIL_EDGE), ("screen", SCREEN_EDGE)] {
-        let start = Instant::now();
-        let img = nef.render(edge)?;
-        let took = millis(start);
-        let name = format!("{}_{suffix}.jpg", stem(path));
-        fs::write(out.join(&name), encode_jpeg(&img, 90)?)?;
-        println!(
-            "  {suffix}: {}x{} upright, read+decode {took:.2} ms -> {name}",
-            img.width, img.height
+fn benchmark_every_file(
+    nef_paths: &[PathBuf],
+    output_directory: &Path,
+    iterations: usize,
+) -> Result<()> {
+    let cache_directory = output_directory.join("bench-cache");
+    let cache = PreviewCache::new(&cache_directory);
+    let mut table = Table::default();
+    for nef_path in nef_paths {
+        let nef = load_nef(nef_path)?;
+        time_header_parsing(&nef, iterations, &mut table)?;
+        time_jpeg_extraction(&nef, iterations, &mut table)?;
+        time_decoding(&nef, iterations, &mut table)?;
+        time_rotation(&nef, iterations, &mut table)?;
+        time_cache(&nef, &cache, iterations, &mut table)?;
+    }
+    fs::remove_dir_all(&cache_directory)?;
+    table.print_markdown(nef_paths);
+    Ok(())
+}
+
+fn load_nef(path: &Path) -> Result<LoadedNef<'_>> {
+    let file_bytes = fs::read(path)?;
+    let info = NefInfo::from_bytes(&file_bytes)?;
+    Ok(LoadedNef {
+        path,
+        file_bytes,
+        info,
+    })
+}
+
+fn time_header_parsing(nef: &LoadedNef, iterations: usize, table: &mut Table) -> Result<()> {
+    table.record(
+        "header parse, slice",
+        median_milliseconds(iterations, || Ok(NefInfo::from_bytes(&nef.file_bytes)?))?,
+    );
+    table.record(
+        "header parse, file (open + parse)",
+        median_milliseconds(iterations, || Ok(NefFile::open(nef.path)?))?,
+    );
+    Ok(())
+}
+
+fn time_jpeg_extraction(nef: &LoadedNef, iterations: usize, table: &mut Table) -> Result<()> {
+    for (preview_name, long_edge) in [("thumbnail", THUMBNAIL_EDGE), ("full", u32::MAX)] {
+        let preview = nef.preview_for(long_edge)?;
+        table.record(
+            format!("extract {preview_name} JPEG, slice (parse + copy)"),
+            median_milliseconds(iterations, || copy_preview_out_of_slice(nef, &preview))?,
+        );
+        table.record(
+            format!("extract {preview_name} JPEG, file (open + parse + read)"),
+            median_milliseconds(iterations, || Ok(NefFile::open(nef.path)?.read(&preview)?))?,
         );
     }
     Ok(())
 }
 
-/// Median wall time in milliseconds, after one unmeasured warm-up.
-fn time<T>(iterations: usize, mut f: impl FnMut() -> Result<T>) -> Result<f64> {
-    black_box(f()?);
-    let mut samples = Vec::with_capacity(iterations);
-    for _ in 0..iterations {
-        let start = Instant::now();
-        black_box(f()?);
-        samples.push(millis(start));
-    }
-    samples.sort_by(f64::total_cmp);
-    Ok(samples[samples.len() / 2])
+fn copy_preview_out_of_slice(nef: &LoadedNef, wanted: &Preview) -> Result<Vec<u8>> {
+    let info = NefInfo::from_bytes(&nef.file_bytes)?;
+    let found = info
+        .previews
+        .iter()
+        .find(|preview| preview.file_offset == wanted.file_offset)
+        .context("no preview")?;
+    Ok(found.slice(&nef.file_bytes)?.to_vec())
 }
 
-/// One row per step, one column per file. Labels must not depend on the file, so that every
-/// file fills every row and the columns stay aligned across camera models.
+fn time_decoding(nef: &LoadedNef, iterations: usize, table: &mut Table) -> Result<()> {
+    let decode_cases = [
+        ("thumbnail", THUMBNAIL_EDGE, Some(THUMBNAIL_EDGE)),
+        ("quick loupe", QUICK_LOUPE_EDGE, None),
+        ("screen", SCREEN_EDGE, Some(SCREEN_EDGE)),
+        ("100%", u32::MAX, None),
+    ];
+    for (case_name, source_long_edge, max_edge) in decode_cases {
+        let jpeg = nef.preview_for(source_long_edge)?.slice(&nef.file_bytes)?;
+        for &backend in Backend::available() {
+            table.record(
+                format!("decode {case_name}, {}", backend.name()),
+                median_milliseconds(iterations, || {
+                    Ok(decode_jpeg_with(backend, jpeg, max_edge)?)
+                })?,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn time_rotation(nef: &LoadedNef, iterations: usize, table: &mut Table) -> Result<()> {
+    for (size_name, long_edge) in [("thumbnail", THUMBNAIL_EDGE), ("screen", SCREEN_EDGE)] {
+        let image = render_from_bytes(&nef.info, &nef.file_bytes, long_edge)?;
+        table.record(
+            format!("rotate 90°, {size_name} (portrait shots only)"),
+            median_milliseconds(iterations, || {
+                Ok(orient(image.clone(), Orientation::Rotate90))
+            })?,
+        );
+    }
+    Ok(())
+}
+
+fn time_cache(
+    nef: &LoadedNef,
+    cache: &PreviewCache,
+    iterations: usize,
+    table: &mut Table,
+) -> Result<()> {
+    let levels = [
+        ("thumbnail", CacheLevel::Thumbnail),
+        ("screen", CacheLevel::Screen),
+    ];
+    for (level_name, level) in levels {
+        let key = CacheKey::for_file(nef.path)?;
+        let image = render_from_bytes(&nef.info, &nef.file_bytes, level.long_edge())?;
+        table.record(
+            format!("cache store {level_name} (encode + write)"),
+            median_milliseconds(iterations, || Ok(cache.put(&key, level, &image)?))?,
+        );
+        table.record(
+            format!("cache hit {level_name} (stat + read + decode)"),
+            median_milliseconds(iterations, || Ok(cache.load_or_render(nef.path, level)?))?,
+        );
+    }
+    Ok(())
+}
+
+fn median_milliseconds<T>(iterations: usize, mut step: impl FnMut() -> Result<T>) -> Result<f64> {
+    black_box(step()?);
+    let mut timings = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = Instant::now();
+        black_box(step()?);
+        timings.push(elapsed_milliseconds(started));
+    }
+    timings.sort_by(f64::total_cmp);
+    Ok(timings[timings.len() / 2])
+}
+
 #[derive(Default)]
 struct Table {
     rows: Vec<(String, Vec<f64>)>,
 }
 
 impl Table {
-    fn add(&mut self, label: impl Into<String>, ms: f64) {
-        let label = label.into();
-        match self.rows.iter_mut().find(|(l, _)| *l == label) {
-            Some((_, values)) => values.push(ms),
-            None => self.rows.push((label, vec![ms])),
+    fn record(&mut self, file_independent_label: impl Into<String>, milliseconds: f64) {
+        let label = file_independent_label.into();
+        match self
+            .rows
+            .iter_mut()
+            .find(|(existing, _)| *existing == label)
+        {
+            Some((_, timings)) => timings.push(milliseconds),
+            None => self.rows.push((label, vec![milliseconds])),
         }
     }
 
-    fn print(&self, files: &[PathBuf]) {
-        let names: Vec<String> = files.iter().map(|f| stem(f)).collect();
-        println!("\n| step (median ms) | {} |", names.join(" | "));
-        println!("|---|{}", "--:|".repeat(names.len()));
-        for (label, values) in &self.rows {
-            let cells: Vec<String> = values
-                .iter()
-                .map(|&v| {
-                    let digits = if v < 1.0 { 3 } else { 1 };
-                    format!("{v:.digits$}")
-                })
-                .collect();
+    fn print_markdown(&self, nef_paths: &[PathBuf]) {
+        let column_names: Vec<String> = nef_paths.iter().map(|path| file_stem_of(path)).collect();
+        println!("\n| step (median ms) | {} |", column_names.join(" | "));
+        println!("|---|{}", "--:|".repeat(column_names.len()));
+        for (label, timings) in &self.rows {
+            let cells: Vec<String> = timings.iter().map(|&timing| table_cell(timing)).collect();
             println!("| {label} | {} |", cells.join(" | "));
         }
     }
 }
 
-fn bench(files: &[PathBuf], out: &Path, n: usize) -> Result<()> {
-    let mut table = Table::default();
-    let cache_dir = out.join("bench-cache");
-    let cache = PreviewCache::new(&cache_dir);
-
-    for path in files {
-        let data = fs::read(path)?;
-        let info = NefInfo::from_bytes(&data)?;
-        let preview =
-            |edge| -> Result<Preview> { Ok(*info.preview_for(edge).context("no preview")?) };
-        // Grid cell, quick loupe, sharp loupe, 100% view. The sizes of the JPEGs these
-        // come from are listed per file above.
-        let thumb = preview(THUMBNAIL_EDGE)?;
-        let quick = preview(1600)?;
-        let screen = preview(SCREEN_EDGE)?;
-        let full = preview(u32::MAX)?;
-
-        table.add(
-            "header parse, slice",
-            time(n, || Ok(NefInfo::from_bytes(&data)?))?,
-        );
-        table.add(
-            "header parse, file (open + parse)",
-            time(n, || Ok(NefFile::open(path)?))?,
-        );
-        for (name, p) in [("thumbnail", thumb), ("full", full)] {
-            table.add(
-                format!("extract {name} JPEG, slice (parse + copy)"),
-                time(n, || {
-                    let info = NefInfo::from_bytes(&data)?;
-                    let found = info.previews.iter().find(|x| x.offset == p.offset);
-                    Ok(found.context("no preview")?.slice(&data)?.to_vec())
-                })?,
-            );
-            table.add(
-                format!("extract {name} JPEG, file (open + parse + read)"),
-                time(n, || Ok(NefFile::open(path)?.read(&p)?))?,
-            );
-        }
-
-        let cases = [
-            ("thumbnail", thumb, Some(THUMBNAIL_EDGE)),
-            ("quick loupe", quick, None),
-            ("screen", screen, Some(SCREEN_EDGE)),
-            ("100%", full, None),
-        ];
-        for (name, p, edge) in cases {
-            let jpeg = p.slice(&data)?;
-            for &backend in Backend::available() {
-                table.add(
-                    format!("decode {name}, {}", backend.name()),
-                    time(n, || Ok(decode_jpeg_with(backend, jpeg, edge)?))?,
-                );
-            }
-        }
-
-        for (name, edge) in [("thumbnail", THUMBNAIL_EDGE), ("screen", SCREEN_EDGE)] {
-            let img = render_from_bytes(&info, &data, edge)?;
-            table.add(
-                format!("rotate 90°, {name} (portrait shots only)"),
-                time(n, || Ok(orient(img.clone(), Orientation::Rotate90)))?,
-            );
-        }
-
-        for (name, level) in [
-            ("thumbnail", CacheLevel::Thumbnail),
-            ("screen", CacheLevel::Screen),
-        ] {
-            let key = cull_preview::CacheKey::for_file(path)?;
-            let img = render_from_bytes(&info, &data, level.long_edge())?;
-            table.add(
-                format!("cache store {name} (encode + write)"),
-                time(n, || Ok(cache.put(&key, level, &img)?))?,
-            );
-            table.add(
-                format!("cache hit {name} (stat + read + decode)"),
-                time(n, || Ok(cache.load_or_render(path, level)?))?,
-            );
-        }
-    }
-
-    fs::remove_dir_all(&cache_dir)?;
-    table.print(files);
-    Ok(())
+fn table_cell(milliseconds: f64) -> String {
+    let decimals = if milliseconds < 1.0 { 3 } else { 1 };
+    format!("{milliseconds:.decimals$}")
 }
