@@ -178,7 +178,7 @@ impl Tiff {
         let ifd_start = self.base + u64::from(offset);
         let entry_count = self.read_entry_count(source, ifd_start)?;
         let entries = self.read_entries(source, ifd_start, entry_count)?;
-        let next_ifd_offset = self.read_next_ifd_offset(source, ifd_start, entry_count);
+        let next_ifd_offset = self.read_next_ifd_offset(source, ifd_start, entry_count)?;
         Ok(Ifd {
             entries,
             next_ifd_offset,
@@ -306,10 +306,14 @@ impl Tiff {
         source: &mut impl Source,
         ifd_start: u64,
         entry_count: u16,
-    ) -> u32 {
+    ) -> Result<u32> {
         let pointer_position = ifd_start + 2 + u64::from(entry_count) * ENTRY_LENGTH as u64;
-        // Some writers truncate the next-IFD pointer, which ends the chain.
-        self.read_u32(source, pointer_position).unwrap_or(0)
+        match self.read_u32(source, pointer_position) {
+            Ok(next_ifd_offset) => Ok(next_ifd_offset),
+            // Some writers truncate the next-IFD pointer, which ends the chain.
+            Err(Error::Corrupt(_)) => Ok(0),
+            Err(read_failure) => Err(read_failure),
+        }
     }
 }
 
