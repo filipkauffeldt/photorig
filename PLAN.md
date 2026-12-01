@@ -107,7 +107,7 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - Default shortcuts are in `cull_core::Keymap::default_bindings()` (from editing-experiment):
   T tag; 0–5 rating; ⌘1–5 labels, ⌘0 clears; G / E / V grid / single / compare; Tab panels;
   ? and F1 shortcut list; ⌘F search; ⌘←/→ rotate; ⌘Z / ⌘⇧Z undo / redo; ⌘I / ⌘K caption /
-  keywords; Ctrl+Space expand; ⌘⇧C / ⌘C copy metadata (default fields), ⌘⇧V / ⌘V paste, ⌘⌥V same as previous (all undoable); ⌘E open in editor; ⌘⌥U upload
+  keywords; Ctrl+Space expand; ⌘⇧C copy metadata (default fields), ⌘⇧V paste, ⌘⌥V same as previous (all undoable); ⌘E open in editor; ⌘⌥U upload
   dialog; ⌘⇧E export; ⌘, settings. Everything is remappable.
 
 ## Settings, external editor, metadata copy/paste, upload dialog
@@ -121,16 +121,16 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - **Open in external editor** (⌘E): opens the selected photos in a configurable app
   (Settings → Editor: app path or command, arguments with `{files}`; default to the OS
   "open with" when unset). Option for which file to send for RAW+JPEG pairs (RAW or JPEG).
-- **Copy / paste metadata:** ⌘⇧C (or ⌘C) copies the focused photo's default field set at once,
+- **Copy / paste metadata:** ⌘⇧C copies the focused photo's default field set at once,
   with no dialog; the default set is configured in Settings → Metadata (initially all IPTC
   fields). It never copies capture time, camera / EXIF data, file names, ratings, labels or
-  tags. ⌘⇧V (or ⌘V) writes the copied fields to every selected photo. Inside a text field ⌘C /
-  ⌘V stay ordinary text copy and paste. A per-copy field picker is deferred; `CopyMetadata`
-  stays unbound until then.
+  tags. ⌘⇧V writes the copied fields to every selected photo. Plain ⌘C / ⌘V are never bound
+  to metadata: they stay text copy and paste. A per-copy field picker is deferred;
+  `CopyMetadata` stays unbound until then.
 - **Same as previous** (⌘⌥V): fills the selected photo(s) with the default field set of the
   photo just before the first selected one in the current sort order, without copying first.
   For captioning a sequence: caption one, step to the next, ⌘⌥V, tweak.
-- **Every paste can be undone.** Each ⌘V, ⌘⇧V or ⌘⌥V is one undo step covering all photos
+- **Every paste can be undone.** Each ⌘⇧V or ⌘⌥V is one undo step covering all photos
   it touched: ⌘Z restores every field it overwrote, exactly as before (sidecars and embedded
   metadata included), and ⌘⇧Z redoes it. After a paste a quiet toast says "Pasted 6 fields to
   12 photos" with an Undo button. Applying a template to existing photos follows the same rule.
