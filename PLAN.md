@@ -194,6 +194,11 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
   tags. ⌘⇧V writes the copied fields to every selected photo. Plain ⌘C / ⌘V are never bound
   to metadata: they stay text copy and paste. A per-copy field picker is deferred;
   `CopyMetadata` stays unbound until then.
+- **Apply template** (⌘T, and an "Apply" button beside the template name in the metadata
+  sidebar's IPTC header): a small picker of saved and recent templates (Photo Mechanic `.xmp` or
+  TOML), mode Replace / Fill empty, applied to every selected photo with codes and variables
+  expanded per photo. One undo step, with the same toast as paste. The picked template becomes
+  the active one used for `≠ template` marks.
 - **Same as previous** (⌘⌥V): fills the selected photo(s) with the default field set of the
   photo just before the first selected one in the current sort order, without copying first.
   For captioning a sequence: caption one, step to the next, ⌘⌥V, tweak.

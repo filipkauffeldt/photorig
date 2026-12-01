@@ -169,6 +169,7 @@ impl Keymap {
             ("alt+left", SaveAndPreviousImage),
             ("mod+shift+c", CopyMetadataDefault),
             ("mod+shift+v", PasteMetadata),
+            ("mod+t", ApplyTemplate),
             ("mod+alt+v", PastePreviousMetadata),
             ("mod+g", Ingest),
             ("mod+o", OpenFolder),
