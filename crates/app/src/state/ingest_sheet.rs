@@ -130,8 +130,19 @@ impl State {
             .collect()
     }
 
+    pub(crate) fn order_for_new_cards(&self) -> Result<IngestOrder, OrderError> {
+        match self.ingest.running_order() {
+            Some(running) => Ok(running.clone()),
+            None => IngestOrder::from_settings(&self.settings),
+        }
+    }
+
+    pub(crate) fn ingest_settings_are_locked(&self) -> bool {
+        self.ingest.running_order().is_some()
+    }
+
     pub(crate) fn ingest_sheet_problem(&self) -> Option<String> {
-        let from_settings = match IngestOrder::from_settings(&self.settings) {
+        let from_settings = match self.order_for_new_cards() {
             Ok(_) | Err(OrderError::NoDestination) => None,
             Err(error) => Some(error.to_string()),
         };
@@ -139,7 +150,7 @@ impl State {
     }
 
     pub(crate) fn can_start_ingest(&self) -> bool {
-        IngestOrder::from_settings(&self.settings).is_ok() && !self.cards_to_ingest().is_empty()
+        self.order_for_new_cards().is_ok() && !self.cards_to_ingest().is_empty()
     }
 
     pub(crate) fn start_ingest(&mut self, transaction: &mut Tx) {
@@ -157,9 +168,10 @@ impl State {
         cards: Vec<Card>,
         transaction: &mut Tx,
     ) -> Result<(), OrderError> {
-        let order = prepare_destination(IngestOrder::from_settings(&self.settings)?, &cards)?;
+        let order = prepare_destination(self.order_for_new_cards()?, &cards)?;
         order.load_metadata_template()?;
         self.ingest.engine()?;
+        self.ingest.remember_session_order(order.clone());
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
         self.begin_card_runs(&order, &cards);

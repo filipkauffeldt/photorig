@@ -627,3 +627,62 @@ fn ingest_has_its_own_settings_tab() {
 
     assert!(app.shows("destination-browse") && app.shows("rename-template"));
 }
+
+#[test]
+fn cards_added_while_ingest_runs_join_it_with_the_settings_it_started_with() {
+    let shoot = Shoot::new();
+    let first = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let second = shoot.card("B", &[("b1.NEF", 3)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&first], &gate);
+    start_ingest(&mut app);
+    app.wait_until("placeholders", |state| {
+        names_still_copying(state).len() == 2
+    });
+    app.runtime.update(|state, _| {
+        state.settings.ingest.folder_template = "{date}".into();
+        state.settings.ingest.verify = true;
+        state.add_card_folder(&second);
+    });
+    app.settle();
+
+    app.command_key('g');
+    app.click("destination-browse");
+    let asked_for_a_destination = app
+        .runtime
+        .resolve_file_dialog(Some(shoot.root.path().into()));
+    app.click("start-ingest");
+    app.wait_until("the second card", |state| {
+        names_still_copying(state).len() == 3
+    });
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert!(asked_for_a_destination.is_err());
+    let destination = crate::state::canonical(&shoot.destination());
+    for name in ["a1.NEF", "a2.NEF", "b1.NEF"] {
+        let landed = &app.state().records[index_of(app.state(), name)].path;
+        assert_eq!(landed.parent(), Some(destination.as_path()), "{name}");
+    }
+}
+
+#[test]
+fn the_sheet_fields_are_free_again_once_every_card_is_done() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    app.command_key('g');
+
+    assert!(!app.state().ingest_settings_are_locked());
+    app.click("destination-browse");
+    assert!(
+        app.runtime
+            .resolve_file_dialog(Some(shoot.root.path().into()))
+            .is_ok()
+    );
+}

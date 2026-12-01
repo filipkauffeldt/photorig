@@ -9,6 +9,7 @@ use crate::theme::{colors, kit, size, space, type_};
 
 pub(crate) fn ingest_fields(state: &State) -> El {
     let defaults = &state.settings.ingest;
+    let locked = state.ingest_settings_are_locked();
     col()
         .w_full()
         .gap(space::XXS)
@@ -18,6 +19,7 @@ pub(crate) fn ingest_fields(state: &State) -> El {
                 defaults.destination.as_deref(),
                 IngestPath::Destination,
                 None,
+                locked,
             ),
         ))
         .child(field_row(
@@ -26,12 +28,13 @@ pub(crate) fn ingest_fields(state: &State) -> El {
                 defaults.backup.as_deref(),
                 IngestPath::Backup,
                 defaults.backup.as_ref().map(|_| "Remove backup"),
+                locked,
             ),
         ))
-        .child(field_row("Folder", folder_template(state)))
-        .child(field_row("Rename", file_name_template(state)))
-        .child(field_row("Template", template_choice(state)))
-        .child(field_row("Verify", verify_switch(state)))
+        .child(field_row("Folder", folder_template(state, locked)))
+        .child(field_row("Rename", file_name_template(state, locked)))
+        .child(field_row("Template", template_choice(state, locked)))
+        .child(field_row("Verify", verify_switch(state, locked)))
 }
 
 fn field_row(name: &'static str, control: El) -> El {
@@ -47,7 +50,12 @@ fn field_row(name: &'static str, control: El) -> El {
         .child(control)
 }
 
-fn path_choice(path: Option<&Path>, which: IngestPath, remove_label: Option<&'static str>) -> El {
+fn path_choice(
+    path: Option<&Path>,
+    which: IngestPath,
+    remove_label: Option<&'static str>,
+    locked: bool,
+) -> El {
     let key = key_of(which);
     let (shown, ink) = match path {
         Some(path) => (path.display().to_string(), colors().text),
@@ -57,6 +65,7 @@ fn path_choice(path: Option<&Path>, which: IngestPath, remove_label: Option<&'st
         IconButton::new(&icons::CLOSE_SMALL)
             .variant(IconButtonVariant::Ghost)
             .label(label)
+            .disabled(locked)
             .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.set_ingest_path(which, None);
@@ -66,6 +75,7 @@ fn path_choice(path: Option<&Path>, which: IngestPath, remove_label: Option<&'st
     });
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
+        .disabled(locked)
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_ingest_path(which, transaction);
@@ -98,21 +108,23 @@ fn key_of(which: IngestPath) -> &'static str {
     }
 }
 
-fn folder_template(state: &State) -> El {
+fn folder_template(state: &State, locked: bool) -> El {
     template_input(
         &state.ingest.form.folder_template,
         "Folder",
         "—",
+        locked,
         |state| &mut state.ingest.form.folder_template,
     )
     .key("folder-template")
 }
 
-fn file_name_template(state: &State) -> El {
+fn file_name_template(state: &State, locked: bool) -> El {
     template_input(
         &state.ingest.form.file_name_template,
         "Rename",
         "{filename}",
+        locked,
         |state| &mut state.ingest.form.file_name_template,
     )
     .key("rename-template")
@@ -122,11 +134,13 @@ fn template_input(
     edit: &TextEdit,
     label: &'static str,
     placeholder: &'static str,
+    locked: bool,
     edited: fn(&mut State) -> &mut TextEdit,
 ) -> El {
     let input = TextInput::new(edit)
         .label(label)
         .placeholder(placeholder)
+        .disabled(locked)
         .width(None)
         .on_edit(edited)
         .on_change(|state: &mut State, _: &mut Tx| state.save_typed_ingest_templates())
@@ -134,10 +148,11 @@ fn template_input(
     el().grow(1.0).min_w(0.0).child(input)
 }
 
-fn template_choice(state: &State) -> El {
+fn template_choice(state: &State, locked: bool) -> El {
     let applies = state.settings.ingest.apply_template;
     let switch = Switch::new(applies)
         .label("Apply template")
+        .disabled(locked)
         .hide_label()
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -168,14 +183,16 @@ fn template_choice(state: &State) -> El {
                 chosen.map(|path| path.as_path()),
                 IngestPath::Template,
                 remove_label,
+                locked,
             )
             .opacity(if applies { 1.0 } else { size::DISABLED }),
         )
 }
 
-fn verify_switch(state: &State) -> El {
+fn verify_switch(state: &State, locked: bool) -> El {
     Switch::new(state.settings.ingest.verify)
         .label("Verify")
+        .disabled(locked)
         .hide_label()
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
