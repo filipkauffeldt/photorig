@@ -265,12 +265,13 @@ Port logic into idiomatic Rust; don't copy its architecture.
 - **F. Live ingest in the app (headline feature):** ingest panel (choose cards and destinations,
   template), wire `cull-ingest` hooks to `cull-preview` and `cull-meta`, grid fills live as files
   land, cull while copying.
-- **G. Metadata UI:** info panel for selected images, template editor, code replacement while
-  typing, copy/paste metadata with field picker.
-- **H. Keymap editor and culling polish:** in-app key binding editor with conflict detection,
-  ratings/labels/tags filters, sort toggle, multi-select.
-- **I. Upload and export UI:** destination presets, send selection, auto-send tagged, export
-  (copy/rename, resized JPEG with metadata).
+- **G. Metadata UI:** the right sidebar's caption and keyword editing exactly as in "Caption and
+  keyword editing", IPTC fields, batch caption, template editor, ⌘⇧C/⌘⇧V field picker.
+- **H. Settings window and culling polish:** the Settings window (all tabs, including the keymap
+  editor with conflict detection), open in external editor, ratings/labels/tags filters, sort
+  toggle, multi-select, auto-advance.
+- **I. Upload dialog and export:** ⌘⌥U upload dialog, destination presets, auto-send tagged,
+  export (copy/rename, resized JPEG with metadata).
 
 ### Wave 3: driven by the owner's testing
 Capture time sync between bodies, compare view, settings, eject, packaging.
