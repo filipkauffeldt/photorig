@@ -209,8 +209,8 @@ Port logic into idiomatic Rust; don't copy its architecture.
 
 - `~/ee-samples/nef/`: four Nikon Z 6 NEFs. **Read-only**: copy into a temp dir before anything
   writes. D5 and D750 samples will be added under the same folder when available.
-- Fake cards: a folder with a `DCIM/` tree. Ingest must accept a folder path as a card, and offer
-  a throttled reader (e.g. `--throttle-mbps 90`) to simulate a slow card.
+- Fake cards: a folder with a `DCIM/` tree. Ingest must accept a folder path as a card. Tests may
+  use a test-only slow reader; production code never rate-limits.
 
 ## Work packages
 
@@ -285,10 +285,10 @@ Port logic into idiomatic Rust; don't copy its architecture.
   depending on those crates: e.g. a `FileProcessor` trait called with the in-memory bytes that
   can return parsed info, a preview JPEG, sidecar bytes, or a transformed JPEG.
 - Never delete or modify anything on a card. Eject is out of scope for now.
-- `cull ingest <card-or-folder>… --dest <dir> [--backup <dir>] [--throttle-mbps N]` prints
+- `cull ingest <card-or-folder>… --dest <dir> [--backup <dir>]` prints
   events as they happen.
 - Done when: three fake cards (copies of the samples, renamed into hundreds of files) ingest at
-  once with throttling, events arrive in filename order per card, a re-run skips everything,
+  once, events arrive in filename order per card, a re-run skips everything,
   and killing it mid-run then re-running completes cleanly.
 
 #### D. `cull-app`: Rune grid and loupe spike (decides whether Rune works for this)
