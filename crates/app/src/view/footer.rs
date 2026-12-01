@@ -3,7 +3,7 @@ use rune::{El, Tx, el, icon, row, spacer, text};
 use rune_kit::{ControlSize, Slider};
 use rune_theme_opencode::icons;
 
-use super::marks::{grouped_thousands, shortcut_chip, tag_square};
+use super::marks::{grouped_thousands, tag_square};
 use crate::settings::ThumbnailsPerRow;
 use crate::state::{State, ViewMode};
 use crate::theme::{colors, kit, size, space, type_};
@@ -30,7 +30,6 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .child(auto_advance_toggle(state))
         .children(slider)
         .child(photo_counts(state))
-        .children(shortcut_chip(state, Action::TogglePanels).map(panels_hint))
 }
 
 fn footer_text(content: String) -> El {
@@ -90,12 +89,4 @@ fn photo_counts(state: &State) -> El {
         .key("counts")
         .font(type_::MONO)
         .color(colors().dim)
-}
-
-fn panels_hint(chip: El) -> El {
-    row()
-        .gap(space::S)
-        .center_y()
-        .child(chip)
-        .child(footer_text("Panels".into()))
 }

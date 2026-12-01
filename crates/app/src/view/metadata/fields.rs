@@ -1,8 +1,7 @@
 use cull_core::Action;
-use rune::{El, KeyEvent, Tx, col, edit_access, row, spacer, text};
+use rune::{El, KeyEvent, Tx, col, edit_access, row, text};
 use rune_kit::{TextArea, TextInput};
 
-use super::super::marks::shortcut_chip;
 use super::{Panel, keywords};
 use crate::metadata::{Field, Shared, field_label, field_slug, is_multiline};
 use crate::state::State;
@@ -57,12 +56,6 @@ fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
 }
 
 fn label_line(panel: &Panel, field: Field) -> El {
-    let shortcut = match field {
-        _ if !panel.edits_one_photo() => None,
-        Field::Description => shortcut_chip(panel.state, Action::FocusCaption),
-        Field::Keywords => shortcut_chip(panel.state, Action::FocusKeywords),
-        _ => None,
-    };
     let template_mark = panel.template_value_where_different(field).map(|expected| {
         template_mark()
             .key(format!("differs-{}", field_slug(field)))
@@ -78,8 +71,6 @@ fn label_line(panel: &Panel, field: Field) -> El {
                 .color(colors().muted),
         )
         .children(template_mark)
-        .child(spacer())
-        .children(shortcut)
 }
 
 pub(super) fn template_mark() -> El {

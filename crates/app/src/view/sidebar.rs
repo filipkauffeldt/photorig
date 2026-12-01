@@ -4,7 +4,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::cards;
-use super::marks::{grouped_thousands, shortcut_chip};
+use super::marks::grouped_thousands;
 use crate::state::{Overlay, RecentFolder, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::queued_upload_count;
@@ -51,14 +51,14 @@ fn navigation(state: &State) -> [El; 3] {
         "nav-ingest",
         &icons::DOWNLOAD,
         "Ingest",
-        shortcut_chip(state, Action::Ingest),
+        None,
         Action::Ingest,
     );
     let search = action_row(
         "nav-search",
         &icons::MAGNIFYING_GLASS,
         "Search",
-        shortcut_chip(state, Action::Search),
+        None,
         Action::Search,
     );
     let uploads = action_row(
@@ -95,7 +95,7 @@ fn settings_row(state: &State) -> El {
         "nav-settings",
         &icons::SETTINGS_GEAR,
         "Settings",
-        shortcut_chip(state, Action::OpenSettings),
+        None,
         Action::OpenSettings,
     );
     highlighted(settings, state.overlay == Overlay::Settings)
