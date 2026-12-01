@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rune::Tx;
@@ -5,6 +6,7 @@ use rune::Tx;
 use super::State;
 use crate::external_editor::{Launch, plan_launch, start_program};
 use crate::facts::is_jpeg;
+use crate::file_ops::file_set_of;
 use crate::settings::PairFile;
 
 impl State {
@@ -18,6 +20,50 @@ impl State {
                 }
             }
         }
+    }
+
+    pub(crate) fn open_selection_with_default_app(&mut self, transaction: &mut Tx) {
+        let files: Vec<PathBuf> = self
+            .action_targets()
+            .into_iter()
+            .filter_map(|index| self.records.get(index))
+            .map(|record| record.path.clone())
+            .collect();
+        self.open_with_system(&files, transaction);
+    }
+
+    pub(crate) fn reveal_selected_in_file_manager(&mut self, transaction: &mut Tx) {
+        let folders: BTreeSet<PathBuf> = self
+            .action_targets()
+            .into_iter()
+            .filter_map(|index| self.records.get(index))
+            .flat_map(file_set_of)
+            .filter_map(|path| path.parent().map(PathBuf::from))
+            .collect();
+        for folder in folders {
+            if let Err(error) = transaction.open_path(&folder) {
+                self.report_problem("Cannot show folder", &error);
+            }
+        }
+    }
+
+    pub(crate) fn copy_selected_paths(&mut self, transaction: &mut Tx) {
+        let targets = self.action_targets();
+        let text = targets
+            .iter()
+            .filter_map(|&index| self.records.get(index))
+            .map(|record| record.path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.is_empty() {
+            return;
+        }
+        transaction.copy(text);
+        let message = match targets.len() {
+            1 => "Copied path".to_owned(),
+            _ => format!("Copied {} paths", targets.len()),
+        };
+        self.show_notice(message);
     }
 
     pub(crate) fn reveal_folder(&mut self, transaction: &mut Tx) {

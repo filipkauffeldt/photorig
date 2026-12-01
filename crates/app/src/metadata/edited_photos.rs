@@ -122,9 +122,9 @@ impl EditedPhotos {
             .map(|open| &mut open.metadata.fields)
     }
 
-    pub(crate) fn commit_edits_since(&mut self, photo: ImageId, before: MetadataFields) {
+    pub(crate) fn commit_edits_since(&mut self, photo: ImageId, before: MetadataFields) -> bool {
         let Some(after) = self.fields(photo).filter(|after| **after != before) else {
-            return;
+            return false;
         };
         let after = after.clone();
         self.history.record(vec![PhotoChange {
@@ -133,6 +133,7 @@ impl EditedPhotos {
             after,
         }]);
         self.save(photo);
+        true
     }
 
     pub(crate) fn write(&mut self, writes: Vec<(ImageId, MetadataFields)>) -> Option<Written> {

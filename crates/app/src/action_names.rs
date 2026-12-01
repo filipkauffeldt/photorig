@@ -45,7 +45,10 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::Ingest, "Ingest"),
     (Action::OpenInEditor, "Open in editor"),
     (Action::OpenUploadDialog, "Upload dialog"),
-    (Action::UploadToDefaultDestination, "Send"),
+    (
+        Action::UploadToDefaultDestination,
+        "Upload to default destination",
+    ),
     (Action::UploadSelection, "Upload selection"),
     (Action::ExportSelection, "Export"),
     (Action::EditMetadata, "Edit metadata"),
@@ -62,6 +65,12 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::ShowShortcuts, "Shortcuts"),
     (Action::OpenSettings, "Settings"),
     (Action::OpenKeymapEditor, "Keyboard settings"),
+    (Action::DeleteSelection, "Delete"),
+    (Action::RenameSelection, "Rename"),
+    (Action::RevealSelection, "Reveal in file manager"),
+    (Action::CopySelectionToFolder, "Copy to folder"),
+    (Action::MoveSelectionToFolder, "Move to folder"),
+    (Action::ShiftCaptureTime, "Shift capture time"),
 ];
 
 pub(crate) fn action_name(action: Action) -> &'static str {

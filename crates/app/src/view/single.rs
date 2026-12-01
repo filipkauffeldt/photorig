@@ -30,6 +30,9 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
         .grow(1.0)
         .min_h(0.0)
         .on_layout(|state: &mut State, rect| state.stage_size = [rect[2], rect[3]])
+        .on_secondary_press(|state: &mut State, press, transaction: &mut Tx| {
+            state.open_photo_menu(state.cursor, press, transaction);
+        })
         .child(picture.unwrap_or_else(|| fitted_picture(state)))
 }
 
@@ -143,6 +146,9 @@ fn filmstrip_frame(state: &State, index: usize, record: &ImageRecord) -> El {
             transaction.instant();
             let mods = transaction.mods();
             state.click(index, mods);
+        })
+        .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
+            state.open_photo_menu(index, press, transaction);
         })
 }
 

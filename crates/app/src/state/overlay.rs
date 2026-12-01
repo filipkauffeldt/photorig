@@ -13,6 +13,9 @@ pub(crate) enum Overlay {
     Settings,
     Ingest,
     QuitConfirmation,
+    ConfirmDelete,
+    Rename,
+    ShiftTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

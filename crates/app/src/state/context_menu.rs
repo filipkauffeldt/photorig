@@ -1,0 +1,130 @@
+use rune::{PointerPress, TextEdit, Tx};
+
+use super::State;
+use crate::state::RecentFolder;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FolderMenu {
+    pub(crate) position: usize,
+    pub(crate) point: (f32, f32),
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RenameWindow {
+    pub(crate) template: TextEdit,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ShiftWindow {
+    pub(crate) backwards: bool,
+    pub(crate) hours: TextEdit,
+    pub(crate) minutes: TextEdit,
+    pub(crate) seconds: TextEdit,
+}
+
+impl Default for ShiftWindow {
+    fn default() -> Self {
+        Self {
+            backwards: false,
+            hours: TextEdit::new("0"),
+            minutes: TextEdit::new("0"),
+            seconds: TextEdit::new("0"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LatestChange {
+    #[default]
+    Metadata,
+    Files,
+}
+
+impl State {
+    pub(crate) fn open_photo_menu(
+        &mut self,
+        index: usize,
+        press: PointerPress,
+        transaction: &mut Tx,
+    ) {
+        if self.placeholders.contains(index) {
+            return;
+        }
+        transaction.instant();
+        if !self.selection.contains(index) {
+            self.click(index, rune::Mods::default());
+        }
+        self.photo_menu = Some((press.x, press.y));
+    }
+
+    pub(crate) fn close_photo_menu(&mut self) {
+        self.photo_menu = None;
+    }
+
+    pub(crate) fn open_folder_menu(&mut self, position: usize, press: PointerPress) {
+        self.folder_menu = Some(FolderMenu {
+            position,
+            point: (press.x, press.y),
+        });
+    }
+
+    pub(crate) fn close_folder_menu(&mut self) {
+        self.folder_menu = None;
+    }
+
+    pub(crate) fn folder_menu_target(&self) -> Option<RecentFolder> {
+        let menu = self.folder_menu.as_ref()?;
+        self.recent_folders.get(menu.position).cloned()
+    }
+
+    pub(crate) fn reveal_folder_menu_target(&mut self, transaction: &mut Tx) {
+        let Some(folder) = self.folder_menu_target() else {
+            return;
+        };
+        if let Err(error) = transaction.open_path(&folder.path) {
+            self.report_problem("Cannot show folder", &error);
+        }
+    }
+
+    pub(crate) fn remove_folder_menu_target_from_list(&mut self) {
+        let Some(folder) = self.folder_menu_target() else {
+            return;
+        };
+        self.settings
+            .recent_folders
+            .retain(|path| *path != folder.path);
+        self.save_settings();
+        self.refresh_recent_folders();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use crate::state::tests::five_column_state;
+
+    #[test]
+    fn removing_a_folder_from_the_list_drops_only_that_entry() {
+        let root = tempfile::tempdir().unwrap();
+        let folders: Vec<PathBuf> = ["match", "sub", "other"]
+            .iter()
+            .map(|name| root.path().join(name))
+            .collect();
+        for folder in &folders {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let mut state = five_column_state(1);
+        state.settings.recent_folders = folders.clone();
+        state.refresh_recent_folders();
+
+        state.open_folder_menu(1, rune::PointerPress { x: 10.0, y: 10.0 });
+        state.remove_folder_menu_target_from_list();
+
+        assert_eq!(
+            state.settings.recent_folders,
+            [folders[0].clone(), folders[2].clone()]
+        );
+        assert_eq!(state.recent_folders.len(), 2);
+    }
+}

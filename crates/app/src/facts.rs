@@ -29,7 +29,13 @@ pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
         true => read_jpeg_exif(path),
         false => read_raw_header(path),
     };
-    info.map(facts_from).unwrap_or_default()
+    let mut facts = info.map(facts_from).unwrap_or_default();
+    if !is_jpeg(path)
+        && let Some(shifted) = cull_meta::sidecar_capture_time(path)
+    {
+        facts.capture_time = Some(shifted);
+    }
+    facts
 }
 
 pub(crate) fn synthetic_capture_facts(index: u32) -> CaptureFacts {

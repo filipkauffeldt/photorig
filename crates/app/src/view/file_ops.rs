@@ -1,0 +1,298 @@
+use rune::{El, Tx, col, el, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, SegmentedControl, TextInput};
+use rune_theme_opencode::icons;
+
+use crate::state::State;
+use crate::theme::{colors, field_kit, kit, size, space, type_};
+
+pub(super) fn delete_dialog(state: &State) -> El {
+    let subject = match state.delete_count() {
+        1 => "1 photo".to_owned(),
+        count => format!("{count} photos"),
+    };
+    col()
+        .key("delete-sheet")
+        .w(size::CONFIRM_DIALOG)
+        .px(space::XXL)
+        .py(space::L)
+        .gap(space::L)
+        .fill(colors().sheet)
+        .border(size::HAIRLINE, colors().line_strong)
+        .radius(size::SHEET_RADIUS)
+        .child(title_row("Delete", "close-delete"))
+        .child(text(subject).font(type_::BODY).color(colors().text))
+        .child(delete_footer())
+}
+
+fn delete_footer() -> El {
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_overlay();
+        })
+        .build(kit())
+        .key("cancel-delete");
+    let confirm = Button::new("Delete")
+        .variant(ButtonVariant::Contrast)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.confirm_delete(transaction);
+        })
+        .build(kit())
+        .key("confirm-delete");
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .gap(space::L)
+        .center_y()
+        .child(spacer())
+        .child(cancel)
+        .child(confirm)
+}
+
+pub(super) fn rename_dialog(state: &State) -> El {
+    let single = state.rename_edits_one_photo();
+    let field_label = match single {
+        true => "Name",
+        false => "Template",
+    };
+    let input = TextInput::new(&state.rename_window.template)
+        .label(field_label)
+        .placeholder("{filenamebase}")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.rename_window.template)
+        .on_change(|_: &mut State, _: &mut Tx| {})
+        .build(field_kit())
+        .key("rename-template");
+    col()
+        .key("rename-sheet")
+        .w(size::CONFIRM_DIALOG)
+        .px(space::XXL)
+        .py(space::L)
+        .gap(space::L)
+        .fill(colors().sheet)
+        .border(size::HAIRLINE, colors().line_strong)
+        .radius(size::SHEET_RADIUS)
+        .child(title_row("Rename", "close-rename"))
+        .child(input)
+        .children((!single).then(|| rename_preview(state)))
+        .child(rename_footer())
+}
+
+fn rename_preview(state: &State) -> El {
+    let rows = state
+        .rename_preview()
+        .into_iter()
+        .map(|(old, new)| {
+            row()
+                .w_full()
+                .gap(space::M)
+                .center_y()
+                .child(
+                    text(old)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
+                        .font(type_::MONO)
+                        .color(colors().dim),
+                )
+                .child(
+                    text(new)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
+                        .font(type_::MONO)
+                        .color(colors().text),
+                )
+        })
+        .collect::<Vec<_>>();
+    let hidden = state.rename_target_count() > rows.len();
+    col()
+        .key("rename-preview")
+        .gap(space::XXS)
+        .children(rows)
+        .children(hidden.then(|| text("…").font(type_::MONO).color(colors().dim)))
+}
+
+fn rename_footer() -> El {
+    let confirm = Button::new("Rename")
+        .variant(ButtonVariant::Contrast)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.apply_rename(transaction);
+        })
+        .build(kit())
+        .key("confirm-rename");
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_overlay();
+        })
+        .build(kit())
+        .key("cancel-rename");
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .gap(space::L)
+        .center_y()
+        .child(spacer())
+        .child(cancel)
+        .child(confirm)
+}
+
+pub(super) fn shift_time_dialog(state: &State) -> El {
+    let sign = match state.shift_goes_backwards() {
+        true => 1,
+        false => 0,
+    };
+    let direction = SegmentedControl::new(&["+", "−"], Some(sign))
+        .label("Direction")
+        .fit()
+        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
+            transaction.instant();
+            state.set_shift_direction(picked == 1);
+        })
+        .build(crate::theme::segmented_kit());
+    let offset_row = row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .gap(space::L)
+        .center_y()
+        .child(
+            el().w(size::SETTINGS_LABEL)
+                .child(text("Offset").font(type_::BODY).color(colors().muted)),
+        )
+        .child(direction)
+        .child(number_input(
+            "shift-hours",
+            "Hours",
+            &state.shift_window.hours,
+            |state| &mut state.shift_window.hours,
+        ))
+        .child(number_input(
+            "shift-minutes",
+            "Minutes",
+            &state.shift_window.minutes,
+            |state| &mut state.shift_window.minutes,
+        ))
+        .child(number_input(
+            "shift-seconds",
+            "Seconds",
+            &state.shift_window.seconds,
+            |state| &mut state.shift_window.seconds,
+        ));
+    col()
+        .key("shift-sheet")
+        .w(size::CONFIRM_DIALOG)
+        .px(space::XXL)
+        .py(space::L)
+        .gap(space::L)
+        .fill(colors().sheet)
+        .border(size::HAIRLINE, colors().line_strong)
+        .radius(size::SHEET_RADIUS)
+        .child(title_row("Shift capture time", "close-shift-time"))
+        .child(offset_row)
+        .child(shift_preview(state))
+        .child(shift_footer(state))
+}
+
+fn number_input(
+    key: &'static str,
+    label: &'static str,
+    edit: &rune::TextEdit,
+    edited: fn(&mut State) -> &mut rune::TextEdit,
+) -> El {
+    TextInput::new(edit)
+        .label(label)
+        .width(Some(size::SHIFT_FIELD))
+        .on_edit(edited)
+        .on_change(|_: &mut State, _: &mut Tx| {})
+        .build(field_kit())
+        .key(key)
+}
+
+fn shift_preview(state: &State) -> El {
+    let rows = state
+        .shifted_time_preview()
+        .map(|(before, after)| vec![shift_row("Now", before), shift_row("After", after)])
+        .unwrap_or_else(|| {
+            vec![
+                row().w_full().h(size::SETTINGS_ROW).center_y().child(
+                    text("No capture time")
+                        .font(type_::BODY)
+                        .color(colors().dim),
+                ),
+            ]
+        });
+    col().key("shift-preview").gap(space::XXS).children(rows)
+}
+
+fn shift_row(label: &'static str, time: chrono::NaiveDateTime) -> El {
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .gap(space::L)
+        .center_y()
+        .child(
+            el().w(size::SETTINGS_LABEL)
+                .child(text(label).font(type_::BODY).color(colors().muted)),
+        )
+        .child(
+            text(time.format("%Y-%m-%d %H:%M:%S").to_string())
+                .font(type_::MONO)
+                .color(colors().text),
+        )
+}
+
+fn shift_footer(state: &State) -> El {
+    let can_shift = state.shift_target_count() > 0 && state.shift_offset_seconds() != 0;
+    let count = match state.shift_target_count() {
+        1 => "1 photo".to_owned(),
+        count => format!("{count} photos"),
+    };
+    let mut confirm = Button::new(format!("Shift {count}")).variant(ButtonVariant::Contrast);
+    if can_shift {
+        confirm = confirm.on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.apply_shift_capture_time(transaction);
+        });
+    }
+    let confirm = confirm.build(kit()).key("confirm-shift");
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_overlay();
+        })
+        .build(kit())
+        .key("cancel-shift");
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .gap(space::L)
+        .center_y()
+        .child(spacer())
+        .child(cancel)
+        .child(confirm.opacity(if can_shift { 1.0 } else { size::DISABLED }))
+}
+
+fn title_row(title: &'static str, close_key: &'static str) -> El {
+    let close = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Close")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_overlay();
+        })
+        .build(kit())
+        .key(close_key);
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .center_y()
+        .child(text(title).font(type_::TITLE).color(colors().text))
+        .child(spacer())
+        .child(close)
+}

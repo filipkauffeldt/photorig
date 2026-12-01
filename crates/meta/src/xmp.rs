@@ -205,6 +205,8 @@ const LABEL_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Label");
 const TAGGED_PROPERTY: PropertySpec = simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "Tagged");
 const ORIENTATION_PROPERTY: PropertySpec = simple(TIFF_NAMESPACE, "tiff", "Orientation");
 
+pub const EXIF_NAMESPACE: &str = "http://ns.adobe.com/exif/1.0/";
+
 pub fn parse_xmp(packet: &str) -> crate::error::Result<XmlElement> {
     parse_document(packet)
 }
@@ -318,6 +320,27 @@ fn field_texts(fields: &MetadataFields, field: FieldName) -> Vec<String> {
         Some(FieldValue::List(items)) => items,
         _ => Vec::new(),
     }
+}
+
+pub(crate) fn set_simple_date(
+    document: &mut XmlElement,
+    namespace: &'static str,
+    prefix: &'static str,
+    local: &'static str,
+    value: &str,
+) {
+    let spec = simple(namespace, prefix, local);
+    remove_property(document, spec);
+    append_property(document, spec, vec![value.to_owned()]);
+}
+
+pub(crate) fn simple_date_text(
+    document: &XmlElement,
+    namespace: &'static str,
+    local: &'static str,
+) -> Option<String> {
+    let spec = simple(namespace, "", local);
+    property_texts(document, spec).into_iter().next()
 }
 
 fn assign_field(fields: &mut MetadataFields, field: FieldName, texts: Vec<String>) {

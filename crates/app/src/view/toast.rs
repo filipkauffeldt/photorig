@@ -18,5 +18,5 @@ pub(super) fn toast(state: &State) -> Option<El> {
 
 fn undo(state: &mut State, transaction: &mut Tx) {
     transaction.instant();
-    state.undo_from_toast();
+    state.undo_from_toast(transaction);
 }
