@@ -70,6 +70,8 @@ fn comparing_one_photo_pairs_it_with_the_next() {
     assert_eq!(app.state().view_mode, ViewMode::Grid);
 }
 
+const TYPICAL_FILE_NAME_WIDTH: f32 = 80.0;
+
 fn rect_of(app: &Harness, key: &str) -> [f32; 4] {
     app.runtime
         .elements()
@@ -106,6 +108,20 @@ fn portrait_photos_get_narrow_frames_whose_marks_stay_inside() {
     let [dot_left, _, dot_width, _] = rect_of(&app, "strip-dot3");
     assert!(dot_left - (stars_left + stars_width) >= 3.0);
     assert!(mark_left - (dot_left + dot_width) >= 3.0);
+}
+
+#[test]
+fn a_typical_file_name_keeps_its_room_beside_five_stars_and_a_label() {
+    let mut app = synthetic(20);
+    app.click("c0");
+    app.type_text("5");
+    app.command_key('1');
+
+    let [name_left, _, name_width, _] = rect_of(&app, "name0");
+    let [marks_left, _, _, _] = rect_of(&app, "marks0");
+
+    assert!(name_width >= TYPICAL_FILE_NAME_WIDTH, "{name_width}");
+    assert!(marks_left >= name_left + name_width);
 }
 
 #[test]

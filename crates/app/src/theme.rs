@@ -236,6 +236,7 @@ pub(crate) mod type_ {
     pub(crate) const SMALL: TextStyle = sans(11.5);
     pub(crate) const CAPTION_BOX: TextStyle = sans(13.0).lh(20.0);
     pub(crate) const STARS: TextStyle = sans(10.0).tracking(1.0);
+    pub(crate) const CELL_STARS: TextStyle = sans(8.0).tracking(-0.5);
     pub(crate) const SMALL_STARS: TextStyle = sans(7.0).tracking(-1.0);
     pub(crate) const TITLE: TextStyle = TextStyle::new(14.0, 500.0);
     pub(crate) const MONO: TextStyle = sans(11.0).mono();

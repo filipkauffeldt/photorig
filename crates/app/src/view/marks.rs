@@ -1,5 +1,5 @@
 use cull_core::{Action, ColorLabel};
-use rune::{El, Icon, el, icon, row, text};
+use rune::{El, Icon, TextStyle, el, icon, row, text};
 use rune_kit::Keybind;
 
 use crate::state::State;
@@ -46,6 +46,14 @@ pub(super) fn rating_stars(rating: u8) -> El {
         MOST_STARS.saturating_sub(rating),
         colors().line_strong,
     ))
+}
+
+pub(super) fn earned_stars(rating: u8, style: TextStyle) -> Option<El> {
+    (rating > 0).then(|| {
+        text("★".repeat(usize::from(rating)))
+            .font(style)
+            .color(colors().text)
+    })
 }
 
 pub(super) fn shortcut_chip(state: &State, action: Action) -> Option<El> {

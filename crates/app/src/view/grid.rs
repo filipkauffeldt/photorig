@@ -1,11 +1,11 @@
 use cull_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 
-use super::marks::{cover, label_dot, rating_stars, speaker_mark, tag_square};
+use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square};
 use super::picture::turned_picture;
 use crate::settings::ThumbnailsPerRow;
 use crate::state::{GridLayout, Placeholder, PointerPosition, State, grid_row_key};
-use crate::theme::{colors, size, space, type_};
+use crate::theme::{colors, size, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 
@@ -191,12 +191,13 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
     let caption = row()
         .w_full()
         .h(size::CAPTION)
-        .gap(space::S)
+        .gap(size::MARKS_GAP)
         .center_y()
         .child(
             text(state.image_name(index))
+                .key(format!("name{index}"))
                 .grow(1.0)
-                .truncate()
+                .truncate_middle()
                 .font(type_::MONO)
                 .color(ink)
                 .group_color(colors().text),
@@ -207,7 +208,13 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
                 .font(type_::SMALL)
                 .color(colors().dim),
         ),
-        None => caption.children(culling_marks(index, record)),
+        None => caption.child(
+            row()
+                .key(format!("marks{index}"))
+                .gap(size::MARKS_GAP)
+                .center_y()
+                .children(culling_marks(index, record)),
+        ),
     }
 }
 
@@ -224,7 +231,7 @@ fn culling_marks(index: usize, record: &ImageRecord) -> impl Iterator<Item = El>
         .voice_memo
         .is_some()
         .then(|| speaker_mark(size::MEMO_MARK).key(format!("memo{index}")));
-    let stars = (record.rating.0 > 0).then(|| rating_stars(record.rating.0));
+    let stars = earned_stars(record.rating.0, type_::CELL_STARS);
     let dot = record.label.map(label_dot);
     [memo, stars, dot, Some(tag_square(record.tagged))]
         .into_iter()
