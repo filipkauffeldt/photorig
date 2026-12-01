@@ -50,10 +50,11 @@ view). Match them.
   border. All content lives in one raised sheet (~`#161617`) with ~12 px rounded corners and a
   hairline border, inset 8 px from the window edge. Inside the sheet: a header row (breadcrumb
   `Library / <folder>`, filter pills, sort, a Grid/Single/Compare segmented control), the body,
-  and a muted footer (folder path, counts, hints).
+  and a muted footer (folder path, counts).
 - **No superfluous copy.** No explanatory sentences, helper text, empty-state essays or
   labels that repeat what is visible. Short nouns for labels ("Caption", "Keywords"), counts as
-  numbers, key hints as small chips only where they teach a shortcut. If an element needs a
+  numbers. **No keyboard shortcut hints anywhere in the UI** (no `Ctrl+G` chips, no `Tab Panels`
+  footer hint): shortcuts live only in the ? / F1 overlay and Settings → Keyboard. If an element needs a
   sentence to be understood, redesign the element. Status text is terse ("copying", "3 / 1,248").
 - **Very little colour.** Grey surfaces with no tint. White is the only accent: selection
   outline, filled tag square, active pill and segment, primary button, progress fill. Colour
@@ -75,8 +76,8 @@ view). Match them.
   portrait frames are narrower, with no filled boxes or black gaps beside them. The metadata sidebar sits on
   the right.
 - **Metadata sidebar (right, inside the sheet, hairline divider):** filename, stars, label,
-  tag; Taken / Camera / Exposure rows; Caption (filled rounded box, ⌘I hint chip); Keywords
-  (rounded chips with ✕, then an inline "Add keyword…" field, ⌘K hint); IPTC fields as filled
+  tag; Taken / Camera / Exposure rows; Caption (filled rounded box); Keywords
+  (rounded chips with ✕, then an inline "Add keyword…" field); IPTC fields as filled
   rounded inputs, with the active template name. When a code was replaced, a quiet hint line
   shows `=code= → replacement` and "⌘Z undoes".
 - **Tab** hides both side panels and leaves the full-width grid or photo.
