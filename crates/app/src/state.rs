@@ -12,38 +12,32 @@ use rune::{Pixels, Tx};
 use crate::decode::Item;
 use crate::keys::Keys;
 use crate::loader::{Loader, LoupeEvent, ThumbCache};
+use crate::theme::{size, space};
 
-/// Cells are at least this wide; they stretch to fill the row.
-const CELL_TARGET: f32 = 190.0;
-/// Space left and right of the grid.
-pub const GRID_PAD: f32 = 8.0;
-/// A cell's height beyond its picture.
-pub const CELL_CHROME: f32 = 32.0;
 /// How many viewports of thumbnails stay decoded on each side of the visible rows. Must exceed
 /// the rows Rune keeps mounted (two viewports of overscan), or they would lose their handles.
 const RETAIN_VIEWPORTS: usize = 3;
 
-/// Grid geometry for a given viewport width.
+/// Grid geometry for a given viewport width. Cells are square, gutters included.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
     pub columns: usize,
-    pub cell_width: f32,
+    /// A cell's width and height, gutter included.
+    pub cell: f32,
     pub picture_height: f32,
-    pub row_height: f32,
 }
 
 impl Layout {
     pub fn for_width(width: f32) -> Self {
-        let inner = (width - 2.0 * GRID_PAD).max(CELL_TARGET);
-        let columns = (inner / CELL_TARGET) as usize;
-        let cell_width = (inner / columns as f32).floor();
-        // 3:2, the shape of the cameras' frames, inside the cell's padding.
-        let picture_height = ((cell_width - 14.0) * 2.0 / 3.0).round();
+        let inner = (width - 2.0 * size::GRID_PAD).max(size::CELL_MIN);
+        let columns = (inner / size::CELL_MIN) as usize;
+        let cell = (inner / columns as f32).floor();
+        // The gutter and the inset around the picture, on both sides, and the caption.
+        let picture_height = cell - 4.0 * space::XS - size::CAPTION;
         Self {
             columns,
-            cell_width,
+            cell,
             picture_height,
-            row_height: picture_height + CELL_CHROME,
         }
     }
 }
@@ -55,6 +49,8 @@ pub struct LoupeImage {
 }
 
 pub struct State {
+    /// The folder shown.
+    pub title: String,
     pub records: Vec<ImageRecord>,
     pub loader: Arc<Loader>,
     pub thumbs: ThumbCache,
@@ -96,6 +92,7 @@ impl State {
             })
             .collect();
         Self {
+            title: "Synthetic".into(),
             records,
             loader,
             thumbs: ThumbCache::default(),
@@ -160,7 +157,7 @@ impl State {
         }
     }
 
-    fn close_loupe(&mut self, tx: &mut Tx) {
+    pub fn close_loupe(&mut self, tx: &mut Tx) {
         self.loupe_open = false;
         self.zoomed = false;
         self.loupe.clear();
@@ -205,6 +202,13 @@ impl State {
         self.loader.want_loupe(&work);
     }
 
+    pub fn set_zoom(&mut self, zoomed: bool, tx: &mut Tx) {
+        self.zoomed = zoomed;
+        if zoomed {
+            self.center_zoom(tx);
+        }
+    }
+
     /// Scrolls the 100% view to the middle of the image.
     fn center_zoom(&self, tx: &mut Tx) {
         let Some((width, height)) = self.loupe.get(&self.cursor).and_then(|i| i.size) else {
@@ -224,12 +228,10 @@ impl State {
         let mut changed = false;
         for event in self.loader.take_events() {
             match event {
-                LoupeEvent::Preview { .. } => {}
                 LoupeEvent::Full {
                     index,
                     width,
                     height,
-                    ..
                 } => {
                     if let Some(image) = self.loupe.get_mut(&index) {
                         image.size = Some((width, height));
@@ -297,12 +299,7 @@ impl State {
             LabelClear => record.label = None,
             OpenLoupe if !self.loupe_open => self.open_loupe(),
             CloseLoupe if self.loupe_open => self.close_loupe(tx),
-            ZoomToggle if self.loupe_open => {
-                self.zoomed = !self.zoomed;
-                if self.zoomed {
-                    self.center_zoom(tx);
-                }
-            }
+            ZoomToggle if self.loupe_open => self.set_zoom(!self.zoomed, tx),
             _ => return false,
         }
         true

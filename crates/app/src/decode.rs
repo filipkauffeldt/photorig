@@ -249,53 +249,103 @@ pub fn orient(image: Rgba, orientation: Orientation) -> Rgba {
     }
 }
 
-/// A numbered gradient: cheap, distinct per index, with fine stripes so scaling is visible.
-fn synthetic(n: u32, width: u32, height: u32) -> Rgba {
-    let hue = (n.wrapping_mul(47) % 360) as f32 / 60.0;
-    let channel = |shift: f32| -> f32 {
-        let k = (hue + shift) % 6.0;
-        0.75 - 0.5 * (k.min(4.0 - k).clamp(0.0, 1.0))
+/// A generated landscape: muted sky, sun and two ridges, varied by `n`, with `n` in a corner.
+/// Every seventh image is upright, so the grid shows both shapes.
+fn synthetic(n: u32, long: u32, short: u32) -> Rgba {
+    let (width, height) = if n % 7 == 3 {
+        (short, long)
+    } else {
+        (long, short)
     };
-    let base = [channel(5.0), channel(3.0), channel(1.0)];
-    // A row is computed once per shade band and copied, so a 24 MP frame stays cheap.
-    let band = |shade: f32| -> Vec<u8> {
+    // A cheap deterministic spread of values in 0..1.
+    let random = |salt: u32| {
+        let x = n
+            .wrapping_mul(2_654_435_761)
+            .wrapping_add(salt.wrapping_mul(40_503));
+        ((x ^ (x >> 15)).wrapping_mul(2_246_822_519) >> 24) as f32 / 255.0
+    };
+    type Rgb = [f32; 3];
+    let mix = |a: Rgb, b: Rgb, t: f32| -> Rgb { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+    const SKIES: [(Rgb, Rgb); 5] = [
+        ([92.0, 120.0, 156.0], [196.0, 204.0, 210.0]),
+        ([70.0, 82.0, 122.0], [222.0, 168.0, 132.0]),
+        ([120.0, 136.0, 148.0], [200.0, 200.0, 196.0]),
+        ([38.0, 52.0, 82.0], [128.0, 130.0, 156.0]),
+        ([104.0, 150.0, 172.0], [224.0, 214.0, 188.0]),
+    ];
+    const LANDS: [Rgb; 4] = [
+        [82.0, 96.0, 70.0],
+        [112.0, 94.0, 70.0],
+        [66.0, 84.0, 92.0],
+        [90.0, 78.0, 88.0],
+    ];
+    let (top, horizon) = SKIES[(random(1) * 4.99) as usize];
+    let land = LANDS[(random(2) * 3.99) as usize];
+    let far = mix(land, horizon, 0.45);
+    let near = mix(land, [20.0, 22.0, 24.0], 0.45);
+
+    // The height of each ridge, per column, as a fraction from the top.
+    let ridge = |base: f32, swing: f32, salt: u32| -> Vec<u32> {
+        let (phase, waves) = (random(salt) * 6.3, 3.0 + random(salt + 1) * 5.0);
         (0..width)
-            .flat_map(|x| {
-                let stripe = if (x * 24 / width) % 2 == 0 { 1.0 } else { 0.9 };
-                let v = shade * stripe * 255.0;
-                [
-                    (base[0] * v) as u8,
-                    (base[1] * v) as u8,
-                    (base[2] * v) as u8,
-                    255,
-                ]
+            .map(|x| {
+                let u = x as f32 / width as f32;
+                let y = base
+                    + swing * (u * waves + phase).sin()
+                    + swing * 0.4 * (u * waves * 2.7 + phase).sin();
+                (y * height as f32) as u32
             })
             .collect()
     };
-    let bands: Vec<Vec<u8>> = (0..64).map(|i| band(1.0 - i as f32 / 110.0)).collect();
+    let far_ridge = ridge(0.58 + random(3) * 0.1, 0.07, 4);
+    let near_ridge = ridge(0.76 + random(6) * 0.08, 0.05, 7);
+
+    let sun = [
+        (0.15 + random(9) * 0.7) * width as f32,
+        (0.2 + random(10) * 0.28) * height as f32,
+    ];
+    let radius = short as f32 * 0.075;
+
     let mut data = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
-        data.extend_from_slice(&bands[(y * 64 / height) as usize]);
+        let v = y as f32 / height as f32;
+        let sky = mix(top, horizon, (v / 0.68).min(1.0));
+        let shade = |c: Rgb| mix(c, [16.0, 18.0, 20.0], (v - 0.55).max(0.0));
+        let (far, near) = (shade(far), shade(near));
+        let dy = y as f32 - sun[1];
+        for x in 0..width {
+            let column = x as usize;
+            let color = if y >= near_ridge[column] {
+                near
+            } else if y >= far_ridge[column] {
+                far
+            } else {
+                let dx = x as f32 - sun[0];
+                if dx.abs() < radius && dx * dx + dy * dy < radius * radius {
+                    [244.0, 232.0, 208.0]
+                } else {
+                    sky
+                }
+            };
+            data.extend_from_slice(&[color[0] as u8, color[1] as u8, color[2] as u8, 255]);
+        }
     }
     let mut image = Rgba {
         width,
         height,
         data,
     };
-    draw_number(&mut image, n);
+    draw_number(&mut image, n, short / 70);
     image
 }
 
-/// Draws `n` in the middle with a 3×5 pixel font.
-fn draw_number(image: &mut Rgba, n: u32) {
+/// Writes `n` near the lower left in a 3×5 pixel font of `unit`-sized dots.
+fn draw_number(image: &mut Rgba, n: u32, unit: u32) {
     const DIGITS: [u16; 10] = [
         0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71111, 0o75757, 0o75717,
     ];
-    let text = format!("{n:05}");
-    let unit = image.width / 30;
-    let left = (image.width - unit * (text.len() as u32 * 4 - 1)) / 2;
-    let top = (image.height - unit * 5) / 2;
-    for (i, c) in text.bytes().enumerate() {
+    let (left, top) = (unit * 5, image.height.saturating_sub(unit * 10));
+    for (i, c) in format!("{n:05}").bytes().enumerate() {
         let glyph = DIGITS[(c - b'0') as usize];
         for row in 0..5 {
             for col in 0..3 {
@@ -306,7 +356,7 @@ fn draw_number(image: &mut Rgba, n: u32) {
                 let y0 = top + row * unit;
                 for y in y0..y0 + unit {
                     let at = ((y * image.width + x0) * 4) as usize;
-                    image.data[at..at + unit as usize * 4].fill(255);
+                    image.data[at..at + unit as usize * 4].fill(200);
                 }
             }
         }

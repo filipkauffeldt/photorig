@@ -848,6 +848,7 @@ dependencies = [
  "fast_image_resize 5.5.0",
  "memchr",
  "rune",
+ "rune-kit",
  "tempfile",
  "wgpu",
  "zune-core",
@@ -3120,6 +3121,17 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=502c90e114b24169758089b31e6cfccba8ded608#502c90e114b24169758089b31e6cfccba8ded608"
+dependencies = [
+ "icu_normalizer",
+ "rune",
+ "rune-motion",
+ "unicode-segmentation",
 ]
 
 [[package]]

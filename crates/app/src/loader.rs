@@ -20,20 +20,15 @@ use crate::decode::{Item, Rgba};
 
 const LOUPE_WORKERS: usize = 3;
 
-/// News about a loupe image, for `poll`. Thumbnails need none: their handles wake the window.
+/// News about a loupe image, for `poll`. Pictures need none to appear (their handles wake the
+/// window); this is for what the view must know, such as the size 100% zoom lays out.
 #[derive(Debug)]
 pub enum LoupeEvent {
-    /// The medium-size preview is showing.
-    Preview {
-        index: usize,
-        took: Duration,
-    },
     /// The full image was decoded; its mipmaps follow into the handle.
     Full {
         index: usize,
         width: u32,
         height: u32,
-        took: Duration,
     },
     Failed {
         index: usize,
@@ -160,7 +155,6 @@ impl Loader {
     }
 
     fn decode_inline(&self, index: usize, pixels: &Pixels) {
-        let started = Instant::now();
         match self.shared.items[index].full() {
             Ok(image) => {
                 let (width, height) = (image.width, image.height);
@@ -175,7 +169,6 @@ impl Loader {
                     index,
                     width,
                     height,
-                    took: started.elapsed(),
                 });
             }
             Err(error) => self.shared.push(LoupeEvent::Failed {
@@ -293,15 +286,10 @@ fn loupe_worker(shared: &Shared) {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         };
-        let started = Instant::now();
         let item = &shared.items[index];
         let result = (|| -> anyhow::Result<()> {
             if let Some(preview) = item.preview()? {
                 pixels.set(preview.width, preview.height, preview.data);
-                shared.push(LoupeEvent::Preview {
-                    index,
-                    took: started.elapsed(),
-                });
             }
             // The cursor may have moved on while the preview decoded.
             if !lock(&shared.loupe).wanted.contains(&index) {
@@ -314,7 +302,6 @@ fn loupe_worker(shared: &Shared) {
                 index,
                 width,
                 height,
-                took: started.elapsed(),
             });
             Ok(())
         })();
@@ -420,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_loupe_image_gets_a_preview_then_the_full_picture() {
+    fn a_loupe_image_arrives_at_full_size() {
         let loader = Loader::new(synthetic(1), false);
         let pixels = Pixels::new();
 
@@ -429,9 +416,15 @@ mod tests {
         let mut events = Vec::new();
         wait_for("full image", || {
             events.extend(loader.take_events());
-            pixels.size() == (6048, 4024)
-                && events.iter().any(|e| matches!(e, LoupeEvent::Full { .. }))
+            pixels.size() == (6048, 4024) && !events.is_empty()
         });
-        assert!(matches!(events[0], LoupeEvent::Preview { index: 0, .. }));
+        assert!(matches!(
+            events[0],
+            LoupeEvent::Full {
+                index: 0,
+                width: 6048,
+                height: 4024
+            }
+        ));
     }
 }

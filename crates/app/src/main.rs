@@ -8,7 +8,7 @@
 //! ```
 //!
 //! App flags: `--folder <dir>`, `--synthetic <count>`, `--keymap <file>`, `--prefetch <n>`,
-//! `--bench`. Scenes for `--scene`: `marked`, `loupe`, `zoom`, `placeholders`.
+//! `--bench`, `--bench-scale <device pixels per point>`. Scenes for `--scene`: `marked`, `loupe`, `zoom`, `placeholders`.
 
 mod app;
 mod bench;
@@ -17,6 +17,7 @@ mod embedded;
 mod keys;
 mod loader;
 mod state;
+mod theme;
 mod view;
 
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options> {
             "--keymap" => options.keymap = Some(PathBuf::from(value()?)),
             "--prefetch" => options.prefetch = value()?.parse().context("--prefetch")?,
             "--bench" => options.bench = true,
+            "--bench-scale" => options.bench_scale = value()?.parse().context("--bench-scale")?,
             _ => {}
         }
     }
