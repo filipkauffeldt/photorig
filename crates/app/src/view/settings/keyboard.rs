@@ -1,6 +1,6 @@
 use cull_core::Action;
 use rune::{Chord, El, ScrollSpec, Tx, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, ScrollBar, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, TextInput};
 
 use crate::action_names::{NAMED_ACTIONS, action_name};
 use crate::state::{Capture, State};
@@ -26,7 +26,6 @@ pub(super) fn keyboard_settings(state: &State) -> El {
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .scroll_bar(kit())
                 .children(rows),
         )
 }

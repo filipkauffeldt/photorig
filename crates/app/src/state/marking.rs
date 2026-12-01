@@ -77,7 +77,15 @@ impl State {
         if let Some(next) = advance_to {
             self.move_cursor(next, transaction);
         }
-        self.refresh_order(transaction);
+        self.refilter_after_marking(transaction);
+    }
+
+    fn refilter_after_marking(&mut self, transaction: &mut Tx) {
+        match self.filter.filters_marks() {
+            true => self.refresh_order(transaction),
+            false if self.view_mode == ViewMode::Grid => self.reveal_cursor_in_grid(transaction),
+            false => {}
+        }
     }
 
     fn auto_advance_target(&self, targets: &[usize]) -> Option<usize> {

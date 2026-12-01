@@ -1,5 +1,6 @@
 mod decode_cost;
 mod harness;
+mod list_changes;
 mod loupe;
 mod report;
 
@@ -19,6 +20,7 @@ pub(crate) fn run(options: &Options) -> Result<(), AppError> {
     report_grid_at_rest(&mut harness)?;
     report_scrolling(&mut harness)?;
     report_sweep_of_every_row(&mut harness)?;
+    list_changes::report(&mut harness)?;
     loupe::report(&mut harness)?;
     decode_cost::report(options)
 }

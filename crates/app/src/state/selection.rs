@@ -115,11 +115,10 @@ impl State {
                 .into_iter()
                 .filter(|&index| index < self.records.len()),
         );
-        self.adopt(self.cursor, selection);
+        self.save_open_field_and_adopt(self.cursor, selection);
     }
 
-    // Every cursor and selection change goes through here, so an open field is saved first.
-    pub(crate) fn adopt(&mut self, cursor: usize, selection: Selection) {
+    pub(crate) fn save_open_field_and_adopt(&mut self, cursor: usize, selection: Selection) {
         let cursor = self.cursor_belonging_to(&selection, cursor);
         if cursor == self.cursor && selection.has_same_members(&self.selection) {
             self.selection = selection;

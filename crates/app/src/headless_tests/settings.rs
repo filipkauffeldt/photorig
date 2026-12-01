@@ -30,6 +30,34 @@ fn settings_open_from_the_shortcut_and_the_sidebar_and_close_on_escape() {
 }
 
 #[test]
+fn the_action_list_stays_inside_the_dialog_and_scrolls() {
+    let mut app = synthetic(5);
+    open_keyboard_tab(&mut app);
+    let rect = |app: &Harness, key: &str| {
+        app.runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+
+    let [_, dialog_top, _, dialog_height] = rect(&app, "settings");
+    let [left, list_top, width, list_height] = rect(&app, "bindings");
+    assert!(list_top + list_height <= dialog_top + dialog_height);
+    let row_before = app.position("row-NextImage");
+    app.runtime.wheel_xy(
+        left + width / 2.0,
+        list_top + list_height / 2.0,
+        0.0,
+        -300.0,
+    );
+    app.settle();
+
+    assert!(app.position("row-NextImage").1 < row_before.1);
+}
+
+#[test]
 fn rebinding_a_key_applies_at_once_and_is_saved() {
     let mut app = synthetic(5);
     open_keyboard_tab(&mut app);

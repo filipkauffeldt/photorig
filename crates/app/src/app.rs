@@ -45,7 +45,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     // `headless_run` only answers from `init` on, and a one-frame `--snap` needs inline decode.
     let is_headless_run = rune::tooling::headless_run().is_some();
     let mut config = config_files_for(options, is_headless_run);
-    let (settings, settings_problem) = load_settings(&mut config);
+    let (settings, settings_problem) = load_settings_or_stop_saving_them(&mut config);
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));
     let mut state = State::new(items, loader, load_keys(&config), WINDOW.0);
     if let Some(file) = &config.sidebar_layout {
@@ -111,8 +111,9 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
     config
 }
 
-// A file that does not parse is left alone: nothing is saved over it.
-fn load_settings(config: &mut ConfigFiles) -> (Settings, Option<SettingsError>) {
+fn load_settings_or_stop_saving_them(
+    config: &mut ConfigFiles,
+) -> (Settings, Option<SettingsError>) {
     match config.load_settings() {
         Ok(settings) => (settings, None),
         Err(error) => {

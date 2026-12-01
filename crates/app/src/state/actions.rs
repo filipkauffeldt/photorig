@@ -125,7 +125,7 @@ impl State {
     fn select_none(&mut self) {
         let mut selection = self.selection.clone();
         selection.clear();
-        self.adopt(self.cursor, selection);
+        self.save_open_field_and_adopt(self.cursor, selection);
     }
 
     fn select_tagged(&mut self) {

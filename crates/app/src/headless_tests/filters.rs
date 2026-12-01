@@ -78,6 +78,18 @@ fn a_photo_that_leaves_the_filter_hands_the_cursor_to_the_next_one() {
 }
 
 #[test]
+fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
+    let mut app = synthetic(40);
+    app.click("c3");
+
+    app.click("filter-tagged");
+    assert!(app.state().order.is_empty());
+    app.click("filter-all");
+
+    assert_eq!((app.state().cursor, app.selected()), (3, vec![3]));
+}
+
+#[test]
 fn counts_follow_the_marks_and_the_filter() {
     let mut app = marked_app();
 

@@ -186,7 +186,7 @@ impl State {
 
     pub(crate) fn select(&mut self, index: usize) {
         if index < self.image_count() {
-            self.adopt(index, Selection::only(index));
+            self.save_open_field_and_adopt(index, Selection::only(index));
         }
     }
 
@@ -207,18 +207,18 @@ impl State {
     pub(crate) fn extend_selection_to(&mut self, index: usize) {
         let mut selection = self.selection.clone();
         selection.extend_to(index, &self.order);
-        self.adopt(index, selection);
+        self.save_open_field_and_adopt(index, selection);
     }
 
     fn toggle_selected(&mut self, index: usize) {
         let mut selection = self.selection.clone();
         selection.toggle(index);
-        self.adopt(index, selection);
+        self.save_open_field_and_adopt(index, selection);
     }
 
     pub(crate) fn focus(&mut self, index: usize) {
         if index < self.image_count() {
-            self.adopt(index, self.selection.clone());
+            self.save_open_field_and_adopt(index, self.selection.clone());
         }
     }
 
@@ -260,7 +260,7 @@ impl State {
     fn keep_selection_around_the_cursor(&mut self) {
         if !self.selection.contains(self.cursor) {
             let cursor = self.cursor;
-            self.adopt(cursor, Selection::only(cursor));
+            self.save_open_field_and_adopt(cursor, Selection::only(cursor));
         }
     }
 
@@ -330,17 +330,21 @@ impl State {
         let mut selection = self.selection.clone();
         selection.retain_visible(&self.order);
         if self.order.contains(self.cursor) {
-            self.adopt(self.cursor, selection);
+            let came_back_into_view = !previous.contains(self.cursor);
+            if came_back_into_view && selection.is_empty() {
+                selection = Selection::only(self.cursor);
+            }
+            self.save_open_field_and_adopt(self.cursor, selection);
             return;
         }
         let Some(survivor) = self.order.nearest_survivor(previous, self.cursor) else {
-            self.adopt(self.cursor, selection);
+            self.save_open_field_and_adopt(self.cursor, selection);
             return;
         };
         if selection.is_empty() {
             selection = Selection::only(survivor);
         }
-        self.adopt(survivor, selection);
+        self.save_open_field_and_adopt(survivor, selection);
     }
 
     fn reload_or_leave_single_view(&mut self, transaction: &mut Tx) {
