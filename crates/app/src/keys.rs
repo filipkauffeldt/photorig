@@ -10,6 +10,12 @@ pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool 
         Action::SaveAndNextImage | Action::SaveAndPreviousImage => {
             matches!(event.key, Key::Text(_))
         }
+        Action::Rate0
+        | Action::Rate1
+        | Action::Rate2
+        | Action::Rate3
+        | Action::Rate4
+        | Action::Rate5 => !is_alt_chord(event),
         _ => !is_shortcut_chord(event) || is_text_editing_command(event),
     }
 }
@@ -21,6 +27,10 @@ fn is_shortcut_chord(event: &KeyEvent) -> bool {
         Key::Text(text) => text == " " && event.mods.ctrl && !event.mods.alt,
         _ => false,
     }
+}
+
+fn is_alt_chord(event: &KeyEvent) -> bool {
+    event.mods.alt && !event.mods.ctrl
 }
 
 fn is_text_editing_command(event: &KeyEvent) -> bool {
@@ -267,5 +277,29 @@ mod tests {
         assert_eq!(type_text(&broken, "t"), Some(Action::ToggleTag));
         assert_eq!(bad_chord.problems.len(), 1);
         assert_eq!(type_text(&bad_chord, "t"), Some(Action::ToggleTag));
+    }
+
+    #[test]
+    fn alt_digits_rate_from_inside_a_text_field_and_plain_digits_stay_text() {
+        let digit = |mods: rune::Mods| KeyEvent {
+            key: Key::Text("3".into()),
+            mods,
+        };
+        let alt = rune::Mods {
+            alt: true,
+            ..rune::Mods::default()
+        };
+        let alt_gr = rune::Mods {
+            alt: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        };
+
+        assert!(!belongs_to_a_text_field(&digit(alt), Action::Rate3));
+        assert!(belongs_to_a_text_field(
+            &digit(rune::Mods::default()),
+            Action::Rate3
+        ));
+        assert!(belongs_to_a_text_field(&digit(alt_gr), Action::Rate3));
     }
 }

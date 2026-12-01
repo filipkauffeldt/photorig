@@ -194,3 +194,49 @@ fn a_template_chosen_in_settings_marks_differences_until_it_is_removed() {
     assert!(!app.shows("differs-headline"));
     assert!(!app.saved_settings().contains("metadata_template"));
 }
+
+fn alt() -> Mods {
+    Mods {
+        alt: true,
+        ..Mods::default()
+    }
+}
+
+#[test]
+fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
+    let mut app = synthetic(5);
+    app.command_key('i');
+    app.type_text("Kick");
+    let typed = app
+        .state()
+        .inspector
+        .editor(Field::Description)
+        .text
+        .text
+        .clone();
+
+    app.key_with(Key::Text("3".into()), alt());
+    app.key_with(Key::Text("0".into()), alt());
+    app.key_with(Key::Text("4".into()), alt());
+
+    assert_eq!(app.state().records[0].rating, Rating(4));
+    assert_eq!(app.state().focused_field(), Some(Field::Description));
+    let after = app
+        .state()
+        .inspector
+        .editor(Field::Description)
+        .text
+        .text
+        .clone();
+    assert_eq!(after, typed);
+    app.type_text("5");
+    assert_eq!(app.state().records[0].rating, Rating(4));
+    let with_five = app
+        .state()
+        .inspector
+        .editor(Field::Description)
+        .text
+        .text
+        .clone();
+    assert_eq!(with_five.len(), typed.len() + 1);
+}

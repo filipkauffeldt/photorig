@@ -1,4 +1,3 @@
-use cull_core::ColorLabel;
 use rune::Key;
 
 use super::*;
@@ -19,14 +18,14 @@ fn marked_app() -> Harness {
 }
 
 #[test]
-fn filter_pills_combine_and_all_clears_them() {
+fn the_checkboxes_combine_and_all_checks_everything_again() {
     let mut app = marked_app();
 
-    app.click("filter-tagged");
+    app.click("filter-untagged");
     assert_eq!(app.state().order.visible(), [1, 2]);
-    app.click("filter-rated");
+    app.click("filter-star-0");
     assert_eq!(app.state().order.visible(), [1]);
-    app.click("filter-tagged");
+    app.click("filter-untagged");
     assert_eq!(app.state().order.visible(), [1, 4]);
     app.click("filter-all");
 
@@ -34,24 +33,38 @@ fn filter_pills_combine_and_all_clears_them() {
 }
 
 #[test]
-fn label_filters_show_any_of_the_chosen_colours() {
+fn unchecking_a_colour_hides_only_that_colour_and_no_label_hides_the_unlabelled() {
     let mut app = marked_app();
 
     app.click("filter-red");
-    assert_eq!(app.state().order.visible(), [2]);
-    app.click("filter-green");
+    assert_eq!(app.state().order.len(), 39);
+    assert!(!app.state().order.contains(2));
+    app.click("filter-red");
+    app.click("filter-no-label");
+    assert_eq!(app.state().order.visible(), [2, 4]);
+    app.click("filter-red");
 
-    assert_eq!(
-        app.state().filter.labels,
-        [ColorLabel::Red, ColorLabel::Green]
-    );
+    assert_eq!(app.state().order.visible(), [4]);
+}
+
+#[test]
+fn switching_a_group_off_shows_everything_and_switching_it_on_restores_its_boxes() {
+    let mut app = marked_app();
+    app.click("filter-no-label");
+    assert_eq!(app.state().order.visible(), [2, 4]);
+
+    app.click("filter-labels");
+    assert_eq!(app.state().order.len(), 40);
+    assert!(app.shows("filter-no-label"));
+    app.click("filter-labels");
+
     assert_eq!(app.state().order.visible(), [2, 4]);
 }
 
 #[test]
 fn navigation_and_the_filmstrip_stay_inside_the_filter() {
     let mut app = marked_app();
-    app.click("filter-tagged");
+    app.click("filter-untagged");
     app.press(Key::Home);
 
     app.press(Key::Right);
@@ -66,7 +79,7 @@ fn navigation_and_the_filmstrip_stay_inside_the_filter() {
 #[test]
 fn a_photo_that_leaves_the_filter_hands_the_cursor_to_the_next_one() {
     let mut app = marked_app();
-    app.click("filter-tagged");
+    app.click("filter-untagged");
     app.click("c1");
 
     app.type_text("t");
@@ -82,7 +95,7 @@ fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
     let mut app = synthetic(40);
     app.click("c3");
 
-    app.click("filter-tagged");
+    app.click("filter-untagged");
     assert!(app.state().order.is_empty());
     app.click("filter-all");
 
@@ -93,7 +106,7 @@ fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
 fn counts_follow_the_marks_and_the_filter() {
     let mut app = marked_app();
 
-    app.click("filter-tagged");
+    app.click("filter-untagged");
 
     assert!(app.shows_text("2 / 40 photos · 2 tagged · 1 selected"));
 }

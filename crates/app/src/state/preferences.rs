@@ -3,13 +3,34 @@ use std::path::PathBuf;
 use rune::Tx;
 
 use super::State;
-use crate::settings::{PairFile, SortOrder};
+use crate::settings::{PairFile, PanelEdge, SortOrder};
+use crate::theme::size;
 
 impl State {
     pub(crate) fn save_settings(&mut self) {
         if let Err(error) = self.config.save_settings(&self.settings) {
             self.report_problem("Settings not saved", &error);
         }
+    }
+
+    pub(crate) fn panel_length(&self, edge: PanelEdge) -> f32 {
+        self.settings.panels.length_of(edge)
+    }
+
+    pub(crate) fn resize_panel(&mut self, edge: PanelEdge, length: f32) {
+        self.settings.panels.set_length(edge, length);
+    }
+
+    pub(crate) fn reset_panel(&mut self, edge: PanelEdge) {
+        self.resize_panel(edge, edge.default_length());
+    }
+
+    pub(crate) fn keep_panel_sizes(&mut self) {
+        self.save_settings();
+    }
+
+    pub(crate) fn filmstrip_frame_height(&self) -> f32 {
+        self.panel_length(PanelEdge::Filmstrip) - (size::STRIP - size::STRIP_FRAME)
     }
 
     pub(crate) fn toggle_both_panels(&mut self, transaction: &mut Tx) {

@@ -11,6 +11,7 @@ mod ingest_messages;
 mod ingest_sheet;
 mod inspector;
 mod loupe;
+mod mark_filter;
 mod marking;
 mod metadata_commands;
 mod metadata_sources;
@@ -39,7 +40,7 @@ use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
-use crate::settings::Settings;
+use crate::settings::{PanelEdge, Settings};
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
@@ -52,6 +53,7 @@ pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::{Loupe, ZoomStep};
+pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use order::Order;
 pub(crate) use overlay::{Capture, Overlay, SettingsTab, SettingsWindow};
 pub(crate) use placeholders::{Placeholder, Placeholders};
@@ -205,10 +207,10 @@ impl State {
         let panels = self.settings.panels;
         let mut width = self.grid.width;
         if !panels.sidebar {
-            width -= size::SIDEBAR - size::INSET;
+            width -= self.panel_length(PanelEdge::Sidebar) - size::INSET;
         }
         if !panels.metadata {
-            width -= size::INSPECTOR + size::HAIRLINE;
+            width -= self.panel_length(PanelEdge::Metadata) + size::HANDLE;
         }
         width
     }

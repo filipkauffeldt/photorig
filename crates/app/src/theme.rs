@@ -139,6 +139,10 @@ pub(crate) fn field_kit() -> &'static Kit {
 
 pub(crate) mod size {
     pub(crate) const INSET: f32 = 8.0;
+    pub(crate) const HANDLE: f32 = 7.0;
+    pub(crate) const SIDEBAR_LENGTHS: std::ops::RangeInclusive<f32> = 170.0..=420.0;
+    pub(crate) const INSPECTOR_LENGTHS: std::ops::RangeInclusive<f32> = 260.0..=560.0;
+    pub(crate) const STRIP_LENGTHS: std::ops::RangeInclusive<f32> = 118.0..=320.0;
     pub(crate) const SHEET_RADIUS: f32 = 12.0;
     pub(crate) const SIDEBAR: f32 = 232.0;
     pub(crate) const INSPECTOR: f32 = 330.0;
@@ -181,6 +185,8 @@ pub(crate) mod size {
     pub(crate) const STRIP_MEMO_MARK: f32 = 10.0;
 
     pub(crate) const DOT_BUTTON: f32 = 22.0;
+    pub(crate) const FILTER_CELL: f32 = 18.0;
+    pub(crate) const UNCHECKED: f32 = 0.3;
     pub(crate) const SEARCH_FIELD: f32 = 180.0;
     pub(crate) const SLIDER: f32 = 96.0;
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);

@@ -4,6 +4,8 @@ use rune::{El, SurfaceFit, Tx, col, el, row, spacer};
 use super::grid::selection_outline;
 use super::marks::{cover, earned_stars, speaker_mark};
 use super::picture::{shown_aspect, turned_picture};
+use super::resize_handle::resize_handle;
+use crate::settings::PanelEdge;
 use crate::state::State;
 use crate::theme::{self, colors, size, space, type_};
 
@@ -14,6 +16,7 @@ pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El
         .min_w(0.0)
         .h_full()
         .child(stage(state, zoomed, display_scale))
+        .child(resize_handle(PanelEdge::Filmstrip))
         .child(filmstrip(state))
 }
 
@@ -70,7 +73,7 @@ fn filmstrip(state: &State) -> El {
     row()
         .key("filmstrip")
         .w_full()
-        .h(size::STRIP)
+        .h(state.panel_length(PanelEdge::Filmstrip))
         .px(size::SHEET_PAD)
         .gap(size::STRIP_GAP)
         .center_y()
@@ -85,7 +88,7 @@ fn filmstrip(state: &State) -> El {
 
 fn frame_width(state: &State, index: usize) -> f32 {
     let aspect = shown_aspect(state, index).clamp(size::STRIP_NARROWEST, size::STRIP_WIDEST);
-    (size::STRIP_FRAME * aspect).round()
+    (state.filmstrip_frame_height() * aspect).round()
 }
 
 fn filmstrip_window(state: &State) -> Vec<usize> {
@@ -144,15 +147,13 @@ fn filmstrip_frame(state: &State, index: usize, record: &ImageRecord) -> El {
 }
 
 fn filmstrip_picture(state: &State, index: usize, width: f32) -> El {
-    let frame = el()
-        .w(width)
-        .h(size::STRIP_FRAME)
-        .radius(size::IMAGE_RADIUS);
+    let frame_height = state.filmstrip_frame_height();
+    let frame = el().w(width).h(frame_height).radius(size::IMAGE_RADIUS);
     let texture = state.thumbnails.any_texture(index, &state.loader);
     let turns = state.turns_of(index);
     let picture = match texture.size() {
         (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),
-        _ => turned_picture(&texture, turns, width, size::STRIP_FRAME),
+        _ => turned_picture(&texture, turns, width, frame_height),
     };
     frame.child(picture)
 }

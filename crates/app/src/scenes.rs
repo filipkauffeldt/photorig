@@ -5,6 +5,7 @@ use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::ingest::{CardRun, Media};
 use crate::metadata::{Field, FoldedGroup};
+use crate::settings::PanelEdge;
 use crate::state::{Placeholder, SettingsTab, State};
 
 type Scene = (&'static str, fn(&mut State));
@@ -34,6 +35,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("ingesting", show_ingest_under_way),
     ("memo", show_voice_memo),
     ("quit", show_quit_question),
+    ("resized", show_resized_panels),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -125,7 +127,7 @@ fn show_zoomed_single_view(state: &mut State) {
 
 fn show_filtered_grid(state: &mut State) {
     mark_the_first_photos(state);
-    state.filter.rated_only = true;
+    (0..=2).for_each(|stars| state.filter.marks.stars.toggle(stars));
     state.refresh_order(&mut Tx::default());
     state.select(state.order.first().unwrap_or(0));
 }
@@ -249,6 +251,16 @@ fn give_voice_memos(state: &mut State, indices: &[usize]) {
             record.voice_memo = Some(record.path.with_extension("WAV"));
         }
     }
+}
+
+fn show_resized_panels(state: &mut State) {
+    state.settings.panels.set_length(PanelEdge::Sidebar, 280.0);
+    state.settings.panels.set_length(PanelEdge::Metadata, 400.0);
+    state
+        .settings
+        .panels
+        .set_length(PanelEdge::Filmstrip, 190.0);
+    show_filmstrip_marks(state);
 }
 
 fn show_quit_question(state: &mut State) {

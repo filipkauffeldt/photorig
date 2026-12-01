@@ -4,10 +4,12 @@ mod footer;
 mod grid;
 mod header;
 mod ingest;
+mod mark_filters;
 mod marks;
 mod metadata;
 mod picture;
 mod quit;
+mod resize_handle;
 mod settings;
 mod shortcuts;
 mod sidebar;
@@ -16,6 +18,9 @@ mod toast;
 
 use rune::{El, col, el, row};
 
+use resize_handle::resize_handle;
+
+use crate::settings::PanelEdge;
 use crate::state::{Overlay, State, ViewMode};
 use crate::theme::{colors, size};
 
@@ -33,8 +38,20 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
     el().w_full()
         .h_full()
         .child(backdrop.child(sheet(state, display_scale)))
+        .children(sidebar_handle(state))
         .children(overlay(state))
         .children(toast::toast(state))
+}
+
+fn sidebar_handle(state: &State) -> Option<El> {
+    let seam = state.panel_length(PanelEdge::Sidebar);
+    let handle = resize_handle(PanelEdge::Sidebar).pin(
+        Some(seam - size::HANDLE / 2.0),
+        Some(size::INSET),
+        None,
+        Some(size::INSET),
+    );
+    state.settings.panels.sidebar.then_some(handle)
 }
 
 fn overlay(state: &State) -> Option<El> {
@@ -77,6 +94,6 @@ fn sheet_body(state: &State, display_scale: f32) -> El {
     if !state.settings.panels.metadata || state.focused_index().is_none() {
         return body;
     }
-    body.child(el().w(size::HAIRLINE).h_full().fill(colors().line))
+    body.child(resize_handle(PanelEdge::Metadata))
         .child(metadata::metadata_sidebar(state))
 }
