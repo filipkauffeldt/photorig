@@ -65,6 +65,9 @@ view). Match them.
   Generous gutters. Caption line under each image: filename in mono (dim; bright when selected),
   stars, label dot, tag square. Selection is a 2 px white outline with a 3 px offset. Files
   still copying show as plain raised placeholders labelled "copying".
+- **Voice memos:** a photo with a memo shows a small speaker mark on its cell and filmstrip
+  frame. In single view a play button (and a remappable key) plays it; playback never blocks
+  culling.
 - **Single view:** the photo fits the stage, with a filmstrip below (current frame outlined,
   others dimmed). Every filmstrip frame shows the same marks as a grid cell, small: tag square,
   stars and colour-label dot, on a slim line under the frame (or a subtle overlay at the
@@ -272,7 +275,10 @@ Port logic into idiomatic Rust; don't copy its architecture.
   in-flight files per card).
 - Destination layout and renaming with variables (`{date}`, `{camera}`, `{card}`, `{seq}`,
   `{filename}`), sequence numbers that continue across cards in one session, collision safety.
-- RAW+JPEG pairs (same basename) become one record.
+- RAW+JPEG pairs (same basename) become one record. A WAV voice memo with the same basename
+  (Nikon `DSC_0001.WAV`) is copied with it and attached as `ImageRecord::voice_memo`.
+- Everything in `DCIM` is copied, videos included, through a streaming path for large files.
+  Ingest is never throttled; read and write as fast as the hardware allows.
 - Ledger in SQLite (`rusqlite` with the `bundled` feature) keyed by card identity + relative path
   + size + mtime: re-inserting a card copies only new files; an interrupted ingest resumes.
 - Hooks so wave 2 can plug in preview extraction and metadata writing without `cull-ingest`
