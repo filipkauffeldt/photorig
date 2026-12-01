@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
@@ -34,9 +35,9 @@ pub(crate) enum AppError {
     GpuWait { reason: String },
 }
 
-pub(crate) fn describe(error: &AppError) -> String {
+pub(crate) fn describe(error: &dyn Error) -> String {
     let mut description = error.to_string();
-    let mut cause = std::error::Error::source(error);
+    let mut cause = error.source();
     while let Some(underlying) = cause {
         description = format!("{description}: {underlying}");
         cause = underlying.source();

@@ -1,0 +1,148 @@
+use cull_core::{Action, ImageId, MetadataFields};
+use cull_meta::{FieldSelection, copy_metadata, paste_metadata};
+use rune::Tx;
+
+use super::State;
+use crate::metadata::Written;
+
+impl State {
+    pub(super) fn apply_metadata_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
+        match action {
+            Action::SaveAndNextImage => self.save_and_move_to(self.cursor + 1, transaction),
+            Action::SaveAndPreviousImage => {
+                self.save_and_move_to(self.cursor.saturating_sub(1), transaction)
+            }
+            Action::FocusCaption => self.focus_caption(),
+            Action::FocusKeywords => self.focus_keywords(),
+            Action::ExpandCodes => self.expand_focused_field(),
+            Action::CopyMetadataDefault => self.copy_current_metadata(),
+            Action::PasteMetadata => self.paste_copied_metadata(),
+            Action::PastePreviousMetadata => self.paste_previous_metadata(),
+            Action::Undo => self.undo_metadata(),
+            Action::Redo => self.redo_metadata(),
+            _ => false,
+        }
+    }
+
+    fn save_and_move_to(&mut self, wanted: usize, transaction: &mut Tx) -> bool {
+        let field_to_return_to = self.focused_field();
+        self.commit_open_field();
+        let target = wanted.min(self.image_count() - 1);
+        if target == self.cursor {
+            return true;
+        }
+        self.move_cursor(target, transaction);
+        if let Some(field) = field_to_return_to {
+            self.focus_field(field);
+        }
+        true
+    }
+
+    fn copy_current_metadata(&mut self) -> bool {
+        self.copied_metadata = self
+            .current_fields()
+            .map(|fields| copy_metadata(fields, &default_copy_set()));
+        self.copied_metadata.is_some()
+    }
+
+    fn paste_copied_metadata(&mut self) -> bool {
+        let Some(copied) = self.copied_metadata.clone() else {
+            return false;
+        };
+        self.paste_onto_selection(&copied)
+    }
+
+    fn paste_previous_metadata(&mut self) -> bool {
+        self.commit_typing();
+        let first_selected = self.selected_indices().first().copied();
+        let Some(previous) = first_selected.and_then(|index| index.checked_sub(1)) else {
+            return false;
+        };
+        let Some(photo) = self.open_metadata(previous) else {
+            return false;
+        };
+        let Some(source) = self.metadata.fields(photo) else {
+            return false;
+        };
+        let copied = copy_metadata(source, &default_copy_set());
+        self.paste_onto_selection(&copied)
+    }
+
+    fn paste_onto_selection(&mut self, copied: &MetadataFields) -> bool {
+        self.commit_typing();
+        let targets: Vec<ImageId> = self
+            .selected_indices()
+            .into_iter()
+            .filter_map(|index| self.open_metadata(index))
+            .collect();
+        let writes = targets
+            .into_iter()
+            .filter_map(|photo| {
+                let current = self.metadata.fields(photo)?;
+                let pasted = paste_metadata(copied, current, &default_copy_set());
+                Some((photo, pasted.fields))
+            })
+            .collect();
+        let written = self.metadata.write(writes);
+        self.refresh_inspector();
+        let Some(written) = written else {
+            return false;
+        };
+        self.show_undo_toast(pasted_message(written), written.step);
+        true
+    }
+
+    fn undo_metadata(&mut self) -> bool {
+        self.commit_typing();
+        let Some(photo) = self.current_photo() else {
+            return false;
+        };
+        let undone = self.metadata.undo_latest_on(photo);
+        self.refresh_after_history_change(undone)
+    }
+
+    fn redo_metadata(&mut self) -> bool {
+        self.commit_typing();
+        let Some(photo) = self.current_photo() else {
+            return false;
+        };
+        let redone = self.metadata.redo_latest_on(photo);
+        self.refresh_after_history_change(redone)
+    }
+
+    pub(crate) fn undo_from_toast(&mut self) {
+        let Some(step) = self.toast.take().and_then(|toast| toast.undo) else {
+            return;
+        };
+        self.commit_typing();
+        let undone = self.metadata.undo_step(step);
+        self.refresh_after_history_change(undone);
+    }
+
+    fn refresh_after_history_change(&mut self, changed: bool) -> bool {
+        self.refresh_inspector();
+        if changed {
+            self.dismiss_undo_toast();
+        }
+        changed
+    }
+}
+
+fn default_copy_set() -> FieldSelection {
+    FieldSelection::all()
+}
+
+fn pasted_message(written: Written) -> String {
+    format!(
+        "Pasted {} to {}",
+        counted(written.field_count, "field"),
+        counted(written.photo_count, "photo")
+    )
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    match count {
+        1 => format!("1 {noun}"),
+        _ => format!("{count} {noun}s"),
+    }
+}

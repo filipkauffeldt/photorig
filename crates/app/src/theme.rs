@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use cull_core::ColorLabel;
 use rune::color::hex;
 use rune::{Color, TextStyle};
-use rune_kit::{KeybindMetrics, Kit, SegmentedMetrics};
+use rune_kit::{FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, TextAreaMetrics};
 
 pub(crate) use rune_theme_opencode::{FAMILIES, FONTS};
 
@@ -108,6 +108,23 @@ pub(crate) fn segmented_kit() -> &'static Kit {
     &KIT
 }
 
+pub(crate) fn field_kit() -> &'static Kit {
+    static KIT: LazyLock<Kit> = LazyLock::new(|| {
+        let mut fields = kit().clone();
+        fields.metrics.text_area = Some(TextAreaMetrics {
+            style: type_::CAPTION_BOX,
+            padding: space::M,
+        });
+        fields.metrics.field = Some(FieldMetrics {
+            padding_x: space::M,
+            radius: size::FIELD_RADIUS,
+            ..FieldMetrics::kit(&fields)
+        });
+        fields
+    });
+    &KIT
+}
+
 pub(crate) mod size {
     pub(crate) const INSET: f32 = 8.0;
     pub(crate) const SHEET_RADIUS: f32 = 12.0;
@@ -146,9 +163,11 @@ pub(crate) mod size {
 
     pub(crate) const FIELD: f32 = 30.0;
     pub(crate) const FIELD_RADIUS: f32 = 7.0;
-    pub(crate) const BOX_RADIUS: f32 = 9.0;
     pub(crate) const CHIP: f32 = 24.0;
     pub(crate) const CHIP_RADIUS: f32 = 6.0;
+    pub(crate) const KEYWORD_INPUT: f32 = 90.0;
+    pub(crate) const CAPTION_LINES: (usize, usize) = (3, 12);
+    pub(crate) const INSTRUCTION_LINES: (usize, usize) = (2, 6);
     pub(crate) const KV_KEY: f32 = 70.0;
 
     pub(crate) const KEYCAP: f32 = 17.0;
@@ -183,7 +202,6 @@ pub(crate) mod type_ {
     pub(crate) const CAPTION_BOX: TextStyle = sans(13.0).lh(20.0);
     pub(crate) const STARS: TextStyle = sans(10.0).tracking(1.0);
     pub(crate) const MONO: TextStyle = sans(11.0).mono();
-    pub(crate) const MONO_BODY: TextStyle = sans(12.0).mono();
     pub(crate) const KEYCAP: TextStyle = sans(10.0).mono().lh(11.0);
 }
 

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use rune::{App, AppSpec, Cx, El, KeyEvent, Tx, Waker};
@@ -8,7 +9,7 @@ use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::options::Options;
 use crate::state::{Folder, State};
-use crate::{sample, scenes, theme, view};
+use crate::{sample, scenes, settings, sidebar_layout, theme, view};
 
 pub(crate) const WINDOW: (f32, f32) = (1440.0, 900.0);
 
@@ -17,10 +18,15 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
     let keys = load_keys(options);
     let folder = describe_folder(options);
     let shows_sample_content = options.folder.is_none();
+    let sidebar_layout_file = options
+        .sidebar_layout
+        .clone()
+        .or_else(sidebar_layout::default_path);
     let loupe_prefetch = options.loupe_prefetch;
+    let settings_file = options.settings.clone().or_else(settings::default_path);
     let spec = AppSpec {
         setup: Some(connect_waker),
-        poll: Some(apply_loader_events),
+        poll: Some(apply_pending_events),
         scenes: scenes::SCENES,
         fonts: theme::FONTS,
         families: theme::FAMILIES,
@@ -32,14 +38,23 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         let loader = Arc::new(Loader::new(items.clone(), decode_inline));
         let mut state = State::new(&items, loader, keys, WINDOW.0);
         state.folder = folder;
-        state.shows_sample_content = shows_sample_content;
+        if let Some(file) = &sidebar_layout_file {
+            state.use_sidebar_layout_file(file.clone());
+        }
+        match shows_sample_content {
+            true => state.show_sample_content(),
+            false => state.read_metadata_from_files(),
+        }
+        apply_settings(&mut state, settings_file.as_deref());
+        state.show_current_photo_in_inspector();
         state.loupe.prefetch = loupe_prefetch;
         state
     };
     // Capture: a clicked cell takes focus and would otherwise swallow Return, Tab and arrows.
     Ok(App::new(spec)
         .init(initial_state)
-        .on_key_capture(dispatch_key))
+        .on_key_capture(dispatch_key)
+        .on_close(save_before_closing))
 }
 
 pub(crate) fn load_items(options: &Options) -> Result<Arc<[Item]>, AppError> {
@@ -91,17 +106,37 @@ fn render(state: &State, context: &mut Cx<State>) -> El {
 }
 
 fn connect_waker(state: &mut State, waker: Waker) {
-    state.loader.set_waker(waker);
+    state.loader.set_waker(waker.clone());
+    state.connect_metadata_waker(waker);
 }
 
-fn apply_loader_events(state: &mut State, _: f64, transaction: &mut Tx) -> bool {
-    state.apply_loader_events(transaction)
+fn save_before_closing(state: &mut State, _: &mut Tx) {
+    state.save_before_closing();
+}
+
+fn apply_settings(state: &mut State, settings_file: Option<&Path>) {
+    let Some(settings_file) = settings_file else {
+        return;
+    };
+    match settings::load(settings_file) {
+        Ok(settings) => state.use_settings(settings),
+        Err(error) => state.report_problem("Settings error", &error),
+    }
+}
+
+fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bool {
+    let metadata_changed = state.apply_metadata_events();
+    let toast_expired = state.expire_toast(now, transaction);
+    state.apply_loader_events(transaction) || metadata_changed || toast_expired
 }
 
 fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     let Some(action) = state.keys.action(event, transaction) else {
         return false;
     };
+    if transaction.text_focused() && keys::belongs_to_a_text_field(event, action) {
+        return false;
+    }
     transaction.instant();
     state.apply(action, transaction)
 }

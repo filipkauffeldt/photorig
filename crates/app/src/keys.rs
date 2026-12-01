@@ -3,10 +3,37 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use cull_core::{Action, Keymap};
-use rune::{Chord, KeyEvent, KeyPlatform, Tx};
+use rune::{Chord, Key, KeyEvent, KeyPlatform, Tx};
 
 pub(crate) fn default_path() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("culling-experiment/keymap.toml"))
+}
+
+pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool {
+    match action {
+        Action::SaveAndNextImage | Action::SaveAndPreviousImage => {
+            matches!(event.key, Key::Text(_))
+        }
+        _ => !is_shortcut_chord(event) || is_text_editing_command(event),
+    }
+}
+
+// A character with Ctrl+Alt arrives as `Key::Text` where it is AltGr, so it stays typing.
+fn is_shortcut_chord(event: &KeyEvent) -> bool {
+    match &event.key {
+        Key::Command(_) => true,
+        Key::Text(text) => text == " " && event.mods.ctrl && !event.mods.alt,
+        _ => false,
+    }
+}
+
+fn is_text_editing_command(event: &KeyEvent) -> bool {
+    let mods = event.mods;
+    match event.key {
+        Key::Command('z') => !mods.alt,
+        Key::Command('a' | 'c' | 'v' | 'x' | 'y') => !mods.alt && !mods.shift,
+        _ => false,
+    }
 }
 
 type Bindings = Vec<(Chord, Action)>;

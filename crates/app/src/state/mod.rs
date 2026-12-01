@@ -1,20 +1,33 @@
 mod actions;
 mod grid;
+mod inspector;
 mod loupe;
+mod metadata_commands;
+mod metadata_sources;
+mod selection;
+mod toast;
 
+use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use cull_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
+use cull_core::{CameraInfo, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
+use cull_meta::MetadataTemplate;
 use rune::Tx;
 
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{Loader, ThumbnailCache};
+use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
+use crate::shooting_info::ShootingInfo;
+use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 
 pub(crate) use grid::{GridLayout, GridViewport, grid_row_key};
+pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
+pub(crate) use toast::Toast;
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
@@ -44,6 +57,18 @@ pub(crate) struct State {
     pub(crate) loader: Arc<Loader>,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
+    pub(crate) metadata: EditedPhotos,
+    pub(crate) inspector: Inspector,
+    pub(crate) codes: CodeTables,
+    pub(crate) copied_metadata: Option<MetadataFields>,
+    pub(crate) toast: Option<Toast>,
+    template: Option<MetadataTemplate>,
+    template_values: HashMap<ImageId, MetadataFields>,
+    mark_scan: Option<MarkScan>,
+    pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
+    pub(crate) sidebar_layout: SidebarLayout,
+    sidebar_layout_file: Option<PathBuf>,
+    pub(crate) selection: Vec<usize>,
 }
 
 impl State {
@@ -63,6 +88,18 @@ impl State {
             loader,
             thumbnails: ThumbnailCache::default(),
             keys,
+            metadata: EditedPhotos::new(MemoryStore::default()),
+            inspector: Inspector::default(),
+            codes: CodeTables::default(),
+            copied_metadata: None,
+            toast: None,
+            template: None,
+            template_values: HashMap::new(),
+            mark_scan: None,
+            shooting_info: HashMap::new(),
+            sidebar_layout: SidebarLayout::default(),
+            sidebar_layout_file: None,
+            selection: Vec::new(),
         }
     }
 
@@ -90,9 +127,13 @@ impl State {
             return;
         }
         let index = index.min(self.image_count() - 1);
-        if index != self.cursor {
+        let collapses_a_selection = !self.selection.is_empty();
+        self.selection.clear();
+        if index != self.cursor || collapses_a_selection {
+            self.commit_open_field();
             self.loupe.note_travel(self.cursor, index);
             self.cursor = index;
+            self.show_current_photo_in_inspector();
         }
         if self.is_single_view() {
             self.load_loupe_window();
