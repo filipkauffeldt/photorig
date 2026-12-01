@@ -74,6 +74,7 @@ impl State {
         for &index in &targets {
             self.save_marks_of(index);
         }
+        self.refresh_counts();
         if let Some(next) = advance_to {
             self.move_cursor(next, transaction);
         }

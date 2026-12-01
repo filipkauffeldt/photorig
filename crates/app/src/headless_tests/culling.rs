@@ -1,7 +1,9 @@
-use cull_core::Rating;
+use cull_core::{Orientation, Rating};
+use cull_meta::read_photo_metadata;
 use rune::Key;
 
 use super::*;
+use crate::facts::tests::exif_tiff;
 use crate::state::ViewMode;
 
 fn is_on_screen(harness: &Harness, key: &str) -> bool {
@@ -79,6 +81,41 @@ fn rotate_turns_the_selected_photos_both_ways() {
     app.key_with(Key::Left, command());
 
     assert!(!app.state().turns_of(0).swaps_sides());
+}
+
+fn save_and_read_orientation(app: &mut Harness, folder: &TempDir, name: &str) -> Orientation {
+    app.runtime.update(|state, _| state.save_before_closing());
+    let saved = read_photo_metadata(&folder.path().join(name)).unwrap();
+    saved.orientation.expect("the rotation was saved")
+}
+
+#[test]
+fn rotation_is_saved_beside_the_photo_and_still_applies_after_reopening() {
+    let folder = tempfile::tempdir().unwrap();
+    let portrait_raw = exif_tiff("NIKON D5", "2026:12:01 10:00:00", 6);
+    std::fs::write(folder.path().join("a.NEF"), portrait_raw).unwrap();
+    let upright_jpeg = jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:01", 1);
+    std::fs::write(folder.path().join("b.jpg"), upright_jpeg).unwrap();
+    let mut app = open(&folder);
+
+    app.key_with(Key::Right, command());
+    app.click("c1");
+    app.key_with(Key::Left, command());
+
+    assert_eq!(
+        save_and_read_orientation(&mut app, &folder, "a.NEF"),
+        Orientation::Rotate180
+    );
+    assert_eq!(
+        save_and_read_orientation(&mut app, &folder, "b.jpg"),
+        Orientation::Rotate270
+    );
+    let sidecar = std::fs::read_to_string(folder.path().join("a.xmp")).unwrap();
+    assert!(sidecar.contains("<tiff:Orientation>3</tiff:Orientation>"));
+    let mut reopened = open(&folder);
+    reopened.wait_until("the saved rotations", |state| {
+        state.turns_of(0).swaps_sides() && state.turns_of(1).swaps_sides()
+    });
 }
 
 #[test]

@@ -1,6 +1,8 @@
 mod actions;
 mod arriving_photos;
+mod closing;
 mod compare;
+mod counts;
 mod external;
 mod filter;
 mod folder;
@@ -43,7 +45,8 @@ use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 
-pub(crate) use filter::{Filter, count_for_filters};
+pub(crate) use counts::LibraryCounts;
+pub(crate) use filter::Filter;
 pub(crate) use folder::{Folder, RecentFolder, canonical};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use ingest_sheet::IngestPath;
@@ -52,7 +55,7 @@ pub(crate) use loupe::{Loupe, ZoomStep};
 pub(crate) use order::Order;
 pub(crate) use overlay::{Capture, Overlay, SettingsTab, SettingsWindow};
 pub(crate) use placeholders::{Placeholder, Placeholders};
-pub(crate) use rotation::QuarterTurns;
+pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use toast::Toast;
@@ -71,6 +74,7 @@ pub(crate) struct State {
     pub(crate) shows_sample_content: bool,
     pub(crate) placeholders: Placeholders,
     pub(crate) records: Vec<ImageRecord>,
+    pub(crate) counts: LibraryCounts,
     pub(crate) cursor: usize,
     pub(crate) view_mode: ViewMode,
     pub(crate) grid: GridViewport,
@@ -86,7 +90,7 @@ pub(crate) struct State {
     pub(crate) order: Order,
     pub(crate) selection: Selection,
     pub(crate) compare_panes: Vec<usize>,
-    pub(crate) rotations: HashMap<usize, QuarterTurns>,
+    pub(crate) orientations: HashMap<usize, Orientation>,
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
@@ -99,6 +103,7 @@ pub(crate) struct State {
     pub(crate) codes: CodeTables,
     pub(crate) copied_metadata: Option<MetadataFields>,
     pub(crate) toast: Option<Toast>,
+    counts_stale: bool,
     template: Option<MetadataTemplate>,
     template_values: HashMap<ImageId, MetadataFields>,
     mark_scan: Option<MarkScan>,
@@ -115,6 +120,7 @@ impl State {
             shows_sample_content: false,
             placeholders: Placeholders::default(),
             records: unculled_records(items),
+            counts: LibraryCounts::default(),
             cursor: 0,
             view_mode: ViewMode::Grid,
             grid: GridViewport::new(width_beside_panels),
@@ -130,7 +136,7 @@ impl State {
             order: Order::default(),
             selection: Selection::default(),
             compare_panes: Vec::new(),
-            rotations: HashMap::new(),
+            orientations: HashMap::new(),
             search: Search::default(),
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
@@ -143,6 +149,7 @@ impl State {
             codes: CodeTables::default(),
             copied_metadata: None,
             toast: None,
+            counts_stale: false,
             template: None,
             template_values: HashMap::new(),
             mark_scan: None,
@@ -169,10 +176,6 @@ impl State {
         self.image_count() - self.placeholders.withdrawn_count()
     }
 
-    pub(crate) fn tagged_count(&self) -> usize {
-        self.records.iter().filter(|record| record.tagged).count()
-    }
-
     pub(crate) fn is_single_view(&self) -> bool {
         matches!(self.view_mode, ViewMode::Single { .. })
     }
@@ -182,7 +185,20 @@ impl State {
     }
 
     pub(crate) fn turns_of(&self, index: usize) -> QuarterTurns {
-        self.rotations.get(&index).copied().unwrap_or_default()
+        let wanted = self.orientations.get(&index);
+        let stored = self.records.get(index).map(|record| record.orientation);
+        match (stored, wanted) {
+            (Some(stored), Some(&wanted)) => {
+                rotation::turns_from(stored, wanted).unwrap_or_default()
+            }
+            _ => QuarterTurns::default(),
+        }
+    }
+
+    pub(crate) fn orientation_of(&self, index: usize) -> Orientation {
+        let stored = self.records.get(index).map(|record| record.orientation);
+        let wanted = self.orientations.get(&index).copied();
+        wanted.or(stored).unwrap_or_default()
     }
 
     pub(crate) fn grid_width_beside_panels(&self) -> f32 {
@@ -290,6 +306,7 @@ impl State {
 
     pub(crate) fn reorder(&mut self, transaction: &mut Tx) {
         let previous = std::mem::take(&mut self.order);
+        self.refresh_counts();
         self.order = self.current_order();
         self.keep_cursor_visible(&previous);
         match self.view_mode {
@@ -339,11 +356,13 @@ impl State {
             &self.records,
             &self.placeholders,
             &self.filter,
+            &self.metadata,
             self.settings.general.sort,
         )
     }
 
     fn start_at_first_photo(&mut self) {
+        self.refresh_counts();
         self.order = self.current_order();
         self.cursor = self.order.first().unwrap_or(0);
         self.selection = match self.order.first() {

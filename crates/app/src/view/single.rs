@@ -1,8 +1,8 @@
 use cull_core::ImageRecord;
-use rune::{El, SurfaceFit, Tx, col, el, row, text};
+use rune::{El, SurfaceFit, Tx, col, el, row, spacer};
 
 use super::grid::selection_outline;
-use super::marks::{cover, speaker_mark};
+use super::marks::{cover, earned_stars, speaker_mark};
 use super::picture::{shown_aspect, turned_picture};
 use crate::state::State;
 use crate::theme::{self, colors, size, space, type_};
@@ -158,12 +158,11 @@ fn filmstrip_picture(state: &State, index: usize, width: f32) -> El {
 }
 
 fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
-    let stars = text("★".repeat(usize::from(record.rating.0)))
-        .grow(1.0)
-        .font(type_::SMALL_STARS)
-        .color(colors().text);
+    let stars = earned_stars(record.rating.0, type_::SMALL_STARS)
+        .map(|stars| stars.key(format!("strip-stars{index}")));
     let dot = record.label.map(|label| {
-        el().size(size::STRIP_DOT, size::STRIP_DOT)
+        el().key(format!("strip-dot{index}"))
+            .size(size::STRIP_DOT, size::STRIP_DOT)
             .radius(size::STRIP_DOT / 2.0)
             .fill(theme::label_color(label))
     });
@@ -182,10 +181,11 @@ fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
     row()
         .w_full()
         .h(size::STRIP_MARKS)
-        .gap(space::XXS)
+        .gap(size::MARKS_GAP)
         .center_y()
         .children(memo)
-        .child(stars)
+        .children(stars)
+        .child(spacer())
         .children(dot)
         .child(tag)
 }

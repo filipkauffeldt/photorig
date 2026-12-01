@@ -83,7 +83,7 @@ view). Match them.
   tag; Taken / Camera / Exposure rows; Caption (filled rounded box); Keywords
   (rounded chips with ✕, then an inline "Add keyword…" field); IPTC fields as filled
   rounded inputs, with the active template name. When a code was replaced, a quiet hint line
-  shows `=code= → replacement` and "⌘Z undoes".
+  shows `=code= → replacement`.
 - **Tab** hides both side panels and leaves the full-width grid or photo.
 - **A collapsed panel can always be reopened** by the same button. When the left sidebar is
   collapsed, its toggle moves into the sheet header just before the breadcrumb (as OpenCode

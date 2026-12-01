@@ -7,6 +7,7 @@ mod ingest;
 mod marks;
 mod metadata;
 mod picture;
+mod quit;
 mod settings;
 mod shortcuts;
 mod sidebar;
@@ -42,6 +43,7 @@ fn overlay(state: &State) -> Option<El> {
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state),
         Overlay::Ingest => ingest::ingest_dialog(state),
+        Overlay::QuitConfirmation => quit::quit_dialog(),
     };
     let scrim = el()
         .key("scrim")

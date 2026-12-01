@@ -33,6 +33,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("ingest", show_ingest_sheet),
     ("ingesting", show_ingest_under_way),
     ("memo", show_voice_memo),
+    ("quit", show_quit_question),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -248,6 +249,11 @@ fn give_voice_memos(state: &mut State, indices: &[usize]) {
             record.voice_memo = Some(record.path.with_extension("WAV"));
         }
     }
+}
+
+fn show_quit_question(state: &mut State) {
+    show_ingest_under_way(state);
+    state.ask_before_closing();
 }
 
 fn show_voice_memo(state: &mut State) {

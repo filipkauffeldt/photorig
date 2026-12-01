@@ -1,3 +1,4 @@
+use cull_core::Action;
 use rune::Key;
 
 use super::*;
@@ -60,4 +61,25 @@ fn tab_hides_the_panels_and_the_grid_takes_the_width() {
     assert!(app.state().grid_layout().columns > columns_with_panels);
     app.press(Key::Tab);
     assert_eq!(app.state().grid_layout().columns, columns_with_panels);
+}
+
+#[test]
+fn no_shortcut_hint_is_shown_outside_the_shortcut_list() {
+    let mut app = synthetic(10);
+    app.type_text("e");
+    let hinted = [
+        Action::Ingest,
+        Action::Search,
+        Action::OpenSettings,
+        Action::FocusCaption,
+        Action::FocusKeywords,
+        Action::TogglePanels,
+    ];
+
+    for action in hinted {
+        let chord = app.state().keys.label(action).unwrap();
+        assert!(!app.shows_text(&chord), "{chord}");
+    }
+
+    assert!(!app.shows_text("Panels"));
 }

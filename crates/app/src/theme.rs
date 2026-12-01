@@ -173,6 +173,7 @@ pub(crate) mod size {
     pub(crate) const STRIP_FRAME: f32 = 84.0;
     pub(crate) const STRIP_NARROWEST: f32 = 0.66;
     pub(crate) const STRIP_WIDEST: f32 = 2.0;
+    pub(crate) const MARKS_GAP: f32 = 4.0;
     pub(crate) const STRIP_MARKS: f32 = 12.0;
     pub(crate) const STRIP_DOT: f32 = 5.0;
     pub(crate) const STRIP_TAG: f32 = 7.0;
@@ -183,6 +184,7 @@ pub(crate) mod size {
     pub(crate) const SEARCH_FIELD: f32 = 180.0;
     pub(crate) const SLIDER: f32 = 96.0;
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);
+    pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
     pub(crate) const DIALOG_TABS: f32 = 172.0;
     pub(crate) const SETTINGS_ROW: f32 = 34.0;
     pub(crate) const SETTINGS_LABEL: f32 = 120.0;
@@ -235,7 +237,8 @@ pub(crate) mod type_ {
     pub(crate) const SMALL: TextStyle = sans(11.5);
     pub(crate) const CAPTION_BOX: TextStyle = sans(13.0).lh(20.0);
     pub(crate) const STARS: TextStyle = sans(10.0).tracking(1.0);
-    pub(crate) const SMALL_STARS: TextStyle = sans(8.0).tracking(-0.5);
+    pub(crate) const CELL_STARS: TextStyle = sans(8.0).tracking(-0.5);
+    pub(crate) const SMALL_STARS: TextStyle = sans(7.0).tracking(-1.0);
     pub(crate) const TITLE: TextStyle = TextStyle::new(14.0, 500.0);
     pub(crate) const MONO: TextStyle = sans(11.0).mono();
     pub(crate) const KEYCAP: TextStyle = sans(10.0).mono().lh(11.0);

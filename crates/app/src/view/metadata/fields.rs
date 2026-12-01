@@ -1,8 +1,6 @@
-use cull_core::Action;
-use rune::{El, KeyEvent, Tx, col, edit_access, row, spacer, text};
+use rune::{El, KeyEvent, Tx, col, edit_access, row, text};
 use rune_kit::{TextArea, TextInput};
 
-use super::super::marks::shortcut_chip;
 use super::{Panel, keywords};
 use crate::metadata::{Field, Shared, field_label, field_slug, is_multiline};
 use crate::state::State;
@@ -29,11 +27,6 @@ fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
     let replaced = editor
         .just_replaced_code()
         .filter(|_| editor.text.focused && panel.edits_one_photo())?;
-    let undo = panel.state.keys.label(Action::Undo).map(|chord| {
-        text(format!("{chord} undoes"))
-            .font(type_::SMALL)
-            .color(colors().dim)
-    });
     let line = row()
         .key(format!("replaced-{}", field_slug(field)))
         .w_full()
@@ -51,18 +44,11 @@ fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
-        )
-        .children(undo);
+        );
     Some(line)
 }
 
 fn label_line(panel: &Panel, field: Field) -> El {
-    let shortcut = match field {
-        _ if !panel.edits_one_photo() => None,
-        Field::Description => shortcut_chip(panel.state, Action::FocusCaption),
-        Field::Keywords => shortcut_chip(panel.state, Action::FocusKeywords),
-        _ => None,
-    };
     let template_mark = panel.template_value_where_different(field).map(|expected| {
         template_mark()
             .key(format!("differs-{}", field_slug(field)))
@@ -78,8 +64,6 @@ fn label_line(panel: &Panel, field: Field) -> El {
                 .color(colors().muted),
         )
         .children(template_mark)
-        .child(spacer())
-        .children(shortcut)
 }
 
 pub(super) fn template_mark() -> El {

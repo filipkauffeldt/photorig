@@ -69,7 +69,7 @@ struct CardWorker {
 impl IngestSession {
     pub fn start(plan: IngestPlan, events: SyncSender<IngestEvent>) -> Result<Self, IngestError> {
         let roots = destination_roots(&plan)?;
-        let ledger = Ledger::open(&plan.ledger_path)?;
+        let ledger = Ledger::open(&plan.ledger_path, &roots[0])?;
         let next_sequence_number = match plan.first_sequence_number {
             Some(requested) => requested,
             None => ledger

@@ -1,11 +1,12 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use cull_core::{ColorLabel, ImageId, MetadataFields, Rating};
+use cull_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use cull_meta::{MetaError, PhotoMetadata};
 use rune::Waker;
 
-use super::field::changed_fields;
+use super::field::{changed_fields, search_text_of};
 use super::history::{History, PhotoChange, Step, StepId, replace_where_unchanged};
 use super::store::MetadataStore;
 
@@ -29,6 +30,7 @@ pub(crate) struct Marks {
     pub(crate) rating: Rating,
     pub(crate) label: Option<ColorLabel>,
     pub(crate) tagged: bool,
+    pub(crate) orientation: Option<Orientation>,
 }
 
 struct OpenPhoto {
@@ -39,6 +41,7 @@ struct OpenPhoto {
 pub(crate) struct EditedPhotos {
     store: Box<dyn MetadataStore>,
     open: HashMap<ImageId, OpenPhoto>,
+    scanned_search_text: HashMap<ImageId, String>,
     history: History,
 }
 
@@ -47,6 +50,7 @@ impl EditedPhotos {
         Self {
             store: Box::new(store),
             open: HashMap::new(),
+            scanned_search_text: HashMap::new(),
             history: History::default(),
         }
     }
@@ -67,6 +71,20 @@ impl EditedPhotos {
         Ok(())
     }
 
+    pub(crate) fn note_scanned_search_text(&mut self, photo: ImageId, search_text: String) {
+        self.scanned_search_text.insert(photo, search_text);
+    }
+
+    pub(crate) fn search_text(&self, photo: ImageId) -> Cow<'_, str> {
+        match self.open.get(&photo) {
+            Some(open) => Cow::Owned(search_text_of(&open.metadata.fields)),
+            None => self
+                .scanned_search_text
+                .get(&photo)
+                .map_or(Cow::Borrowed(""), |text| Cow::Borrowed(text.as_str())),
+        }
+    }
+
     pub(crate) fn is_open(&self, photo: ImageId) -> bool {
         self.open.contains_key(&photo)
     }
@@ -81,6 +99,7 @@ impl EditedPhotos {
             rating: metadata.rating,
             label: metadata.label,
             tagged: metadata.tagged,
+            orientation: metadata.orientation,
         })
     }
 
@@ -92,6 +111,7 @@ impl EditedPhotos {
             open.metadata.rating = marks.rating;
             open.metadata.label = marks.label;
             open.metadata.tagged = marks.tagged;
+            open.metadata.orientation = marks.orientation;
         }
         self.save(photo);
     }

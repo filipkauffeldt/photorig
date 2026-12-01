@@ -3,11 +3,12 @@ use std::time::Instant;
 use rune::{Key, Tx};
 
 use super::harness::Harness;
-use super::report::{median_and_worst, milliseconds};
+use super::report::{median_and_worst, milliseconds, percentile};
 use crate::error::AppError;
-use crate::state::State;
+use crate::state::{LibraryCounts, State};
 
 const REPEATS: usize = 6;
+const RECOUNTS: usize = 50;
 
 pub(super) fn report(harness: &mut Harness) -> Result<(), AppError> {
     println!("\n## Changes to the photo list (CPU ms: handler, view, layout, paint)\n");
@@ -24,7 +25,30 @@ pub(super) fn report(harness: &mut Harness) -> Result<(), AppError> {
     })?;
     print_timing(harness, "toggle the sort order", |harness| {
         change(harness, State::toggle_sort)
-    })
+    })?;
+    print_recount(harness);
+    Ok(())
+}
+
+fn print_recount(harness: &Harness) {
+    let state = harness.state();
+    let mut times = Vec::new();
+    for _ in 0..RECOUNTS {
+        let started = Instant::now();
+        let counts = LibraryCounts::of(
+            &state.records,
+            &state.placeholders,
+            &state.filter,
+            &state.metadata,
+        );
+        times.push(milliseconds(started.elapsed()));
+        std::hint::black_box(counts);
+    }
+    println!(
+        "recount of every photo (once per change, not per frame): median {:.3} ms, max {:.3} ms",
+        percentile(&times, 0.5),
+        percentile(&times, 1.0)
+    );
 }
 
 fn change(harness: &mut Harness, apply: impl FnOnce(&mut State, &mut Tx) + Send + 'static) {

@@ -9,6 +9,7 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::Settings => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
+        Overlay::QuitConfirmation => dispatch_to_quit_confirmation(state, event),
         Overlay::None if transaction.text_focused() => {
             dispatch_past_text_field(state, event, transaction)
         }
@@ -70,6 +71,14 @@ fn dispatch_to_shortcut_list(state: &mut State, event: &KeyEvent, transaction: &
         _ => {}
     }
     true
+}
+
+fn dispatch_to_quit_confirmation(state: &mut State, event: &KeyEvent) -> bool {
+    let keeps_running = event.key == Key::Escape;
+    if keeps_running {
+        state.close_overlay();
+    }
+    keeps_running
 }
 
 fn dispatch_to_ingest_sheet(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

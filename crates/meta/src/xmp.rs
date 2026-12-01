@@ -1,4 +1,4 @@
-use cull_core::{ColorLabel, MetadataFields, Rating};
+use cull_core::{ColorLabel, MetadataFields, Orientation, Rating};
 use serde::{Deserialize, Serialize};
 
 use crate::fields::{self, FieldName, FieldValue};
@@ -12,6 +12,7 @@ pub const IPTC_CORE_NAMESPACE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmln
 pub const IPTC_EXT_NAMESPACE: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
 pub const XMP_NAMESPACE: &str = "http://ns.adobe.com/xap/1.0/";
 pub const PHOTOMECHANIC_NAMESPACE: &str = "http://ns.camerabits.com/photomechanic/1.0/";
+pub const TIFF_NAMESPACE: &str = "http://ns.adobe.com/tiff/1.0/";
 
 const XPACKET_HEADER: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n";
 const XPACKET_FOOTER: &str = "<?xpacket end=\"w\"?>\n";
@@ -22,6 +23,8 @@ pub struct PhotoMetadata {
     pub rating: Rating,
     pub label: Option<ColorLabel>,
     pub tagged: bool,
+    #[serde(default)]
+    pub orientation: Option<Orientation>,
     #[serde(skip)]
     pub raw_rating: Option<i32>,
     #[serde(skip)]
@@ -188,6 +191,7 @@ const FIELD_PROPERTIES: [FieldProperty; 23] = [
 const RATING_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Rating");
 const LABEL_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Label");
 const TAGGED_PROPERTY: PropertySpec = simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "Tagged");
+const ORIENTATION_PROPERTY: PropertySpec = simple(TIFF_NAMESPACE, "tiff", "Orientation");
 
 pub fn parse_xmp(packet: &str) -> crate::error::Result<XmlElement> {
     parse_document(packet)
@@ -238,6 +242,7 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         rating,
         label,
         tagged: tagged_of(document),
+        orientation: orientation_of(document),
         raw_rating,
         raw_label,
     }
@@ -280,6 +285,13 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
         remove_property(document, TAGGED_PROPERTY);
         if metadata.tagged {
             append_property(document, TAGGED_PROPERTY, vec!["True".to_owned()]);
+        }
+    }
+    if metadata.orientation != current.orientation {
+        remove_property(document, ORIENTATION_PROPERTY);
+        if let Some(orientation) = metadata.orientation {
+            let exif_value = (orientation as u16).to_string();
+            append_property(document, ORIENTATION_PROPERTY, vec![exif_value]);
         }
     }
 }
@@ -332,6 +344,14 @@ fn label_of(document: &XmlElement) -> (Option<ColorLabel>, Option<String>) {
         None if trimmed.is_empty() => (None, None),
         None => (None, Some(trimmed.to_owned())),
     }
+}
+
+fn orientation_of(document: &XmlElement) -> Option<Orientation> {
+    let texts = property_texts(document, ORIENTATION_PROPERTY);
+    let value: u16 = texts.first()?.trim().parse().ok()?;
+    (1..=8)
+        .contains(&value)
+        .then(|| Orientation::from_exif(value))
 }
 
 fn tagged_of(document: &XmlElement) -> bool {
@@ -583,6 +603,7 @@ mod tests {
             rating: Rating(4),
             label: Some(ColorLabel::Green),
             tagged: true,
+            orientation: Some(Orientation::Rotate90),
             raw_rating: None,
             raw_label: None,
         }
@@ -652,6 +673,7 @@ mod tests {
             rating: Rating(0),
             label: None,
             tagged: false,
+            orientation: None,
             raw_rating: None,
             raw_label: None,
         };
@@ -858,5 +880,35 @@ mod tests {
         let read_back = read_metadata(&merged);
         assert_eq!(read_back.fields.urgency, None);
         assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
+    }
+
+    #[test]
+    fn orientation_is_written_as_tiff_orientation_and_read_back() {
+        let mut document = new_document();
+        let rotated = PhotoMetadata {
+            orientation: Some(Orientation::Rotate90),
+            ..PhotoMetadata::default()
+        };
+
+        merge_metadata(&mut document, &rotated);
+
+        let packet = serialize_packet(&document);
+        assert!(packet.contains("<tiff:Orientation>6</tiff:Orientation>"));
+        let read_back = read_metadata(&parse_xmp(&packet).unwrap());
+        assert_eq!(read_back.orientation, Some(Orientation::Rotate90));
+        merge_metadata(&mut document, &PhotoMetadata::default());
+        assert!(!serialize_packet(&document).contains("Orientation"));
+    }
+
+    #[test]
+    fn an_orientation_outside_one_to_eight_is_ignored_and_left_alone() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:tiff="http://ns.adobe.com/tiff/1.0/"><rdf:RDF><rdf:Description rdf:about=""><tiff:Orientation>9</tiff:Orientation></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let mut document = parse_xmp(packet).unwrap();
+
+        let read = read_metadata(&document);
+        merge_metadata(&mut document, &read);
+
+        assert_eq!(read.orientation, None);
+        assert!(serialize_packet(&document).contains("<tiff:Orientation>9</tiff:Orientation>"));
     }
 }

@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
 use cull_core::{ImageId, MetadataFields};
-use cull_meta::{FieldMode, MetadataTemplate, apply_template, load_template_file};
+use cull_meta::{FieldMode, MetadataTemplate, load_template_file};
 use rune::{Tx, Waker};
 
 use super::State;
 use crate::metadata::{
     CodeTables, EditedPhotos, FoldedGroup, MarkScan, Marks, MemoryStore, SidecarStore,
-    expansion_context,
+    template_fields_that_do_not_depend_on_the_ingest,
 };
 use crate::sample;
 use crate::shooting_info::read_shooting_info;
@@ -89,12 +89,20 @@ impl State {
             self.report::<()>(Err(failure));
         }
         let marks_arrived = !scanned.is_empty();
-        for (photo, marks) in scanned {
-            if !self.metadata.is_open(photo) {
-                self.show_marks_read_from_disk(photo, marks);
+        for found in scanned {
+            if !self.metadata.is_open(found.photo) {
+                self.show_marks_read_from_disk(found.photo, found.marks);
+                self.metadata
+                    .note_scanned_search_text(found.photo, found.search_text);
             }
         }
-        if marks_arrived && self.filter.filters_marks() {
+        if marks_arrived {
+            self.counts_stale = true;
+        }
+        if self.counts_stale {
+            self.refresh_counts();
+        }
+        if marks_arrived && (self.filter.filters_marks() || self.filter.searches()) {
             self.reorder(transaction);
         }
         changed
@@ -132,6 +140,7 @@ impl State {
             rating: record.rating,
             label: record.label,
             tagged: record.tagged,
+            orientation: self.orientations.get(&index).copied(),
         };
         self.metadata.save_marks(record.id, marks);
     }
@@ -176,11 +185,17 @@ impl State {
         let Some(record) = at_its_ingest_position.filter(|record| record.id == photo) else {
             return;
         };
+        if let Some(orientation) = marks.orientation {
+            self.orientations
+                .entry(photo.0 as usize)
+                .or_insert(orientation);
+        }
         let unmarked = !record.tagged && record.label.is_none() && record.rating.0 == 0;
         if unmarked {
             record.rating = marks.rating;
             record.label = marks.label;
             record.tagged = marks.tagged;
+            self.counts_stale = true;
         }
     }
 
@@ -191,13 +206,13 @@ impl State {
         let Some(fields) = self.metadata.fields(record.id) else {
             return;
         };
-        let expected = apply_template(
+        let expected = template_fields_that_do_not_depend_on_the_ingest(
             template,
-            &MetadataFields::default(),
-            &expansion_context(record, fields),
-            Some(self.codes.set()),
+            self.codes.set(),
+            record,
+            fields,
         );
-        self.template_values.insert(record.id, expected.fields);
+        self.template_values.insert(record.id, expected);
     }
 
     fn read_shooting_info_of(&mut self, index: usize) {

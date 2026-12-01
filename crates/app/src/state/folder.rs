@@ -124,7 +124,7 @@ impl State {
         self.records = unculled_records(items);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
-        self.rotations.clear();
+        self.orientations.clear();
         self.compare_panes.clear();
         self.placeholders = Placeholders::default();
         self.ingest.unbind_arrivals();

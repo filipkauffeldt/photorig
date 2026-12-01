@@ -158,7 +158,7 @@ fn part_path_for(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cull_core::{ColorLabel, Rating};
+    use cull_core::{ColorLabel, Orientation, Rating};
 
     fn sample_metadata() -> PhotoMetadata {
         PhotoMetadata {
@@ -190,6 +190,7 @@ mod tests {
             rating: Rating(4),
             label: Some(ColorLabel::Green),
             tagged: true,
+            orientation: Some(Orientation::Rotate270),
             raw_rating: None,
             raw_label: None,
         }

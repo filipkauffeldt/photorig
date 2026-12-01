@@ -3,7 +3,7 @@ use rune::{El, Icon, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
-use super::super::marks::{grouped_thousands, label_dot, rating_stars, shortcut_chip, tag_square};
+use super::super::marks::{grouped_thousands, label_dot, rating_stars, tag_square};
 use crate::metadata::{Shared, shared};
 use crate::shooting_info::ShootingInfo;
 use crate::state::State;
@@ -67,11 +67,7 @@ fn voice_memo_row(state: &State) -> Option<El> {
         })
         .build(kit())
         .key("play-memo");
-    let controls = row()
-        .gap(space::S)
-        .center_y()
-        .child(button)
-        .children(shortcut_chip(state, Action::PlayVoiceMemo));
+    let controls = row().gap(space::S).center_y().child(button);
     Some(info_row("Memo", controls))
 }
 

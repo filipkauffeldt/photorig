@@ -64,6 +64,12 @@ pub(crate) fn differs_from_template(
     !expected.is_empty() && field_text(field, metadata) != expected
 }
 
+pub(crate) fn search_text_of(metadata: &MetadataFields) -> String {
+    let caption = metadata.description.as_deref().unwrap_or_default();
+    let keywords = metadata.keywords.join("\n");
+    format!("{caption}\n{keywords}").to_lowercase()
+}
+
 pub(super) fn changed_fields<'metadata>(
     before: &'metadata MetadataFields,
     after: &'metadata MetadataFields,
@@ -108,6 +114,18 @@ mod tests {
 
         assert_eq!(metadata.persons_shown, ["Jane Doe", "John Roe"]);
         assert_eq!(metadata.city, None);
+    }
+
+    #[test]
+    fn the_search_text_is_the_caption_and_keywords_in_lower_case() {
+        let metadata = MetadataFields {
+            description: Some("Away FANS".into()),
+            keywords: vec!["Derby".into(), "team bus".into()],
+            headline: Some("not searched".into()),
+            ..MetadataFields::default()
+        };
+
+        assert_eq!(search_text_of(&metadata), "away fans\nderby\nteam bus");
     }
 
     #[test]

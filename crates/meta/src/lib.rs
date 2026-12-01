@@ -43,6 +43,7 @@ pub use template::{
 pub use variables::{ExpansionContext, VariableExpansion, expand_variables};
 pub use xmp::{
     DC_NAMESPACE, IPTC_CORE_NAMESPACE, IPTC_EXT_NAMESPACE, PHOTOMECHANIC_NAMESPACE,
-    PHOTOSHOP_NAMESPACE, PhotoMetadata, RDF_NAMESPACE, XMP_NAMESPACE, XMPMETA_NAMESPACE,
-    merge_metadata, new_document, packet_for, parse_xmp, read_metadata, serialize_packet,
+    PHOTOSHOP_NAMESPACE, PhotoMetadata, RDF_NAMESPACE, TIFF_NAMESPACE, XMP_NAMESPACE,
+    XMPMETA_NAMESPACE, merge_metadata, new_document, packet_for, parse_xmp, read_metadata,
+    serialize_packet,
 };

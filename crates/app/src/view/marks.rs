@@ -1,9 +1,7 @@
-use cull_core::{Action, ColorLabel};
-use rune::{El, Icon, el, icon, row, text};
-use rune_kit::Keybind;
+use cull_core::ColorLabel;
+use rune::{El, Icon, TextStyle, el, icon, row, text};
 
-use crate::state::State;
-use crate::theme::{self, colors, kit, size, type_};
+use crate::theme::{self, colors, size, type_};
 pub(super) use crate::view_text::grouped_thousands;
 
 const MOST_STARS: u8 = 5;
@@ -48,7 +46,10 @@ pub(super) fn rating_stars(rating: u8) -> El {
     ))
 }
 
-pub(super) fn shortcut_chip(state: &State, action: Action) -> Option<El> {
-    let chord = state.keys.label(action)?;
-    Some(Keybind::new(&[chord]).keep_case().build(kit()))
+pub(super) fn earned_stars(rating: u8, style: TextStyle) -> Option<El> {
+    (rating > 0).then(|| {
+        text("★".repeat(usize::from(rating)))
+            .font(style)
+            .color(colors().text)
+    })
 }

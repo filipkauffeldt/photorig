@@ -5,7 +5,7 @@ use rune::Tx;
 
 use super::{Placeholder, State, unculled_record};
 use crate::ingest::{Arrival, ArrivalKey, ArrivalState};
-use crate::library::Item;
+use crate::library::{self, Item};
 
 impl State {
     pub(super) fn list_arrivals(&mut self, card: CardId, files: Vec<(ImageId, PathBuf)>) {
@@ -38,7 +38,8 @@ impl State {
         };
         arrival.state = ArrivalState::Landed(Box::new(record.clone()));
         let bound = self.ingest.record_of_arrival.get(&key).copied();
-        let belongs_here = record.path.parent() == self.folder.path.as_deref();
+        let belongs_here = (self.folder.path.as_deref())
+            .is_some_and(|folder| library::lists(folder, &record.path));
         let index = match (bound, self.index_of_path(&record.path)) {
             (Some(placeholder), Some(listed)) if placeholder != listed => {
                 self.placeholders.set(placeholder, Placeholder::Withdrawn);

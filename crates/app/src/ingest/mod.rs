@@ -53,6 +53,7 @@ pub(crate) struct IngestState {
     pub(crate) problem: Option<String>,
     pub(crate) watches_volumes: bool,
     pub(crate) inbox: Inbox,
+    session_order: Option<IngestOrder>,
     ledger: Option<PathBuf>,
     engine: Option<engine::Engine>,
     watcher: Option<CardWatcher>,
@@ -81,6 +82,14 @@ impl IngestState {
 
     pub(crate) fn is_idle(&self) -> bool {
         self.runs.iter().all(|run| !run.is_copying())
+    }
+
+    pub(crate) fn running_order(&self) -> Option<&IngestOrder> {
+        self.session_order.as_ref().filter(|_| !self.is_idle())
+    }
+
+    pub(crate) fn remember_session_order(&mut self, order: IngestOrder) {
+        self.session_order = Some(order);
     }
 
     pub(crate) fn run_mut(&mut self, card: CardId) -> Option<&mut CardRun> {

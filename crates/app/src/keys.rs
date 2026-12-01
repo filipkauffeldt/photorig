@@ -63,6 +63,7 @@ impl Keys {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn label(&self, action: Action) -> Option<String> {
         self.chords_of(action).next().map(|chord| chord.label())
     }

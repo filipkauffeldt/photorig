@@ -7,9 +7,16 @@ use cull_meta::read_photo_metadata;
 use rune::Waker;
 
 use super::edited_photos::Marks;
+use super::field::search_text_of;
+
+pub(crate) struct ScannedPhoto {
+    pub(crate) photo: ImageId,
+    pub(crate) marks: Marks,
+    pub(crate) search_text: String,
+}
 
 pub(crate) struct MarkScan {
-    found: Receiver<(ImageId, Marks)>,
+    found: Receiver<ScannedPhoto>,
     waker: Arc<OnceLock<Waker>>,
 }
 
@@ -22,10 +29,10 @@ impl MarkScan {
             .name("mark-scan".into())
             .spawn(move || {
                 for (photo, path) in photos {
-                    let Some(marks) = marks_on_disk(&path) else {
+                    let Some(scanned) = scan_sidecar(photo, &path) else {
                         continue;
                     };
-                    if sender.send((photo, marks)).is_err() {
+                    if sender.send(scanned).is_err() {
                         return;
                     }
                     if let Some(wake) = wake.get() {
@@ -40,17 +47,24 @@ impl MarkScan {
         self.waker.set(waker).ok();
     }
 
-    pub(crate) fn take_found(&self) -> Vec<(ImageId, Marks)> {
+    pub(crate) fn take_found(&self) -> Vec<ScannedPhoto> {
         self.found.try_iter().collect()
     }
 }
 
-fn marks_on_disk(path: &Path) -> Option<Marks> {
+fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> {
     let metadata = read_photo_metadata(path).ok()?;
     let marks = Marks {
         rating: metadata.rating,
         label: metadata.label,
         tagged: metadata.tagged,
+        orientation: metadata.orientation,
     };
-    (marks != Marks::default()).then_some(marks)
+    let search_text = search_text_of(&metadata.fields);
+    let has_search_text = !search_text.trim().is_empty();
+    (marks != Marks::default() || has_search_text).then(|| ScannedPhoto {
+        photo,
+        marks,
+        search_text: search_text.trim().to_owned(),
+    })
 }

@@ -2,7 +2,8 @@ use cull_core::Action;
 use rune::Tx;
 
 use super::marking::Mark;
-use super::{Overlay, QuarterTurns, SettingsTab, State, ViewMode, ZoomStep};
+use super::{Overlay, SettingsTab, State, Turn, ViewMode, ZoomStep};
+use crate::facts::read_capture_facts;
 use crate::{ingest, upload};
 
 impl State {
@@ -57,8 +58,8 @@ impl State {
             Action::SelectAll => self.select_all(),
             Action::SelectNone => self.select_none(),
             Action::SelectTagged => self.select_tagged(),
-            Action::RotateLeft => self.rotate_targets(QuarterTurns::turned_counter_clockwise),
-            Action::RotateRight => self.rotate_targets(QuarterTurns::turned_clockwise),
+            Action::RotateLeft => self.rotate_targets(Turn::CounterClockwise),
+            Action::RotateRight => self.rotate_targets(Turn::Clockwise),
             Action::OpenInEditor => self.open_in_editor(transaction),
             Action::PlayVoiceMemo => return self.play_voice_memo(),
             _ => return false,
@@ -145,10 +146,23 @@ impl State {
         self.select_several(tagged);
     }
 
-    fn rotate_targets(&mut self, turn: fn(QuarterTurns) -> QuarterTurns) {
-        for index in self.action_targets() {
-            let turns = turn(self.turns_of(index));
-            self.rotations.insert(index, turns);
+    fn read_camera_orientation_if_unknown(&mut self, index: usize) {
+        let Some(record) = self.records.get_mut(index) else {
+            return;
+        };
+        if record.capture_time.is_none() {
+            record.orientation = read_capture_facts(&record.path).orientation;
+        }
+    }
+
+    fn rotate_targets(&mut self, turn: Turn) {
+        let targets = self.action_targets();
+        for &index in &targets {
+            self.open_metadata(index);
+            self.read_camera_orientation_if_unknown(index);
+            let turned = super::rotation::turned(self.orientation_of(index), turn);
+            self.orientations.insert(index, turned);
+            self.save_marks_of(index);
         }
     }
 }
