@@ -277,7 +277,7 @@ fn loupe(s: &State, scale: f32) -> El {
         // One image pixel per device pixel; scroll to pan.
         (Some(image), Some((width, height))) if s.zoomed => cover().key("zoom").scroll_xy().child(
             el().size(width as f32 / scale, height as f32 / scale)
-                .pixels(&image.pixels),
+                .pixels(&image.slot.full),
         ),
         _ => {
             let mut layers = cover();
@@ -289,7 +289,7 @@ fn loupe(s: &State, scale: f32) -> El {
                 layers = layers.child(
                     cover()
                         .key("picture")
-                        .pixels_fit(&image.pixels, SurfaceFit::Fit),
+                        .pixels_fit(&image.slot.fit, SurfaceFit::Fit),
                 );
             }
             layers

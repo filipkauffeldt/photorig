@@ -14,6 +14,8 @@ use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{Env, Key, KeyEvent, Mods, Pixels, Runtime};
 
 use crate::app::{self, Options, WINDOW};
+use crate::decode;
+use crate::loader::SCREEN_EDGE;
 use crate::state::State;
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -36,9 +38,15 @@ struct Frames {
 impl Harness {
     /// One frame, rendered: `(cpu ms, gpu ms)`.
     fn frame(&mut self) -> (f64, f64) {
+        self.frame_sampled(&mut Vec::new())
+    }
+
+    /// `frame`, noting how much of what was just painted had no picture.
+    fn frame_sampled(&mut self, blank: &mut Vec<f64>) -> (f64, f64) {
         let started = Instant::now();
         self.rt.frame(FRAME.as_secs_f64());
         let cpu = ms(started.elapsed());
+        blank.push(self.blank_share());
         let started = Instant::now();
         self.renderer.render_runtime_to_offscreen(
             &self.gpu.device,
@@ -53,15 +61,23 @@ impl Harness {
         (cpu, ms(started.elapsed()))
     }
 
-    /// Frames until `done`, at roughly 500 Hz: how long that took, in ms.
+    /// Waits for `done`, running the app but not drawing, as an idle window would: the decode
+    /// threads get the machine. Then draws one frame. Returns ms from the call to the end of it.
     fn until(&mut self, mut done: impl FnMut(&State) -> bool) -> Result<f64> {
         let started = Instant::now();
         while !done(&self.rt.state) {
             ensure!(started.elapsed() < Duration::from_secs(60), "timed out");
-            sleep(Duration::from_millis(2));
-            self.frame();
+            sleep(Duration::from_millis(1));
+            self.rt.frame(0.001);
         }
+        self.frame();
         Ok(ms(started.elapsed()))
+    }
+
+    /// Redraws without any input: what the adapter alone costs for this screen.
+    fn idle(&mut self) -> f64 {
+        let frames = self.run(20, |_, _| {});
+        percentile(&frames.gpu, 0.5)
     }
 
     fn key(&mut self, key: Key) {
@@ -87,10 +103,9 @@ impl Harness {
         for n in 0..count {
             let started = Instant::now();
             input(self, n);
-            let (cpu, gpu) = self.frame();
+            let (cpu, gpu) = self.frame_sampled(&mut frames.blank);
             frames.cpu.push(cpu);
             frames.gpu.push(gpu);
-            frames.blank.push(self.blank_share());
             sleep(FRAME.saturating_sub(started.elapsed()));
         }
         frames
@@ -139,6 +154,7 @@ pub fn run(options: &Options) -> Result<()> {
         std::thread::available_parallelism().map_or(0, |n| n.get()),
     );
 
+    println!("RSS with only the GPU set up: {}", status_mb("VmRSS:"));
     let started = Instant::now();
     let rt = app::build(options)?.headless_runtime(WINDOW, Env::new(true, scale));
     let mut h = Harness {
@@ -167,20 +183,24 @@ pub fn run(options: &Options) -> Result<()> {
         "\n## Memory\n\n| when | RSS | peak RSS | thumbnails held | image atlas |\n|---|---|---|---|---|"
     );
     h.memory_line("grid at rest");
+    println!(
+        "\nredrawing the unchanged grid: gpu {:.1} ms (the adapter's floor)",
+        h.idle()
+    );
 
     println!(
         "\n## Scrolling the grid (240 frames each, ms)\n\n\
-         | scenario | cpu p50 | cpu p95 | cpu max | gpu p50 | gpu p95 | gpu max | total >16.7 ms | blank cells (mean) |\n\
+         | scenario (per frame) | cpu p50 | cpu p95 | cpu max | gpu p50 | gpu p95 | gpu max | total >16.7 ms | blank cells (mean) |\n\
          |---|---|---|---|---|---|---|---|---|"
     );
     let row_height = h.rt.state.layout().cell;
     let slow = h.run(240, |h, _| h.scroll(8.0));
-    report("slow, 480 pt/s", &slow);
+    report("slow, 8 pt", &slow);
     let fast = h.run(240, |h, _| h.scroll(60.0));
-    report("fast, 3,600 pt/s", &fast);
+    report("fast, 60 pt", &fast);
     let before = h.rt.state.visible.start;
     let fling = h.run(240, |h, _| h.scroll(row_height * 2.0));
-    report("fling, 2 rows a frame", &fling);
+    report("fling, 2 rows", &fling);
     ensure!(
         h.rt.state.visible.start > before || h.rt.state.visible.end == h.rt.state.len(),
         "the wheel did not move the grid"
@@ -197,14 +217,14 @@ pub fn run(options: &Options) -> Result<()> {
             });
         }
     });
-    report("jump anywhere every 200 ms", &jumps);
+    report("jump anywhere every 12th", &jumps);
     let settle = h.until(|s| s.loader.thumbs_outstanding() == 0)?;
     let arrows = h.run(240, |h, n| {
         if n % 2 == 0 {
             h.key(Key::Down);
         }
     });
-    report("arrow down held (30 Hz)", &arrows);
+    report("arrow down every 2nd", &arrows);
     println!("\nthumbnails caught up {settle:.0} ms after the last jump");
     println!(
         "\n## Memory after scrolling\n\n| when | RSS | peak RSS | thumbnails held | image atlas |\n|---|---|---|---|---|"
@@ -237,17 +257,18 @@ pub fn run(options: &Options) -> Result<()> {
 fn full_shown(s: &State) -> bool {
     s.loupe
         .get(&s.cursor)
-        .is_some_and(|image| image.size.is_some_and(|size| image.pixels.size() == size))
+        .is_some_and(|image| image.size.is_some())
 }
 
 /// The loupe holds anything of the cursor's picture (preview or full).
 fn picture_shown(s: &State) -> bool {
     s.loupe
         .get(&s.cursor)
-        .is_some_and(|image| image.pixels.size() != (0, 0))
+        .is_some_and(|image| image.slot.fit.size() != (0, 0))
 }
 
 fn loupe(h: &mut Harness) -> Result<()> {
+    let neighbours_ready = |s: &State| s.loupe.values().all(|i| i.size.is_some());
     h.key(Key::Home);
     h.frame();
     h.until(|s| s.loader.thumbs_outstanding() == 0)?;
@@ -256,14 +277,14 @@ fn loupe(h: &mut Harness) -> Result<()> {
     let open = h.until(full_shown)?;
 
     println!("\n## Loupe (ms from key press to a finished frame)\n");
-    println!("first open, nothing cached, until full: {open:.0}");
+    println!("first open, nothing cached, until full resolution: {open:.0}");
+    h.until(neighbours_ready)?;
+    println!(
+        "redrawing the unchanged loupe: {:.0} (the adapter's floor)",
+        h.idle()
+    );
 
     // Stepping at a reading pace: neighbours have time to decode ahead.
-    let neighbours_ready = |s: &State| {
-        s.loupe
-            .values()
-            .all(|i| i.size.is_some_and(|size| i.pixels.size() == size))
-    };
     let (mut steps, mut ready) = (Vec::new(), 0);
     for _ in 0..8 {
         h.until(neighbours_ready)?;
@@ -298,13 +319,13 @@ fn loupe(h: &mut Harness) -> Result<()> {
         full.push(ms(started.elapsed()));
     }
     println!(
-        "jump, cold: frame with the grid thumbnail or empty: {}",
+        "jump, cold: first frame (preview if ready, else empty): {}",
         spread(&shown)
     );
     println!("jump, cold: preview on screen: {}", spread(&preview));
     println!("jump, cold: full resolution on screen: {}", spread(&full));
 
-    // 100%: the first zoomed frame uploads the full-size level.
+    // 100%: the first zoomed frame uploads the full-size texture.
     let (mut zoom_in, mut pan) = (Vec::new(), Vec::new());
     for _ in 0..4 {
         h.key(Key::Right);
@@ -329,15 +350,12 @@ fn loupe(h: &mut Harness) -> Result<()> {
         h.rt.state
             .loupe
             .values()
-            .map(|i| {
-                let (w, ht) = i.pixels.size();
-                // A mip chain is a third larger than its first level.
-                w as usize * ht as usize * 4 * 4 / 3
-            })
+            .flat_map(|i| [i.slot.fit.size(), i.slot.full.size()])
+            .map(|(w, ht)| w as usize * ht as usize * 4)
             .sum();
     h.memory_line("loupe open");
     println!(
-        "\nloupe images held: {} (about {:.0} MB of decoded mip chains)",
+        "\nloupe images held: {} ({:.0} MB of decoded pixels)",
         h.rt.state.loupe.len(),
         mb(held)
     );
@@ -367,6 +385,16 @@ fn decode_costs(options: &Options) -> Result<()> {
     );
     println!("full image: {:.1} ms", time(&mut || item.full().map(drop))?);
     let full = item.full()?;
+    println!(
+        "screen-size copy of the full image ({}x{} to {SCREEN_EDGE}): {:.1} ms",
+        full.width,
+        full.height,
+        time(&mut || {
+            decode::downscale(&full, SCREEN_EDGE);
+            Ok(())
+        })?
+    );
+    // The alternative Rune offers: one texture with mipmaps.
     let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
     let pixels = Pixels::new();
     let mips = time(&mut || {
@@ -377,10 +405,7 @@ fn decode_costs(options: &Options) -> Result<()> {
         }
         Ok(())
     })?;
-    println!(
-        "mipmaps for the full image (Rune's `rgba_into`): {mips:.1} ms ({}x{})",
-        full.width, full.height
-    );
+    println!("for comparison, mipmaps with Rune's `rgba_into`: {mips:.1} ms");
     Ok(())
 }
 

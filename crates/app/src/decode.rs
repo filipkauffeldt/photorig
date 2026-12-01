@@ -187,19 +187,22 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<Rgba> {
 
 /// Downscales to a longest edge of `edge`; smaller images are returned as they are.
 pub fn fit(image: Rgba, edge: u32) -> Rgba {
-    let long = image.width.max(image.height);
-    if long <= edge {
-        return image;
+    if image.width.max(image.height) <= edge {
+        image
+    } else {
+        downscale(&image, edge)
     }
+}
+
+/// A copy of `image` with a longest edge of `edge` (or its own, if that is shorter).
+pub fn downscale(image: &Rgba, edge: u32) -> Rgba {
+    let long = image.width.max(image.height);
+    let edge = edge.min(long);
     let scale = |side: u32| ((side * edge + long / 2) / long).max(1);
     let (width, height) = (scale(image.width), scale(image.height));
-    let source = fir::images::Image::from_vec_u8(
-        image.width,
-        image.height,
-        image.data,
-        fir::PixelType::U8x4,
-    )
-    .expect("decoder returns width * height * 4 bytes");
+    let source =
+        fir::images::ImageRef::new(image.width, image.height, &image.data, fir::PixelType::U8x4)
+            .expect("decoder returns width * height * 4 bytes");
     let mut target = fir::images::Image::new(width, height, fir::PixelType::U8x4);
     let options = fir::ResizeOptions::new()
         .resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::CatmullRom))

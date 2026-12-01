@@ -14,17 +14,28 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use rune::{ImageCache, Pixels, Waker};
+use rune::{Pixels, Waker};
 
-use crate::decode::{Item, Rgba};
+use crate::decode::{self, Item, Rgba};
 
 const LOUPE_WORKERS: usize = 3;
+/// Longest edge of the fit-to-window copy: a 1280 pt window on a 2x display.
+pub const SCREEN_EDGE: u32 = 2560;
+
+/// The two textures of one loupe image.
+#[derive(Clone, Default)]
+pub struct LoupeSlot {
+    /// The quick preview, then a screen-size copy of the full picture.
+    pub fit: Pixels,
+    /// Every pixel, for 100%. Uploaded to the GPU only when drawn.
+    pub full: Pixels,
+}
 
 /// News about a loupe image, for `poll`. Pictures need none to appear (their handles wake the
 /// window); this is for what the view must know, such as the size 100% zoom lays out.
 #[derive(Debug)]
 pub enum LoupeEvent {
-    /// The full image was decoded; its mipmaps follow into the handle.
+    /// The full image was decoded and is in its slot.
     Full {
         index: usize,
         width: u32,
@@ -48,7 +59,7 @@ struct ThumbQueue {
 #[derive(Default)]
 struct LoupeQueue {
     /// In decode order.
-    pending: Vec<(usize, Pixels)>,
+    pending: Vec<(usize, LoupeSlot)>,
     wanted: HashSet<usize>,
     closed: bool,
 }
@@ -60,9 +71,7 @@ struct Shared {
     loupe: Mutex<LoupeQueue>,
     loupe_ready: Condvar,
     events: Mutex<Vec<LoupeEvent>>,
-    waker: Arc<OnceLock<Waker>>,
-    /// Builds mipmaps off the UI thread, so a 24 MP image draws cleanly fit-to-window.
-    mips: ImageCache,
+    waker: OnceLock<Waker>,
     decoded: AtomicUsize,
     decode_micros: AtomicU64,
     failed: AtomicUsize,
@@ -83,16 +92,6 @@ pub struct Loader {
 
 impl Loader {
     pub fn new(items: Arc<[Item]>, inline: bool) -> Self {
-        let waker: Arc<OnceLock<Waker>> = Arc::default();
-        // The window's waker arrives in `setup`, after the first requests may have been made.
-        let forward: Waker = {
-            let waker = waker.clone();
-            Arc::new(move || {
-                if let Some(wake) = waker.get() {
-                    wake()
-                }
-            })
-        };
         let shared = Arc::new(Shared {
             items,
             thumbs: Mutex::default(),
@@ -100,8 +99,7 @@ impl Loader {
             loupe: Mutex::default(),
             loupe_ready: Condvar::new(),
             events: Mutex::default(),
-            waker,
-            mips: ImageCache::new(forward),
+            waker: OnceLock::new(),
             decoded: AtomicUsize::new(0),
             decode_micros: AtomicU64::new(0),
             failed: AtomicUsize::new(0),
@@ -133,11 +131,11 @@ impl Loader {
 
     /// Replaces the loupe's work list. `images` is in priority order; `fresh` marks the ones
     /// not asked for before.
-    pub fn want_loupe(&self, images: &[(usize, Pixels, bool)]) {
+    pub fn want_loupe(&self, images: &[(usize, LoupeSlot, bool)]) {
         if self.inline {
-            for (index, pixels, fresh) in images {
+            for (index, slot, fresh) in images {
                 if *fresh {
-                    self.decode_inline(*index, pixels);
+                    decode_loupe(&self.shared, *index, slot, || true);
                 }
             }
             return;
@@ -148,34 +146,10 @@ impl Loader {
         queue.pending = images
             .iter()
             .filter(|(i, _, fresh)| *fresh || waiting.contains(i))
-            .map(|(i, pixels, _)| (*i, pixels.clone()))
+            .map(|(i, slot, _)| (*i, slot.clone()))
             .collect();
         drop(queue);
         self.shared.loupe_ready.notify_all();
-    }
-
-    fn decode_inline(&self, index: usize, pixels: &Pixels) {
-        match self.shared.items[index].full() {
-            Ok(image) => {
-                let (width, height) = (image.width, image.height);
-                self.shared
-                    .mips
-                    .rgba_into(pixels, width, height, image.data);
-                // Mipmaps build on Rune's decode threads; a snapshot needs them now.
-                while pixels.size() != (width, height) {
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                self.shared.push(LoupeEvent::Full {
-                    index,
-                    width,
-                    height,
-                });
-            }
-            Err(error) => self.shared.push(LoupeEvent::Failed {
-                index,
-                error: format!("{error:#}"),
-            }),
-        }
     }
 
     pub fn take_events(&self) -> Vec<LoupeEvent> {
@@ -271,7 +245,7 @@ fn decode_thumb(shared: &Shared, index: usize, pixels: &Pixels) {
 
 fn loupe_worker(shared: &Shared) {
     loop {
-        let (index, pixels) = {
+        let (index, slot) = {
             let mut queue = lock(&shared.loupe);
             loop {
                 if queue.closed {
@@ -286,31 +260,41 @@ fn loupe_worker(shared: &Shared) {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         };
-        let item = &shared.items[index];
-        let result = (|| -> anyhow::Result<()> {
-            if let Some(preview) = item.preview()? {
-                pixels.set(preview.width, preview.height, preview.data);
-            }
-            // The cursor may have moved on while the preview decoded.
-            if !lock(&shared.loupe).wanted.contains(&index) {
-                return Ok(());
-            }
-            let full = item.full()?;
-            let (width, height) = (full.width, full.height);
-            shared.mips.rgba_into(&pixels, width, height, full.data);
-            shared.push(LoupeEvent::Full {
-                index,
-                width,
-                height,
-            });
-            Ok(())
-        })();
-        if let Err(error) = result {
-            shared.push(LoupeEvent::Failed {
-                index,
-                error: format!("{error:#}"),
-            });
+        decode_loupe(shared, index, &slot, || {
+            lock(&shared.loupe).wanted.contains(&index)
+        });
+    }
+}
+
+/// The quick preview, then the full picture, unless the cursor has moved on in between.
+fn decode_loupe(shared: &Shared, index: usize, slot: &LoupeSlot, still_wanted: impl Fn() -> bool) {
+    let item = &shared.items[index];
+    let result = (|| -> anyhow::Result<()> {
+        if let Some(preview) = item.preview()? {
+            slot.fit.set(preview.width, preview.height, preview.data);
         }
+        if !still_wanted() {
+            return Ok(());
+        }
+        let full = item.full()?;
+        let (width, height) = (full.width, full.height);
+        // Two textures rather than one with mipmaps: fit-to-window gets a screen-size copy, and
+        // 100% draws one texel per pixel, which needs none.
+        let screen = decode::downscale(&full, SCREEN_EDGE);
+        slot.fit.set(screen.width, screen.height, screen.data);
+        slot.full.set(width, height, full.data);
+        shared.push(LoupeEvent::Full {
+            index,
+            width,
+            height,
+        });
+        Ok(())
+    })();
+    if let Err(error) = result {
+        shared.push(LoupeEvent::Failed {
+            index,
+            error: format!("{error:#}"),
+        });
     }
 }
 
@@ -407,16 +391,16 @@ mod tests {
     }
 
     #[test]
-    fn a_loupe_image_arrives_at_full_size() {
+    fn a_loupe_image_arrives_at_screen_and_full_size() {
         let loader = Loader::new(synthetic(1), false);
-        let pixels = Pixels::new();
+        let slot = LoupeSlot::default();
 
-        loader.want_loupe(&[(0, pixels.clone(), true)]);
+        loader.want_loupe(&[(0, slot.clone(), true)]);
 
         let mut events = Vec::new();
         wait_for("full image", || {
             events.extend(loader.take_events());
-            pixels.size() == (6048, 4024) && !events.is_empty()
+            !events.is_empty()
         });
         assert!(matches!(
             events[0],
@@ -426,5 +410,7 @@ mod tests {
                 height: 4024
             }
         ));
+        assert_eq!(slot.fit.size(), (SCREEN_EDGE, 1704));
+        assert_eq!(slot.full.size(), (6048, 4024));
     }
 }

@@ -7,11 +7,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cull_core::{Action, CameraInfo, ColorLabel, ImageId, ImageRecord, Orientation, Rating};
-use rune::{Pixels, Tx};
+use rune::Tx;
 
 use crate::decode::Item;
 use crate::keys::Keys;
-use crate::loader::{Loader, LoupeEvent, ThumbCache};
+use crate::loader::{Loader, LoupeEvent, LoupeSlot, ThumbCache};
 use crate::theme::{size, space};
 
 /// How many viewports of thumbnails stay decoded on each side of the visible rows. Must exceed
@@ -43,7 +43,7 @@ impl Layout {
 }
 
 pub struct LoupeImage {
-    pub pixels: Pixels,
+    pub slot: LoupeSlot,
     /// The full image's size, once decoded.
     pub size: Option<(u32, u32)>,
 }
@@ -188,15 +188,15 @@ impl State {
     fn update_loupe(&mut self) {
         let wanted = self.loupe_window();
         self.loupe.retain(|i, _| wanted.contains(i));
-        let work: Vec<(usize, Pixels, bool)> = wanted
+        let work: Vec<(usize, LoupeSlot, bool)> = wanted
             .iter()
             .map(|&i| {
                 let fresh = !self.loupe.contains_key(&i);
                 let image = self.loupe.entry(i).or_insert_with(|| LoupeImage {
-                    pixels: Pixels::new(),
+                    slot: LoupeSlot::default(),
                     size: None,
                 });
-                (i, image.pixels.clone(), fresh)
+                (i, image.slot.clone(), fresh)
             })
             .collect();
         self.loader.want_loupe(&work);
