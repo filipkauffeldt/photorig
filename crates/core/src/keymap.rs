@@ -68,6 +68,12 @@ pub enum Action {
     UploadSelection,
     ExportSelection,
     OpenKeymapEditor,
+    /// The settings window (General, Ingest, Metadata, Keyboard, Upload, Editor, Cache).
+    OpenSettings,
+    /// Open the selected photos in the configured external editor.
+    OpenInEditor,
+    /// The upload dialog for the selection: destination, rename/resize, send.
+    OpenUploadDialog,
     /// Tagging, rating or labelling one photo moves to the next.
     ToggleAutoAdvance,
 }
@@ -168,9 +174,10 @@ impl Keymap {
             ("mod+shift+v", PasteMetadata),
             ("mod+g", Ingest),
             ("mod+o", OpenFolder),
-            ("mod+u", UploadSelection),
+            ("mod+alt+u", OpenUploadDialog),
+            ("mod+e", OpenInEditor),
             ("mod+shift+e", ExportSelection),
-            ("mod+,", OpenKeymapEditor),
+            ("mod+,", OpenSettings),
         ] {
             k.bind(chord, action);
         }

@@ -107,8 +107,26 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - Default shortcuts are in `cull_core::Keymap::default_bindings()` (from editing-experiment):
   T tag; 0–5 rating; ⌘1–5 labels, ⌘0 clears; G / E / V grid / single / compare; Tab panels;
   ? and F1 shortcut list; ⌘F search; ⌘←/→ rotate; ⌘Z / ⌘⇧Z undo / redo; ⌘I / ⌘K caption /
-  keywords; Ctrl+Space expand; ⌘⇧C / ⌘⇧V copy / paste metadata; ⌘U upload; ⌘⇧E export.
-  Everything is remappable.
+  keywords; Ctrl+Space expand; ⌘⇧C / ⌘⇧V copy / paste metadata; ⌘E open in editor; ⌘⌥U upload
+  dialog; ⌘⇧E export; ⌘, settings. Everything is remappable.
+
+## Settings, external editor, metadata copy/paste, upload dialog
+
+- **Settings window** (⌘, and an app menu entry), OpenCode-style sheet with a tab list on the
+  left: General (theme, auto-advance, sort), Ingest (destination and backup folders, rename and
+  folder templates, default template), Metadata (templates, code replacement files, delimiter),
+  Keyboard (the keymap editor: search actions, click to record a chord, conflict warning,
+  reset to defaults), Upload (destination presets; passwords via the OS keychain), Editor,
+  Cache. Settings persist as TOML in the platform config dir.
+- **Open in external editor** (⌘E): opens the selected photos in a configurable app
+  (Settings → Editor: app path or command, arguments with `{files}`; default to the OS
+  "open with" when unset). Option for which file to send for RAW+JPEG pairs (RAW or JPEG).
+- **Copy / paste metadata** (⌘⇧C / ⌘⇧V): ⌘⇧C opens a field picker over the focused photo's
+  IPTC fields (caption, headline, keywords, location, credit, copyright…; All / None buttons;
+  the last choice is remembered). It never copies capture time, camera / EXIF data, file names,
+  ratings, labels or tags. ⌘⇧V writes only the checked fields to every selected photo.
+- **Upload dialog** (⌘⌥U): destination preset picker, the selection count, rename/resize
+  options, Send. Progress goes to the sidebar's Uploads row and never blocks culling.
 
 ## Crates
 
