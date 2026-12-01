@@ -133,6 +133,28 @@ ones below; the `MetadataFields` field each maps to is in parentheses.
 - Compact in the header: tiny star digits and colour dots that dim when unchecked; counts
   per option on hover or in a popover.
 
+## Right-click menu and file management
+
+Right-click on a photo (grid cell, filmstrip frame, single view) opens a compact OpenCode-style
+context menu acting on the selection (right-clicking an unselected photo selects it first):
+
+- **Marks:** Tag / Untag; a rating row (0–5); a colour-label row (dots, grey = clear).
+- **Metadata:** Copy metadata, Paste metadata, Same as previous, Apply template…
+- **Rotate** left / right.
+- **Open:** Open in editor, Open with default app, Reveal in file manager, Copy path.
+- **Files:** Rename… (one photo: inline name; several: a rename template with `{variables}`
+  and a live preview of the first names), Copy to folder…, Move to folder…, Delete… (to the
+  system trash, after a terse confirm).
+- **Send:** Upload…, Export…
+- **Shift capture time…** (sign, h, m, s; previewed on the active photo; NEF via sidecar, JPEG
+  via EXIF/XMP/IPTC dates), as in editing-experiment.
+
+Every file operation moves its companions with it: RAW+JPEG pair, XMP sidecar, WAV voice memo.
+Name clashes get a numeric suffix, never overwrite. The library updates in place (no reload,
+selection and scroll kept). Rename and move are undoable (⌘Z); delete relies on the trash.
+Keys: Delete (confirm), F2 rename; both remappable. Right-click on a sidebar folder: Reveal,
+Remove from list.
+
 ## Resizable panels
 
 Both sidebars and the single-view filmstrip resize by dragging their edge (a hairline handle
