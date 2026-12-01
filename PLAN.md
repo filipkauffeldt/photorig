@@ -90,6 +90,30 @@ view). Match them.
 - **Motion:** snappy. Key presses update instantly, and culling never waits on an animation.
 - Every UI PR attaches headless `--snap` screenshots of each screen it touches.
 
+## Metadata sidebar contents (same as editing-experiment)
+
+Port the panel from `editing-experiment/apps/desktop/src/renderer/metadata-fields.ts`,
+`components/MetadataPanel.tsx` and `components/LibraryInspector.tsx`. Labels in the UI are the
+ones below; the `MetadataFields` field each maps to is in parentheses.
+
+- **Info rows:** File, Size (`w × h`), Taken (with sub-seconds), Camera, Lens, Rating.
+- **Caption group, always open:** Caption (`description`, multi-line), Keywords (chips),
+  Headline (`headline`), Object name (`title`).
+- **Folded groups, opened on click, remembered:**
+  - Credits: Byline (`creator`), Byline title (`creator_job_title`), Credit (`credit_line`),
+    Source (`source`), Copyright (`copyright_notice`), Caption writer (`description_writer`).
+  - Location: City, State / province (`province_state`), Country, Country code, Location
+    (`sublocation`).
+  - Event / job: Event, Job id, Instructions, Date created.
+
+  A folded group's header shows the values that are set in a dim single line, so nothing is
+  hidden by folding.
+- **Template differences:** a field whose value differs from the active template gets a quiet
+  `≠ template` mark next to its label (hover shows the template value), and a folded group
+  shows the mark in its header.
+- **Several photos selected:** the info rows summarise (shared value, or "Differs"); fields
+  show the shared value or a dim "Differs"; ⌘I / ⌘K open batch caption.
+
 ## Caption and keyword editing (port from editing-experiment)
 
 The owner's previous app, `~/source/repos/editing-experiment` (Electron + TS; read-only
