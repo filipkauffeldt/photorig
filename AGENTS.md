@@ -13,11 +13,11 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
   in the PR.
 
 ## Building on a shared machine
-- Several agents build at once. `.cargo/config.toml` points every worktree at one shared target
-  dir and caps jobs. "Blocking waiting for file lock" means another agent is building: wait.
-- Build and test only your crate: `cargo build -p <crate>`, `cargo test -p <crate>`,
-  `cargo run -p cull-cli -- <subcommand>`. Never `--workspace` and never `cargo clean`.
-  Only the app package builds `cull-app` (it compiles Rune and is heavy).
+- Several agents build at once, each in its own worktree with its own `target/` (cargo's
+  default). Don't share a target dir between worktrees: cargo names workspace-crate artifacts
+  relative to the workspace root, so worktrees overwrite each other's `cull-*` libraries.
+- `.cargo/config.toml` caps jobs. Build and test only the crates you touch: `cargo build -p
+  <crate>`, `cargo test -p <crate>`. Never `--workspace` and never `cargo clean`.
 - No CI exists. Your local build and tests are the gate.
 
 ## Test data
