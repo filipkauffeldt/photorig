@@ -1,168 +1,185 @@
-//! The left sidebar, straight on the base: navigation, cards, folders and cameras.
-
 use cull_core::Action;
 use rune::{El, Icon, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
-use super::{chord_chip, thousands};
+use super::marks::{grouped_thousands, shortcut_chip};
 use crate::sample;
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 
-pub fn sidebar(s: &State) -> El {
-    let toggle = IconButton::new(&icons::SIDEBAR)
-        .variant(IconButtonVariant::Ghost)
-        .label("Hide panels")
-        .on_press_tx(|s: &mut State, tx: &mut Tx| {
-            tx.instant();
-            s.apply(Action::TogglePanels, tx);
-        })
-        .build(kit());
-
-    let mut bar = col()
+pub(super) fn sidebar(state: &State) -> El {
+    col()
         .key("sidebar")
         .w(size::SIDEBAR)
         .h_full()
         .px(space::L)
         .pt(space::S)
         .gap(space::XXS)
-        .child(
-            row()
-                .w_full()
-                .h(size::HEADER - space::XL)
-                .center_y()
-                .child(spacer())
-                .child(toggle),
-        )
-        .child(nav(
-            &icons::DOWNLOAD,
-            "Ingest",
-            chord_chip(s, Action::Ingest),
-        ))
-        .child(nav(
-            &icons::MAGNIFYING_GLASS,
-            "Search",
-            chord_chip(s, Action::Search),
-        ))
-        .child(nav(
-            &icons::ARROW_UP,
-            "Uploads",
-            s.sample.then(|| count(sample::UPLOADS)),
-        ));
-
-    if s.sample {
-        bar = bar
-            .child(section("Cards"))
-            .children(sample::CARDS.iter().map(card));
-    }
-
-    bar = bar.child(section("Folders"));
-    if s.sample {
-        for (i, &(name, photos)) in sample::FOLDERS.iter().enumerate() {
-            bar = bar.child(selectable(
-                nav(&icons::FOLDER, name, Some(count(photos))),
-                i == 0,
-            ));
-        }
-        bar = bar.child(section("Cameras")).children(
-            sample::CAMERAS
-                .iter()
-                .map(|&(name, photos)| nav(&icons::PHOTO, name, Some(count(photos)))),
-        );
-    } else {
-        bar = bar.child(selectable(
-            nav(&icons::FOLDER, &s.title, Some(count(s.len()))),
-            true,
-        ));
-    }
-    bar
+        .child(panel_toggle())
+        .children(navigation(state))
+        .children(card_section(state))
+        .children(folder_section(state))
+        .children(camera_section(state))
 }
 
-/// An icon, a label and something at the far end.
-fn nav(glyph: &'static Icon, label: &str, trailing: Option<El>) -> El {
-    let c = colors();
-    let mut item = row()
+fn panel_toggle() -> El {
+    let button = IconButton::new(&icons::SIDEBAR)
+        .variant(IconButtonVariant::Ghost)
+        .label("Hide panels")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.apply(Action::TogglePanels, transaction);
+        })
+        .build(kit());
+    row()
+        .w_full()
+        .h(size::HEADER - space::XL)
+        .center_y()
+        .child(spacer())
+        .child(button)
+}
+
+fn navigation(state: &State) -> [El; 3] {
+    [
+        navigation_row(
+            &icons::DOWNLOAD,
+            "Ingest",
+            shortcut_chip(state, Action::Ingest),
+        ),
+        navigation_row(
+            &icons::MAGNIFYING_GLASS,
+            "Search",
+            shortcut_chip(state, Action::Search),
+        ),
+        navigation_row(
+            &icons::ARROW_UP,
+            "Uploads",
+            state
+                .shows_sample_content
+                .then(|| photo_count(sample::UPLOADS)),
+        ),
+    ]
+}
+
+fn card_section(state: &State) -> Vec<El> {
+    if !state.shows_sample_content {
+        return Vec::new();
+    }
+    std::iter::once(section_title("Cards"))
+        .chain(sample::CARDS.iter().map(ingest_card))
+        .collect()
+}
+
+fn folder_section(state: &State) -> Vec<El> {
+    let folders: Vec<(&str, usize)> = match state.shows_sample_content {
+        true => sample::FOLDERS.to_vec(),
+        false => vec![(state.folder.name.as_str(), state.image_count())],
+    };
+    let rows = folders
+        .into_iter()
+        .enumerate()
+        .map(|(position, (name, count))| {
+            let folder = navigation_row(&icons::FOLDER, name, Some(photo_count(count)));
+            match position {
+                0 => folder.fill(colors().raised),
+                _ => folder,
+            }
+        });
+    std::iter::once(section_title("Folders"))
+        .chain(rows)
+        .collect()
+}
+
+fn camera_section(state: &State) -> Vec<El> {
+    if !state.shows_sample_content {
+        return Vec::new();
+    }
+    let rows = sample::CAMERAS
+        .iter()
+        .map(|&(name, count)| navigation_row(&icons::PHOTO, name, Some(photo_count(count))));
+    std::iter::once(section_title("Cameras"))
+        .chain(rows)
+        .collect()
+}
+
+fn navigation_row(glyph: &'static Icon, label: &str, trailing: Option<El>) -> El {
+    row()
         .w_full()
         .h(size::NAV_ROW)
         .px(space::L)
         .gap(space::L)
         .radius(size::NAV_RADIUS)
         .center_y()
-        .child(icon(glyph, size::ICON).color(c.muted))
+        .child(icon(glyph, size::ICON).color(colors().muted))
         .child(
             text(label.to_owned())
                 .grow(1.0)
                 .truncate()
                 .font(type_::BODY)
-                .color(c.muted),
-        );
-    if let Some(trailing) = trailing {
-        item = item.child(trailing);
-    }
-    item.hover_fill(c.raised).hit()
+                .color(colors().muted),
+        )
+        .children(trailing)
+        .hover_fill(colors().raised)
+        .hit()
 }
 
-fn selectable(item: El, selected: bool) -> El {
-    if selected {
-        item.fill(colors().raised)
-    } else {
-        item
-    }
+fn photo_count(count: usize) -> El {
+    text(grouped_thousands(count))
+        .font(type_::MONO)
+        .color(colors().dim)
 }
 
-fn count(n: usize) -> El {
-    text(thousands(n)).font(type_::MONO).color(colors().dim)
-}
-
-fn section(title: &str) -> El {
+fn section_title(title: &'static str) -> El {
     el().w_full()
         .px(space::L)
         .pt(space::XL)
         .pb(space::XS)
-        .child(
-            text(title.to_owned())
-                .font(type_::SECONDARY)
-                .color(colors().dim),
-        )
+        .child(text(title).font(type_::SECONDARY).color(colors().dim))
 }
 
-/// A card being ingested: name and speed, a thin progress line, counts and time left.
-fn card(card: &sample::Card) -> El {
-    let c = colors();
-    let mono = |value: String| text(value).font(type_::MONO).color(c.dim);
-    let done = card.done as f32 / card.total.max(1) as f32;
+fn ingest_card(card: &sample::Card) -> El {
     col()
         .w_full()
         .px(space::L)
         .py(space::S)
         .gap(space::S)
-        .child(
-            row()
-                .w_full()
-                .gap(space::M)
-                .center_y()
-                .child(icon(&icons::SERVER, size::ICON).color(c.muted))
-                .child(text(card.name).font(type_::BODY).color(c.text))
-                .child(spacer())
-                .child(mono(card.speed.into())),
-        )
-        .child(
-            row()
-                .w_full()
-                .h(size::PROGRESS)
-                .radius(size::PROGRESS / 2.0)
-                .fill(c.line_strong)
-                .child(el().w_frac(done).h_full().fill(c.text)),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(space::M)
-                .center_y()
-                .child(mono(format!("{} / {}", card.done, card.total)))
-                .child(text(card.media).font(type_::SMALL).color(c.dim))
-                .child(spacer())
-                .child(mono(card.left.into())),
-        )
+        .child(card_title(card))
+        .child(progress_line(card.done as f32 / card.total.max(1) as f32))
+        .child(card_status(card))
+}
+
+fn card_title(card: &sample::Card) -> El {
+    row()
+        .w_full()
+        .gap(space::M)
+        .center_y()
+        .child(icon(&icons::SERVER, size::ICON).color(colors().muted))
+        .child(text(card.name).font(type_::BODY).color(colors().text))
+        .child(spacer())
+        .child(dim_mono(card.speed.into()))
+}
+
+fn progress_line(fraction: f32) -> El {
+    row()
+        .w_full()
+        .h(size::PROGRESS)
+        .radius(size::PROGRESS / 2.0)
+        .fill(colors().line_strong)
+        .child(el().w_frac(fraction).h_full().fill(colors().text))
+}
+
+fn card_status(card: &sample::Card) -> El {
+    row()
+        .w_full()
+        .gap(space::M)
+        .center_y()
+        .child(dim_mono(format!("{} / {}", card.done, card.total)))
+        .child(text(card.media).font(type_::SMALL).color(colors().dim))
+        .child(spacer())
+        .child(dim_mono(card.time_left.into()))
+}
+
+fn dim_mono(content: String) -> El {
+    text(content).font(type_::MONO).color(colors().dim)
 }

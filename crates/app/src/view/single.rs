@@ -1,114 +1,124 @@
-//! One photo fitted to the stage (or at 100%), with a filmstrip below.
-
 use rune::{Color, El, SurfaceFit, Tx, col, el, row};
 
-use super::cover;
+use super::marks::cover;
 use crate::state::State;
 use crate::theme::{colors, size, space};
 
-pub fn single(s: &State, scale: f32) -> El {
+pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El {
     col()
         .key("single")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(stage(s, scale))
-        .child(filmstrip(s))
+        .child(stage(state, zoomed, display_scale))
+        .child(filmstrip(state))
 }
 
-fn stage(s: &State, scale: f32) -> El {
-    let image = s.loupe.get(&s.cursor);
-    let full_size = image.and_then(|i| i.size);
-
-    let content = match (image, full_size) {
-        // One image pixel per device pixel; scroll to pan.
-        (Some(image), Some((width, height))) if s.zoomed => cover().key("zoom").scroll_xy().child(
-            el().size(width as f32 / scale, height as f32 / scale)
-                .pixels(&image.slot.full),
-        ),
-        _ => {
-            let mut layers = el().pin(
-                Some(size::SHEET_PAD),
-                Some(space::XS),
-                Some(size::SHEET_PAD),
-                Some(space::L),
-            );
-            // The grid's thumbnail stands in until the preview arrives.
-            if let Some(thumb) = s.thumbs.peek(s.cursor) {
-                layers = layers.child(cover().pixels_fit(&thumb, SurfaceFit::Fit));
-            }
-            if let Some(image) = image {
-                layers = layers.child(
-                    cover()
-                        .key("picture")
-                        .pixels_fit(&image.slot.fit, SurfaceFit::Fit),
-                );
-            }
-            layers
-        }
+fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
+    let picture = match zoomed {
+        true => actual_pixels(state, display_scale),
+        false => None,
     };
-
     el().key("stage")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .on_layout(|s: &mut State, rect| s.stage_size = [rect[2], rect[3]])
-        .child(content)
+        .on_layout(|state: &mut State, rect| state.stage_size = [rect[2], rect[3]])
+        .child(picture.unwrap_or_else(|| fitted_picture(state)))
 }
 
-/// The images around the current one. Rune has no horizontal virtual list, so this builds just
-/// the ones that fit, with the cursor in the middle.
-fn filmstrip(s: &State) -> El {
-    let (width, height) = size::STRIP_THUMB;
-    let room = s.stage_size[0] - 2.0 * size::SHEET_PAD;
-    let fits = (((room + size::STRIP_GAP) / (width + size::STRIP_GAP)) as usize).max(1);
-    let first = s
-        .cursor
-        .saturating_sub(fits / 2)
-        .min(s.len().saturating_sub(fits));
-    let c = colors();
+fn actual_pixels(state: &State, display_scale: f32) -> Option<El> {
+    let image = state.loupe.images.get(&state.cursor)?;
+    let (width, height) = image.full_size?;
+    let one_to_one = el()
+        .size(width as f32 / display_scale, height as f32 / display_scale)
+        .pixels(&image.textures.full);
+    Some(cover().key("zoom").scroll_xy().child(one_to_one))
+}
 
-    // One more than fits, cut off by the edge, so the strip reads as continuing.
-    let thumbs = (first..(first + fits + 1).min(s.len())).map(|i| {
-        let current = i == s.cursor;
-        let mut thumb = el()
-            .key(format!("s{i}"))
-            .size(width, height)
-            .radius(size::IMAGE_RADIUS);
-        thumb = if s.copying.contains(&i) {
-            thumb.fill(c.raised)
-        } else {
-            thumb.child(cover().pixels_fit(&s.thumbs.get(i, &s.loader), SurfaceFit::Fit))
-        };
-        if s.records[i].tagged {
-            thumb = thumb.child(
-                el().size(size::DOT, size::DOT)
-                    .radius(size::IMAGE_RADIUS)
-                    .fill(c.text)
-                    .pin(None, Some(space::XS), Some(space::XS), None),
-            );
-        }
-        thumb
-            .outline(
-                size::OUTLINE,
-                size::OUTLINE_OFFSET,
-                if current { c.text } else { Color::TRANSPARENT },
-            )
-            .opacity(if current { 1.0 } else { size::STRIP_DIMMED })
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                tx.instant();
-                s.select(i);
-            })
+fn fitted_picture(state: &State) -> El {
+    let area = el().pin(
+        Some(size::SHEET_PAD),
+        Some(space::XS),
+        Some(size::SHEET_PAD),
+        Some(space::L),
+    );
+    let thumbnail_underlay = state
+        .thumbnails
+        .peek(state.cursor)
+        .map(|thumbnail| cover().pixels_fit(&thumbnail, SurfaceFit::Fit));
+    let loaded_picture = state.loupe.images.get(&state.cursor).map(|image| {
+        cover()
+            .key("picture")
+            .pixels_fit(&image.textures.screen, SurfaceFit::Fit)
     });
+    area.children(thumbnail_underlay.into_iter().chain(loaded_picture))
+}
 
+// Rune has no horizontal virtual list, so only the thumbnails that fit are built.
+fn filmstrip(state: &State) -> El {
     row()
         .key("filmstrip")
         .w_full()
-        // A frame can precede the stage's measured width.
-        .clip_rounded(0.0)
         .h(size::STRIP)
         .px(size::SHEET_PAD)
         .gap(size::STRIP_GAP)
         .center_y()
-        .children(thumbs)
+        .clip_rounded(0.0)
+        .children(filmstrip_window(state).map(|index| filmstrip_thumbnail(state, index)))
+}
+
+fn filmstrip_window(state: &State) -> std::ops::Range<usize> {
+    let (width, _) = size::STRIP_THUMB;
+    let room = state.stage_size[0] - 2.0 * size::SHEET_PAD;
+    let fits = (((room + size::STRIP_GAP) / (width + size::STRIP_GAP)) as usize).max(1);
+    let first = state
+        .cursor
+        .saturating_sub(fits / 2)
+        .min(state.image_count().saturating_sub(fits));
+    first..(first + fits + 1).min(state.image_count())
+}
+
+fn filmstrip_thumbnail(state: &State, index: usize) -> El {
+    let (width, height) = size::STRIP_THUMB;
+    let current = index == state.cursor;
+    let frame = el()
+        .key(format!("s{index}"))
+        .size(width, height)
+        .radius(size::IMAGE_RADIUS);
+    let frame = match state.copying.contains(&index) {
+        true => frame.fill(colors().raised),
+        false => frame.child(cover().pixels_fit(
+            &state.thumbnails.texture(index, &state.loader),
+            SurfaceFit::Fit,
+        )),
+    };
+    let tag_mark = state
+        .records
+        .get(index)
+        .filter(|record| record.tagged)
+        .map(|_| filmstrip_tag_mark());
+    frame
+        .children(tag_mark)
+        .outline(
+            size::OUTLINE,
+            size::OUTLINE_OFFSET,
+            if current {
+                colors().text
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .opacity(if current { 1.0 } else { size::STRIP_DIMMED })
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.select(index);
+        })
+}
+
+fn filmstrip_tag_mark() -> El {
+    el().size(size::DOT, size::DOT)
+        .radius(size::IMAGE_RADIUS)
+        .fill(colors().text)
+        .pin(None, Some(space::XS), Some(space::XS), None)
 }

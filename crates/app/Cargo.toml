@@ -9,17 +9,15 @@ publish.workspace = true
 [dependencies]
 cull-core.workspace = true
 rune.workspace = true
-# Same URL and rev as the workspace's `rune`.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608", default-features = false }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
 
-anyhow.workspace = true
+thiserror.workspace = true
 dirs = "6"
 fast_image_resize = "5"
 memchr = "2"
-# Only for `--bench`, which waits for the GPU to finish each frame. Same version as Rune's.
+# `--bench` waits for the GPU; the version must be Rune's.
 wgpu = { version = "~30.0.1", default-features = false }
-# Already built for Rune's own image decoding.
 zune-core = "0.5"
 zune-jpeg = "0.5"
 
