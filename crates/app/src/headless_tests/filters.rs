@@ -161,3 +161,28 @@ fn sorts_by_capture_time_first_and_by_name_on_a_click() {
     assert_eq!(app.visible_names(), ["a.jpg", "b.jpg", "c.jpg"]);
     assert!(app.saved_settings().contains("sort = \"filename\""));
 }
+
+#[test]
+fn the_counts_follow_tagging_and_the_tags_found_on_disk() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON D5", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
+    ]);
+    let tagged_on_disk = cull_meta::PhotoMetadata {
+        tagged: true,
+        ..cull_meta::PhotoMetadata::default()
+    };
+    cull_meta::write_photo_metadata(&folder.path().join("a.jpg"), &tagged_on_disk).unwrap();
+    let mut app = open(&folder);
+
+    app.wait_until("the tag on disk", |state| state.counts.tagged_in_scope == 1);
+    app.click("c1");
+    app.type_text("t");
+
+    assert_eq!(app.state().counts.tagged, 2);
+    assert_eq!(app.state().counts.in_scope, 3);
+    assert_eq!(app.state().counts.by_camera["NIKON Z 6"], 2);
+    app.type_text("t");
+    assert_eq!(app.state().counts.tagged, 1);
+}

@@ -94,6 +94,12 @@ impl State {
                 self.show_marks_read_from_disk(photo, marks);
             }
         }
+        if marks_arrived {
+            self.counts_stale = true;
+        }
+        if self.counts_stale {
+            self.refresh_counts();
+        }
         if marks_arrived && self.filter.filters_marks() {
             self.reorder(transaction);
         }
@@ -181,6 +187,7 @@ impl State {
             record.rating = marks.rating;
             record.label = marks.label;
             record.tagged = marks.tagged;
+            self.counts_stale = true;
         }
     }
 

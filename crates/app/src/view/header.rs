@@ -8,7 +8,7 @@ use rune_theme_opencode::icons;
 use super::marks::{grouped_thousands, label_dot};
 use super::sidebar::sidebar_toggle;
 use crate::settings::SortOrder;
-use crate::state::{State, ViewMode, count_for_filters};
+use crate::state::{State, ViewMode};
 use crate::theme::{self, colors, kit, size, space, type_};
 
 const VIEW_ACTIONS: [Action; 3] = [Action::GridView, Action::SingleView, Action::CompareView];
@@ -100,7 +100,7 @@ fn search_field(state: &State) -> El {
 }
 
 fn filter_pills(state: &State) -> [El; 3] {
-    let counts = count_for_filters(&state.records, &state.placeholders, &state.filter);
+    let counts = &state.counts;
     let all = pill("All", Some(counts.in_scope), !state.filter.filters_marks()).on_press_tx(
         |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -108,14 +108,17 @@ fn filter_pills(state: &State) -> [El; 3] {
             state.refresh_order(transaction);
         },
     );
-    let tagged = pill("Tagged", Some(counts.tagged), state.filter.tagged_only).on_press_tx(
-        |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.filter.tagged_only = !state.filter.tagged_only;
-            state.refresh_order(transaction);
-        },
-    );
-    let rated = pill("★ 3+", Some(counts.rated), state.filter.rated_only).on_press_tx(
+    let tagged = pill(
+        "Tagged",
+        Some(counts.tagged_in_scope),
+        state.filter.tagged_only,
+    )
+    .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.filter.tagged_only = !state.filter.tagged_only;
+        state.refresh_order(transaction);
+    });
+    let rated = pill("★ 3+", Some(counts.rated_in_scope), state.filter.rated_only).on_press_tx(
         |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.filter.rated_only = !state.filter.rated_only;

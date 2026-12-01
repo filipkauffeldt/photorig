@@ -1,6 +1,7 @@
 mod actions;
 mod arriving_photos;
 mod compare;
+mod counts;
 mod external;
 mod filter;
 mod folder;
@@ -43,7 +44,8 @@ use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 
-pub(crate) use filter::{Filter, count_for_filters};
+pub(crate) use counts::LibraryCounts;
+pub(crate) use filter::Filter;
 pub(crate) use folder::{Folder, RecentFolder, canonical};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use ingest_sheet::IngestPath;
@@ -71,6 +73,7 @@ pub(crate) struct State {
     pub(crate) shows_sample_content: bool,
     pub(crate) placeholders: Placeholders,
     pub(crate) records: Vec<ImageRecord>,
+    pub(crate) counts: LibraryCounts,
     pub(crate) cursor: usize,
     pub(crate) view_mode: ViewMode,
     pub(crate) grid: GridViewport,
@@ -99,6 +102,7 @@ pub(crate) struct State {
     pub(crate) codes: CodeTables,
     pub(crate) copied_metadata: Option<MetadataFields>,
     pub(crate) toast: Option<Toast>,
+    counts_stale: bool,
     template: Option<MetadataTemplate>,
     template_values: HashMap<ImageId, MetadataFields>,
     mark_scan: Option<MarkScan>,
@@ -115,6 +119,7 @@ impl State {
             shows_sample_content: false,
             placeholders: Placeholders::default(),
             records: unculled_records(items),
+            counts: LibraryCounts::default(),
             cursor: 0,
             view_mode: ViewMode::Grid,
             grid: GridViewport::new(width_beside_panels),
@@ -143,6 +148,7 @@ impl State {
             codes: CodeTables::default(),
             copied_metadata: None,
             toast: None,
+            counts_stale: false,
             template: None,
             template_values: HashMap::new(),
             mark_scan: None,
@@ -167,10 +173,6 @@ impl State {
 
     pub(crate) fn photo_count(&self) -> usize {
         self.image_count() - self.placeholders.withdrawn_count()
-    }
-
-    pub(crate) fn tagged_count(&self) -> usize {
-        self.records.iter().filter(|record| record.tagged).count()
     }
 
     pub(crate) fn is_single_view(&self) -> bool {
@@ -290,6 +292,7 @@ impl State {
 
     pub(crate) fn reorder(&mut self, transaction: &mut Tx) {
         let previous = std::mem::take(&mut self.order);
+        self.refresh_counts();
         self.order = self.current_order();
         self.keep_cursor_visible(&previous);
         match self.view_mode {
@@ -344,6 +347,7 @@ impl State {
     }
 
     fn start_at_first_photo(&mut self) {
+        self.refresh_counts();
         self.order = self.current_order();
         self.cursor = self.order.first().unwrap_or(0);
         self.selection = match self.order.first() {

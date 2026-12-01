@@ -1,7 +1,5 @@
 use cull_core::{ColorLabel, ImageRecord, Rating};
 
-use super::Placeholders;
-
 pub(crate) const FILTERED_MINIMUM_RATING: Rating = Rating(3);
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -79,34 +77,6 @@ fn searchable_texts(record: &ImageRecord) -> impl Iterator<Item = String> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .into_iter()
-}
-
-pub(crate) struct FilterCounts {
-    pub(crate) in_scope: usize,
-    pub(crate) tagged: usize,
-    pub(crate) rated: usize,
-}
-
-pub(crate) fn count_for_filters(
-    records: &[ImageRecord],
-    placeholders: &Placeholders,
-    filter: &Filter,
-) -> FilterCounts {
-    let mut counts = FilterCounts {
-        in_scope: 0,
-        tagged: 0,
-        rated: 0,
-    };
-    let shown = records
-        .iter()
-        .enumerate()
-        .filter(|&(index, record)| !placeholders.is_withdrawn(index) && filter.is_in_scope(record));
-    for (_, record) in shown {
-        counts.in_scope += 1;
-        counts.tagged += usize::from(record.tagged);
-        counts.rated += usize::from(record.rating >= FILTERED_MINIMUM_RATING);
-    }
-    counts
 }
 
 #[cfg(test)]

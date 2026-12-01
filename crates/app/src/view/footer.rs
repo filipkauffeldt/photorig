@@ -83,7 +83,7 @@ fn photo_counts(state: &State) -> El {
     };
     let counts = format!(
         "{photos} photos · {} tagged · {} selected",
-        grouped_thousands(state.tagged_count()),
+        grouped_thousands(state.counts.tagged),
         grouped_thousands(state.selection.len())
     );
     text(counts)

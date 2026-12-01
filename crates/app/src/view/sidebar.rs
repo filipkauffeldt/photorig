@@ -1,6 +1,4 @@
-use std::collections::BTreeMap;
-
-use cull_core::{Action, ImageRecord};
+use cull_core::Action;
 use rune::{El, Icon, Tx, col, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
@@ -148,28 +146,17 @@ fn recent_folder_row(state: &State, position: usize, folder: &RecentFolder) -> E
     highlighted(entry, is_current)
 }
 
-fn count_by_camera(records: &[ImageRecord]) -> BTreeMap<&str, usize> {
-    let mut counts = BTreeMap::new();
-    for model in records
-        .iter()
-        .filter_map(|record| record.camera.model.as_deref())
-    {
-        *counts.entry(model).or_insert(0) += 1;
-    }
-    counts
-}
-
 fn camera_section(state: &State) -> Vec<El> {
-    let cameras = count_by_camera(&state.records);
+    let cameras = &state.counts.by_camera;
     if cameras.is_empty() {
         return Vec::new();
     }
     let rows = cameras
-        .into_iter()
+        .iter()
         .enumerate()
-        .map(|(position, (model, count))| {
-            let chosen = state.filter.camera.as_deref() == Some(model);
-            let camera = model.to_owned();
+        .map(|(position, (model, &count))| {
+            let chosen = state.filter.camera.as_deref() == Some(model.as_str());
+            let camera = model.clone();
             let entry = navigation_row(&icons::PHOTO, model, Some(photo_count(count)))
                 .key(format!("camera{position}"))
                 .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
