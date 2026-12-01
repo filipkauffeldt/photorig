@@ -1,13 +1,14 @@
 use std::path::{Path, PathBuf};
 
-use cull_ingest::Card;
+use cull_ingest::{Card, count_files_on_card};
 use rune::{FileDialogOptions, TextEdit, Tx};
 
 use super::{Overlay, State, ViewMode, canonical};
 use crate::ingest::{
     CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, Media, OrderError,
-    count_files_on_card,
+    media_mounted_at,
 };
+use crate::settings::{IngestFileTypes, IngestLocks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IngestPath {
@@ -62,6 +63,34 @@ impl State {
         self.save_ingest_settings();
     }
 
+    pub(crate) fn toggle_ingest_rename(&mut self) {
+        self.settings.ingest.rename = !self.settings.ingest.rename;
+        self.save_ingest_settings();
+    }
+
+    pub(crate) fn toggle_ingest_skip(&mut self) {
+        self.settings.ingest.skip_ingested = !self.settings.ingest.skip_ingested;
+        self.save_ingest_settings();
+    }
+
+    pub(crate) fn set_ingest_file_types(&mut self, file_types: IngestFileTypes) {
+        if self.ingest_settings_are_locked() {
+            return;
+        }
+        self.settings.ingest.file_types = file_types;
+        self.save_ingest_settings();
+        self.recount_files_on_available_cards();
+    }
+
+    pub(crate) fn set_ingest_locks(&mut self, locks: IngestLocks) {
+        if self.ingest_settings_are_locked() {
+            return;
+        }
+        self.settings.ingest.locks = locks;
+        self.save_ingest_settings();
+        self.recount_files_on_available_cards();
+    }
+
     fn save_ingest_settings(&mut self) {
         self.ingest.problem = None;
         self.save_settings();
@@ -102,18 +131,67 @@ impl State {
         }
     }
 
+    pub(crate) fn remove_card_folder(&mut self, card: cull_core::CardId) {
+        self.ingest.available.remove_added_folder(card);
+    }
+
     pub(super) fn offer_card(&mut self, card: Card, media: Media, origin: CardOrigin) {
         if !self.ingest.available.add(card.clone(), media, origin) {
             return;
         }
+        self.recount_files_on_card(&card);
+    }
+
+    pub(crate) fn refresh_cards(&mut self) {
+        for card in self.cards_on_the_sheet() {
+            self.recount_files_on_card(&card);
+        }
         let post = self.ingest.inbox.post();
+        let detect_cards = std::thread::Builder::new()
+            .name("card-detect".into())
+            .spawn(move || match cull_ingest::detect_cards() {
+                Ok(cards) => {
+                    for card in cards {
+                        post.send(IngestMessage::VolumeAppeared {
+                            media: media_mounted_at(card.root()),
+                            card,
+                        });
+                    }
+                }
+                Err(error) => {
+                    eprintln!("card detection: {}", crate::error::describe(&error));
+                }
+            });
+        if let Err(error) = detect_cards {
+            eprintln!("card detection: {error}");
+        }
+    }
+
+    fn recount_files_on_available_cards(&mut self) {
+        for card in self.cards_on_the_sheet() {
+            self.recount_files_on_card(&card);
+        }
+    }
+
+    fn cards_on_the_sheet(&self) -> Vec<Card> {
+        self.ingest
+            .available
+            .all()
+            .iter()
+            .map(|known| known.card.clone())
+            .collect()
+    }
+
+    fn recount_files_on_card(&mut self, card: &Card) {
+        let filters = self.settings.ingest.ingest_filters();
+        let post = self.ingest.inbox.post();
+        let root = card.root().to_owned();
+        let id = card.id();
         let counting = std::thread::Builder::new()
             .name("card-count".into())
-            .spawn(move || {
-                post.send(IngestMessage::FilesCounted {
-                    card: card.id(),
-                    files: count_files_on_card(card.root()),
-                });
+            .spawn(move || match count_files_on_card(&root, &filters) {
+                Ok(count) => post.send(IngestMessage::FilesCounted { card: id, count }),
+                Err(error) => eprintln!("card file count: {}", error),
             });
         if let Err(error) = counting {
             eprintln!("card file count: {error}");

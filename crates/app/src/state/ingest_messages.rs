@@ -75,8 +75,8 @@ impl State {
                 self.offer_card(card, media, CardOrigin::MountedVolume)
             }
             IngestMessage::VolumeDisappeared(card) => self.ingest.available.remove_volume(card),
-            IngestMessage::FilesCounted { card, files } => {
-                self.ingest.available.record_file_count(card, files)
+            IngestMessage::FilesCounted { card, count } => {
+                self.ingest.available.record_file_count(card, count)
             }
         }
         false
@@ -118,6 +118,11 @@ impl State {
                 self.record_card_failure(card, &error);
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Failed);
             }
+            IngestEvent::FileTimed { card, name, timing } => {
+                self.record_card_timing(card, &timing);
+                self.ingest.timing_log.append(&name, &timing);
+                return false;
+            }
             IngestEvent::Progress {
                 card,
                 files_done,
@@ -149,6 +154,12 @@ impl State {
         eprintln!("ingest: {error}");
         if let Some(run) = self.ingest.run_mut(card) {
             run.record_failure();
+        }
+    }
+
+    fn record_card_timing(&mut self, card: CardId, timing: &cull_core::FileTiming) {
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.record_timing(timing);
         }
     }
 

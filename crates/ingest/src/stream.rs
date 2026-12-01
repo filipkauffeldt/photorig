@@ -1,15 +1,22 @@
 use std::io;
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
+use cull_core::FileTiming;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
 
 use crate::capture::CaptureFacts;
 use crate::claim::{claim_free_stem, stem_key};
 use crate::copy::{CopyContext, DestinationName, PendingShot, destination_name};
-use crate::destination::{Content, PartFiles, inspect_file_name};
+use crate::destination::{Content, PartFiles, WritePhases, inspect_file_name};
 use crate::{Card, IngestError};
 
-pub(crate) type Chunk = Result<Vec<u8>, IngestError>;
+pub(crate) enum Chunk {
+    Data(Vec<u8>),
+    ReadDone(Duration),
+    Failed(IngestError),
+}
+
 pub(crate) type Chunks = Receiver<Chunk>;
 
 pub(crate) fn copy_streamed_file(
@@ -17,7 +24,7 @@ pub(crate) fn copy_streamed_file(
     card: &Card,
     pending: &PendingShot,
     chunks: Chunks,
-) -> Result<(), IngestError> {
+) -> Result<FileTiming, IngestError> {
     let name = destination_name(context, card, pending, &CaptureFacts::default());
     let roots = &context.settings.roots;
     let mut parts = PartFiles::create(
@@ -25,13 +32,21 @@ pub(crate) fn copy_streamed_file(
         &name.folder,
         &part_name_unique_to_source(&name, pending),
     )?;
-    let content = write_every_chunk(&mut parts, chunks, pending)?;
-    parts.make_durable(
+    let streamed = write_every_chunk(&mut parts, chunks, pending)?;
+    let durable = parts.make_durable(
         pending.shot.primary.modified,
         context.settings.verify,
-        content,
+        streamed.content,
     )?;
-    publish_under_a_free_name(context, pending, &parts, &name, content)
+    let published = publish_under_a_free_name(context, pending, &parts, &name, streamed.content)?;
+    Ok(FileTiming {
+        bytes: pending.shot.total_bytes(),
+        read: streamed.read,
+        write: streamed.write + published.write,
+        durability: durable.durability + published.durability,
+        verify: durable.verify,
+        metadata: Duration::ZERO,
+    })
 }
 
 fn part_name_unique_to_source(name: &DestinationName, pending: &PendingShot) -> String {
@@ -40,18 +55,34 @@ fn part_name_unique_to_source(name: &DestinationName, pending: &PendingShot) -> 
     format!("{}.{extension}.{fingerprint:016x}.part", name.wanted_stem)
 }
 
+struct StreamedFile {
+    content: Content,
+    read: Duration,
+    write: Duration,
+}
+
 fn write_every_chunk(
     parts: &mut PartFiles,
     chunks: Chunks,
     pending: &PendingShot,
-) -> Result<Content, IngestError> {
+) -> Result<StreamedFile, IngestError> {
     let mut hasher = Xxh3Default::new();
     let mut length = 0;
+    let mut read = Duration::ZERO;
+    let mut write = Duration::ZERO;
     for chunk in chunks {
-        let chunk = chunk?;
-        hasher.update(&chunk);
-        length += chunk.len() as u64;
-        parts.append(&chunk)?;
+        match chunk {
+            Chunk::Data(chunk) => {
+                hasher.update(&chunk);
+                length += chunk.len() as u64;
+                write += parts.append(&chunk)?;
+            }
+            Chunk::ReadDone(read_time) => {
+                read = read_time;
+                break;
+            }
+            Chunk::Failed(failure) => return Err(failure),
+        }
     }
     let source = &pending.shot.primary;
     if length != source.size {
@@ -60,9 +91,13 @@ fn write_every_chunk(
             source: io::ErrorKind::UnexpectedEof.into(),
         });
     }
-    Ok(Content {
-        length,
-        hash: hasher.digest(),
+    Ok(StreamedFile {
+        content: Content {
+            length,
+            hash: hasher.digest(),
+        },
+        read,
+        write,
     })
 }
 
@@ -72,7 +107,7 @@ fn publish_under_a_free_name(
     parts: &PartFiles,
     name: &DestinationName,
     content: Content,
-) -> Result<(), IngestError> {
+) -> Result<WritePhases, IngestError> {
     let roots = &context.settings.roots;
     let extension = pending.shot.primary.extension();
     let claim = claim_free_stem(
@@ -82,14 +117,17 @@ fn publish_under_a_free_name(
         |stem| stem_key(&roots[0], &name.folder, &format!("{stem}.{extension}")),
         |stem| {
             let state = inspect_file_name(roots, &name.folder, stem, &extension, content)?;
-            Ok((state, ()))
+            Ok((state, WritePhases::default()))
         },
     )?;
     let published = parts
         .publish_where_missing(roots, &name.folder, &claim.stem, &extension)
-        .and_then(|()| {
+        .and_then(|phases| {
             let hashed_keys = [(pending.keys[0].clone(), content.hash)];
-            context.ledger.record_ingested(&hashed_keys, &claim.key)
+            context
+                .ledger
+                .record_ingested(&hashed_keys, &claim.key)
+                .map(|()| phases)
         });
     if published.is_err() {
         context.reserved_stems.release(&claim.key);

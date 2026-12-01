@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cull_ingest::{IngestPlan, Layout, TemplateError};
+use cull_ingest::{IngestFilters, IngestPlan, Layout, TemplateError};
 use cull_meta::{CodeReplacementSet, MetaError, MetadataTemplate, load_template_file};
 
 use crate::settings::Settings;
@@ -11,8 +11,8 @@ const PREVIEW_LONG_EDGE: u32 = 640;
 pub(crate) struct IngestOrder {
     pub(crate) destination: PathBuf,
     pub(crate) backup: Option<PathBuf>,
-    pub(crate) folder_template: String,
-    pub(crate) file_name_template: String,
+    pub(crate) layout: Layout,
+    pub(crate) filters: IngestFilters,
     pub(crate) verify: bool,
     pub(crate) template: Option<PathBuf>,
     pub(crate) code_replacement_files: Vec<PathBuf>,
@@ -45,15 +45,18 @@ impl IngestOrder {
             .destination
             .clone()
             .ok_or(OrderError::NoDestination)?;
-        Layout::new(&ingest.folder_template, &ingest.file_name_template)?;
+        let layout = match ingest.rename {
+            true => Layout::new(&ingest.folder_template, &ingest.file_name_template)?,
+            false => Layout::keeping_camera_names(&ingest.folder_template)?,
+        };
         if ingest.backup.as_ref() == Some(&destination) {
             return Err(OrderError::BackupIsDestination);
         }
         Ok(Self {
             destination,
             backup: ingest.backup.clone(),
-            folder_template: ingest.folder_template.clone(),
-            file_name_template: ingest.file_name_template.clone(),
+            layout,
+            filters: ingest.ingest_filters(),
             verify: ingest.verify,
             template: settings.ingest_template().cloned(),
             code_replacement_files: settings.code_replacement_files.clone(),
@@ -71,9 +74,11 @@ impl IngestOrder {
     pub(crate) fn plan(&self, ledger: &Path) -> Result<IngestPlan, OrderError> {
         let mut plan = IngestPlan::new(self.destination.clone(), ledger.to_owned());
         plan.backup = self.backup.clone();
-        plan.layout = Layout::new(&self.folder_template, &self.file_name_template)?;
+        plan.layout = self.layout.clone();
+        plan.filters = self.filters;
         plan.verify = self.verify;
         plan.preview_long_edge = PREVIEW_LONG_EDGE;
+        plan.record_timings = true;
         Ok(plan)
     }
 }
@@ -87,6 +92,7 @@ pub(crate) fn load_codes(files: &[PathBuf]) -> (CodeReplacementSet, Vec<MetaErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::IngestFileTypes;
 
     fn settings() -> Settings {
         let mut settings = Settings::default();
@@ -111,6 +117,7 @@ mod tests {
     #[test]
     fn refuses_a_missing_destination_and_a_bad_rename_template() {
         let mut settings = settings();
+        settings.ingest.rename = true;
         settings.ingest.file_name_template = "{nope}".into();
         assert!(matches!(
             IngestOrder::from_settings(&settings),
@@ -121,5 +128,38 @@ mod tests {
             IngestOrder::from_settings(&settings),
             Err(OrderError::NoDestination)
         ));
+    }
+
+    #[test]
+    fn an_unused_rename_template_is_not_checked_and_names_stay_as_the_camera_wrote_them() {
+        let mut settings = settings();
+        settings.ingest.file_name_template = "{nope}".into();
+
+        let order = IngestOrder::from_settings(&settings).unwrap();
+
+        assert!(!order.layout.renames_files());
+        settings.ingest.rename = true;
+        assert!(matches!(
+            IngestOrder::from_settings(&settings),
+            Err(OrderError::Template(_))
+        ));
+    }
+
+    #[test]
+    fn the_filters_follow_the_settings() {
+        let mut settings = settings();
+        settings.ingest.file_types = IngestFileTypes::Raw;
+        settings.ingest.skip_ingested = false;
+
+        let order = IngestOrder::from_settings(&settings).unwrap();
+
+        assert_eq!(
+            order.filters,
+            IngestFilters {
+                file_types: cull_ingest::FileTypes::Raw,
+                lock: cull_ingest::LockFilter::All,
+                skip_ingested: false,
+            }
+        );
     }
 }

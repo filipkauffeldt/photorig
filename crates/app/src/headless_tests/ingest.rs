@@ -14,6 +14,7 @@ use super::*;
 use crate::facts::tests::exif_tiff;
 use crate::ingest::{CardOrigin, IngestMessage, Media, WriterWrapper};
 use crate::metadata::Field;
+use crate::settings::IngestFileTypes;
 use crate::state::{Overlay, Placeholder};
 use crate::voice_memo::Speaker;
 use crate::voice_memo::wav::tests::wav_of;
@@ -557,7 +558,7 @@ fn the_sheet_follows_cards_as_they_come_and_go() {
             .available
             .all()
             .iter()
-            .any(|known| known.file_count == Some(2))
+            .any(|known| known.file_count.is_some_and(|count| count.kept == 2))
     });
     assert!(app.shows_text("NIKON D5") && app.shows_text("XQD") && app.shows_text("2 files"));
     assert_eq!(
@@ -599,6 +600,88 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
     assert_eq!(app.state().overlay, Overlay::None);
 }
 
+fn add_folder_as_card(app: &mut Harness, folder: PathBuf) {
+    app.click("add-card-folder");
+    app.runtime.resolve_file_dialog(Some(folder)).unwrap();
+    app.settle();
+}
+
+fn wait_for_file_count(app: &mut Harness, kept: u32, total: u32) {
+    app.wait_until("the file count", move |state| {
+        state.ingest.available.all().iter().any(|known| {
+            known
+                .file_count
+                .is_some_and(|count| (count.kept, count.total) == (kept, total))
+        })
+    });
+}
+
+#[test]
+fn a_folder_added_as_a_card_can_be_removed_but_a_mounted_card_cannot() {
+    let shoot = Shoot::new();
+    let folder = shoot.card("A", &[("a1.NEF", 1)]);
+    let mounted = shoot.card("NIKON D5", &[("b1.NEF", 1)]);
+    let mut app = synthetic(5);
+    app.command_key('g');
+    add_folder_as_card(&mut app, folder);
+    app.state()
+        .ingest
+        .inbox
+        .post()
+        .send(IngestMessage::VolumeAppeared {
+            card: Card::open(&mounted).unwrap(),
+            media: Media::Xqd,
+        });
+    app.wait_until("both cards", |state| {
+        state.ingest.available.all().len() == 2
+    });
+    assert!(app.shows("remove-card0") ^ app.shows("remove-card1"));
+
+    let removable = if app.shows("remove-card0") {
+        "remove-card0"
+    } else {
+        "remove-card1"
+    };
+    app.click(removable);
+
+    let remaining = app.state().ingest.available.all();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].origin, CardOrigin::MountedVolume);
+}
+
+#[test]
+fn refreshing_the_cards_counts_the_files_again() {
+    let shoot = Shoot::new();
+    let folder = shoot.card("A", &[("a1.NEF", 1)]);
+    let mut app = synthetic(5);
+    app.command_key('g');
+    add_folder_as_card(&mut app, folder.clone());
+    wait_for_file_count(&mut app, 1, 1);
+    std::fs::write(folder.join("DCIM/100NCZ_6/a2.NEF"), b"x").unwrap();
+
+    app.click("refresh-cards");
+
+    wait_for_file_count(&mut app, 2, 2);
+    assert!(app.shows_text("2 files"));
+}
+
+#[test]
+fn the_file_count_shows_how_many_files_the_filters_keep() {
+    let shoot = Shoot::new();
+    let folder = shoot.card("A", &[("a1.NEF", 1), ("a2.jpg", 2), ("a3.jpg", 3)]);
+    let mut app = synthetic(5);
+    app.command_key('g');
+    add_folder_as_card(&mut app, folder);
+    wait_for_file_count(&mut app, 3, 3);
+
+    app.runtime
+        .update(|state, _| state.set_ingest_file_types(IngestFileTypes::Raw));
+
+    wait_for_file_count(&mut app, 1, 3);
+    app.settle();
+    assert!(app.shows_text("1 of 3"));
+}
+
 #[test]
 fn a_destination_on_the_card_is_refused_before_anything_changes() {
     let shoot = Shoot::new();
@@ -627,7 +710,10 @@ fn ingest_has_its_own_settings_tab() {
     app.settle();
     app.click("tab-ingest");
 
-    assert!(app.shows("destination-browse") && app.shows("rename-template"));
+    assert!(app.shows("destination-browse") && app.shows("rename-toggle"));
+    assert!(!app.shows("rename-template"));
+    app.click("rename-toggle");
+    assert!(app.shows("rename-template"));
 }
 
 #[test]

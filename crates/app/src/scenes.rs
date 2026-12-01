@@ -1,11 +1,12 @@
 use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
+use cull_ingest::{Card, CardFileCount};
 use rune::{Key, KeyEvent, Mods, Tx};
 
-use crate::ingest::{CardRun, Media};
+use crate::ingest::{CardOrigin, CardRun, Media};
 use crate::metadata::{Field, FoldedGroup};
-use crate::settings::PanelEdge;
+use crate::settings::{IngestFileTypes, PanelEdge};
 use crate::state::{Placeholder, SettingsTab, State};
 
 type Scene = (&'static str, fn(&mut State));
@@ -216,10 +217,44 @@ fn show_pasted_toast(state: &mut State) {
 fn show_ingest_sheet(state: &mut State) {
     state.settings.ingest.destination = Some("/home/alex/Pictures/2026-12-01 Match day".into());
     state.settings.ingest.backup = Some("/mnt/backup/2026-12-01".into());
+    state.settings.ingest.rename = true;
     state.settings.ingest.file_name_template = "{date:%Y%m%d}_{seq}".into();
+    state.settings.ingest.file_types = IngestFileTypes::Raw;
     state.settings.ingest.verify = true;
     state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
+    let mounted = Card::open(&scene_card_folder("NIKON D5")).unwrap();
+    let added = Card::open(&scene_card_folder("match day raw")).unwrap();
+    let mounted_id = mounted.id();
+    let added_id = added.id();
+    state
+        .ingest
+        .available
+        .add(mounted, Media::Xqd, CardOrigin::MountedVolume);
+    state
+        .ingest
+        .available
+        .add(added, Media::Folder, CardOrigin::AddedFolder);
+    state.ingest.available.record_file_count(
+        mounted_id,
+        CardFileCount {
+            total: 412,
+            kept: 412,
+        },
+    );
+    state.ingest.available.record_file_count(
+        added_id,
+        CardFileCount {
+            total: 235,
+            kept: 120,
+        },
+    );
     state.open_ingest_sheet();
+}
+
+fn scene_card_folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join("culling-scene").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
 }
 
 fn show_ingest_under_way(state: &mut State) {

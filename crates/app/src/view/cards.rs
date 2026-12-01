@@ -48,6 +48,22 @@ fn summary_line(state: &State) -> El {
 }
 
 fn card_progress(position: usize, card: &CardProgress) -> El {
+    let hovered = card_progress_row(position, card);
+    let speeds = read_and_write_speeds(card);
+    match speeds.is_empty() {
+        true => hovered,
+        false => hovered.help(speeds),
+    }
+}
+
+fn read_and_write_speeds(card: &CardProgress) -> String {
+    match (card.read_speed.is_empty(), card.write_speed.is_empty()) {
+        (true, _) | (_, true) => String::new(),
+        (false, false) => format!("read {} · write {}", card.read_speed, card.write_speed),
+    }
+}
+
+fn card_progress_row(position: usize, card: &CardProgress) -> El {
     col()
         .key(format!("run{position}"))
         .w_full()

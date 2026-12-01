@@ -13,6 +13,7 @@ use crate::card_job::{Cancellation, CardJob, CardSummary, ingest_card};
 use crate::card_slots::CardSlots;
 use crate::claim::ReservedStems;
 use crate::copy::{CopyContext, CopySettings, PendingShot};
+use crate::filters::IngestFilters;
 use crate::ledger::{Enlistment, FileKey, Ledger, ShotToEnlist};
 use crate::listing::{Shot, list_shots_in_filename_order};
 use crate::{Card, IngestError, Layout, MetadataWriter};
@@ -28,6 +29,8 @@ pub struct IngestPlan {
     pub first_sequence_number: Option<u32>,
     pub preview_long_edge: u32,
     pub metadata: Option<MetadataWriter>,
+    pub filters: IngestFilters,
+    pub record_timings: bool,
 }
 
 impl IngestPlan {
@@ -41,6 +44,8 @@ impl IngestPlan {
             first_sequence_number: None,
             preview_long_edge: THUMBNAIL_EDGE,
             metadata: None,
+            filters: IngestFilters::default(),
+            record_timings: false,
         }
     }
 }
@@ -82,6 +87,8 @@ impl IngestSession {
             verify: plan.verify,
             metadata: plan.metadata,
             preview_long_edge: plan.preview_long_edge,
+            filters: plan.filters,
+            record_timings: plan.record_timings,
         };
         Ok(Self {
             context: Arc::new(CopyContext {
@@ -132,18 +139,22 @@ impl IngestSession {
     ) -> Result<Vec<PendingShot>, IngestError> {
         self.reject_running_card(card.id())?;
         reject_destination_on_card(&self.context.settings.roots, card)?;
-        let shots_to_enlist: Vec<ShotToEnlist> = shots
+        let filters = &self.context.settings.filters;
+        crate::filters::reject_unreadable_locks(card.root(), filters)?;
+        let kept_shots = filters.keep_shots(shots);
+        let shots_to_enlist: Vec<ShotToEnlist> = kept_shots
             .iter()
             .map(|shot| ShotToEnlist {
                 keys: file_keys(card, shot),
                 takes_sequence_number: shot.primary.kind.takes_template_name(),
             })
             .collect();
-        let enlistments = self
-            .context
-            .ledger
-            .enlist_shots(&shots_to_enlist, &mut self.next_sequence_number)?;
-        Ok(pending_shots(shots, shots_to_enlist, enlistments))
+        let enlistments = self.context.ledger.enlist_shots(
+            &shots_to_enlist,
+            &mut self.next_sequence_number,
+            filters.skip_ingested,
+        )?;
+        Ok(pending_shots(kept_shots, shots_to_enlist, enlistments))
     }
 
     fn reject_running_card(&self, card: CardId) -> Result<(), IngestError> {

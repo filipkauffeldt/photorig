@@ -60,6 +60,11 @@ impl ConfigFiles {
             })
     }
 
+    pub(crate) fn ingest_log_folder(&self) -> Option<PathBuf> {
+        let settings = self.settings.as_deref()?.parent()?;
+        self.writable.then(|| settings.join("logs"))
+    }
+
     fn write(&self, path: Option<&Path>, contents: &str) -> Result<(), AppError> {
         let Some(path) = path.filter(|_| self.writable) else {
             return Ok(());

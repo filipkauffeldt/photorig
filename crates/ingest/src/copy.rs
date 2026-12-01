@@ -1,15 +1,15 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDateTime};
-use cull_core::{ImageId, ImageRecord, Rating, SourceInfo};
+use cull_core::{FileTiming, ImageId, ImageRecord, Rating, SourceInfo};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::capture::{CaptureFacts, read_capture_facts};
 use crate::claim::{Claim, ReservedStems, claim_free_stem, stem_key};
 use crate::destination::{
-    OutputFile, SIDECAR_EXTENSION, file_path, inspect_stem, publish_missing_files,
+    OutputFile, SIDECAR_EXTENSION, WritePhases, file_path, inspect_stem, publish_missing_files,
 };
 use crate::ledger::{FileKey, Ledger};
 use crate::listing::{FileKind, Shot, SourceFile};
@@ -22,6 +22,8 @@ pub(crate) struct CopySettings {
     pub(crate) verify: bool,
     pub(crate) metadata: Option<MetadataWriter>,
     pub(crate) preview_long_edge: u32,
+    pub(crate) filters: crate::filters::IngestFilters,
+    pub(crate) record_timings: bool,
 }
 
 pub(crate) struct CopyContext {
@@ -43,6 +45,7 @@ pub(crate) struct PendingShot {
 pub(crate) struct CopiedShot {
     pub(crate) record: ImageRecord,
     pub(crate) preview_jpeg: Option<Vec<u8>>,
+    pub(crate) timing: FileTiming,
 }
 
 pub(crate) struct DestinationName {
@@ -70,7 +73,7 @@ pub(crate) fn destination_name(
     };
     let folder = context.settings.layout.relative_folder(&values);
     let wanted_stem = match primary.kind.takes_template_name() {
-        true => context.settings.layout.file_stem(&values),
+        true => context.settings.layout.file_stem(&values, &original_stem),
         false => original_stem.clone(),
     };
     DestinationName {
@@ -83,15 +86,17 @@ pub(crate) fn copy_shot(
     context: &CopyContext,
     card: &Card,
     pending: &PendingShot,
+    read: Duration,
     bytes_per_file: &[Vec<u8>],
 ) -> Result<CopiedShot, IngestError> {
     let shot = read_shot_facts(context, card, pending, bytes_per_file);
     let name = destination_name(context, card, pending, &shot.facts);
     let claim = claim_name_for_shot(&shot, &name)?;
-    let record = write_claimed_name(&shot, &name.folder, claim)?;
+    let timing = write_claimed_name(&shot, &name.folder, claim, read)?;
     Ok(CopiedShot {
-        record,
+        record: timing.0,
         preview_jpeg: shot.facts.preview_jpeg,
+        timing: timing.1,
     })
 }
 
@@ -108,6 +113,7 @@ struct PreparedOutputs<'a> {
     record: ImageRecord,
     files: Vec<OutputFile<'a>>,
     sidecar: Option<OutputFile<'a>>,
+    metadata_time: Duration,
 }
 
 fn read_shot_facts<'a>(
@@ -192,6 +198,7 @@ fn prepare_outputs<'a>(
     let card_sidecar = shot.files().find(is_card_sidecar);
     let mut files = Vec::new();
     let mut written_sidecar = None;
+    let mut metadata_time = Duration::ZERO;
     for file in shot.files().filter(|file| !is_card_sidecar(file)) {
         let mut output = file.unchanged_output();
         let destination = file_path(&directory, stem, &output.extension);
@@ -202,6 +209,7 @@ fn prepare_outputs<'a>(
             bytes: file.bytes,
             card_sidecar: card_sidecar.map(|sidecar| sidecar.bytes),
         };
+        let metadata_started = Instant::now();
         match metadata_for(shot, file.source.kind, request)? {
             MetadataOutput::Unchanged => {}
             MetadataOutput::Sidecar(xmp) => written_sidecar = Some(sidecar_output(xmp)),
@@ -210,6 +218,7 @@ fn prepare_outputs<'a>(
                 output.bytes = Cow::Owned(rewritten);
             }
         }
+        metadata_time += metadata_started.elapsed();
         files.push(output);
     }
     record.file_size = files[0].bytes.len() as u64;
@@ -218,6 +227,7 @@ fn prepare_outputs<'a>(
         record,
         files,
         sidecar,
+        metadata_time,
     })
 }
 
@@ -272,7 +282,8 @@ fn write_claimed_name(
     shot: &ShotInMemory,
     folder: &Path,
     claim: Claim<PreparedOutputs>,
-) -> Result<ImageRecord, IngestError> {
+    read: Duration,
+) -> Result<(ImageRecord, FileTiming), IngestError> {
     let hashed_keys: Vec<(FileKey, u64)> = shot
         .pending
         .keys
@@ -288,15 +299,27 @@ fn write_claimed_name(
         claim.prepared.sidecar.as_ref(),
         shot.context.settings.verify,
     )
-    .and_then(|()| {
+    .and_then(|phases: WritePhases| {
         shot.context
             .ledger
             .record_ingested(&hashed_keys, &claim.key)
+            .map(|()| phases)
     });
     if written.is_err() {
         shot.context.reserved_stems.release(&claim.key);
     }
-    written.map(|()| claim.prepared.record)
+    let phases = written?;
+    Ok((
+        claim.prepared.record,
+        FileTiming {
+            bytes: shot.pending.shot.total_bytes(),
+            read,
+            write: phases.write,
+            durability: phases.durability,
+            verify: phases.verify,
+            metadata: claim.prepared.metadata_time,
+        },
+    ))
 }
 
 fn capture_time_or_modification_time(facts: &CaptureFacts, file: &SourceFile) -> NaiveDateTime {

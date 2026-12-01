@@ -1,8 +1,33 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{ImageId, ImageRecord};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTiming {
+    pub bytes: u64,
+    pub read: Duration,
+    pub write: Duration,
+    pub durability: Duration,
+    pub verify: Duration,
+    pub metadata: Duration,
+}
+
+impl std::ops::Add for FileTiming {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        Self {
+            bytes: self.bytes + other.bytes,
+            read: self.read + other.read,
+            write: self.write + other.write,
+            durability: self.durability + other.durability,
+            verify: self.verify + other.verify,
+            metadata: self.metadata + other.metadata,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CardId(pub u32);
@@ -23,6 +48,11 @@ pub enum IngestEvent {
         card: CardId,
         record: ImageRecord,
         preview_jpeg: Option<Vec<u8>>,
+    },
+    FileTimed {
+        card: CardId,
+        name: String,
+        timing: FileTiming,
     },
     FileSkipped {
         card: CardId,

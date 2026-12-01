@@ -55,6 +55,9 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
         state.use_sidebar_layout_file(file.clone());
     }
     state.ingest.use_ledger(config.ingest_ledger.clone());
+    state
+        .ingest
+        .use_timing_log_folder(config.ingest_log_folder());
     state.ingest.watches_volumes = options.watches_for_cards && !is_headless_run;
     state.config = config;
     state.settings = settings;

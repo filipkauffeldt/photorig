@@ -1,5 +1,6 @@
 use std::io;
 use std::sync::mpsc::{self, SyncSender};
+use std::time::{Duration, Instant};
 
 use cull_core::ImageId;
 
@@ -19,6 +20,7 @@ pub(crate) enum StagedShot<'a> {
 
 pub(crate) struct PhotoBytes {
     pub(crate) per_file: Vec<Vec<u8>>,
+    pub(crate) read: Duration,
     pub(crate) unread_voice_memo: Option<Box<UnreadVoiceMemo>>,
 }
 
@@ -71,8 +73,12 @@ fn read_photo<'a>(
 fn read_photo_and_its_attachments(pending: &PendingShot) -> Result<PhotoBytes, IngestError> {
     let mut per_file = Vec::new();
     let mut unread_voice_memo = None;
+    let mut read = Duration::ZERO;
     for (position, file) in pending.shot.files().enumerate() {
-        match read_whole_file(file).map_err(|source| read_failure(file, source)) {
+        let read_started = Instant::now();
+        let attempt = read_whole_file(file).map_err(|source| read_failure(file, source));
+        read += read_started.elapsed();
+        match attempt {
             Ok(bytes) => per_file.push(bytes),
             Err(failure) if file.kind == FileKind::VoiceMemo && !was_card_removed(&failure) => {
                 let left_out = leave_out_voice_memo(pending, position, failure);
@@ -83,6 +89,7 @@ fn read_photo_and_its_attachments(pending: &PendingShot) -> Result<PhotoBytes, I
     }
     Ok(PhotoBytes {
         per_file,
+        read,
         unread_voice_memo,
     })
 }
@@ -121,19 +128,26 @@ fn send_chunks(
         Ok(chunks) => chunks,
         Err(source) => return report_read_failure(read_failure(file, source), chunk_sender),
     };
+    let mut read = Duration::ZERO;
     loop {
         if job.cancellation.is_requested() {
-            let _ = chunk_sender.send(Err(IngestError::Cancelled));
+            let _ = chunk_sender.send(Chunk::Failed(IngestError::Cancelled));
             return Err(CardOutcome::Cancelled);
         }
-        match chunks.next_chunk() {
+        let read_started = Instant::now();
+        let chunk = chunks.next_chunk();
+        read += read_started.elapsed();
+        match chunk {
             Ok(Some(chunk)) => {
-                let writer_gave_up = chunk_sender.send(Ok(chunk)).is_err();
+                let writer_gave_up = chunk_sender.send(Chunk::Data(chunk)).is_err();
                 if writer_gave_up {
                     return Ok(());
                 }
             }
-            Ok(None) => return Ok(()),
+            Ok(None) => {
+                let _ = chunk_sender.send(Chunk::ReadDone(read));
+                return Ok(());
+            }
             Err(source) => return report_read_failure(read_failure(file, source), chunk_sender),
         }
     }
@@ -144,7 +158,7 @@ fn report_read_failure(
     chunk_sender: &SyncSender<Chunk>,
 ) -> Result<(), CardOutcome> {
     let removed = was_card_removed(&failure);
-    let _ = chunk_sender.send(Err(failure));
+    let _ = chunk_sender.send(Chunk::Failed(failure));
     match removed {
         true => Err(CardOutcome::Removed),
         false => Ok(()),

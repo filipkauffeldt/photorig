@@ -1,11 +1,21 @@
 use std::path::Path;
 
 use rune::{El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Switch, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, IconButton, IconButtonVariant, SegmentedControl, Switch, TextInput,
+};
 use rune_theme_opencode::icons;
 
+use crate::settings::{IngestFileTypes, IngestLocks};
 use crate::state::{IngestPath, State};
-use crate::theme::{colors, kit, size, space, type_};
+use crate::theme::{self, colors, kit, size, space, type_};
+
+const FILE_TYPES: [IngestFileTypes; 3] = [
+    IngestFileTypes::Raw,
+    IngestFileTypes::Jpeg,
+    IngestFileTypes::All,
+];
+const LOCKS: [IngestLocks; 3] = [IngestLocks::Locked, IngestLocks::Unlocked, IngestLocks::All];
 
 pub(crate) fn ingest_fields(state: &State) -> El {
     let defaults = &state.settings.ingest;
@@ -32,7 +42,13 @@ pub(crate) fn ingest_fields(state: &State) -> El {
             ),
         ))
         .child(field_row("Folder", folder_template(state, locked)))
-        .child(field_row("Rename", file_name_template(state, locked)))
+        .child(field_row("Rename", rename_row(state, locked)))
+        .child(field_row("Types", file_types_choice(state)))
+        .child(field_row("Lock", locks_choice(state)))
+        .child(field_row(
+            "Skip ingested",
+            skip_ingested_switch(state, locked),
+        ))
         .child(field_row("Template", template_choice(state, locked)))
         .child(field_row("Verify", verify_switch(state, locked)))
 }
@@ -146,6 +162,77 @@ fn template_input(
         .on_change(|state: &mut State, _: &mut Tx| state.save_typed_ingest_templates())
         .build(kit());
     el().grow(1.0).min_w(0.0).child(input)
+}
+
+fn rename_row(state: &State, locked: bool) -> El {
+    let switch = Switch::new(state.settings.ingest.rename)
+        .label("Rename")
+        .disabled(locked)
+        .hide_label()
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_ingest_rename();
+        })
+        .build(kit())
+        .key("rename-toggle");
+    let template = match state.settings.ingest.rename {
+        true => file_name_template(state, locked),
+        false => el().grow(1.0).min_w(0.0),
+    };
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::M)
+        .center_y()
+        .child(switch)
+        .child(template)
+}
+
+fn file_types_choice(state: &State) -> El {
+    let selected = FILE_TYPES
+        .iter()
+        .position(|&file_types| file_types == state.settings.ingest.file_types);
+    SegmentedControl::new(&["RAW", "JPEG", "All"], selected)
+        .label("File types")
+        .fit()
+        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
+            transaction.instant();
+            if let Some(&file_types) = FILE_TYPES.get(picked) {
+                state.set_ingest_file_types(file_types);
+            }
+        })
+        .build(theme::segmented_kit())
+        .key("ingest-file-types")
+}
+
+fn locks_choice(state: &State) -> El {
+    let selected = LOCKS
+        .iter()
+        .position(|&locks| locks == state.settings.ingest.locks);
+    SegmentedControl::new(&["Locked", "Unlocked", "All"], selected)
+        .label("Lock state")
+        .fit()
+        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
+            transaction.instant();
+            if let Some(&locks) = LOCKS.get(picked) {
+                state.set_ingest_locks(locks);
+            }
+        })
+        .build(theme::segmented_kit())
+        .key("ingest-locks")
+}
+
+fn skip_ingested_switch(state: &State, locked: bool) -> El {
+    Switch::new(state.settings.ingest.skip_ingested)
+        .label("Skip ingested")
+        .disabled(locked)
+        .hide_label()
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_ingest_skip();
+        })
+        .build(kit())
+        .key("skip-ingested")
 }
 
 fn template_choice(state: &State, locked: bool) -> El {

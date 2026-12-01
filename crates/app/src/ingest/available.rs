@@ -1,7 +1,5 @@
-use std::path::Path;
-
 use cull_core::CardId;
-use cull_ingest::Card;
+use cull_ingest::{Card, CardFileCount};
 
 use super::media::Media;
 
@@ -16,7 +14,7 @@ pub(crate) struct AvailableCard {
     pub(crate) card: Card,
     pub(crate) media: Media,
     pub(crate) origin: CardOrigin,
-    pub(crate) file_count: Option<u32>,
+    pub(crate) file_count: Option<CardFileCount>,
     pub(crate) checked: bool,
 }
 
@@ -50,9 +48,14 @@ impl AvailableCards {
             .retain(|known| known.card.id() != id || known.origin != CardOrigin::MountedVolume);
     }
 
-    pub(crate) fn record_file_count(&mut self, id: CardId, files: u32) {
+    pub(crate) fn remove_added_folder(&mut self, id: CardId) {
+        self.cards
+            .retain(|known| known.card.id() != id || known.origin != CardOrigin::AddedFolder);
+    }
+
+    pub(crate) fn record_file_count(&mut self, id: CardId, count: CardFileCount) {
         if let Some(known) = self.find_mut(id) {
-            known.file_count = Some(files);
+            known.file_count = Some(count);
         }
     }
 
@@ -74,46 +77,9 @@ impl AvailableCards {
     }
 }
 
-pub(crate) fn count_files_on_card(card_root: &Path) -> u32 {
-    let camera_folder = card_root.join("DCIM");
-    let start = match camera_folder.is_dir() {
-        true => camera_folder,
-        false => card_root.to_owned(),
-    };
-    let mut unvisited = vec![start];
-    let mut files = 0;
-    while let Some(folder) = unvisited.pop() {
-        let Ok(entries) = std::fs::read_dir(folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let is_hidden = entry.file_name().to_string_lossy().starts_with('.');
-            match entry.file_type() {
-                Ok(kind) if !is_hidden && kind.is_dir() => unvisited.push(entry.path()),
-                Ok(kind) if !is_hidden && kind.is_file() => files += 1,
-                _ => {}
-            }
-        }
-    }
-    files
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn counts_the_files_below_dcim_and_skips_hidden_ones() {
-        let card = tempfile::tempdir().unwrap();
-        let photos = card.path().join("DCIM/100ND5");
-        std::fs::create_dir_all(&photos).unwrap();
-        for name in ["a.NEF", "a.WAV", "._a.NEF"] {
-            std::fs::write(photos.join(name), b"").unwrap();
-        }
-        std::fs::write(card.path().join("outside.JPG"), b"").unwrap();
-
-        assert_eq!(count_files_on_card(card.path()), 2);
-    }
 
     #[test]
     fn a_folder_added_by_hand_stays_when_a_volume_with_its_id_goes() {
@@ -125,5 +91,19 @@ mod tests {
         cards.remove_volume(card.id());
 
         assert_eq!(cards.all().len(), 1);
+    }
+
+    #[test]
+    fn a_folder_added_by_hand_is_removed_only_by_hand() {
+        let folder = tempfile::tempdir().unwrap();
+        let card = Card::open(folder.path()).unwrap();
+        let mut cards = AvailableCards::default();
+        cards.add(card.clone(), Media::Folder, CardOrigin::AddedFolder);
+
+        cards.remove_volume(card.id());
+        assert_eq!(cards.all().len(), 1);
+
+        cards.remove_added_folder(card.id());
+        assert_eq!(cards.all().len(), 0);
     }
 }

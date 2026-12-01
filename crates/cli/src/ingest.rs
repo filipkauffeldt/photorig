@@ -7,12 +7,26 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use cull_core::{CardId, ImageId, IngestEvent};
 use cull_ingest::{
-    Card, CardOutcome, CardSummary, IngestPlan, IngestSession, Layout, default_ledger_path,
-    watch_cards,
+    Card, CardOutcome, CardSummary, FileTypes, IngestFilters, IngestPlan, IngestSession, Layout,
+    LockFilter, default_ledger_path, watch_cards,
 };
 
 const EVENT_QUEUE_LENGTH: usize = 64;
 const CARD_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum TypesArgument {
+    All,
+    Raw,
+    Jpeg,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum LocksArgument {
+    All,
+    Locked,
+    Unlocked,
+}
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -57,6 +71,27 @@ pub struct Args {
         help = "Record of what has been ingested [default: in the user data folder]"
     )]
     ledger_path: Option<PathBuf>,
+    #[arg(
+        long,
+        value_enum,
+        default_value = "all",
+        help = "Which file types to copy"
+    )]
+    types: TypesArgument,
+    #[arg(
+        long,
+        value_enum,
+        default_value = "all",
+        help = "Which files to copy by the camera's protect flag"
+    )]
+    locks: LocksArgument,
+    #[arg(long, help = "Copy files again even when the ledger lists them")]
+    reingest: bool,
+    #[arg(
+        long,
+        help = "Print a timing line per copied file and a summary at the end"
+    )]
+    timings: bool,
     #[arg(long, help = "Only report cards as they are inserted and removed")]
     watch: bool,
 }
@@ -110,8 +145,26 @@ fn build_plan(arguments: &Args) -> Result<IngestPlan> {
         layout: Layout::new(&arguments.folder_template, &arguments.name_template)?,
         verify: arguments.verify,
         first_sequence_number: arguments.sequence_start,
+        filters: filters_of(arguments),
+        record_timings: arguments.timings,
         ..IngestPlan::new(destination, ledger_path)
     })
+}
+
+fn filters_of(arguments: &Args) -> IngestFilters {
+    IngestFilters {
+        file_types: match arguments.types {
+            TypesArgument::All => FileTypes::All,
+            TypesArgument::Raw => FileTypes::Raw,
+            TypesArgument::Jpeg => FileTypes::Jpeg,
+        },
+        lock: match arguments.locks {
+            LocksArgument::All => LockFilter::All,
+            LocksArgument::Locked => LockFilter::LockedOnly,
+            LocksArgument::Unlocked => LockFilter::UnlockedOnly,
+        },
+        skip_ingested: !arguments.reingest,
+    }
 }
 
 fn card_labels(cards: &[Card]) -> HashMap<CardId, String> {
@@ -130,6 +183,7 @@ fn ingest_and_report(
     let (sender, events) = mpsc::sync_channel(EVENT_QUEUE_LENGTH);
     let printer_labels = labels.clone();
     let printer = thread::spawn(move || print_events(events, &printer_labels, started));
+    let record_timings = plan.record_timings;
     let mut session = IngestSession::start(plan, sender)?;
     let rejected = session.add_cards(cards);
     for rejection in &rejected {
@@ -137,10 +191,9 @@ fn ingest_and_report(
     }
     let summaries = session.finish();
     printer.join().expect("printing events never panics");
-    print_summaries(&summaries, &labels, started.elapsed());
+    print_summaries(&summaries, &labels, started.elapsed(), record_timings);
     fail_unless_every_file_is_safe(&summaries, rejected.len())
 }
-
 fn print_events(events: Receiver<IngestEvent>, labels: &HashMap<CardId, String>, started: Instant) {
     let mut names = HashMap::new();
     for event in events {
@@ -184,6 +237,16 @@ fn describe_event(
                 format!("copied    {name} -> {destination} (preview {preview} kB)"),
             )
         }
+        IngestEvent::FileTimed { card, name, timing } => (
+            card,
+            format!(
+                "timing    {name}: read {} | write+sync {} | verify {} | meta {}",
+                megabytes_per_second_text(timing.bytes, timing.read),
+                megabytes_per_second_text(timing.bytes, timing.write + timing.durability),
+                milliseconds_text(timing.verify),
+                milliseconds_text(timing.metadata),
+            ),
+        ),
         IngestEvent::FileSkipped { card, id, reason } => {
             let name = names.get(&id).map_or("?", String::as_str);
             (card, format!("skipped   {name}: {reason}"))
@@ -216,7 +279,12 @@ fn describe_event(
     Some(described)
 }
 
-fn print_summaries(summaries: &[CardSummary], labels: &HashMap<CardId, String>, elapsed: Duration) {
+fn print_summaries(
+    summaries: &[CardSummary],
+    labels: &HashMap<CardId, String>,
+    elapsed: Duration,
+    record_timings: bool,
+) {
     println!();
     for summary in summaries {
         println!(
@@ -231,6 +299,30 @@ fn print_summaries(summaries: &[CardSummary], labels: &HashMap<CardId, String>, 
     }
     let total_bytes = summaries.iter().map(|summary| summary.bytes_copied).sum();
     println!("total: {}", throughput(total_bytes, elapsed));
+    let totals = summaries
+        .iter()
+        .map(|summary| summary.timing)
+        .fold(cull_core::FileTiming::default(), |sum, timing| sum + timing);
+    if record_timings && totals.bytes > 0 {
+        println!(
+            "timings: read {} | write+sync {} | verify {} total | meta {} total",
+            megabytes_per_second_text(totals.bytes, totals.read),
+            megabytes_per_second_text(totals.bytes, totals.write + totals.durability),
+            milliseconds_text(totals.verify),
+            milliseconds_text(totals.metadata),
+        );
+    }
+}
+
+fn megabytes_per_second_text(bytes: u64, elapsed: Duration) -> String {
+    match elapsed.as_secs_f64() > 0.0 {
+        true => format!("{:.0} MB/s", bytes as f64 / elapsed.as_secs_f64() / 1e6),
+        false => "- MB/s".to_owned(),
+    }
+}
+
+fn milliseconds_text(elapsed: Duration) -> String {
+    format!("{:.0} ms", elapsed.as_secs_f64() * 1e3)
 }
 
 fn fail_unless_every_file_is_safe(summaries: &[CardSummary], rejected_count: usize) -> Result<()> {
