@@ -3,6 +3,7 @@ use std::time::Duration;
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardFileCount};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
+use cull_meta::FieldName;
 use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::ingest::{CardOrigin, CardRun, Media};
@@ -43,6 +44,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("upload-settings", show_upload_settings),
     ("upload-dialog", show_upload_dialog),
     ("uploads", show_uploads_mid_send),
+    ("copy-fields", show_copy_field_picker),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -317,6 +319,18 @@ fn show_resized_panels(state: &mut State) {
         .panels
         .set_length(PanelEdge::Filmstrip, 190.0);
     show_filmstrip_marks(state);
+}
+
+fn show_copy_field_picker(state: &mut State) {
+    show_single_view(state);
+    for field in [
+        FieldName::Category,
+        FieldName::Urgency,
+        FieldName::PersonsShown,
+    ] {
+        state.toggle_copy_field(field);
+    }
+    state.open_copy_fields();
 }
 
 fn show_quit_question(state: &mut State) {

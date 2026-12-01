@@ -62,6 +62,7 @@ pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::{Loupe, ZoomStep};
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
+pub(crate) use metadata_commands::CopiedMetadata;
 pub(crate) use order::Order;
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
@@ -122,7 +123,7 @@ pub(crate) struct State {
     pub(crate) metadata: EditedPhotos,
     pub(crate) inspector: Inspector,
     pub(crate) codes: CodeTables,
-    pub(crate) copied_metadata: Option<MetadataFields>,
+    pub(crate) copied_metadata: Option<CopiedMetadata>,
     pub(crate) toast: Option<Toast>,
     counts_stale: bool,
     template: Option<MetadataTemplate>,

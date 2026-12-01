@@ -240,3 +240,77 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
         .clone();
     assert_eq!(with_five.len(), typed.len() + 1);
 }
+
+fn set_headline_and_city(app: &mut Harness, index: usize, headline: &str, city: &str) {
+    let photo = app.state().records[index].id;
+    let (headline, city) = (headline.to_owned(), city.to_owned());
+    app.runtime.update(move |state, _| {
+        let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
+        fields.headline = Some(headline);
+        fields.city = Some(city);
+    });
+    app.settle();
+}
+
+fn fields_of(app: &Harness, index: usize) -> cull_core::MetadataFields {
+    let photo = app.state().records[index].id;
+    app.state().metadata.fields(photo).unwrap().clone()
+}
+
+#[test]
+fn the_picker_chooses_which_fields_copy_and_paste_carries_only_those() {
+    let mut app = synthetic(5);
+    app.click("c1");
+    app.settle();
+    set_headline_and_city(&mut app, 1, "Elsewhere", "Bonn");
+    app.click("c0");
+    set_headline_and_city(&mut app, 0, "Copied", "Leipzig");
+    assert!(app.state().copied_metadata.is_none());
+
+    app.click("copy-fields");
+    app.click("copy-fields-none");
+    app.click("copy-field-headline");
+    app.press(Key::Escape);
+    app.click("copy-metadata");
+    app.click("c1");
+    app.click("paste-metadata");
+
+    let pasted = fields_of(&app, 1);
+    assert_eq!(pasted.headline.as_deref(), Some("Copied"));
+    assert_eq!(pasted.city.as_deref(), Some("Bonn"));
+    assert!(
+        app.saved_settings()
+            .contains("copy_fields = [\"headline\"]")
+    );
+    assert!(app.shows_text("Pasted 1 field to 1 photo"));
+    app.click("copy-fields");
+    assert!(app.shows("copy-field-headline"));
+    app.click("copy-fields-all");
+    assert_eq!(
+        app.state().settings.copy_fields,
+        crate::settings::CopyFields::all()
+    );
+}
+
+#[test]
+fn paste_waits_for_a_copy_and_previous_fills_from_the_photo_before() {
+    let mut app = synthetic(5);
+    set_headline_and_city(&mut app, 0, "Before", "Leipzig");
+    app.click("c1");
+    set_headline_and_city(&mut app, 1, "Mine", "Bonn");
+    app.click("c1");
+
+    app.click("paste-metadata");
+    assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
+    app.click("copy-fields");
+    app.click("copy-fields-none");
+    app.click("copy-field-headline");
+    app.press(Key::Escape);
+    app.click("previous-metadata");
+
+    let filled = fields_of(&app, 1);
+    assert_eq!(filled.headline.as_deref(), Some("Before"));
+    assert_eq!(filled.city.as_deref(), Some("Bonn"));
+    app.click_text("Undo");
+    assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
+}

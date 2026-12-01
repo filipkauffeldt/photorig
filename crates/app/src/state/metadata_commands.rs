@@ -6,6 +6,12 @@ use super::toast::UndoTarget;
 use super::{LatestChange, State};
 use crate::metadata::Written;
 
+#[derive(Debug, Clone)]
+pub(crate) struct CopiedMetadata {
+    pub(crate) fields: MetadataFields,
+    pub(crate) selection: FieldSelection,
+}
+
 impl State {
     pub(super) fn apply_metadata_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
         match action {
@@ -39,9 +45,11 @@ impl State {
     }
 
     fn copy_current_metadata(&mut self) -> bool {
-        self.copied_metadata = self
-            .current_fields()
-            .map(|fields| copy_metadata(fields, &default_copy_set()));
+        let selection = self.settings.copy_fields.selection();
+        self.copied_metadata = self.current_fields().map(|fields| CopiedMetadata {
+            fields: copy_metadata(fields, &selection),
+            selection,
+        });
         self.copied_metadata.is_some()
     }
 
@@ -49,7 +57,7 @@ impl State {
         let Some(copied) = self.copied_metadata.clone() else {
             return false;
         };
-        self.paste_onto_selection(&copied)
+        self.paste_onto_selection(&copied.fields, &copied.selection)
     }
 
     fn paste_previous_metadata(&mut self) -> bool {
@@ -63,8 +71,9 @@ impl State {
         let Some(source) = self.metadata.fields(photo) else {
             return false;
         };
-        let copied = copy_metadata(source, &default_copy_set());
-        self.paste_onto_selection(&copied)
+        let selection = self.settings.copy_fields.selection();
+        let copied = copy_metadata(source, &selection);
+        self.paste_onto_selection(&copied, &selection)
     }
 
     fn photo_before_the_selection(&self) -> Option<usize> {
@@ -73,7 +82,11 @@ impl State {
         self.order.get(position.checked_sub(1)?)
     }
 
-    fn paste_onto_selection(&mut self, copied: &MetadataFields) -> bool {
+    fn paste_onto_selection(
+        &mut self,
+        copied: &MetadataFields,
+        selection: &FieldSelection,
+    ) -> bool {
         self.commit_typing();
         let targets: Vec<ImageId> = self
             .selected_indices()
@@ -84,7 +97,7 @@ impl State {
             .into_iter()
             .filter_map(|photo| {
                 let current = self.metadata.fields(photo)?;
-                let pasted = paste_metadata(copied, current, &default_copy_set());
+                let pasted = paste_metadata(copied, current, selection);
                 Some((photo, pasted.fields))
             })
             .collect();
@@ -139,10 +152,6 @@ impl State {
         }
         changed
     }
-}
-
-fn default_copy_set() -> FieldSelection {
-    FieldSelection::all()
 }
 
 fn pasted_message(written: Written) -> String {

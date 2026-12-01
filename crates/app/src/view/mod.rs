@@ -3,6 +3,7 @@ mod compare;
 mod context_menu;
 mod export;
 mod file_ops;
+mod copy_fields;
 mod footer;
 mod grid;
 mod header;
@@ -70,6 +71,7 @@ fn sidebar_handle(state: &State) -> Option<El> {
 fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
     let dialog = match state.overlay {
         Overlay::None => return None,
+        Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state),
         Overlay::Ingest => ingest::ingest_dialog(state),
