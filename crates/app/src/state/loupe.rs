@@ -148,6 +148,10 @@ impl State {
         let Some(image) = self.loupe.images.get_mut(&index) else {
             return false;
         };
+        let decoded_for_dropped_textures = image.textures.full.size() != size;
+        if decoded_for_dropped_textures {
+            return false;
+        }
         image.full_size = Some(size);
         if index == self.cursor && self.view_mode == (ViewMode::Single { zoomed: true }) {
             self.scroll_zoom_to_center(transaction);
@@ -158,9 +162,12 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use cull_core::Action;
     use rune::Tx;
 
+    use crate::loader::Loader;
     use crate::state::tests::five_column_state;
 
     #[test]
@@ -175,6 +182,18 @@ mod tests {
         let mut held: Vec<usize> = state.loupe.images.keys().copied().collect();
         held.sort_unstable();
         assert_eq!(held, [3, 4, 5]);
+    }
+
+    #[test]
+    fn ignores_a_decode_that_finished_for_textures_it_no_longer_holds() {
+        let mut state = five_column_state(3);
+        state.loader = Arc::new(Loader::new(Vec::new().into(), true));
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+
+        let changed = state.record_full_size(0, (6048, 4024), &mut Tx::default());
+
+        assert!(!changed);
+        assert_eq!(state.loupe.images[&0].full_size, None);
     }
 
     #[test]
