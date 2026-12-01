@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use cull_core::{ImageId, MetadataFields};
-use cull_meta::{FieldMode, MetadataTemplate, load_template_file};
+use cull_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::State;
@@ -45,7 +45,7 @@ impl State {
         let Some(template_file) = self.settings.metadata_template.clone() else {
             return self.shows_sample_content.then(sample_template);
         };
-        match load_template_file(&template_file) {
+        match load_template(&template_file, FieldMode::Replace) {
             Ok(template) => Some(template),
             Err(error) => {
                 self.report_problem("Unreadable template", &error);

@@ -31,6 +31,18 @@ pub struct PhotoMetadata {
     pub raw_label: Option<String>,
 }
 
+impl PhotoMetadata {
+    pub fn set_rating(&mut self, rating: Rating) {
+        self.rating = rating;
+        self.raw_rating = None;
+    }
+
+    pub fn set_label(&mut self, label: Option<ColorLabel>) {
+        self.label = label;
+        self.raw_label = None;
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Container {
     Simple,
@@ -261,7 +273,9 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
             append_property(document, property.spec, texts);
         }
     }
-    if metadata.rating != current.rating {
+    let rating_is_set =
+        metadata.rating != current.rating || metadata.raw_rating != current.raw_rating;
+    if rating_is_set {
         remove_property(document, RATING_PROPERTY);
         if metadata.rating.0 > 0 {
             append_property(
@@ -271,7 +285,8 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
             );
         }
     }
-    if metadata.label != current.label {
+    let label_is_set = metadata.label != current.label || metadata.raw_label != current.raw_label;
+    if label_is_set {
         remove_property(document, LABEL_PROPERTY);
         if let Some(label) = metadata.label {
             append_property(
@@ -359,6 +374,85 @@ fn tagged_of(document: &XmlElement) -> bool {
         .first()
         .map(|text| matches!(text.trim().to_lowercase().as_str(), "true" | "yes" | "1"))
         .unwrap_or(false)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PhotomechanicMarks {
+    pub rating: Option<u8>,
+    pub label: Option<ColorLabel>,
+    pub tagged: Option<bool>,
+}
+
+pub(crate) fn photomechanic_marks_to_apply(
+    document: &XmlElement,
+    metadata: &PhotoMetadata,
+) -> PhotomechanicMarks {
+    PhotomechanicMarks {
+        rating: (metadata.rating.0 > 0 && apply_flag_is_enabled(document, "RatingApply"))
+            .then_some(metadata.rating.0),
+        label: metadata
+            .label
+            .filter(|_| apply_flag_is_enabled(document, "ColorClassApply")),
+        tagged: (metadata.tagged && apply_flag_is_enabled(document, "TagApply"))
+            .then_some(metadata.tagged),
+    }
+}
+
+fn apply_flag_is_enabled(document: &XmlElement, control: &'static str) -> bool {
+    let control_property = simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", control);
+    property_texts(document, control_property)
+        .first()
+        .map(|text| !matches!(text.trim().to_lowercase().as_str(), "false" | "0"))
+        .unwrap_or(true)
+}
+
+pub(crate) fn preserved_creator_contact_info(document: &XmlElement) -> Option<String> {
+    let contact_info = find_property_element(document, IPTC_CORE_NAMESPACE, "CreatorContactInfo")?;
+    let mut fragment = contact_info.clone();
+    ensure_namespace(&mut fragment, IPTC_CORE_NAMESPACE, "Iptc4xmpCore");
+    Some(serialize_document(&fragment))
+}
+
+pub(crate) fn merge_preserved_fragment(
+    document: &mut XmlElement,
+    fragment: &str,
+) -> crate::error::Result<()> {
+    let preserved = parse_xmp(fragment)?;
+    let already_held =
+        find_property_element(document, &preserved.namespace, &preserved.local).is_some();
+    if !already_held {
+        append_element_to_description(document, preserved);
+    }
+    Ok(())
+}
+
+fn append_element_to_description(document: &mut XmlElement, element: XmlElement) {
+    let namespace = element.namespace.clone();
+    let prefix = element
+        .name
+        .split_once(':')
+        .map(|(prefix, _)| prefix.to_owned())
+        .unwrap_or_default();
+    let rdf = ensure_rdf_container(document);
+    let target_index = description_index_for(rdf, &namespace);
+    if let XmlContent::Element(target) = &mut rdf.content[target_index] {
+        ensure_namespace(target, &namespace, &prefix);
+        target.content.push(XmlContent::Element(element));
+    }
+}
+
+fn find_property_element<'a>(
+    element: &'a XmlElement,
+    namespace: &str,
+    local: &str,
+) -> Option<&'a XmlElement> {
+    element.child_elements().find_map(|child| {
+        if child.namespace == namespace && child.local == local {
+            Some(child)
+        } else {
+            find_property_element(child, namespace, local)
+        }
+    })
 }
 
 fn append_property(document: &mut XmlElement, spec: PropertySpec, texts: Vec<String>) {
@@ -846,6 +940,53 @@ mod tests {
         assert_eq!(read_back.rating, Rating(3));
         assert_eq!(read_back.raw_rating, None);
         assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
+    }
+
+    #[test]
+    fn explicitly_clearing_an_unrepresentable_rating_removes_the_property() {
+        let document = preservation_document();
+        let mut cleared = read_metadata(&document);
+        cleared.set_rating(Rating(0));
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &cleared);
+        let serialized = serialize_document(&merged);
+        assert!(!serialized.contains("xmp:Rating"));
+        assert!(serialized.contains("<xmp:Label>Select</xmp:Label>"));
+    }
+
+    #[test]
+    fn explicitly_clearing_an_unrepresentable_label_removes_the_property() {
+        let document = preservation_document();
+        let mut cleared = read_metadata(&document);
+        cleared.set_label(None);
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &cleared);
+        let serialized = serialize_document(&merged);
+        assert!(!serialized.contains("xmp:Label"));
+        assert!(serialized.contains("<xmp:Rating>-1</xmp:Rating>"));
+    }
+
+    #[test]
+    fn freshly_constructed_metadata_clears_unrepresentable_values() {
+        let document = preservation_document();
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &PhotoMetadata::default());
+        let serialized = serialize_document(&merged);
+        assert!(!serialized.contains("xmp:Rating"));
+        assert!(!serialized.contains("xmp:Label"));
+    }
+
+    #[test]
+    fn setting_a_label_over_an_arbitrary_one_replaces_it() {
+        let document = preservation_document();
+        let mut relabeled = read_metadata(&document);
+        relabeled.set_label(Some(ColorLabel::Blue));
+        let mut merged = document.clone();
+        merge_metadata(&mut merged, &relabeled);
+        let read_back = read_metadata(&merged);
+        assert_eq!(read_back.label, Some(ColorLabel::Blue));
+        assert_eq!(read_back.raw_label, None);
+        assert_eq!(read_back.raw_rating, Some(-1));
     }
 
     #[test]
