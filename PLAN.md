@@ -66,7 +66,10 @@ view). Match them.
   stars, label dot, tag square. Selection is a 2 px white outline with a 3 px offset. Files
   still copying show as plain raised placeholders labelled "copying".
 - **Single view:** the photo fits the stage, with a filmstrip below (current frame outlined,
-  others dimmed, tagged frames marked with a small white square). The metadata sidebar sits on
+  others dimmed). Every filmstrip frame shows the same marks as a grid cell, small: tag square,
+  stars and colour-label dot, on a slim line under the frame (or a subtle overlay at the
+  bottom edge), readable at a glance while culling. Frames keep their own aspect ratio:
+  portrait frames are narrower, with no filled boxes or black gaps beside them. The metadata sidebar sits on
   the right.
 - **Metadata sidebar (right, inside the sheet, hairline divider):** filename, stars, label,
   tag; Taken / Camera / Exposure rows; Caption (filled rounded box, ⌘I hint chip); Keywords
