@@ -1,5 +1,3 @@
-//! `cull meta`. Owned by the work package for this crate; replace the placeholder.
-
 #[derive(clap::Args)]
 pub struct Args {}
 

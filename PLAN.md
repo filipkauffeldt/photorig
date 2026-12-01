@@ -51,6 +51,10 @@ view). Match them.
   hairline border, inset 8 px from the window edge. Inside the sheet: a header row (breadcrumb
   `Library / <folder>`, filter pills, sort, a Grid/Single/Compare segmented control), the body,
   and a muted footer (folder path, counts, hints).
+- **No superfluous copy.** No explanatory sentences, helper text, empty-state essays or
+  labels that repeat what is visible. Short nouns for labels ("Caption", "Keywords"), counts as
+  numbers, key hints as small chips only where they teach a shortcut. If an element needs a
+  sentence to be understood, redesign the element. Status text is terse ("copying", "3 / 1,248").
 - **Very little colour.** Grey surfaces with no tint. White is the only accent: selection
   outline, filled tag square, active pill and segment, primary button, progress fill. Colour
   appears only in the photos and in 7 px colour-label dots. No blue buttons or coloured badges.

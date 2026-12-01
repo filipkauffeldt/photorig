@@ -1,8 +1,3 @@
-//! Shared types for the culling experiment.
-//!
-//! Every other crate depends on these, so they change only through the coordinator
-//! (see AGENTS.md). Keep this crate free of I/O and of UI dependencies.
-
 pub mod image;
 pub mod ingest;
 pub mod keymap;

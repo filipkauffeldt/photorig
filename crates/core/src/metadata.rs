@@ -1,14 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-/// The IPTC fields the app edits. Field names follow IPTC Core / Extension; `cull-meta` maps
-/// each to its XMP property and, where one exists, its IPTC-IIM dataset.
-///
-/// `None` / empty means "not set". Templates use the same struct, where values may contain
-/// `{variables}` and code-replacement codes that are expanded on apply.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetadataFields {
     pub headline: Option<String>,
-    /// Caption / description.
     pub description: Option<String>,
     pub description_writer: Option<String>,
     pub title: Option<String>,

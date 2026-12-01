@@ -31,8 +31,55 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
   `README.md` and `crates/rune/README.md`.
 - Rune apps render headless to PNG (`-- --snap out.png`); use that to check UI work.
 
-## Code
-- Rust 2024, `cargo fmt`. Plain, readable code; tests for parsing and pipeline behavior.
+## Code style (the owner's C# taste, adapted to Rust; reviewed on every PR)
+
+- **No comments.** No `//`, `///` or `//!`. Names and structure carry the meaning. The only
+  exception is a one-line `// why` for a surprising decision forced by something outside the
+  code (a file-format quirk, a platform bug); keep those rare. If a block needs a comment to
+  say *what* it does, extract it into a function whose name says it.
+- **Public functions read like orchestration.** A reader scans the steps without seeing the
+  details:
+  ```rust
+  pub fn ingest_card(card: &Card, destinations: &Destinations) -> Result<CardSummary, IngestError> {
+      let files_in_copy_order = list_files_in_filename_order(card)?;
+      let pending_files = skip_files_already_in_ledger(files_in_copy_order, &ledger)?;
+      let copied_files = copy_and_verify_each(pending_files, destinations)?;
+      Ok(summarize(copied_files))
+  }
+  ```
+  Extract private functions when they name a real step, even if used once. Don't extract a
+  trivial expression. Step names reveal side effects (`write_sidecar`, `rename_part_file`,
+  `emit_file_copied`), never vague verbs (`handle`, `process`, `do_work`, `update_state`).
+- **Descriptive names.** No single-letter or abbreviated names outside tiny closures
+  (`|byte| …` is fine, `s`, `e`, `img`, `buf`, `tmp`, `cfg`, `res` are not). Long names are
+  fine when exact: `capture_time_with_subseconds`, `largest_embedded_jpeg`.
+- **Errors as values.** Expected failures return `Result` with a per-crate `thiserror` enum
+  whose variants name the failure. Use `?` and `let … else` guards for failures, keep the happy
+  path flat, one successful return at the end. No `unwrap()` outside tests; `expect("…")` only
+  for a real invariant, the message stating it. Panics are for programmer errors only.
+- **Control flow:** `match` over `if`/`else if` chains when cases are states; avoid nested
+  matches and dense patterns, use a named predicate function instead. Iterator chains when they
+  read as a sentence; plain loops when there are side effects, early exits or error collection.
+- **Values over objects.** Plain structs and enums, owned and immutable by default; local `mut`
+  is fine inside a function. Newtypes for primitives with real meaning or mix-up risk
+  (`ImageId`, `CardId`, `Rating`), validated in their constructor, with private fields when they
+  hold an invariant. No implicit conversions (`From`) for domain newtypes unless lossless and
+  obvious.
+- **No speculative abstraction.** Traits only for a real seam (two implementations, or a test
+  double that needs it). No `Manager` / `Service` / `Handler` types that only forward calls.
+  Free functions and small modules over impl-heavy types.
+- **IO at the edges.** Parsing and decisions are pure functions over `&[u8]`, `&str` and plain
+  values; file, network and thread code wraps them.
+- **Narrow parameters, honest returns:** take `&[T]`, `&str`, `&Path`, `impl IntoIterator`;
+  return owned values. Minimal visibility: `pub(crate)` unless another crate needs it.
+- **Organize by concept,** one module per idea, private helpers next to the public function
+  that uses them. Split by concept, not by line count.
+- **Performance where it matters:** borrow slices instead of copying in parsers, avoid
+  per-file allocations in hot loops, but clear code first.
+- **Tests** are named as sentences about behavior (`skips_files_already_in_the_ledger`) and
+  assert outcomes, not internals.
+- Gate before the PR: `cargo fmt`, `cargo clippy -p <crate> --all-targets -- -D warnings`,
+  `cargo test -p <crate>`.
 - Library crates expose plain Rust APIs (threads and channels); no async runtime in public APIs.
 
 ## Git and PRs

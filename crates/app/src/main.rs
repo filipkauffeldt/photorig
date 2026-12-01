@@ -1,5 +1,3 @@
-//! The Rune desktop UI. Placeholder until wave 1 package D lands.
-
 use rune::tok::{self, type_};
 use rune::{AppSpec, Cx, El, col, text};
 

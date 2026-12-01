@@ -1,8 +1,3 @@
-//! Every user command is an [`Action`]; a [`Keymap`] binds key chords to actions.
-//!
-//! Chords are stored as strings in Rune's `Chord::parse` syntax (e.g. `"mod+shift+t"`, `"t"`,
-//! `"right"`), so this crate stays UI-free; the app parses them with Rune.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +5,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
-    // Navigation
     NextImage,
     PrevImage,
     NextRow,
@@ -20,15 +14,12 @@ pub enum Action {
     OpenLoupe,
     CloseLoupe,
     ZoomToggle,
-    // Views and panels
     GridView,
     SingleView,
     CompareView,
-    /// Tab: hide or show the side panels.
     TogglePanels,
     ShowShortcuts,
     Search,
-    // Culling
     ToggleTag,
     Rate0,
     Rate1,
@@ -42,7 +33,6 @@ pub enum Action {
     LabelBlue,
     LabelPurple,
     LabelClear,
-    // Selection
     SelectAll,
     SelectNone,
     SelectTagged,
@@ -50,36 +40,23 @@ pub enum Action {
     RotateRight,
     Undo,
     Redo,
-    // Metadata
-    /// Superseded by `FocusCaption`; kept so existing keymap files still parse.
     EditMetadata,
-    /// Focus the caption field (one photo) or open batch caption (several).
     FocusCaption,
-    /// Focus the keywords field (one photo) or open batch caption on keywords (several).
     FocusKeywords,
-    /// Expand every code and `{variable}` in the focused text field now.
     ExpandCodes,
-    /// Copy metadata, choosing the fields in a picker.
     CopyMetadata,
-    /// Copy the default field set (Settings → Metadata) without asking.
     CopyMetadataDefault,
     PasteMetadata,
-    /// Fill the selection with the previous photo's metadata (default field set).
     PastePreviousMetadata,
     ApplyTemplate,
-    // Workflow
     Ingest,
     OpenFolder,
     UploadSelection,
     ExportSelection,
     OpenKeymapEditor,
-    /// The settings window (General, Ingest, Metadata, Keyboard, Upload, Editor, Cache).
     OpenSettings,
-    /// Open the selected photos in the configured external editor.
     OpenInEditor,
-    /// The upload dialog for the selection: destination, rename/resize, send.
     OpenUploadDialog,
-    /// Tagging, rating or labelling one photo moves to the next.
     ToggleAutoAdvance,
 }
 
@@ -95,7 +72,6 @@ pub enum KeymapError {
     },
 }
 
-/// Chord string -> action. One chord maps to at most one action; an action may have several chords.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keymap {
     pub bindings: BTreeMap<String, Action>,
@@ -109,11 +85,10 @@ impl Keymap {
     pub fn chords_for(&self, action: Action) -> impl Iterator<Item = &str> {
         self.bindings
             .iter()
-            .filter(move |(_, a)| **a == action)
-            .map(|(c, _)| c.as_str())
+            .filter(move |(_, bound_action)| **bound_action == action)
+            .map(|(chord, _)| chord.as_str())
     }
 
-    /// Binds `chord` to `action`, returning the action it displaced, if any.
     pub fn bind(&mut self, chord: impl Into<String>, action: Action) -> Option<Action> {
         self.bindings.insert(chord.into(), action)
     }
@@ -130,11 +105,9 @@ impl Keymap {
         toml::to_string_pretty(self).expect("keymap serializes")
     }
 
-    /// Defaults, carried over from the owner's editing-experiment app. `mod` is ⌘ on macOS and
-    /// Ctrl elsewhere. Text fields swallow plain keys; `mod` chords still work while typing.
     pub fn default_bindings() -> Self {
         use Action::*;
-        let mut k = Self::default();
+        let mut keymap = Self::default();
         for (chord, action) in [
             ("right", NextImage),
             ("left", PrevImage),
@@ -185,9 +158,9 @@ impl Keymap {
             ("mod+shift+e", ExportSelection),
             ("mod+,", OpenSettings),
         ] {
-            k.bind(chord, action);
+            keymap.bind(chord, action);
         }
-        k
+        keymap
     }
 }
 
@@ -197,14 +170,14 @@ mod tests {
 
     #[test]
     fn defaults_round_trip_through_toml() {
-        let k = Keymap::default_bindings();
-        assert_eq!(Keymap::from_toml(&k.to_toml()).unwrap(), k);
+        let defaults = Keymap::default_bindings();
+        assert_eq!(Keymap::from_toml(&defaults.to_toml()).unwrap(), defaults);
     }
 
     #[test]
     fn rebinding_a_chord_replaces_its_action() {
-        let mut k = Keymap::default_bindings();
-        assert_eq!(k.bind("t", Action::Rate5), Some(Action::ToggleTag));
-        assert_eq!(k.action_for("t"), Some(Action::Rate5));
+        let mut keymap = Keymap::default_bindings();
+        assert_eq!(keymap.bind("t", Action::Rate5), Some(Action::ToggleTag));
+        assert_eq!(keymap.action_for("t"), Some(Action::Rate5));
     }
 }
