@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use cull_core::{ColorLabel, ImageId, MetadataFields, Rating};
+use cull_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use cull_meta::{MetaError, PhotoMetadata};
 use rune::Waker;
 
@@ -29,6 +29,7 @@ pub(crate) struct Marks {
     pub(crate) rating: Rating,
     pub(crate) label: Option<ColorLabel>,
     pub(crate) tagged: bool,
+    pub(crate) orientation: Option<Orientation>,
 }
 
 struct OpenPhoto {
@@ -81,6 +82,7 @@ impl EditedPhotos {
             rating: metadata.rating,
             label: metadata.label,
             tagged: metadata.tagged,
+            orientation: metadata.orientation,
         })
     }
 
@@ -92,6 +94,7 @@ impl EditedPhotos {
             open.metadata.rating = marks.rating;
             open.metadata.label = marks.label;
             open.metadata.tagged = marks.tagged;
+            open.metadata.orientation = marks.orientation;
         }
         self.save(photo);
     }

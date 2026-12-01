@@ -54,7 +54,7 @@ pub(crate) use loupe::{Loupe, ZoomStep};
 pub(crate) use order::Order;
 pub(crate) use overlay::{Capture, Overlay, SettingsTab, SettingsWindow};
 pub(crate) use placeholders::{Placeholder, Placeholders};
-pub(crate) use rotation::QuarterTurns;
+pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use toast::Toast;
@@ -89,7 +89,7 @@ pub(crate) struct State {
     pub(crate) order: Order,
     pub(crate) selection: Selection,
     pub(crate) compare_panes: Vec<usize>,
-    pub(crate) rotations: HashMap<usize, QuarterTurns>,
+    pub(crate) orientations: HashMap<usize, Orientation>,
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
@@ -135,7 +135,7 @@ impl State {
             order: Order::default(),
             selection: Selection::default(),
             compare_panes: Vec::new(),
-            rotations: HashMap::new(),
+            orientations: HashMap::new(),
             search: Search::default(),
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
@@ -184,7 +184,20 @@ impl State {
     }
 
     pub(crate) fn turns_of(&self, index: usize) -> QuarterTurns {
-        self.rotations.get(&index).copied().unwrap_or_default()
+        let wanted = self.orientations.get(&index);
+        let stored = self.records.get(index).map(|record| record.orientation);
+        match (stored, wanted) {
+            (Some(stored), Some(&wanted)) => {
+                rotation::turns_from(stored, wanted).unwrap_or_default()
+            }
+            _ => QuarterTurns::default(),
+        }
+    }
+
+    pub(crate) fn orientation_of(&self, index: usize) -> Orientation {
+        let stored = self.records.get(index).map(|record| record.orientation);
+        let wanted = self.orientations.get(&index).copied();
+        wanted.or(stored).unwrap_or_default()
     }
 
     pub(crate) fn grid_width_beside_panels(&self) -> f32 {

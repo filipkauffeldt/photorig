@@ -138,6 +138,7 @@ impl State {
             rating: record.rating,
             label: record.label,
             tagged: record.tagged,
+            orientation: self.orientations.get(&index).copied(),
         };
         self.metadata.save_marks(record.id, marks);
     }
@@ -182,6 +183,11 @@ impl State {
         let Some(record) = at_its_ingest_position.filter(|record| record.id == photo) else {
             return;
         };
+        if let Some(orientation) = marks.orientation {
+            self.orientations
+                .entry(photo.0 as usize)
+                .or_insert(orientation);
+        }
         let unmarked = !record.tagged && record.label.is_none() && record.rating.0 == 0;
         if unmarked {
             record.rating = marks.rating;

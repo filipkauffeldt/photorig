@@ -51,6 +51,7 @@ fn marks_on_disk(path: &Path) -> Option<Marks> {
         rating: metadata.rating,
         label: metadata.label,
         tagged: metadata.tagged,
+        orientation: metadata.orientation,
     };
     (marks != Marks::default()).then_some(marks)
 }
