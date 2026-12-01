@@ -63,6 +63,7 @@ pub enum Action {
     OpenSettings,
     OpenInEditor,
     OpenUploadDialog,
+    UploadToDefaultDestination,
     ToggleAutoAdvance,
     PlayVoiceMemo,
 }
@@ -174,6 +175,7 @@ impl Keymap {
             ("mod+g", Ingest),
             ("mod+o", OpenFolder),
             ("mod+alt+u", OpenUploadDialog),
+            ("mod+u", UploadToDefaultDestination),
             ("mod+e", OpenInEditor),
             ("mod+shift+e", ExportSelection),
             ("mod+,", OpenSettings),

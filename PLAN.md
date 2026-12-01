@@ -238,6 +238,12 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
   it touched: ⌘Z restores every field it overwrote, exactly as before (sidecars and embedded
   metadata included), and ⌘⇧Z redoes it. After a paste a quiet toast says "Pasted 6 fields to
   12 photos" with an Undo button. Applying a template to existing photos follows the same rule.
+- **Upload without a popup** (⌘U, and the right-click menu / sidebar "Send"): sends the
+  selection straight to the default destination (the last one used, or the one marked default
+  in Settings → Upload) with its saved options. No dialog, no modal anything. Progress shows in
+  the sidebar Uploads row (count + thin progress line) and as a tiny per-photo mark; the list of
+  jobs opens as a non-modal side panel or popover only when clicked. Culling continues
+  uninterrupted. The dialog below is only for choosing a different destination or options.
 - **Upload dialog** (⌘⌥U): destination preset picker, the selection count, rename/resize
   options, Send. Progress goes to the sidebar's Uploads row and never blocks culling.
 
