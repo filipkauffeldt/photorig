@@ -1,0 +1,185 @@
+use std::path::PathBuf;
+
+use cull_core::{ImageId, MetadataFields};
+use cull_meta::{FieldMode, MetadataTemplate, apply_template, load_template_file};
+use rune::Waker;
+
+use super::State;
+use crate::metadata::{
+    CodeTables, EditedPhotos, FoldedGroup, MarkScan, Marks, MemoryStore, SidecarStore,
+    expansion_context,
+};
+use crate::sample;
+use crate::settings::Settings;
+use crate::shooting_info::read_shooting_info;
+use crate::sidebar_layout;
+
+impl State {
+    pub(crate) fn show_sample_content(&mut self) {
+        self.shows_sample_content = true;
+        let sample_fields = sample::metadata_fields();
+        self.metadata = EditedPhotos::new(MemoryStore::with_unsaved_photos_holding(sample_fields));
+        self.template = Some(MetadataTemplate::from_fields(
+            &sample::template_fields(),
+            FieldMode::Replace,
+        ));
+    }
+
+    pub(crate) fn read_metadata_from_files(&mut self) {
+        self.metadata = EditedPhotos::new(SidecarStore::new());
+        let photos = self
+            .records
+            .iter()
+            .map(|record| (record.id, record.path.clone()))
+            .collect();
+        match MarkScan::of(photos) {
+            Ok(scan) => self.mark_scan = Some(scan),
+            Err(error) => eprintln!("metadata: {error}; marks show as photos are visited"),
+        }
+    }
+
+    pub(crate) fn use_settings(&mut self, settings: Settings) {
+        self.codes = CodeTables::from_files(settings.code_replacement_files);
+        self.reload_code_tables();
+        let Some(template_file) = settings.metadata_template else {
+            return;
+        };
+        match load_template_file(&template_file) {
+            Ok(template) => self.template = Some(template),
+            Err(error) => self.report_problem("Unreadable template", &error),
+        }
+    }
+
+    pub(super) fn reload_code_tables(&mut self) {
+        for error in self.codes.reload_if_changed() {
+            self.report_problem("Unreadable code replacements", &error);
+        }
+    }
+
+    pub(crate) fn connect_metadata_waker(&mut self, waker: Waker) {
+        if let Some(scan) = &self.mark_scan {
+            scan.wake_through(waker.clone());
+        }
+        self.metadata.wake_through(waker);
+    }
+
+    pub(crate) fn apply_metadata_events(&mut self) -> bool {
+        let failures = self.metadata.take_save_failures();
+        let scanned = self
+            .mark_scan
+            .as_ref()
+            .map(MarkScan::take_found)
+            .unwrap_or_default();
+        let changed = !failures.is_empty() || !scanned.is_empty();
+        for failure in failures {
+            self.report::<()>(Err(failure));
+        }
+        for (photo, marks) in scanned {
+            if !self.metadata.is_open(photo) {
+                self.show_marks_read_from_disk(photo, marks);
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn save_before_closing(&mut self) {
+        self.commit_open_field();
+        self.metadata.wait_for_saves();
+    }
+
+    pub(super) fn open_metadata(&mut self, index: usize) -> Option<ImageId> {
+        self.read_shooting_info_of(index);
+        let record = self.records.get(index)?;
+        let photo = record.id;
+        if self.metadata.is_open(photo) {
+            return Some(photo);
+        }
+        let opened = self.metadata.open(photo, &record.path);
+        self.report(opened)?;
+        if let Some(marks) = self.metadata.marks(photo) {
+            self.show_marks_read_from_disk(photo, marks);
+        }
+        self.expand_template_for(index);
+        Some(photo)
+    }
+
+    pub(super) fn save_marks_of(&mut self, index: usize) {
+        let Some(record) = self.records.get(index) else {
+            return;
+        };
+        let marks = Marks {
+            rating: record.rating,
+            label: record.label,
+            tagged: record.tagged,
+        };
+        self.metadata.save_marks(record.id, marks);
+    }
+
+    pub(crate) fn template_values_of(&self, photo: ImageId) -> Option<&MetadataFields> {
+        self.template_values.get(&photo)
+    }
+
+    pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
+        self.sidebar_layout = sidebar_layout::load_or_default(&file);
+        self.sidebar_layout_file = Some(file);
+    }
+
+    pub(crate) fn toggle_group(&mut self, group: FoldedGroup) {
+        let open_groups = &mut self.sidebar_layout.open_groups;
+        if !open_groups.remove(&group) {
+            open_groups.insert(group);
+        }
+        self.save_sidebar_layout();
+    }
+
+    fn save_sidebar_layout(&self) {
+        let Some(file) = &self.sidebar_layout_file else {
+            return;
+        };
+        if let Err(error) = sidebar_layout::save(file, &self.sidebar_layout) {
+            eprintln!("sidebar layout: {}: {error}", file.display());
+        }
+    }
+
+    fn show_marks_read_from_disk(&mut self, photo: ImageId, marks: Marks) {
+        let at_its_ingest_position = self.records.get_mut(photo.0 as usize);
+        let Some(record) = at_its_ingest_position.filter(|record| record.id == photo) else {
+            return;
+        };
+        let unmarked = !record.tagged && record.label.is_none() && record.rating.0 == 0;
+        if unmarked {
+            record.rating = marks.rating;
+            record.label = marks.label;
+            record.tagged = marks.tagged;
+        }
+    }
+
+    fn expand_template_for(&mut self, index: usize) {
+        let (Some(template), Some(record)) = (&self.template, self.records.get(index)) else {
+            return;
+        };
+        let Some(fields) = self.metadata.fields(record.id) else {
+            return;
+        };
+        let expected = apply_template(
+            template,
+            &MetadataFields::default(),
+            &expansion_context(record, fields),
+            Some(self.codes.set()),
+        );
+        self.template_values.insert(record.id, expected.fields);
+    }
+
+    fn read_shooting_info_of(&mut self, index: usize) {
+        let Some(record) = self.records.get_mut(index) else {
+            return;
+        };
+        let shows_sample_content = self.shows_sample_content;
+        self.shooting_info
+            .entry(record.id)
+            .or_insert_with(|| match shows_sample_content {
+                true => sample::shooting_info(),
+                false => read_shooting_info(record),
+            });
+    }
+}

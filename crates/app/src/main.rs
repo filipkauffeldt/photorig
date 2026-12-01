@@ -6,9 +6,13 @@ mod error;
 mod keys;
 mod library;
 mod loader;
+mod metadata;
 mod options;
 mod sample;
 mod scenes;
+mod settings;
+mod shooting_info;
+mod sidebar_layout;
 mod state;
 mod synthetic;
 mod theme;
@@ -36,3 +40,6 @@ fn run() -> Result<(), AppError> {
     app::build(&options)?.run();
     Ok(())
 }
+
+#[cfg(test)]
+mod sidebar_tests;

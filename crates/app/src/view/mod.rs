@@ -4,6 +4,7 @@ mod metadata;
 mod sheet;
 mod sidebar;
 mod single;
+mod toast;
 
 use rune::{El, col, el, row};
 
@@ -21,7 +22,9 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         true => backdrop.child(sidebar::sidebar(state)),
         false => backdrop.pl(size::INSET),
     };
-    backdrop.child(sheet(state, display_scale))
+    backdrop
+        .child(sheet(state, display_scale))
+        .children(toast::toast(state))
 }
 
 fn sheet(state: &State, display_scale: f32) -> El {

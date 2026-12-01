@@ -16,7 +16,9 @@ impl State {
             self.move_cursor(target, transaction);
             return true;
         }
-        self.switch_view(action, transaction) || self.mark_current_image(action)
+        self.switch_view(action, transaction)
+            || self.mark_current_image(action)
+            || self.apply_metadata_action(action, transaction)
     }
 
     fn navigation_target(&self, action: Action) -> Option<usize> {
@@ -36,7 +38,7 @@ impl State {
         }
     }
 
-    fn move_cursor(&mut self, target: usize, transaction: &mut Tx) {
+    pub(super) fn move_cursor(&mut self, target: usize, transaction: &mut Tx) {
         self.select(target);
         if self.view_mode == ViewMode::Grid {
             self.reveal_cursor_in_grid(transaction);
@@ -58,6 +60,10 @@ impl State {
     }
 
     fn mark_current_image(&mut self, action: Action) -> bool {
+        if !is_mark(action) {
+            return false;
+        }
+        self.open_metadata(self.cursor);
         let Some(record) = self.records.get_mut(self.cursor) else {
             return false;
         };
@@ -77,8 +83,29 @@ impl State {
             Action::LabelClear => record.label = None,
             _ => return false,
         }
+        self.save_marks_of(self.cursor);
         true
     }
+}
+
+fn is_mark(action: Action) -> bool {
+    use Action::*;
+    matches!(
+        action,
+        ToggleTag
+            | Rate0
+            | Rate1
+            | Rate2
+            | Rate3
+            | Rate4
+            | Rate5
+            | LabelRed
+            | LabelYellow
+            | LabelGreen
+            | LabelBlue
+            | LabelPurple
+            | LabelClear
+    )
 }
 
 fn toggle_label(label: &mut Option<ColorLabel>, chosen: ColorLabel) {

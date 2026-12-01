@@ -111,7 +111,7 @@ fn photo_counts(state: &State) -> El {
         "{} photos · {} tagged · {} selected",
         grouped_thousands(state.image_count()),
         grouped_thousands(state.tagged_count()),
-        usize::from(!state.records.is_empty())
+        grouped_thousands(state.selected_indices().len())
     );
     text(counts).font(type_::MONO).color(colors().dim)
 }
