@@ -88,8 +88,7 @@ impl Ledger {
         let connection = Connection::open(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        // A commit lost to a power cut only means the copy is recognised again by its content,
-        // so no card has to wait for another card's fsync.
+        // SQLite then skips the fsync per commit; a copy lost from the ledger is re-recognised.
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self {

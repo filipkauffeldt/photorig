@@ -9,7 +9,8 @@ use crate::copy::{CopyContext, DestinationName, PendingShot, destination_name};
 use crate::destination::{Content, PartFiles, inspect_file_name};
 use crate::{Card, IngestError};
 
-pub(crate) type Chunks = Receiver<Result<Vec<u8>, IngestError>>;
+pub(crate) type Chunk = Result<Vec<u8>, IngestError>;
+pub(crate) type Chunks = Receiver<Chunk>;
 
 pub(crate) fn copy_streamed_file(
     context: &CopyContext,
@@ -19,7 +20,11 @@ pub(crate) fn copy_streamed_file(
 ) -> Result<(), IngestError> {
     let name = destination_name(context, card, pending, &CaptureFacts::default());
     let roots = &context.settings.roots;
-    let mut parts = PartFiles::create(roots, &name.folder, &part_name(&name, pending))?;
+    let mut parts = PartFiles::create(
+        roots,
+        &name.folder,
+        &part_name_unique_to_source(&name, pending),
+    )?;
     let content = write_every_chunk(&mut parts, chunks, pending)?;
     parts.make_durable(
         pending.shot.primary.modified,
@@ -29,9 +34,7 @@ pub(crate) fn copy_streamed_file(
     publish_under_a_free_name(context, pending, &parts, &name, content)
 }
 
-fn part_name(name: &DestinationName, pending: &PendingShot) -> String {
-    // Unique per source file, so two cards streaming the same name never share a part, and
-    // stable across runs, so an interrupted copy is overwritten rather than left behind.
+fn part_name_unique_to_source(name: &DestinationName, pending: &PendingShot) -> String {
     let fingerprint = xxh3_64(pending.keys[0].fingerprint().as_bytes());
     let extension = pending.shot.primary.extension();
     format!("{}.{extension}.{fingerprint:016x}.part", name.wanted_stem)

@@ -7,7 +7,7 @@ use crate::card_job::{CardJob, CardOutcome};
 use crate::copy::PendingShot;
 use crate::listing::SourceFile;
 use crate::source::{FileChunks, read_whole_file};
-use crate::stream::Chunks;
+use crate::stream::{Chunk, Chunks};
 
 pub(crate) enum StagedShot<'a> {
     AlreadyIngested(&'a PendingShot),
@@ -72,7 +72,7 @@ fn stream_file<'a>(
 fn send_chunks(
     job: &CardJob,
     file: &SourceFile,
-    chunk_sender: &SyncSender<Result<Vec<u8>, IngestError>>,
+    chunk_sender: &SyncSender<Chunk>,
 ) -> Result<(), CardOutcome> {
     let mut chunks = match FileChunks::open(file) {
         Ok(chunks) => chunks,
@@ -80,7 +80,6 @@ fn send_chunks(
     };
     loop {
         if job.cancelled.load(Ordering::Relaxed) {
-            // The writer may already have given up on this file, which is just as good.
             let _ = chunk_sender.send(Err(IngestError::Cancelled));
             return Err(CardOutcome::Cancelled);
         }
@@ -99,10 +98,9 @@ fn send_chunks(
 
 fn report_read_failure(
     failure: IngestError,
-    chunk_sender: &SyncSender<Result<Vec<u8>, IngestError>>,
+    chunk_sender: &SyncSender<Chunk>,
 ) -> Result<(), CardOutcome> {
     let removed = was_card_removed(&failure);
-    // The writer may already have given up on this file, which is just as good.
     let _ = chunk_sender.send(Err(failure));
     match removed {
         true => Err(CardOutcome::Removed),
