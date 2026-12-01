@@ -1,0 +1,118 @@
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use crate::IngestError;
+use crate::copy::CopyContext;
+use crate::ledger::FileKey;
+
+const MAX_NAME_ATTEMPTS: u32 = 10_000;
+
+#[derive(Debug, Default)]
+pub(crate) struct ReservedStems(Mutex<HashSet<String>>);
+
+impl ReservedStems {
+    fn try_reserve(&self, stem_key: &str) -> bool {
+        self.stems().insert(stem_key.to_owned())
+    }
+
+    pub(crate) fn release(&self, stem_key: &str) {
+        self.stems().remove(stem_key);
+    }
+
+    fn stems(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.0
+            .lock()
+            .expect("no thread panics while holding the reserved stems")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StemState {
+    Vacant,
+    HoldsSameContent,
+    Occupied,
+}
+
+pub(crate) struct Claim<T> {
+    pub(crate) stem: String,
+    pub(crate) key: String,
+    pub(crate) prepared: T,
+}
+
+pub(crate) fn stem_key(primary_root: &Path, folder: &Path, stem: &str) -> String {
+    // Lowercased because exFAT, NTFS and APFS treat names differing only in case as one.
+    primary_root
+        .join(folder)
+        .join(stem)
+        .to_string_lossy()
+        .to_lowercase()
+}
+
+pub(crate) fn claim_free_stem<T>(
+    context: &CopyContext,
+    own_files: &[FileKey],
+    wanted_stem: &str,
+    key_for: impl Fn(&str) -> String,
+    mut inspect: impl FnMut(&str) -> Result<(StemState, T), IngestError>,
+) -> Result<Claim<T>, IngestError> {
+    for attempt in 0..MAX_NAME_ATTEMPTS {
+        let stem = stem_for_attempt(wanted_stem, attempt);
+        let key = key_for(&stem);
+        if !context.reserved_stems.try_reserve(&key) {
+            continue;
+        }
+        let usable = inspect(&stem).and_then(|(state, prepared)| {
+            let is_usable = is_usable(context, state, &key, own_files)?;
+            Ok(is_usable.then_some(prepared))
+        });
+        match usable {
+            Ok(Some(prepared)) => {
+                return Ok(Claim {
+                    stem,
+                    key,
+                    prepared,
+                });
+            }
+            Ok(None) => context.reserved_stems.release(&key),
+            Err(failure) => {
+                context.reserved_stems.release(&key);
+                return Err(failure);
+            }
+        }
+    }
+    Err(IngestError::NoFreeName(wanted_stem.to_owned()))
+}
+
+fn is_usable(
+    context: &CopyContext,
+    state: StemState,
+    stem_key: &str,
+    own_files: &[FileKey],
+) -> Result<bool, IngestError> {
+    match state {
+        StemState::Vacant => Ok(true),
+        StemState::HoldsSameContent => {
+            is_left_over_from_an_interrupted_run(context, stem_key, own_files)
+        }
+        StemState::Occupied => Ok(false),
+    }
+}
+
+fn is_left_over_from_an_interrupted_run(
+    context: &CopyContext,
+    stem_key: &str,
+    own_files: &[FileKey],
+) -> Result<bool, IngestError> {
+    let is_owned_by_another_file = context
+        .ledger
+        .is_stem_owned_by_other_files(stem_key, own_files)?;
+    Ok(!is_owned_by_another_file)
+}
+
+fn stem_for_attempt(wanted_stem: &str, attempt: u32) -> String {
+    match attempt {
+        0 => wanted_stem.to_owned(),
+        suffix => format!("{wanted_stem}_{suffix}"),
+    }
+}

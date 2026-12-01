@@ -1,0 +1,244 @@
+use std::fs;
+use std::path::{self, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::SyncSender;
+use std::thread::{self, JoinHandle};
+
+use cull_core::{CardId, ImageId, IngestEvent};
+use cull_preview::THUMBNAIL_EDGE;
+use xxhash_rust::xxh3::xxh3_64;
+
+use crate::card_job::{CardJob, CardSummary, ingest_card};
+use crate::card_slots::CardSlots;
+use crate::claim::ReservedStems;
+use crate::copy::{CopyContext, CopySettings, PendingShot};
+use crate::ledger::{Enlistment, FileKey, Ledger, ShotToEnlist};
+use crate::listing::{Shot, list_shots_in_filename_order};
+use crate::{Card, IngestError, Layout, MetadataWriter};
+
+pub const MAX_CONCURRENT_CARDS: usize = 5;
+
+pub struct IngestPlan {
+    pub destination: PathBuf,
+    pub backup: Option<PathBuf>,
+    pub layout: Layout,
+    pub verify: bool,
+    pub ledger_path: PathBuf,
+    pub first_sequence_number: Option<u32>,
+    pub preview_long_edge: u32,
+    pub metadata: Option<MetadataWriter>,
+}
+
+impl IngestPlan {
+    pub fn new(destination: PathBuf, ledger_path: PathBuf) -> Self {
+        Self {
+            destination,
+            backup: None,
+            layout: Layout::default(),
+            verify: false,
+            ledger_path,
+            first_sequence_number: None,
+            preview_long_edge: THUMBNAIL_EDGE,
+            metadata: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RejectedCard {
+    pub card: Card,
+    pub reason: IngestError,
+}
+
+pub struct IngestSession {
+    context: Arc<CopyContext>,
+    events: SyncSender<IngestEvent>,
+    slots: Arc<CardSlots>,
+    cancelled: Arc<AtomicBool>,
+    next_sequence_number: u32,
+    workers: Vec<(CardId, JoinHandle<CardSummary>)>,
+}
+
+impl IngestSession {
+    pub fn start(plan: IngestPlan, events: SyncSender<IngestEvent>) -> Result<Self, IngestError> {
+        let roots = destination_roots(&plan)?;
+        let ledger = Ledger::open(&plan.ledger_path)?;
+        let next_sequence_number = match plan.first_sequence_number {
+            Some(requested) => requested,
+            None => ledger
+                .highest_sequence_number()?
+                .map_or(1, |highest| highest + 1),
+        };
+        let settings = CopySettings {
+            roots,
+            layout: plan.layout,
+            verify: plan.verify,
+            metadata: plan.metadata,
+            preview_long_edge: plan.preview_long_edge,
+        };
+        Ok(Self {
+            context: Arc::new(CopyContext {
+                settings,
+                ledger,
+                reserved_stems: ReservedStems::default(),
+            }),
+            events,
+            slots: Arc::new(CardSlots::new(MAX_CONCURRENT_CARDS)),
+            cancelled: Arc::default(),
+            next_sequence_number,
+            workers: Vec::new(),
+        })
+    }
+
+    pub fn add_cards(&mut self, cards: Vec<Card>) -> Vec<RejectedCard> {
+        let mut rejected = Vec::new();
+        for (card, listing) in list_cards_in_parallel(cards) {
+            match listing.and_then(|shots| self.enlist_card(&card, shots)) {
+                Ok(pending_shots) => self.start_card_worker(card, pending_shots),
+                Err(reason) => rejected.push(RejectedCard { card, reason }),
+            }
+        }
+        rejected
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn finish(self) -> Vec<CardSummary> {
+        self.workers
+            .into_iter()
+            .map(|(_, worker)| worker.join().expect("card workers never panic"))
+            .collect()
+    }
+
+    fn enlist_card(
+        &mut self,
+        card: &Card,
+        shots: Vec<Shot>,
+    ) -> Result<Vec<PendingShot>, IngestError> {
+        self.reject_running_card(card.id())?;
+        reject_destination_on_card(&self.context.settings.roots, card)?;
+        let shots_to_enlist: Vec<ShotToEnlist> = shots
+            .iter()
+            .map(|shot| ShotToEnlist {
+                keys: file_keys(card, shot),
+                takes_sequence_number: shot.primary.kind.takes_template_name(),
+            })
+            .collect();
+        let enlistments = self
+            .context
+            .ledger
+            .enlist_shots(&shots_to_enlist, &mut self.next_sequence_number)?;
+        Ok(pending_shots(shots, shots_to_enlist, enlistments))
+    }
+
+    fn reject_running_card(&self, card: CardId) -> Result<(), IngestError> {
+        let is_running = self
+            .workers
+            .iter()
+            .any(|(running, worker)| *running == card && !worker.is_finished());
+        if is_running {
+            return Err(IngestError::CardAlreadyRunning);
+        }
+        Ok(())
+    }
+
+    fn start_card_worker(&mut self, card: Card, shots: Vec<PendingShot>) {
+        let id = card.id();
+        let job = CardJob {
+            card,
+            shots,
+            context: Arc::clone(&self.context),
+            events: self.events.clone(),
+            slots: Arc::clone(&self.slots),
+            cancelled: Arc::clone(&self.cancelled),
+        };
+        self.workers
+            .push((id, thread::spawn(move || ingest_card(job))));
+    }
+}
+
+fn list_cards_in_parallel(cards: Vec<Card>) -> Vec<(Card, Result<Vec<Shot>, IngestError>)> {
+    let listings: Vec<_> = thread::scope(|scope| {
+        let listers: Vec<_> = cards
+            .iter()
+            .map(|card| scope.spawn(|| list_shots_in_filename_order(card.root())))
+            .collect();
+        listers
+            .into_iter()
+            .map(|lister| lister.join().expect("listing never panics"))
+            .collect()
+    });
+    cards.into_iter().zip(listings).collect()
+}
+
+fn destination_roots(plan: &IngestPlan) -> Result<Vec<PathBuf>, IngestError> {
+    let primary = resolved_path(&plan.destination)?;
+    let backup = plan.backup.as_deref().map(resolved_path).transpose()?;
+    if backup.as_ref() == Some(&primary) {
+        return Err(IngestError::BackupIsDestination);
+    }
+    Ok(std::iter::once(primary).chain(backup).collect())
+}
+
+fn resolved_path(folder: &Path) -> Result<PathBuf, IngestError> {
+    let absolute = path::absolute(folder).map_err(|source| IngestError::WriteDestination {
+        path: folder.to_owned(),
+        source,
+    })?;
+    let resolved = absolute
+        .ancestors()
+        .find_map(|ancestor| {
+            let real_ancestor = fs::canonicalize(ancestor).ok()?;
+            let rest = absolute.strip_prefix(ancestor).ok()?;
+            Some(
+                real_ancestor
+                    .components()
+                    .chain(rest.components())
+                    .collect(),
+            )
+        })
+        .unwrap_or(absolute);
+    Ok(resolved)
+}
+
+fn reject_destination_on_card(roots: &[PathBuf], card: &Card) -> Result<(), IngestError> {
+    match roots.iter().find(|root| root.starts_with(card.root())) {
+        Some(root) => Err(IngestError::DestinationOnCard {
+            destination: root.clone(),
+            card: card.root().to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn pending_shots(
+    shots: Vec<Shot>,
+    enlisted: Vec<ShotToEnlist>,
+    enlistments: Vec<Enlistment>,
+) -> Vec<PendingShot> {
+    shots
+        .into_iter()
+        .zip(enlisted)
+        .zip(enlistments)
+        .map(|((shot, to_enlist), enlistment)| PendingShot {
+            id: image_id(&to_enlist.keys[0]),
+            shot,
+            keys: to_enlist.keys,
+            sequence_number: enlistment.sequence_number,
+            already_ingested: enlistment.already_ingested,
+        })
+        .collect()
+}
+
+fn file_keys(card: &Card, shot: &Shot) -> Vec<FileKey> {
+    shot.files()
+        .map(|file| FileKey::new(card.identity(), file))
+        .collect()
+}
+
+fn image_id(primary_key: &FileKey) -> ImageId {
+    ImageId(xxh3_64(primary_key.fingerprint().as_bytes()))
+}

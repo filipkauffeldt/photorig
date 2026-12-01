@@ -521,6 +521,7 @@ fn fills_the_header_fields_of_an_image_record() {
         id: ImageId(1),
         path: PathBuf::from("DSC_0001.NEF"),
         companion: None,
+        voice_memo: None,
         source: None,
         capture_time: None,
         camera: CameraInfo::default(),

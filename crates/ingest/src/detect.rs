@@ -1,0 +1,170 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use cull_core::{CardId, IngestEvent};
+use sysinfo::{DiskRefreshKind, Disks};
+
+use crate::{Card, IngestError};
+
+#[derive(Debug, Clone)]
+pub(crate) struct MountedVolume {
+    pub(crate) mount_point: PathBuf,
+    pub(crate) filesystem_uuid: Option<String>,
+    pub(crate) capacity: u64,
+}
+
+pub(crate) fn mounted_volumes() -> Result<Vec<MountedVolume>, IngestError> {
+    let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage())
+        .map_err(|failure| IngestError::ListVolumes(failure.to_string()))?;
+    let volumes = disks
+        .iter()
+        .map(|disk| MountedVolume {
+            mount_point: disk.mount_point().to_owned(),
+            filesystem_uuid: filesystem_uuid(Path::new(disk.name())),
+            capacity: disk.total_space(),
+        })
+        .collect();
+    Ok(volumes)
+}
+
+pub fn detect_cards() -> Result<Vec<Card>, IngestError> {
+    let cards = mounted_volumes()?
+        .iter()
+        .filter(|volume| looks_like_a_camera_card(&volume.mount_point))
+        .map(Card::from_volume)
+        .collect();
+    Ok(cards)
+}
+
+#[derive(Debug)]
+pub struct CardWatcher {
+    stop_signal: Option<Sender<()>>,
+    poller: Option<JoinHandle<()>>,
+}
+
+impl Drop for CardWatcher {
+    fn drop(&mut self) {
+        drop(self.stop_signal.take());
+        if let Some(poller) = self.poller.take() {
+            poller.join().expect("the card poller never panics");
+        }
+    }
+}
+
+pub fn watch_cards(poll_interval: Duration, events: SyncSender<IngestEvent>) -> CardWatcher {
+    let (stop_signal, stopped) = mpsc::channel::<()>();
+    let poller = thread::spawn(move || {
+        let mut known_cards = BTreeMap::new();
+        loop {
+            if let Ok(present_cards) = detect_cards().map(cards_by_id) {
+                for event in changes_between(&known_cards, &present_cards) {
+                    if events.send(event).is_err() {
+                        return;
+                    }
+                }
+                known_cards = present_cards;
+            }
+            if stopped.recv_timeout(poll_interval) != Err(RecvTimeoutError::Timeout) {
+                return;
+            }
+        }
+    });
+    CardWatcher {
+        stop_signal: Some(stop_signal),
+        poller: Some(poller),
+    }
+}
+
+fn looks_like_a_camera_card(mount_point: &Path) -> bool {
+    mount_point != Path::new("/") && mount_point.join("DCIM").is_dir()
+}
+
+fn cards_by_id(cards: Vec<Card>) -> BTreeMap<CardId, Card> {
+    cards.into_iter().map(|card| (card.id(), card)).collect()
+}
+
+fn changes_between(
+    known_cards: &BTreeMap<CardId, Card>,
+    present_cards: &BTreeMap<CardId, Card>,
+) -> Vec<IngestEvent> {
+    let removed = known_cards
+        .keys()
+        .filter(|id| !present_cards.contains_key(id))
+        .map(|&card| IngestEvent::CardRemoved { card });
+    let detected = present_cards
+        .values()
+        .filter(|card| !known_cards.contains_key(&card.id()))
+        .map(|card| IngestEvent::CardDetected {
+            card: card.id(),
+            label: card.label().to_owned(),
+            mount: card.root().to_owned(),
+        });
+    removed.chain(detected).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn filesystem_uuid(device: &Path) -> Option<String> {
+    let device = std::fs::canonicalize(device).ok()?;
+    std::fs::read_dir("/dev/disk/by-uuid")
+        .ok()?
+        .flatten()
+        .find(|link| std::fs::canonicalize(link.path()).is_ok_and(|target| target == device))
+        .map(|link| link.file_name().to_string_lossy().into_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn filesystem_uuid(_device: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card_on(mount_point: &str) -> Card {
+        Card::from_volume(&MountedVolume {
+            mount_point: PathBuf::from(mount_point),
+            filesystem_uuid: None,
+            capacity: 64_000_000_000,
+        })
+    }
+
+    #[test]
+    fn reports_inserted_and_removed_cards_once() {
+        let first = card_on("/media/someone/FIRST");
+        let second = card_on("/media/someone/SECOND");
+        let known = cards_by_id(vec![first.clone()]);
+        let present = cards_by_id(vec![second.clone()]);
+
+        let changes = changes_between(&known, &present);
+
+        assert_eq!(
+            changes,
+            [
+                IngestEvent::CardRemoved { card: first.id() },
+                IngestEvent::CardDetected {
+                    card: second.id(),
+                    label: "SECOND".to_owned(),
+                    mount: PathBuf::from("/media/someone/SECOND"),
+                },
+            ]
+        );
+        assert!(changes_between(&present, &present).is_empty());
+    }
+
+    #[test]
+    fn a_reinserted_card_keeps_its_id() {
+        assert_eq!(card_on("/media/a/CARD").id(), card_on("/media/a/CARD").id());
+    }
+
+    #[test]
+    fn only_volumes_with_a_dcim_folder_are_cards() {
+        let volume = tempfile::tempdir().unwrap();
+        assert!(!looks_like_a_camera_card(volume.path()));
+        std::fs::create_dir(volume.path().join("DCIM")).unwrap();
+        assert!(looks_like_a_camera_card(volume.path()));
+    }
+}
