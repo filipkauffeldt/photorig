@@ -9,7 +9,7 @@ use cull_core::{CardId, ImageId, IngestEvent};
 use cull_preview::THUMBNAIL_EDGE;
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::card_job::{CardJob, CardSummary, ingest_card};
+use crate::card_job::{Cancellation, CardJob, CardSummary, ingest_card};
 use crate::card_slots::CardSlots;
 use crate::claim::ReservedStems;
 use crate::copy::{CopyContext, CopySettings, PendingShot};
@@ -57,7 +57,13 @@ pub struct IngestSession {
     slots: Arc<CardSlots>,
     cancelled: Arc<AtomicBool>,
     next_sequence_number: u32,
-    workers: Vec<(CardId, JoinHandle<CardSummary>)>,
+    workers: Vec<CardWorker>,
+}
+
+struct CardWorker {
+    card: CardId,
+    cancelled: Arc<AtomicBool>,
+    thread: JoinHandle<CardSummary>,
 }
 
 impl IngestSession {
@@ -106,10 +112,16 @@ impl IngestSession {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
+    pub fn cancel_card(&self, card: CardId) {
+        for worker in self.workers.iter().filter(|worker| worker.card == card) {
+            worker.cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn finish(self) -> Vec<CardSummary> {
         self.workers
             .into_iter()
-            .map(|(_, worker)| worker.join().expect("card workers never panic"))
+            .map(|worker| worker.thread.join().expect("card workers never panic"))
             .collect()
     }
 
@@ -138,7 +150,7 @@ impl IngestSession {
         let is_running = self
             .workers
             .iter()
-            .any(|(running, worker)| *running == card && !worker.is_finished());
+            .any(|worker| worker.card == card && !worker.thread.is_finished());
         if is_running {
             return Err(IngestError::CardAlreadyRunning);
         }
@@ -147,16 +159,23 @@ impl IngestSession {
 
     fn start_card_worker(&mut self, card: Card, shots: Vec<PendingShot>) {
         let id = card.id();
+        let cancelled = Arc::new(AtomicBool::new(false));
         let job = CardJob {
             card,
             shots,
             context: Arc::clone(&self.context),
             events: self.events.clone(),
             slots: Arc::clone(&self.slots),
-            cancelled: Arc::clone(&self.cancelled),
+            cancellation: Cancellation {
+                of_the_session: Arc::clone(&self.cancelled),
+                of_this_card: Arc::clone(&cancelled),
+            },
         };
-        self.workers
-            .push((id, thread::spawn(move || ingest_card(job))));
+        self.workers.push(CardWorker {
+            card: id,
+            cancelled,
+            thread: thread::spawn(move || ingest_card(job)),
+        });
     }
 }
 
@@ -239,6 +258,6 @@ fn file_keys(card: &Card, shot: &Shot) -> Vec<FileKey> {
         .collect()
 }
 
-fn image_id(primary_key: &FileKey) -> ImageId {
+pub(crate) fn image_id(primary_key: &FileKey) -> ImageId {
     ImageId(xxh3_64(primary_key.fingerprint().as_bytes()))
 }

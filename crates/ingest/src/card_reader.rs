@@ -1,18 +1,31 @@
 use std::io;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, SyncSender};
+
+use cull_core::ImageId;
 
 use crate::IngestError;
 use crate::card_job::{CardJob, CardOutcome};
 use crate::copy::PendingShot;
-use crate::listing::SourceFile;
+use crate::listing::{FileKind, SourceFile};
+use crate::session::image_id;
 use crate::source::{FileChunks, read_whole_file};
 use crate::stream::{Chunk, Chunks};
 
 pub(crate) enum StagedShot<'a> {
     AlreadyIngested(&'a PendingShot),
-    InMemory(&'a PendingShot, Result<Vec<Vec<u8>>, IngestError>),
+    InMemory(&'a PendingShot, Result<PhotoBytes, IngestError>),
     Streaming(&'a PendingShot, Chunks),
+}
+
+pub(crate) struct PhotoBytes {
+    pub(crate) per_file: Vec<Vec<u8>>,
+    pub(crate) unread_voice_memo: Option<Box<UnreadVoiceMemo>>,
+}
+
+pub(crate) struct UnreadVoiceMemo {
+    pub(crate) id: ImageId,
+    pub(crate) shot_without_it: PendingShot,
+    pub(crate) failure: IngestError,
 }
 
 pub(crate) fn read_in_filename_order<'a>(
@@ -20,7 +33,7 @@ pub(crate) fn read_in_filename_order<'a>(
     staged_shots: SyncSender<StagedShot<'a>>,
 ) -> CardOutcome {
     for pending in &job.shots {
-        if job.cancelled.load(Ordering::Relaxed) {
+        if job.cancellation.is_requested() {
             return CardOutcome::Cancelled;
         }
         let read = match (pending.already_ingested, pending.shot.is_photo()) {
@@ -48,15 +61,45 @@ fn read_photo<'a>(
     pending: &'a PendingShot,
     staged_shots: &SyncSender<StagedShot<'a>>,
 ) -> Result<(), CardOutcome> {
-    let read: Result<Vec<Vec<u8>>, IngestError> = pending
-        .shot
-        .files()
-        .map(|file| read_whole_file(file).map_err(|source| read_failure(file, source)))
-        .collect();
+    let read = read_photo_and_its_attachments(pending);
     if read.as_ref().is_err_and(was_card_removed) {
         return Err(CardOutcome::Removed);
     }
     stage(staged_shots, StagedShot::InMemory(pending, read))
+}
+
+fn read_photo_and_its_attachments(pending: &PendingShot) -> Result<PhotoBytes, IngestError> {
+    let mut per_file = Vec::new();
+    let mut unread_voice_memo = None;
+    for (position, file) in pending.shot.files().enumerate() {
+        match read_whole_file(file).map_err(|source| read_failure(file, source)) {
+            Ok(bytes) => per_file.push(bytes),
+            Err(failure) if file.kind == FileKind::VoiceMemo && !was_card_removed(&failure) => {
+                let left_out = leave_out_voice_memo(pending, position, failure);
+                unread_voice_memo = Some(Box::new(left_out));
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    Ok(PhotoBytes {
+        per_file,
+        unread_voice_memo,
+    })
+}
+
+fn leave_out_voice_memo(
+    pending: &PendingShot,
+    position_among_files: usize,
+    failure: IngestError,
+) -> UnreadVoiceMemo {
+    let mut shot_without_it = pending.clone();
+    shot_without_it.shot.voice_memo = None;
+    let memo_key = shot_without_it.keys.remove(position_among_files);
+    UnreadVoiceMemo {
+        id: image_id(&memo_key),
+        shot_without_it,
+        failure,
+    }
 }
 
 fn stream_file<'a>(
@@ -79,7 +122,7 @@ fn send_chunks(
         Err(source) => return report_read_failure(read_failure(file, source), chunk_sender),
     };
     loop {
-        if job.cancelled.load(Ordering::Relaxed) {
+        if job.cancellation.is_requested() {
             let _ = chunk_sender.send(Err(IngestError::Cancelled));
             return Err(CardOutcome::Cancelled);
         }
