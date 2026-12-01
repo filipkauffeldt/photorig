@@ -1,0 +1,334 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Credential, ResolvedDestination, Result, TransferError};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    Ftp,
+    Ftps,
+    Sftp,
+}
+
+impl Protocol {
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Ftp | Self::Ftps => 21,
+            Self::Sftp => 22,
+        }
+    }
+
+    pub fn from_scheme(scheme: &str) -> Option<Self> {
+        match scheme {
+            "ftp" => Some(Self::Ftp),
+            "ftps" => Some(Self::Ftps),
+            "sftp" => Some(Self::Sftp),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum AuthMethod {
+    #[default]
+    Password,
+    KeyFile {
+        path: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct DestinationPreset {
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    pub user: String,
+    #[serde(default)]
+    pub remote_directory: String,
+    #[serde(default = "passive_mode_by_default")]
+    pub passive_mode: bool,
+    #[serde(default)]
+    pub auth: AuthMethod,
+}
+
+impl DestinationPreset {
+    pub fn validate(&self) -> Result<()> {
+        for (field, value) in [
+            ("name", &self.name),
+            ("host", &self.host),
+            ("user", &self.user),
+        ] {
+            if value.trim().is_empty() {
+                return Err(TransferError::PresetIncomplete {
+                    name: self.name.clone(),
+                    field,
+                });
+            }
+        }
+        if self.protocol != Protocol::Sftp && matches!(self.auth, AuthMethod::KeyFile { .. }) {
+            return Err(TransferError::PresetAuthUnsupported {
+                name: self.name.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn resolve(&self) -> Result<ResolvedDestination> {
+        self.validate()?;
+        let credential = match &self.auth {
+            AuthMethod::Password => Credential::Keychain {
+                account: self.name.clone(),
+            },
+            AuthMethod::KeyFile { path } => Credential::KeyFile {
+                path: expand_home_directory(path),
+            },
+        };
+        Ok(ResolvedDestination {
+            protocol: self.protocol,
+            host: self.host.clone(),
+            port: self.port.unwrap_or_else(|| self.protocol.default_port()),
+            username: self.user.clone(),
+            remote_directory: self.remote_directory.clone(),
+            passive_mode: self.passive_mode,
+            credential,
+        })
+    }
+}
+
+fn passive_mode_by_default() -> bool {
+    true
+}
+
+fn expand_home_directory(path: &str) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => match dirs::home_dir() {
+            Some(home) => home.join(rest),
+            None => PathBuf::from(path),
+        },
+        None => PathBuf::from(path),
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresetFile {
+    #[serde(rename = "preset", default)]
+    pub presets: Vec<DestinationPreset>,
+}
+
+impl PresetFile {
+    pub fn from_toml(text: &str) -> Result<Self> {
+        toml::from_str(text).map_err(|failure| TransferError::PresetFileInvalid {
+            path: String::new(),
+            message: failure.to_string(),
+        })
+    }
+
+    pub fn to_toml(&self) -> String {
+        toml::to_string_pretty(self).expect("presets serialize")
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(failure) => {
+                return Err(TransferError::PresetFileUnreadable {
+                    path: path.display().to_string(),
+                    message: failure.to_string(),
+                });
+            }
+        };
+        Self::from_toml(&text).map_err(|failure| match failure {
+            TransferError::PresetFileInvalid { message, .. } => TransferError::PresetFileInvalid {
+                path: path.display().to_string(),
+                message,
+            },
+            other => other,
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        std::fs::write(path, self.to_toml())?;
+        Ok(())
+    }
+
+    pub fn find(&self, name: &str) -> Option<&DestinationPreset> {
+        self.presets.iter().find(|preset| preset.name == name)
+    }
+
+    pub fn upsert(&mut self, preset: DestinationPreset) {
+        self.presets.retain(|existing| existing.name != preset.name);
+        self.presets.push(preset);
+    }
+
+    pub fn remove(&mut self, name: &str) -> bool {
+        let before = self.presets.len();
+        self.presets.retain(|preset| preset.name != name);
+        self.presets.len() != before
+    }
+
+    pub fn in_config_directory() -> Option<PathBuf> {
+        dirs::config_dir().map(|config_directory| {
+            config_directory
+                .join("culling-experiment")
+                .join("upload-presets.toml")
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wire_preset() -> DestinationPreset {
+        DestinationPreset {
+            name: "acme-ftp".into(),
+            protocol: Protocol::Ftp,
+            host: "ftp.acme.example".into(),
+            port: None,
+            user: "photographer".into(),
+            remote_directory: "/incoming/{date}".into(),
+            passive_mode: true,
+            auth: AuthMethod::Password,
+        }
+    }
+
+    #[test]
+    fn presets_round_trip_through_toml() {
+        let file = PresetFile {
+            presets: vec![wire_preset()],
+        };
+        let reloaded = PresetFile::from_toml(&file.to_toml()).unwrap();
+        assert_eq!(reloaded, file);
+    }
+
+    #[test]
+    fn toml_uses_kebab_case_fields_and_lowercase_protocols() {
+        let text = PresetFile {
+            presets: vec![wire_preset()],
+        }
+        .to_toml();
+        assert!(text.contains("protocol = \"ftp\""));
+        assert!(text.contains("remote-directory = \"/incoming/{date}\""));
+    }
+
+    #[test]
+    fn loading_a_missing_file_gives_an_empty_file() {
+        let loaded = PresetFile::load(Path::new("/nonexistent/upload-presets.toml")).unwrap();
+        assert_eq!(loaded, PresetFile::default());
+    }
+
+    #[test]
+    fn an_invalid_presets_file_reports_its_path() {
+        let failure = PresetFile::from_toml("preset = 17").unwrap_err();
+        assert!(matches!(failure, TransferError::PresetFileInvalid { .. }));
+    }
+
+    #[test]
+    fn resolving_a_password_preset_reads_the_keychain_under_its_name() {
+        let destination = wire_preset().resolve().unwrap();
+        assert_eq!(destination.port, 21);
+        assert_eq!(
+            destination.credential,
+            Credential::Keychain {
+                account: "acme-ftp".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_key_file_preset_resolves_to_an_sftp_key_credential() {
+        let preset = DestinationPreset {
+            name: "newsroom".into(),
+            protocol: Protocol::Sftp,
+            host: "sftp.newsroom.example".into(),
+            port: Some(2222),
+            user: "photographer".into(),
+            remote_directory: "/incoming".into(),
+            passive_mode: true,
+            auth: AuthMethod::KeyFile {
+                path: "/home/photographer/keys/id_ed25519".into(),
+            },
+        };
+        let destination = preset.resolve().unwrap();
+        assert_eq!(destination.port, 2222);
+        assert_eq!(
+            destination.credential,
+            Credential::KeyFile {
+                path: PathBuf::from("/home/photographer/keys/id_ed25519")
+            }
+        );
+    }
+
+    #[test]
+    fn a_key_file_is_rejected_for_ftp_presets() {
+        let failure = DestinationPreset {
+            name: "bad".into(),
+            protocol: Protocol::Ftp,
+            host: "ftp.example".into(),
+            port: None,
+            user: "photographer".into(),
+            remote_directory: String::new(),
+            passive_mode: true,
+            auth: AuthMethod::KeyFile {
+                path: "~/.ssh/id_ed25519".into(),
+            },
+        }
+        .validate()
+        .unwrap_err();
+        assert!(matches!(
+            failure,
+            TransferError::PresetAuthUnsupported { .. }
+        ));
+    }
+
+    #[test]
+    fn an_incomplete_preset_names_the_missing_field() {
+        let failure = DestinationPreset {
+            host: String::new(),
+            ..wire_preset()
+        }
+        .validate()
+        .unwrap_err();
+        assert!(matches!(
+            failure,
+            TransferError::PresetIncomplete { field: "host", .. }
+        ));
+    }
+
+    #[test]
+    fn a_home_relative_key_path_expands_to_the_user_home() {
+        let preset = DestinationPreset {
+            name: "newsroom".into(),
+            protocol: Protocol::Sftp,
+            host: "sftp.newsroom.example".into(),
+            port: None,
+            user: "photographer".into(),
+            remote_directory: String::new(),
+            passive_mode: true,
+            auth: AuthMethod::KeyFile {
+                path: "~/.ssh/id_ed25519".into(),
+            },
+        };
+        let credential = preset.resolve().unwrap().credential;
+        match (credential, dirs::home_dir()) {
+            (Credential::KeyFile { path }, Some(home)) => {
+                assert_eq!(path, home.join(".ssh/id_ed25519"));
+            }
+            (Credential::KeyFile { path }, None) => {
+                assert_eq!(path, PathBuf::from("~/.ssh/id_ed25519"));
+            }
+            other => panic!("expected a key file credential, got {other:?}"),
+        }
+    }
+}

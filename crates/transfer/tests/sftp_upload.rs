@@ -1,0 +1,556 @@
+use std::collections::{HashMap, HashSet};
+use std::io::{Seek as _, SeekFrom, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use russh::keys::Algorithm;
+use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
+use russh::{Channel, ChannelId};
+use russh_sftp::protocol::{
+    Attrs, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
+    StatusCode,
+};
+
+use cull_transfer::{
+    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent, UploadJob,
+    UploadQueue,
+};
+
+#[derive(Default)]
+struct TestState {
+    root: PathBuf,
+    expected_user: String,
+    expected_password: String,
+    accept_any_public_key: bool,
+    drop_after_bytes: Option<u64>,
+    bytes_written: AtomicU64,
+    dropped: AtomicBool,
+}
+
+fn password_state(root: &Path) -> TestState {
+    TestState {
+        root: root.to_path_buf(),
+        expected_user: "photographer".into(),
+        expected_password: "correct horse".into(),
+        ..TestState::default()
+    }
+}
+
+#[derive(Clone)]
+struct TestSshServer {
+    state: Arc<TestState>,
+}
+
+impl russh::server::Server for TestSshServer {
+    type Handler = TestSshSession;
+
+    fn new_client(&mut self, _peer_addr: Option<std::net::SocketAddr>) -> Self::Handler {
+        TestSshSession {
+            state: self.state.clone(),
+            channels: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+struct TestSshSession {
+    state: Arc<TestState>,
+    channels: Arc<tokio::sync::Mutex<HashMap<ChannelId, Channel<Msg>>>>,
+}
+
+impl russh::server::Handler for TestSshSession {
+    type Error = russh::Error;
+
+    async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        if user == self.state.expected_user && password == self.state.expected_password {
+            Ok(Auth::Accept)
+        } else {
+            Ok(Auth::reject())
+        }
+    }
+
+    async fn auth_publickey(
+        &mut self,
+        _user: &str,
+        _key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        if self.state.accept_any_public_key {
+            Ok(Auth::Accept)
+        } else {
+            Ok(Auth::reject())
+        }
+    }
+
+    async fn channel_open_session(
+        &mut self,
+        channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.channels.lock().await.insert(channel.id(), channel);
+        reply.accept().await;
+        Ok(())
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        channel_id: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if name != "sftp" {
+            session.channel_failure(channel_id)?;
+            return Ok(());
+        }
+        let channel = self
+            .channels
+            .lock()
+            .await
+            .remove(&channel_id)
+            .expect("the channel was opened first");
+        session.channel_success(channel_id)?;
+        let handler = TestSftpHandler {
+            state: self.state.clone(),
+            handles: HashMap::new(),
+            next_handle_id: 0,
+            connection_dead: false,
+        };
+        russh_sftp::server::run(channel.into_stream(), handler).await;
+        Ok(())
+    }
+}
+
+struct TestSftpHandler {
+    state: Arc<TestState>,
+    handles: HashMap<SftpHandle, PathBuf>,
+    next_handle_id: u64,
+    connection_dead: bool,
+}
+
+impl TestSftpHandler {
+    fn local_path(&self, remote_path: &str) -> PathBuf {
+        self.state.root.join(remote_path.trim_start_matches('/'))
+    }
+
+    fn status_ok(id: u32) -> Status {
+        Status {
+            id,
+            status_code: StatusCode::Ok,
+            error_message: "Ok".into(),
+            language_tag: "en-US".into(),
+        }
+    }
+}
+
+impl russh_sftp::server::Handler for TestSftpHandler {
+    type Error = StatusCode;
+
+    fn unimplemented(&self) -> Self::Error {
+        Self::Error::OpUnsupported
+    }
+
+    async fn open(
+        &mut self,
+        id: u32,
+        filename: SftpString,
+        pflags: OpenFlags,
+        _attrs: FileAttributes,
+    ) -> Result<Handle, Self::Error> {
+        let path = self.local_path(&filename);
+        if pflags.contains(OpenFlags::READ) && !path.exists() {
+            return Err(StatusCode::NoSuchFile);
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| StatusCode::Failure)?;
+        }
+        self.next_handle_id += 1;
+        let handle = SftpHandle::from(format!("handle-{}", self.next_handle_id));
+        self.handles.insert(handle.clone(), path);
+        Ok(Handle { id, handle })
+    }
+
+    async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, Self::Error> {
+        Ok(Self::status_ok(id))
+    }
+
+    async fn write(
+        &mut self,
+        id: u32,
+        handle: SftpHandle,
+        offset: u64,
+        data: Vec<u8>,
+    ) -> Result<Status, Self::Error> {
+        let path = match self.handles.get(&handle) {
+            Some(path) => path.clone(),
+            None => return Err(StatusCode::Failure),
+        };
+        if let Some(drop_after_bytes) = self.state.drop_after_bytes {
+            let total = self
+                .state
+                .bytes_written
+                .fetch_add(data.len() as u64, Ordering::SeqCst)
+                + data.len() as u64;
+            if !self.connection_dead
+                && total >= drop_after_bytes
+                && !self.state.dropped.swap(true, Ordering::SeqCst)
+            {
+                self.connection_dead = true;
+                return Err(StatusCode::ConnectionLost);
+            }
+        }
+        if self.connection_dead {
+            return Err(StatusCode::ConnectionLost);
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|_| StatusCode::Failure)?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|_| StatusCode::Failure)?;
+        file.write_all(&data).map_err(|_| StatusCode::Failure)?;
+        Ok(Self::status_ok(id))
+    }
+
+    async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
+        let target = self.local_path(&path);
+        let metadata = std::fs::metadata(&target).map_err(|_| StatusCode::NoSuchFile)?;
+        let mut attrs = FileAttributes::dummy();
+        attrs.size = Some(metadata.len());
+        if metadata.is_dir() {
+            attrs.set_dir(true);
+        } else {
+            attrs.set_regular(true);
+        }
+        Ok(Attrs { id, attrs })
+    }
+
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: SftpString,
+        _attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
+        std::fs::create_dir(self.local_path(&path)).map_err(|_| StatusCode::Failure)?;
+        Ok(Self::status_ok(id))
+    }
+
+    async fn rename(
+        &mut self,
+        id: u32,
+        oldpath: SftpString,
+        newpath: SftpString,
+    ) -> Result<Status, Self::Error> {
+        std::fs::rename(self.local_path(&oldpath), self.local_path(&newpath))
+            .map_err(|_| StatusCode::Failure)?;
+        Ok(Self::status_ok(id))
+    }
+
+    async fn realpath(&mut self, id: u32, _path: SftpString) -> Result<Name, Self::Error> {
+        Ok(Name {
+            id,
+            files: vec![File::dummy("/")],
+        })
+    }
+}
+
+fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
+    let mut server = TestSshServer { state };
+    let (port_sender, port_receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Runtime::new().expect("starting the test SSH runtime");
+        runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("binding the test SSH listener");
+            let port = listener
+                .local_addr()
+                .expect("reading the test SSH listener address")
+                .port();
+            let _ = port_sender.send(port);
+            let config = russh::server::Config {
+                auth_rejection_time: Duration::from_secs(1),
+                auth_rejection_time_initial: Some(Duration::ZERO),
+                keys: vec![
+                    russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+                        .expect("generating a host key"),
+                ],
+                ..Default::default()
+            };
+            server
+                .run_on_socket(Arc::new(config), &listener)
+                .await
+                .expect("running the test SSH server");
+        });
+    });
+    port_receiver
+        .recv()
+        .expect("the test SSH server reports its port")
+}
+
+fn quick_options() -> QueueOptions {
+    QueueOptions {
+        parallel_uploads_per_destination: 2,
+        max_attempts: 4,
+        first_retry_delay: Duration::from_millis(50),
+        connect_timeout: Duration::from_secs(5),
+    }
+}
+
+fn sftp_destination(
+    port: u16,
+    remote_directory: &str,
+    credential: Credential,
+) -> ResolvedDestination {
+    ResolvedDestination {
+        protocol: Protocol::Sftp,
+        host: "127.0.0.1".into(),
+        port,
+        username: "photographer".into(),
+        remote_directory: remote_directory.into(),
+        passive_mode: true,
+        credential,
+    }
+}
+
+fn password_credential() -> Credential {
+    Credential::Password("correct horse".into())
+}
+
+fn upload_job(source: &Path, destination: ResolvedDestination) -> UploadJob {
+    UploadJob {
+        local_path: source.to_path_buf(),
+        destination,
+        remote_file_name: None,
+    }
+}
+
+fn collect_events_until_settled(
+    events: &mpsc::Receiver<UploadEvent>,
+    total_jobs: usize,
+) -> Vec<UploadEvent> {
+    let mut settled: HashSet<JobId> = HashSet::new();
+    let mut collected = Vec::new();
+    while settled.len() < total_jobs {
+        let event = events
+            .recv_timeout(Duration::from_secs(60))
+            .expect("an upload event arrives");
+        if let Some(job) = terminal_job_of(&event) {
+            settled.insert(job);
+        }
+        collected.push(event);
+    }
+    collected
+}
+
+fn terminal_job_of(event: &UploadEvent) -> Option<JobId> {
+    match event {
+        UploadEvent::Succeeded { job, .. }
+        | UploadEvent::Failed { job, .. }
+        | UploadEvent::Canceled { job, .. } => Some(*job),
+        _ => None,
+    }
+}
+
+fn assert_succeeded(events: &[UploadEvent], expected: JobId) {
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            UploadEvent::Succeeded { job, .. } if *job == expected
+        )),
+        "expected a Succeeded event for job {expected:?} in {events:?}"
+    );
+}
+
+fn assert_failed_with(events: &[UploadEvent], expected: JobId, reason_part: &str) {
+    let failure = events
+        .iter()
+        .find(|event| matches!(event, UploadEvent::Failed { job, .. } if *job == expected));
+    let UploadEvent::Failed { reason, .. } = failure.expect("a Failed event") else {
+        unreachable!("the find matched a Failed event")
+    };
+    assert!(
+        reason.contains(reason_part),
+        "expected the failure reason to contain {reason_part:?}, got {reason:?}"
+    );
+}
+
+fn count_retrying_events(events: &[UploadEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, UploadEvent::Retrying { .. }))
+        .count()
+}
+
+fn upload_source_file(directory: &Path) -> PathBuf {
+    let samples_directory = std::env::var("CULL_SAMPLES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_default();
+            PathBuf::from(home).join("ee-samples/nef")
+        });
+    if let Ok(entries) = std::fs::read_dir(&samples_directory) {
+        for entry in entries.flatten() {
+            let is_nef = entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("nef"));
+            if is_nef {
+                let target = directory.join(entry.file_name());
+                std::fs::copy(entry.path(), &target).expect("copying a sample NEF");
+                return target;
+            }
+        }
+    }
+    write_generated_file(directory, "_DSC0001.NEF", 2 * 1024 * 1024)
+}
+
+fn write_generated_file(directory: &Path, name: &str, size: usize) -> PathBuf {
+    let target = directory.join(name);
+    let mut bytes = Vec::with_capacity(size);
+    let mut value = 0xA5u8;
+    for _ in 0..size {
+        bytes.push(value);
+        value = value.wrapping_mul(31).wrapping_add(17);
+    }
+    std::fs::write(&target, bytes).expect("writing a generated file");
+    target
+}
+
+#[test]
+fn uploads_a_file_through_a_part_name_then_a_rename() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+    let source_bytes = std::fs::read(&source).unwrap();
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "/incoming", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let uploaded = temp
+        .path()
+        .join("incoming")
+        .join(source.file_name().unwrap());
+    assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
+    let leftover_part = format!("{}.part", source.file_name().unwrap().to_string_lossy());
+    assert!(!temp.path().join("incoming").join(leftover_part).exists());
+}
+
+#[test]
+fn reports_login_refused_for_a_wrong_password() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "/incoming", Credential::Password("wrong".into())),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_failed_with(&collected, job, "login refused");
+    assert_eq!(count_retrying_events(&collected), 0);
+}
+
+#[test]
+fn creates_missing_nested_remote_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "/incoming/2026-12-01", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let uploaded = temp
+        .path()
+        .join("incoming")
+        .join("2026-12-01")
+        .join(source.file_name().unwrap());
+    assert!(uploaded.is_file(), "the uploaded file should exist");
+}
+
+#[test]
+fn resumes_a_dropped_connection_mid_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(TestState {
+        drop_after_bytes: Some(64 * 1024),
+        ..password_state(temp.path())
+    });
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+    let source_bytes = std::fs::read(&source).unwrap();
+    assert!(source_bytes.len() as u64 > 128 * 1024);
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "/incoming", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    assert_eq!(count_retrying_events(&collected), 1);
+    let uploaded = temp
+        .path()
+        .join("incoming")
+        .join(source.file_name().unwrap());
+    assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
+}
+
+#[test]
+fn authenticates_with_a_private_key_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(TestState {
+        accept_any_public_key: true,
+        ..password_state(temp.path())
+    });
+    let port = spawn_test_sftp_server(state);
+    let private_key = russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+        .expect("generating a client key");
+    let key_text = private_key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .expect("serializing the client key");
+    let key_path = temp.path().join("id_ed25519");
+    std::fs::write(&key_path, key_text.as_str()).expect("writing the client key");
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "/incoming", Credential::KeyFile { path: key_path }),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let uploaded = temp
+        .path()
+        .join("incoming")
+        .join(source.file_name().unwrap());
+    assert!(uploaded.is_file(), "the uploaded file should exist");
+}
