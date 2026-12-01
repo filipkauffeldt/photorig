@@ -1,0 +1,34 @@
+use std::io;
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum IngestError {
+    #[error("{} is not a folder", .0.display())]
+    NotAFolder(PathBuf),
+    #[error("cannot list mounted volumes: {0}")]
+    ListVolumes(String),
+    #[error("cannot list {}: {source}", path.display())]
+    ListCard { path: PathBuf, source: io::Error },
+    #[error("cannot read {}: {source}", path.display())]
+    ReadSource { path: PathBuf, source: io::Error },
+    #[error("cannot write {}: {source}", path.display())]
+    WriteDestination { path: PathBuf, source: io::Error },
+    #[error("{} does not read back as it was written", .0.display())]
+    VerificationFailed(PathBuf),
+    #[error("{} appeared while it was being written", .0.display())]
+    NameTakenMeanwhile(PathBuf),
+    #[error("no free file name for {0}")]
+    NoFreeName(String),
+    #[error("destination {} is on the card at {}", destination.display(), card.display())]
+    DestinationOnCard { destination: PathBuf, card: PathBuf },
+    #[error("the backup folder is the destination folder")]
+    BackupIsDestination,
+    #[error("this card is already being ingested")]
+    CardAlreadyRunning,
+    #[error("metadata: {0}")]
+    Metadata(String),
+    #[error("ingest ledger: {0}")]
+    Ledger(#[from] rusqlite::Error),
+    #[error("cannot create the ledger folder {}: {source}", path.display())]
+    LedgerFolder { path: PathBuf, source: io::Error },
+}

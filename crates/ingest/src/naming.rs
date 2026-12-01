@@ -1,0 +1,279 @@
+use std::fmt::Write;
+use std::path::PathBuf;
+
+use chrono::NaiveDateTime;
+use chrono::format::{Item, StrftimeItems};
+
+const DEFAULT_FOLDER_DATE_FORMAT: &str = "%Y-%m-%d";
+const DEFAULT_SEQUENCE_WIDTH: usize = 4;
+const MAX_SEQUENCE_WIDTH: usize = 12;
+const UNKNOWN_VALUE: &str = "unknown";
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TemplateError {
+    #[error("unknown variable {{{0}}}")]
+    UnknownVariable(String),
+    #[error("unclosed variable in {0:?}")]
+    Unclosed(String),
+    #[error("invalid date format {0:?}")]
+    InvalidDateFormat(String),
+    #[error("invalid sequence width {0:?}")]
+    InvalidSequenceWidth(String),
+    #[error("{0:?} leaves the destination folder")]
+    LeavesDestination(String),
+    #[error("a file name template cannot contain folders: {0:?}")]
+    FolderInFileName(String),
+    #[error("the file name template is empty")]
+    EmptyFileName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Segment {
+    Text(String),
+    CaptureDate(String),
+    Camera,
+    Card,
+    Sequence(usize),
+    FileName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NameTemplate(Vec<Segment>);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NameValues<'a> {
+    pub(crate) captured: NaiveDateTime,
+    pub(crate) camera: Option<&'a str>,
+    pub(crate) card: &'a str,
+    pub(crate) sequence_number: u32,
+    pub(crate) original_stem: &'a str,
+}
+
+impl NameTemplate {
+    fn parse(template: &str) -> Result<Self, TemplateError> {
+        let mut segments = Vec::new();
+        let mut rest = template;
+        while let Some((text, after_brace)) = rest.split_once('{') {
+            let Some((variable, after_variable)) = after_brace.split_once('}') else {
+                return Err(TemplateError::Unclosed(template.to_owned()));
+            };
+            segments.push(Segment::Text(text.to_owned()));
+            segments.push(parse_variable(variable)?);
+            rest = after_variable;
+        }
+        segments.push(Segment::Text(rest.to_owned()));
+        segments.retain(|segment| *segment != Segment::Text(String::new()));
+        Ok(Self(segments))
+    }
+
+    fn expand(&self, values: &NameValues) -> String {
+        let mut expanded = String::new();
+        for segment in &self.0 {
+            match segment {
+                Segment::Text(text) => expanded.push_str(text),
+                Segment::CaptureDate(format) => {
+                    write!(expanded, "{}", values.captured.format(format))
+                        .expect("date formats are validated when the template is parsed");
+                }
+                Segment::Camera => {
+                    expanded.push_str(&as_name_part(values.camera.unwrap_or(UNKNOWN_VALUE)))
+                }
+                Segment::Card => expanded.push_str(&as_name_part(values.card)),
+                Segment::Sequence(width) => {
+                    expanded.push_str(&format!("{:0width$}", values.sequence_number));
+                }
+                Segment::FileName => expanded.push_str(&as_name_part(values.original_stem)),
+            }
+        }
+        expanded
+    }
+
+    fn literal_text(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().filter_map(|segment| match segment {
+            Segment::Text(text) | Segment::CaptureDate(text) => Some(text.as_str()),
+            _ => None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    folder: NameTemplate,
+    file_name: NameTemplate,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self::new("{date}", "{filename}").expect("the default templates are valid")
+    }
+}
+
+impl Layout {
+    pub fn new(folder_template: &str, file_name_template: &str) -> Result<Self, TemplateError> {
+        let folder = NameTemplate::parse(folder_template)?;
+        let file_name = NameTemplate::parse(file_name_template)?;
+        if leaves_destination(folder_template) {
+            return Err(TemplateError::LeavesDestination(folder_template.to_owned()));
+        }
+        if file_name
+            .literal_text()
+            .any(|text| text.contains(['/', '\\']))
+        {
+            return Err(TemplateError::FolderInFileName(
+                file_name_template.to_owned(),
+            ));
+        }
+        if file_name.0.is_empty() {
+            return Err(TemplateError::EmptyFileName);
+        }
+        Ok(Self { folder, file_name })
+    }
+
+    pub(crate) fn relative_folder(&self, values: &NameValues) -> PathBuf {
+        self.folder
+            .expand(values)
+            .split(['/', '\\'])
+            .map(without_trailing_dots_and_spaces)
+            .filter(|part| !part.is_empty())
+            .collect()
+    }
+
+    pub(crate) fn file_stem(&self, values: &NameValues) -> String {
+        let expanded = as_name_part(&self.file_name.expand(values));
+        match without_trailing_dots_and_spaces(&expanded) {
+            "" => UNKNOWN_VALUE.to_owned(),
+            stem => stem.to_owned(),
+        }
+    }
+}
+
+fn parse_variable(variable: &str) -> Result<Segment, TemplateError> {
+    let (name, argument) = match variable.split_once(':') {
+        Some((name, argument)) => (name, Some(argument)),
+        None => (variable, None),
+    };
+    match (name, argument) {
+        ("date", format) => parse_date_format(format.unwrap_or(DEFAULT_FOLDER_DATE_FORMAT)),
+        ("seq", None) => Ok(Segment::Sequence(DEFAULT_SEQUENCE_WIDTH)),
+        ("seq", Some(width)) => parse_sequence_width(width),
+        ("camera", None) => Ok(Segment::Camera),
+        ("card", None) => Ok(Segment::Card),
+        ("filename", None) => Ok(Segment::FileName),
+        _ => Err(TemplateError::UnknownVariable(variable.to_owned())),
+    }
+}
+
+fn parse_date_format(format: &str) -> Result<Segment, TemplateError> {
+    let sample = NaiveDateTime::default();
+    let is_formattable = !StrftimeItems::new(format).any(|item| item == Item::Error)
+        && write!(String::new(), "{}", sample.format(format)).is_ok();
+    is_formattable
+        .then(|| Segment::CaptureDate(format.to_owned()))
+        .ok_or_else(|| TemplateError::InvalidDateFormat(format.to_owned()))
+}
+
+fn parse_sequence_width(width: &str) -> Result<Segment, TemplateError> {
+    width
+        .parse()
+        .ok()
+        .filter(|width| *width <= MAX_SEQUENCE_WIDTH)
+        .map(Segment::Sequence)
+        .ok_or_else(|| TemplateError::InvalidSequenceWidth(width.to_owned()))
+}
+
+fn leaves_destination(folder_template: &str) -> bool {
+    folder_template.starts_with(['/', '\\'])
+        || folder_template.contains(':') && folder_template.chars().nth(1) == Some(':')
+        || folder_template.split(['/', '\\']).any(|part| part == "..")
+}
+
+fn as_name_part(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| match character {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            character if character.is_control() => '_',
+            character => character,
+        })
+        .collect()
+}
+
+fn without_trailing_dots_and_spaces(part: &str) -> &str {
+    // Windows silently drops these, which would make two names one; it also covers ".." parts.
+    part.trim().trim_end_matches(['.', ' '])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values<'a>() -> NameValues<'a> {
+        NameValues {
+            captured: chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
+                .unwrap()
+                .and_hms_opt(14, 5, 9)
+                .unwrap(),
+            camera: Some("NIKON Z 6"),
+            card: "XQD/1",
+            sequence_number: 7,
+            original_stem: "_DSC0001",
+        }
+    }
+
+    #[test]
+    fn expands_every_variable() {
+        let layout = Layout::new(
+            "{date:%Y}/{date}/{camera}",
+            "{date:%Y%m%d}_{card}_{seq}_{seq:6}_{filename}",
+        )
+        .unwrap();
+
+        assert_eq!(
+            layout.relative_folder(&values()),
+            PathBuf::from("2026/2026-12-01/NIKON Z 6")
+        );
+        assert_eq!(
+            layout.file_stem(&values()),
+            "20261201_XQD_1_0007_000007__DSC0001"
+        );
+    }
+
+    #[test]
+    fn refuses_templates_that_could_write_elsewhere() {
+        assert!(matches!(
+            Layout::new("../{date}", "{filename}"),
+            Err(TemplateError::LeavesDestination(_))
+        ));
+        assert!(matches!(
+            Layout::new("/photos", "{filename}"),
+            Err(TemplateError::LeavesDestination(_))
+        ));
+        assert!(matches!(
+            Layout::new("", "a/{filename}"),
+            Err(TemplateError::FolderInFileName(_))
+        ));
+    }
+
+    #[test]
+    fn refuses_unknown_variables_and_date_formats() {
+        assert!(matches!(
+            NameTemplate::parse("{nope}"),
+            Err(TemplateError::UnknownVariable(_))
+        ));
+        assert!(matches!(
+            NameTemplate::parse("{date:%Q}"),
+            Err(TemplateError::InvalidDateFormat(_))
+        ));
+        assert!(matches!(
+            NameTemplate::parse("{date:%z}"),
+            Err(TemplateError::InvalidDateFormat(_))
+        ));
+    }
+
+    #[test]
+    fn a_value_never_adds_a_folder_level() {
+        let layout = Layout::new("{card}", "{filename}").unwrap();
+
+        assert_eq!(layout.relative_folder(&values()), PathBuf::from("XQD_1"));
+    }
+}
