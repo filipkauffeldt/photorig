@@ -74,6 +74,10 @@ view). Match them.
   rounded inputs, with the active template name. When a code was replaced, a quiet hint line
   shows `=code= → replacement` and "⌘Z undoes".
 - **Tab** hides both side panels and leaves the full-width grid or photo.
+- **Scalable grid:** thumbnail size is continuous, from about 6 small thumbnails per row up to
+  2 large ones. ⌘= / ⌘− step it (in single view the same keys zoom the photo),
+  ⌘ + wheel or pinch scale smoothly around the pointer, and a slim slider sits in the footer.
+  The focused photo stays in view while scaling. The size is remembered.
 - **Type:** Inter (13 px body, 12 px secondary, 14 px breadcrumb). Mono for filenames, counts
   and timestamps (JetBrains Mono, or Rune's bundled mono), with tabular figures.
 - **Motion:** snappy. Key presses update instantly, and culling never waits on an animation.
