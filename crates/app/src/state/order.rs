@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use cull_core::ImageRecord;
 
 use super::{Filter, Placeholders};
+use crate::metadata::EditedPhotos;
 use crate::settings::SortOrder;
 
 #[derive(Debug, Default)]
@@ -18,10 +19,13 @@ impl Order {
         records: &[ImageRecord],
         placeholders: &Placeholders,
         filter: &Filter,
+        metadata: &EditedPhotos,
         sort: SortOrder,
     ) -> Self {
         let mut grid: Vec<usize> = (0..records.len())
-            .filter(|&index| !placeholders.is_withdrawn(index) && filter.matches(&records[index]))
+            .filter(|&index| {
+                !placeholders.is_withdrawn(index) && filter.matches(&records[index], metadata)
+            })
             .collect();
         grid.sort_by(|&first, &second| compare(&records[first], &records[second], sort));
         let visible: Vec<usize> = grid
@@ -133,7 +137,12 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
+    use crate::metadata::MemoryStore;
     use crate::state::tests::record_named;
+
+    fn no_metadata() -> EditedPhotos {
+        EditedPhotos::new(MemoryStore::default())
+    }
 
     fn taken_at(name: &str, second: Option<u32>) -> ImageRecord {
         let mut record = record_named(name);
@@ -155,12 +164,14 @@ mod tests {
             &records,
             &Placeholders::default(),
             &everything,
+            &no_metadata(),
             SortOrder::CaptureTime,
         );
         let by_name = Order::of(
             &records,
             &Placeholders::default(),
             &everything,
+            &no_metadata(),
             SortOrder::Filename,
         );
 
@@ -175,6 +186,7 @@ mod tests {
             &records,
             &Placeholders::default(),
             &Filter::default(),
+            &no_metadata(),
             SortOrder::Filename,
         );
         records.iter_mut().for_each(|record| record.tagged = true);
@@ -189,6 +201,7 @@ mod tests {
             &records,
             &Placeholders::default(),
             &tagged,
+            &no_metadata(),
             SortOrder::Filename,
         );
 

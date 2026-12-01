@@ -35,7 +35,12 @@ fn print_recount(harness: &Harness) {
     let mut times = Vec::new();
     for _ in 0..RECOUNTS {
         let started = Instant::now();
-        let counts = LibraryCounts::of(&state.records, &state.placeholders, &state.filter);
+        let counts = LibraryCounts::of(
+            &state.records,
+            &state.placeholders,
+            &state.filter,
+            &state.metadata,
+        );
         times.push(milliseconds(started.elapsed()));
         std::hint::black_box(counts);
     }

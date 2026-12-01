@@ -1,4 +1,8 @@
+use std::borrow::Cow;
+
 use cull_core::{ColorLabel, ImageRecord, Rating};
+
+use crate::metadata::EditedPhotos;
 
 pub(crate) const FILTERED_MINIMUM_RATING: Rating = Rating(3);
 
@@ -12,12 +16,16 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-    pub(crate) fn matches(&self, record: &ImageRecord) -> bool {
-        self.is_in_scope(record) && self.passes_marks(record)
+    pub(crate) fn matches(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
+        self.is_in_scope(record, metadata) && self.passes_marks(record)
     }
 
-    pub(crate) fn is_in_scope(&self, record: &ImageRecord) -> bool {
-        self.is_from_chosen_camera(record) && self.matches_search(record)
+    pub(crate) fn is_in_scope(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
+        self.is_from_chosen_camera(record) && self.matches_search(record, metadata)
+    }
+
+    pub(crate) fn searches(&self) -> bool {
+        !self.search_text.is_empty()
     }
 
     pub(crate) fn filters_marks(&self) -> bool {
@@ -62,26 +70,31 @@ impl Filter {
             .is_none_or(|camera| record.camera.model.as_ref() == Some(camera))
     }
 
-    fn matches_search(&self, record: &ImageRecord) -> bool {
-        if self.search_text.is_empty() {
+    fn matches_search(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
+        if !self.searches() {
             return true;
         }
         let wanted = self.search_text.to_lowercase();
-        searchable_texts(record).any(|text| text.to_lowercase().contains(&wanted))
+        searchable_texts(record, metadata).any(|text| text.to_lowercase().contains(&wanted))
     }
 }
 
-fn searchable_texts(record: &ImageRecord) -> impl Iterator<Item = String> {
-    record
-        .path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
+fn searchable_texts<'a>(
+    record: &'a ImageRecord,
+    metadata: &'a EditedPhotos,
+) -> impl Iterator<Item = Cow<'a, str>> {
+    let file_name = record.path.file_name().map(|name| name.to_string_lossy());
+    file_name
         .into_iter()
+        .chain(std::iter::once(metadata.search_text(record.id)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cull_core::ImageId;
+
+    use crate::metadata::MemoryStore;
     use crate::state::tests::record_named;
 
     #[test]
@@ -97,11 +110,13 @@ mod tests {
         };
         filter.toggle_label(ColorLabel::Green);
 
-        assert!(!filter.matches(&record));
+        let metadata = EditedPhotos::new(MemoryStore::default());
+
+        assert!(!filter.matches(&record, &metadata));
         filter.toggle_label(ColorLabel::Red);
-        assert!(filter.matches(&record));
+        assert!(filter.matches(&record, &metadata));
         record.rating = Rating(2);
-        assert!(!filter.matches(&record));
+        assert!(!filter.matches(&record, &metadata));
     }
 
     #[test]
@@ -111,7 +126,37 @@ mod tests {
             ..Filter::default()
         };
 
-        assert!(filter.matches(&record_named("DSC_1234.NEF")));
-        assert!(!filter.matches(&record_named("DSC_2234.NEF")));
+        let metadata = EditedPhotos::new(MemoryStore::default());
+
+        assert!(filter.matches(&record_named("DSC_1234.NEF"), &metadata));
+        assert!(!filter.matches(&record_named("DSC_2234.NEF"), &metadata));
+    }
+
+    #[test]
+    fn searches_the_caption_and_keywords_of_open_and_scanned_photos() {
+        let mut metadata = EditedPhotos::new(MemoryStore::default());
+        let mut captioned = record_named("a.NEF");
+        captioned.id = ImageId(1);
+        metadata.open(captioned.id, &captioned.path).unwrap();
+        metadata
+            .unsaved_fields_mut(captioned.id)
+            .unwrap()
+            .description = Some("Away fans arrive".into());
+        let mut keyworded = record_named("b.NEF");
+        keyworded.id = ImageId(2);
+        metadata.note_scanned_search_text(keyworded.id, "derby\nteam bus".into());
+        let by_caption = Filter {
+            search_text: "AWAY".into(),
+            ..Filter::default()
+        };
+        let by_keyword = Filter {
+            search_text: "team bus".into(),
+            ..Filter::default()
+        };
+
+        assert!(by_caption.matches(&captioned, &metadata));
+        assert!(!by_caption.matches(&keyworded, &metadata));
+        assert!(by_keyword.matches(&keyworded, &metadata));
+        assert!(!by_keyword.matches(&captioned, &metadata));
     }
 }

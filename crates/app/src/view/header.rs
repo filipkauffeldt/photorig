@@ -74,7 +74,7 @@ fn crumb_button(label: &'static str, ink: rune::Color) -> El {
 fn search_field(state: &State) -> El {
     let input = TextInput::new(&state.search.edit)
         .label("Search")
-        .placeholder("Filename")
+        .placeholder("Name, caption, keywords")
         .width(Some(size::SEARCH_FIELD))
         .on_edit(|state: &mut State| &mut state.search.edit)
         .on_change(|state: &mut State, transaction: &mut Tx| {

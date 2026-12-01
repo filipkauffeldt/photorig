@@ -4,6 +4,7 @@ use cull_core::ImageRecord;
 
 use super::filter::FILTERED_MINIMUM_RATING;
 use super::{Filter, Placeholders, State};
+use crate::metadata::EditedPhotos;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LibraryCounts {
@@ -19,6 +20,7 @@ impl LibraryCounts {
         records: &[ImageRecord],
         placeholders: &Placeholders,
         filter: &Filter,
+        metadata: &EditedPhotos,
     ) -> Self {
         let mut counts = Self::default();
         for (index, record) in records.iter().enumerate() {
@@ -26,7 +28,7 @@ impl LibraryCounts {
             if let Some(model) = &record.camera.model {
                 counts.count_camera(model);
             }
-            if !placeholders.is_withdrawn(index) && filter.is_in_scope(record) {
+            if !placeholders.is_withdrawn(index) && filter.is_in_scope(record, metadata) {
                 counts.in_scope += 1;
                 counts.tagged_in_scope += usize::from(record.tagged);
                 counts.rated_in_scope += usize::from(record.rating >= FILTERED_MINIMUM_RATING);
@@ -49,7 +51,12 @@ impl LibraryCounts {
 
 impl State {
     pub(crate) fn refresh_counts(&mut self) {
-        self.counts = LibraryCounts::of(&self.records, &self.placeholders, &self.filter);
+        self.counts = LibraryCounts::of(
+            &self.records,
+            &self.placeholders,
+            &self.filter,
+            &self.metadata,
+        );
         self.counts_stale = false;
     }
 }
@@ -59,6 +66,7 @@ mod tests {
     use cull_core::Rating;
 
     use super::*;
+    use crate::metadata::MemoryStore;
     use crate::state::tests::record_named;
 
     #[test]
@@ -75,7 +83,12 @@ mod tests {
             ..Filter::default()
         };
 
-        let counts = LibraryCounts::of(&records, &Placeholders::default(), &only_d5);
+        let counts = LibraryCounts::of(
+            &records,
+            &Placeholders::default(),
+            &only_d5,
+            &EditedPhotos::new(MemoryStore::default()),
+        );
 
         assert_eq!(
             (

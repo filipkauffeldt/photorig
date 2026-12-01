@@ -113,6 +113,41 @@ fn search_narrows_by_file_name_and_escape_clears_it() {
 }
 
 #[test]
+fn search_also_finds_the_caption_and_keywords_saved_beside_the_photos() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON D5", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON D5", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON D5", "2026:12:01 10:00:02"),
+    ]);
+    let described = |caption: &str, keywords: &[&str]| cull_meta::PhotoMetadata {
+        fields: cull_core::MetadataFields {
+            description: Some(caption.into()),
+            keywords: keywords.iter().map(|word| (*word).to_owned()).collect(),
+            ..cull_core::MetadataFields::default()
+        },
+        ..cull_meta::PhotoMetadata::default()
+    };
+    let write = |name: &str, metadata| {
+        cull_meta::write_photo_metadata(&folder.path().join(name), &metadata).unwrap();
+    };
+    write("a.jpg", described("Away fans arrive", &["bus"]));
+    write("b.jpg", described("Kickoff", &["Derby", "stadium"]));
+    let mut app = open(&folder);
+
+    app.command_key('f');
+    app.type_text("derby");
+    app.wait_until("the keyword on disk", |state| state.order.len() == 1);
+
+    assert_eq!(app.visible_names(), ["b.jpg"]);
+    app.runtime.update(|state, transaction| {
+        state.search.edit.text = "away".into();
+        state.filter_by_search_field(transaction);
+    });
+    app.settle();
+    assert_eq!(app.visible_names(), ["a.jpg"]);
+}
+
+#[test]
 fn plain_keys_type_into_the_search_field_and_return_hands_them_back() {
     let mut app = synthetic(40);
     app.click("nav-search");

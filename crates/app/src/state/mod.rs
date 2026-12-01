@@ -355,6 +355,7 @@ impl State {
             &self.records,
             &self.placeholders,
             &self.filter,
+            &self.metadata,
             self.settings.general.sort,
         )
     }

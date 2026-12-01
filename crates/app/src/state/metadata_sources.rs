@@ -89,9 +89,11 @@ impl State {
             self.report::<()>(Err(failure));
         }
         let marks_arrived = !scanned.is_empty();
-        for (photo, marks) in scanned {
-            if !self.metadata.is_open(photo) {
-                self.show_marks_read_from_disk(photo, marks);
+        for found in scanned {
+            if !self.metadata.is_open(found.photo) {
+                self.show_marks_read_from_disk(found.photo, found.marks);
+                self.metadata
+                    .note_scanned_search_text(found.photo, found.search_text);
             }
         }
         if marks_arrived {
@@ -100,7 +102,7 @@ impl State {
         if self.counts_stale {
             self.refresh_counts();
         }
-        if marks_arrived && self.filter.filters_marks() {
+        if marks_arrived && (self.filter.filters_marks() || self.filter.searches()) {
             self.reorder(transaction);
         }
         changed
