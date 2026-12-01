@@ -64,6 +64,8 @@ pub enum Action {
     /// Copy the default field set (Settings → Metadata) without asking.
     CopyMetadataDefault,
     PasteMetadata,
+    /// Fill the selection with the previous photo's metadata (default field set).
+    PastePreviousMetadata,
     ApplyTemplate,
     // Workflow
     Ingest,
@@ -177,6 +179,7 @@ impl Keymap {
             ("mod+c", CopyMetadataDefault),
             ("mod+shift+v", PasteMetadata),
             ("mod+v", PasteMetadata),
+            ("mod+alt+v", PastePreviousMetadata),
             ("mod+g", Ingest),
             ("mod+o", OpenFolder),
             ("mod+alt+u", OpenUploadDialog),
