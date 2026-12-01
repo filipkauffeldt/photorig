@@ -1,9 +1,12 @@
 mod actions;
+mod arriving_photos;
 mod compare;
 mod external;
 mod filter;
 mod folder;
 mod grid;
+mod ingest_messages;
+mod ingest_sheet;
 mod inspector;
 mod loupe;
 mod marking;
@@ -11,14 +14,15 @@ mod metadata_commands;
 mod metadata_sources;
 mod order;
 mod overlay;
+mod placeholders;
 mod preferences;
 mod rotation;
 mod search;
 mod selection;
 mod toast;
+mod voice_memo;
 
 use std::collections::HashMap;
-use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -28,7 +32,7 @@ use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
 use crate::facts::{CaptureFacts, synthetic_capture_facts};
-use crate::ingest::CardProgress;
+use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
@@ -37,14 +41,17 @@ use crate::settings::Settings;
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
+use crate::voice_memo::VoiceMemos;
 
 pub(crate) use filter::{Filter, count_for_filters};
 pub(crate) use folder::{Folder, RecentFolder, canonical};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
+pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::{Loupe, ZoomStep};
 pub(crate) use order::Order;
 pub(crate) use overlay::{Capture, Overlay, SettingsTab, SettingsWindow};
+pub(crate) use placeholders::{Placeholder, Placeholders};
 pub(crate) use rotation::QuarterTurns;
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
@@ -62,7 +69,7 @@ pub(crate) enum ViewMode {
 pub(crate) struct State {
     pub(crate) folder: Folder,
     pub(crate) shows_sample_content: bool,
-    pub(crate) copying: Range<usize>,
+    pub(crate) placeholders: Placeholders,
     pub(crate) records: Vec<ImageRecord>,
     pub(crate) cursor: usize,
     pub(crate) view_mode: ViewMode,
@@ -84,7 +91,8 @@ pub(crate) struct State {
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
     pub(crate) recent_folders: Vec<RecentFolder>,
-    pub(crate) ingest_cards: Vec<CardProgress>,
+    pub(crate) ingest: IngestState,
+    pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
     pub(crate) inspector: Inspector,
@@ -105,7 +113,7 @@ impl State {
         let mut state = Self {
             folder: Folder::default(),
             shows_sample_content: false,
-            copying: 0..0,
+            placeholders: Placeholders::default(),
             records: unculled_records(items),
             cursor: 0,
             view_mode: ViewMode::Grid,
@@ -127,7 +135,8 @@ impl State {
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
             recent_folders: Vec::new(),
-            ingest_cards: Vec::new(),
+            ingest: IngestState::default(),
+            voice_memos: VoiceMemos::default(),
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),
             inspector: Inspector::default(),
@@ -154,6 +163,10 @@ impl State {
             .get(index)
             .map(|record| library::file_name(&record.path))
             .unwrap_or_default()
+    }
+
+    pub(crate) fn photo_count(&self) -> usize {
+        self.image_count() - self.placeholders.withdrawn_count()
     }
 
     pub(crate) fn tagged_count(&self) -> usize {
@@ -191,6 +204,10 @@ impl State {
     }
 
     pub(crate) fn click(&mut self, index: usize, mods: Mods) {
+        if self.placeholders.contains(index) {
+            return;
+        }
+        self.ingest.follows_arrivals = false;
         if self.view_mode == ViewMode::Compare {
             self.focus(index);
             return;
@@ -273,7 +290,7 @@ impl State {
 
     pub(crate) fn reorder(&mut self, transaction: &mut Tx) {
         let previous = std::mem::take(&mut self.order);
-        self.order = Order::of(&self.records, &self.filter, self.settings.general.sort);
+        self.order = self.current_order();
         self.keep_cursor_visible(&previous);
         match self.view_mode {
             ViewMode::Grid => {}
@@ -317,8 +334,17 @@ impl State {
         }
     }
 
+    fn current_order(&self) -> Order {
+        Order::of(
+            &self.records,
+            &self.placeholders,
+            &self.filter,
+            self.settings.general.sort,
+        )
+    }
+
     fn start_at_first_photo(&mut self) {
-        self.order = Order::of(&self.records, &self.filter, self.settings.general.sort);
+        self.order = self.current_order();
         self.cursor = self.order.first().unwrap_or(0);
         self.selection = match self.order.first() {
             Some(first) => Selection::only(first),
@@ -376,7 +402,7 @@ fn unculled_record(index: usize, item: &Item) -> ImageRecord {
         id: ImageId(index as u64),
         path: item.path(),
         companion: item.companion(),
-        voice_memo: None,
+        voice_memo: item.voice_memo(),
         source: None,
         capture_time: None,
         camera: CameraInfo::default(),
@@ -411,6 +437,7 @@ pub(crate) mod tests {
             &Item::File {
                 path: name.into(),
                 companion: None,
+                voice_memo: None,
             },
         )
     }

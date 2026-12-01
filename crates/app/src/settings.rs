@@ -15,6 +15,7 @@ pub(crate) struct Settings {
     pub(crate) general: General,
     pub(crate) panels: Panels,
     pub(crate) editor: ExternalEditor,
+    pub(crate) ingest: IngestDefaults,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -175,6 +176,44 @@ pub(crate) enum PairFile {
     Jpeg,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct IngestDefaults {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) destination: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) backup: Option<PathBuf>,
+    pub(crate) folder_template: String,
+    pub(crate) file_name_template: String,
+    pub(crate) verify: bool,
+    pub(crate) apply_template: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) template: Option<PathBuf>,
+}
+
+impl Default for IngestDefaults {
+    fn default() -> Self {
+        Self {
+            destination: None,
+            backup: None,
+            folder_template: String::new(),
+            file_name_template: "{filename}".into(),
+            verify: false,
+            apply_template: true,
+            template: None,
+        }
+    }
+}
+
+impl Settings {
+    pub(crate) fn ingest_template(&self) -> Option<&PathBuf> {
+        let chosen = self.ingest.template.as_ref();
+        chosen
+            .or(self.metadata_template.as_ref())
+            .filter(|_| self.ingest.apply_template)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +230,9 @@ mod tests {
         settings.remember_folder("/photos/match day".into());
         settings.code_replacement_files = vec!["/codes.txt".into()];
         settings.metadata_template = Some("/template.toml".into());
+        settings.ingest.destination = Some("/photos".into());
+        settings.ingest.verify = true;
+        settings.ingest.folder_template = "{date}".into();
 
         let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
 

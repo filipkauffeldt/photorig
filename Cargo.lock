@@ -1125,6 +1125,7 @@ version = "0.0.1"
 dependencies = [
  "chrono",
  "cull-core",
+ "cull-ingest",
  "cull-meta",
  "cull-preview",
  "dirs",

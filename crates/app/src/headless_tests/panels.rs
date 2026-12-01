@@ -61,23 +61,3 @@ fn tab_hides_the_panels_and_the_grid_takes_the_width() {
     app.press(Key::Tab);
     assert_eq!(app.state().grid_layout().columns, columns_with_panels);
 }
-
-#[test]
-fn cards_appear_only_while_ingest_reports_them() {
-    let mut app = synthetic(5);
-    assert!(!app.shows_text("Cards"));
-
-    app.runtime.update(|state, _| {
-        state.ingest_cards.push(crate::ingest::CardProgress {
-            name: "NIKON D5".into(),
-            speed: "402 MB/s".into(),
-            done: 2,
-            total: 4,
-            media: "XQD".into(),
-            time_left: "1:42".into(),
-        });
-    });
-    app.settle();
-
-    assert!(app.shows_text("Cards") && app.shows_text("2 / 4"));
-}

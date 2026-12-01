@@ -8,6 +8,7 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
     let handled = match state.overlay {
         Overlay::Settings => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
+        Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
         Overlay::None if transaction.text_focused() => {
             dispatch_past_text_field(state, event, transaction)
         }
@@ -71,13 +72,32 @@ fn dispatch_to_shortcut_list(state: &mut State, event: &KeyEvent, transaction: &
     true
 }
 
+fn dispatch_to_ingest_sheet(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if event.key == Key::Escape {
+        close_overlay_or_leave_field(state, transaction);
+        return true;
+    }
+    if event.key == Key::Enter && event.mods == Mods::default() && !transaction.text_focused() {
+        state.start_ingest(transaction);
+        return true;
+    }
+    match state.keys.action(event, transaction) {
+        Some(Action::Ingest) => state.close_overlay(),
+        Some(Action::OpenSettings) => {
+            state.apply(Action::OpenSettings, transaction);
+        }
+        _ => return false,
+    }
+    true
+}
+
 fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.is_recording_a_chord() {
         record_or_cancel(state, event, transaction);
         return true;
     }
     if event.key == Key::Escape {
-        close_settings_or_leave_field(state, transaction);
+        close_overlay_or_leave_field(state, transaction);
         return true;
     }
     let reopens = state.keys.action(event, transaction) == Some(Action::OpenSettings);
@@ -95,7 +115,7 @@ fn record_or_cancel(state: &mut State, event: &KeyEvent, transaction: &mut Tx) {
     }
 }
 
-fn close_settings_or_leave_field(state: &mut State, transaction: &mut Tx) {
+fn close_overlay_or_leave_field(state: &mut State, transaction: &mut Tx) {
     match transaction.text_focused() {
         true => transaction.blur(),
         false => state.close_overlay(),

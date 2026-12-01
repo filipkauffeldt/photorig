@@ -1,6 +1,7 @@
 mod culling;
 mod filters;
 mod folders;
+mod ingest;
 mod metadata;
 mod panels;
 mod scaling;

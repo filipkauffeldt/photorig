@@ -1,5 +1,7 @@
 use cull_core::{ColorLabel, ImageRecord, Rating};
 
+use super::Placeholders;
+
 pub(crate) const FILTERED_MINIMUM_RATING: Rating = Rating(3);
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -85,13 +87,21 @@ pub(crate) struct FilterCounts {
     pub(crate) rated: usize,
 }
 
-pub(crate) fn count_for_filters(records: &[ImageRecord], filter: &Filter) -> FilterCounts {
+pub(crate) fn count_for_filters(
+    records: &[ImageRecord],
+    placeholders: &Placeholders,
+    filter: &Filter,
+) -> FilterCounts {
     let mut counts = FilterCounts {
         in_scope: 0,
         tagged: 0,
         rated: 0,
     };
-    for record in records.iter().filter(|record| filter.is_in_scope(record)) {
+    let shown = records
+        .iter()
+        .enumerate()
+        .filter(|&(index, record)| !placeholders.is_withdrawn(index) && filter.is_in_scope(record));
+    for (_, record) in shown {
         counts.in_scope += 1;
         counts.tagged += usize::from(record.tagged);
         counts.rated += usize::from(record.rating >= FILTERED_MINIMUM_RATING);

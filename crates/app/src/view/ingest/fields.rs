@@ -1,0 +1,186 @@
+use std::path::Path;
+
+use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Switch, TextInput};
+use rune_theme_opencode::icons;
+
+use crate::state::{IngestPath, State};
+use crate::theme::{colors, kit, size, space, type_};
+
+pub(crate) fn ingest_fields(state: &State) -> El {
+    let defaults = &state.settings.ingest;
+    col()
+        .w_full()
+        .gap(space::XXS)
+        .child(field_row(
+            "Destination",
+            path_choice(
+                defaults.destination.as_deref(),
+                IngestPath::Destination,
+                None,
+            ),
+        ))
+        .child(field_row(
+            "Backup",
+            path_choice(
+                defaults.backup.as_deref(),
+                IngestPath::Backup,
+                defaults.backup.as_ref().map(|_| "Remove backup"),
+            ),
+        ))
+        .child(field_row("Folder", folder_template(state)))
+        .child(field_row("Rename", file_name_template(state)))
+        .child(field_row("Template", template_choice(state)))
+        .child(field_row("Verify", verify_switch(state)))
+}
+
+fn field_row(name: &'static str, control: El) -> El {
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .gap(space::L)
+        .center_y()
+        .child(
+            el().w(size::SETTINGS_LABEL)
+                .child(text(name).font(type_::BODY).color(colors().muted)),
+        )
+        .child(control)
+}
+
+fn path_choice(path: Option<&Path>, which: IngestPath, remove_label: Option<&'static str>) -> El {
+    let key = key_of(which);
+    let (shown, ink) = match path {
+        Some(path) => (path.display().to_string(), colors().text),
+        None => ("—".to_owned(), colors().dim),
+    };
+    let remove = remove_label.map(|label| {
+        IconButton::new(&icons::CLOSE_SMALL)
+            .variant(IconButtonVariant::Ghost)
+            .label(label)
+            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                state.set_ingest_path(which, None);
+            })
+            .build(kit())
+            .key(format!("{key}-clear"))
+    });
+    let browse = Button::new("Browse")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.choose_ingest_path(which, transaction);
+        })
+        .build(kit())
+        .key(format!("{key}-browse"));
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::M)
+        .center_y()
+        .child(
+            text(shown)
+                .key(format!("{key}-path"))
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(type_::MONO)
+                .color(ink),
+        )
+        .children(remove)
+        .child(browse)
+}
+
+fn key_of(which: IngestPath) -> &'static str {
+    match which {
+        IngestPath::Destination => "destination",
+        IngestPath::Backup => "backup",
+        IngestPath::Template => "ingest-template",
+    }
+}
+
+fn folder_template(state: &State) -> El {
+    template_input(
+        &state.ingest.form.folder_template,
+        "Folder",
+        "—",
+        |state| &mut state.ingest.form.folder_template,
+    )
+    .key("folder-template")
+}
+
+fn file_name_template(state: &State) -> El {
+    template_input(
+        &state.ingest.form.file_name_template,
+        "Rename",
+        "{filename}",
+        |state| &mut state.ingest.form.file_name_template,
+    )
+    .key("rename-template")
+}
+
+fn template_input(
+    edit: &TextEdit,
+    label: &'static str,
+    placeholder: &'static str,
+    edited: fn(&mut State) -> &mut TextEdit,
+) -> El {
+    let input = TextInput::new(edit)
+        .label(label)
+        .placeholder(placeholder)
+        .width(None)
+        .on_edit(edited)
+        .on_change(|state: &mut State, _: &mut Tx| state.save_typed_ingest_templates())
+        .build(kit());
+    el().grow(1.0).min_w(0.0).child(input)
+}
+
+fn template_choice(state: &State) -> El {
+    let applies = state.settings.ingest.apply_template;
+    let switch = Switch::new(applies)
+        .label("Apply template")
+        .hide_label()
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_ingest_template();
+        })
+        .build(kit())
+        .key("apply-template");
+    let chosen = state
+        .settings
+        .ingest
+        .template
+        .as_ref()
+        .or(state.settings.metadata_template.as_ref());
+    let remove_label = state
+        .settings
+        .ingest
+        .template
+        .as_ref()
+        .map(|_| "Use the metadata template");
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::L)
+        .center_y()
+        .child(switch)
+        .child(
+            path_choice(
+                chosen.map(|path| path.as_path()),
+                IngestPath::Template,
+                remove_label,
+            )
+            .opacity(if applies { 1.0 } else { size::DISABLED }),
+        )
+}
+
+fn verify_switch(state: &State) -> El {
+    Switch::new(state.settings.ingest.verify)
+        .label("Verify")
+        .hide_label()
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_ingest_verify();
+        })
+        .build(kit())
+        .key("verify")
+}

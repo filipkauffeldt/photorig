@@ -112,8 +112,8 @@ impl Harness {
         let visible = state.grid.visible_positions.clone();
         let visible_count = visible.len().max(1);
         let blank = visible
-            .filter_map(|position| state.order.get(position))
-            .filter(|index| !state.copying.contains(index))
+            .filter_map(|position| state.order.grid().get(position).copied())
+            .filter(|&index| !state.placeholders.contains(index))
             .filter(|&index| {
                 state
                     .thumbnails

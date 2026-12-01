@@ -2,26 +2,66 @@ use std::cmp::Ordering;
 
 use cull_core::ImageRecord;
 
-use super::Filter;
+use super::{Filter, Placeholders};
 use crate::settings::SortOrder;
 
 #[derive(Debug, Default)]
 pub(crate) struct Order {
     visible: Vec<usize>,
     positions: Vec<Option<usize>>,
+    grid: Vec<usize>,
+    grid_positions: Vec<Option<usize>>,
 }
 
 impl Order {
-    pub(crate) fn of(records: &[ImageRecord], filter: &Filter, sort: SortOrder) -> Self {
-        let mut visible: Vec<usize> = (0..records.len())
-            .filter(|&index| filter.matches(&records[index]))
+    pub(crate) fn of(
+        records: &[ImageRecord],
+        placeholders: &Placeholders,
+        filter: &Filter,
+        sort: SortOrder,
+    ) -> Self {
+        let mut grid: Vec<usize> = (0..records.len())
+            .filter(|&index| !placeholders.is_withdrawn(index) && filter.matches(&records[index]))
             .collect();
-        visible.sort_by(|&first, &second| compare(&records[first], &records[second], sort));
-        let mut positions = vec![None; records.len()];
-        for (position, &index) in visible.iter().enumerate() {
-            positions[index] = Some(position);
+        grid.sort_by(|&first, &second| compare(&records[first], &records[second], sort));
+        let visible: Vec<usize> = grid
+            .iter()
+            .copied()
+            .filter(|&index| !placeholders.contains(index))
+            .collect();
+        Self {
+            positions: positions_of(&visible, records.len()),
+            grid_positions: positions_of(&grid, records.len()),
+            visible,
+            grid,
         }
-        Self { visible, positions }
+    }
+
+    pub(crate) fn grid(&self) -> &[usize] {
+        &self.grid
+    }
+
+    pub(crate) fn grid_position_of(&self, index: usize) -> Option<usize> {
+        self.grid_positions.get(index).copied().flatten()
+    }
+
+    pub(crate) fn photo_rows_away(
+        &self,
+        index: usize,
+        columns: usize,
+        forward: bool,
+    ) -> Option<usize> {
+        let mut position = self.grid_position_of(index)?;
+        loop {
+            position = match forward {
+                true => position + columns,
+                false => position.checked_sub(columns)?,
+            };
+            let candidate = *self.grid.get(position)?;
+            if self.contains(candidate) {
+                return Some(candidate);
+            }
+        }
     }
 
     pub(crate) fn visible(&self) -> &[usize] {
@@ -66,6 +106,14 @@ impl Order {
     }
 }
 
+fn positions_of(indices: &[usize], record_count: usize) -> Vec<Option<usize>> {
+    let mut positions = vec![None; record_count];
+    for (position, &index) in indices.iter().enumerate() {
+        positions[index] = Some(position);
+    }
+    positions
+}
+
 fn compare(first: &ImageRecord, second: &ImageRecord, sort: SortOrder) -> Ordering {
     let by_name = || first.path.file_name().cmp(&second.path.file_name());
     match sort {
@@ -103,8 +151,18 @@ mod tests {
         ];
         let everything = Filter::default();
 
-        let by_time = Order::of(&records, &everything, SortOrder::CaptureTime);
-        let by_name = Order::of(&records, &everything, SortOrder::Filename);
+        let by_time = Order::of(
+            &records,
+            &Placeholders::default(),
+            &everything,
+            SortOrder::CaptureTime,
+        );
+        let by_name = Order::of(
+            &records,
+            &Placeholders::default(),
+            &everything,
+            SortOrder::Filename,
+        );
 
         assert_eq!(by_time.visible(), [2, 0, 1]);
         assert_eq!(by_name.visible(), [0, 1, 2]);
@@ -113,7 +171,12 @@ mod tests {
     #[test]
     fn the_nearest_survivor_is_the_next_one_in_the_previous_order() {
         let mut records = ["a", "b", "c", "d"].map(record_named).to_vec();
-        let everything = Order::of(&records, &Filter::default(), SortOrder::Filename);
+        let everything = Order::of(
+            &records,
+            &Placeholders::default(),
+            &Filter::default(),
+            SortOrder::Filename,
+        );
         records.iter_mut().for_each(|record| record.tagged = true);
         records[1].tagged = false;
         records[3].tagged = false;
@@ -122,7 +185,12 @@ mod tests {
             ..Filter::default()
         };
 
-        let remaining = Order::of(&records, &tagged, SortOrder::Filename);
+        let remaining = Order::of(
+            &records,
+            &Placeholders::default(),
+            &tagged,
+            SortOrder::Filename,
+        );
 
         assert_eq!(remaining.nearest_survivor(&everything, 1), Some(2));
         assert_eq!(remaining.nearest_survivor(&everything, 3), Some(2));

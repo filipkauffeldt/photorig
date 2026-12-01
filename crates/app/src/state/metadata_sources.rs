@@ -106,6 +106,9 @@ impl State {
     }
 
     pub(super) fn open_metadata(&mut self, index: usize) -> Option<ImageId> {
+        if self.placeholders.contains(index) {
+            return None;
+        }
         self.read_shooting_info_of(index);
         let record = self.records.get(index)?;
         let photo = record.id;

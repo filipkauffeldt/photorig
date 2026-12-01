@@ -6,12 +6,14 @@ use crate::settings::{self, Settings, SettingsError};
 const SETTINGS_FILE: &str = "settings.toml";
 const KEYMAP_FILE: &str = "keymap.toml";
 const SIDEBAR_LAYOUT_FILE: &str = "sidebar.toml";
+const INGEST_LEDGER_FILE: &str = "ingest-ledger.sqlite";
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConfigFiles {
     pub(crate) settings: Option<PathBuf>,
     pub(crate) keymap: Option<PathBuf>,
     pub(crate) sidebar_layout: Option<PathBuf>,
+    pub(crate) ingest_ledger: Option<PathBuf>,
     pub(crate) writable: bool,
 }
 
@@ -21,6 +23,7 @@ impl ConfigFiles {
             settings: Some(directory.join(SETTINGS_FILE)),
             keymap: Some(directory.join(KEYMAP_FILE)),
             sidebar_layout: Some(directory.join(SIDEBAR_LAYOUT_FILE)),
+            ingest_ledger: Some(directory.join(INGEST_LEDGER_FILE)),
             writable,
         }
     }

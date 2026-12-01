@@ -32,6 +32,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::LabelPurple, "Purple label"),
     (Action::LabelClear, "No label"),
     (Action::ToggleAutoAdvance, "Auto-advance"),
+    (Action::PlayVoiceMemo, "Play voice memo"),
     (Action::SelectAll, "Select all"),
     (Action::SelectNone, "Select none"),
     (Action::SelectTagged, "Select tagged"),

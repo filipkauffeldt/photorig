@@ -1,5 +1,6 @@
 mod editor;
 mod general;
+mod ingest;
 mod keyboard;
 mod metadata;
 
@@ -98,7 +99,8 @@ fn tab_page(state: &State) -> El {
         SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(state)),
         SettingsTab::Editor => page.child(editor::editor_settings(state)),
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state)),
-        SettingsTab::Ingest | SettingsTab::Upload => page,
+        SettingsTab::Ingest => page.child(ingest::ingest_settings(state)),
+        SettingsTab::Upload => page,
     }
 }
 

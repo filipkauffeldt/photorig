@@ -8,7 +8,12 @@ const FILES_PER_REPORT: usize = 512;
 
 pub(super) fn scan(shared: &Shared) {
     let mut unreported = Vec::new();
-    for (index, item) in shared.items.iter().enumerate() {
+    let items_when_opened = shared
+        .items
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    for (index, item) in items_when_opened.iter().enumerate() {
         if shared.closed.load(Ordering::Relaxed) {
             return;
         }

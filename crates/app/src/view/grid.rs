@@ -1,16 +1,16 @@
 use cull_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 
-use super::marks::{cover, label_dot, rating_stars, tag_square};
+use super::marks::{cover, label_dot, rating_stars, speaker_mark, tag_square};
 use super::picture::turned_picture;
 use crate::settings::ThumbnailsPerRow;
-use crate::state::{GridLayout, PointerPosition, State, grid_row_key};
+use crate::state::{GridLayout, Placeholder, PointerPosition, State, grid_row_key};
 use crate::theme::{colors, size, space, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 
 pub(super) fn thumbnail_grid(state: &State) -> El {
-    if state.order.is_empty() {
+    if state.order.grid().is_empty() {
         return empty_grid();
     }
     let scroll_offset = state.grid.scroll_offset.clone();
@@ -71,7 +71,7 @@ fn empty_grid() -> El {
 // Rune virtualizes rows, not a 2D grid, so one row of cells is the virtual unit.
 fn virtual_rows_of_cells(state: &State) -> El {
     let layout = state.grid_layout();
-    let row_count = state.order.len().div_ceil(layout.columns);
+    let row_count = state.order.grid().len().div_ceil(layout.columns);
     col()
         .key("rows")
         .w_full()
@@ -85,7 +85,7 @@ fn virtual_rows_of_cells(state: &State) -> El {
         )
         .virtual_rows_version((
             layout.columns,
-            state.order.len(),
+            state.order.grid().len(),
             layout.row_height.to_bits(),
         ))
         .on_visible_rows(|state: &mut State, rows| {
@@ -97,8 +97,8 @@ fn virtual_rows_of_cells(state: &State) -> El {
 fn row_of_cells(state: &State, row_index: usize) -> El {
     let layout = state.grid_layout();
     let first = row_index * layout.columns;
-    let end = (first + layout.columns).min(state.order.len());
-    let indices = state.order.visible().get(first..end).unwrap_or_default();
+    let end = (first + layout.columns).min(state.order.grid().len());
+    let indices = state.order.grid().get(first..end).unwrap_or_default();
     row()
         .w_full()
         .h(layout.row_height)
@@ -112,13 +112,16 @@ fn row_of_cells(state: &State, row_index: usize) -> El {
 }
 
 fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -> El {
-    col()
+    let cell = col()
         .key(format!("c{index}"))
         .w(layout.cell_width)
         .gap(size::CAPTION_GAP)
         .child(picture_frame(state, index, layout))
-        .child(caption(state, index, record))
-        .hover_group()
+        .child(caption(state, index, record));
+    if state.placeholders.contains(index) {
+        return cell;
+    }
+    cell.hover_group()
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
@@ -143,8 +146,11 @@ pub(super) fn selection_outline(state: &State, index: usize) -> Color {
 
 fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
     let frame = el().w_full().h(layout.frame_height);
-    let frame = match state.copying.contains(&index) {
-        true => frame.fill(colors().raised).radius(size::PLACEHOLDER_RADIUS),
+    let frame = match state.placeholders.contains(index) {
+        true => frame
+            .key(format!("placeholder{index}"))
+            .fill(colors().raised)
+            .radius(size::PLACEHOLDER_RADIUS),
         false => {
             let texture =
                 state
@@ -177,7 +183,7 @@ fn placeholder() -> El {
 }
 
 fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
-    let ink = if index == state.cursor {
+    let ink = if index == state.cursor && !state.placeholders.contains(index) {
         colors().text
     } else {
         colors().dim
@@ -195,16 +201,32 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
                 .color(ink)
                 .group_color(colors().text),
         );
-    match state.copying.contains(&index) {
-        true => caption.child(text("copying").font(type_::SMALL).color(colors().dim)),
-        false => caption.children(culling_marks(record)),
+    match state.placeholders.get(index) {
+        Some(placeholder) => caption.child(
+            text(placeholder_label(placeholder))
+                .font(type_::SMALL)
+                .color(colors().dim),
+        ),
+        None => caption.children(culling_marks(index, record)),
     }
 }
 
-fn culling_marks(record: &ImageRecord) -> impl Iterator<Item = El> {
+fn placeholder_label(placeholder: Placeholder) -> &'static str {
+    match placeholder {
+        Placeholder::Copying => "copying",
+        Placeholder::Failed => "failed",
+        Placeholder::Withdrawn => "",
+    }
+}
+
+fn culling_marks(index: usize, record: &ImageRecord) -> impl Iterator<Item = El> {
+    let memo = record
+        .voice_memo
+        .is_some()
+        .then(|| speaker_mark(size::MEMO_MARK).key(format!("memo{index}")));
     let stars = (record.rating.0 > 0).then(|| rating_stars(record.rating.0));
     let dot = record.label.map(label_dot);
-    [stars, dot, Some(tag_square(record.tagged))]
+    [memo, stars, dot, Some(tag_square(record.tagged))]
         .into_iter()
         .flatten()
 }

@@ -71,8 +71,8 @@ fn thumbnail_size_slider(state: &State) -> El {
 }
 
 fn photo_counts(state: &State) -> El {
-    let total = state.image_count();
-    let shown = state.order.len();
+    let total = state.photo_count();
+    let shown = state.order.grid().len();
     let photos = match shown == total {
         true => grouped_thousands(total),
         false => format!(

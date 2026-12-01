@@ -99,12 +99,12 @@ pub(super) fn decode_into(
     still_wanted: impl Fn() -> bool,
 ) {
     let index = request.index;
-    let Some(item) = shared.items.get(index) else {
+    let Some(item) = shared.item(index) else {
         return;
     };
     let outcome = match request.resolution {
-        LoupeResolution::Screen => show_screen_size(item, &request.textures).map(|()| None),
-        LoupeResolution::Full => show_preview_then_full(item, &request.textures, still_wanted),
+        LoupeResolution::Screen => show_screen_size(&item, &request.textures).map(|()| None),
+        LoupeResolution::Full => show_preview_then_full(&item, &request.textures, still_wanted),
     };
     match outcome {
         Ok(Some((width, height))) => shared.publish(LoaderEvent::FullDecoded {

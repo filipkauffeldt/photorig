@@ -125,7 +125,7 @@ pub(crate) mod tests {
         with_exif
     }
 
-    fn exif_tiff(model: &str, capture_time: &str, orientation: u16) -> Vec<u8> {
+    pub(crate) fn exif_tiff(model: &str, capture_time: &str, orientation: u16) -> Vec<u8> {
         let model = format!("{model}\0");
         let capture_time = format!("{capture_time}\0");
         let texts_start: u32 = 8 + 2 + 3 * 12 + 4;

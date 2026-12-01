@@ -1,0 +1,166 @@
+use std::path::{Path, PathBuf};
+
+use cull_core::{CardId, ImageId, ImageRecord};
+use rune::Tx;
+
+use super::{Placeholder, State, unculled_record};
+use crate::ingest::{Arrival, ArrivalKey, ArrivalState};
+use crate::library::Item;
+
+impl State {
+    pub(super) fn list_arrivals(&mut self, card: CardId, files: Vec<(ImageId, PathBuf)>) {
+        let Some(destination) = self.ingest.destination_of_card.get(&card).cloned() else {
+            return;
+        };
+        let shows_destination = self.folder.path.as_ref() == Some(&destination);
+        for (photo, source) in files {
+            let key = ArrivalKey { card, photo };
+            self.ingest.arrivals.list(Arrival {
+                key,
+                source: source.clone(),
+                destination: destination.clone(),
+                state: ArrivalState::Copying,
+            });
+            if shows_destination {
+                self.append_placeholder(key, source, Placeholder::Copying);
+            }
+        }
+    }
+
+    pub(super) fn land(
+        &mut self,
+        key: ArrivalKey,
+        record: ImageRecord,
+        preview_jpeg: Option<Vec<u8>>,
+    ) {
+        let Some(arrival) = self.ingest.arrivals.get_mut(key) else {
+            return;
+        };
+        arrival.state = ArrivalState::Landed(Box::new(record.clone()));
+        let bound = self.ingest.record_of_arrival.get(&key).copied();
+        let belongs_here = record.path.parent() == self.folder.path.as_deref();
+        let index = match (bound, self.index_of_path(&record.path)) {
+            (Some(placeholder), Some(listed)) if placeholder != listed => {
+                self.placeholders.set(placeholder, Placeholder::Withdrawn);
+                listed
+            }
+            (Some(index), _) | (None, Some(index)) => index,
+            (None, None) if belongs_here => self.append_record(record.clone()),
+            (None, None) => return,
+        };
+        self.ingest.record_of_arrival.insert(key, index);
+        self.fill_record(index, record, preview_jpeg);
+    }
+
+    fn fill_record(&mut self, index: usize, landed: ImageRecord, preview_jpeg: Option<Vec<u8>>) {
+        let orientation = landed.orientation;
+        self.loader.replace(index, item_of(&landed));
+        if let Some(preview) = preview_jpeg {
+            self.loader.offer_preview(index, preview, orientation);
+        }
+        self.placeholders.remove(index);
+        let Some(record) = self.records.get_mut(index) else {
+            return;
+        };
+        *record = ImageRecord {
+            id: record.id,
+            tagged: record.tagged,
+            rating: record.rating,
+            label: record.label,
+            ..landed
+        };
+    }
+
+    fn index_of_path(&self, path: &Path) -> Option<usize> {
+        (0..self.records.len())
+            .find(|&index| !self.placeholders.contains(index) && self.records[index].path == path)
+    }
+
+    fn append_record(&mut self, mut record: ImageRecord) -> usize {
+        let index = self.records.len();
+        record.id = ImageId(index as u64);
+        self.loader.append(item_of(&record));
+        self.records.push(record);
+        index
+    }
+
+    fn append_placeholder(&mut self, key: ArrivalKey, source: PathBuf, shown: Placeholder) {
+        let item = Item::File {
+            path: source,
+            companion: None,
+            voice_memo: None,
+        };
+        let index = self.append_record(unculled_record(self.records.len(), &item));
+        self.placeholders.set(index, shown);
+        self.ingest.record_of_arrival.insert(key, index);
+    }
+
+    pub(super) fn give_up_on(&mut self, key: ArrivalKey, shown: Placeholder) {
+        let Some(arrival) = self.ingest.arrivals.get_mut(key) else {
+            return;
+        };
+        if arrival.state != ArrivalState::Copying {
+            return;
+        }
+        arrival.state = match shown {
+            Placeholder::Failed => ArrivalState::Failed,
+            Placeholder::Copying | Placeholder::Withdrawn => ArrivalState::Withdrawn,
+        };
+        if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
+            self.placeholders.set(index, shown);
+        }
+    }
+
+    pub(super) fn withdraw_unfinished(&mut self, card: CardId) {
+        for key in self.ingest.arrivals.withdraw_those_still_copying(card) {
+            if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
+                self.placeholders.set(index, Placeholder::Withdrawn);
+            }
+        }
+    }
+
+    pub(super) fn show_arrivals_of_the_open_folder(&mut self, transaction: &mut Tx) {
+        let Some(folder) = self.folder.path.clone() else {
+            return;
+        };
+        let arrivals: Vec<Arrival> = self.ingest.arrivals.bound_for(&folder).cloned().collect();
+        if arrivals.is_empty() {
+            return;
+        }
+        for arrival in arrivals {
+            self.show_arrival(arrival);
+        }
+        self.reorder(transaction);
+    }
+
+    fn show_arrival(&mut self, arrival: Arrival) {
+        match arrival.state {
+            ArrivalState::Copying => {
+                self.append_placeholder(arrival.key, arrival.source, Placeholder::Copying)
+            }
+            ArrivalState::Failed => {
+                self.append_placeholder(arrival.key, arrival.source, Placeholder::Failed)
+            }
+            ArrivalState::Landed(record) => self.show_landed_arrival(arrival.key, *record),
+            ArrivalState::Withdrawn => {}
+        }
+    }
+
+    fn show_landed_arrival(&mut self, key: ArrivalKey, record: ImageRecord) {
+        let index = match self.index_of_path(&record.path) {
+            Some(index) => index,
+            None if record.path.is_file() => self.append_record(record.clone()),
+            None => return,
+        };
+        self.ingest.record_of_arrival.insert(key, index);
+        self.fill_record(index, record, None);
+    }
+}
+
+fn item_of(record: &ImageRecord) -> Item {
+    Item::File {
+        path: record.path.clone(),
+        companion: record.companion.clone(),
+        voice_memo: record.voice_memo.clone(),
+    }
+}

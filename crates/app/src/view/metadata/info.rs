@@ -1,11 +1,19 @@
-use cull_core::ImageRecord;
-use rune::{El, col, el, row, text};
+use cull_core::{Action, ImageRecord};
+use rune::{El, Icon, Tx, col, el, row, text};
+use rune_kit::{IconButton, IconButtonVariant};
+use rune_theme_opencode::icons;
 
-use super::super::marks::{grouped_thousands, label_dot, rating_stars, tag_square};
+use super::super::marks::{grouped_thousands, label_dot, rating_stars, shortcut_chip, tag_square};
 use crate::metadata::{Shared, shared};
 use crate::shooting_info::ShootingInfo;
 use crate::state::State;
-use crate::theme::{colors, size, space, type_};
+use crate::theme::{colors, kit, size, space, type_};
+
+static PLAY: Icon = Icon {
+    name: "play",
+    view: 16.0,
+    body: r#"<path d="M5 3L13 8L5 13V3Z" fill="currentColor"/>"#,
+};
 
 pub(super) fn info_rows(state: &State) -> El {
     let selected: Vec<&ImageRecord> = state
@@ -39,6 +47,32 @@ pub(super) fn info_rows(state: &State) -> El {
             shared_value(&infos, |info| info.lens.clone().unwrap_or_default()),
         ))
         .child(info_row("Rating", marks_value(&selected)))
+        .children(voice_memo_row(state))
+}
+
+fn voice_memo_row(state: &State) -> Option<El> {
+    let memo = state
+        .voice_memo_of_focused_photo()
+        .filter(|_| !state.has_several_selected())?;
+    let (glyph, label) = match state.voice_memos.is_playing(&memo) {
+        true => (&icons::STOP, "Stop voice memo"),
+        false => (&PLAY, "Play voice memo"),
+    };
+    let button = IconButton::new(glyph)
+        .variant(IconButtonVariant::Ghost)
+        .label(label)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.apply(Action::PlayVoiceMemo, transaction);
+        })
+        .build(kit())
+        .key("play-memo");
+    let controls = row()
+        .gap(space::S)
+        .center_y()
+        .child(button)
+        .children(shortcut_chip(state, Action::PlayVoiceMemo));
+    Some(info_row("Memo", controls))
 }
 
 pub(super) fn selection_count(state: &State) -> El {

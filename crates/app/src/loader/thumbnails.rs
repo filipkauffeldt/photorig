@@ -4,8 +4,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
+use cull_preview::{RgbaImage, decode_jpeg, orient};
 use rune::Pixels;
 
+use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, lock};
 use crate::error::describe;
 
@@ -105,11 +107,14 @@ pub(super) fn work(shared: &Shared) {
 }
 
 fn decode_into(shared: &Shared, index: usize, job: &Job) {
-    let Some(item) = shared.items.get(index) else {
+    let Some(item) = shared.item(index) else {
         return;
     };
     let started = Instant::now();
-    match item.thumbnail(job.edge) {
+    let from_ingest = lock(&shared.previews)
+        .get(index)
+        .and_then(|preview| decode_ingest_preview(&preview, job.edge));
+    match from_ingest.map_or_else(|| item.thumbnail(job.edge), Ok) {
         Ok(image) => {
             let microseconds = started.elapsed().as_micros() as u64;
             shared
@@ -127,6 +132,13 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
             eprintln!("thumbnail {}: {}", item.name(), describe(&error));
         }
     }
+}
+
+fn decode_ingest_preview(preview: &IngestPreview, edge: u32) -> Option<RgbaImage> {
+    let image = decode_jpeg(&preview.jpeg, Some(edge)).ok()?;
+    // Camera JPEGs embed only a 160 px stamp, so the file itself is better then.
+    let is_big_enough = image.width.max(image.height) >= edge;
+    is_big_enough.then(|| orient(image, preview.orientation))
 }
 
 pub(crate) struct CacheUsage {
@@ -213,7 +225,10 @@ impl ThumbnailCache {
 
 #[cfg(test)]
 mod tests {
+    use cull_core::Orientation;
+
     use super::*;
+    use crate::library::Item;
     use crate::loader::tests::{synthetic_items, wait_until};
 
     #[test]
@@ -251,6 +266,24 @@ mod tests {
 
         assert_eq!(cache.usage().textures, 3);
         assert!(cache.peek(7).is_some() && cache.peek(8).is_none());
+    }
+
+    #[test]
+    fn a_photo_from_ingest_is_drawn_from_its_preview_bytes_without_its_file() {
+        let loader = Loader::new(Vec::new().into(), true);
+        loader.append(Item::File {
+            path: "no/such/photo.NEF".into(),
+            companion: None,
+            voice_memo: None,
+        });
+        let preview = Item::Synthetic(0).thumbnail(640).unwrap();
+        let jpeg = cull_preview::encode_jpeg(&preview, 80).unwrap();
+        loader.offer_preview(0, jpeg, Orientation::Rotate90);
+        let cache = ThumbnailCache::default();
+
+        let texture = cache.texture_at(0, BASE_THUMBNAIL_EDGE, &loader);
+
+        assert_eq!(texture.size(), (213, 320));
     }
 
     #[test]

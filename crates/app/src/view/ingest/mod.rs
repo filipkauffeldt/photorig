@@ -1,0 +1,159 @@
+mod fields;
+
+use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant};
+use rune_theme_opencode::icons;
+
+use super::marks::grouped_thousands;
+use crate::ingest::AvailableCard;
+use crate::state::State;
+use crate::theme::{colors, kit, size, space, type_};
+
+pub(crate) use fields::ingest_fields;
+
+pub(super) fn ingest_dialog(state: &State) -> El {
+    let (width, _) = size::DIALOG;
+    col()
+        .key("ingest-sheet")
+        .w(width)
+        .px(space::XXL)
+        .py(space::L)
+        .gap(space::L)
+        .fill(colors().sheet)
+        .border(size::HAIRLINE, colors().line_strong)
+        .radius(size::SHEET_RADIUS)
+        .child(title_row())
+        .child(card_list(state))
+        .child(add_folder_row())
+        .child(el().w_full().h(size::HAIRLINE).fill(colors().line))
+        .child(ingest_fields(state))
+        .child(start_row(state))
+}
+
+fn title_row() -> El {
+    let close = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Close ingest")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_overlay();
+        })
+        .build(kit())
+        .key("close-ingest");
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .center_y()
+        .child(text("Ingest").font(type_::TITLE).color(colors().text))
+        .child(spacer())
+        .child(close)
+}
+
+fn card_list(state: &State) -> El {
+    let cards = state.ingest.available.all();
+    let list = col()
+        .key("card-list")
+        .w_full()
+        .h(size::CARD_LIST)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    if cards.is_empty() {
+        let none = text("No cards").font(type_::BODY).color(colors().dim);
+        return list.center().child(none);
+    }
+    list.children(
+        cards
+            .iter()
+            .enumerate()
+            .map(|(position, card)| card_row(state, position, card)),
+    )
+}
+
+fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
+    let id = known.card.id();
+    let is_copying = state.ingest.is_copying(id);
+    let checkbox = Checkbox::new(known.checked && !is_copying)
+        .label(known.card.label().to_owned())
+        .hide_label()
+        .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.ingest.available.toggle(id);
+        })
+        .build(kit())
+        .key(format!("card-check{position}"));
+    let count = match (is_copying, known.file_count) {
+        (true, _) => "copying".to_owned(),
+        (false, Some(1)) => "1 file".to_owned(),
+        (false, Some(files)) => format!("{} files", grouped_thousands(files as usize)),
+        (false, None) => String::new(),
+    };
+    row()
+        .key(format!("card{position}"))
+        .w_full()
+        .h(size::CARD_ROW)
+        .gap(space::L)
+        .center_y()
+        .child(checkbox)
+        .child(
+            text(known.card.label().to_owned())
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(type_::BODY)
+                .color(colors().text),
+        )
+        .child(
+            el().w(size::SETTINGS_LABEL).child(
+                text(known.media.label())
+                    .font(type_::SECONDARY)
+                    .color(colors().muted),
+            ),
+        )
+        .child(
+            row()
+                .w(size::CARD_FILE_COUNT)
+                .justify_end()
+                .child(text(count).font(type_::MONO).color(colors().dim)),
+        )
+}
+
+fn add_folder_row() -> El {
+    let add = Button::new("Add folder…")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.choose_card_folder(transaction);
+        })
+        .build(kit())
+        .key("add-card-folder");
+    row().w_full().child(add)
+}
+
+fn start_row(state: &State) -> El {
+    let problem = state.ingest_sheet_problem().map(|problem| {
+        text(problem)
+            .key("ingest-problem")
+            .min_w(0.0)
+            .truncate()
+            .font(type_::SECONDARY)
+            .color(colors().text)
+    });
+    let can_start = state.can_start_ingest();
+    let mut start = Button::new("Ingest").variant(ButtonVariant::Contrast);
+    if can_start {
+        start = start.on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.start_ingest(transaction);
+        });
+    }
+    let start = start.build(kit()).key("start-ingest");
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .gap(space::L)
+        .center_y()
+        .children(problem)
+        .child(spacer())
+        .child(start.opacity(if can_start { 1.0 } else { size::DISABLED }))
+}

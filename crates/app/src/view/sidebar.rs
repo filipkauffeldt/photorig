@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use cull_core::{Action, ImageRecord};
-use rune::{El, Icon, Tx, col, el, icon, row, spacer, text};
+use rune::{El, Icon, Tx, col, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
+use super::cards;
 use super::marks::{grouped_thousands, shortcut_chip};
-use crate::ingest::{CardProgress, cards_in_progress};
 use crate::state::{Overlay, RecentFolder, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::queued_upload_count;
@@ -29,7 +29,7 @@ pub(super) fn sidebar(state: &State) -> El {
                 .child(sidebar_toggle()),
         )
         .children(navigation(state))
-        .children(card_section(state))
+        .children(cards::card_section(state, section_title("Cards", None)))
         .children(folder_section(state))
         .children(camera_section(state))
         .child(spacer())
@@ -70,7 +70,11 @@ fn navigation(state: &State) -> [El; 3] {
         queued_upload_count(state).map(photo_count),
         Action::OpenUploadDialog,
     );
-    [ingest, highlighted(search, state.search.open), uploads]
+    [
+        highlighted(ingest, state.overlay == Overlay::Ingest),
+        highlighted(search, state.search.open),
+        uploads,
+    ]
 }
 
 fn action_row(
@@ -99,16 +103,6 @@ fn settings_row(state: &State) -> El {
     highlighted(settings, state.overlay == Overlay::Settings)
 }
 
-fn card_section(state: &State) -> Vec<El> {
-    let cards = cards_in_progress(state);
-    if cards.is_empty() {
-        return Vec::new();
-    }
-    std::iter::once(section_title("Cards", None))
-        .chain(cards.iter().map(ingest_card))
-        .collect()
-}
-
 fn folder_section(state: &State) -> Vec<El> {
     let open_button = IconButton::new(&icons::PLUS_SMALL)
         .variant(IconButtonVariant::Ghost)
@@ -123,7 +117,7 @@ fn folder_section(state: &State) -> Vec<El> {
         let current = navigation_row(
             &icons::FOLDER,
             &state.folder.name,
-            Some(photo_count(state.image_count())),
+            Some(photo_count(state.photo_count())),
         );
         highlighted(current, true)
     });
@@ -141,7 +135,7 @@ fn folder_section(state: &State) -> Vec<El> {
 fn recent_folder_row(state: &State, position: usize, folder: &RecentFolder) -> El {
     let is_current = state.folder.path.as_ref() == Some(&folder.path);
     let count = match is_current {
-        true => state.image_count(),
+        true => state.photo_count(),
         false => folder.photo_count,
     };
     let path = folder.path.clone();
@@ -236,58 +230,4 @@ fn section_title(title: &'static str, trailing: Option<El>) -> El {
         .child(text(title).font(type_::SECONDARY).color(colors().dim))
         .child(spacer())
         .children(trailing)
-}
-
-fn ingest_card(card: &CardProgress) -> El {
-    col()
-        .w_full()
-        .px(space::L)
-        .py(space::S)
-        .gap(space::S)
-        .child(card_title(card))
-        .child(progress_line(card.done as f32 / card.total.max(1) as f32))
-        .child(card_status(card))
-}
-
-fn card_title(card: &CardProgress) -> El {
-    row()
-        .w_full()
-        .gap(space::M)
-        .center_y()
-        .child(icon(&icons::SERVER, size::ICON).color(colors().muted))
-        .child(
-            text(card.name.clone())
-                .font(type_::BODY)
-                .color(colors().text),
-        )
-        .child(spacer())
-        .child(dim_mono(card.speed.clone()))
-}
-
-fn progress_line(fraction: f32) -> El {
-    row()
-        .w_full()
-        .h(size::PROGRESS)
-        .radius(size::PROGRESS / 2.0)
-        .fill(colors().line_strong)
-        .child(el().w_frac(fraction).h_full().fill(colors().text))
-}
-
-fn card_status(card: &CardProgress) -> El {
-    row()
-        .w_full()
-        .gap(space::M)
-        .center_y()
-        .child(dim_mono(format!("{} / {}", card.done, card.total)))
-        .child(
-            text(card.media.clone())
-                .font(type_::SMALL)
-                .color(colors().dim),
-        )
-        .child(spacer())
-        .child(dim_mono(card.time_left.clone()))
-}
-
-fn dim_mono(content: String) -> El {
-    text(content).font(type_::MONO).color(colors().dim)
 }

@@ -1,0 +1,179 @@
+use cull_core::{CardId, IngestEvent};
+use rune::Tx;
+
+use super::grid::PlaceInGrid;
+use super::{Placeholder, State, ViewMode};
+use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, IngestMessage};
+
+impl State {
+    pub(crate) fn dismiss_ingest_summary(&mut self) {
+        if self.ingest.is_idle() {
+            self.ingest.runs.clear();
+        }
+    }
+
+    pub(crate) fn apply_ingest_messages(&mut self, transaction: &mut Tx) -> bool {
+        let messages = self.ingest.inbox.take();
+        if messages.is_empty() {
+            return false;
+        }
+        let was_idle = self.ingest.is_idle();
+        let place = self.place_to_keep_while_photos_arrive();
+        let mut grid_changed = false;
+        for message in messages {
+            grid_changed |= self.apply_ingest_message(message);
+        }
+        if grid_changed {
+            self.reorder(transaction);
+            self.follow_first_arrival();
+            if let Some(place) = place {
+                self.keep_place_in_grid(place, transaction);
+            }
+        }
+        if !was_idle && self.ingest.is_idle() {
+            self.ingest.retire_finished_sessions();
+        }
+        true
+    }
+
+    fn place_to_keep_while_photos_arrive(&self) -> Option<PlaceInGrid> {
+        let is_at_the_untouched_top =
+            self.ingest.follows_arrivals && self.grid.scroll_offset.get() <= 0.0;
+        let keeps = self.view_mode == ViewMode::Grid && !is_at_the_untouched_top;
+        keeps.then(|| self.place_to_keep_in_grid()).flatten()
+    }
+
+    fn follow_first_arrival(&mut self) {
+        let is_untouched = self.ingest.follows_arrivals && self.grid.scroll_offset.get() <= 0.0;
+        if !is_untouched || self.view_mode != ViewMode::Grid {
+            return;
+        }
+        if let Some(first) = self.order.first()
+            && first != self.cursor
+        {
+            self.select(first);
+        }
+    }
+
+    fn apply_ingest_message(&mut self, message: IngestMessage) -> bool {
+        match message {
+            IngestMessage::Copy(event) => return self.apply_copy_event(event),
+            IngestMessage::CardRejected { card, reason } => {
+                self.reject_card(card, "Card not ingested", reason)
+            }
+            IngestMessage::NotStarted { cards, reason } => {
+                for card in cards {
+                    self.reject_card(card, "Ingest not started", reason.clone());
+                }
+            }
+            IngestMessage::TemplateSkipped { photo, reason } => {
+                eprintln!("template {photo}: {reason}");
+                self.show_notice(format!("Template not applied: {photo}"));
+            }
+            IngestMessage::VolumeAppeared { card, media } => {
+                self.offer_card(card, media, CardOrigin::MountedVolume)
+            }
+            IngestMessage::VolumeDisappeared(card) => self.ingest.available.remove_volume(card),
+            IngestMessage::FilesCounted { card, files } => {
+                self.ingest.available.record_file_count(card, files)
+            }
+        }
+        false
+    }
+
+    fn reject_card(&mut self, card: CardId, summary: &str, reason: String) {
+        eprintln!("{summary}: {reason}");
+        self.show_notice(format!("{summary}: {reason}"));
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.status = CardStatus::Rejected(reason);
+        }
+    }
+
+    fn apply_copy_event(&mut self, event: IngestEvent) -> bool {
+        match event {
+            IngestEvent::CardListed {
+                card,
+                files,
+                total_bytes,
+            } => {
+                self.record_card_listing(card, total_bytes);
+                self.list_arrivals(card, files);
+            }
+            IngestEvent::FileCopied {
+                card,
+                record,
+                preview_jpeg,
+            } => {
+                let key = ArrivalKey {
+                    card,
+                    photo: record.id,
+                };
+                self.land(key, record, preview_jpeg);
+            }
+            IngestEvent::FileSkipped { card, id, .. } => {
+                self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Withdrawn);
+            }
+            IngestEvent::FileFailed { card, id, error } => {
+                self.record_card_failure(card, &error);
+                self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Failed);
+            }
+            IngestEvent::Progress {
+                card,
+                files_done,
+                files_total,
+                bytes_done,
+                bytes_total,
+            } => {
+                self.record_card_progress(
+                    card,
+                    (files_done, files_total),
+                    (bytes_done, bytes_total),
+                );
+                return false;
+            }
+            IngestEvent::CardFinished { card } => self.finish_card(card),
+            IngestEvent::CardRemoved { card } => self.remove_card(card),
+            IngestEvent::CardDetected { .. } => return false,
+        }
+        true
+    }
+
+    fn record_card_listing(&mut self, card: CardId, total_bytes: u64) {
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.record_listing(total_bytes);
+        }
+    }
+
+    fn record_card_failure(&mut self, card: CardId, error: &str) {
+        eprintln!("ingest: {error}");
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.record_failure();
+        }
+    }
+
+    fn record_card_progress(
+        &mut self,
+        card: CardId,
+        (files_done, files_total): (u32, u32),
+        (bytes_done, bytes_total): (u64, u64),
+    ) {
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.record_progress(files_done, files_total, bytes_done, bytes_total);
+        }
+    }
+
+    fn finish_card(&mut self, card: CardId) {
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.finish();
+        }
+        self.withdraw_unfinished(card);
+    }
+
+    fn remove_card(&mut self, card: CardId) {
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.status = CardStatus::Removed;
+        }
+        self.show_notice("Card removed".to_owned());
+        self.withdraw_unfinished(card);
+    }
+}

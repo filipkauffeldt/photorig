@@ -1,7 +1,9 @@
+mod cards;
 mod compare;
 mod footer;
 mod grid;
 mod header;
+mod ingest;
 mod marks;
 mod metadata;
 mod picture;
@@ -39,6 +41,7 @@ fn overlay(state: &State) -> Option<El> {
         Overlay::None => return None,
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state),
+        Overlay::Ingest => ingest::ingest_dialog(state),
     };
     let scrim = el()
         .key("scrim")

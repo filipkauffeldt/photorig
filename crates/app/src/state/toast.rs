@@ -34,6 +34,14 @@ impl State {
             .ok()
     }
 
+    pub(crate) fn show_notice(&mut self, message: String) {
+        self.toast = Some(Toast {
+            message,
+            undo: None,
+            expires_at: None,
+        });
+    }
+
     pub(crate) fn report_problem(&mut self, message: &str, error: &dyn Error) {
         eprintln!("{message}: {}", describe(error));
         self.toast = Some(Toast {

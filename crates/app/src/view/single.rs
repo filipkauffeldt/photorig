@@ -2,7 +2,7 @@ use cull_core::ImageRecord;
 use rune::{El, SurfaceFit, Tx, col, el, row, text};
 
 use super::grid::selection_outline;
-use super::marks::cover;
+use super::marks::{cover, speaker_mark};
 use super::picture::{shown_aspect, turned_picture};
 use crate::state::State;
 use crate::theme::{self, colors, size, space, type_};
@@ -148,9 +148,6 @@ fn filmstrip_picture(state: &State, index: usize, width: f32) -> El {
         .w(width)
         .h(size::STRIP_FRAME)
         .radius(size::IMAGE_RADIUS);
-    if state.copying.contains(&index) {
-        return frame.fill(colors().raised);
-    }
     let texture = state.thumbnails.any_texture(index, &state.loader);
     let turns = state.turns_of(index);
     let picture = match texture.size() {
@@ -178,11 +175,16 @@ fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
         true => tag.fill(colors().text),
         false => tag.border(size::HAIRLINE, colors().dim),
     };
+    let memo = record
+        .voice_memo
+        .is_some()
+        .then(|| speaker_mark(size::STRIP_MEMO_MARK).key(format!("strip-memo{index}")));
     row()
         .w_full()
         .h(size::STRIP_MARKS)
         .gap(space::XXS)
         .center_y()
+        .children(memo)
         .child(stars)
         .children(dot)
         .child(tag)

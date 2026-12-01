@@ -103,6 +103,7 @@ impl State {
 
     pub(crate) fn field_focus_changed(&mut self, field: Field, focused: bool) {
         if focused {
+            self.ingest.follows_arrivals = false;
             self.inspector.focused = Some(field);
             self.reload_code_tables();
             return;
@@ -145,6 +146,7 @@ impl State {
     }
 
     fn begin_typing(&mut self, field: Field) {
+        self.ingest.follows_arrivals = false;
         if self.inspector.is_typing_in(field) {
             return;
         }
