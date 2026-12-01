@@ -64,6 +64,7 @@ pub enum Action {
     OpenInEditor,
     OpenUploadDialog,
     ToggleAutoAdvance,
+    PlayVoiceMemo,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -169,6 +170,7 @@ impl Keymap {
             ("mod+e", OpenInEditor),
             ("mod+shift+e", ExportSelection),
             ("mod+,", OpenSettings),
+            ("p", PlayVoiceMemo),
         ] {
             keymap.bind(chord, action);
         }
