@@ -102,6 +102,10 @@ fn portrait_photos_get_narrow_frames_whose_marks_stay_inside() {
     assert!(portrait_width < landscape_width * 0.5);
     let [mark_left, _, mark_width, _] = rect_of(&app, "tag3");
     assert!(mark_left + mark_width <= portrait_left + portrait_width + 0.5);
+    let [stars_left, _, stars_width, _] = rect_of(&app, "strip-stars3");
+    let [dot_left, _, dot_width, _] = rect_of(&app, "strip-dot3");
+    assert!(dot_left - (stars_left + stars_width) >= 3.0);
+    assert!(mark_left - (dot_left + dot_width) >= 3.0);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use cull_core::ImageRecord;
-use rune::{El, SurfaceFit, Tx, col, el, row, text};
+use rune::{El, SurfaceFit, Tx, col, el, row, spacer, text};
 
 use super::grid::selection_outline;
 use super::marks::{cover, speaker_mark};
@@ -159,11 +159,12 @@ fn filmstrip_picture(state: &State, index: usize, width: f32) -> El {
 
 fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
     let stars = text("★".repeat(usize::from(record.rating.0)))
-        .grow(1.0)
+        .key(format!("strip-stars{index}"))
         .font(type_::SMALL_STARS)
         .color(colors().text);
     let dot = record.label.map(|label| {
-        el().size(size::STRIP_DOT, size::STRIP_DOT)
+        el().key(format!("strip-dot{index}"))
+            .size(size::STRIP_DOT, size::STRIP_DOT)
             .radius(size::STRIP_DOT / 2.0)
             .fill(theme::label_color(label))
     });
@@ -182,10 +183,11 @@ fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
     row()
         .w_full()
         .h(size::STRIP_MARKS)
-        .gap(space::XXS)
+        .gap(size::MARKS_GAP)
         .center_y()
         .children(memo)
         .child(stars)
+        .child(spacer())
         .children(dot)
         .child(tag)
 }
