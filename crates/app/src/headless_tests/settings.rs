@@ -64,18 +64,18 @@ fn rebinding_a_key_applies_at_once_and_is_saved() {
     narrow_the_list_to(&mut app, "Tag");
 
     app.click("bind-ToggleTag");
-    app.type_text("p");
+    app.type_text("j");
     app.click("close-settings");
     app.type_text("t");
     assert!(!app.state().records[0].tagged);
-    app.type_text("p");
+    app.type_text("j");
 
     assert!(app.state().records[0].tagged);
     let saved = std::fs::read_to_string(app.config_file("keymap.toml")).unwrap();
-    assert!(saved.contains("p = \"toggle_tag\""), "{saved}");
+    assert!(saved.contains("j = \"toggle_tag\""), "{saved}");
     let config = app.config;
     let mut reopened = launch_with_config(Options::default(), config);
-    reopened.type_text("p");
+    reopened.type_text("j");
     assert!(reopened.state().records[0].tagged);
 }
 

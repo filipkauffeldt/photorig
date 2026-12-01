@@ -100,7 +100,7 @@ fn search_field(state: &State) -> El {
 }
 
 fn filter_pills(state: &State) -> [El; 3] {
-    let counts = count_for_filters(&state.records, &state.filter);
+    let counts = count_for_filters(&state.records, &state.placeholders, &state.filter);
     let all = pill("All", Some(counts.in_scope), !state.filter.filters_marks()).on_press_tx(
         |state: &mut State, transaction: &mut Tx| {
             transaction.instant();

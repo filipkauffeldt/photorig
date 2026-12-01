@@ -28,6 +28,8 @@ mod synthetic;
 mod theme;
 mod upload;
 mod view;
+mod view_text;
+mod voice_memo;
 
 use std::process::ExitCode;
 

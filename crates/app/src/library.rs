@@ -17,6 +17,7 @@ pub(crate) enum Item {
     File {
         path: PathBuf,
         companion: Option<PathBuf>,
+        voice_memo: Option<PathBuf>,
     },
 }
 
@@ -39,6 +40,13 @@ impl Item {
         match self {
             Item::Synthetic(_) => None,
             Item::File { companion, .. } => companion.clone(),
+        }
+    }
+
+    pub(crate) fn voice_memo(&self) -> Option<PathBuf> {
+        match self {
+            Item::Synthetic(_) => None,
+            Item::File { voice_memo, .. } => voice_memo.clone(),
         }
     }
 
@@ -78,9 +86,12 @@ impl Item {
 }
 
 pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
-    let mut image_files = list_image_files(folder)?;
+    let (mut image_files, voice_memos) = list_images_and_voice_memos(folder)?;
     image_files.sort();
-    Ok(pair_jpegs_with_raws(image_files))
+    Ok(attach_voice_memos(
+        pair_jpegs_with_raws(image_files),
+        voice_memos,
+    ))
 }
 
 pub(crate) fn file_name(path: &Path) -> String {
@@ -90,15 +101,41 @@ pub(crate) fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn list_image_files(folder: &Path) -> Result<Vec<PathBuf>, AppError> {
+fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
     let entries = std::fs::read_dir(folder).map_err(|source| AppError::ListFolder {
         path: folder.to_owned(),
         source,
     })?;
-    Ok(entries
+    let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = entries
         .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|path| is_jpeg(path) || is_raw(path))
-        .collect())
+        .partition(|path| is_jpeg(path) || is_raw(path));
+    let voice_memos = others.into_iter().filter(|path| is_wav(path)).collect();
+    Ok((images, voice_memos))
+}
+
+fn is_wav(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+}
+
+fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> {
+    let mut memo_by_basename: HashMap<PathBuf, PathBuf> = voice_memos
+        .into_iter()
+        .map(|memo| (memo.with_extension(""), memo))
+        .collect();
+    items
+        .into_iter()
+        .map(|item| match item {
+            Item::File {
+                path, companion, ..
+            } => Item::File {
+                voice_memo: memo_by_basename.remove(&path.with_extension("")),
+                path,
+                companion,
+            },
+            synthetic => synthetic,
+        })
+        .collect()
 }
 
 fn is_raw(path: &Path) -> bool {
@@ -118,11 +155,13 @@ fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
         .map(|raw| Item::File {
             companion: jpeg_by_basename.remove(&raw.with_extension("")),
             path: raw,
+            voice_memo: None,
         })
         .collect();
     items.extend(jpeg_by_basename.into_values().map(|jpeg| Item::File {
         path: jpeg,
         companion: None,
+        voice_memo: None,
     }));
     items.sort_by_key(Item::path);
     items
@@ -178,7 +217,7 @@ mod tests {
     #[test]
     fn lists_raws_and_lone_jpegs_by_name_and_keeps_the_pair() {
         let folder = tempfile::tempdir().unwrap();
-        for name in ["b.NEF", "b.jpg", "a.JPG", "notes.txt"] {
+        for name in ["b.NEF", "b.jpg", "b.WAV", "a.JPG", "notes.txt"] {
             std::fs::write(folder.path().join(name), b"").unwrap();
         }
 
@@ -187,6 +226,8 @@ mod tests {
         let names: Vec<String> = items.iter().map(Item::name).collect();
         assert_eq!(names, ["a.JPG", "b.NEF"]);
         assert_eq!(items[1].companion(), Some(folder.path().join("b.jpg")));
+        assert_eq!(items[1].voice_memo(), Some(folder.path().join("b.WAV")));
+        assert_eq!(items[0].voice_memo(), None);
     }
 
     #[test]
@@ -198,6 +239,7 @@ mod tests {
         let result = Item::File {
             path,
             companion: None,
+            voice_memo: None,
         }
         .thumbnail(320);
 

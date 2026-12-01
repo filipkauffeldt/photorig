@@ -94,22 +94,30 @@ impl State {
 
     pub(crate) fn show_grid_rows(&mut self, rows: Range<usize>) {
         let columns = self.grid_layout().columns;
-        let count = self.order.len();
+        let count = self.order.grid().len();
         self.grid.visible_positions =
             (rows.start * columns).min(count)..(rows.end * columns).min(count);
         let margin = self.grid.visible_positions.len().max(columns * 4) * RETAINED_VIEWPORTS;
-        self.retain_thumbnails_around(self.grid.visible_positions.clone(), margin);
+        self.retain_grid_thumbnails_around(self.grid.visible_positions.clone(), margin);
+    }
+
+    fn retain_grid_thumbnails_around(&self, positions: Range<usize>, margin: usize) {
+        self.retain_thumbnails_in(self.order.grid(), positions, margin);
     }
 
     pub(super) fn retain_thumbnails_around(&self, positions: Range<usize>, margin: usize) {
+        self.retain_thumbnails_in(self.order.visible(), positions, margin);
+    }
+
+    fn retain_thumbnails_in(&self, shown: &[usize], positions: Range<usize>, margin: usize) {
         let kept = positions.start.saturating_sub(margin)
-            ..positions.end.saturating_add(margin).min(self.order.len());
+            ..positions.end.saturating_add(margin).min(shown.len());
         let focus = positions.start + positions.len() / 2;
         let mut nearest_first: Vec<usize> = kept.collect();
         nearest_first.sort_by_key(|position| position.abs_diff(focus));
         let indices: Vec<usize> = nearest_first
             .into_iter()
-            .filter_map(|position| self.order.get(position))
+            .filter_map(|position| shown.get(position).copied())
             .collect();
         self.thumbnails.retain_only(&indices, &self.loader);
     }
@@ -132,7 +140,7 @@ impl State {
     }
 
     pub(crate) fn reveal_cursor_in_grid(&self, transaction: &mut Tx) {
-        if let Some(position) = self.order.position_of(self.cursor) {
+        if let Some(position) = self.order.grid_position_of(self.cursor) {
             let layout = self.grid_layout();
             transaction.scroll_into_view(grid_row_key(position / layout.columns, layout));
         }
@@ -172,13 +180,13 @@ impl State {
                 let row = (content_y / layout.row_height) as usize;
                 let position = row * layout.columns + layout.column_at(pointer.x);
                 Anchor {
-                    position: position.min(self.order.len().saturating_sub(1)),
+                    position: position.min(self.order.grid().len().saturating_sub(1)),
                     screen_y: pointer.y,
                     depth_in_row: (content_y / layout.row_height).fract(),
                 }
             }
             None => {
-                let position = self.order.position_of(self.cursor).unwrap_or(0);
+                let position = self.order.grid_position_of(self.cursor).unwrap_or(0);
                 let top = layout.row_top(position / layout.columns) - offset;
                 let lowest_top = (self.grid.height - layout.row_height).max(0.0);
                 Anchor {
@@ -200,25 +208,71 @@ impl State {
         let row = anchor.position / layout.columns;
         let mut offset =
             layout.row_top(row) + anchor.depth_in_row * layout.row_height - anchor.screen_y;
-        if keep_cursor_in_view && let Some(position) = self.order.position_of(self.cursor) {
+        if keep_cursor_in_view && let Some(position) = self.order.grid_position_of(self.cursor) {
             let top = layout.row_top(position / layout.columns);
             let bottom = top + layout.row_height;
             offset = offset.min(top).max(bottom - self.grid.height);
         }
-        let rows = self.order.len().div_ceil(layout.columns);
+        self.scroll_grid_to(offset, layout, transaction);
+    }
+
+    fn scroll_grid_to(&mut self, offset: f32, layout: GridLayout, transaction: &mut Tx) {
+        let rows = self.order.grid().len().div_ceil(layout.columns);
         let furthest = (layout.row_top(rows) - self.grid.height).max(0.0);
         let offset = offset.clamp(0.0, furthest);
         self.grid.scroll_offset.set(offset);
         transaction.scroll_to_instant("grid", 0.0, offset);
     }
 
+    pub(super) fn place_to_keep_in_grid(&self) -> Option<PlaceInGrid> {
+        let layout = self.grid_layout();
+        let offset = self.grid.scroll_offset.get();
+        let index = match self.cursor_is_in_view(layout) && self.order.contains(self.cursor) {
+            true => self.cursor,
+            false => self.first_photo_in_view(layout)?,
+        };
+        let position = self.order.grid_position_of(index)?;
+        Some(PlaceInGrid {
+            index,
+            screen_y: layout.row_top(position / layout.columns) - offset,
+        })
+    }
+
+    pub(super) fn keep_place_in_grid(&mut self, place: PlaceInGrid, transaction: &mut Tx) {
+        let Some(position) = self.order.grid_position_of(place.index) else {
+            return;
+        };
+        let layout = self.grid_layout();
+        let offset = layout.row_top(position / layout.columns) - place.screen_y;
+        self.scroll_grid_to(offset, layout, transaction);
+    }
+
+    fn first_photo_in_view(&self, layout: GridLayout) -> Option<usize> {
+        let offset = self.grid.scroll_offset.get();
+        let hidden_rows = ((offset - size::GRID_TOP) / layout.row_height)
+            .ceil()
+            .max(0.0);
+        self.order
+            .grid()
+            .iter()
+            .skip(hidden_rows as usize * layout.columns)
+            .copied()
+            .find(|&index| self.order.contains(index))
+    }
+
     fn cursor_is_in_view(&self, layout: GridLayout) -> bool {
-        let Some(position) = self.order.position_of(self.cursor) else {
+        let Some(position) = self.order.grid_position_of(self.cursor) else {
             return false;
         };
         let top = layout.row_top(position / layout.columns) - self.grid.scroll_offset.get();
         top + layout.frame_height > 0.0 && top < self.grid.height
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PlaceInGrid {
+    index: usize,
+    screen_y: f32,
 }
 
 #[derive(Debug, Clone, Copy)]

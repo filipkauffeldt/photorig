@@ -11,6 +11,7 @@ use crate::loader::Loader;
 use crate::options::Options;
 use crate::settings::{Settings, SettingsError};
 use crate::state::{Folder, State};
+use crate::voice_memo::Speaker;
 use crate::{scenes, theme, view};
 
 pub(crate) const WINDOW: (f32, f32) = (1440.0, 900.0);
@@ -51,10 +52,18 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     if let Some(file) = &config.sidebar_layout {
         state.use_sidebar_layout_file(file.clone());
     }
+    state.ingest.use_ledger(config.ingest_ledger.clone());
+    state.ingest.watches_volumes = options.watches_for_cards && !is_headless_run;
     state.config = config;
     state.settings = settings;
     state.loupe.prefetch = options.loupe_prefetch;
+    if is_headless_run {
+        state.voice_memos.speaker = Speaker::Silent;
+    }
     open_initial_folder(&mut state, options);
+    for folder in &options.card_folders {
+        state.add_card_folder(folder);
+    }
     if let Some(problem) = settings_problem {
         state.report_problem("Settings error", &problem);
     }
@@ -99,6 +108,9 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
         .map(|directory| ConfigFiles::in_directory(&directory, writable))
         .unwrap_or_default();
     config.writable = writable;
+    if options.config_directory.is_none() {
+        config.ingest_ledger = cull_ingest::default_ledger_path();
+    }
     if let Some(settings) = &options.settings {
         config.settings = Some(settings.clone());
     }
@@ -142,6 +154,8 @@ fn render(state: &State, context: &mut Cx<State>) -> El {
 fn connect_waker(state: &mut State, waker: Waker) {
     state.loader.set_waker(waker.clone());
     state.connect_metadata_waker(waker.clone());
+    state.ingest.wake_through(waker.clone());
+    state.voice_memos.wake_through(waker.clone());
     state.waker = Some(waker);
 }
 
@@ -151,6 +165,12 @@ fn save_before_closing(state: &mut State, _: &mut Tx) {
 
 fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bool {
     let metadata_changed = state.apply_metadata_events(transaction);
+    let ingest_changed = state.apply_ingest_messages(transaction);
+    let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
-    state.apply_loader_events(transaction) || metadata_changed || toast_expired
+    state.apply_loader_events(transaction)
+        || metadata_changed
+        || ingest_changed
+        || playback_failed
+        || toast_expired
 }

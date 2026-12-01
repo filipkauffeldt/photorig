@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use rune::{FileDialogOptions, Tx};
 
-use super::{Filter, State, ViewMode, unculled_records};
+use super::{Filter, Placeholders, State, ViewMode, unculled_records};
 use crate::error::AppError;
 use crate::library::{self, Item};
 use crate::loader::Loader;
@@ -100,6 +100,7 @@ impl State {
         self.folder = Folder::at(path);
         self.remember_current_folder();
         self.read_metadata_of_the_new_photos();
+        self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         Ok(())
@@ -125,7 +126,8 @@ impl State {
         self.loupe.images.clear();
         self.rotations.clear();
         self.compare_panes.clear();
-        self.copying = 0..0;
+        self.placeholders = Placeholders::default();
+        self.ingest.unbind_arrivals();
         self.shows_sample_content = false;
         self.view_mode = ViewMode::Grid;
         self.filter = Filter::default();

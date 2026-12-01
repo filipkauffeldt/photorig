@@ -1,0 +1,229 @@
+use std::time::{Duration, Instant};
+
+use cull_core::CardId;
+
+use super::media::Media;
+use crate::view_text::grouped_thousands;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CardStatus {
+    Copying,
+    Done,
+    Cancelled,
+    Removed,
+    Rejected(String),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CardRun {
+    pub(crate) card: CardId,
+    pub(crate) name: String,
+    pub(crate) media: Media,
+    pub(crate) status: CardStatus,
+    pub(crate) cancel_requested: bool,
+    files_done: u32,
+    files_total: u32,
+    files_failed: u32,
+    bytes_done: u64,
+    bytes_total: u64,
+    pub(crate) started: Instant,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CardProgress {
+    pub(crate) card: CardId,
+    pub(crate) name: String,
+    pub(crate) speed: String,
+    pub(crate) done: u32,
+    pub(crate) total: u32,
+    pub(crate) media: String,
+    pub(crate) time_left: String,
+    pub(crate) problem: String,
+    pub(crate) can_cancel: bool,
+}
+
+impl CardRun {
+    pub(crate) fn starting(card: CardId, name: &str, media: Media) -> Self {
+        Self {
+            card,
+            name: name.to_owned(),
+            media,
+            status: CardStatus::Copying,
+            cancel_requested: false,
+            files_done: 0,
+            files_total: 0,
+            files_failed: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            started: Instant::now(),
+        }
+    }
+
+    pub(crate) fn is_copying(&self) -> bool {
+        self.status == CardStatus::Copying
+    }
+
+    pub(crate) fn record_listing(&mut self, bytes_total: u64) {
+        self.bytes_total = bytes_total;
+        self.started = Instant::now();
+    }
+
+    pub(crate) fn record_progress(
+        &mut self,
+        files_done: u32,
+        files_total: u32,
+        bytes_done: u64,
+        bytes_total: u64,
+    ) {
+        self.files_done = files_done;
+        self.files_total = files_total;
+        self.bytes_done = bytes_done;
+        self.bytes_total = bytes_total;
+    }
+
+    pub(crate) fn record_failure(&mut self) {
+        self.files_failed += 1;
+    }
+
+    pub(crate) fn finish(&mut self) {
+        if self.is_copying() {
+            self.status = match self.cancel_requested {
+                true => CardStatus::Cancelled,
+                false => CardStatus::Done,
+            };
+        }
+    }
+
+    pub(crate) fn progress(&self, now: Instant) -> CardProgress {
+        let elapsed = now.saturating_duration_since(self.started);
+        let rate = bytes_per_second(self.bytes_done, elapsed).filter(|_| self.is_copying());
+        let left = rate.map(|rate| {
+            Duration::from_secs_f64(self.bytes_total.saturating_sub(self.bytes_done) as f64 / rate)
+        });
+        CardProgress {
+            card: self.card,
+            name: self.name.clone(),
+            speed: rate.map(speed_text).unwrap_or_default(),
+            done: self.files_done,
+            total: self.files_total,
+            media: self.media.label().to_owned(),
+            time_left: left.map(duration_text).unwrap_or_default(),
+            problem: self.problem_text(),
+            can_cancel: self.is_copying() && !self.cancel_requested,
+        }
+    }
+
+    fn problem_text(&self) -> String {
+        match &self.status {
+            CardStatus::Removed => "removed".to_owned(),
+            CardStatus::Cancelled => "cancelled".to_owned(),
+            CardStatus::Rejected(reason) => reason.clone(),
+            CardStatus::Copying | CardStatus::Done if self.files_failed > 0 => {
+                format!("{} failed", self.files_failed)
+            }
+            CardStatus::Copying | CardStatus::Done => String::new(),
+        }
+    }
+}
+
+pub(crate) fn summary_of(runs: &[CardRun]) -> String {
+    let count =
+        |wanted: fn(&CardStatus) -> bool| runs.iter().filter(|run| wanted(&run.status)).count();
+    let files: u32 = runs.iter().map(|run| run.files_done).sum();
+    let failed: u32 = runs.iter().map(|run| run.files_failed).sum();
+    let mut parts = vec![
+        counted(runs.len(), "card"),
+        format!("{} files", grouped_thousands(files as usize)),
+    ];
+    let problems = [
+        (failed as usize, "failed"),
+        (count(|status| *status == CardStatus::Removed), "removed"),
+        (
+            count(|status| *status == CardStatus::Cancelled),
+            "cancelled",
+        ),
+        (
+            count(|status| matches!(status, CardStatus::Rejected(_))),
+            "not started",
+        ),
+    ];
+    parts.extend(
+        problems
+            .into_iter()
+            .filter(|(number, _)| *number > 0)
+            .map(|(number, what)| format!("{number} {what}")),
+    );
+    parts.join(" · ")
+}
+
+fn counted(number: usize, noun: &str) -> String {
+    match number {
+        1 => format!("1 {noun}"),
+        _ => format!("{number} {noun}s"),
+    }
+}
+
+fn bytes_per_second(bytes: u64, elapsed: Duration) -> Option<f64> {
+    (bytes > 0 && !elapsed.is_zero()).then(|| bytes as f64 / elapsed.as_secs_f64())
+}
+
+fn speed_text(rate: f64) -> String {
+    format!("{:.0} MB/s", rate / 1e6)
+}
+
+fn duration_text(left: Duration) -> String {
+    let seconds = left.as_secs_f64().ceil() as u64;
+    match seconds / 3600 {
+        0 => format!("{}:{:02}", seconds / 60, seconds % 60),
+        hours => format!("{hours}:{:02}:{:02}", seconds / 60 % 60, seconds % 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run() -> CardRun {
+        CardRun::starting(CardId(1), "NIKON D5", Media::Xqd)
+    }
+
+    #[test]
+    fn shows_the_rate_and_the_time_left_from_the_bytes_copied() {
+        let mut run = run();
+        run.record_progress(10, 40, 1_000_000_000, 41_000_000_000);
+
+        let progress = run.progress(run.started + Duration::from_secs(2));
+
+        assert_eq!(progress.speed, "500 MB/s");
+        assert_eq!(progress.time_left, "1:20");
+        assert_eq!((progress.done, progress.total), (10, 40));
+    }
+
+    #[test]
+    fn a_cancelled_card_says_so_once_it_finishes() {
+        let mut run = run();
+        run.cancel_requested = true;
+        run.finish();
+
+        let progress = run.progress(Instant::now());
+
+        assert_eq!(progress.problem, "cancelled");
+        assert!(!progress.can_cancel && progress.speed.is_empty());
+    }
+
+    #[test]
+    fn the_summary_counts_cards_files_and_problems() {
+        let mut copied = run();
+        copied.record_progress(1_200, 1_200, 5, 5);
+        copied.record_failure();
+        copied.finish();
+        let mut pulled = run();
+        pulled.record_progress(40, 90, 1, 2);
+        pulled.status = CardStatus::Removed;
+
+        assert_eq!(
+            summary_of(&[copied, pulled]),
+            "2 cards · 1,240 files · 1 failed · 1 removed"
+        );
+    }
+}

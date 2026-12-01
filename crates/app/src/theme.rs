@@ -3,7 +3,9 @@ use std::sync::LazyLock;
 use cull_core::ColorLabel;
 use rune::color::hex;
 use rune::{Color, TextStyle};
-use rune_kit::{FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, TextAreaMetrics};
+use rune_kit::{
+    CheckboxColors, FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, TextAreaMetrics,
+};
 
 pub(crate) use rune_theme_opencode::{FAMILIES, FONTS};
 
@@ -74,6 +76,14 @@ fn use_white_as_accent(kit: &mut Kit) {
     kit.c.text_accent = white;
     kit.c.icon_accent = white;
     kit.c.border_focus = white;
+    kit.c.bg_contrast = white;
+    kit.c.text_contrast = colors().base;
+    kit.c.icon_contrast = colors().base;
+    kit.metrics.checkbox = Some(CheckboxColors {
+        fill: white,
+        border: white,
+        mark: colors().base,
+    });
 }
 
 fn shape_keycaps(kit: &mut Kit) {
@@ -156,6 +166,7 @@ pub(crate) mod size {
     pub(crate) const IMAGE_RADIUS: f32 = 2.0;
     pub(crate) const PLACEHOLDER_RADIUS: f32 = 4.0;
     pub(crate) const PLACEHOLDER: f32 = 20.0;
+    pub(crate) const MEMO_MARK: f32 = 12.0;
 
     pub(crate) const STRIP: f32 = 122.0;
     pub(crate) const STRIP_GAP: f32 = 10.0;
@@ -166,6 +177,7 @@ pub(crate) mod size {
     pub(crate) const STRIP_DOT: f32 = 5.0;
     pub(crate) const STRIP_TAG: f32 = 7.0;
     pub(crate) const STRIP_DIMMED: f32 = 0.42;
+    pub(crate) const STRIP_MEMO_MARK: f32 = 10.0;
 
     pub(crate) const DOT_BUTTON: f32 = 22.0;
     pub(crate) const SEARCH_FIELD: f32 = 180.0;
@@ -176,6 +188,12 @@ pub(crate) mod size {
     pub(crate) const SETTINGS_LABEL: f32 = 120.0;
     pub(crate) const SHORTCUT_COLUMN: f32 = 250.0;
     pub(crate) const SHORTCUT_ROW: f32 = 22.0;
+    pub(crate) const CARD_ROW: f32 = 30.0;
+    pub(crate) const CARD_LIST: f32 = 150.0;
+    pub(crate) const CARD_FILE_COUNT: f32 = 80.0;
+    pub(crate) const CARD_CANCEL: f32 = 18.0;
+    pub(crate) const CARD_SPEED: f32 = 72.0;
+    pub(crate) const DISABLED: f32 = 0.4;
 
     pub(crate) const FIELD: f32 = 30.0;
     pub(crate) const FIELD_RADIUS: f32 = 7.0;

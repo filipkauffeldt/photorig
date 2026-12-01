@@ -11,6 +11,7 @@ pub(crate) enum Overlay {
     None,
     Shortcuts,
     Settings,
+    Ingest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -59,6 +60,7 @@ impl Default for SettingsWindow {
 impl State {
     pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
         self.overlay = Overlay::Settings;
+        self.reset_ingest_form();
         self.settings_window = SettingsWindow {
             tab,
             editor_command: TextEdit::new(&self.settings.editor.command),
@@ -70,6 +72,7 @@ impl State {
     pub(crate) fn show_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_window.tab = tab;
         self.settings_window.capture = Capture::Idle;
+        self.reset_ingest_form();
     }
 
     pub(crate) fn close_overlay(&mut self) {

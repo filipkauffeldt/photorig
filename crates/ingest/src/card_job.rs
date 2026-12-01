@@ -1,12 +1,12 @@
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use cull_core::{CardId, IngestEvent};
 
-use crate::card_reader::{StagedShot, read_in_filename_order};
+use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;
 use crate::copy::{CopiedShot, CopyContext, PendingShot, copy_shot};
 use crate::stream::copy_streamed_file;
@@ -37,7 +37,18 @@ pub(crate) struct CardJob {
     pub(crate) context: Arc<CopyContext>,
     pub(crate) events: SyncSender<IngestEvent>,
     pub(crate) slots: Arc<CardSlots>,
-    pub(crate) cancelled: Arc<AtomicBool>,
+    pub(crate) cancellation: Cancellation,
+}
+
+pub(crate) struct Cancellation {
+    pub(crate) of_the_session: Arc<AtomicBool>,
+    pub(crate) of_this_card: Arc<AtomicBool>,
+}
+
+impl Cancellation {
+    pub(crate) fn is_requested(&self) -> bool {
+        self.of_the_session.load(Ordering::Relaxed) || self.of_this_card.load(Ordering::Relaxed)
+    }
 }
 
 impl CardJob {
@@ -70,34 +81,77 @@ pub(crate) fn ingest_card(job: CardJob) -> CardSummary {
 
 fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, tally: &mut Tally) {
     for staged in staged_shots {
-        let (pending, outcome) = copy_staged_shot(job, staged);
-        if matches!(outcome, ShotOutcome::Failed(IngestError::Cancelled)) {
+        let staged = copy_staged_shot(job, staged);
+        if matches!(staged.outcome, ShotOutcome::Failed(IngestError::Cancelled)) {
             continue;
         }
-        tally.record(pending, &outcome);
-        if let Some(event) = shot_event(job.card.id(), pending, outcome) {
+        tally.record(staged.pending, &staged.outcome);
+        if let Some(event) = shot_event(job.card.id(), staged.pending, staged.outcome) {
             job.emit(event);
+        }
+        if let Some(memo) = staged.unread_voice_memo {
+            tally.record_unread_voice_memo();
+            job.emit(voice_memo_failure_event(job.card.id(), memo));
         }
         job.emit(tally.progress_event(job.card.id()));
     }
 }
 
-fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> (&'a PendingShot, ShotOutcome) {
-    let (pending, copied) = match staged {
-        StagedShot::AlreadyIngested(pending) => return (pending, ShotOutcome::Skipped),
-        StagedShot::InMemory(pending, read) => {
-            let copied = read
-                .and_then(|bytes| copy_shot(&job.context, &job.card, pending, &bytes))
-                .map(|copied| ShotOutcome::CopiedPhoto(Box::new(copied)));
-            (pending, copied)
+struct FinishedShot<'a> {
+    pending: &'a PendingShot,
+    outcome: ShotOutcome,
+    unread_voice_memo: Option<Box<UnreadVoiceMemo>>,
+}
+
+fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> FinishedShot<'a> {
+    match staged {
+        StagedShot::AlreadyIngested(pending) => {
+            FinishedShot::without_voice_memo(pending, ShotOutcome::Skipped)
+        }
+        StagedShot::InMemory(pending, Ok(read)) => copy_photo(job, pending, read),
+        StagedShot::InMemory(pending, Err(failure)) => {
+            FinishedShot::without_voice_memo(pending, ShotOutcome::Failed(failure))
         }
         StagedShot::Streaming(pending, chunks) => {
-            let copied = copy_streamed_file(&job.context, &job.card, pending, chunks)
-                .map(|()| ShotOutcome::CopiedFile);
-            (pending, copied)
+            let outcome = copy_streamed_file(&job.context, &job.card, pending, chunks)
+                .map_or_else(ShotOutcome::Failed, |()| ShotOutcome::CopiedFile);
+            FinishedShot::without_voice_memo(pending, outcome)
         }
-    };
-    (pending, copied.unwrap_or_else(ShotOutcome::Failed))
+    }
+}
+
+fn copy_photo<'a>(job: &CardJob, pending: &'a PendingShot, read: PhotoBytes) -> FinishedShot<'a> {
+    let readable = read
+        .unread_voice_memo
+        .as_ref()
+        .map_or(pending, |memo| &memo.shot_without_it);
+    let outcome = copy_shot(&job.context, &job.card, readable, &read.per_file)
+        .map_or_else(ShotOutcome::Failed, |copied| {
+            ShotOutcome::CopiedPhoto(Box::new(copied))
+        });
+    FinishedShot {
+        pending,
+        outcome,
+        unread_voice_memo: read.unread_voice_memo,
+    }
+}
+
+impl<'a> FinishedShot<'a> {
+    fn without_voice_memo(pending: &'a PendingShot, outcome: ShotOutcome) -> Self {
+        Self {
+            pending,
+            outcome,
+            unread_voice_memo: None,
+        }
+    }
+}
+
+fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestEvent {
+    IngestEvent::FileFailed {
+        card,
+        id: memo.id,
+        error: memo.failure.to_string(),
+    }
 }
 
 fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Option<IngestEvent> {
@@ -146,6 +200,7 @@ fn emit_card_ended(job: &CardJob, outcome: CardOutcome) {
 
 struct Tally {
     files_total: u32,
+    files_done: u32,
     bytes_total: u64,
     bytes_done: u64,
     bytes_copied: u64,
@@ -158,6 +213,7 @@ impl Tally {
     fn new(job: &CardJob) -> Self {
         Self {
             files_total: job.shots.len() as u32,
+            files_done: 0,
             bytes_total: total_bytes(&job.shots),
             bytes_done: 0,
             bytes_copied: 0,
@@ -170,6 +226,7 @@ impl Tally {
     fn record(&mut self, pending: &PendingShot, outcome: &ShotOutcome) {
         let shot_bytes = pending.shot.total_bytes();
         self.bytes_done += shot_bytes;
+        self.files_done += 1;
         match outcome {
             ShotOutcome::CopiedPhoto(_) | ShotOutcome::CopiedFile => {
                 self.files_copied += 1;
@@ -180,10 +237,14 @@ impl Tally {
         }
     }
 
+    fn record_unread_voice_memo(&mut self) {
+        self.files_failed += 1;
+    }
+
     fn progress_event(&self, card: CardId) -> IngestEvent {
         IngestEvent::Progress {
             card,
-            files_done: self.files_copied + self.files_skipped + self.files_failed,
+            files_done: self.files_done,
             files_total: self.files_total,
             bytes_done: self.bytes_done,
             bytes_total: self.bytes_total,

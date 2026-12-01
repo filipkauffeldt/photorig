@@ -1,11 +1,13 @@
 mod facts_scan;
 mod loupe;
+mod previews;
 mod thumbnails;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
 
+use cull_core::Orientation;
 use rune::Waker;
 
 use crate::error::{AppError, describe};
@@ -40,7 +42,8 @@ pub(crate) struct ThumbnailStats {
 }
 
 struct Shared {
-    items: Arc<[Item]>,
+    items: RwLock<Vec<Item>>,
+    previews: Mutex<previews::Previews>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
     events: Mutex<Vec<LoaderEvent>>,
@@ -52,6 +55,23 @@ struct Shared {
 }
 
 impl Shared {
+    fn item(&self, index: usize) -> Option<Item> {
+        self.items
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(index)
+            .cloned()
+    }
+
+    fn change_items(&self, change: impl FnOnce(&mut Vec<Item>)) {
+        change(
+            &mut self
+                .items
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+    }
+
     fn publish(&self, event: LoaderEvent) {
         lock(&self.events).push(event);
         if let Some(wake) = self.waker.get() {
@@ -74,7 +94,8 @@ pub(crate) struct Loader {
 impl Loader {
     pub(crate) fn new(items: Arc<[Item]>, decode_inline: bool) -> Self {
         let shared = Arc::new(Shared {
-            items,
+            items: RwLock::new(items.to_vec()),
+            previews: Mutex::default(),
             thumbnails: thumbnails::Queue::default(),
             loupe: loupe::Queue::default(),
             events: Mutex::default(),
@@ -92,6 +113,26 @@ impl Loader {
             shared,
             decode_inline,
         }
+    }
+
+    pub(crate) fn append(&self, item: Item) {
+        self.shared.change_items(|items| items.push(item));
+    }
+
+    pub(crate) fn replace(&self, index: usize, replacement: Item) {
+        self.shared.change_items(|items| {
+            if let Some(item) = items.get_mut(index) {
+                *item = replacement;
+            }
+        });
+    }
+
+    pub(crate) fn offer_preview(&self, index: usize, jpeg: Vec<u8>, orientation: Orientation) {
+        let preview = previews::IngestPreview {
+            jpeg: jpeg.into(),
+            orientation,
+        };
+        lock(&self.shared.previews).keep(index, preview);
     }
 
     pub(crate) fn decodes_inline(&self) -> bool {

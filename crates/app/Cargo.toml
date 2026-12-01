@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 cull-core.workspace = true
+cull-ingest.workspace = true
 cull-meta.workspace = true
 cull-preview.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }

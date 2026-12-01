@@ -667,3 +667,80 @@ fn reads_capture_facts_and_a_preview_from_real_nefs() {
     assert!(record.path.to_string_lossy().contains("NIKON Z 6"));
     assert_eq!(fs::read(&record.path).unwrap(), fs::read(&sample).unwrap());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_photo_is_copied_when_its_voice_memo_cannot_be_read_and_the_memo_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 1000);
+    let memo = card.join("DCIM/100NCZ_6/_DSC0001.WAV");
+    write_file(&memo, b"memo");
+    fs::set_permissions(&memo, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let run = ingest(plan_in(root.path()), vec![open(&card)]);
+
+    assert_eq!(run.totals(), (2, 0, 1));
+    assert!(
+        run.records()
+            .iter()
+            .all(|record| record.voice_memo.is_none())
+    );
+    let failures: Vec<&String> = run
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            IngestEvent::FileFailed { error, .. } => Some(error),
+            _ => None,
+        })
+        .collect();
+    assert!(failures.len() == 1 && failures[0].contains("_DSC0001.WAV"));
+
+    fs::set_permissions(&memo, fs::Permissions::from_mode(0o644)).unwrap();
+    let again = ingest(plan_in(root.path()), vec![open(&card)]);
+
+    assert_eq!(again.totals(), (1, 1, 0));
+    let names: Vec<String> = files_below(&root.path().join("destination"))
+        .into_keys()
+        .collect();
+    assert_eq!(names, ["_DSC0001.NEF", "_DSC0001.WAV", "_DSC0002.NEF"]);
+}
+
+#[test]
+fn cancelling_one_card_leaves_the_others_copying() {
+    let root = TempDir::new().unwrap();
+    let cards = ["A", "B"].map(|name| open(&make_card(root.path(), name, name, 40, 1000)));
+    let cancelled_card = cards[0].id();
+    let (sender, receiver) = mpsc::sync_channel(0);
+    let mut session = IngestSession::start(plan_in(root.path()), sender).unwrap();
+    let collector = thread::spawn(move || {
+        let mut copied_before_cancelling = Vec::new();
+        for event in receiver.iter() {
+            let is_copy = matches!(event, IngestEvent::FileCopied { .. });
+            copied_before_cancelling.push(event);
+            if is_copy {
+                break;
+            }
+        }
+        (copied_before_cancelling, receiver)
+    });
+    assert!(session.add_cards(cards.to_vec()).is_empty());
+    let (_, receiver) = collector.join().unwrap();
+
+    session.cancel_card(cancelled_card);
+    let drain = thread::spawn(move || receiver.into_iter().count());
+    let summaries = session.finish();
+    drain.join().unwrap();
+
+    let of = |card: CardId| {
+        summaries
+            .iter()
+            .find(|summary| summary.card == card)
+            .unwrap()
+    };
+    assert_eq!(of(cancelled_card).outcome, CardOutcome::Cancelled);
+    assert!(of(cancelled_card).files_copied < 40);
+    assert_eq!(of(cards[1].id()).outcome, CardOutcome::Completed);
+    assert_eq!(of(cards[1].id()).files_copied, 40);
+}

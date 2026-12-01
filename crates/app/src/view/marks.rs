@@ -1,11 +1,22 @@
 use cull_core::{Action, ColorLabel};
-use rune::{El, el, row, text};
+use rune::{El, Icon, el, icon, row, text};
 use rune_kit::Keybind;
 
 use crate::state::State;
 use crate::theme::{self, colors, kit, size, type_};
+pub(super) use crate::view_text::grouped_thousands;
 
 const MOST_STARS: u8 = 5;
+
+pub(super) static SPEAKER: Icon = Icon {
+    name: "speaker",
+    view: 16.0,
+    body: r#"<path d="M2.5 6V10H5L8.5 13V3L5 6H2.5Z" stroke-linejoin="round" stroke="currentColor"/><path d="M11 5.75C11.65 6.35 12 7.15 12 8C12 8.85 11.65 9.65 11 10.25" stroke-linecap="round" stroke="currentColor"/><path d="M12.75 3.75C13.85 4.85 14.5 6.35 14.5 8C14.5 9.65 13.85 11.15 12.75 12.25" stroke-linecap="round" stroke="currentColor"/>"#,
+};
+
+pub(super) fn speaker_mark(side: f32) -> El {
+    el().child(icon(&SPEAKER, side).color(colors().muted))
+}
 
 pub(super) fn cover() -> El {
     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -40,29 +51,4 @@ pub(super) fn rating_stars(rating: u8) -> El {
 pub(super) fn shortcut_chip(state: &State, action: Action) -> Option<El> {
     let chord = state.keys.label(action)?;
     Some(Keybind::new(&[chord]).keep_case().build(kit()))
-}
-
-pub(super) fn grouped_thousands(number: usize) -> String {
-    let digits = number.to_string();
-    let mut grouped = String::new();
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn groups_counts_by_thousands() {
-        assert_eq!(
-            [0, 999, 1000, 10_000, 1_234_567].map(grouped_thousands),
-            ["0", "999", "1,000", "10,000", "1,234,567"]
-        );
-    }
 }

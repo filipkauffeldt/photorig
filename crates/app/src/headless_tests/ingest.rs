@@ -1,0 +1,629 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use cull_core::{Action, Rating};
+use cull_ingest::{Card, MetadataWriter};
+use cull_meta::{PhotoMetadata, read_photo_metadata};
+use rune::Key;
+
+use super::*;
+use crate::facts::tests::exif_tiff;
+use crate::ingest::{CardOrigin, IngestMessage, Media, WriterWrapper};
+use crate::metadata::Field;
+use crate::state::{Overlay, Placeholder};
+use crate::voice_memo::Speaker;
+use crate::voice_memo::wav::tests::wav_of;
+
+const LONGEST_HELD: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+struct Released {
+    names: HashSet<String>,
+    everything: bool,
+}
+
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<Released>, Condvar)>);
+
+impl Gate {
+    fn release(&self, names: &[&str]) {
+        let mut released = self.0.0.lock().unwrap();
+        released
+            .names
+            .extend(names.iter().map(|name| (*name).to_owned()));
+        self.0.1.notify_all();
+    }
+
+    fn release_everything(&self) {
+        self.0.0.lock().unwrap().everything = true;
+        self.0.1.notify_all();
+    }
+
+    fn wait_for(&self, name: &str) {
+        let released = self.0.0.lock().unwrap();
+        let _released = self
+            .0
+            .1
+            .wait_timeout_while(released, LONGEST_HELD, |released| {
+                !released.everything && !released.names.contains(name)
+            })
+            .unwrap();
+    }
+
+    fn holding_each_photo(&self) -> WriterWrapper {
+        let gate = self.clone();
+        Box::new(move |writer: MetadataWriter| -> MetadataWriter {
+            let gate = gate.clone();
+            Box::new(move |file| {
+                let source = &file.record.source.as_ref().unwrap().original_path;
+                gate.wait_for(&source.file_name().unwrap().to_string_lossy());
+                writer(file)
+            })
+        })
+    }
+}
+
+struct Shoot {
+    root: TempDir,
+}
+
+impl Shoot {
+    fn new() -> Self {
+        Self {
+            root: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn card(&self, card: &str, photos: &[(&str, u32)]) -> PathBuf {
+        let root = self.root.path().join(card);
+        let folder = root.join("DCIM/100NCZ_6");
+        std::fs::create_dir_all(&folder).unwrap();
+        for &(name, second) in photos {
+            let taken = format!("2026:12:01 14:{:02}:{:02}", second / 60, second % 60);
+            let contents = match name.ends_with(".jpg") {
+                true => jpeg_taken_with("NIKON Z 6", &taken, 1),
+                false => exif_tiff("NIKON D5", &taken, 1),
+            };
+            std::fs::write(folder.join(name), contents).unwrap();
+        }
+        root
+    }
+
+    fn destination(&self) -> PathBuf {
+        self.root.path().join("match day")
+    }
+
+    fn template(&self, toml: &str) -> PathBuf {
+        let path = self.root.path().join("template.toml");
+        std::fs::write(&path, toml).unwrap();
+        path
+    }
+}
+
+const LEIPZIG_TEMPLATE: &str = r#"
+[[entry]]
+field = "city"
+mode = "replace"
+value = "Leipzig"
+
+[[entry]]
+field = "creator"
+mode = "replace"
+value = "Alex Example"
+
+[[entry]]
+field = "description"
+mode = "replace"
+value = "{camera} frame {seq}"
+"#;
+
+fn ready_to_ingest(shoot: &Shoot, cards: &[&Path], gate: &Gate) -> Harness {
+    let mut app = synthetic(5);
+    let destination = shoot.destination();
+    let wrapper = gate.holding_each_photo();
+    app.runtime.update(|state, _| {
+        state.settings.ingest.destination = Some(destination);
+        state.ingest.writer_wrapper_for_tests = Some(wrapper);
+        state.voice_memos.speaker = Speaker::Silent;
+        for card in cards {
+            state.add_card_folder(card);
+        }
+    });
+    app.settle();
+    app
+}
+
+fn start_ingest(app: &mut Harness) {
+    app.command_key('g');
+    app.click("start-ingest");
+}
+
+fn names_still_copying(state: &State) -> Vec<String> {
+    state
+        .order
+        .grid()
+        .iter()
+        .filter(|&&index| state.placeholders.get(index) == Some(Placeholder::Copying))
+        .map(|&index| state.image_name(index))
+        .collect()
+}
+
+fn index_of(state: &State, name: &str) -> usize {
+    (0..state.records.len())
+        .find(|&index| state.image_name(index) == name && !state.placeholders.is_withdrawn(index))
+        .unwrap_or_else(|| panic!("no photo {name}"))
+}
+
+fn wait_for_photos(app: &mut Harness, count: usize) {
+    app.wait_until("photos to land", |state| state.order.len() == count);
+}
+
+fn wait_until_idle(app: &mut Harness) {
+    app.wait_until("the cards to finish", |state| {
+        !state.ingest.runs.is_empty() && state.ingest.is_idle()
+    });
+}
+
+#[test]
+fn placeholders_appear_at_once_and_fill_in_filename_order_per_card() {
+    let shoot = Shoot::new();
+    let first = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 3), ("a3.NEF", 5)]);
+    let second = shoot.card("B", &[("b1.NEF", 2), ("b2.NEF", 4), ("b3.NEF", 6)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&first, &second], &gate);
+    assert!(!app.shows_text("Cards"));
+
+    start_ingest(&mut app);
+    app.wait_until("placeholders", |state| {
+        names_still_copying(state).len() == 6
+    });
+
+    assert_eq!(app.state().folder.name, "match day");
+    assert!(app.shows_text("copying") && app.shows_text("Cards"));
+    assert_eq!(app.state().focused_index(), None);
+
+    gate.release(&["a1.NEF", "b1.NEF"]);
+    wait_for_photos(&mut app, 2);
+    assert_eq!(app.visible_names(), ["a1.NEF", "b1.NEF"]);
+    assert_eq!(
+        names_still_copying(app.state()),
+        ["a2.NEF", "a3.NEF", "b2.NEF", "b3.NEF"]
+    );
+    assert!(app.shows_text("1 / 3"));
+
+    gate.release(&["a2.NEF"]);
+    wait_for_photos(&mut app, 3);
+    assert_eq!(app.visible_names(), ["a1.NEF", "b1.NEF", "a2.NEF"]);
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    assert_eq!(
+        app.visible_names(),
+        ["a1.NEF", "b1.NEF", "a2.NEF", "b2.NEF", "a3.NEF", "b3.NEF"]
+    );
+    let landed = &app.state().records[index_of(app.state(), "b2.NEF")];
+    assert_eq!(landed.camera.model.as_deref(), Some("NIKON D5"));
+    assert!(
+        landed
+            .path
+            .starts_with(crate::state::canonical(&shoot.destination()))
+    );
+    assert!(app.shows_text("2 cards · 6 files"));
+    app.click("ingest-summary");
+    assert!(!app.shows_text("Cards"));
+}
+
+#[test]
+fn a_photo_captioned_while_others_copy_keeps_the_template_and_the_edits() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.jpg", 2), ("a3.NEF", 3)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    let template = shoot.template(LEIPZIG_TEMPLATE);
+    app.runtime.update(|state, _| {
+        state.set_metadata_template(Some(template));
+    });
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF", "a2.jpg"]);
+    wait_for_photos(&mut app, 2);
+
+    app.type_text("t");
+    app.type_text("3");
+    app.command_key('i');
+    app.type_text("Kickoff. ");
+    app.key_with(
+        Key::Right,
+        Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    );
+    app.type_text("Corner. ");
+    app.press(Key::Escape);
+    app.command_key('k');
+    app.type_text("derby");
+    app.press(Key::Enter);
+    app.press(Key::Escape);
+    app.type_text("t");
+
+    assert_eq!(names_still_copying(app.state()), ["a3.NEF"]);
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    app.runtime.update(|state, _| state.save_before_closing());
+
+    let saved = |name: &str| -> PhotoMetadata {
+        let path = app.state().records[index_of(app.state(), name)]
+            .path
+            .clone();
+        read_photo_metadata(&path).unwrap()
+    };
+    let raw = saved("a1.NEF");
+    assert_eq!(raw.fields.city.as_deref(), Some("Leipzig"));
+    assert_eq!(raw.fields.creator.as_deref(), Some("Alex Example"));
+    assert_eq!(
+        raw.fields.description.as_deref(),
+        Some("Kickoff. NIKON D5 frame 1")
+    );
+    assert!(raw.tagged);
+    assert_eq!(raw.rating, Rating(3));
+    let jpeg = saved("a2.jpg");
+    assert_eq!(jpeg.fields.city.as_deref(), Some("Leipzig"));
+    assert_eq!(
+        jpeg.fields.description.as_deref(),
+        Some("Corner. NIKON Z 6 frame 2")
+    );
+    assert_eq!(jpeg.fields.keywords, ["derby"]);
+    assert!(jpeg.tagged);
+    assert_eq!(saved("a3.NEF").fields.city.as_deref(), Some("Leipzig"));
+    assert!(!saved("a3.NEF").tagged);
+}
+
+#[test]
+fn photos_landing_above_the_view_leave_the_focus_where_it_was() {
+    let shoot = Shoot::new();
+    let late: Vec<String> = (0..60)
+        .map(|number| format!("late{number:02}.NEF"))
+        .collect();
+    let early: Vec<String> = (0..23)
+        .map(|number| format!("early{number:02}.NEF"))
+        .collect();
+    let timed = |names: &'static [String], from: u32| -> Vec<(&'static str, u32)> {
+        names
+            .iter()
+            .zip(from..)
+            .map(|(name, second)| (name.as_str(), second))
+            .collect()
+    };
+    let late: &'static [String] = late.leak();
+    let early: &'static [String] = early.leak();
+    let first = shoot.card("A", &timed(late, 600));
+    let second = shoot.card("B", &timed(early, 0));
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&first, &second], &gate);
+    start_ingest(&mut app);
+    gate.release(&late.iter().map(String::as_str).collect::<Vec<_>>());
+    wait_for_photos(&mut app, 60);
+    let focused = index_of(app.state(), "late07.NEF");
+    app.click(&format!("c{focused}"));
+    let before = app.position(&format!("c{focused}"));
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    app.settle();
+
+    assert_eq!(app.state().cursor, focused);
+    assert_eq!(app.selected(), [focused]);
+    assert_eq!(app.state().order.position_of(focused), Some(30));
+    let after = app.position(&format!("c{focused}"));
+    assert!(
+        (before.1 - after.1).abs() < 1.0,
+        "{before:?} became {after:?}"
+    );
+}
+
+#[test]
+fn the_first_photo_stays_focused_until_the_user_does_something() {
+    let shoot = Shoot::new();
+    let first = shoot.card("A", &[("a1.NEF", 50)]);
+    let second = shoot.card("B", &[("b1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&first, &second], &gate);
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF"]);
+    wait_for_photos(&mut app, 1);
+    assert_eq!(app.state().cursor, index_of(app.state(), "a1.NEF"));
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert_eq!(app.state().cursor, index_of(app.state(), "b1.NEF"));
+}
+
+#[test]
+fn an_earlier_photo_landing_does_not_take_over_from_a_field_being_typed_in() {
+    let shoot = Shoot::new();
+    let first = shoot.card("A", &[("a1.NEF", 50)]);
+    let second = shoot.card("B", &[("b1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&first, &second], &gate);
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF"]);
+    wait_for_photos(&mut app, 1);
+    app.click("field-description");
+    app.type_text("Kickoff");
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert_eq!(app.state().cursor, index_of(app.state(), "a1.NEF"));
+    assert_eq!(app.state().focused_field(), Some(Field::Description));
+}
+
+#[test]
+fn photos_sorted_into_subfolders_stay_in_view_when_the_destination_is_reopened() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let elsewhere = photo_folder(&[("x.jpg", "NIKON D5", "2026:12:01 10:00:00")]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    app.runtime.update(|state, _| {
+        state.settings.ingest.folder_template = "{date}".into();
+    });
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF"]);
+    wait_for_photos(&mut app, 1);
+    let destination = shoot.destination();
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder(elsewhere.path(), transaction);
+        state.open_folder(&destination, transaction);
+    });
+    app.settle();
+
+    assert_eq!(app.visible_names(), ["a1.NEF"]);
+    assert_eq!(names_still_copying(app.state()), ["a2.NEF"]);
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
+    let landed = &app.state().records[index_of(app.state(), "a2.NEF")].path;
+    assert!(landed.parent().unwrap().ends_with("2026-12-01"));
+}
+
+#[test]
+fn navigation_and_selection_pass_over_photos_still_copying() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2), ("a3.NEF", 3)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF", "a2.NEF"]);
+    wait_for_photos(&mut app, 2);
+    let copying = index_of(app.state(), "a3.NEF");
+
+    app.click(&format!("c{copying}"));
+    app.press(Key::End);
+    app.command_key('a');
+    app.type_text("t");
+
+    assert_eq!(app.state().cursor, index_of(app.state(), "a2.NEF"));
+    assert_eq!(app.selected().len(), 2);
+    assert!(!app.state().records[copying].tagged);
+    gate.release_everything();
+    wait_until_idle(&mut app);
+}
+
+#[test]
+fn photos_with_voice_memos_are_marked_and_play() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.jpg", 1), ("a2.jpg", 2)]);
+    let silence = wav_of(16, &[0; 32_000]);
+    std::fs::write(card.join("DCIM/100NCZ_6/a1.WAV"), silence).unwrap();
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    let with_memo = index_of(app.state(), "a1.jpg");
+    let without = index_of(app.state(), "a2.jpg");
+
+    assert!(app.shows(&format!("memo{with_memo}")));
+    assert!(!app.shows(&format!("memo{without}")));
+
+    app.type_text("e");
+    assert!(app.shows(&format!("strip-memo{with_memo}")));
+    assert!(app.shows("play-memo"));
+    let memo = app.state().records[with_memo].voice_memo.clone().unwrap();
+    app.type_text("p");
+    assert!(app.state().voice_memos.is_playing(&memo));
+    app.click("play-memo");
+    assert!(!app.state().voice_memos.is_playing(&memo));
+    app.press(Key::Right);
+    assert!(!app.shows("play-memo"));
+}
+
+#[test]
+fn a_folder_opened_from_disk_still_marks_its_voice_memos() {
+    let folder = photo_folder(&[("a.jpg", "NIKON D5", "2026:12:01 10:00:00")]);
+    std::fs::write(folder.path().join("a.WAV"), wav_of(16, &[0; 16])).unwrap();
+
+    let app = open(&folder);
+
+    assert!(app.shows("memo0"));
+}
+
+#[test]
+fn another_folder_can_be_opened_while_the_cards_keep_copying() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2), ("a3.NEF", 3)]);
+    let elsewhere = photo_folder(&[("x.jpg", "NIKON D5", "2026:12:01 10:00:00")]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF"]);
+    wait_for_photos(&mut app, 1);
+
+    app.command_key('o');
+    app.runtime
+        .resolve_file_dialog(Some(elsewhere.path().to_owned()))
+        .unwrap();
+    app.settle();
+    assert_eq!(app.visible_names(), ["x.jpg"]);
+    assert!(app.shows_text("1 / 3"));
+    gate.release(&["a2.NEF"]);
+    app.wait_until("the second photo", |state| {
+        state.ingest.runs[0]
+            .progress(std::time::Instant::now())
+            .done
+            == 2
+    });
+    assert_eq!(app.visible_names(), ["x.jpg"]);
+
+    let destination = shoot.destination();
+    app.runtime
+        .update(|state, transaction| state.open_folder(&destination, transaction));
+    app.settle();
+
+    wait_for_photos(&mut app, 2);
+    assert_eq!(names_still_copying(app.state()), ["a3.NEF"]);
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF", "a3.NEF"]);
+}
+
+#[test]
+fn cancelling_a_card_removes_its_unfinished_photos_only() {
+    let shoot = Shoot::new();
+    let first = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2), ("a3.NEF", 3)]);
+    let second = shoot.card("B", &[("b1.NEF", 4)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&first, &second], &gate);
+    start_ingest(&mut app);
+    app.wait_until("placeholders", |state| {
+        names_still_copying(state).len() == 4
+    });
+
+    app.click("cancel-run0");
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert!(names_still_copying(app.state()).is_empty());
+    assert!(app.visible_names().contains(&"b1.NEF".to_owned()));
+    assert!(!app.visible_names().contains(&"a3.NEF".to_owned()));
+    assert!(app.state().order.grid().len() == app.state().order.len());
+}
+
+#[test]
+fn ingesting_a_card_again_adds_nothing() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.runtime
+        .update(|state, _| state.dismiss_ingest_summary());
+    app.settle();
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
+    assert_eq!(app.state().order.grid().len(), 2);
+    assert_eq!(app.state().photo_count(), 2);
+}
+
+#[test]
+fn the_sheet_follows_cards_as_they_come_and_go() {
+    let shoot = Shoot::new();
+    let card = shoot.card("NIKON D5", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let mut app = synthetic(5);
+
+    app.command_key('g');
+    assert!(app.shows_text("No cards"));
+    let post = app.state().ingest.inbox.post();
+    let detected = Card::open(&card).unwrap();
+    post.send(IngestMessage::VolumeAppeared {
+        card: detected.clone(),
+        media: Media::Xqd,
+    });
+    app.wait_until("the file count", |state| {
+        state
+            .ingest
+            .available
+            .all()
+            .iter()
+            .any(|known| known.file_count == Some(2))
+    });
+    assert!(app.shows_text("NIKON D5") && app.shows_text("XQD") && app.shows_text("2 files"));
+    assert_eq!(
+        app.state().ingest.available.all()[0].origin,
+        CardOrigin::MountedVolume
+    );
+
+    post.send(IngestMessage::VolumeDisappeared(detected.id()));
+    app.settle();
+    assert!(app.shows_text("No cards"));
+}
+
+#[test]
+fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let mut app = synthetic(5);
+    app.command_key('g');
+
+    app.click("add-card-folder");
+    app.runtime.resolve_file_dialog(Some(card)).unwrap();
+    app.settle();
+    app.click("destination-browse");
+    app.runtime
+        .resolve_file_dialog(Some(shoot.destination()))
+        .unwrap();
+    app.settle();
+    app.click("verify");
+
+    assert!(app.shows_text("Folder") && app.state().can_start_ingest());
+    let saved = app.saved_settings();
+    assert!(
+        saved.contains("verify = true") && saved.contains("match day"),
+        "{saved}"
+    );
+    app.click("card-check0");
+    assert!(!app.state().can_start_ingest());
+    app.press(Key::Escape);
+    assert_eq!(app.state().overlay, Overlay::None);
+}
+
+#[test]
+fn a_destination_on_the_card_is_refused_before_anything_changes() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    let on_the_card = card.join("photos");
+    app.runtime.update(|state, _| {
+        state.settings.ingest.destination = Some(on_the_card.clone());
+    });
+
+    start_ingest(&mut app);
+
+    assert!(app.shows_text("Destination is on a card"));
+    assert!(!on_the_card.exists());
+    assert!(app.state().ingest.runs.is_empty());
+}
+
+#[test]
+fn ingest_has_its_own_settings_tab() {
+    let mut app = synthetic(5);
+
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::OpenSettings, transaction);
+    });
+    app.settle();
+    app.click("tab-ingest");
+
+    assert!(app.shows("destination-browse") && app.shows("rename-template"));
+}

@@ -7,6 +7,7 @@ use crate::{ingest, upload};
 
 impl State {
     pub(crate) fn apply(&mut self, action: Action, transaction: &mut Tx) -> bool {
+        self.ingest.follows_arrivals = false;
         match self.apply_window_action(action, transaction) {
             Some(handled) => handled,
             None => self.apply_photo_action(action, transaction),
@@ -59,6 +60,7 @@ impl State {
             Action::RotateLeft => self.rotate_targets(QuarterTurns::turned_counter_clockwise),
             Action::RotateRight => self.rotate_targets(QuarterTurns::turned_clockwise),
             Action::OpenInEditor => self.open_in_editor(transaction),
+            Action::PlayVoiceMemo => return self.play_voice_memo(),
             _ => return false,
         }
         true
@@ -75,13 +77,17 @@ impl State {
         let position = self.order.position_of(self.cursor)?;
         let last = self.order.len() - 1;
         let columns = self.grid_layout().columns;
+        let rows_away = |forward| {
+            self.order
+                .photo_rows_away(self.cursor, columns, forward)
+                .or(Some(self.cursor))
+        };
         let in_grid = self.view_mode == ViewMode::Grid;
         let target = match action {
             Action::NextImage | Action::SaveAndNextImage => (position + 1).min(last),
             Action::PrevImage | Action::SaveAndPreviousImage => position.saturating_sub(1),
-            Action::NextRow if in_grid && position + columns <= last => position + columns,
-            Action::PrevRow if in_grid && position >= columns => position - columns,
-            Action::NextRow | Action::PrevRow if in_grid => position,
+            Action::NextRow if in_grid => return rows_away(true),
+            Action::PrevRow if in_grid => return rows_away(false),
             Action::FirstImage => 0,
             Action::LastImage => last,
             _ => return None,
@@ -245,6 +251,6 @@ mod tests {
 
         assert!(!apply(&mut state, Action::ZoomToggle));
         assert!(!apply(&mut state, Action::CloseLoupe));
-        assert!(!apply(&mut state, Action::Ingest));
+        assert!(!apply(&mut state, Action::PlayVoiceMemo));
     }
 }

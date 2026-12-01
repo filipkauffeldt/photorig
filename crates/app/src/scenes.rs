@@ -1,8 +1,11 @@
-use cull_core::{Action, ColorLabel, Rating};
+use std::time::Duration;
+
+use cull_core::{Action, CardId, ColorLabel, Rating};
 use rune::{Key, KeyEvent, Mods, Tx};
 
+use crate::ingest::{CardRun, Media};
 use crate::metadata::{Field, FoldedGroup};
-use crate::state::{SettingsTab, State};
+use crate::state::{Placeholder, SettingsTab, State};
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -27,12 +30,22 @@ pub(crate) const SCENES: &[Scene] = &[
     ("groups", show_every_group_open),
     ("selection", show_several_selected),
     ("pasted", show_pasted_toast),
+    ("ingest", show_ingest_sheet),
+    ("ingesting", show_ingest_under_way),
+    ("memo", show_voice_memo),
 ];
 
 fn show_marked_grid(state: &mut State) {
     mark_the_first_photos(state);
-    state.copying = 21..25;
+    show_photos_still_copying(state, 21..25);
     state.select(2);
+}
+
+fn show_photos_still_copying(state: &mut State, indices: std::ops::Range<usize>) {
+    for index in indices.filter(|&index| index < state.records.len()) {
+        state.placeholders.set(index, Placeholder::Copying);
+    }
+    state.refresh_order(&mut Tx::default());
 }
 
 fn mark_the_first_photos(state: &mut State) {
@@ -195,6 +208,53 @@ fn show_pasted_toast(state: &mut State) {
     type_into(state, Field::Headline, " and march to the ground");
     state.select(3);
     state.apply(Action::PastePreviousMetadata, &mut Tx::default());
+}
+
+fn show_ingest_sheet(state: &mut State) {
+    state.settings.ingest.destination = Some("/home/alex/Pictures/2026-12-01 Match day".into());
+    state.settings.ingest.backup = Some("/mnt/backup/2026-12-01".into());
+    state.settings.ingest.file_name_template = "{date:%Y%m%d}_{seq}".into();
+    state.settings.ingest.verify = true;
+    state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
+    state.open_ingest_sheet();
+}
+
+fn show_ingest_under_way(state: &mut State) {
+    mark_the_first_photos(state);
+    show_photos_still_copying(state, 17..60);
+    give_voice_memos(state, &[1, 6]);
+    show_card_runs(state);
+    state.select(2);
+}
+
+fn show_card_runs(state: &mut State) {
+    let cards = [
+        (CardId(1), "NIKON D5", Media::Xqd, 212, 640, 21),
+        (CardId(2), "NIKON Z 6", Media::CfExpress, 388, 512, 20),
+        (CardId(3), "NIKON D750", Media::Sd, 71, 420, 22),
+    ];
+    for (card, name, media, done, total, seconds) in cards {
+        let bytes = |files: u32| u64::from(files) * 25_000_000;
+        let mut run = CardRun::starting(card, name, media);
+        run.record_progress(done, total, bytes(done), bytes(total));
+        run.started -= Duration::from_secs(seconds);
+        state.ingest.runs.push(run);
+    }
+}
+
+fn give_voice_memos(state: &mut State, indices: &[usize]) {
+    for &index in indices {
+        if let Some(record) = state.records.get_mut(index) {
+            record.voice_memo = Some(record.path.with_extension("WAV"));
+        }
+    }
+}
+
+fn show_voice_memo(state: &mut State) {
+    mark_the_first_photos(state);
+    give_voice_memos(state, &[2, 4, 7]);
+    state.select(2);
+    state.open_single_view();
 }
 
 fn type_into(state: &mut State, field: Field, text: &str) {

@@ -1,0 +1,149 @@
+mod arrivals;
+mod available;
+mod engine;
+mod inbox;
+mod media;
+mod metadata_writer;
+mod order;
+mod runs;
+mod watch;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use cull_core::CardId;
+use cull_ingest::CardWatcher;
+use rune::{TextEdit, Waker};
+
+use crate::state::State;
+
+pub(crate) use arrivals::{Arrival, ArrivalKey, ArrivalState, Arrivals};
+pub(crate) use available::{AvailableCard, AvailableCards, CardOrigin, count_files_on_card};
+#[cfg(test)]
+pub(crate) use engine::WriterWrapper;
+pub(crate) use inbox::{Inbox, IngestMessage};
+pub(crate) use media::Media;
+pub(crate) use order::{IngestOrder, OrderError};
+pub(crate) use runs::{CardProgress, CardRun, CardStatus, summary_of};
+
+pub(crate) struct IngestForm {
+    pub(crate) folder_template: TextEdit,
+    pub(crate) file_name_template: TextEdit,
+}
+
+impl Default for IngestForm {
+    fn default() -> Self {
+        Self {
+            folder_template: TextEdit::new(""),
+            file_name_template: TextEdit::new(""),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct IngestState {
+    pub(crate) available: AvailableCards,
+    pub(crate) form: IngestForm,
+    pub(crate) runs: Vec<CardRun>,
+    pub(crate) arrivals: Arrivals,
+    pub(crate) record_of_arrival: HashMap<ArrivalKey, usize>,
+    pub(crate) destination_of_card: HashMap<CardId, PathBuf>,
+    pub(crate) follows_arrivals: bool,
+    pub(crate) problem: Option<String>,
+    pub(crate) watches_volumes: bool,
+    pub(crate) inbox: Inbox,
+    ledger: Option<PathBuf>,
+    engine: Option<engine::Engine>,
+    watcher: Option<CardWatcher>,
+    #[cfg(test)]
+    pub(crate) writer_wrapper_for_tests: Option<WriterWrapper>,
+}
+
+impl IngestState {
+    pub(crate) fn use_ledger(&mut self, ledger: Option<PathBuf>) {
+        self.ledger = ledger;
+    }
+
+    pub(crate) fn wake_through(&mut self, waker: Waker) {
+        self.inbox.wake_through(waker);
+    }
+
+    pub(crate) fn unbind_arrivals(&mut self) {
+        self.record_of_arrival.clear();
+    }
+
+    pub(crate) fn is_copying(&self, card: CardId) -> bool {
+        self.runs
+            .iter()
+            .any(|run| run.card == card && run.is_copying())
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.runs.iter().all(|run| !run.is_copying())
+    }
+
+    pub(crate) fn run_mut(&mut self, card: CardId) -> Option<&mut CardRun> {
+        self.runs.iter_mut().find(|run| run.card == card)
+    }
+
+    pub(crate) fn watch_volumes_once(&mut self) {
+        if !self.watches_volumes || self.watcher.is_some() {
+            return;
+        }
+        match watch::watch_volumes(self.inbox.post()) {
+            Ok(watcher) => self.watcher = Some(watcher),
+            Err(error) => eprintln!("card detection: {}", crate::error::describe(&error)),
+        }
+    }
+
+    pub(crate) fn engine(&mut self) -> Result<&engine::Engine, OrderError> {
+        let ledger = self.ledger.clone().ok_or(OrderError::NoLedger)?;
+        if self.engine.is_none() {
+            let wrapper = self.writer_wrapper();
+            let started = engine::Engine::start(self.inbox.post(), ledger, wrapper)
+                .map_err(OrderError::Engine)?;
+            self.engine = Some(started);
+        }
+        Ok(self.engine.as_ref().expect("the engine was just started"))
+    }
+
+    pub(crate) fn cancel_card(&mut self, card: CardId) {
+        let Some(run) = self.run_mut(card).filter(|run| run.is_copying()) else {
+            return;
+        };
+        run.cancel_requested = true;
+        if let Some(engine) = &self.engine {
+            engine.cancel_card(card);
+        }
+    }
+
+    pub(crate) fn retire_finished_sessions(&self) {
+        if let Some(engine) = &self.engine {
+            engine.retire_finished_sessions();
+        }
+    }
+
+    fn writer_wrapper(&mut self) -> engine::WriterWrapper {
+        #[cfg(test)]
+        if let Some(wrapper) = self.writer_wrapper_for_tests.take() {
+            return wrapper;
+        }
+        Box::new(|writer| writer)
+    }
+}
+
+pub(crate) fn open_ingest(state: &mut State) -> bool {
+    state.open_ingest_sheet();
+    true
+}
+
+pub(crate) fn cards_in_progress(state: &State) -> Vec<CardProgress> {
+    let now = Instant::now();
+    state
+        .ingest
+        .runs
+        .iter()
+        .map(|run| run.progress(now))
+        .collect()
+}

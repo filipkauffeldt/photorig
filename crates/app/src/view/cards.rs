@@ -1,0 +1,144 @@
+use rune::{El, Tx, col, el, icon, row, spacer, text};
+use rune_kit::{IconButton, IconButtonVariant};
+use rune_theme_opencode::icons;
+
+use crate::ingest::{CardProgress, cards_in_progress, summary_of};
+use crate::state::State;
+use crate::theme::{colors, kit, size, space, type_};
+
+pub(super) fn card_section(state: &State, title: El) -> Vec<El> {
+    if state.ingest.runs.is_empty() {
+        return Vec::new();
+    }
+    if state.ingest.is_idle() {
+        return vec![title, summary_line(state)];
+    }
+    std::iter::once(title)
+        .chain(
+            cards_in_progress(state)
+                .iter()
+                .enumerate()
+                .map(|(position, card)| card_progress(position, card)),
+        )
+        .collect()
+}
+
+fn summary_line(state: &State) -> El {
+    row()
+        .key("ingest-summary")
+        .w_full()
+        .px(space::L)
+        .py(space::S)
+        .radius(size::NAV_RADIUS)
+        .child(
+            text(summary_of(&state.ingest.runs))
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(type_::MONO)
+                .color(colors().muted),
+        )
+        .role("button")
+        .label("Clear ingest summary")
+        .hover_fill(colors().raised)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.dismiss_ingest_summary();
+        })
+}
+
+fn card_progress(position: usize, card: &CardProgress) -> El {
+    col()
+        .key(format!("run{position}"))
+        .w_full()
+        .px(space::L)
+        .py(space::S)
+        .gap(space::S)
+        .child(card_title(position, card))
+        .child(progress_line(card.done as f32 / card.total.max(1) as f32))
+        .child(card_status(card))
+        .hover_group()
+}
+
+fn card_title(position: usize, card: &CardProgress) -> El {
+    row()
+        .w_full()
+        .h(size::CARD_CANCEL)
+        .gap(space::M)
+        .center_y()
+        .child(icon(&icons::SERVER, size::ICON).color(colors().muted))
+        .child(
+            text(card.name.clone())
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(type_::BODY)
+                .color(colors().text),
+        )
+        .child(speed_or_cancel(position, card))
+}
+
+fn speed_or_cancel(position: usize, card: &CardProgress) -> El {
+    let speed = row()
+        .w_full()
+        .justify_end()
+        .child(dim_mono(card.speed.clone()));
+    let slot = el().w(size::CARD_SPEED).h(size::CARD_CANCEL);
+    if !card.can_cancel {
+        return slot.center().child(speed);
+    }
+    let id = card.card;
+    let cancel = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Cancel card")
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.ingest.cancel_card(id);
+        })
+        .build(kit())
+        .key(format!("cancel-run{position}"));
+    slot.center().child(speed.group_opacity(1.0, 0.0)).child(
+        row()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .center_y()
+            .justify_end()
+            .child(cancel)
+            .group_opacity(0.0, 1.0),
+    )
+}
+
+fn progress_line(fraction: f32) -> El {
+    row()
+        .w_full()
+        .h(size::PROGRESS)
+        .radius(size::PROGRESS / 2.0)
+        .fill(colors().line_strong)
+        .child(el().w_frac(fraction).h_full().fill(colors().text))
+}
+
+fn card_status(card: &CardProgress) -> El {
+    let trailing = match card.problem.is_empty() {
+        true => dim_mono(card.time_left.clone()),
+        false => text(card.problem.clone())
+            .min_w(0.0)
+            .truncate()
+            .font(type_::SMALL)
+            .color(colors().text),
+    };
+    row()
+        .w_full()
+        .gap(space::M)
+        .center_y()
+        .child(dim_mono(format!("{} / {}", card.done, card.total)))
+        .child(
+            text(card.media.clone())
+                .font(type_::SMALL)
+                .color(colors().dim),
+        )
+        .child(spacer())
+        .child(trailing)
+}
+
+fn dim_mono(content: String) -> El {
+    text(content).font(type_::MONO).color(colors().dim)
+}

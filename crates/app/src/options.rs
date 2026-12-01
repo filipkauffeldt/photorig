@@ -14,6 +14,8 @@ pub(crate) struct Options {
     pub(crate) loupe_prefetch: usize,
     pub(crate) bench: bool,
     pub(crate) bench_scale: f32,
+    pub(crate) watches_for_cards: bool,
+    pub(crate) card_folders: Vec<PathBuf>,
 }
 
 impl Default for Options {
@@ -28,13 +30,18 @@ impl Default for Options {
             loupe_prefetch: 1,
             bench: false,
             bench_scale: 2.0,
+            watches_for_cards: false,
+            card_folders: Vec::new(),
         }
     }
 }
 
 pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Options, AppError> {
     let mut arguments = arguments.into_iter();
-    let mut options = Options::default();
+    let mut options = Options {
+        watches_for_cards: true,
+        ..Options::default()
+    };
     while let Some(flag) = arguments.next() {
         let mut value = || {
             arguments
@@ -43,6 +50,7 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Optio
         };
         match flag.as_str() {
             "--folder" => options.folder = Some(PathBuf::from(value()?)),
+            "--card" => options.card_folders.push(PathBuf::from(value()?)),
             "--keymap" => options.keymap = Some(PathBuf::from(value()?)),
             "--settings" => options.settings = Some(PathBuf::from(value()?)),
             "--sidebar-layout" => options.sidebar_layout = Some(PathBuf::from(value()?)),
