@@ -13,8 +13,8 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b241697
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
 
 thiserror.workspace = true
-dirs = "6"
-fast_image_resize = "5"
+dirs = "7"
+fast_image_resize = "6"
 memchr = "2"
 # `--bench` waits for the GPU; the version must be Rune's.
 wgpu = { version = "~30.0.1", default-features = false }
