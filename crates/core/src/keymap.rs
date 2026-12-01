@@ -59,7 +59,10 @@ pub enum Action {
     FocusKeywords,
     /// Expand every code and `{variable}` in the focused text field now.
     ExpandCodes,
+    /// Copy metadata, choosing the fields in a picker.
     CopyMetadata,
+    /// Copy the default field set (Settings → Metadata) without asking.
+    CopyMetadataDefault,
     PasteMetadata,
     ApplyTemplate,
     // Workflow
@@ -171,7 +174,9 @@ impl Keymap {
             ("mod+k", FocusKeywords),
             ("ctrl+space", ExpandCodes),
             ("mod+shift+c", CopyMetadata),
+            ("mod+c", CopyMetadataDefault),
             ("mod+shift+v", PasteMetadata),
+            ("mod+v", PasteMetadata),
             ("mod+g", Ingest),
             ("mod+o", OpenFolder),
             ("mod+alt+u", OpenUploadDialog),

@@ -107,7 +107,7 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - Default shortcuts are in `cull_core::Keymap::default_bindings()` (from editing-experiment):
   T tag; 0–5 rating; ⌘1–5 labels, ⌘0 clears; G / E / V grid / single / compare; Tab panels;
   ? and F1 shortcut list; ⌘F search; ⌘←/→ rotate; ⌘Z / ⌘⇧Z undo / redo; ⌘I / ⌘K caption /
-  keywords; Ctrl+Space expand; ⌘⇧C / ⌘⇧V copy / paste metadata; ⌘E open in editor; ⌘⌥U upload
+  keywords; Ctrl+Space expand; ⌘C copy default metadata, ⌘⇧C copy with field picker, ⌘V / ⌘⇧V paste; ⌘E open in editor; ⌘⌥U upload
   dialog; ⌘⇧E export; ⌘, settings. Everything is remappable.
 
 ## Settings, external editor, metadata copy/paste, upload dialog
@@ -121,10 +121,13 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 - **Open in external editor** (⌘E): opens the selected photos in a configurable app
   (Settings → Editor: app path or command, arguments with `{files}`; default to the OS
   "open with" when unset). Option for which file to send for RAW+JPEG pairs (RAW or JPEG).
-- **Copy / paste metadata** (⌘⇧C / ⌘⇧V): ⌘⇧C opens a field picker over the focused photo's
-  IPTC fields (caption, headline, keywords, location, credit, copyright…; All / None buttons;
-  the last choice is remembered). It never copies capture time, camera / EXIF data, file names,
-  ratings, labels or tags. ⌘⇧V writes only the checked fields to every selected photo.
+- **Copy / paste metadata:** ⌘C copies the focused photo's default field set at once, with no
+  dialog; the default set is configured in Settings → Metadata (initially all IPTC fields).
+  ⌘⇧C opens a field picker over the IPTC fields (caption, headline, keywords, location, credit,
+  copyright…; All / None; the last choice is remembered) and copies the checked ones. Neither
+  ever copies capture time, camera / EXIF data, file names, ratings, labels or tags. ⌘V or ⌘⇧V
+  writes the copied fields to every selected photo. Inside a text field ⌘C / ⌘V stay ordinary
+  text copy and paste.
 - **Upload dialog** (⌘⌥U): destination preset picker, the selection count, rename/resize
   options, Send. Progress goes to the sidebar's Uploads row and never blocks culling.
 
