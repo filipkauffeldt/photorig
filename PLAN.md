@@ -35,6 +35,34 @@ Cameras that must work: **Nikon D5, Nikon Z6, Nikon D750** (NEF only to start).
 - **Ratings, labels and tags** go to XMP: `xmp:Rating`, `xmp:Label`, and `photomechanic:Tagged`
   (namespace `http://ns.camerabits.com/photomechanic/1.0/`) for interoperability.
 
+## Design: clean and stylish
+
+The UI must look deliberate and calm, like a modern pro photo tool, not a prototype. Every UI PR
+is reviewed on screenshots, and "works but looks rough" is sent back.
+
+- **Neutral dark chrome.** Photos are judged on screen, so surfaces are neutral greys with no
+  colour cast (background around `#1c1c1e`, cells and panels a step lighter). One restrained
+  accent colour, used only for focus, selection and primary actions. Colour labels and the tag
+  are the only other colours. A light theme can come later.
+- **Images first.** Thumbnails and the loupe image get the space; chrome is thin. No gradients,
+  glass or shadows on or around photos. Even, generous grid gutters; images letterboxed inside
+  square-ish cells, never cropped.
+- **Quiet metadata on cells.** Filename, stars, colour label and tag as small, low-contrast
+  overlays or a slim caption row that brightens on hover/selection. Selection is a clear
+  accent ring, not a fill.
+- **Type and spacing.** Inter (Rune's default), a small type scale (11/12/13/15/20 pt),
+  tabular numerals for counts and progress. One spacing scale (4/8/12/16/24), consistent
+  corner radii, hairline 1 px separators.
+- **Components from `rune-kit`** (buttons, selects, switches, segmented controls, keybind
+  chips, tooltips, menus) themed through one `Kit` built with `Kit::from_palette`, defined
+  once in `crates/app/src/theme.rs`. No ad-hoc colours or sizes in views; read them from the
+  theme.
+- **Motion:** snappy and short. Culling must never wait on an animation; key presses update
+  instantly, and springs are only for panel and overlay transitions.
+- **Progress:** ingest and upload progress is calm and informative (per-card rows with thin
+  progress bars, counts, MB/s), never modal.
+- Every UI PR attaches headless `--snap` screenshots of each screen it touches.
+
 ## Crates
 
 | Crate | Path | Owns |
