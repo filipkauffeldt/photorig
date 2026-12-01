@@ -117,6 +117,23 @@ ones below; the `MetadataFields` field each maps to is in parentheses.
 - **Several photos selected:** the info rows summarise (shared value, or "Differs"); fields
   show the shared value or a dim "Differs"; ⌘I / ⌘K open batch caption.
 
+## Filters (Photo Mechanic style)
+
+- **Stars:** six checkboxes, 0 (unrated) to 5, all checked by default, plus one on/off toggle
+  box for the whole star filter. **Colour labels:** one checkbox per label plus a grey "no
+  label" option, all checked by default, plus their own on/off toggle. Tag: tagged / untagged.
+- Semantics are "show what is checked": unchecking red shows everything except red; unchecking
+  0 stars shows only rated photos. Groups combine with AND. A group's toggle turns that group
+  off without losing its checkboxes.
+- Compact in the header: tiny star digits and colour dots that dim when unchecked; counts
+  per option on hover or in a popover.
+
+## Resizable panels
+
+Both sidebars and the single-view filmstrip resize by dragging their edge (a hairline handle
+that brightens on hover, cursor changes). Double-click resets. Sizes are remembered. The
+filmstrip's thumbnails scale with its height.
+
 ## Caption and keyword editing (port from editing-experiment)
 
 The owner's previous app, `~/source/repos/editing-experiment` (Electron + TS; read-only
@@ -147,6 +164,8 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
   the next / previous photo in the current order, and puts focus back in the same field on the
   new photo, with the caret placed as ⌘I / ⌘K would. Outside a field it just saves and moves.
   For captioning a sequence without touching the mouse.
+- **Alt+0–5 sets the rating even while a text field has focus** (a command, not text), so
+  photos can be rated mid-caption. Plain 0–5 still rate outside fields.
 - **Escape** leaves a field. While a text field has focus, plain-key shortcuts (T, 1–5, G…)
   type text; `mod` chords still work. Dead keys, IME composition and AltGr never fire shortcuts.
 - **Auto-advance** (off by default): tagging, rating or labelling a single photo moves to the
@@ -275,6 +294,11 @@ Port logic into idiomatic Rust; don't copy its architecture.
   in-flight files per card).
 - Destination layout and renaming with variables (`{date}`, `{camera}`, `{card}`, `{seq}`,
   `{filename}`), sequence numbers that continue across cards in one session, collision safety.
+- **Ingest options** (per ingest, remembered): file types RAW / JPEG / All; lock state
+  Locked only / Unlocked only / All (camera-protected files carry the read-only attribute);
+  **incremental ingest**, i.e. skip what the ledger says was already copied (on by default).
+  The card list has a refresh button, and folders added as cards can be removed (✕), not only
+  unticked.
 - RAW+JPEG pairs (same basename) become one record. A WAV voice memo with the same basename
   (Nikon `DSC_0001.WAV`) is copied with it and attached as `ImageRecord::voice_memo`.
 - Everything in `DCIM` is copied, videos included, through a streaming path for large files.
