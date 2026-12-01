@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
 use cull_core::{ImageId, MetadataFields};
-use cull_meta::{FieldMode, MetadataTemplate, apply_template, load_template_file};
+use cull_meta::{FieldMode, MetadataTemplate, load_template_file};
 use rune::{Tx, Waker};
 
 use super::State;
 use crate::metadata::{
     CodeTables, EditedPhotos, FoldedGroup, MarkScan, Marks, MemoryStore, SidecarStore,
-    expansion_context,
+    template_fields_that_do_not_depend_on_the_ingest,
 };
 use crate::sample;
 use crate::shooting_info::read_shooting_info;
@@ -206,13 +206,13 @@ impl State {
         let Some(fields) = self.metadata.fields(record.id) else {
             return;
         };
-        let expected = apply_template(
+        let expected = template_fields_that_do_not_depend_on_the_ingest(
             template,
-            &MetadataFields::default(),
-            &expansion_context(record, fields),
-            Some(self.codes.set()),
+            self.codes.set(),
+            record,
+            fields,
         );
-        self.template_values.insert(record.id, expected.fields);
+        self.template_values.insert(record.id, expected);
     }
 
     fn read_shooting_info_of(&mut self, index: usize) {

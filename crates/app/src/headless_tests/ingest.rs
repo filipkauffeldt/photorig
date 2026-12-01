@@ -760,3 +760,28 @@ fn quitting_from_the_question_closes_the_dialog() {
     assert_eq!(app.state().overlay, Overlay::None);
     gate.release_everything();
 }
+
+#[test]
+fn ingested_photos_do_not_differ_from_a_template_that_numbers_them() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    let template = shoot.template(LEIPZIG_TEMPLATE);
+    app.runtime.update(|state, _| {
+        state.set_metadata_template(Some(template));
+    });
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    app.type_text("e");
+    app.settle();
+
+    assert_eq!(
+        app.state().current_fields().unwrap().description.as_deref(),
+        Some("NIKON D5 frame 1")
+    );
+    assert!(!app.shows("differs-description"));
+    assert!(!app.shows("differs-city"));
+}
