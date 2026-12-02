@@ -31,6 +31,10 @@ impl State {
             Action::OpenUploadDialog | Action::UploadSelection => {
                 return Some(upload::open_upload_dialog(self));
             }
+            Action::UploadToDefaultDestination => {
+                return Some(self.send_to_default_destination());
+            }
+            Action::ExportSelection => return Some(upload::open_export_dialog(self)),
             _ => return None,
         }
         Some(true)

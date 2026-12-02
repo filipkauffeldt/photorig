@@ -1,0 +1,649 @@
+use cull_core::Rating;
+use cull_transfer::{
+    AuthMethod, Credential, DestinationPreset, Protocol, ResolvedDestination, UploadJob,
+};
+use rune::Key;
+
+use super::*;
+use crate::state::{Overlay, UploadMark, UploadPhase};
+
+fn raw_pair_folder() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, bytes) in [
+        ("a.NEF", b"raw bytes of a".as_slice()),
+        (
+            "a.jpg",
+            &jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:00", 1),
+        ),
+        ("a.xmp", b"<x:xmpmeta/>"),
+        ("b.NEF", b"raw bytes of b"),
+        ("b.xmp", b"<x:xmpmeta/>"),
+    ] {
+        std::fs::write(folder.path().join(name), bytes).unwrap();
+    }
+    folder
+}
+
+fn ftp_preset(
+    name: &str,
+    host: &str,
+    port: Option<u16>,
+    auto_send_tagged: bool,
+    include_xmp_sidecar: bool,
+) -> DestinationPreset {
+    DestinationPreset {
+        name: name.into(),
+        protocol: Protocol::Ftp,
+        host: host.into(),
+        port,
+        user: "photographer".into(),
+        remote_directory: "/incoming".into(),
+        passive_mode: true,
+        auth: AuthMethod::Password,
+        auto_send_tagged,
+        include_xmp_sidecar,
+        default_destination: false,
+        pinned_certificate: None,
+    }
+}
+
+fn job_names(app: &Harness) -> Vec<String> {
+    app.state()
+        .uploads
+        .jobs()
+        .iter()
+        .map(|job| job.file_name.clone())
+        .collect()
+}
+
+fn scroll_upload_settings_down(app: &mut Harness) {
+    let rect = app
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("upload-settings"))
+        .unwrap()
+        .rect;
+    let [left, top, width, height] = rect;
+    app.runtime
+        .wheel_xy(left + width / 2.0, top + height / 2.0, 0.0, -320.0);
+    app.settle();
+}
+
+#[test]
+fn upload_presets_are_added_edited_and_removed_and_persist() {
+    let mut app = synthetic(5);
+    app.command_key(',');
+    app.click("tab-upload");
+
+    app.click("preset-add");
+    app.click("preset-name");
+    app.type_text("agency");
+    app.click("preset-host");
+    app.type_text("ftp.example");
+    app.click("preset-user");
+    app.type_text("photographer");
+    scroll_upload_settings_down(&mut app);
+    app.click("preset-save");
+
+    let saved = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
+    assert!(saved.contains("ftp.example"), "{saved}");
+    assert!(saved.contains("protocol = \"ftp\""), "{saved}");
+
+    app.click("preset-edit0");
+    app.click("preset-host");
+    app.type_text("2");
+    scroll_upload_settings_down(&mut app);
+    app.click("preset-save");
+
+    let presets = &app.state().upload_presets.presets;
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].host, "ftp.example2");
+    assert_eq!(presets[0].name, "agency");
+
+    let config = app.config;
+    let reopened = launch_with_config(Options::default(), config);
+    let presets = &reopened.state().upload_presets.presets;
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].host, "ftp.example2");
+
+    let mut reopened = reopened;
+    reopened.command_key(',');
+    reopened.click("tab-upload");
+    reopened.click("preset-remove0");
+
+    assert!(reopened.state().upload_presets.presets.is_empty());
+}
+
+#[test]
+fn the_upload_dialog_enqueues_the_raw_and_its_sidecar_for_the_selection() {
+    let folder = raw_pair_folder();
+    let mut app = launch(Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    });
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, true)];
+    });
+
+    app.command_key('a');
+    app.key_with(Key::Command('u'), alt_command());
+
+    assert!(app.shows("upload-dialog"));
+    app.click("upload-rename");
+    app.type_text("{filenamebase}-final");
+    app.click("upload-send");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(
+        job_names(&app),
+        ["a-final.NEF", "a-final.xmp", "b-final.NEF", "b-final.xmp",]
+    );
+    assert_eq!(app.state().uploads.unfinished_count(), 4);
+    assert!(
+        app.state()
+            .uploads
+            .jobs()
+            .iter()
+            .all(|job| job.destination_name == "agency")
+    );
+}
+
+#[test]
+fn choosing_the_jpeg_of_a_pair_sends_the_companion_without_a_sidecar() {
+    let folder = raw_pair_folder();
+    let mut app = launch(Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    });
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, true)];
+    });
+
+    app.select_photo(0);
+    app.key_with(Key::Command('u'), alt_command());
+    app.click_text("JPEG");
+    app.click("upload-send");
+
+    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert!(
+        app.state()
+            .uploads
+            .jobs()
+            .iter()
+            .all(|job| !job.file_name.ends_with(".xmp"))
+    );
+}
+
+#[test]
+fn the_uploads_panel_follows_queue_events() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ]);
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(server_root.path().join("incoming")).unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+
+    app.runtime.update(|state, _| {
+        for (photo, name) in [(0, "a.jpg"), (1, "b.jpg")] {
+            state.uploads.enqueue(
+                photo,
+                UploadJob {
+                    local_path: folder.path().join(name),
+                    destination: password_destination(server.address),
+                    remote_file_name: None,
+                },
+                name.into(),
+                "agency".into(),
+                None,
+            );
+        }
+    });
+
+    app.wait_until("uploads succeed", |state| {
+        state.uploads.jobs().len() == 2
+            && state
+                .uploads
+                .jobs()
+                .iter()
+                .all(|job| job.phase == UploadPhase::Succeeded)
+    });
+    assert!(app.state().uploads.unfinished_count() == 0);
+    let uploaded = std::fs::read(server_root.path().join("incoming/a.jpg")).unwrap();
+    assert_eq!(
+        uploaded,
+        std::fs::read(folder.path().join("a.jpg")).unwrap()
+    );
+
+    app.click("nav-uploads");
+    assert!(app.shows("uploads-panel"));
+    assert!(app.shows_text("sent"));
+
+    let refusing_root = tempfile::tempdir().unwrap();
+    let refusing = super::ftp_server::ScriptedFtpServer::spawn(
+        refusing_root.path(),
+        super::ftp_server::ServerBehavior {
+            refuse_login: true,
+            ..super::ftp_server::ServerBehavior::default()
+        },
+    );
+    app.runtime.update(|state, _| {
+        state.uploads.enqueue(
+            0,
+            UploadJob {
+                local_path: folder.path().join("a.jpg"),
+                destination: password_destination(refusing.address),
+                remote_file_name: None,
+            },
+            "a.jpg".into(),
+            "agency".into(),
+            None,
+        );
+    });
+
+    app.wait_until("the failed job shows its reason", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.phase == UploadPhase::Failed)
+    });
+    let failed = app
+        .state()
+        .uploads
+        .jobs()
+        .iter()
+        .find(|job| job.phase == UploadPhase::Failed)
+        .unwrap();
+    assert!(
+        failed
+            .failure
+            .as_deref()
+            .unwrap_or_default()
+            .contains("login refused"),
+        "{:?}",
+        failed.failure
+    );
+    assert!(app.shows_text("Retry"));
+}
+
+#[test]
+fn a_running_upload_can_be_canceled() {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior {
+            read_delay: std::time::Duration::from_millis(20),
+            ..super::ftp_server::ServerBehavior::default()
+        },
+    );
+    let big: Vec<u8> = (0..512 * 1024).map(|byte| byte as u8).collect();
+    let big_path = folder.path().join("big.jpg");
+    std::fs::write(&big_path, &big).unwrap();
+
+    let mut enqueued: Vec<cull_transfer::JobId> = Vec::new();
+    app.runtime.update(|state, _| {
+        let job_id = state.uploads.enqueue(
+            0,
+            UploadJob {
+                local_path: big_path.clone(),
+                destination: password_destination(server.address),
+                remote_file_name: Some("big.jpg".into()),
+            },
+            "big.jpg".into(),
+            "agency".into(),
+            None,
+        );
+        enqueued.push(job_id);
+    });
+    app.wait_until("the upload is sending", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.phase == UploadPhase::Sending)
+    });
+
+    let job_id = enqueued[0];
+    app.click("nav-uploads");
+    app.click(&format!("job{}-cancel", job_id.0));
+
+    app.wait_until("the upload is canceled", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.phase == UploadPhase::Canceled)
+    });
+}
+
+#[test]
+fn tagging_a_photo_auto_sends_to_the_preset_that_asks_for_it() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ]);
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), true, false)];
+    });
+
+    app.type_text("t");
+
+    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert!(
+        app.state()
+            .uploads
+            .jobs()
+            .iter()
+            .all(|job| job.destination_name == "agency")
+    );
+
+    app.type_text("t");
+
+    assert_eq!(job_names(&app), ["a.jpg"]);
+}
+
+#[test]
+fn export_copies_the_selection_with_a_rename_and_a_resized_jpeg() {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let mut app = open(&folder);
+    let target = tempfile::tempdir().unwrap();
+
+    app.key_with(Key::Command('e'), shift_command());
+    app.click("export-browse");
+    app.runtime
+        .resolve_file_dialog(Some(target.path().to_owned()))
+        .unwrap();
+    app.settle();
+    app.click("export-rename");
+    app.type_text("{filenamebase}-copy");
+    app.click("export-resize");
+    app.type_text("24");
+    app.click("export-run");
+
+    app.wait_until("the export finishes", |state| {
+        state
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.message.starts_with("Exported"))
+    });
+    let exported = std::fs::read(target.path().join("a-copy.jpg")).unwrap();
+    let decoded = cull_preview::decode_jpeg(&exported, None).unwrap();
+    assert_eq!(decoded.width.max(decoded.height), 24);
+    assert!(
+        cull_meta::read_jpeg_segments(&mut &exported[..])
+            .unwrap()
+            .xmp_packet()
+            .is_some()
+    );
+}
+
+fn default_marked(mut preset: DestinationPreset) -> DestinationPreset {
+    preset.default_destination = true;
+    preset
+}
+
+fn two_photo_library() -> TempDir {
+    photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ])
+}
+
+fn element_rect(app: &Harness, key: &str) -> [f32; 4] {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"))
+        .rect
+}
+
+fn overlay_is_open(app: &Harness) -> bool {
+    app.state().overlay != Overlay::None
+}
+
+#[test]
+fn ctrl_u_sends_the_selection_to_the_default_preset_without_any_overlay() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets = vec![
+            ftp_preset("agency", "127.0.0.1", Some(1), false, false),
+            default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
+        ];
+    });
+    app.command_key('a');
+
+    app.command_key('u');
+
+    assert!(!overlay_is_open(&app));
+    assert!(!app.shows("upload-dialog"));
+    assert_eq!(job_names(&app), ["a.jpg", "b.jpg"]);
+    assert!(
+        app.state()
+            .uploads
+            .jobs()
+            .iter()
+            .all(|job| job.destination_name == "wire")
+    );
+    assert_eq!(app.state().uploads.unfinished_count(), 2);
+}
+
+#[test]
+fn culling_keys_keep_working_while_an_upload_runs_with_the_job_list_open() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    app.command_key('a');
+    app.command_key('u');
+    app.click("nav-uploads");
+    assert!(app.shows("uploads-panel"));
+
+    app.press(Key::Right);
+    app.type_text("t");
+    app.type_text("3");
+
+    assert!(app.shows("uploads-panel"));
+    assert!(!overlay_is_open(&app));
+    assert_eq!(app.state().uploads.unfinished_count(), 2);
+    let record = &app.state().records[1];
+    assert_eq!((record.tagged, record.rating), (true, Rating(3)));
+    assert_eq!(app.state().cursor, 1);
+}
+
+#[test]
+fn the_job_list_opens_inside_the_sidebar_and_toggles_from_the_uploads_row() {
+    let mut app = synthetic(5);
+    let grid_width_before = app.runtime.find("sidebar").map(|_| {
+        app.state()
+            .panel_length(crate::settings::PanelEdge::Sidebar)
+    });
+
+    app.click("nav-uploads");
+    assert!(app.shows("uploads-panel"));
+    assert!(!overlay_is_open(&app));
+    let sidebar = element_rect(&app, "sidebar");
+    let list = element_rect(&app, "uploads-panel");
+    assert!(list[0] >= sidebar[0] && list[0] + list[2] <= sidebar[0] + sidebar[2]);
+    assert_eq!(
+        Some(
+            app.state()
+                .panel_length(crate::settings::PanelEdge::Sidebar)
+        ),
+        grid_width_before
+    );
+
+    app.click("nav-uploads");
+    assert!(!app.shows("uploads-panel"));
+}
+
+#[test]
+fn queued_photos_carry_a_sending_mark_until_the_upload_is_canceled() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    let first_photo = app.state().records[0].id;
+
+    app.command_key('u');
+
+    assert_eq!(
+        app.state().uploads.mark_of(first_photo),
+        Some(UploadMark::Sending)
+    );
+    let job = app.state().uploads.jobs()[0].job;
+    app.runtime.update(|state, _| state.cancel_upload_job(job));
+    app.wait_until("the mark is cleared", |state| {
+        state.uploads.mark_of(first_photo).is_none()
+    });
+}
+
+#[test]
+fn ctrl_u_opens_the_upload_dialog_when_there_is_no_preset_yet() {
+    let mut app = synthetic(5);
+
+    app.command_key('u');
+
+    assert_eq!(app.state().overlay, Overlay::UploadDialog);
+    assert!(app.shows("upload-add-destination"));
+    assert!(app.state().uploads.jobs().is_empty());
+}
+
+#[test]
+fn the_sidebar_send_button_sends_to_the_default_without_opening_the_job_list() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+
+    app.click("uploads-send");
+
+    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert!(!app.shows("uploads-panel"));
+    assert!(!overlay_is_open(&app));
+}
+
+#[test]
+fn the_marked_default_wins_over_the_last_used_destination() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets = vec![
+            default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
+            ftp_preset("agency", "127.0.0.1", Some(1), false, false),
+        ];
+        state.settings.uploads.last_destination = Some("agency".into());
+    });
+
+    app.command_key('u');
+
+    assert_eq!(app.state().uploads.jobs()[0].destination_name, "wire");
+}
+
+#[test]
+fn without_a_marked_default_ctrl_u_uses_the_last_used_destination() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets = vec![
+            ftp_preset("wire", "127.0.0.1", Some(1), false, false),
+            ftp_preset("agency", "127.0.0.1", Some(1), false, false),
+        ];
+        state.settings.uploads.last_destination = Some("agency".into());
+    });
+
+    app.command_key('u');
+
+    assert_eq!(app.state().uploads.jobs()[0].destination_name, "agency");
+}
+
+#[test]
+fn ctrl_u_reuses_the_rename_and_resize_options_last_sent_from_the_dialog() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    app.key_with(Key::Command('u'), alt_command());
+    app.click("upload-rename");
+    app.type_text("{filenamebase}-final");
+    app.click("upload-send");
+    assert_eq!(job_names(&app), ["a-final.jpg"]);
+
+    app.press(Key::Right);
+    app.command_key('u');
+
+    assert_eq!(job_names(&app), ["a-final.jpg", "b-final.jpg"]);
+}
+
+#[test]
+fn marking_a_preset_as_default_unmarks_the_previous_default() {
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets = vec![
+            default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
+            ftp_preset("agency", "127.0.0.1", Some(1), false, false),
+        ];
+    });
+
+    app.command_key(',');
+    app.click("tab-upload");
+    app.click("preset-edit1");
+    app.runtime.update(|state, _| state.toggle_preset_default());
+    app.runtime.update(|state, _| state.save_preset_draft());
+
+    let defaults: Vec<&str> = app
+        .state()
+        .upload_presets
+        .presets
+        .iter()
+        .filter(|preset| preset.default_destination)
+        .map(|preset| preset.name.as_str())
+        .collect();
+    assert_eq!(defaults, ["agency"]);
+    let saved = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
+    assert!(saved.contains("default-destination = true"), "{saved}");
+}
+
+fn password_destination(address: std::net::SocketAddr) -> ResolvedDestination {
+    ResolvedDestination {
+        protocol: Protocol::Ftp,
+        host: "127.0.0.1".into(),
+        port: address.port(),
+        username: "photographer".into(),
+        remote_directory: "/incoming".into(),
+        passive_mode: true,
+        credential: Credential::Password("correct horse".into()),
+        pinned_certificate: None,
+    }
+}
+
+impl Harness {
+    fn select_photo(&mut self, index: usize) {
+        self.runtime.update(|state, transaction| {
+            state.select(index);
+            transaction.instant();
+        });
+        self.settle();
+    }
+}

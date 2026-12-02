@@ -3,6 +3,7 @@ mod general;
 mod ingest;
 mod keyboard;
 mod metadata;
+mod upload;
 
 use rune::{El, Icon, Tx, col, el, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
@@ -100,7 +101,7 @@ fn tab_page(state: &State) -> El {
         SettingsTab::Editor => page.child(editor::editor_settings(state)),
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state)),
         SettingsTab::Ingest => page.child(ingest::ingest_settings(state)),
-        SettingsTab::Upload => page,
+        SettingsTab::Upload => page.child(upload::upload_settings(state)),
     }
 }
 

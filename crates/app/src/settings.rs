@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,31 @@ pub(crate) struct Settings {
     pub(crate) panels: Panels,
     pub(crate) editor: ExternalEditor,
     pub(crate) ingest: IngestDefaults,
+    pub(crate) uploads: UploadPreferences,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct UploadPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_destination: Option<String>,
+    pub(crate) pair_file: PairFile,
+    pub(crate) options: BTreeMap<String, SavedUploadOptions>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SavedUploadOptions {
+    pub(crate) rename_template: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) resize_long_edge: Option<u32>,
+}
+
+impl SavedUploadOptions {
+    pub(crate) fn rename(&self) -> Option<String> {
+        let trimmed = self.rename_template.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

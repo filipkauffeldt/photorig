@@ -36,3 +36,8 @@ pub(crate) fn connect_transport(
         )?)),
     }
 }
+
+pub fn test_connection(destination: &ResolvedDestination, connect_timeout: Duration) -> Result<()> {
+    let mut transport = connect_transport(destination, connect_timeout, None)?;
+    transport.ensure_remote_directory(&destination.remote_directory)
+}

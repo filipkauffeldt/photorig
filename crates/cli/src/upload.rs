@@ -317,6 +317,9 @@ fn run_preset_command(command: PresetsCommand) -> Result<()> {
                 user,
                 remote_directory,
                 passive_mode: !active,
+                auto_send_tagged: false,
+                include_xmp_sidecar: false,
+                default_destination: false,
                 auth,
                 pinned_certificate: None,
             };

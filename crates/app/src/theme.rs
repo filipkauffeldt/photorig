@@ -222,6 +222,11 @@ pub(crate) mod size {
     pub(crate) const SEGMENTED_RADIUS: f32 = 8.0;
     pub(crate) const SEGMENT_PAD: f32 = 11.0;
     pub(crate) const SEGMENT_INSET: f32 = 2.0;
+
+    pub(crate) const UPLOAD_DIALOG: (f32, f32) = (420.0, 340.0);
+    pub(crate) const UPLOADS_LIST_MAX_HEIGHT: f32 = 180.0;
+    pub(crate) const UPLOADS_LIST_STATE_WIDTH: f32 = 90.0;
+    pub(crate) const EXPORT_DIALOG: (f32, f32) = (420.0, 300.0);
 }
 
 pub(crate) mod space {

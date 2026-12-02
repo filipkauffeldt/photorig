@@ -1,9 +1,12 @@
 use cull_core::Action;
+use cull_transfer::Protocol;
 use rune::{Chord, KeyEvent, TextEdit, Tx};
+use rune_kit::NumberFieldState;
 
 use super::State;
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
+use crate::settings::{PairFile, SavedUploadOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Overlay {
@@ -16,6 +19,8 @@ pub(crate) enum Overlay {
     ConfirmDelete,
     Rename,
     ShiftTime,
+    UploadDialog,
+    Export,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,6 +52,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) action_search: TextEdit,
     pub(crate) editor_command: TextEdit,
     pub(crate) editor_arguments: TextEdit,
+    pub(crate) upload: UploadSettingsWindow,
 }
 
 impl Default for SettingsWindow {
@@ -57,7 +63,158 @@ impl Default for SettingsWindow {
             action_search: TextEdit::new(""),
             editor_command: TextEdit::new(""),
             editor_arguments: TextEdit::new(""),
+            upload: UploadSettingsWindow::default(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) enum ConnectionTest {
+    #[default]
+    Idle,
+    Running,
+    Connected,
+    Failed(String),
+}
+
+pub(crate) struct UploadSettingsWindow {
+    pub(crate) draft: PresetDraft,
+    pub(crate) editing: bool,
+}
+
+impl Default for UploadSettingsWindow {
+    fn default() -> Self {
+        Self {
+            draft: PresetDraft::blank(),
+            editing: false,
+        }
+    }
+}
+
+pub(crate) struct PresetDraft {
+    pub(crate) original_name: Option<String>,
+    pub(crate) name: TextEdit,
+    pub(crate) protocol: Protocol,
+    pub(crate) host: TextEdit,
+    pub(crate) port: NumberFieldState,
+    pub(crate) user: TextEdit,
+    pub(crate) password: TextEdit,
+    pub(crate) key_file: TextEdit,
+    pub(crate) remote_directory: TextEdit,
+    pub(crate) passive_mode: bool,
+    pub(crate) auto_send_tagged: bool,
+    pub(crate) include_xmp_sidecar: bool,
+    pub(crate) default_destination: bool,
+    pub(crate) test: ConnectionTest,
+}
+
+impl PresetDraft {
+    pub(crate) fn blank() -> Self {
+        Self {
+            original_name: None,
+            name: TextEdit::new(""),
+            protocol: Protocol::Ftp,
+            host: TextEdit::new(""),
+            port: NumberFieldState::empty(),
+            user: TextEdit::new(""),
+            password: TextEdit::new(""),
+            key_file: TextEdit::new(""),
+            remote_directory: TextEdit::new(""),
+            passive_mode: true,
+            auto_send_tagged: false,
+            include_xmp_sidecar: false,
+            default_destination: false,
+            test: ConnectionTest::Idle,
+        }
+    }
+
+    pub(crate) fn editing(preset: &cull_transfer::DestinationPreset) -> Self {
+        let key_file_path = match &preset.auth {
+            cull_transfer::AuthMethod::KeyFile { path } => path.clone(),
+            cull_transfer::AuthMethod::Password => String::new(),
+        };
+        Self {
+            original_name: Some(preset.name.clone()),
+            name: TextEdit::new(&preset.name),
+            protocol: preset.protocol,
+            host: TextEdit::new(&preset.host),
+            port: NumberFieldState::new(preset.port.map(f64::from)),
+            user: TextEdit::new(&preset.user),
+            password: TextEdit::new(""),
+            key_file: TextEdit::new(&key_file_path),
+            remote_directory: TextEdit::new(&preset.remote_directory),
+            passive_mode: preset.passive_mode,
+            auto_send_tagged: preset.auto_send_tagged,
+            include_xmp_sidecar: preset.include_xmp_sidecar,
+            default_destination: preset.default_destination,
+            test: ConnectionTest::Idle,
+        }
+    }
+}
+
+pub(crate) struct UploadDialog {
+    pub(crate) destination: Option<String>,
+    pub(crate) destination_open: bool,
+    pub(crate) pair_file: PairFile,
+    pub(crate) rename: TextEdit,
+    pub(crate) resize: NumberFieldState,
+}
+
+impl UploadDialog {
+    pub(crate) fn remembered(
+        destination: Option<String>,
+        pair_file: PairFile,
+        options: &SavedUploadOptions,
+    ) -> Self {
+        Self {
+            destination,
+            destination_open: false,
+            pair_file,
+            rename: TextEdit::new(&options.rename_template),
+            resize: NumberFieldState::new(options.resize_long_edge.map(f64::from)),
+        }
+    }
+
+    pub(crate) fn use_options(&mut self, options: &SavedUploadOptions) {
+        self.rename = TextEdit::new(&options.rename_template);
+        self.resize = NumberFieldState::new(options.resize_long_edge.map(f64::from));
+    }
+
+    pub(crate) fn options(&self) -> SavedUploadOptions {
+        SavedUploadOptions {
+            rename_template: self.rename.text.trim().to_owned(),
+            resize_long_edge: self.resize_long_edge(),
+        }
+    }
+
+    pub(crate) fn resize_long_edge(&self) -> Option<u32> {
+        self.resize
+            .as_i64()
+            .and_then(|edge| u32::try_from(edge).ok())
+    }
+}
+
+pub(crate) struct ExportDialog {
+    pub(crate) folder: Option<std::path::PathBuf>,
+    pub(crate) rename: TextEdit,
+    pub(crate) resize: NumberFieldState,
+}
+
+impl Default for ExportDialog {
+    fn default() -> Self {
+        Self {
+            folder: None,
+            rename: TextEdit::new(""),
+            resize: NumberFieldState::empty(),
+        }
+    }
+}
+
+impl ExportDialog {
+    pub(crate) fn resize_long_edge(&self) -> Option<u32> {
+        self.resize
+            .as_i64()
+            .and_then(|edge| u32::try_from(edge).ok())
     }
 }
 
@@ -71,6 +228,31 @@ impl State {
             editor_arguments: TextEdit::new(&self.settings.editor.arguments),
             ..SettingsWindow::default()
         };
+    }
+
+    pub(crate) fn open_upload_dialog(&mut self) -> bool {
+        if self.focused_index().is_none() {
+            return false;
+        }
+        let destination = self.default_destination_name();
+        let options = self.saved_upload_options(destination.as_deref());
+        let pair_file = self.settings.uploads.pair_file;
+        self.overlay = Overlay::UploadDialog;
+        self.upload_dialog = UploadDialog::remembered(destination, pair_file, &options);
+        true
+    }
+
+    pub(crate) fn toggle_uploads_panel(&mut self) {
+        self.uploads_panel_open = !self.uploads_panel_open;
+    }
+
+    pub(crate) fn open_export_dialog(&mut self) -> bool {
+        if self.focused_index().is_none() {
+            return false;
+        }
+        self.overlay = Overlay::Export;
+        self.export_dialog = ExportDialog::default();
+        true
     }
 
     pub(crate) fn show_settings_tab(&mut self, tab: SettingsTab) {

@@ -1,14 +1,14 @@
 use cull_core::Action;
 use rune::{El, Icon, Tx, col, icon, row, spacer, text};
-use rune_kit::{IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
-use super::cards;
 use super::marks::grouped_thousands;
+use super::{cards, uploads_list};
 use crate::settings::PanelEdge;
 use crate::state::{Overlay, RecentFolder, State};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::upload::queued_upload_count;
+use crate::upload::{queued_upload_count, sending_fraction};
 
 pub(super) fn sidebar(state: &State) -> El {
     col()
@@ -62,18 +62,51 @@ fn navigation(state: &State) -> [El; 3] {
         None,
         Action::Search,
     );
-    let uploads = action_row(
-        "nav-uploads",
-        &icons::ARROW_UP,
-        "Uploads",
-        queued_upload_count(state).map(photo_count),
-        Action::OpenUploadDialog,
-    );
     [
         highlighted(ingest, state.overlay == Overlay::Ingest),
         highlighted(search, state.search.open),
-        uploads,
+        uploads_row(state),
     ]
+}
+
+fn uploads_row(state: &State) -> El {
+    let trailing = row()
+        .gap(space::S)
+        .center_y()
+        .children(queued_upload_count(state).map(photo_count))
+        .child(send_button());
+    let uploads = navigation_row(&icons::ARROW_UP, "Uploads", Some(trailing))
+        .key("nav-uploads")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_uploads_panel();
+        });
+    let entry = col()
+        .w_full()
+        .gap(space::XXS)
+        .child(highlighted(uploads, state.uploads_panel_open));
+    let entry = match sending_fraction(state) {
+        Some(fraction) => entry.child(
+            row()
+                .w_full()
+                .px(space::L)
+                .child(cards::progress_line(fraction)),
+        ),
+        None => entry,
+    };
+    entry.children(uploads_list::uploads_list(state))
+}
+
+fn send_button() -> El {
+    Button::new("Send")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Mini)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.apply(Action::UploadToDefaultDestination, transaction);
+        })
+        .build(kit())
+        .key("uploads-send")
 }
 
 fn action_row(

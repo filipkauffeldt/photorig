@@ -57,6 +57,12 @@ pub struct DestinationPreset {
     pub auth: AuthMethod,
     #[serde(default)]
     pub pinned_certificate: Option<String>,
+    #[serde(default)]
+    pub auto_send_tagged: bool,
+    #[serde(default)]
+    pub include_xmp_sidecar: bool,
+    #[serde(default)]
+    pub default_destination: bool,
 }
 
 impl DestinationPreset {
@@ -216,6 +222,9 @@ mod tests {
             passive_mode: true,
             auth: AuthMethod::Password,
             pinned_certificate: None,
+            auto_send_tagged: false,
+            include_xmp_sidecar: false,
+            default_destination: false,
         }
     }
 
@@ -272,6 +281,9 @@ mod tests {
             user: "photographer".into(),
             remote_directory: "/incoming".into(),
             passive_mode: true,
+            auto_send_tagged: false,
+            include_xmp_sidecar: false,
+            default_destination: false,
             auth: AuthMethod::KeyFile {
                 path: "/home/photographer/keys/id_ed25519".into(),
             },
@@ -297,6 +309,9 @@ mod tests {
             user: "photographer".into(),
             remote_directory: String::new(),
             passive_mode: true,
+            auto_send_tagged: false,
+            include_xmp_sidecar: false,
+            default_destination: false,
             auth: AuthMethod::KeyFile {
                 path: "~/.ssh/id_ed25519".into(),
             },
@@ -334,6 +349,9 @@ mod tests {
             user: "photographer".into(),
             remote_directory: String::new(),
             passive_mode: true,
+            auto_send_tagged: false,
+            include_xmp_sidecar: false,
+            default_destination: false,
             auth: AuthMethod::KeyFile {
                 path: "~/.ssh/id_ed25519".into(),
             },

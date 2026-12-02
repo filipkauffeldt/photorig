@@ -1,6 +1,8 @@
-use cull_core::ColorLabel;
+use cull_core::{ColorLabel, ImageId};
 use rune::{El, Icon, TextStyle, el, icon, row, text};
+use rune_theme_opencode::icons;
 
+use crate::state::{State, UploadMark};
 use crate::theme::{self, colors, size, type_};
 pub(super) use crate::view_text::grouped_thousands;
 
@@ -32,6 +34,26 @@ pub(super) fn tag_square(tagged: bool) -> El {
         true => square.fill(colors().text),
         false => square.border(size::TAG_BORDER, colors().dim),
     }
+}
+
+pub(super) fn upload_mark(mark: UploadMark, small: bool) -> El {
+    let side = match small {
+        true => size::STRIP_DOT + 3.0,
+        false => 10.0,
+    };
+    let ink = match mark {
+        UploadMark::Sent => colors().text,
+        UploadMark::Sending => colors().muted,
+        UploadMark::Failed => colors().dim,
+    };
+    icon(&icons::ARROW_UP, side).color(ink)
+}
+
+pub(super) fn upload_mark_of(state: &State, photo: ImageId, small: bool) -> Option<El> {
+    state
+        .uploads
+        .mark_of(photo)
+        .map(|mark| upload_mark(mark, small))
 }
 
 pub(super) fn rating_stars(rating: u8) -> El {

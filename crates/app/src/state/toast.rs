@@ -65,6 +65,23 @@ impl State {
         });
     }
 
+    pub(crate) fn show_problem(&mut self, message: String) {
+        eprintln!("{message}");
+        self.toast = Some(Toast {
+            message,
+            undo: None,
+            expires_at: None,
+        });
+    }
+
+    pub(crate) fn show_message(&mut self, message: String) {
+        self.toast = Some(Toast {
+            message,
+            undo: None,
+            expires_at: None,
+        });
+    }
+
     pub(crate) fn expire_toast(&mut self, now: f64, transaction: &mut Tx) -> bool {
         let Some(toast) = &mut self.toast else {
             return false;

@@ -1,12 +1,15 @@
 mod culling;
 mod filters;
 mod folders;
+#[path = "ftp_server.rs"]
+mod ftp_server;
 mod ingest;
 mod metadata;
 mod panels;
 mod scaling;
 mod selection;
 mod settings;
+mod upload;
 mod views;
 
 use std::path::PathBuf;
@@ -83,6 +86,20 @@ fn command() -> Mods {
         ctrl: !cfg!(target_os = "macos"),
         logo: cfg!(target_os = "macos"),
         ..Mods::default()
+    }
+}
+
+fn alt_command() -> Mods {
+    Mods {
+        alt: true,
+        ..command()
+    }
+}
+
+fn shift_command() -> Mods {
+    Mods {
+        shift: true,
+        ..command()
     }
 }
 
