@@ -244,6 +244,18 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
   the sidebar Uploads row (count + thin progress line) and as a tiny per-photo mark; the list of
   jobs opens as a non-modal side panel or popover only when clicked. Culling continues
   uninterrupted. The dialog below is only for choosing a different destination or options.
+- **Send options** (Photo Mechanic's uploader as the reference), saved per destination and used by
+  both ⌘U and the dialog, which shows them grouped (Destination / Transmit / Operations):
+  - **If the file exists on the server:** Replace / Skip / Rename uniquely.
+  - **Transmit:** Original, or Saved as JPEG with a quality slider and an optional "limit file
+    size to N MB" (re-encode down until it fits). RAW+JPEG: both / RAW only / JPEG only.
+    Send WAV voice memos (off by default).
+  - **Image processing** (only for Saved as JPEG): apply the crop (`crs:` crop, as the crop
+    preview reads it), optional resize (off by default).
+  - **Apply a metadata template** to the transmitted copy only (originals untouched).
+  - **Rename as** a `{variables}` template, with a `{seq}` counter per destination.
+  - **Save a copy of transmitted photos** in a subfolder (default `sent`) or a chosen folder.
+  - **Upload log** to a chosen folder (one line per file: time, destination, name, result).
 - **Upload dialog** (⌘⌥U): destination preset picker, the selection count, rename/resize
   options, Send. Progress goes to the sidebar's Uploads row and never blocks culling.
 
