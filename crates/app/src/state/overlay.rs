@@ -4,6 +4,7 @@ use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
 use super::State;
+use super::resize_choice::ResizeChoice;
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::settings::{PairFile, SavedUploadOptions};
@@ -157,7 +158,7 @@ pub(crate) struct UploadDialog {
     pub(crate) destination_open: bool,
     pub(crate) pair_file: PairFile,
     pub(crate) rename: TextEdit,
-    pub(crate) resize: NumberFieldState,
+    pub(crate) resize: ResizeChoice,
 }
 
 impl UploadDialog {
@@ -171,33 +172,27 @@ impl UploadDialog {
             destination_open: false,
             pair_file,
             rename: TextEdit::new(&options.rename_template),
-            resize: NumberFieldState::new(options.resize_long_edge.map(f64::from)),
+            resize: ResizeChoice::remembered(options.resize_long_edge),
         }
     }
 
     pub(crate) fn use_options(&mut self, options: &SavedUploadOptions) {
         self.rename = TextEdit::new(&options.rename_template);
-        self.resize = NumberFieldState::new(options.resize_long_edge.map(f64::from));
+        self.resize = ResizeChoice::remembered(options.resize_long_edge);
     }
 
     pub(crate) fn options(&self) -> SavedUploadOptions {
         SavedUploadOptions {
             rename_template: self.rename.text.trim().to_owned(),
-            resize_long_edge: self.resize_long_edge(),
+            resize_long_edge: self.resize.pixels(),
         }
-    }
-
-    pub(crate) fn resize_long_edge(&self) -> Option<u32> {
-        self.resize
-            .as_i64()
-            .and_then(|edge| u32::try_from(edge).ok())
     }
 }
 
 pub(crate) struct ExportDialog {
     pub(crate) folder: Option<std::path::PathBuf>,
     pub(crate) rename: TextEdit,
-    pub(crate) resize: NumberFieldState,
+    pub(crate) resize: ResizeChoice,
 }
 
 impl Default for ExportDialog {
@@ -205,16 +200,8 @@ impl Default for ExportDialog {
         Self {
             folder: None,
             rename: TextEdit::new(""),
-            resize: NumberFieldState::empty(),
+            resize: ResizeChoice::off(),
         }
-    }
-}
-
-impl ExportDialog {
-    pub(crate) fn resize_long_edge(&self) -> Option<u32> {
-        self.resize
-            .as_i64()
-            .and_then(|edge| u32::try_from(edge).ok())
     }
 }
 

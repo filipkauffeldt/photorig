@@ -1,7 +1,8 @@
 use rune::{El, Tx, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, NumberField, TextInput};
+use rune_kit::{Button, ButtonVariant, TextInput};
 
 use super::dialog_header;
+use super::resize_control::{ResizeControl, resize_control};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -76,16 +77,12 @@ fn rename_field(state: &State) -> El {
 }
 
 fn resize_field(state: &State) -> El {
-    let input = NumberField::new(&state.export_dialog.resize)
-        .label("Resize long edge")
-        .placeholder("off")
-        .integer()
-        .max(10_000.0)
-        .suffix("px")
-        .width(None)
-        .on_edit(|state: &mut State| &mut state.export_dialog.resize)
-        .build(kit());
-    el().key("export-resize").grow(1.0).min_w(0.0).child(input)
+    resize_control(ResizeControl {
+        choice: &state.export_dialog.resize,
+        edit: |state| &mut state.export_dialog.resize,
+        toggle_key: "export-resize-toggle",
+        field_key: "export-resize",
+    })
 }
 
 fn export_row(state: &State) -> El {

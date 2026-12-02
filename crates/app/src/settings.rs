@@ -357,6 +357,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upload_options_default_to_no_resize() {
+        assert_eq!(SavedUploadOptions::default().resize_long_edge, None);
+        let settings: Settings =
+            toml::from_str("[uploads.options.agency]\nrename_template = \"{filenamebase}\"\n")
+                .unwrap();
+        assert_eq!(settings.uploads.options["agency"].resize_long_edge, None);
+        assert!(Settings::default().uploads.options.is_empty());
+    }
+
+    #[test]
     fn settings_round_trip_through_toml() {
         let mut settings = Settings::default();
         settings.general.auto_advance = true;

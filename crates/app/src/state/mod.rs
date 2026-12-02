@@ -22,6 +22,7 @@ mod order;
 mod overlay;
 mod placeholders;
 mod preferences;
+mod resize_choice;
 mod rotation;
 mod search;
 mod selection;
@@ -66,6 +67,7 @@ pub(crate) use overlay::{
     UploadDialog,
 };
 pub(crate) use placeholders::{Placeholder, Placeholders};
+pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;

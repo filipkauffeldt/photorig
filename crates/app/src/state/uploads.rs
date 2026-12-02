@@ -215,6 +215,11 @@ impl Uploads {
         self.job_photos.get(&job).copied()
     }
 
+    #[cfg(test)]
+    pub(crate) fn staged_file_count(&self) -> usize {
+        self.temporary_files.len()
+    }
+
     pub(crate) fn clear_sending_mark(&mut self, photo: ImageId) {
         if self.marks.get(&photo) == Some(&UploadMark::Sending) {
             self.marks.remove(&photo);

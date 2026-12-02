@@ -1,8 +1,8 @@
 mod cards;
 mod compare;
 mod context_menu;
-mod file_ops;
 mod export;
+mod file_ops;
 mod footer;
 mod grid;
 mod header;
@@ -12,6 +12,7 @@ mod marks;
 mod metadata;
 mod picture;
 mod quit;
+mod resize_control;
 mod resize_handle;
 mod settings;
 mod shortcuts;

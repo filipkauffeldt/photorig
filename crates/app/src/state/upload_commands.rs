@@ -308,7 +308,7 @@ impl State {
             return;
         };
         let rename = template_of(&self.export_dialog.rename.text);
-        let resize = self.export_dialog.resize_long_edge();
+        let resize = self.export_dialog.resize.pixels();
         let pair_file = self.settings.uploads.pair_file;
         let entries: Vec<ExportEntry> = self
             .selected_indices()

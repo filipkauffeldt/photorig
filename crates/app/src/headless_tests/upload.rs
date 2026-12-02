@@ -5,6 +5,7 @@ use cull_transfer::{
 use rune::Key;
 
 use super::*;
+use crate::settings::SavedUploadOptions;
 use crate::state::{Overlay, UploadMark, UploadPhase};
 
 fn raw_pair_folder() -> TempDir {
@@ -368,8 +369,9 @@ fn export_copies_the_selection_with_a_rename_and_a_resized_jpeg() {
     app.settle();
     app.click("export-rename");
     app.type_text("{filenamebase}-copy");
-    app.click("export-resize");
-    app.type_text("24");
+    app.click("export-resize-toggle");
+    app.runtime
+        .update(|state, _| state.export_dialog.resize.long_edge.set_value(Some(24.0)));
     app.click("export-run");
 
     app.wait_until("the export finishes", |state| {
@@ -387,6 +389,121 @@ fn export_copies_the_selection_with_a_rename_and_a_resized_jpeg() {
             .xmp_packet()
             .is_some()
     );
+}
+
+#[test]
+fn the_upload_dialog_resizes_nothing_until_the_resize_switch_is_turned_on() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+
+    app.key_with(Key::Command('u'), alt_command());
+    assert!(!app.shows("upload-resize"));
+    assert_eq!(app.state().upload_dialog.resize.pixels(), None);
+
+    app.click("upload-resize-toggle");
+    assert!(app.shows("upload-resize"));
+    assert_eq!(app.state().upload_dialog.resize.pixels(), Some(2048));
+
+    app.click("upload-resize-toggle");
+    assert!(!app.shows("upload-resize"));
+    assert_eq!(app.state().upload_dialog.resize.pixels(), None);
+}
+
+#[test]
+fn sending_without_the_resize_switch_uploads_the_original_file_as_is() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    app.key_with(Key::Command('u'), alt_command());
+    app.click("upload-send");
+    app.press(Key::Right);
+
+    app.command_key('u');
+
+    assert_eq!(job_names(&app), ["a.jpg", "b.jpg"]);
+    assert!(
+        app.state().settings.uploads.options["agency"]
+            .resize_long_edge
+            .is_none()
+    );
+    assert_eq!(app.state().uploads.staged_file_count(), 0);
+}
+
+#[test]
+fn ctrl_u_resizes_only_for_a_destination_that_remembers_a_resize() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets = vec![
+            ftp_preset("plain", "127.0.0.1", Some(1), false, false),
+            ftp_preset("small", "127.0.0.1", Some(1), false, false),
+        ];
+        state.settings.uploads.options.insert(
+            "small".into(),
+            SavedUploadOptions {
+                rename_template: String::new(),
+                resize_long_edge: Some(1280),
+            },
+        );
+    });
+
+    app.runtime
+        .update(|state, _| state.choose_upload_destination("small"));
+    assert_eq!(app.state().upload_dialog.resize.pixels(), Some(1280));
+    app.runtime
+        .update(|state, _| state.choose_upload_destination("plain"));
+    assert_eq!(app.state().upload_dialog.resize.pixels(), None);
+}
+
+#[test]
+fn the_export_dialog_resizes_nothing_until_its_resize_switch_is_turned_on() {
+    let mut app = synthetic(5);
+    app.key_with(Key::Command('e'), shift_command());
+
+    assert!(app.shows("export-resize-toggle"));
+    assert!(!app.shows("export-resize"));
+    assert_eq!(app.state().export_dialog.resize.pixels(), None);
+
+    app.click("export-resize-toggle");
+    assert!(app.shows("export-resize"));
+}
+
+#[test]
+fn the_photo_menu_sends_uploads_and_exports_through_the_same_actions() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+
+    open_photo_menu(&mut app);
+    app.click("menu-send");
+    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert!(!overlay_is_open(&app));
+
+    open_photo_menu(&mut app);
+    app.click("menu-upload");
+    assert_eq!(app.state().overlay, Overlay::UploadDialog);
+    app.press(Key::Escape);
+
+    open_photo_menu(&mut app);
+    app.click("menu-export");
+    assert_eq!(app.state().overlay, Overlay::Export);
+}
+
+fn open_photo_menu(app: &mut Harness) {
+    app.runtime.update(|state, transaction| {
+        state.open_photo_menu(0, rune::PointerPress { x: 420.0, y: 150.0 }, transaction);
+    });
+    app.settle();
 }
 
 fn default_marked(mut preset: DestinationPreset) -> DestinationPreset {

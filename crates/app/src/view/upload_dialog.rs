@@ -1,9 +1,8 @@
 use rune::{El, Tx, col, el, row, spacer, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, NumberField, SegmentedControl, Select, TextInput,
-};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Select, TextInput};
 
 use super::dialog_header;
+use super::resize_control::{ResizeControl, resize_control};
 use crate::settings::PairFile;
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
@@ -129,16 +128,12 @@ fn rename_field(state: &State) -> El {
 }
 
 fn resize_field(state: &State) -> El {
-    let input = NumberField::new(&state.upload_dialog.resize)
-        .label("Resize long edge")
-        .placeholder("off")
-        .integer()
-        .max(10_000.0)
-        .suffix("px")
-        .width(None)
-        .on_edit(|state: &mut State| &mut state.upload_dialog.resize)
-        .build(kit());
-    el().key("upload-resize").grow(1.0).min_w(0.0).child(input)
+    resize_control(ResizeControl {
+        choice: &state.upload_dialog.resize,
+        edit: |state| &mut state.upload_dialog.resize,
+        toggle_key: "upload-resize-toggle",
+        field_key: "upload-resize",
+    })
 }
 
 fn send_row(state: &State) -> El {

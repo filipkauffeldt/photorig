@@ -96,6 +96,11 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         ))
         .separator_keyed("menu-files-sep")
         .item(action_item(
+            "menu-send",
+            "Send",
+            Action::UploadToDefaultDestination,
+        ))
+        .item(action_item(
             "menu-upload",
             "Upload…",
             Action::OpenUploadDialog,
