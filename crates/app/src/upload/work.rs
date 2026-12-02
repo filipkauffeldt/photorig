@@ -12,7 +12,7 @@ use rune::Waker;
 
 use crate::facts::{is_jpeg, jpeg_exif};
 use crate::metadata::expansion_context;
-use crate::send::{PlannedFile, embed_in_jpeg, prepare_file};
+use crate::send::{PlannedFile, embed_in_jpeg, prepare_file, save_copy};
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
@@ -50,6 +50,10 @@ pub(crate) enum WorkNotice {
         preset: String,
         outcome: TestOutcome,
     },
+    CopyFailed {
+        file_name: String,
+        reason: String,
+    },
     Exported {
         file_count: usize,
     },
@@ -72,6 +76,7 @@ pub(crate) struct PreparedUpload {
     pub(crate) local_path: PathBuf,
     pub(crate) is_temporary: bool,
     pub(crate) remote_file_name: String,
+    pub(crate) copy_folder: Option<PathBuf>,
 }
 
 pub(crate) struct PrepareUpload {
@@ -112,13 +117,14 @@ pub(crate) fn start_prepare_worker(
 
 fn prepare_each(requests: Receiver<PrepareUpload>, sink: NoticeSink) {
     for request in requests {
-        match prepare_file(&request.planned, request.copy_folder.as_deref()) {
+        match prepare_file(&request.planned) {
             Ok(prepared) => sink.deliver(WorkNotice::Prepared(PreparedUpload {
                 photo: request.photo,
                 target: request.target,
                 local_path: prepared.local_path,
                 is_temporary: prepared.is_temporary,
                 remote_file_name: request.planned.remote_file_name,
+                copy_folder: request.copy_folder,
             })),
             Err(failure) => sink.deliver(WorkNotice::PrepareFailed {
                 photo: request.photo,
@@ -289,6 +295,33 @@ fn export_failure(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
             "cannot write {}: {failure}",
             cull_core::path::display_path(path)
         )
+    }
+}
+
+pub(crate) struct PendingCopy {
+    pub(crate) source: PathBuf,
+    pub(crate) folder: PathBuf,
+    pub(crate) file_name: String,
+    pub(crate) delete_source: bool,
+}
+
+pub(crate) fn save_copy_in_background(copy: PendingCopy, sink: NoticeSink) {
+    let spawned = std::thread::Builder::new()
+        .name("save-copy".into())
+        .spawn(move || {
+            let saved = save_copy(&copy.source, &copy.folder, &copy.file_name);
+            if copy.delete_source {
+                std::fs::remove_file(&copy.source).ok();
+            }
+            if let Err(failure) = saved {
+                sink.deliver(WorkNotice::CopyFailed {
+                    file_name: copy.file_name,
+                    reason: failure.to_string(),
+                });
+            }
+        });
+    if let Err(failure) = spawned {
+        eprintln!("save copy: {failure}");
     }
 }
 

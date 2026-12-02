@@ -53,6 +53,7 @@ fn run() -> Result<(), AppError> {
     if options.bench {
         return bench::run(&options);
     }
+    send::remove_leftovers_from_a_previous_run();
     app::build(&options)?.run();
     Ok(())
 }

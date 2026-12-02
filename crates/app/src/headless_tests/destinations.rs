@@ -394,6 +394,7 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
             destination_name: "agency".to_owned(),
             temporary_file: None,
             log_folder: None,
+            copy_folder: None,
         });
         let refusal = cull_transfer::UploadEvent::Failed {
             job,

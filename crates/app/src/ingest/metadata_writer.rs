@@ -7,9 +7,9 @@ use cull_ingest::{FileForMetadata, MetadataOutput};
 use cull_meta::fields::{self, FieldName};
 use cull_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
-    MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template, decode_iim, embed_metadata,
-    encode_iim_merged, iptc_resources, is_jpeg_path, merge_metadata, new_document, parse_xmp,
-    read_jpeg_segments, read_metadata, serialize_packet,
+    MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template, decode_iim,
+    embed_metadata, encode_iim_merged, iptc_resources, is_jpeg_path, merge_metadata, new_document,
+    parse_xmp, read_jpeg_segments, read_metadata, serialize_packet,
 };
 
 pub(crate) fn apply_template_to_file(

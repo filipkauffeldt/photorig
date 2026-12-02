@@ -59,10 +59,11 @@ fn the_template_is_applied_to_the_copy_and_the_original_stays_as_it_was() {
     let original_bytes = std::fs::read(&original).unwrap();
     let template = template_setting_the_creator(folder.path());
 
-    let prepared = prepare_file(
-        &planned(original.clone(), Content::TemplatedCopy(template), "a.jpg"),
-        None,
-    )
+    let prepared = prepare_file(&planned(
+        original.clone(),
+        Content::TemplatedCopy(template),
+        "a.jpg",
+    ))
     .unwrap();
 
     assert_ne!(prepared.local_path, original);
@@ -93,10 +94,11 @@ fn a_raw_keeps_its_own_sidecar_and_gets_a_templated_one_to_send() {
     let sidecar_bytes = std::fs::read(&sidecar).unwrap();
     let template = template_setting_the_creator(folder.path());
 
-    let prepared = prepare_file(
-        &planned(raw.clone(), Content::TemplatedSidecar(template), "a.xmp"),
-        None,
-    )
+    let prepared = prepare_file(&planned(
+        raw.clone(),
+        Content::TemplatedSidecar(template),
+        "a.xmp",
+    ))
     .unwrap();
 
     let sent = read_photo_metadata(&prepared.local_path).unwrap();
@@ -112,37 +114,12 @@ fn an_unmodified_original_is_sent_from_where_it_is() {
     let folder = tempfile::tempdir().unwrap();
     let original = jpeg_in(folder.path());
 
-    let prepared =
-        prepare_file(&planned(original.clone(), Content::Original, "a.jpg"), None).unwrap();
+    let prepared = prepare_file(&planned(original.clone(), Content::Original, "a.jpg")).unwrap();
 
     assert_eq!(prepared.local_path, original);
     assert!(!prepared.is_temporary);
     discard(&prepared);
     assert!(original.exists());
-}
-
-#[test]
-fn the_copy_saved_next_to_the_photo_is_what_was_transmitted() {
-    let folder = tempfile::tempdir().unwrap();
-    let original = jpeg_in(folder.path());
-    let template = template_setting_the_creator(folder.path());
-    let sent = folder.path().join("sent");
-
-    let prepared = prepare_file(
-        &planned(
-            original.clone(),
-            Content::TemplatedCopy(template),
-            "renamed.jpg",
-        ),
-        Some(&sent),
-    )
-    .unwrap();
-
-    assert_eq!(
-        std::fs::read(sent.join("renamed.jpg")).unwrap(),
-        std::fs::read(&prepared.local_path).unwrap()
-    );
-    discard(&prepared);
 }
 
 #[test]
@@ -154,10 +131,11 @@ fn a_template_that_cannot_be_read_fails_without_leaving_a_temporary_file() {
         ..template_setting_the_creator(folder.path())
     };
 
-    let failure = prepare_file(
-        &planned(original, Content::TemplatedCopy(template), "a.jpg"),
-        None,
-    )
+    let failure = prepare_file(&planned(
+        original,
+        Content::TemplatedCopy(template),
+        "a.jpg",
+    ))
     .unwrap_err();
 
     assert!(failure.to_string().contains("template"));

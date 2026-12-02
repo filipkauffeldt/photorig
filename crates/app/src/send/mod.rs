@@ -9,7 +9,7 @@ mod prepare;
 mod render;
 mod scratch;
 
-pub(crate) use copies::{copy_folder_for, create_without_overwriting};
+pub(crate) use copies::{copy_folder_for, create_without_overwriting, save_copy};
 pub(crate) use log::{LogLine, append_to_upload_log, format_log_line, result_of};
 pub(crate) use metadata::embed_in_jpeg;
 pub(crate) use options::{

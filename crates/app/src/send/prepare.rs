@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use cull_meta::write_photo_metadata;
 
-use super::copies::save_copy;
 use super::error::SendError;
 use super::metadata::{TemplateUse, metadata_to_transmit};
 use super::plan::{Content, PlannedFile};
@@ -15,27 +14,14 @@ pub(crate) struct PreparedFile {
     pub(crate) is_temporary: bool,
 }
 
-pub(crate) fn prepare_file(
-    planned: &PlannedFile,
-    copy_folder: Option<&Path>,
-) -> Result<PreparedFile, SendError> {
-    let prepared = write_transmitted_file(planned)?;
-    if let Some(folder) = copy_folder
-        && let Err(failure) = save_copy(&prepared.local_path, folder, &planned.remote_file_name)
-    {
-        discard(&prepared);
-        return Err(failure);
-    }
-    Ok(prepared)
-}
-
+#[cfg(test)]
 pub(crate) fn discard(prepared: &PreparedFile) {
     if prepared.is_temporary {
         std::fs::remove_file(&prepared.local_path).ok();
     }
 }
 
-fn write_transmitted_file(planned: &PlannedFile) -> Result<PreparedFile, SendError> {
+pub(crate) fn prepare_file(planned: &PlannedFile) -> Result<PreparedFile, SendError> {
     match &planned.content {
         Content::Original => Ok(PreparedFile {
             local_path: planned.source.clone(),

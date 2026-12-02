@@ -60,6 +60,9 @@ impl State {
             WorkNotice::ConnectionTested { preset, outcome } => {
                 self.record_connection_test(preset, outcome);
             }
+            WorkNotice::CopyFailed { file_name, reason } => {
+                self.show_problem(format!("{file_name}: {reason}"));
+            }
             WorkNotice::Exported { file_count } => {
                 self.show_message(exported_message(file_count));
             }
@@ -74,8 +77,12 @@ impl State {
         self.uploads.apply(event);
         self.log_the_result_of(event);
         let (job, outcome) = match event {
-            UploadEvent::Succeeded { job, .. } | UploadEvent::Skipped { job, .. } => {
-                self.uploads.forget_temporary_file(*job);
+            UploadEvent::Succeeded { job, .. } => {
+                self.uploads.save_the_copy_of_a_sent_file(*job);
+                (*job, Some(UploadMark::Sent))
+            }
+            UploadEvent::Skipped { job, .. } => {
+                self.uploads.forget_the_copy_of_a_skipped_file(*job);
                 (*job, Some(UploadMark::Sent))
             }
             UploadEvent::Failed {
@@ -279,8 +286,8 @@ impl State {
         copy_folder: Option<PathBuf>,
     ) {
         let photo = send.photo;
-        if planned.is_sent_as_it_is() && copy_folder.is_none() {
-            self.enqueue_as_it_is(send, planned);
+        if planned.is_sent_as_it_is() {
+            self.enqueue_as_it_is(send, planned, copy_folder);
             return;
         }
         let file_name = planned.remote_file_name.clone();
@@ -296,7 +303,12 @@ impl State {
         }
     }
 
-    fn enqueue_as_it_is(&mut self, send: &PhotoSend, planned: PlannedFile) {
+    fn enqueue_as_it_is(
+        &mut self,
+        send: &PhotoSend,
+        planned: PlannedFile,
+        copy_folder: Option<PathBuf>,
+    ) {
         let job = UploadJob {
             local_path: planned.source,
             destination: send.target.destination.clone(),
@@ -310,6 +322,7 @@ impl State {
             destination_name: send.target.destination_name.clone(),
             temporary_file: None,
             log_folder: send.target.log_folder.clone(),
+            copy_folder,
         });
         self.mark_upload_state(send.photo, UploadMark::Sending);
     }

@@ -215,6 +215,7 @@ fn the_uploads_panel_follows_queue_events() {
                 destination_name: "agency".into(),
                 temporary_file: None,
                 log_folder: None,
+                copy_folder: None,
             });
         }
     });
@@ -259,6 +260,7 @@ fn the_uploads_panel_follows_queue_events() {
             destination_name: "agency".into(),
             temporary_file: None,
             log_folder: None,
+            copy_folder: None,
         });
     });
 
@@ -318,6 +320,7 @@ fn a_running_upload_can_be_canceled() {
             destination_name: "agency".into(),
             temporary_file: None,
             log_folder: None,
+            copy_folder: None,
         });
         enqueued.push(job_id);
     });
@@ -829,6 +832,11 @@ fn a_send_applies_the_options_saved_for_the_destination() {
     });
 
     let incoming = server_root.path().join("incoming");
+    app.wait_until("copies saved", |_| {
+        ["match-005.jpg", "match-006.jpg"]
+            .iter()
+            .all(|name| folder.path().join("sent").join(name).is_file())
+    });
     for name in ["match-005.jpg", "match-006.jpg"] {
         let uploaded = std::fs::read(incoming.join(name)).unwrap();
         assert!(cull_preview::decode_jpeg(&uploaded, None).is_ok(), "{name}");
@@ -881,4 +889,64 @@ fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
     assert!(app.saved_settings().contains("if_exists = \"skip\""));
     app.wait_until("both prepared", |state| state.uploads.jobs().len() == 2);
     assert_eq!(job_names(&app), ["web-1.jpg", "web-2.jpg"]);
+}
+
+fn send_one_photo_with_a_copy(app: &mut Harness, address: std::net::SocketAddr) {
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        save_copy: true,
+        ..SendOptions::default()
+    };
+    app.runtime.update(|state, _| {
+        state.select_several(vec![0]);
+        state.send_selection(password_destination(address), "agency", options, false);
+    });
+}
+
+#[test]
+fn a_failing_upload_leaves_no_copy_and_can_still_be_retried() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior {
+            refuse_login: true,
+            ..super::ftp_server::ServerBehavior::default()
+        },
+    );
+
+    send_one_photo_with_a_copy(&mut app, server.address);
+    app.wait_until("the upload fails", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.phase == UploadPhase::Failed)
+    });
+
+    assert!(!folder.path().join("sent").exists());
+    assert_eq!(app.state().uploads.staged_file_count(), 1);
+}
+
+#[test]
+fn a_succeeding_upload_leaves_its_copy_in_the_sent_folder() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+
+    send_one_photo_with_a_copy(&mut app, server.address);
+    app.wait_until("the copy is saved", |_| {
+        folder.path().join("sent/a.jpg").is_file()
+    });
+
+    let uploaded = std::fs::read(server_root.path().join("incoming/a.jpg")).unwrap();
+    assert_eq!(
+        std::fs::read(folder.path().join("sent/a.jpg")).unwrap(),
+        uploaded
+    );
 }

@@ -9,7 +9,8 @@ use cull_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
 use crate::upload::work::{
-    NoticeSink, PrepareUpload, PreparedUpload, WorkNotice, relay_queue_events, start_prepare_worker,
+    NoticeSink, PendingCopy, PrepareUpload, PreparedUpload, WorkNotice, relay_queue_events,
+    save_copy_in_background, start_prepare_worker,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub(crate) struct QueuedUpload {
     pub(crate) destination_name: String,
     pub(crate) temporary_file: Option<PathBuf>,
     pub(crate) log_folder: Option<PathBuf>,
+    pub(crate) copy_folder: Option<PathBuf>,
 }
 
 pub(crate) struct Uploads {
@@ -79,6 +81,7 @@ pub(crate) struct Uploads {
     job_photos: HashMap<JobId, usize>,
     temporary_files: HashMap<JobId, PathBuf>,
     log_folders: HashMap<JobId, PathBuf>,
+    pending_copies: HashMap<JobId, PendingCopy>,
     marks: HashMap<ImageId, UploadMark>,
     waker: Option<Waker>,
 }
@@ -98,6 +101,7 @@ impl Uploads {
             job_photos: HashMap::new(),
             temporary_files: HashMap::new(),
             log_folders: HashMap::new(),
+            pending_copies: HashMap::new(),
             marks: HashMap::new(),
             waker: None,
         }
@@ -122,7 +126,16 @@ impl Uploads {
     }
 
     pub(crate) fn enqueue(&mut self, upload: QueuedUpload) -> JobId {
+        let copy = upload.copy_folder.map(|folder| PendingCopy {
+            source: upload.job.local_path.clone(),
+            folder,
+            file_name: upload.display_name.clone(),
+            delete_source: upload.temporary_file.is_some(),
+        });
         let job_id = self.queue.enqueue(upload.job);
+        if let Some(copy) = copy {
+            self.pending_copies.insert(job_id, copy);
+        }
         if let Some(path) = upload.temporary_file {
             self.temporary_files.insert(job_id, path);
         }
@@ -156,6 +169,7 @@ impl Uploads {
             destination_name: prepared.target.destination_name,
             temporary_file: prepared.is_temporary.then_some(prepared.local_path),
             log_folder: prepared.target.log_folder,
+            copy_folder: prepared.copy_folder,
         })
     }
 
@@ -244,6 +258,20 @@ impl Uploads {
         if let Some(path) = self.temporary_files.remove(&job) {
             std::fs::remove_file(path).ok();
         }
+    }
+
+    pub(crate) fn save_the_copy_of_a_sent_file(&mut self, job: JobId) {
+        let Some(copy) = self.pending_copies.remove(&job) else {
+            self.forget_temporary_file(job);
+            return;
+        };
+        self.temporary_files.remove(&job);
+        save_copy_in_background(copy, self.sink());
+    }
+
+    pub(crate) fn forget_the_copy_of_a_skipped_file(&mut self, job: JobId) {
+        self.pending_copies.remove(&job);
+        self.forget_temporary_file(job);
     }
 
     pub(crate) fn log_folder_of(&self, job: JobId) -> Option<&std::path::Path> {
