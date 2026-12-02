@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use cull_transfer::{
-    AuthMethod, Credential, DestinationPreset, JobId, PresetFile, Protocol, QueueOptions,
+    AuthMethod, Credential, DestinationPreset, IfExists, JobId, PresetFile, Protocol, QueueOptions,
     ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue, fresh_preset_id,
     ftps_certificate_fingerprint, keychain,
 };
@@ -140,6 +140,7 @@ fn run_upload(arguments: Args) -> Result<()> {
             local_path: file.clone(),
             destination: destination.clone(),
             remote_file_name: None,
+            if_exists: IfExists::default(),
         });
     }
     let failed_jobs = print_events_until_settled(&event_receiver, total_jobs)?;
@@ -236,7 +237,7 @@ fn print_events_until_settled(events: &Receiver<UploadEvent>, total_jobs: usize)
                 progress_line_pending = false;
                 println!("retry    {file_name} (attempt {attempt}, waiting {delay:?})");
             }
-            UploadEvent::Succeeded { job, file_name } => {
+            UploadEvent::Succeeded { job, file_name, .. } => {
                 end_progress_line(progress_line_pending);
                 progress_line_pending = false;
                 settled.insert(job);
@@ -253,6 +254,12 @@ fn print_events_until_settled(events: &Receiver<UploadEvent>, total_jobs: usize)
                 settled.insert(job);
                 failed_jobs += 1;
                 println!("failed   {file_name}: {reason}");
+            }
+            UploadEvent::Skipped { job, file_name } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                settled.insert(job);
+                println!("skipped  {file_name}");
             }
             UploadEvent::Canceled { job, file_name } => {
                 end_progress_line(progress_line_pending);

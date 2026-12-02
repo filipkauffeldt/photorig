@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cull_transfer::{
-    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent, UploadJob,
-    UploadQueue,
+    Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent,
+    UploadJob, UploadQueue,
 };
 
 #[derive(Clone, Default)]
@@ -196,10 +196,22 @@ impl ScriptedFtpServer {
                     rename_source = Some(argument.into());
                     let _ = self.reply(&mut control, "350 ready for the destination");
                 }
+                "DELE" => match std::fs::remove_file(self.root.join(relative_path(argument))) {
+                    Ok(()) => {
+                        let _ = self.reply(&mut control, "250 deleted");
+                    }
+                    Err(_) => {
+                        let _ = self.reply(&mut control, "550 cannot delete");
+                    }
+                },
                 "RNTO" => {
                     let from = rename_source.take().unwrap_or_default();
                     let from_path = self.root.join(relative_path(&from));
                     let to_path = self.root.join(relative_path(argument));
+                    if to_path.exists() {
+                        let _ = self.reply(&mut control, "553 the target name exists");
+                        continue;
+                    }
                     match std::fs::rename(&from_path, &to_path) {
                         Ok(()) => {
                             let _ = self.reply(&mut control, "250 renamed");
@@ -356,6 +368,7 @@ fn upload_job(source: &Path, destination: ResolvedDestination) -> UploadJob {
         local_path: source.to_path_buf(),
         destination,
         remote_file_name: None,
+        if_exists: IfExists::default(),
     }
 }
 
@@ -380,6 +393,7 @@ fn collect_events_until_settled(
 fn terminal_job_of(event: &UploadEvent) -> Option<JobId> {
     match event {
         UploadEvent::Succeeded { job, .. }
+        | UploadEvent::Skipped { job, .. }
         | UploadEvent::Failed { job, .. }
         | UploadEvent::Canceled { job, .. } => Some(*job),
         _ => None,
@@ -841,5 +855,101 @@ fn a_server_that_greets_with_garbage_is_still_a_malformed_response() {
     assert!(
         failure.to_string().contains("malformed response"),
         "{failure}"
+    );
+}
+
+fn send_named_with_policy(
+    address: SocketAddr,
+    source: &Path,
+    remote_file_name: &str,
+    if_exists: IfExists,
+) -> (Vec<UploadEvent>, JobId) {
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(UploadJob {
+        remote_file_name: Some(remote_file_name.into()),
+        if_exists,
+        ..upload_job(source, ftp_destination(address, "/incoming"))
+    });
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+    (collected, job)
+}
+
+fn server_holding_files(
+    temp: &Path,
+    existing: &[(&str, &[u8])],
+) -> (PathBuf, SocketAddr, Arc<SharedState>) {
+    let server_root = temp.join("remote");
+    std::fs::create_dir_all(server_root.join("incoming")).unwrap();
+    for (name, bytes) in existing {
+        std::fs::write(server_root.join("incoming").join(name), bytes).unwrap();
+    }
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    (server_root, address, shared)
+}
+
+#[test]
+fn replaces_a_file_the_server_already_has() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = write_generated_file(temp.path(), "new.jpg", 4096);
+    let (server_root, address, _) = server_holding_files(temp.path(), &[("photo.jpg", b"old")]);
+
+    let (events, job) = send_named_with_policy(address, &source, "photo.jpg", IfExists::Replace);
+
+    assert_succeeded(&events, job);
+    assert_eq!(
+        std::fs::read(server_root.join("incoming/photo.jpg")).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+}
+
+#[test]
+fn skips_a_file_the_server_already_has_without_sending_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = write_generated_file(temp.path(), "new.jpg", 4096);
+    let (server_root, address, shared) =
+        server_holding_files(temp.path(), &[("photo.jpg", b"old")]);
+
+    let (events, job) = send_named_with_policy(address, &source, "photo.jpg", IfExists::Skip);
+
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UploadEvent::Skipped { job: skipped, .. } if *skipped == job
+    )));
+    assert_eq!(
+        std::fs::read(server_root.join("incoming/photo.jpg")).unwrap(),
+        b"old"
+    );
+    let commands = shared.commands.lock().unwrap();
+    assert!(!commands.iter().any(|command| command.starts_with("STOR")));
+}
+
+#[test]
+fn renames_uniquely_around_files_the_server_already_has() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = write_generated_file(temp.path(), "new.jpg", 4096);
+    let (server_root, address, _) = server_holding_files(
+        temp.path(),
+        &[("photo.jpg", b"old"), ("photo_1.jpg", b"older")],
+    );
+
+    let (events, job) =
+        send_named_with_policy(address, &source, "photo.jpg", IfExists::RenameUniquely);
+
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UploadEvent::Succeeded { job: sent, remote_file_name, .. }
+            if *sent == job && remote_file_name == "photo_2.jpg"
+    )));
+    let incoming = server_root.join("incoming");
+    assert_eq!(
+        std::fs::read(incoming.join("photo_2.jpg")).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+    assert_eq!(std::fs::read(incoming.join("photo.jpg")).unwrap(), b"old");
+    assert_eq!(
+        std::fs::read(incoming.join("photo_1.jpg")).unwrap(),
+        b"older"
     );
 }

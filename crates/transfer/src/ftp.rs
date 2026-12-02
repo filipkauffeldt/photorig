@@ -437,6 +437,13 @@ impl FtpConnection {
             Self::Secure(stream) => stream.rename(from, to),
         }
     }
+
+    fn remove(&mut self, path: &str) -> suppaftp::FtpResult<()> {
+        match self {
+            Self::Plain(stream) => stream.rm(path),
+            Self::Secure(stream) => stream.rm(path),
+        }
+    }
 }
 
 impl FtpTransport {
@@ -599,6 +606,12 @@ impl Transport for FtpTransport {
                 write_chunks(stream, source, remote_path, &self.host, offset, on_chunk)
             }
         }
+    }
+
+    fn remove_file(&mut self, remote_path: &str) -> Result<()> {
+        self.connection
+            .remove(remote_path)
+            .map_err(|failure| map_ftp_error(failure, &self.host))
     }
 
     fn rename_file(&mut self, from: &str, to: &str) -> Result<()> {

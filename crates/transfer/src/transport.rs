@@ -16,6 +16,7 @@ pub(crate) trait Transport {
         offset: u64,
         on_chunk: &mut dyn FnMut(u64) -> Result<()>,
     ) -> Result<()>;
+    fn remove_file(&mut self, remote_path: &str) -> Result<()>;
     fn rename_file(&mut self, from: &str, to: &str) -> Result<()>;
 }
 

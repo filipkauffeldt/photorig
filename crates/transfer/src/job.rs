@@ -8,6 +8,15 @@ use crate::{ResolvedDestination, TrustProblem};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct JobId(pub u64);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IfExists {
+    #[default]
+    Replace,
+    Skip,
+    RenameUniquely,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum UploadEvent {
     Queued {
@@ -24,6 +33,11 @@ pub enum UploadEvent {
         bytes_total: u64,
     },
     Succeeded {
+        job: JobId,
+        file_name: String,
+        remote_file_name: String,
+    },
+    Skipped {
         job: JobId,
         file_name: String,
     },
@@ -51,4 +65,5 @@ pub struct UploadJob {
     pub local_path: PathBuf,
     pub destination: ResolvedDestination,
     pub remote_file_name: Option<String>,
+    pub if_exists: IfExists,
 }
