@@ -221,6 +221,7 @@ mod tests {
             tagged: true,
             orientation: Some(Orientation::Rotate270),
             creator_contact_info: None,
+            crop: None,
             raw_rating: None,
             raw_label: None,
         }

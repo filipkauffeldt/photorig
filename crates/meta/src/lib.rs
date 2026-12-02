@@ -1,5 +1,6 @@
 mod capture_time;
 mod codes;
+mod crop;
 mod error;
 mod expand;
 pub mod fields;
@@ -21,6 +22,7 @@ pub use codes::{
     load_code_replacement_file, map_caret, map_caret_through, parse_code_replacement_file,
     select_replacement,
 };
+pub use crop::{CAMERA_RAW_NAMESPACE, Crop};
 pub use error::{MetaError, Result};
 pub use expand::{ExpansionOutcome, expand_codes_then_variables, map_caret_through_expansion};
 pub use fields::{FieldName, FieldSelection, FieldValue};

@@ -1,6 +1,7 @@
 use cull_core::{ColorLabel, MetadataFields, Orientation, Rating};
 use serde::{Deserialize, Serialize};
 
+use crate::crop::{Crop, crop_of};
 use crate::fields::{self, FieldName, FieldValue};
 use crate::xml::{XmlAttribute, XmlContent, XmlElement, parse_document, serialize_document};
 
@@ -28,6 +29,8 @@ pub struct PhotoMetadata {
     #[serde(default)]
     pub creator_contact_info: Option<String>,
     #[serde(skip)]
+    pub crop: Option<Crop>,
+    #[serde(skip)]
     pub raw_rating: Option<i32>,
     #[serde(skip)]
     pub raw_label: Option<String>,
@@ -54,7 +57,7 @@ enum Container {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct PropertySpec {
+pub(crate) struct PropertySpec {
     namespace: &'static str,
     prefix: &'static str,
     local: &'static str,
@@ -67,7 +70,7 @@ struct FieldProperty {
     spec: PropertySpec,
 }
 
-const fn simple(
+pub(crate) const fn simple(
     namespace: &'static str,
     prefix: &'static str,
     local: &'static str,
@@ -262,6 +265,7 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         tagged: tagged_of(document),
         orientation: orientation_of(document),
         creator_contact_info: preserved_creator_contact_info(document),
+        crop: crop_of(document),
         raw_rating,
         raw_label,
     }
@@ -623,7 +627,7 @@ fn attribute_matches_spec(attribute: &XmlAttribute, spec: PropertySpec) -> bool 
         || attribute.name == canonical_name
 }
 
-fn property_texts(document: &XmlElement, spec: PropertySpec) -> Vec<String> {
+pub(crate) fn property_texts(document: &XmlElement, spec: PropertySpec) -> Vec<String> {
     let mut texts = Vec::new();
     collect_property_texts(document, spec, &mut texts);
     texts
@@ -733,6 +737,7 @@ mod tests {
             tagged: true,
             orientation: Some(Orientation::Rotate90),
             creator_contact_info: None,
+            crop: None,
             raw_rating: None,
             raw_label: None,
         }
@@ -804,6 +809,7 @@ mod tests {
             tagged: false,
             orientation: None,
             creator_contact_info: None,
+            crop: None,
             raw_rating: None,
             raw_label: None,
         };

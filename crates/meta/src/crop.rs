@@ -1,0 +1,250 @@
+use crate::xml::XmlElement;
+use crate::xmp::{PropertySpec, property_texts, simple};
+
+pub const CAMERA_RAW_NAMESPACE: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
+
+const HAS_CROP_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "HasCrop");
+const CROP_LEFT_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropLeft");
+const CROP_TOP_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropTop");
+const CROP_RIGHT_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropRight");
+const CROP_BOTTOM_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropBottom");
+const CROP_ANGLE_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropAngle");
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Crop {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub angle_degrees: f32,
+}
+
+impl Eq for Crop {}
+
+impl Crop {
+    fn is_the_whole_frame(&self) -> bool {
+        self.angle_degrees == 0.0
+            && self.left <= 0.0
+            && self.top <= 0.0
+            && self.right >= 1.0
+            && self.bottom >= 1.0
+    }
+
+    fn has_two_distinct_corners(&self) -> bool {
+        self.left != self.right || self.top != self.bottom
+    }
+}
+
+pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
+    if crop_is_switched_off(document) {
+        return None;
+    }
+    let crop = Crop {
+        left: number_of(document, CROP_LEFT_PROPERTY)?,
+        top: number_of(document, CROP_TOP_PROPERTY)?,
+        right: number_of(document, CROP_RIGHT_PROPERTY)?,
+        bottom: number_of(document, CROP_BOTTOM_PROPERTY)?,
+        angle_degrees: number_of(document, CROP_ANGLE_PROPERTY).unwrap_or(0.0),
+    };
+    (crop.has_two_distinct_corners() && !crop.is_the_whole_frame()).then_some(crop)
+}
+
+fn crop_is_switched_off(document: &XmlElement) -> bool {
+    property_texts(document, HAS_CROP_PROPERTY)
+        .first()
+        .is_some_and(|text| matches!(text.trim().to_lowercase().as_str(), "false" | "0"))
+}
+
+fn number_of(document: &XmlElement, property: PropertySpec) -> Option<f32> {
+    let texts = property_texts(document, property);
+    let value: f32 = texts.first()?.trim().parse().ok()?;
+    value.is_finite().then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xmp::{parse_xmp, read_metadata};
+
+    fn sidecar(properties: &str) -> XmlElement {
+        parse_xmp(&format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="{CAMERA_RAW_NAMESPACE}" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" {properties}/></rdf:RDF></x:xmpmeta>"#
+        ))
+        .unwrap()
+    }
+
+    fn lightroom_crop(has_crop: &str) -> XmlElement {
+        sidecar(&format!(
+            r#"crs:HasCrop="{has_crop}" crs:CropLeft="0.1" crs:CropTop="0.2" crs:CropRight="0.9" crs:CropBottom="0.8" crs:CropAngle="0""#
+        ))
+    }
+
+    #[test]
+    fn reads_the_crop_lightroom_writes_when_has_crop_is_true() {
+        let crop = crop_of(&lightroom_crop("True")).unwrap();
+
+        assert_eq!(
+            crop,
+            Crop {
+                left: 0.1,
+                top: 0.2,
+                right: 0.9,
+                bottom: 0.8,
+                angle_degrees: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn ignores_stale_coordinates_when_has_crop_is_false() {
+        assert_eq!(crop_of(&lightroom_crop("False")), None);
+    }
+
+    #[test]
+    fn reads_a_crop_without_has_crop_as_other_tools_write_it() {
+        let document = sidecar(
+            r#"crs:CropLeft="0.25" crs:CropTop="0.25" crs:CropRight="0.75" crs:CropBottom="0.75""#,
+        );
+
+        assert!(crop_of(&document).is_some());
+    }
+
+    #[test]
+    fn reads_the_straighten_angle_in_degrees() {
+        let document = sidecar(
+            r#"crs:HasCrop="True" crs:CropLeft="0.1" crs:CropTop="0.1" crs:CropRight="0.9" crs:CropBottom="0.9" crs:CropAngle="-2.5""#,
+        );
+
+        assert_eq!(crop_of(&document).unwrap().angle_degrees, -2.5);
+    }
+
+    #[test]
+    fn reads_the_element_form_of_the_properties() {
+        let document = parse_xmp(&format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="{CAMERA_RAW_NAMESPACE}"><crs:HasCrop>True</crs:HasCrop><crs:CropLeft>0.1</crs:CropLeft><crs:CropTop>0.1</crs:CropTop><crs:CropRight>0.6</crs:CropRight><crs:CropBottom>0.7</crs:CropBottom></rdf:Description></rdf:RDF></x:xmpmeta>"#
+        ))
+        .unwrap();
+
+        assert_eq!(crop_of(&document).unwrap().bottom, 0.7);
+    }
+
+    #[test]
+    fn a_missing_edge_means_no_crop() {
+        let document = sidecar(r#"crs:HasCrop="True" crs:CropLeft="0.1" crs:CropTop="0.1""#);
+
+        assert_eq!(crop_of(&document), None);
+    }
+
+    #[test]
+    fn an_unreadable_edge_means_no_crop() {
+        let document = sidecar(
+            r#"crs:HasCrop="True" crs:CropLeft="wide" crs:CropTop="0.1" crs:CropRight="0.9" crs:CropBottom="0.9""#,
+        );
+
+        assert_eq!(crop_of(&document), None);
+    }
+
+    #[test]
+    fn the_whole_frame_without_an_angle_is_not_a_crop() {
+        let document = sidecar(
+            r#"crs:HasCrop="True" crs:CropLeft="0" crs:CropTop="0" crs:CropRight="1" crs:CropBottom="1" crs:CropAngle="0""#,
+        );
+
+        assert_eq!(crop_of(&document), None);
+    }
+
+    #[test]
+    fn the_whole_frame_straightened_is_still_a_crop() {
+        let document = sidecar(
+            r#"crs:HasCrop="True" crs:CropLeft="0" crs:CropTop="0" crs:CropRight="1" crs:CropBottom="1" crs:CropAngle="3""#,
+        );
+
+        assert!(crop_of(&document).is_some());
+    }
+
+    fn cropped_packet(orientation: u16) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="{CAMERA_RAW_NAMESPACE}" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="{orientation}" crs:HasCrop="True" crs:CropLeft="0.1" crs:CropTop="0.2" crs:CropRight="0.6" crs:CropBottom="0.9" crs:CropAngle="1.5"/></rdf:RDF></x:xmpmeta>"#
+        )
+    }
+
+    fn expected_crop() -> Crop {
+        Crop {
+            left: 0.1,
+            top: 0.2,
+            right: 0.6,
+            bottom: 0.9,
+            angle_degrees: 1.5,
+        }
+    }
+
+    #[test]
+    fn a_raw_files_sidecar_gives_its_crop_with_orientation_six_and_eight() {
+        let folder = tempfile::tempdir().unwrap();
+        for (orientation, expected) in [
+            (6, cull_core::Orientation::Rotate90),
+            (8, cull_core::Orientation::Rotate270),
+        ] {
+            let raw = folder.path().join(format!("portrait{orientation}.NEF"));
+            std::fs::write(raw.with_extension("xmp"), cropped_packet(orientation)).unwrap();
+
+            let metadata = crate::read_photo_metadata(&raw).unwrap();
+
+            assert_eq!(metadata.crop, Some(expected_crop()));
+            assert_eq!(metadata.orientation, Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_jpegs_embedded_xmp_gives_its_crop() {
+        let folder = tempfile::tempdir().unwrap();
+        let jpeg = folder.path().join("edited.jpg");
+        std::fs::write(
+            &jpeg,
+            crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(cropped_packet(6).as_bytes()),
+        )
+        .unwrap();
+
+        let metadata = crate::read_photo_metadata(&jpeg).unwrap();
+
+        assert_eq!(metadata.crop, Some(expected_crop()));
+    }
+
+    #[test]
+    fn a_sidecar_that_switched_the_crop_off_gives_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = folder.path().join("plain.NEF");
+        let uncropped =
+            cropped_packet(1).replace(r#" crs:HasCrop="True""#, r#" crs:HasCrop="False""#);
+        std::fs::write(raw.with_extension("xmp"), uncropped).unwrap();
+
+        assert_eq!(crate::read_photo_metadata(&raw).unwrap().crop, None);
+    }
+
+    #[test]
+    fn writing_other_metadata_keeps_the_crop_properties_in_the_sidecar() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = folder.path().join("kept.NEF");
+        std::fs::write(raw.with_extension("xmp"), cropped_packet(1)).unwrap();
+        let mut metadata = crate::read_photo_metadata(&raw).unwrap();
+        metadata.set_rating(cull_core::Rating(3));
+
+        crate::write_photo_metadata(&raw, &metadata).unwrap();
+
+        let reread = crate::read_photo_metadata(&raw).unwrap();
+        assert_eq!(reread.crop, Some(expected_crop()));
+        assert_eq!(reread.rating, cull_core::Rating(3));
+    }
+
+    #[test]
+    fn reads_the_crop_together_with_the_orientation_in_one_pass() {
+        let document = sidecar(
+            r#"tiff:Orientation="6" crs:HasCrop="True" crs:CropLeft="0.1" crs:CropTop="0.1" crs:CropRight="0.5" crs:CropBottom="0.5""#,
+        );
+
+        let metadata = read_metadata(&document);
+
+        assert!(metadata.crop.is_some());
+        assert_eq!(metadata.orientation, Some(cull_core::Orientation::Rotate90));
+    }
+}
