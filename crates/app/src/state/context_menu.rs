@@ -90,9 +90,7 @@ impl State {
         let Some(folder) = self.folder_menu_target() else {
             return;
         };
-        self.settings
-            .recent_folders
-            .retain(|path| *path != folder.path);
+        self.settings.forget_folder(&folder.path);
         self.save_settings();
         self.refresh_recent_folders();
     }

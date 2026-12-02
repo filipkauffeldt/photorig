@@ -1,10 +1,11 @@
 use cull_core::Action;
-use rune::{El, Icon, Tx, col, icon, row, spacer, text};
+use rune::{El, Icon, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::marks::grouped_thousands;
 use super::{cards, uploads_list};
+use crate::folder_identity::same_folder;
 use crate::settings::PanelEdge;
 use crate::state::{FolderRow, Overlay, State};
 use crate::theme::{colors, kit, size, space, type_};
@@ -145,7 +146,7 @@ fn folder_section(state: &State) -> Vec<El> {
         })
         .build(kit())
         .key("open-folder");
-    let unsaved_folder = state.folder.path.is_none().then(|| {
+    let sample_folder = state.shows_sample_content.then(|| {
         let current = navigation_row(
             &icons::FOLDER,
             &state.folder.name,
@@ -153,63 +154,73 @@ fn folder_section(state: &State) -> Vec<El> {
         );
         highlighted(current, true)
     });
-    let recent = state
-        .recent_folders
-        .iter()
+    let recent = (state.recent_folders.iter())
         .enumerate()
-        .flat_map(|(position, folder)| recent_folder_with_subfolders(state, position, folder));
+        .map(|(position, folder)| recent_folder_row(state, position, folder));
     std::iter::once(section_title("Folders", Some(open_button)))
-        .chain(unsaved_folder)
+        .chain(sample_folder)
         .chain(recent)
         .collect()
 }
 
-fn recent_folder_with_subfolders(state: &State, position: usize, folder: &FolderRow) -> Vec<El> {
-    let is_current = state.folder.path.as_ref() == Some(&folder.path);
-    let subfolders = state
-        .subfolders
-        .iter()
-        .enumerate()
-        .filter(|_| is_current)
-        .map(|(subfolder_position, subfolder)| subfolder_row(subfolder_position, subfolder));
-    std::iter::once(recent_folder_row(state, position, folder))
-        .chain(subfolders)
-        .collect()
-}
-
-fn subfolder_row(position: usize, subfolder: &FolderRow) -> El {
-    let path = subfolder.path.clone();
-    navigation_row_nested(
-        &icons::FOLDER,
-        &subfolder.name,
-        Some(photo_count(subfolder.photo_count)),
-        size::NESTED_INDENT,
-    )
-    .key(format!("subfolder{position}"))
-    .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
-        transaction.instant();
-        state.open_folder(&path, transaction);
-    })
-}
-
 fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
-    let is_current = state.folder.path.as_ref() == Some(&folder.path);
+    let is_current =
+        (state.folder.path.as_deref()).is_some_and(|open| same_folder(open, &folder.path));
     let count = match is_current {
         true => state.photo_count(),
         false => folder.photo_count,
     };
-    let path = folder.path.clone();
-    let entry = navigation_row(&icons::FOLDER, &folder.name, Some(photo_count(count)))
+    let trailing = count_and_close_button(position, folder, count, is_current);
+    let open_path = folder.path.clone();
+    let middle_path = folder.path.clone();
+    let entry = navigation_row(&icons::FOLDER, &folder.name, Some(trailing))
         .key(format!("folder{position}"))
+        .hover_group()
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.open_folder(&path, transaction);
+            state.open_folder(&open_path, transaction);
+        })
+        .on_middle_press(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_folder(&middle_path, transaction);
         })
         .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
             transaction.instant();
             state.open_folder_menu(position, press);
         });
     highlighted(entry, is_current)
+}
+
+fn count_and_close_button(
+    position: usize,
+    folder: &FolderRow,
+    count: usize,
+    always_shown: bool,
+) -> El {
+    let path = folder.path.clone();
+    let close = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Close folder")
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_folder(&path, transaction);
+        })
+        .build(kit())
+        .key(format!("close-folder{position}"));
+    let close = match always_shown {
+        true => close,
+        false => close.group_opacity(0.0, 1.0),
+    };
+    row()
+        .gap(space::S)
+        .center_y()
+        .child(photo_count(count))
+        .child(
+            el().w(size::FOLDER_CLOSE)
+                .h(size::FOLDER_CLOSE)
+                .center()
+                .child(close),
+        )
 }
 
 fn camera_section(state: &State) -> Vec<El> {
@@ -245,19 +256,10 @@ fn highlighted(entry: El, is_highlighted: bool) -> El {
 }
 
 pub(super) fn navigation_row(glyph: &'static Icon, label: &str, trailing: Option<El>) -> El {
-    navigation_row_nested(glyph, label, trailing, 0.0)
-}
-
-fn navigation_row_nested(
-    glyph: &'static Icon,
-    label: &str,
-    trailing: Option<El>,
-    indent: f32,
-) -> El {
     row()
         .w_full()
         .h(size::NAV_ROW)
-        .pl(space::L + indent)
+        .pl(space::L)
         .pr(space::L)
         .gap(space::L)
         .radius(size::NAV_RADIUS)

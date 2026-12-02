@@ -155,6 +155,23 @@ selection and scroll kept). Rename and move are undoable (⌘Z); delete relies o
 Keys: Delete (confirm), F2 rename; both remappable. Right-click on a sidebar folder: Reveal,
 Remove from list.
 
+## Folders in the sidebar
+
+A flat list of the folders the user opened (⌘O or the + button), most recent first, each with
+the count of its own photos. There is no subfolder UI: opening a folder shows only the photos
+directly in it, and subfolders are never listed, scanned or counted. After an ingest the app
+opens the destination folder, or the one folder the folder template put the photos in.
+
+- A folder is stored and compared in one form: canonicalized, with no `\\?\` prefix and no
+  trailing separator, and case-insensitive for Windows paths. The recent list is deduplicated
+  when settings load, so the same folder never appears twice.
+- Folders close like tabs. A ✕ shows on hover of every row and always on the open folder's row;
+  a middle click closes a row; `CloseFolder` (`mod+w`, remappable) closes the open folder;
+  right-click keeps Reveal and Remove from list.
+- Closing only removes the folder from the list; nothing on disk is touched. Closing the open
+  folder opens the next folder in the list, or shows an empty library with an Open folder
+  button when none are left.
+
 ## Resizable panels
 
 Both sidebars and the single-view filmstrip resize by dragging their edge (a hairline handle

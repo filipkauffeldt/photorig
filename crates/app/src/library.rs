@@ -104,20 +104,6 @@ pub(crate) fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-pub(crate) fn subfolders_of(folder: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Vec::new();
-    };
-    let mut subfolders: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
-        .collect();
-    subfolders.sort();
-    subfolders
-}
-
 fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
     let entries = std::fs::read_dir(folder).map_err(|source| AppError::ListFolder {
         path: folder.to_owned(),
@@ -336,29 +322,6 @@ mod tests {
         assert_eq!(
             items[0].voice_memo(),
             Some(folder.path().join("nd5_0829.WAV"))
-        );
-    }
-
-    #[test]
-    fn names_the_visible_subfolders_in_order() {
-        let folder = tempfile::tempdir().unwrap();
-        for name in [
-            "2026-12-02/b.jpg",
-            "2026-12-01/a.jpg",
-            ".hidden/c.jpg",
-            "top.jpg",
-        ] {
-            touch(folder.path(), name);
-        }
-
-        let subfolders = subfolders_of(folder.path());
-
-        assert_eq!(
-            subfolders,
-            [
-                folder.path().join("2026-12-01"),
-                folder.path().join("2026-12-02")
-            ]
         );
     }
 

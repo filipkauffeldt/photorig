@@ -91,7 +91,6 @@ fn open_initial_folder(state: &mut State, options: &Options) {
         Some(folder) => {
             state.folder = Folder::at(folder);
             state.remember_current_folder();
-            state.refresh_subfolders();
             state.read_metadata_from_files();
         }
         None => {
