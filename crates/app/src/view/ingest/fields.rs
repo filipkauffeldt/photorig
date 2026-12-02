@@ -247,18 +247,8 @@ fn template_choice(state: &State, locked: bool) -> El {
         })
         .build(kit())
         .key("apply-template");
-    let chosen = state
-        .settings
-        .ingest
-        .template
-        .as_ref()
-        .or(state.settings.metadata_template.as_ref());
-    let remove_label = state
-        .settings
-        .ingest
-        .template
-        .as_ref()
-        .map(|_| "Use the metadata template");
+    let chosen = state.settings.metadata_template.as_ref();
+    let remove_label = chosen.map(|_| "Clear template");
     row()
         .grow(1.0)
         .min_w(0.0)

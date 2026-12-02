@@ -24,15 +24,34 @@ pub(crate) struct TemplateChoice {
     pub(crate) source: TemplateSource,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TemplatePickerPurpose {
+    #[default]
+    ChooseActive,
+    ApplyOnce,
+}
+
 impl State {
-    pub(super) fn open_template_picker(&mut self) -> bool {
+    pub(crate) fn open_template_chooser(&mut self) {
+        self.show_template_picker(TemplatePickerPurpose::ChooseActive);
+    }
+
+    pub(super) fn apply_active_template(&mut self) -> bool {
         if self.focused_index().is_none() {
             return false;
         }
+        match self.settings.metadata_template.clone() {
+            Some(active) => self.apply_template_file(&active),
+            None => self.show_template_picker(TemplatePickerPurpose::ApplyOnce),
+        }
+        true
+    }
+
+    fn show_template_picker(&mut self, purpose: TemplatePickerPurpose) {
         self.commit_open_field();
         self.template_choices = self.templates_to_choose_from();
+        self.template_picker_purpose = purpose;
         self.overlay = Overlay::TemplatePicker;
-        true
     }
 
     pub(crate) fn set_apply_mode(&mut self, mode: ApplyMode) {
@@ -40,7 +59,7 @@ impl State {
         self.save_settings();
     }
 
-    pub(crate) fn choose_template_file(&mut self, transaction: &mut Tx) {
+    pub(crate) fn browse_for_template_file(&mut self, transaction: &mut Tx) {
         let options = rune::FileDialogOptions {
             title: "Template".into(),
             ..rune::FileDialogOptions::default()
@@ -48,14 +67,31 @@ impl State {
         transaction.open_file(options, |state: &mut State, chosen, transaction| {
             transaction.instant();
             match chosen {
-                Ok(Some(path)) => state.apply_template_file(&path),
+                Ok(Some(path)) => state.pick_template_file(&path),
                 Ok(None) => {}
                 Err(error) => state.report_problem("File dialog failed", &error),
             }
         });
     }
 
-    pub(crate) fn apply_template_file(&mut self, path: &Path) {
+    pub(crate) fn pick_template_file(&mut self, path: &Path) {
+        match self.template_picker_purpose {
+            TemplatePickerPurpose::ChooseActive => self.choose_active_template(path),
+            TemplatePickerPurpose::ApplyOnce => self.apply_template_file(path),
+        }
+    }
+
+    fn choose_active_template(&mut self, path: &Path) {
+        let mode = self.settings.apply_mode.field_mode();
+        if let Err(error) = load_template(path, mode) {
+            self.report_problem("Unreadable template", &error);
+            return;
+        }
+        self.close_overlay();
+        self.make_template_active(path);
+    }
+
+    fn apply_template_file(&mut self, path: &Path) {
         let mode = self.settings.apply_mode;
         let template = match load_template(path, mode.field_mode()) {
             Ok(template) => with_every_entry_in(mode.field_mode(), template),

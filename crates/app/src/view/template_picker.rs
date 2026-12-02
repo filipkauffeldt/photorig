@@ -3,7 +3,7 @@ use rune_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::library::file_name;
 use crate::settings::ApplyMode;
-use crate::state::{State, TemplateChoice, TemplateSource};
+use crate::state::{State, TemplateChoice, TemplatePickerPurpose, TemplateSource};
 use crate::theme::{self, colors, kit, size, space, type_};
 
 const MOST_ROWS_SHOWN: usize = 8;
@@ -41,15 +41,15 @@ fn title_row(state: &State) -> El {
         })
         .build(theme::segmented_kit())
         .key("apply-mode");
+    let title = match state.template_picker_purpose {
+        TemplatePickerPurpose::ChooseActive => "Choose template",
+        TemplatePickerPurpose::ApplyOnce => "Apply template",
+    };
     row()
         .w_full()
         .h(size::SETTINGS_ROW)
         .center_y()
-        .child(
-            text("Apply template")
-                .font(type_::TITLE)
-                .color(colors().text),
-        )
+        .child(text(title).font(type_::TITLE).color(colors().text))
         .child(spacer())
         .child(mode)
 }
@@ -102,7 +102,7 @@ fn choice_row(position: usize, choice: &TemplateChoice) -> El {
         .hover_fill(colors().raised)
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.apply_template_file(&path);
+            state.pick_template_file(&path);
         })
 }
 
@@ -111,7 +111,7 @@ fn browse_row() -> El {
         .variant(ButtonVariant::Neutral)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.choose_template_file(transaction);
+            state.browse_for_template_file(transaction);
         })
         .build(kit())
         .key("template-browse-file");

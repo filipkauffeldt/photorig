@@ -41,16 +41,21 @@ impl State {
     }
 
     pub(crate) fn set_ingest_path(&mut self, which: IngestPath, path: Option<PathBuf>) {
-        let defaults = &mut self.settings.ingest;
         match which {
-            IngestPath::Destination => defaults.destination = path,
-            IngestPath::Backup => defaults.backup = path,
-            IngestPath::Template => {
-                defaults.apply_template |= path.is_some();
-                defaults.template = path;
-            }
+            IngestPath::Destination => self.settings.ingest.destination = path,
+            IngestPath::Backup => self.settings.ingest.backup = path,
+            IngestPath::Template => return self.set_active_template_from_ingest(path),
         }
         self.save_ingest_settings();
+    }
+
+    fn set_active_template_from_ingest(&mut self, path: Option<PathBuf>) {
+        self.settings.ingest.apply_template |= path.is_some();
+        if let Some(chosen) = &path {
+            self.settings.remember_template(chosen.clone());
+        }
+        self.set_metadata_template(path);
+        self.ingest.problem = None;
     }
 
     pub(crate) fn toggle_ingest_verify(&mut self) {
@@ -112,7 +117,7 @@ impl State {
         match which {
             IngestPath::Destination => defaults.destination.clone(),
             IngestPath::Backup => defaults.backup.clone(),
-            IngestPath::Template => defaults.template.clone(),
+            IngestPath::Template => self.settings.metadata_template.clone(),
         }
     }
 
