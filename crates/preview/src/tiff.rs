@@ -221,7 +221,7 @@ impl Tiff {
                 })
             })
             .collect::<Result<Vec<f64>>>();
-        Ok(none_if_damaged(rationals)?)
+        none_if_damaged(rationals)
     }
 
     pub(crate) fn first_unsigned_value(
