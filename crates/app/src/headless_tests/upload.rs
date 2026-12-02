@@ -1,12 +1,12 @@
 use cull_core::Rating;
 use cull_transfer::{
-    AuthMethod, Credential, DestinationPreset, Protocol, ResolvedDestination, UploadJob,
+    AuthMethod, Credential, DestinationPreset, IfExists, Protocol, ResolvedDestination, UploadJob,
 };
 use rune::Key;
 
 use super::*;
-use crate::settings::SavedUploadOptions;
-use crate::state::{Overlay, UploadMark, UploadPhase};
+use crate::send::{SendOptions, Transmit};
+use crate::state::{Overlay, QueuedUpload, UploadMark, UploadPhase};
 
 fn raw_pair_folder() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
@@ -68,7 +68,7 @@ fn scroll_upload_settings_down(app: &mut Harness) {
         .rect;
     let [left, top, width, height] = rect;
     app.runtime
-        .wheel_xy(left + width / 2.0, top + height / 2.0, 0.0, -320.0);
+        .wheel_xy(left + width / 2.0, top + height / 2.0, 0.0, -3000.0);
     app.settle();
 }
 
@@ -133,16 +133,22 @@ fn the_upload_dialog_enqueues_the_raw_and_its_sidecar_for_the_selection() {
     app.key_with(Key::Command('u'), alt_command());
 
     assert!(app.shows("upload-dialog"));
-    app.click("upload-rename");
+    app.click("send-rename");
     app.type_text("{filenamebase}-final");
     app.click("upload-send");
 
     assert_eq!(app.state().overlay, Overlay::None);
     assert_eq!(
         job_names(&app),
-        ["a-final.NEF", "a-final.xmp", "b-final.NEF", "b-final.xmp",]
+        [
+            "a-final.NEF",
+            "a-final.xmp",
+            "a-final.jpg",
+            "b-final.NEF",
+            "b-final.xmp",
+        ]
     );
-    assert_eq!(app.state().uploads.unfinished_count(), 4);
+    assert_eq!(app.state().uploads.unfinished_count(), 5);
     assert!(
         app.state()
             .uploads
@@ -166,7 +172,9 @@ fn choosing_the_jpeg_of_a_pair_sends_the_companion_without_a_sidecar() {
 
     app.select_photo(0);
     app.key_with(Key::Command('u'), alt_command());
-    app.click_text("JPEG");
+    app.runtime.update(|state, _| {
+        state.upload_dialog.options.paired_files = crate::send::PairedFiles::JpegOnly
+    });
     app.click("upload-send");
 
     assert_eq!(job_names(&app), ["a.jpg"]);
@@ -195,17 +203,20 @@ fn the_uploads_panel_follows_queue_events() {
 
     app.runtime.update(|state, _| {
         for (photo, name) in [(0, "a.jpg"), (1, "b.jpg")] {
-            state.uploads.enqueue(
+            state.uploads.enqueue(QueuedUpload {
                 photo,
-                UploadJob {
+                job: UploadJob {
                     local_path: folder.path().join(name),
                     destination: password_destination(server.address),
                     remote_file_name: None,
+                    if_exists: Default::default(),
                 },
-                name.into(),
-                "agency".into(),
-                None,
-            );
+                display_name: name.into(),
+                destination_name: "agency".into(),
+                temporary_file: None,
+                log_folder: None,
+                copy_folder: None,
+            });
         }
     });
 
@@ -237,17 +248,20 @@ fn the_uploads_panel_follows_queue_events() {
         },
     );
     app.runtime.update(|state, _| {
-        state.uploads.enqueue(
-            0,
-            UploadJob {
+        state.uploads.enqueue(QueuedUpload {
+            photo: 0,
+            job: UploadJob {
                 local_path: folder.path().join("a.jpg"),
                 destination: password_destination(refusing.address),
                 remote_file_name: None,
+                if_exists: Default::default(),
             },
-            "a.jpg".into(),
-            "agency".into(),
-            None,
-        );
+            display_name: "a.jpg".into(),
+            destination_name: "agency".into(),
+            temporary_file: None,
+            log_folder: None,
+            copy_folder: None,
+        });
     });
 
     app.wait_until("the failed job shows its reason", |state| {
@@ -294,17 +308,20 @@ fn a_running_upload_can_be_canceled() {
 
     let mut enqueued: Vec<cull_transfer::JobId> = Vec::new();
     app.runtime.update(|state, _| {
-        let job_id = state.uploads.enqueue(
-            0,
-            UploadJob {
+        let job_id = state.uploads.enqueue(QueuedUpload {
+            photo: 0,
+            job: UploadJob {
                 local_path: big_path.clone(),
                 destination: password_destination(server.address),
                 remote_file_name: Some("big.jpg".into()),
+                if_exists: Default::default(),
             },
-            "big.jpg".into(),
-            "agency".into(),
-            None,
-        );
+            display_name: "big.jpg".into(),
+            destination_name: "agency".into(),
+            temporary_file: None,
+            log_folder: None,
+            copy_folder: None,
+        });
         enqueued.push(job_id);
     });
     app.wait_until("the upload is sending", |state| {
@@ -402,16 +419,23 @@ fn the_upload_dialog_resizes_nothing_until_the_resize_switch_is_turned_on() {
     });
 
     app.key_with(Key::Command('u'), alt_command());
-    assert!(!app.shows("upload-resize"));
-    assert_eq!(app.state().upload_dialog.resize.pixels(), None);
+    app.runtime.update(|state, _| {
+        state.upload_dialog.options.transmit = crate::send::Transmit::SavedAsJpeg
+    });
+    app.settle();
+    assert!(!app.shows("send-resize"));
+    assert_eq!(app.state().upload_dialog.options.resize.pixels(), None);
 
-    app.click("upload-resize-toggle");
-    assert!(app.shows("upload-resize"));
-    assert_eq!(app.state().upload_dialog.resize.pixels(), Some(2048));
+    app.click("send-resize-toggle");
+    assert!(app.shows("send-resize"));
+    assert_eq!(
+        app.state().upload_dialog.options.resize.pixels(),
+        Some(2048)
+    );
 
-    app.click("upload-resize-toggle");
-    assert!(!app.shows("upload-resize"));
-    assert_eq!(app.state().upload_dialog.resize.pixels(), None);
+    app.click("send-resize-toggle");
+    assert!(!app.shows("send-resize"));
+    assert_eq!(app.state().upload_dialog.options.resize.pixels(), None);
 }
 
 #[test]
@@ -448,19 +472,22 @@ fn ctrl_u_resizes_only_for_a_destination_that_remembers_a_resize() {
         ];
         state.settings.uploads.options.insert(
             "small".into(),
-            SavedUploadOptions {
-                rename_template: String::new(),
+            SendOptions {
                 resize_long_edge: Some(1280),
+                ..SendOptions::default()
             },
         );
     });
 
     app.runtime
         .update(|state, _| state.choose_upload_destination("small"));
-    assert_eq!(app.state().upload_dialog.resize.pixels(), Some(1280));
+    assert_eq!(
+        app.state().upload_dialog.options.resize.pixels(),
+        Some(1280)
+    );
     app.runtime
         .update(|state, _| state.choose_upload_destination("plain"));
-    assert_eq!(app.state().upload_dialog.resize.pixels(), None);
+    assert_eq!(app.state().upload_dialog.options.resize.pixels(), None);
 }
 
 #[test]
@@ -703,7 +730,7 @@ fn ctrl_u_reuses_the_rename_and_resize_options_last_sent_from_the_dialog() {
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     app.key_with(Key::Command('u'), alt_command());
-    app.click("upload-rename");
+    app.click("send-rename");
     app.type_text("{filenamebase}-final");
     app.click("upload-send");
     assert_eq!(job_names(&app), ["a-final.jpg"]);
@@ -764,4 +791,162 @@ impl Harness {
         });
         self.settle();
     }
+}
+
+#[test]
+fn a_send_applies_the_options_saved_for_the_destination() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+    let logs = tempfile::tempdir().unwrap();
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        jpeg_quality: 70,
+        rename_template: "match-{seq:3}".into(),
+        next_sequence: 5,
+        save_copy: true,
+        upload_log_folder: Some(logs.path().to_owned()),
+        ..SendOptions::default()
+    };
+
+    app.runtime.update(|state, _| {
+        state.select_several(vec![0, 1]);
+        state.send_selection(
+            password_destination(server.address),
+            "agency",
+            options,
+            false,
+        );
+    });
+    app.wait_until("both photos sent", |state| {
+        state.uploads.jobs().len() == 2
+            && state
+                .uploads
+                .jobs()
+                .iter()
+                .all(|job| job.phase == UploadPhase::Succeeded)
+    });
+
+    let incoming = server_root.path().join("incoming");
+    app.wait_until("copies saved", |_| {
+        ["match-005.jpg", "match-006.jpg"]
+            .iter()
+            .all(|name| folder.path().join("sent").join(name).is_file())
+    });
+    for name in ["match-005.jpg", "match-006.jpg"] {
+        let uploaded = std::fs::read(incoming.join(name)).unwrap();
+        assert!(cull_preview::decode_jpeg(&uploaded, None).is_ok(), "{name}");
+        assert_eq!(
+            std::fs::read(folder.path().join("sent").join(name)).unwrap(),
+            uploaded
+        );
+    }
+    let log = std::fs::read_to_string(logs.path().join("upload-log.txt")).unwrap();
+    let mut lines: Vec<&str> = log.lines().collect();
+    lines.sort_by_key(|line| line.split('\t').nth(2).map(str::to_owned));
+    assert_eq!(lines.len(), 2, "{log}");
+    assert!(lines[0].ends_with("\tagency\tmatch-005.jpg\tsent"), "{log}");
+    assert!(lines[1].ends_with("\tagency\tmatch-006.jpg\tsent"), "{log}");
+    assert_eq!(
+        app.state().settings.uploads.options["agency"].next_sequence,
+        7
+    );
+    assert_eq!(app.state().uploads.staged_file_count(), 0);
+    assert!(app.saved_settings().contains("next_sequence = 7"));
+    assert_eq!(
+        std::fs::read(folder.path().join("a.jpg")).unwrap(),
+        jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:00", 1)
+    );
+}
+
+#[test]
+fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    app.key_with(Key::Command('u'), alt_command());
+    app.runtime.update(|state, _| {
+        let draft = &mut state.upload_dialog.options;
+        draft.if_exists = IfExists::Skip;
+        draft.transmit = Transmit::SavedAsJpeg;
+        draft.rename = rune::TextEdit::new("web-{seq}");
+    });
+    app.click("upload-send");
+    app.press(Key::Right);
+
+    app.command_key('u');
+
+    let saved = &app.state().settings.uploads.options["agency"];
+    assert_eq!(saved.if_exists, IfExists::Skip);
+    assert_eq!(saved.transmit, Transmit::SavedAsJpeg);
+    assert!(app.saved_settings().contains("if_exists = \"skip\""));
+    app.wait_until("both prepared", |state| state.uploads.jobs().len() == 2);
+    assert_eq!(job_names(&app), ["web-1.jpg", "web-2.jpg"]);
+}
+
+fn send_one_photo_with_a_copy(app: &mut Harness, address: std::net::SocketAddr) {
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        save_copy: true,
+        ..SendOptions::default()
+    };
+    app.runtime.update(|state, _| {
+        state.select_several(vec![0]);
+        state.send_selection(password_destination(address), "agency", options, false);
+    });
+}
+
+#[test]
+fn a_failing_upload_leaves_no_copy_and_can_still_be_retried() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior {
+            refuse_login: true,
+            ..super::ftp_server::ServerBehavior::default()
+        },
+    );
+
+    send_one_photo_with_a_copy(&mut app, server.address);
+    app.wait_until("the upload fails", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.phase == UploadPhase::Failed)
+    });
+
+    assert!(!folder.path().join("sent").exists());
+    assert_eq!(app.state().uploads.staged_file_count(), 1);
+}
+
+#[test]
+fn a_succeeding_upload_leaves_its_copy_in_the_sent_folder() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+
+    send_one_photo_with_a_copy(&mut app, server.address);
+    app.wait_until("the copy is saved", |_| {
+        folder.path().join("sent/a.jpg").is_file()
+    });
+
+    let uploaded = std::fs::read(server_root.path().join("incoming/a.jpg")).unwrap();
+    assert_eq!(
+        std::fs::read(folder.path().join("sent/a.jpg")).unwrap(),
+        uploaded
+    );
 }

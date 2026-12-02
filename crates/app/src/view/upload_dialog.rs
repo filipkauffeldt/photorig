@@ -1,16 +1,34 @@
-use rune::{El, Tx, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Select, TextInput};
+use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Select};
 
 use super::dialog_header;
-use super::resize_control::{ResizeControl, resize_control};
-use crate::settings::PairFile;
-use crate::state::State;
+use super::send_options::{
+    group_title, if_exists_row, labelled_row, operations_rows, transmit_rows,
+};
+use crate::state::{DraftSlot, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-const PAIR_FILES: [PairFile; 2] = [PairFile::Raw, PairFile::Jpeg];
+const SLOT: DraftSlot = DraftSlot::UploadDialog;
 
 pub(super) fn upload_dialog(state: &State, popups: &mut Vec<El>) -> El {
     let (width, height) = size::UPLOAD_DIALOG;
+    let options = col()
+        .key("upload-options")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .gap(space::XXS)
+        .child(group_title("Destination"))
+        .child(labelled_row("Send to", destination_choice(state, popups)))
+        .child(labelled_row("Selection", selection_count(state)))
+        .child(if_exists_row(state, SLOT))
+        .child(group_title("Transmit"))
+        .children(transmit_rows(state, SLOT))
+        .child(group_title("Operations"))
+        .children(operations_rows(state, SLOT));
     col()
         .key("upload-dialog")
         .size(width, height)
@@ -21,28 +39,8 @@ pub(super) fn upload_dialog(state: &State, popups: &mut Vec<El>) -> El {
         .py(space::L)
         .gap(space::M)
         .child(dialog_header("Upload", "close-upload"))
-        .child(labelled_row(
-            "Destination",
-            destination_choice(state, popups),
-        ))
-        .child(labelled_row("Selection", selection_count(state)))
-        .child(labelled_row("RAW + JPEG", pair_file_choice(state)))
-        .child(labelled_row("Rename", rename_field(state)))
-        .child(labelled_row("Resize", resize_field(state)))
+        .child(options)
         .child(send_row(state))
-}
-
-fn labelled_row(name: &'static str, control: El) -> El {
-    row()
-        .w_full()
-        .h(size::SETTINGS_ROW)
-        .gap(space::L)
-        .center_y()
-        .child(
-            el().w(size::SETTINGS_LABEL)
-                .child(text(name).font(type_::BODY).color(colors().muted)),
-        )
-        .child(control)
 }
 
 fn destination_choice(state: &State, popups: &mut Vec<El>) -> El {
@@ -99,41 +97,6 @@ fn selection_count(state: &State) -> El {
     ))
     .font(type_::MONO)
     .color(colors().muted)
-}
-
-fn pair_file_choice(state: &State) -> El {
-    let selected = PAIR_FILES
-        .iter()
-        .position(|&pair_file| pair_file == state.upload_dialog.pair_file);
-    SegmentedControl::new(&["RAW", "JPEG"], selected)
-        .label("File to send")
-        .fit()
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&pair_file) = PAIR_FILES.get(picked) {
-                state.upload_dialog.pair_file = pair_file;
-            }
-        })
-        .build(crate::theme::segmented_kit())
-}
-
-fn rename_field(state: &State) -> El {
-    let input = TextInput::new(&state.upload_dialog.rename)
-        .label("Rename template")
-        .placeholder("{filenamebase}")
-        .width(None)
-        .on_edit(|state: &mut State| &mut state.upload_dialog.rename)
-        .build(kit());
-    el().key("upload-rename").grow(1.0).min_w(0.0).child(input)
-}
-
-fn resize_field(state: &State) -> El {
-    resize_control(ResizeControl {
-        choice: &state.upload_dialog.resize,
-        edit: |state| &mut state.upload_dialog.resize,
-        toggle_key: "upload-resize-toggle",
-        field_key: "upload-resize",
-    })
 }
 
 fn send_row(state: &State) -> El {

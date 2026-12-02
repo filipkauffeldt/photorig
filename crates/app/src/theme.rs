@@ -229,7 +229,10 @@ pub(crate) mod size {
     pub(crate) const SEGMENT_PAD: f32 = 11.0;
     pub(crate) const SEGMENT_INSET: f32 = 2.0;
 
-    pub(crate) const UPLOAD_DIALOG: (f32, f32) = (420.0, 340.0);
+    pub(crate) const UPLOAD_DIALOG: (f32, f32) = (560.0, 700.0);
+    pub(crate) const QUALITY_SLIDER: f32 = 160.0;
+    pub(crate) const SEQUENCE_FIELD: f32 = 84.0;
+    pub(crate) const LIMIT_FIELD: f32 = 110.0;
     pub(crate) const UPLOADS_LIST_MAX_HEIGHT: f32 = 180.0;
     pub(crate) const UPLOADS_LIST_STATE_WIDTH: f32 = 90.0;
     pub(crate) const EXPORT_DIALOG: (f32, f32) = (420.0, 300.0);

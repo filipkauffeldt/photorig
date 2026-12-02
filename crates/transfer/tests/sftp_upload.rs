@@ -14,8 +14,9 @@ use russh_sftp::protocol::{
 };
 
 use cull_transfer::{
-    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, TransferError, TrustProblem,
-    UploadEvent, UploadJob, UploadQueue, known_hosts, test_connection_with_known_hosts,
+    Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, TransferError,
+    TrustProblem, UploadEvent, UploadJob, UploadQueue, known_hosts,
+    test_connection_with_known_hosts,
 };
 
 #[derive(Default)]
@@ -243,8 +244,16 @@ impl russh_sftp::server::Handler for TestSftpHandler {
         oldpath: SftpString,
         newpath: SftpString,
     ) -> Result<Status, Self::Error> {
-        std::fs::rename(self.local_path(&oldpath), self.local_path(&newpath))
-            .map_err(|_| StatusCode::Failure)?;
+        let target = self.local_path(&newpath);
+        if target.exists() {
+            return Err(StatusCode::Failure);
+        }
+        std::fs::rename(self.local_path(&oldpath), target).map_err(|_| StatusCode::Failure)?;
+        Ok(Self::status_ok(id))
+    }
+
+    async fn remove(&mut self, id: u32, filename: SftpString) -> Result<Status, Self::Error> {
+        std::fs::remove_file(self.local_path(&filename)).map_err(|_| StatusCode::NoSuchFile)?;
         Ok(Self::status_ok(id))
     }
 
@@ -326,6 +335,7 @@ fn upload_job(source: &Path, destination: ResolvedDestination) -> UploadJob {
         local_path: source.to_path_buf(),
         destination,
         remote_file_name: None,
+        if_exists: IfExists::default(),
     }
 }
 
@@ -350,6 +360,7 @@ fn collect_events_until_settled(
 fn terminal_job_of(event: &UploadEvent) -> Option<JobId> {
     match event {
         UploadEvent::Succeeded { job, .. }
+        | UploadEvent::Skipped { job, .. }
         | UploadEvent::Failed { job, .. }
         | UploadEvent::Canceled { job, .. } => Some(*job),
         _ => None,
@@ -737,4 +748,114 @@ fn forgetting_the_host_key_lets_the_next_connection_record_the_new_one() {
     assert_succeeded(&collected, job);
     let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
     assert_eq!(remembered.len(), 1);
+}
+
+fn send_named_with_policy(
+    port: u16,
+    known_hosts: &Path,
+    source: &Path,
+    remote_file_name: &str,
+    if_exists: IfExists,
+) -> (Vec<UploadEvent>, JobId) {
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options(known_hosts));
+    let job = queue.enqueue(UploadJob {
+        remote_file_name: Some(remote_file_name.into()),
+        if_exists,
+        ..upload_job(
+            source,
+            sftp_destination(port, "/incoming", password_credential()),
+        )
+    });
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+    (collected, job)
+}
+
+fn sftp_server_holding(root: &Path, existing: &[(&str, &[u8])]) -> u16 {
+    std::fs::create_dir_all(root.join("incoming")).unwrap();
+    for (name, bytes) in existing {
+        std::fs::write(root.join("incoming").join(name), bytes).unwrap();
+    }
+    spawn_test_sftp_server(Arc::new(password_state(root)))
+}
+
+#[test]
+fn replaces_a_file_the_server_already_has() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = write_generated_file(temp.path(), "new.jpg", 4096);
+    let port = sftp_server_holding(temp.path(), &[("photo.jpg", b"old")]);
+
+    let (events, job) = send_named_with_policy(
+        port,
+        &temp.path().join("known_hosts"),
+        &source,
+        "photo.jpg",
+        IfExists::Replace,
+    );
+
+    assert_succeeded(&events, job);
+    assert_eq!(
+        std::fs::read(temp.path().join("incoming/photo.jpg")).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+}
+
+#[test]
+fn skips_a_file_the_server_already_has_without_sending_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = write_generated_file(temp.path(), "new.jpg", 4096);
+    let port = sftp_server_holding(temp.path(), &[("photo.jpg", b"old")]);
+
+    let (events, job) = send_named_with_policy(
+        port,
+        &temp.path().join("known_hosts"),
+        &source,
+        "photo.jpg",
+        IfExists::Skip,
+    );
+
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UploadEvent::Skipped { job: skipped, .. } if *skipped == job
+    )));
+    assert_eq!(
+        std::fs::read(temp.path().join("incoming/photo.jpg")).unwrap(),
+        b"old"
+    );
+    assert!(!temp.path().join("incoming/photo.jpg.part").exists());
+}
+
+#[test]
+fn renames_uniquely_around_files_the_server_already_has() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = write_generated_file(temp.path(), "new.jpg", 4096);
+    let port = sftp_server_holding(
+        temp.path(),
+        &[("photo.jpg", b"old"), ("photo_1.jpg", b"older")],
+    );
+
+    let (events, job) = send_named_with_policy(
+        port,
+        &temp.path().join("known_hosts"),
+        &source,
+        "photo.jpg",
+        IfExists::RenameUniquely,
+    );
+
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UploadEvent::Succeeded { job: sent, remote_file_name, .. }
+            if *sent == job && remote_file_name == "photo_2.jpg"
+    )));
+    let incoming = temp.path().join("incoming");
+    assert_eq!(
+        std::fs::read(incoming.join("photo_2.jpg")).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+    assert_eq!(std::fs::read(incoming.join("photo.jpg")).unwrap(), b"old");
+    assert_eq!(
+        std::fs::read(incoming.join("photo_1.jpg")).unwrap(),
+        b"older"
+    );
 }

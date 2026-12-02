@@ -9,8 +9,9 @@ use suppaftp::rustls::pki_types::PrivateKeyDer;
 use suppaftp::rustls::{ServerConfig, ServerConnection, StreamOwned};
 
 use cull_transfer::{
-    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, TrustProblem, UploadEvent,
-    UploadJob, UploadQueue, ftps_certificate_fingerprint, ftps_server_identity, test_connection,
+    Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, TrustProblem,
+    UploadEvent, UploadJob, UploadQueue, ftps_certificate_fingerprint, ftps_server_identity,
+    test_connection,
 };
 
 const CONTROL_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -276,6 +277,7 @@ fn run_one_upload(source: &Path, destination: ResolvedDestination) -> (Vec<Uploa
         local_path: source.to_path_buf(),
         destination,
         remote_file_name: None,
+        if_exists: IfExists::default(),
     });
     let collected = collect_events_until_settled(&event_receiver);
     queue.shutdown();

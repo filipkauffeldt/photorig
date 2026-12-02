@@ -9,7 +9,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::job::{JobId, UploadEvent, UploadJob};
-use crate::transport::connect_transport;
+use crate::placement::{Placement, choose_placement};
+use crate::transport::{Transport, connect_transport};
 use crate::{Result, TransferError};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
@@ -56,8 +57,14 @@ struct Completion(JobId, UploadOutcome);
 
 enum UploadOutcome {
     Succeeded,
+    Skipped,
     Failed,
     Canceled,
+}
+
+enum Delivery {
+    Sent { remote_file_name: String },
+    Skipped,
 }
 
 impl UploadQueue {
@@ -120,6 +127,7 @@ enum JobState {
     Pending,
     Running,
     Succeeded,
+    Skipped,
     Failed,
     Canceled,
 }
@@ -248,6 +256,7 @@ impl Dispatcher {
         };
         entry.state = match outcome {
             UploadOutcome::Succeeded => JobState::Succeeded,
+            UploadOutcome::Skipped => JobState::Skipped,
             UploadOutcome::Failed => JobState::Failed,
             UploadOutcome::Canceled => JobState::Canceled,
         };
@@ -344,9 +353,17 @@ fn run_upload(
     });
     let (outcome, terminal_event) =
         match upload_with_retries(job_id, &job, &file_name, &options, &events, &cancel_flag) {
-            Ok(()) => (
+            Ok(Delivery::Sent { remote_file_name }) => (
                 UploadOutcome::Succeeded,
                 UploadEvent::Succeeded {
+                    job: job_id,
+                    file_name,
+                    remote_file_name,
+                },
+            ),
+            Ok(Delivery::Skipped) => (
+                UploadOutcome::Skipped,
+                UploadEvent::Skipped {
                     job: job_id,
                     file_name,
                 },
@@ -379,7 +396,7 @@ fn upload_with_retries(
     options: &QueueOptions,
     events: &Sender<UploadEvent>,
     cancel_flag: &AtomicBool,
-) -> Result<()> {
+) -> Result<Delivery> {
     let mut source =
         File::open(&job.local_path).map_err(|failure| TransferError::LocalFileUnreadable {
             path: job.local_path.display().to_string(),
@@ -393,14 +410,7 @@ fn upload_with_retries(
                 message: failure.to_string(),
             })?;
     let total_bytes = source_metadata.len();
-    let remote_file_name = remote_file_name_of(&job.local_path, job.remote_file_name.as_deref())?;
-    let (part_path, final_path) =
-        remote_paths(&job.destination.remote_directory, &remote_file_name);
-    let plan = TransferPlan {
-        part_path,
-        final_path,
-        total_bytes,
-    };
+    let wanted_file_name = remote_file_name_of(&job.local_path, job.remote_file_name.as_deref())?;
     let mut progress = ProgressReporter {
         job_id,
         events: events.clone(),
@@ -411,8 +421,15 @@ fn upload_with_retries(
         if cancel_flag.load(Ordering::Relaxed) {
             return Err(TransferError::Canceled);
         }
-        match attempt_upload(job, &mut source, &plan, cancel_flag, &mut progress, options) {
-            Ok(()) => return Ok(()),
+        let attempt_input = AttemptInput {
+            job,
+            wanted_file_name: &wanted_file_name,
+            total_bytes,
+            cancel_flag,
+            options,
+        };
+        match attempt_upload(&attempt_input, &mut source, &mut progress) {
+            Ok(delivery) => return Ok(delivery),
             Err(TransferError::Canceled) => return Err(TransferError::Canceled),
             Err(failure) if failure.is_retryable() && attempt < options.max_attempts => {
                 let delay = retry_delay(options.first_retry_delay, attempt);
@@ -430,38 +447,72 @@ fn upload_with_retries(
     }
 }
 
-struct TransferPlan {
-    part_path: String,
-    final_path: String,
+struct AttemptInput<'a> {
+    job: &'a UploadJob,
+    wanted_file_name: &'a str,
     total_bytes: u64,
+    cancel_flag: &'a AtomicBool,
+    options: &'a QueueOptions,
 }
 
 fn attempt_upload(
-    job: &UploadJob,
+    input: &AttemptInput,
     source: &mut File,
-    plan: &TransferPlan,
-    cancel_flag: &AtomicBool,
     progress: &mut ProgressReporter,
-    options: &QueueOptions,
-) -> Result<()> {
+) -> Result<Delivery> {
+    let destination = &input.job.destination;
     let mut transport = connect_transport(
-        &job.destination,
-        options.connect_timeout,
-        options.known_hosts_path.as_deref(),
+        destination,
+        input.options.connect_timeout,
+        input.options.known_hosts_path.as_deref(),
     )?;
-    transport.ensure_remote_directory(&job.destination.remote_directory)?;
-    let resume_offset = match transport.remote_file_size(&plan.part_path)? {
-        Some(remote_size) if remote_size < plan.total_bytes => remote_size,
+    transport.ensure_remote_directory(&destination.remote_directory)?;
+    let placement = choose_placement(
+        transport.as_mut(),
+        &destination.remote_directory,
+        input.wanted_file_name,
+        input.job.if_exists,
+    )?;
+    let Some(placement) = placement else {
+        return Ok(Delivery::Skipped);
+    };
+    send_into_part_file(input, transport.as_mut(), source, &placement, progress)?;
+    move_part_file_into_place(transport.as_mut(), &placement)?;
+    Ok(Delivery::Sent {
+        remote_file_name: placement.file_name,
+    })
+}
+
+fn send_into_part_file(
+    input: &AttemptInput,
+    transport: &mut dyn Transport,
+    source: &mut File,
+    placement: &Placement,
+    progress: &mut ProgressReporter,
+) -> Result<()> {
+    let resume_offset = match transport.remote_file_size(&placement.part_path)? {
+        Some(remote_size) if remote_size < input.total_bytes => remote_size,
         _ => 0,
     };
-    if resume_offset < plan.total_bytes {
-        source.seek(SeekFrom::Start(resume_offset))?;
-        transport.upload_file(source, &plan.part_path, resume_offset, &mut |bytes_sent| {
-            progress.report(bytes_sent, plan.total_bytes, cancel_flag)
-        })?;
+    if resume_offset >= input.total_bytes {
+        return Ok(());
     }
-    transport.rename_file(&plan.part_path, &plan.final_path)?;
-    Ok(())
+    source.seek(SeekFrom::Start(resume_offset))?;
+    transport.upload_file(
+        source,
+        &placement.part_path,
+        resume_offset,
+        &mut |bytes_sent| progress.report(bytes_sent, input.total_bytes, input.cancel_flag),
+    )
+}
+
+fn move_part_file_into_place(transport: &mut dyn Transport, placement: &Placement) -> Result<()> {
+    if placement.replaces_existing_file
+        && transport.remote_file_size(&placement.final_path)?.is_some()
+    {
+        transport.remove_file(&placement.final_path)?;
+    }
+    transport.rename_file(&placement.part_path, &placement.final_path)
 }
 
 fn remote_file_name_of(local_path: &Path, override_name: Option<&str>) -> Result<String> {
@@ -475,17 +526,6 @@ fn remote_file_name_of(local_path: &Path, override_name: Option<&str>) -> Result
             path: local_path.display().to_string(),
         })?;
     Ok(file_name.into())
-}
-
-fn remote_paths(remote_directory: &str, remote_file_name: &str) -> (String, String) {
-    let directory = remote_directory.trim_end_matches('/');
-    let prefix = match (directory.is_empty(), remote_directory.is_empty()) {
-        (false, _) => format!("{directory}/"),
-        (true, true) => String::new(),
-        (true, false) => "/".to_owned(),
-    };
-    let final_path = format!("{prefix}{remote_file_name}");
-    (format!("{final_path}.part"), final_path)
 }
 
 fn retry_delay(first_retry_delay: Duration, attempt: u32) -> Duration {
@@ -550,35 +590,5 @@ mod tests {
         assert_eq!(retry_delay(first, 2), Duration::from_secs(2));
         assert_eq!(retry_delay(first, 4), Duration::from_secs(8));
         assert_eq!(retry_delay(first, 10), Duration::from_secs(60));
-    }
-
-    #[test]
-    fn remote_paths_put_the_file_in_the_remote_directory_with_a_part_suffix() {
-        let (part_path, final_path) = remote_paths("/incoming/2026", "photo.NEF");
-        assert_eq!(part_path, "/incoming/2026/photo.NEF.part");
-        assert_eq!(final_path, "/incoming/2026/photo.NEF");
-
-        let (relative_part, relative_final) = remote_paths("incoming/2026", "photo.NEF");
-        assert_eq!(relative_part, "incoming/2026/photo.NEF.part");
-        assert_eq!(relative_final, "incoming/2026/photo.NEF");
-
-        let (bare_part, bare_final) = remote_paths("", "photo.NEF");
-        assert_eq!(bare_part, "photo.NEF.part");
-        assert_eq!(bare_final, "photo.NEF");
-    }
-
-    #[test]
-    fn the_server_root_stays_the_root_and_an_empty_directory_stays_the_login_directory() {
-        let (_, in_the_root) = remote_paths("/", "photo.NEF");
-        let (_, in_the_login_directory) = remote_paths("", "photo.NEF");
-
-        assert_eq!(in_the_root, "/photo.NEF");
-        assert_eq!(in_the_login_directory, "photo.NEF");
-    }
-
-    #[test]
-    fn a_trailing_slash_in_the_remote_directory_is_ignored() {
-        let (part_path, _) = remote_paths("/incoming/", "photo.NEF");
-        assert_eq!(part_path, "/incoming/photo.NEF.part");
     }
 }

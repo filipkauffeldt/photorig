@@ -15,7 +15,9 @@ mod summary;
 
 pub(crate) use caption::caption_caret_position;
 pub(crate) use code_tables::CodeTables;
-pub(crate) use context::{expansion_context, template_fields_that_do_not_depend_on_the_ingest};
+pub(crate) use context::{
+    expansion_context, metadata_after_template, template_fields_that_do_not_depend_on_the_ingest,
+};
 pub(crate) use edited_photos::{EditedPhotos, Marks, MetadataError, TemplatedWrite, Written};
 pub(crate) use editor::FieldEditor;
 pub(crate) use field::{

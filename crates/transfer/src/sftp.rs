@@ -294,6 +294,16 @@ impl Transport for SftpTransport {
         })
     }
 
+    fn remove_file(&mut self, remote_path: &str) -> Result<()> {
+        let host = self.host.clone();
+        let sftp = &self.sftp;
+        SFTP_RUNTIME.block_on(async {
+            sftp.remove_file(remote_path)
+                .await
+                .map_err(|failure| map_sftp_error(failure, &host))
+        })
+    }
+
     fn rename_file(&mut self, from: &str, to: &str) -> Result<()> {
         let host = self.host.clone();
         let sftp = &self.sftp;

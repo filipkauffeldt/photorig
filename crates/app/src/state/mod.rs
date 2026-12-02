@@ -27,10 +27,12 @@ mod resize_choice;
 mod rotation;
 mod search;
 mod selection;
+mod send_option_choices;
+mod send_options_draft;
 mod template_picker;
 mod toast;
 mod upload_commands;
-mod uploads;
+pub(crate) mod uploads;
 mod voice_memo;
 mod wheel_travel;
 
@@ -50,7 +52,8 @@ use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
-use crate::settings::{PairFile, PanelEdge, SavedUploadOptions, Settings};
+use crate::send::SendOptions;
+use crate::settings::{PanelEdge, Settings};
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
@@ -75,9 +78,10 @@ pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
-pub(crate) use template_picker::{TemplateChoice, TemplateSource};
+pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
+pub(crate) use template_picker::{TemplateChoice, TemplateSource, with_every_entry_in};
 pub(crate) use toast::Toast;
-pub(crate) use uploads::{UploadJobView, UploadMark, UploadPhase, Uploads};
+pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
@@ -201,11 +205,7 @@ impl State {
             uploads: Uploads::new(),
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),
-            upload_dialog: UploadDialog::remembered(
-                None,
-                PairFile::default(),
-                &SavedUploadOptions::default(),
-            ),
+            upload_dialog: UploadDialog::remembered(None, &SendOptions::default()),
             export_dialog: ExportDialog::default(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,

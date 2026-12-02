@@ -2,7 +2,7 @@ use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
 
 use super::dialog_header;
-use super::resize_control::{ResizeControl, resize_control};
+use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -79,7 +79,7 @@ fn rename_field(state: &State) -> El {
 fn resize_field(state: &State) -> El {
     resize_control(ResizeControl {
         choice: &state.export_dialog.resize,
-        edit: |state| &mut state.export_dialog.resize,
+        edit: ResizeTarget::Export,
         toggle_key: "export-resize-toggle",
         field_key: "export-resize",
     })

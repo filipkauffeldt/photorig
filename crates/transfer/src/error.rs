@@ -86,6 +86,8 @@ pub enum TransferError {
     LocalFileUnreadable { path: String, message: String },
     #[error("the file name of {path} is not valid UTF-8")]
     LocalFileNameNotUtf8 { path: String },
+    #[error("no free name for {file_name} on the server")]
+    NoFreeRemoteName { file_name: String },
     #[error("the upload was canceled")]
     Canceled,
 }

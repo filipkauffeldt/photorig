@@ -469,8 +469,20 @@ fn show_upload_dialog(state: &mut State) {
     sample_upload_presets(state);
     state.select_several(vec![0, 2, 3]);
     state.open_upload_dialog();
-    state.upload_dialog.rename = rune::TextEdit::new("{filenamebase}-{seq:4}");
-    state.upload_dialog.resize.toggle();
+    let options = crate::send::SendOptions {
+        if_exists: cull_transfer::IfExists::RenameUniquely,
+        transmit: crate::send::Transmit::SavedAsJpeg,
+        jpeg_quality: 85,
+        size_limit_megabytes: Some(2.0),
+        resize_long_edge: Some(2048),
+        metadata_template: Some("/home/photographer/templates/agency.toml".into()),
+        rename_template: "{filenamebase}-{seq:4}".into(),
+        next_sequence: 12,
+        save_copy: true,
+        upload_log_folder: Some("/home/photographer/logs".into()),
+        ..crate::send::SendOptions::default()
+    };
+    state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);
 }
 
 fn show_uploads_mid_send(state: &mut State) {

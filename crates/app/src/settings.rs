@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use cull_meta::{FieldMode, FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::send::SendOptions;
 use crate::theme::size;
 
 const MOST_RECENT_FOLDERS: usize = 8;
@@ -28,28 +29,12 @@ pub(crate) struct Settings {
     pub(crate) uploads: UploadPreferences,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct UploadPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) last_destination: Option<String>,
-    pub(crate) pair_file: PairFile,
-    pub(crate) options: BTreeMap<String, SavedUploadOptions>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct SavedUploadOptions {
-    pub(crate) rename_template: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) resize_long_edge: Option<u32>,
-}
-
-impl SavedUploadOptions {
-    pub(crate) fn rename(&self) -> Option<String> {
-        let trimmed = self.rename_template.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
-    }
+    pub(crate) options: BTreeMap<String, SendOptions>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,11 +415,56 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    use cull_transfer::IfExists;
+
     use super::*;
+    use crate::send::{PairedFiles, Transmit};
+
+    #[test]
+    fn send_options_survive_a_trip_through_settings_toml() {
+        let mut settings = Settings::default();
+        settings.uploads.options.insert(
+            "agency".into(),
+            SendOptions {
+                if_exists: IfExists::RenameUniquely,
+                transmit: Transmit::SavedAsJpeg,
+                jpeg_quality: 82,
+                size_limit_megabytes: Some(2.5),
+                paired_files: PairedFiles::JpegOnly,
+                voice_memos: true,
+                apply_crop: false,
+                resize_long_edge: Some(2048),
+                metadata_template: Some(PathBuf::from("/templates/web.toml")),
+                rename_template: "{filenamebase}-{seq:4}".into(),
+                next_sequence: 41,
+                save_copy: true,
+                save_copy_folder: "/backup/sent".into(),
+                upload_log_folder: Some(PathBuf::from("/logs")),
+            },
+        );
+
+        let reloaded: Settings = toml::from_str(&settings.to_toml()).unwrap();
+
+        assert_eq!(reloaded, settings);
+    }
+
+    #[test]
+    fn settings_saved_before_send_options_existed_load_with_their_defaults() {
+        let settings: Settings = toml::from_str(
+            "[uploads.options.agency]\nrename_template = \"{filenamebase}\"\nresize_long_edge = 1600\n",
+        )
+        .unwrap();
+
+        let loaded = &settings.uploads.options["agency"];
+        assert_eq!(loaded.resize_long_edge, Some(1600));
+        assert_eq!(loaded.if_exists, IfExists::Replace);
+        assert_eq!(loaded.transmit, Transmit::Original);
+        assert_eq!(loaded.next_sequence, 1);
+    }
 
     #[test]
     fn upload_options_default_to_no_resize() {
-        assert_eq!(SavedUploadOptions::default().resize_long_edge, None);
+        assert_eq!(SendOptions::default().resize_long_edge, None);
         let settings: Settings =
             toml::from_str("[uploads.options.agency]\nrename_template = \"{filenamebase}\"\n")
                 .unwrap();
