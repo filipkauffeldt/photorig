@@ -1,6 +1,7 @@
 use cull_core::ImageRecord;
 use rune::{El, SurfaceFit, Tx, col, el, row, spacer};
 
+use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, earned_stars, speaker_mark, upload_mark_of};
 use super::picture::{shown_aspect, turned_picture};
@@ -55,7 +56,8 @@ fn fitted_picture(state: &State) -> El {
         .key("fitted")
         .absolute(size::SHEET_PAD, space::XS)
         .size(width.max(0.0), height.max(0.0));
-    photo_layers(state, state.cursor, area, width, height)
+    let outline = crop_outline(state, state.cursor, width, height, "stage-crop".to_owned());
+    photo_layers(state, state.cursor, area, width, height).children(outline)
 }
 
 pub(super) fn photo_layers(state: &State, index: usize, area: El, width: f32, height: f32) -> El {
@@ -162,7 +164,14 @@ fn filmstrip_picture(state: &State, index: usize, width: f32) -> El {
         (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),
         _ => turned_picture(&texture, turns, width, frame_height),
     };
-    frame.child(picture)
+    let outline = crop_outline(
+        state,
+        index,
+        width,
+        frame_height,
+        format!("strip-crop{index}"),
+    );
+    frame.child(picture).children(outline)
 }
 
 fn filmstrip_marks(state: &State, index: usize, record: &ImageRecord) -> El {

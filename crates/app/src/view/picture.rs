@@ -6,6 +6,13 @@ use crate::state::{QuarterTurns, State};
 const ASSUMED_ASPECT: f32 = 1.5;
 
 pub(super) fn shown_aspect(state: &State, index: usize) -> f32 {
+    decoded_shown_aspect(state, index).unwrap_or_else(|| {
+        let upright = assumed_aspect(state, index);
+        turned_aspect(state, index, upright)
+    })
+}
+
+pub(super) fn decoded_shown_aspect(state: &State, index: usize) -> Option<f32> {
     let loupe_picture = state
         .loupe
         .images
@@ -13,8 +20,11 @@ pub(super) fn shown_aspect(state: &State, index: usize) -> f32 {
         .map(|image| image.textures.screen.clone());
     let decoded = loupe_picture
         .and_then(|texture| aspect_of(&texture))
-        .or_else(|| aspect_of(&state.thumbnails.peek(index)?));
-    let upright = decoded.unwrap_or_else(|| assumed_aspect(state, index));
+        .or_else(|| aspect_of(&state.thumbnails.peek(index)?))?;
+    Some(turned_aspect(state, index, decoded))
+}
+
+fn turned_aspect(state: &State, index: usize, upright: f32) -> f32 {
     match state.turns_of(index).swaps_sides() {
         true => 1.0 / upright,
         false => upright,

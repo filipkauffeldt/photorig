@@ -20,6 +20,7 @@ pub(crate) struct Colors {
     pub(crate) muted: Color,
     pub(crate) dim: Color,
     pub(crate) scrim: Color,
+    pub(crate) crop_line: Color,
 }
 
 pub(crate) fn colors() -> &'static Colors {
@@ -34,6 +35,7 @@ pub(crate) fn colors() -> &'static Colors {
         muted: palette_color("#a0a0a3"),
         dim: palette_color("#6a6a6e"),
         scrim: palette_color("#000000").alpha(0.55),
+        crop_line: palette_color("#ededed").alpha(0.7),
     });
     &COLORS
 }
@@ -150,6 +152,7 @@ pub(crate) mod size {
     pub(crate) const FOOTER: f32 = 34.0;
     pub(crate) const SHEET_PAD: f32 = 18.0;
     pub(crate) const HAIRLINE: f32 = 1.0;
+    pub(crate) const CROP_LINE: f32 = 1.0;
 
     pub(crate) const NAV_ROW: f32 = 32.0;
     pub(crate) const NAV_RADIUS: f32 = 7.0;

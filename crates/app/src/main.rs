@@ -3,6 +3,7 @@ mod app;
 mod bench;
 mod chords;
 mod config_files;
+mod crop_geometry;
 mod decode;
 mod dispatch;
 mod error;

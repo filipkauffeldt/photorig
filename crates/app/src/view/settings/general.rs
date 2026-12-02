@@ -13,7 +13,20 @@ pub(super) fn general_settings(state: &State) -> El {
         .w_full()
         .gap(space::M)
         .child(setting_row("Auto-advance", auto_advance_switch(state)))
+        .child(setting_row("Show crop", show_crop_switch(state)))
         .child(setting_row("Sort", sort_choice(state)))
+}
+
+fn show_crop_switch(state: &State) -> El {
+    Switch::new(state.settings.general.show_crop)
+        .label("Show crop")
+        .hide_label()
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_show_crop();
+        })
+        .build(kit())
+        .key("show-crop-switch")
 }
 
 fn auto_advance_switch(state: &State) -> El {

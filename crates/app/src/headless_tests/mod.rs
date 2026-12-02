@@ -1,3 +1,4 @@
+mod crop;
 mod culling;
 mod filters;
 mod folders;
@@ -78,6 +79,15 @@ fn open(folder: &TempDir) -> Harness {
             .all(|record| record.capture_time.is_some())
     });
     harness
+}
+
+fn rect_of(app: &Harness, key: &str) -> [f32; 4] {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"))
+        .rect
 }
 
 fn command() -> Mods {

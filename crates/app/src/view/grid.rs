@@ -1,6 +1,7 @@
 use cull_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 
+use super::crop::crop_outline;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::picture::turned_picture;
 use crate::settings::ThumbnailsPerRow;
@@ -167,6 +168,13 @@ fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
                     state.turns_of(index),
                     layout.cell_width,
                     layout.frame_height,
+                ))
+                .children(crop_outline(
+                    state,
+                    index,
+                    layout.cell_width,
+                    layout.frame_height,
+                    format!("crop{index}"),
                 ))
         }
     };

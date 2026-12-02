@@ -60,6 +60,11 @@ impl State {
         self.save_settings();
     }
 
+    pub(crate) fn toggle_show_crop(&mut self) {
+        self.settings.general.show_crop = !self.settings.general.show_crop;
+        self.save_settings();
+    }
+
     pub(crate) fn sort_by(&mut self, sort: SortOrder, transaction: &mut Tx) {
         self.settings.general.sort = sort;
         self.save_settings();
