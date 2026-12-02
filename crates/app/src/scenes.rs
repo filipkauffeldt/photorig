@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardFileCount};
-use cull_meta::FieldName;
+use cull_meta::{Crop, FieldName};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -30,6 +30,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("large", show_large_thumbnails),
     ("rotated", show_rotated_photos),
     ("filmstrip", show_filmstrip_marks),
+    ("cropped", show_cropped_grid),
+    ("cropped-single", show_cropped_single_view),
     ("metadata-settings", show_metadata_settings),
     ("caption", show_caption_being_typed),
     ("unresolved", show_unresolved_code),
@@ -93,6 +95,50 @@ fn show_filmstrip_marks(state: &mut State) {
     mark_the_portrait_photos(state);
     state.select(6);
     state.open_single_view();
+}
+
+fn show_cropped_grid(state: &mut State) {
+    mark_the_first_photos(state);
+    crop_a_few_photos(state);
+    state.select(1);
+}
+
+fn show_cropped_single_view(state: &mut State) {
+    crop_a_few_photos(state);
+    state.select(1);
+    state.open_single_view();
+}
+
+fn crop_a_few_photos(state: &mut State) {
+    let crops = [
+        (0, straight_crop(0.12, 0.2, 0.82, 0.9)),
+        (1, straight_crop(0.2, 0.1, 0.8, 0.7)),
+        (3, straight_crop(0.1, 0.25, 0.9, 0.75)),
+        (4, straightened_crop(0.05, 0.05, 0.95, 0.95, 3.5)),
+        (6, straight_crop(0.3, 0.3, 0.7, 0.7)),
+        (10, straightened_crop(0.1, 0.1, 0.9, 0.9, -6.0)),
+    ];
+    for (index, crop) in crops {
+        if let Some(record) = state.records.get(index) {
+            state.crops.insert(record.id, crop);
+        }
+    }
+    state.select(6);
+    state.apply(Action::RotateRight, &mut Tx::default());
+}
+
+fn straight_crop(left: f32, top: f32, right: f32, bottom: f32) -> Crop {
+    straightened_crop(left, top, right, bottom, 0.0)
+}
+
+fn straightened_crop(left: f32, top: f32, right: f32, bottom: f32, angle_degrees: f32) -> Crop {
+    Crop {
+        left,
+        top,
+        right,
+        bottom,
+        angle_degrees,
+    }
 }
 
 fn mark_the_portrait_photos(state: &mut State) {

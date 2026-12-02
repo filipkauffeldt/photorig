@@ -38,7 +38,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cull_core::{CameraInfo, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
-use cull_meta::MetadataTemplate;
+use cull_meta::{Crop, MetadataTemplate};
 use cull_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
@@ -114,6 +114,7 @@ pub(crate) struct State {
     pub(crate) selection: Selection,
     pub(crate) compare_panes: Vec<usize>,
     pub(crate) orientations: HashMap<usize, Orientation>,
+    pub(crate) crops: HashMap<ImageId, Crop>,
     pub(crate) wheel_travel: WheelTravel,
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
@@ -174,6 +175,7 @@ impl State {
             selection: Selection::default(),
             compare_panes: Vec::new(),
             orientations: HashMap::new(),
+            crops: HashMap::new(),
             wheel_travel: WheelTravel::default(),
             search: Search::default(),
             overlay: Overlay::default(),

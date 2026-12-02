@@ -79,6 +79,7 @@ fn sample_metadata() -> PhotoMetadata {
         tagged: true,
         orientation: None,
         creator_contact_info: None,
+        crop: None,
         raw_rating: None,
         raw_label: None,
     }

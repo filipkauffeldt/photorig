@@ -105,6 +105,9 @@ impl State {
     }
 
     pub(super) fn show_scanned_photo(&mut self, found: ScannedPhoto) {
+        if let Some(crop) = found.crop {
+            self.crops.insert(found.photo, crop);
+        }
         if self.metadata.is_open(found.photo) {
             return;
         }

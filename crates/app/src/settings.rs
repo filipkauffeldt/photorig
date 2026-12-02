@@ -156,12 +156,24 @@ impl Settings {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct General {
     pub(crate) auto_advance: bool,
+    pub(crate) show_crop: bool,
     pub(crate) sort: SortOrder,
     pub(crate) thumbnails_per_row: ThumbnailsPerRow,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            auto_advance: false,
+            show_crop: true,
+            sort: SortOrder::default(),
+            thumbnails_per_row: ThumbnailsPerRow::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,6 +440,15 @@ mod tests {
                 .unwrap();
         assert_eq!(settings.uploads.options["agency"].resize_long_edge, None);
         assert!(Settings::default().uploads.options.is_empty());
+    }
+
+    #[test]
+    fn show_crop_is_on_by_default_and_for_settings_files_written_before_it_existed() {
+        assert!(Settings::default().general.show_crop);
+        let older: Settings = toml::from_str("[general]\nauto_advance = true\n").unwrap();
+        assert!(older.general.show_crop);
+        let switched_off: Settings = toml::from_str("[general]\nshow_crop = false\n").unwrap();
+        assert!(!switched_off.general.show_crop);
     }
 
     #[test]

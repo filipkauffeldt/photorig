@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, OnceLock};
 
 use cull_core::ImageId;
-use cull_meta::read_photo_metadata;
+use cull_meta::{Crop, read_photo_metadata};
 use rune::Waker;
 
 use super::edited_photos::Marks;
@@ -13,6 +13,7 @@ pub(crate) struct ScannedPhoto {
     pub(crate) photo: ImageId,
     pub(crate) marks: Marks,
     pub(crate) search_text: String,
+    pub(crate) crop: Option<Crop>,
 }
 
 pub(crate) struct MarkScan {
@@ -62,9 +63,11 @@ pub(crate) fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> 
     };
     let search_text = search_text_of(&metadata.fields);
     let has_search_text = !search_text.trim().is_empty();
-    (marks != Marks::default() || has_search_text).then(|| ScannedPhoto {
+    let crop = metadata.crop;
+    (marks != Marks::default() || has_search_text || crop.is_some()).then(|| ScannedPhoto {
         photo,
         marks,
         search_text: search_text.trim().to_owned(),
+        crop,
     })
 }

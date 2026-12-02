@@ -72,15 +72,6 @@ fn comparing_one_photo_pairs_it_with_the_next() {
 
 const TYPICAL_FILE_NAME_WIDTH: f32 = 80.0;
 
-fn rect_of(app: &Harness, key: &str) -> [f32; 4] {
-    app.runtime
-        .elements()
-        .into_iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element {key:?}"))
-        .rect
-}
-
 #[test]
 fn portrait_photos_get_narrow_frames_whose_marks_stay_inside() {
     let mut app = synthetic(20);

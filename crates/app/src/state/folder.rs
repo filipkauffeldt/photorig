@@ -125,6 +125,7 @@ impl State {
         self.thumbnails = Default::default();
         self.loupe.images.clear();
         self.orientations.clear();
+        self.crops.clear();
         self.compare_panes.clear();
         self.placeholders = Placeholders::default();
         self.ingest.unbind_arrivals();

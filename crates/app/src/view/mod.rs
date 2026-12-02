@@ -2,6 +2,7 @@ mod cards;
 mod compare;
 mod context_menu;
 mod copy_fields;
+mod crop;
 mod export;
 mod file_ops;
 mod footer;
