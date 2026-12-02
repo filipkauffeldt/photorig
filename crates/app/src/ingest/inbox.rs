@@ -2,7 +2,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 
 use cull_core::{CardId, IngestEvent};
-use cull_ingest::Card;
+use cull_ingest::{Card, CardFileCount};
 use rune::Waker;
 
 use super::media::Media;
@@ -15,7 +15,7 @@ pub(crate) enum IngestMessage {
     TemplateSkipped { photo: String, reason: String },
     VolumeAppeared { card: Card, media: Media },
     VolumeDisappeared(CardId),
-    FilesCounted { card: CardId, files: u32 },
+    FilesCounted { card: CardId, count: CardFileCount },
 }
 
 #[derive(Clone)]

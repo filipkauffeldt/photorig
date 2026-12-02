@@ -98,13 +98,14 @@ impl NameTemplate {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    folder: NameTemplate,
-    file_name: NameTemplate,
+    folder: Option<NameTemplate>,
+    file_name: Option<NameTemplate>,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self::new("{date}", "{filename}").expect("the default templates are valid")
+        Self::keeping_camera_names("")
+            .expect("the default layout keeps camera names in the destination itself")
     }
 }
 
@@ -126,20 +127,43 @@ impl Layout {
         if file_name.0.is_empty() {
             return Err(TemplateError::EmptyFileName);
         }
-        Ok(Self { folder, file_name })
+        Ok(Self {
+            folder: Some(folder),
+            file_name: Some(file_name),
+        })
+    }
+
+    pub fn keeping_camera_names(folder_template: &str) -> Result<Self, TemplateError> {
+        let folder = NameTemplate::parse(folder_template)?;
+        if leaves_destination(folder_template) {
+            return Err(TemplateError::LeavesDestination(folder_template.to_owned()));
+        }
+        Ok(Self {
+            folder: Some(folder),
+            file_name: None,
+        })
+    }
+
+    pub fn renames_files(&self) -> bool {
+        self.file_name.is_some()
     }
 
     pub(crate) fn relative_folder(&self, values: &NameValues) -> PathBuf {
-        self.folder
-            .expand(values)
-            .split(['/', '\\'])
-            .map(without_trailing_dots_and_spaces)
-            .filter(|part| !part.is_empty())
-            .collect()
+        self.folder.as_ref().map_or_else(PathBuf::new, |template| {
+            template
+                .expand(values)
+                .split(['/', '\\'])
+                .map(without_trailing_dots_and_spaces)
+                .filter(|part| !part.is_empty())
+                .collect()
+        })
     }
 
-    pub(crate) fn file_stem(&self, values: &NameValues) -> String {
-        let expanded = as_name_part(&self.file_name.expand(values));
+    pub(crate) fn file_stem(&self, values: &NameValues, original_stem: &str) -> String {
+        let Some(template) = &self.file_name else {
+            return original_stem.to_owned();
+        };
+        let expanded = as_name_part(&template.expand(values));
         match without_trailing_dots_and_spaces(&expanded) {
             "" => UNKNOWN_VALUE.to_owned(),
             stem => stem.to_owned(),
@@ -233,8 +257,25 @@ mod tests {
             PathBuf::from("2026/2026-12-01/NIKON Z 6")
         );
         assert_eq!(
-            layout.file_stem(&values()),
+            layout.file_stem(&values(), "_DSC0001"),
             "20261201_XQD_1_0007_000007__DSC0001"
+        );
+    }
+
+    #[test]
+    fn a_layout_that_keeps_camera_names_renames_nothing() {
+        let layout = Layout::keeping_camera_names("{date}").unwrap();
+
+        assert_eq!(
+            layout.relative_folder(&values()),
+            PathBuf::from("2026-12-01")
+        );
+        assert_eq!(layout.file_stem(&values(), "_DSC0001"), "_DSC0001");
+        assert_eq!(
+            Layout::keeping_camera_names("")
+                .unwrap()
+                .relative_folder(&values()),
+            PathBuf::new()
         );
     }
 

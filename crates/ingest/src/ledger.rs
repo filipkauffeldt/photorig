@@ -116,13 +116,19 @@ impl Ledger {
         &self,
         shots: &[ShotToEnlist],
         next_sequence_number: &mut u32,
+        skip_ingested: bool,
     ) -> Result<Vec<Enlistment>, IngestError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let mut enlistments = Vec::with_capacity(shots.len());
         for shot in shots {
-            let enlistment =
-                enlist_shot(&transaction, &self.destination, shot, next_sequence_number)?;
+            let enlistment = enlist_shot(
+                &transaction,
+                &self.destination,
+                shot,
+                next_sequence_number,
+                skip_ingested,
+            )?;
             enlistments.push(enlistment);
         }
         transaction.commit()?;
@@ -199,15 +205,17 @@ fn enlist_shot(
     destination: &str,
     shot: &ShotToEnlist,
     next_sequence_number: &mut u32,
+    skip_ingested: bool,
 ) -> Result<Enlistment, IngestError> {
     let keys = &shot.keys;
     let mut rows = Vec::with_capacity(keys.len());
     for key in keys {
         rows.push(find_or_adopt_row(connection, destination, key)?);
     }
-    let already_ingested = rows
-        .iter()
-        .all(|row| row.as_ref().is_some_and(|row| row.is_ingested));
+    let already_ingested = skip_ingested
+        && rows
+            .iter()
+            .all(|row| row.as_ref().is_some_and(|row| row.is_ingested));
     let sequence_number = match rows.iter().flatten().next() {
         Some(row) => row.sequence_number,
         None if shot.takes_sequence_number => {
@@ -404,7 +412,7 @@ mod tests {
         let mut next = 1;
         let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
         ledger
-            .enlist_shots(&[numbered("a"), numbered("b")], &mut next)
+            .enlist_shots(&[numbered("a"), numbered("b")], &mut next, true)
             .unwrap();
         ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
         drop(ledger);
@@ -413,7 +421,11 @@ mod tests {
         assert_eq!(reopened.highest_sequence_number().unwrap(), Some(2));
         let mut next = 3;
         let again = reopened
-            .enlist_shots(&[numbered("a"), numbered("b"), numbered("c")], &mut next)
+            .enlist_shots(
+                &[numbered("a"), numbered("b"), numbered("c")],
+                &mut next,
+                true,
+            )
             .unwrap();
 
         let summary: Vec<(u32, bool)> = again
@@ -424,11 +436,29 @@ mod tests {
     }
 
     #[test]
+    fn a_run_without_skip_ingested_treats_recorded_files_as_pending() {
+        let folder = tempfile::tempdir().unwrap();
+        let ledger =
+            Ledger::open(&folder.path().join("ledger.sqlite"), Path::new("/photos")).unwrap();
+        ledger.enlist_shots(&[numbered("a")], &mut 1, true).unwrap();
+        ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
+
+        let again = ledger
+            .enlist_shots(&[numbered("a")], &mut 2, false)
+            .unwrap();
+
+        assert_eq!(
+            (again[0].sequence_number, again[0].already_ingested),
+            (1, false)
+        );
+    }
+
+    #[test]
     fn a_stem_belongs_to_the_files_recorded_under_it() {
         let folder = tempfile::tempdir().unwrap();
         let ledger =
             Ledger::open(&folder.path().join("ledger.sqlite"), Path::new("/photos")).unwrap();
-        ledger.enlist_shots(&[numbered("a")], &mut 1).unwrap();
+        ledger.enlist_shots(&[numbered("a")], &mut 1, true).unwrap();
         ledger.record_ingested(&[(key("a"), 5)], "stem").unwrap();
 
         assert!(
@@ -448,7 +478,9 @@ mod tests {
     }
 
     fn already_ingested(ledger: &Ledger, name: &str) -> (u32, bool) {
-        let enlisted = ledger.enlist_shots(&[numbered(name)], &mut 100).unwrap();
+        let enlisted = ledger
+            .enlist_shots(&[numbered(name)], &mut 100, true)
+            .unwrap();
         (enlisted[0].sequence_number, enlisted[0].already_ingested)
     }
 
@@ -457,7 +489,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("ledger.sqlite");
         let first = ledger_for(&path, "/photos/monday");
-        first.enlist_shots(&[numbered("a")], &mut 1).unwrap();
+        first.enlist_shots(&[numbered("a")], &mut 1, true).unwrap();
         first
             .record_ingested(&[(key("a"), 5)], "/photos/monday/a")
             .unwrap();

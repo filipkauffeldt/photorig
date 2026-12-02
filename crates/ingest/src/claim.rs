@@ -93,6 +93,9 @@ fn is_usable(
     match state {
         StemState::Vacant => Ok(true),
         StemState::HoldsSameContent => {
+            if !context.settings.filters.skip_ingested {
+                return Ok(false);
+            }
             is_left_over_from_an_interrupted_run(context, stem_key, own_files)
         }
         StemState::Occupied => Ok(false),

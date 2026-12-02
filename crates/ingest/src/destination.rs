@@ -89,6 +89,21 @@ pub(crate) fn inspect_file_name(
     Ok(state)
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct WritePhases {
+    pub(crate) write: std::time::Duration,
+    pub(crate) durability: std::time::Duration,
+    pub(crate) verify: std::time::Duration,
+}
+
+impl std::ops::AddAssign for WritePhases {
+    fn add_assign(&mut self, other: Self) {
+        self.write += other.write;
+        self.durability += other.durability;
+        self.verify += other.verify;
+    }
+}
+
 pub(crate) fn publish_missing_files(
     roots: &[PathBuf],
     folder: &Path,
@@ -96,19 +111,23 @@ pub(crate) fn publish_missing_files(
     outputs: &[OutputFile],
     sidecar: Option<&OutputFile>,
     verify: bool,
-) -> Result<(), IngestError> {
+) -> Result<WritePhases, IngestError> {
     on_each_in_parallel(roots, |root| {
         let directory = root.join(folder);
+        let mut phases = WritePhases::default();
         create_directory(&directory)?;
         for output in outputs {
             let path = file_path(&directory, stem, &output.extension);
-            publish_unless_present(&path, output, verify)?;
+            publish_unless_present(&path, output, verify, &mut phases)?;
         }
         if let Some(sidecar) = sidecar {
             let path = file_path(&directory, stem, &sidecar.extension);
-            publish_unless_present(&path, sidecar, verify)?;
+            publish_unless_present(&path, sidecar, verify, &mut phases)?;
         }
-        sync_directory(&directory)
+        let sync_started = std::time::Instant::now();
+        sync_directory(&directory)?;
+        phases.durability += sync_started.elapsed();
+        Ok(phases)
     })
 }
 
@@ -140,11 +159,12 @@ impl PartFiles {
         Ok(created)
     }
 
-    pub(crate) fn append(&mut self, chunk: &[u8]) -> Result<(), IngestError> {
+    pub(crate) fn append(&mut self, chunk: &[u8]) -> Result<std::time::Duration, IngestError> {
+        let write_started = std::time::Instant::now();
         for (part, file) in &mut self.parts {
             file.write_all(chunk).map_err(write_failure(part))?;
         }
-        Ok(())
+        Ok(write_started.elapsed())
     }
 
     pub(crate) fn make_durable(
@@ -152,15 +172,20 @@ impl PartFiles {
         modified: SystemTime,
         verify: bool,
         content: Content,
-    ) -> Result<(), IngestError> {
+    ) -> Result<WritePhases, IngestError> {
         on_each_in_parallel(&self.parts, |(part, file)| {
+            let mut phases = WritePhases::default();
+            let durability_started = std::time::Instant::now();
             file.set_modified(modified)
                 .and_then(|()| file.sync_all())
                 .map_err(write_failure(part))?;
-            match verify {
-                true => verify_part_file(part, content.hash),
-                false => Ok(()),
+            phases.durability = durability_started.elapsed();
+            if verify {
+                let verify_started = std::time::Instant::now();
+                verify_part_file(part, content.hash)?;
+                phases.verify = verify_started.elapsed();
             }
+            Ok(phases)
         })
     }
 
@@ -170,16 +195,21 @@ impl PartFiles {
         folder: &Path,
         stem: &str,
         extension: &str,
-    ) -> Result<(), IngestError> {
+    ) -> Result<WritePhases, IngestError> {
+        let mut phases = WritePhases::default();
         for (root, (part, _)) in roots.iter().zip(&self.parts) {
             let directory = root.join(folder);
             let final_path = file_path(&directory, stem, extension);
+            let write_started = std::time::Instant::now();
             if !exists(&final_path)? {
                 rename_without_clobbering(part, &final_path)?;
             }
+            phases.write += write_started.elapsed();
+            let durability_started = std::time::Instant::now();
             sync_directory(&directory)?;
+            phases.durability += durability_started.elapsed();
         }
-        Ok(())
+        Ok(phases)
     }
 }
 
@@ -191,10 +221,10 @@ impl Drop for PartFiles {
     }
 }
 
-fn on_each_in_parallel<T: Sync>(
+fn on_each_in_parallel<T: Sync, R: Default + std::ops::AddAssign<R> + Send>(
     items: &[T],
-    step: impl Fn(&T) -> Result<(), IngestError> + Sync,
-) -> Result<(), IngestError> {
+    step: impl Fn(&T) -> Result<R, IngestError> + Sync,
+) -> Result<R, IngestError> {
     if let [only] = items {
         return step(only);
     }
@@ -204,9 +234,11 @@ fn on_each_in_parallel<T: Sync>(
             .iter()
             .map(|item| scope.spawn(move || step(item)))
             .collect();
-        workers
-            .into_iter()
-            .try_for_each(|worker| worker.join().expect("destination writers never panic"))
+        let mut total = R::default();
+        for worker in workers {
+            total += worker.join().expect("destination writers never panic")?;
+        }
+        Ok(total)
     })
 }
 
@@ -271,21 +303,47 @@ fn publish_unless_present(
     final_path: &Path,
     output: &OutputFile,
     verify: bool,
+    phases: &mut WritePhases,
 ) -> Result<(), IngestError> {
     let part = part_path(final_path);
     if exists(final_path)? {
         return remove_stale_part(&part);
     }
-    let published = write_part_file(&part, output)
-        .and_then(|()| match verify {
-            true => verify_part_file(&part, output.hash),
-            false => Ok(()),
-        })
-        .and_then(|()| rename_without_clobbering(&part, final_path));
+    let published = write_verify_and_rename(&part, final_path, output, verify, phases);
     if published.is_err() {
         let _ = fs::remove_file(&part);
     }
     published
+}
+
+fn write_verify_and_rename(
+    part: &Path,
+    final_path: &Path,
+    output: &OutputFile,
+    verify: bool,
+    phases: &mut WritePhases,
+) -> Result<(), IngestError> {
+    let write_started = std::time::Instant::now();
+    let mut file = create_fresh_file(part)?;
+    file.write_all(&output.bytes)
+        .and_then(|()| file.set_modified(output.modified))
+        .map_err(write_failure(part))?;
+    phases.write += write_started.elapsed();
+
+    let durability_started = std::time::Instant::now();
+    file.sync_all().map_err(write_failure(part))?;
+    phases.durability += durability_started.elapsed();
+
+    if verify {
+        let verify_started = std::time::Instant::now();
+        verify_part_file(part, output.hash)?;
+        phases.verify += verify_started.elapsed();
+    }
+
+    let rename_started = std::time::Instant::now();
+    let renamed = rename_without_clobbering(part, final_path);
+    phases.write += rename_started.elapsed();
+    renamed
 }
 
 fn remove_stale_part(part: &Path) -> Result<(), IngestError> {
@@ -304,14 +362,6 @@ fn create_fresh_file(part: &Path) -> Result<File, IngestError> {
         .write(true)
         .create_new(true)
         .open(part)
-        .map_err(write_failure(part))
-}
-
-fn write_part_file(part: &Path, output: &OutputFile) -> Result<(), IngestError> {
-    let mut file = create_fresh_file(part)?;
-    file.write_all(&output.bytes)
-        .and_then(|()| file.set_modified(output.modified))
-        .and_then(|()| file.sync_all())
         .map_err(write_failure(part))
 }
 

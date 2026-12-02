@@ -68,6 +68,7 @@ mod tests {
             kind: FileKind::Video,
             size: listed_size,
             modified: SystemTime::UNIX_EPOCH,
+            locked: false,
         };
         (folder, file)
     }

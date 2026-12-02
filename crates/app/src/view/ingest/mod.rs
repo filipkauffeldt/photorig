@@ -1,11 +1,12 @@
 mod fields;
 
+use cull_ingest::CardFileCount;
 use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::marks::grouped_thousands;
-use crate::ingest::AvailableCard;
+use crate::ingest::{AvailableCard, CardOrigin};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -84,9 +85,22 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
         .key(format!("card-check{position}"));
     let count = match (is_copying, known.file_count) {
         (true, _) => "copying".to_owned(),
-        (false, Some(1)) => "1 file".to_owned(),
-        (false, Some(files)) => format!("{} files", grouped_thousands(files as usize)),
         (false, None) => String::new(),
+        (false, Some(count)) => file_count_text(count),
+    };
+    let remove = match (known.origin, is_copying) {
+        (CardOrigin::AddedFolder, false) => Some(
+            IconButton::new(&icons::CLOSE_SMALL)
+                .variant(IconButtonVariant::Ghost)
+                .label("Remove folder")
+                .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+                    transaction.instant();
+                    state.remove_card_folder(id);
+                })
+                .build(kit())
+                .key(format!("remove-card{position}")),
+        ),
+        _ => None,
     };
     row()
         .key(format!("card{position}"))
@@ -103,6 +117,7 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
                 .font(type_::BODY)
                 .color(colors().text),
         )
+        .children(remove)
         .child(
             el().w(size::SETTINGS_LABEL).child(
                 text(known.media.label())
@@ -118,6 +133,18 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
         )
 }
 
+fn file_count_text(count: CardFileCount) -> String {
+    match (count.total, count.kept == count.total) {
+        (1, _) => "1 file".to_owned(),
+        (_, true) => format!("{} files", grouped_thousands(count.total as usize)),
+        (_, false) => format!(
+            "{} of {}",
+            grouped_thousands(count.kept as usize),
+            grouped_thousands(count.total as usize)
+        ),
+    }
+}
+
 fn add_folder_row() -> El {
     let add = Button::new("Add folder…")
         .variant(ButtonVariant::Neutral)
@@ -127,7 +154,16 @@ fn add_folder_row() -> El {
         })
         .build(kit())
         .key("add-card-folder");
-    row().w_full().child(add)
+    let refresh = IconButton::new(&icons::REFRESH)
+        .variant(IconButtonVariant::Ghost)
+        .label("Refresh cards")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.refresh_cards();
+        })
+        .build(kit())
+        .key("refresh-cards");
+    row().w_full().child(add).child(spacer()).child(refresh)
 }
 
 fn start_row(state: &State) -> El {

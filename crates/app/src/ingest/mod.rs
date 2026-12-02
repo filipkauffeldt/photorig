@@ -6,6 +6,7 @@ mod media;
 mod metadata_writer;
 mod order;
 mod runs;
+mod timing_log;
 mod watch;
 
 use std::collections::HashMap;
@@ -19,13 +20,14 @@ use rune::{TextEdit, Waker};
 use crate::state::State;
 
 pub(crate) use arrivals::{Arrival, ArrivalKey, ArrivalState, Arrivals};
-pub(crate) use available::{AvailableCard, AvailableCards, CardOrigin, count_files_on_card};
+pub(crate) use available::{AvailableCard, AvailableCards, CardOrigin};
 #[cfg(test)]
 pub(crate) use engine::WriterWrapper;
 pub(crate) use inbox::{Inbox, IngestMessage};
-pub(crate) use media::Media;
+pub(crate) use media::{Media, media_mounted_at};
 pub(crate) use order::{IngestOrder, OrderError};
 pub(crate) use runs::{CardProgress, CardRun, CardStatus, summary_of};
+pub(crate) use timing_log::TimingLog;
 
 pub(crate) struct IngestForm {
     pub(crate) folder_template: TextEdit,
@@ -54,6 +56,7 @@ pub(crate) struct IngestState {
     pub(crate) watches_volumes: bool,
     pub(crate) inbox: Inbox,
     session_order: Option<IngestOrder>,
+    pub(crate) timing_log: TimingLog,
     ledger: Option<PathBuf>,
     engine: Option<engine::Engine>,
     watcher: Option<CardWatcher>,
@@ -64,6 +67,10 @@ pub(crate) struct IngestState {
 impl IngestState {
     pub(crate) fn use_ledger(&mut self, ledger: Option<PathBuf>) {
         self.ledger = ledger;
+    }
+
+    pub(crate) fn use_timing_log_folder(&mut self, folder: Option<PathBuf>) {
+        self.timing_log = TimingLog::in_folder(folder);
     }
 
     pub(crate) fn wake_through(&mut self, waker: Waker) {

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use cull_core::CardId;
+use cull_core::{CardId, FileTiming};
 
 use super::media::Media;
 use crate::view_text::grouped_thousands;
@@ -26,6 +26,8 @@ pub(crate) struct CardRun {
     files_failed: u32,
     bytes_done: u64,
     bytes_total: u64,
+    timing: FileTiming,
+    write_and_sync: Duration,
     pub(crate) started: Instant,
 }
 
@@ -34,6 +36,8 @@ pub(crate) struct CardProgress {
     pub(crate) card: CardId,
     pub(crate) name: String,
     pub(crate) speed: String,
+    pub(crate) read_speed: String,
+    pub(crate) write_speed: String,
     pub(crate) done: u32,
     pub(crate) total: u32,
     pub(crate) media: String,
@@ -55,6 +59,8 @@ impl CardRun {
             files_failed: 0,
             bytes_done: 0,
             bytes_total: 0,
+            timing: FileTiming::default(),
+            write_and_sync: Duration::ZERO,
             started: Instant::now(),
         }
     }
@@ -85,6 +91,11 @@ impl CardRun {
         self.files_failed += 1;
     }
 
+    pub(crate) fn record_timing(&mut self, timing: &FileTiming) {
+        self.timing = self.timing + *timing;
+        self.write_and_sync += timing.write + timing.durability;
+    }
+
     pub(crate) fn finish(&mut self) {
         if self.is_copying() {
             self.status = match self.cancel_requested {
@@ -104,6 +115,8 @@ impl CardRun {
             card: self.card,
             name: self.name.clone(),
             speed: rate.map(speed_text).unwrap_or_default(),
+            read_speed: speed_of(self.timing.bytes, self.timing.read),
+            write_speed: speed_of(self.timing.bytes, self.write_and_sync),
             done: self.files_done,
             total: self.files_total,
             media: self.media.label().to_owned(),
@@ -167,6 +180,12 @@ fn bytes_per_second(bytes: u64, elapsed: Duration) -> Option<f64> {
     (bytes > 0 && !elapsed.is_zero()).then(|| bytes as f64 / elapsed.as_secs_f64())
 }
 
+fn speed_of(bytes: u64, elapsed: Duration) -> String {
+    bytes_per_second(bytes, elapsed)
+        .map(speed_text)
+        .unwrap_or_default()
+}
+
 fn speed_text(rate: f64) -> String {
     format!("{:.0} MB/s", rate / 1e6)
 }
@@ -197,6 +216,25 @@ mod tests {
         assert_eq!(progress.speed, "500 MB/s");
         assert_eq!(progress.time_left, "1:20");
         assert_eq!((progress.done, progress.total), (10, 40));
+    }
+
+    #[test]
+    fn a_timed_card_shows_read_and_write_speeds_apart() {
+        let mut run = run();
+        let timing = FileTiming {
+            bytes: 50_000_000,
+            read: Duration::from_millis(500),
+            write: Duration::from_millis(250),
+            durability: Duration::from_millis(250),
+            ..FileTiming::default()
+        };
+
+        run.record_timing(&timing);
+        run.record_timing(&timing);
+
+        let progress = run.progress(Instant::now());
+        assert_eq!(progress.read_speed, "100 MB/s");
+        assert_eq!(progress.write_speed, "100 MB/s");
     }
 
     #[test]

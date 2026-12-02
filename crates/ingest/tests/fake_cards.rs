@@ -300,6 +300,304 @@ fn numbered_plan_in(root: &Path) -> IngestPlan {
     }
 }
 
+fn plan_with_filters_in(root: &Path, filters: cull_ingest::IngestFilters) -> IngestPlan {
+    IngestPlan {
+        filters,
+        ..plan_in(root)
+    }
+}
+
+#[test]
+fn file_types_pick_raw_or_jpeg_shots_and_their_attachments() {
+    let card_root = TempDir::new().unwrap();
+    let card = card_root.path().join("card");
+    write_file(&card.join("DCIM/100/DSC_0001.NEF"), b"raw one");
+    write_file(&card.join("DCIM/100/DSC_0001.JPG"), b"jpeg one");
+    write_file(&card.join("DCIM/100/DSC_0001.WAV"), b"memo one");
+    write_file(&card.join("DCIM/100/DSC_0002.NEF"), b"raw two");
+    write_file(&card.join("DCIM/100/DSC_0003.JPG"), b"jpeg three");
+    write_file(&card.join("DCIM/100/DSC_0004.MOV"), b"clip");
+    let runs: [(cull_ingest::IngestFilters, u32, &[&str]); 3] = [
+        (
+            cull_ingest::IngestFilters::default(),
+            4,
+            &[
+                "DSC_0001.JPG",
+                "DSC_0001.NEF",
+                "DSC_0001.WAV",
+                "DSC_0002.NEF",
+                "DSC_0003.JPG",
+                "DSC_0004.MOV",
+            ],
+        ),
+        (
+            cull_ingest::IngestFilters {
+                file_types: cull_ingest::FileTypes::Raw,
+                ..cull_ingest::IngestFilters::default()
+            },
+            2,
+            &[
+                "DSC_0001.JPG",
+                "DSC_0001.NEF",
+                "DSC_0001.WAV",
+                "DSC_0002.NEF",
+            ],
+        ),
+        (
+            cull_ingest::IngestFilters {
+                file_types: cull_ingest::FileTypes::Jpeg,
+                ..cull_ingest::IngestFilters::default()
+            },
+            1,
+            &["DSC_0003.JPG"],
+        ),
+    ];
+
+    for (filters, copied, names) in runs {
+        let run_root = TempDir::new().unwrap();
+        let plan = IngestPlan {
+            filters,
+            ..IngestPlan::new(
+                run_root.path().join("destination"),
+                run_root.path().join("ledger.sqlite"),
+            )
+        };
+
+        let run = ingest(plan, vec![open(&card)]);
+
+        assert_eq!(run.totals(), (copied, 0, 0), "filters: {:?}", filters);
+        let destination: Vec<String> = files_below(&run_root.path().join("destination"))
+            .into_keys()
+            .collect();
+        assert_eq!(destination, names, "filters: {:?}", filters);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn lock_filters_copy_protected_or_unprotected_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let card_root = TempDir::new().unwrap();
+    let card = make_card(card_root.path(), "A", "_DSC", 3, 1000);
+    let protected = card.join("DCIM/100NCZ_6/_DSC0002.NEF");
+    fs::set_permissions(&protected, fs::Permissions::from_mode(0o444)).unwrap();
+    let locked_only = cull_ingest::IngestFilters {
+        lock: cull_ingest::LockFilter::LockedOnly,
+        ..cull_ingest::IngestFilters::default()
+    };
+    let unlocked_only = cull_ingest::IngestFilters {
+        lock: cull_ingest::LockFilter::UnlockedOnly,
+        ..cull_ingest::IngestFilters::default()
+    };
+
+    for (filters, copied, names) in [
+        (locked_only, 1, &["_DSC0002.NEF"][..]),
+        (unlocked_only, 2, &["_DSC0001.NEF", "_DSC0003.NEF"][..]),
+    ] {
+        let run_root = TempDir::new().unwrap();
+        let plan = IngestPlan {
+            filters,
+            ..IngestPlan::new(
+                run_root.path().join("destination"),
+                run_root.path().join("ledger.sqlite"),
+            )
+        };
+
+        let run = ingest(plan, vec![open(&card)]);
+
+        assert_eq!(run.totals(), (copied, 0, 0), "filters: {:?}", filters);
+        let destination: Vec<String> = files_below(&run_root.path().join("destination"))
+            .into_keys()
+            .collect();
+        assert_eq!(destination, names, "filters: {:?}", filters);
+    }
+    let _ = fs::set_permissions(&protected, fs::Permissions::from_mode(0o644));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_raw_pair_locked_through_its_jpeg_is_a_locked_raw() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let card = root.path().join("card");
+    write_file(&card.join("DCIM/100/DSC_0001.NEF"), b"raw");
+    write_file(&card.join("DCIM/100/DSC_0001.JPG"), b"jpeg");
+    write_file(&card.join("DCIM/100/DSC_0002.NEF"), b"other raw");
+    let locked_jpeg = card.join("DCIM/100/DSC_0001.JPG");
+    fs::set_permissions(&locked_jpeg, fs::Permissions::from_mode(0o444)).unwrap();
+    let raw_and_locked = cull_ingest::IngestFilters {
+        file_types: cull_ingest::FileTypes::Raw,
+        lock: cull_ingest::LockFilter::LockedOnly,
+        ..cull_ingest::IngestFilters::default()
+    };
+
+    let run = ingest(
+        plan_with_filters_in(root.path(), raw_and_locked),
+        vec![open(&card)],
+    );
+
+    assert_eq!(run.totals(), (1, 0, 0));
+    let destination = files_below(&root.path().join("destination"));
+    assert_eq!(
+        destination.keys().collect::<Vec<_>>(),
+        ["DSC_0001.JPG", "DSC_0001.NEF"]
+    );
+    let _ = fs::set_permissions(&locked_jpeg, fs::Permissions::from_mode(0o644));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_card_that_cannot_be_written_to_cannot_have_its_locks_told_apart() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 1000);
+    let dcim = card.join("DCIM");
+    fs::set_permissions(&dcim, fs::Permissions::from_mode(0o555)).unwrap();
+    let locked_only = cull_ingest::IngestFilters {
+        lock: cull_ingest::LockFilter::LockedOnly,
+        ..cull_ingest::IngestFilters::default()
+    };
+    let (sender, _receiver) = mpsc::sync_channel(16);
+    let mut session =
+        IngestSession::start(plan_with_filters_in(root.path(), locked_only), sender).unwrap();
+
+    let rejected = session.add_cards(vec![open(&card)]);
+
+    assert!(matches!(
+        rejected[0].reason,
+        cull_ingest::IngestError::LocksUnreadable(_)
+    ));
+    assert!(session.finish().is_empty());
+    assert!(!root.path().join("destination").exists());
+    let _ = fs::set_permissions(&dcim, fs::Permissions::from_mode(0o755));
+}
+
+#[test]
+fn without_incremental_ingest_a_card_copies_again_under_suffixed_names() {
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 1000);
+    ingest(plan_in(root.path()), vec![open(&card)]);
+
+    let again = ingest(
+        plan_with_filters_in(
+            root.path(),
+            cull_ingest::IngestFilters {
+                skip_ingested: false,
+                ..cull_ingest::IngestFilters::default()
+            },
+        ),
+        vec![open(&card)],
+    );
+
+    assert_eq!(again.totals(), (2, 0, 0));
+    let destination = files_below(&root.path().join("destination"));
+    assert_eq!(destination.len(), 4);
+    assert_eq!(destination["_DSC0001.NEF"], destination["_DSC0001_1.NEF"]);
+    assert_eq!(destination["_DSC0002.NEF"], destination["_DSC0002_1.NEF"]);
+}
+
+#[test]
+fn keeping_camera_names_copies_into_the_destination_and_suffixes_clashes() {
+    let root = TempDir::new().unwrap();
+    let first = make_card(root.path(), "A", "DSC_", 1, 1000);
+    let second = make_card(root.path(), "B", "DSC_", 1, 1000);
+    let keep_names = IngestPlan {
+        layout: Layout::keeping_camera_names("").unwrap(),
+        ..IngestPlan::new(
+            root.path().join("destination"),
+            root.path().join("ledger.sqlite"),
+        )
+    };
+
+    let run = ingest(keep_names, vec![open(&first), open(&second)]);
+
+    assert_eq!(run.totals(), (2, 0, 0));
+    let destination = files_below(&root.path().join("destination"));
+    assert_eq!(
+        destination.keys().collect::<Vec<_>>(),
+        ["DSC_0001.NEF", "DSC_0001_1.NEF"]
+    );
+    let contents: BTreeSet<&Vec<u8>> = destination.values().collect();
+    assert_eq!(
+        contents,
+        [content_of("A", 1, 1000), content_of("B", 1, 1000)]
+            .iter()
+            .collect::<BTreeSet<&Vec<u8>>>()
+    );
+}
+
+#[test]
+fn a_run_that_records_timings_reports_one_per_copied_file() {
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 100_000);
+    write_file(
+        &card.join("DCIM/100NCZ_6/_DSC0003.MOV"),
+        &content_of("clip", 1, 300_000),
+    );
+    let plan = IngestPlan {
+        record_timings: true,
+        ..plan_in(root.path())
+    };
+
+    let run = ingest(plan, vec![open(&card)]);
+
+    let timings: Vec<(String, cull_core::FileTiming)> = run
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            IngestEvent::FileTimed { name, timing, .. } => Some((name.clone(), *timing)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(timings.len(), 3);
+    assert_eq!(timings[0].0, "_DSC0001.NEF");
+    assert_eq!(timings[2].0, "_DSC0003.MOV");
+    assert!(timings.iter().all(|(_, timing)| timing.bytes > 0));
+    assert!(
+        timings
+            .iter()
+            .all(|(_, timing)| timing.read > Duration::ZERO)
+    );
+    assert!(timings.iter().all(|(_, timing)| {
+        timing.write > Duration::ZERO && timing.durability > Duration::ZERO
+    }));
+    assert!(
+        timings
+            .iter()
+            .all(|(_, timing)| timing.verify > Duration::ZERO)
+    );
+    let totals = run
+        .summaries
+        .iter()
+        .map(|summary| summary.timing)
+        .fold(cull_core::FileTiming::default(), |sum, timing| sum + timing);
+    assert_eq!(
+        totals.bytes,
+        run.summaries
+            .iter()
+            .map(|summary| summary.bytes_copied)
+            .sum()
+    );
+}
+
+#[test]
+fn a_run_that_does_not_record_timings_sends_none() {
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 100);
+
+    let run = ingest(plan_in(root.path()), vec![open(&card)]);
+
+    assert!(
+        !run.events
+            .iter()
+            .any(|event| matches!(event, IngestEvent::FileTimed { .. }))
+    );
+    assert_eq!(run.summaries[0].timing.bytes, 200);
+}
+
 #[test]
 fn files_published_but_never_recorded_are_adopted_instead_of_duplicated() {
     let root = TempDir::new().unwrap();

@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cull_core::{CardId, IngestEvent};
+use cull_core::{CardId, FileTiming, IngestEvent};
 
 use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;
@@ -28,6 +28,7 @@ pub struct CardSummary {
     pub files_skipped: u32,
     pub files_failed: u32,
     pub bytes_copied: u64,
+    pub timing: FileTiming,
     pub elapsed: Duration,
 }
 
@@ -85,8 +86,12 @@ fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, ta
         if matches!(staged.outcome, ShotOutcome::Failed(IngestError::Cancelled)) {
             continue;
         }
-        tally.record(staged.pending, &staged.outcome);
+        tally.record(staged.pending, &staged.outcome, staged.timing);
+        let timing = timing_event(job, staged.pending, &staged.outcome, staged.timing);
         if let Some(event) = shot_event(job.card.id(), staged.pending, staged.outcome) {
+            job.emit(event);
+        }
+        if let Some(event) = timing {
             job.emit(event);
         }
         if let Some(memo) = staged.unread_voice_memo {
@@ -100,22 +105,32 @@ fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, ta
 struct FinishedShot<'a> {
     pending: &'a PendingShot,
     outcome: ShotOutcome,
+    timing: FileTiming,
     unread_voice_memo: Option<Box<UnreadVoiceMemo>>,
 }
 
 fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> FinishedShot<'a> {
     match staged {
         StagedShot::AlreadyIngested(pending) => {
-            FinishedShot::without_voice_memo(pending, ShotOutcome::Skipped)
+            FinishedShot::without_voice_memo(pending, ShotOutcome::Skipped, FileTiming::default())
         }
         StagedShot::InMemory(pending, Ok(read)) => copy_photo(job, pending, read),
-        StagedShot::InMemory(pending, Err(failure)) => {
-            FinishedShot::without_voice_memo(pending, ShotOutcome::Failed(failure))
-        }
+        StagedShot::InMemory(pending, Err(failure)) => FinishedShot::without_voice_memo(
+            pending,
+            ShotOutcome::Failed(failure),
+            FileTiming::default(),
+        ),
         StagedShot::Streaming(pending, chunks) => {
-            let outcome = copy_streamed_file(&job.context, &job.card, pending, chunks)
-                .map_or_else(ShotOutcome::Failed, |()| ShotOutcome::CopiedFile);
-            FinishedShot::without_voice_memo(pending, outcome)
+            match copy_streamed_file(&job.context, &job.card, pending, chunks) {
+                Ok(timing) => {
+                    FinishedShot::without_voice_memo(pending, ShotOutcome::CopiedFile, timing)
+                }
+                Err(failure) => FinishedShot::without_voice_memo(
+                    pending,
+                    ShotOutcome::Failed(failure),
+                    FileTiming::default(),
+                ),
+            }
         }
     }
 }
@@ -125,22 +140,32 @@ fn copy_photo<'a>(job: &CardJob, pending: &'a PendingShot, read: PhotoBytes) -> 
         .unread_voice_memo
         .as_ref()
         .map_or(pending, |memo| &memo.shot_without_it);
-    let outcome = copy_shot(&job.context, &job.card, readable, &read.per_file)
-        .map_or_else(ShotOutcome::Failed, |copied| {
-            ShotOutcome::CopiedPhoto(Box::new(copied))
-        });
+    let (outcome, timing) =
+        match copy_shot(&job.context, &job.card, readable, read.read, &read.per_file) {
+            Ok(copied) => {
+                let timing = copied.timing;
+                (ShotOutcome::CopiedPhoto(Box::new(copied)), timing)
+            }
+            Err(failure) => (ShotOutcome::Failed(failure), FileTiming::default()),
+        };
     FinishedShot {
         pending,
         outcome,
+        timing,
         unread_voice_memo: read.unread_voice_memo,
     }
 }
 
 impl<'a> FinishedShot<'a> {
-    fn without_voice_memo(pending: &'a PendingShot, outcome: ShotOutcome) -> Self {
+    fn without_voice_memo(
+        pending: &'a PendingShot,
+        outcome: ShotOutcome,
+        timing: FileTiming,
+    ) -> Self {
         Self {
             pending,
             outcome,
+            timing,
             unread_voice_memo: None,
         }
     }
@@ -176,6 +201,30 @@ fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Opti
     }
 }
 
+fn timing_event(
+    job: &CardJob,
+    pending: &PendingShot,
+    outcome: &ShotOutcome,
+    timing: FileTiming,
+) -> Option<IngestEvent> {
+    let copied = matches!(
+        outcome,
+        ShotOutcome::CopiedPhoto(_) | ShotOutcome::CopiedFile
+    );
+    (copied && job.context.settings.record_timings).then(|| IngestEvent::FileTimed {
+        card: job.card.id(),
+        name: file_name_of(&pending.shot.primary.path),
+        timing,
+    })
+}
+
+fn file_name_of(path: &std::path::Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn emit_card_listed(job: &CardJob) {
     let files = job
         .shots
@@ -207,6 +256,7 @@ struct Tally {
     files_copied: u32,
     files_skipped: u32,
     files_failed: u32,
+    timing: FileTiming,
 }
 
 impl Tally {
@@ -220,10 +270,11 @@ impl Tally {
             files_copied: 0,
             files_skipped: 0,
             files_failed: 0,
+            timing: FileTiming::default(),
         }
     }
 
-    fn record(&mut self, pending: &PendingShot, outcome: &ShotOutcome) {
+    fn record(&mut self, pending: &PendingShot, outcome: &ShotOutcome, timing: FileTiming) {
         let shot_bytes = pending.shot.total_bytes();
         self.bytes_done += shot_bytes;
         self.files_done += 1;
@@ -231,6 +282,7 @@ impl Tally {
             ShotOutcome::CopiedPhoto(_) | ShotOutcome::CopiedFile => {
                 self.files_copied += 1;
                 self.bytes_copied += shot_bytes;
+                self.timing = self.timing + timing;
             }
             ShotOutcome::Skipped => self.files_skipped += 1,
             ShotOutcome::Failed(_) => self.files_failed += 1,
@@ -260,6 +312,7 @@ impl Tally {
             files_skipped: self.files_skipped,
             files_failed: self.files_failed,
             bytes_copied: self.bytes_copied,
+            timing: self.timing,
             elapsed,
         }
     }

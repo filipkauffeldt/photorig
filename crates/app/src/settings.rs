@@ -244,6 +244,24 @@ pub(crate) enum PairFile {
     Jpeg,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IngestFileTypes {
+    #[default]
+    All,
+    Raw,
+    Jpeg,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IngestLocks {
+    #[default]
+    All,
+    Locked,
+    Unlocked,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct IngestDefaults {
@@ -253,6 +271,10 @@ pub(crate) struct IngestDefaults {
     pub(crate) backup: Option<PathBuf>,
     pub(crate) folder_template: String,
     pub(crate) file_name_template: String,
+    pub(crate) rename: bool,
+    pub(crate) file_types: IngestFileTypes,
+    pub(crate) locks: IngestLocks,
+    pub(crate) skip_ingested: bool,
     pub(crate) verify: bool,
     pub(crate) apply_template: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -266,9 +288,31 @@ impl Default for IngestDefaults {
             backup: None,
             folder_template: String::new(),
             file_name_template: "{filename}".into(),
+            rename: false,
+            file_types: IngestFileTypes::default(),
+            locks: IngestLocks::default(),
+            skip_ingested: true,
             verify: false,
             apply_template: true,
             template: None,
+        }
+    }
+}
+
+impl IngestDefaults {
+    pub(crate) fn ingest_filters(&self) -> cull_ingest::IngestFilters {
+        cull_ingest::IngestFilters {
+            file_types: match self.file_types {
+                IngestFileTypes::All => cull_ingest::FileTypes::All,
+                IngestFileTypes::Raw => cull_ingest::FileTypes::Raw,
+                IngestFileTypes::Jpeg => cull_ingest::FileTypes::Jpeg,
+            },
+            lock: match self.locks {
+                IngestLocks::All => cull_ingest::LockFilter::All,
+                IngestLocks::Locked => cull_ingest::LockFilter::LockedOnly,
+                IngestLocks::Unlocked => cull_ingest::LockFilter::UnlockedOnly,
+            },
+            skip_ingested: self.skip_ingested,
         }
     }
 }
@@ -301,6 +345,10 @@ mod tests {
         settings.ingest.destination = Some("/photos".into());
         settings.ingest.verify = true;
         settings.ingest.folder_template = "{date}".into();
+        settings.ingest.rename = true;
+        settings.ingest.file_types = IngestFileTypes::Raw;
+        settings.ingest.locks = IngestLocks::Unlocked;
+        settings.ingest.skip_ingested = false;
 
         let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
 

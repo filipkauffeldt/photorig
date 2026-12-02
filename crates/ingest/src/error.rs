@@ -27,6 +27,8 @@ pub enum IngestError {
     Cancelled,
     #[error("this card is already being ingested")]
     CardAlreadyRunning,
+    #[error("cannot tell locked photos apart on read-only {}", .0.display())]
+    LocksUnreadable(PathBuf),
     #[error("metadata: {0}")]
     Metadata(String),
     #[error("ingest ledger: {0}")]

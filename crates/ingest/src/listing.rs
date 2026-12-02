@@ -45,6 +45,7 @@ pub(crate) struct SourceFile {
     pub(crate) kind: FileKind,
     pub(crate) size: u64,
     pub(crate) modified: SystemTime,
+    pub(crate) locked: bool,
 }
 
 impl SourceFile {
@@ -104,7 +105,7 @@ pub(crate) fn list_shots_in_filename_order(card_root: &Path) -> Result<Vec<Shot>
     Ok(group_into_shots(files))
 }
 
-fn folder_to_walk(card_root: &Path) -> PathBuf {
+pub(crate) fn folder_to_walk(card_root: &Path) -> PathBuf {
     let camera_folder = card_root.join("DCIM");
     if camera_folder.is_dir() {
         camera_folder
@@ -142,6 +143,7 @@ fn list_files(card_root: &Path, start: &Path) -> Result<Vec<SourceFile>, IngestE
                 path: entry.path(),
                 size: metadata.len(),
                 modified: metadata.modified().map_err(listing_failure)?,
+                locked: is_locked(&metadata),
             });
         }
     }
@@ -155,6 +157,11 @@ fn is_hidden(file_name: &str) -> bool {
 
 fn relative_to(card_root: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(card_root).unwrap_or(path).to_owned()
+}
+
+// the camera's protect button sets the FAT read-only attribute, which std reports as readonly()
+fn is_locked(metadata: &fs::Metadata) -> bool {
+    metadata.permissions().readonly()
 }
 
 fn kind_of(path: &Path) -> FileKind {
