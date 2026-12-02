@@ -220,6 +220,7 @@ mod tests {
             label: Some(ColorLabel::Green),
             tagged: true,
             orientation: Some(Orientation::Rotate270),
+            creator_contact_info: None,
             raw_rating: None,
             raw_label: None,
         }

@@ -7,7 +7,7 @@ use cull_meta::{MetaError, PhotoMetadata};
 use rune::Waker;
 
 use super::field::{changed_fields, search_text_of};
-use super::history::{History, PhotoChange, Step, StepId, replace_where_unchanged};
+use super::history::{History, PhotoChange, SideChange, Step, StepId, replace_where_unchanged};
 use super::store::MetadataStore;
 
 #[derive(Debug, thiserror::Error)]
@@ -127,11 +127,8 @@ impl EditedPhotos {
             return false;
         };
         let after = after.clone();
-        self.history.record(vec![PhotoChange {
-            photo,
-            before,
-            after,
-        }]);
+        self.history
+            .record(vec![PhotoChange::of_fields(photo, before, after)]);
         self.save(photo);
         true
     }
@@ -143,6 +140,36 @@ impl EditedPhotos {
         }
         let photos: Vec<ImageId> = changes.iter().map(|change| change.photo).collect();
         let field_count = count_changed_fields(&changes);
+        let step = self.history.record(changes);
+        for &photo in &photos {
+            self.save(photo);
+        }
+        Some(Written {
+            step,
+            field_count,
+            photo_count: photos.len(),
+        })
+    }
+
+    pub(crate) fn contact_info(&self, photo: ImageId) -> Option<Option<String>> {
+        let metadata = &self.open.get(&photo)?.metadata;
+        Some(metadata.creator_contact_info.clone())
+    }
+
+    pub(crate) fn write_templated(&mut self, writes: Vec<TemplatedWrite>) -> Option<Written> {
+        let changes: Vec<PhotoChange> = writes
+            .into_iter()
+            .filter_map(|write| self.apply_templated(write))
+            .collect();
+        if changes.is_empty() {
+            return None;
+        }
+        let photos: Vec<ImageId> = changes.iter().map(|change| change.photo).collect();
+        let side_values: usize = changes
+            .iter()
+            .map(|change| change.side.changed_values())
+            .sum();
+        let field_count = count_changed_fields(&changes) + side_values;
         let step = self.history.record(changes);
         for &photo in &photos {
             self.save(photo);
@@ -169,6 +196,7 @@ impl EditedPhotos {
             return false;
         };
         for change in &step.changes {
+            self.restore_side(change, Direction::Forward);
             self.replace_and_save(change.photo, &change.before, &change.after);
         }
         true
@@ -198,9 +226,53 @@ impl EditedPhotos {
             return false;
         };
         for change in &step.changes {
+            self.restore_side(change, Direction::Backward);
             self.replace_and_save(change.photo, &change.after, &change.before);
         }
         true
+    }
+
+    fn restore_side(&mut self, change: &PhotoChange, direction: Direction) {
+        let Some(open) = self.open.get_mut(&change.photo) else {
+            return;
+        };
+        if let Some((before, after)) = &change.side.marks {
+            let (expected, replacement) = direction.pick(after, before);
+            if marks_of(&open.metadata) == *expected {
+                set_rating_label_and_tag(&mut open.metadata, replacement);
+            }
+        }
+        if let Some((before, after)) = &change.side.contact_info {
+            let (expected, replacement) = direction.pick(after, before);
+            if open.metadata.creator_contact_info == *expected {
+                open.metadata.creator_contact_info.clone_from(replacement);
+            }
+        }
+    }
+
+    fn apply_templated(&mut self, write: TemplatedWrite) -> Option<PhotoChange> {
+        let open = self.open.get_mut(&write.photo)?;
+        let marks_before = marks_of(&open.metadata);
+        let contact_before = open.metadata.creator_contact_info.clone();
+        let fields_before = std::mem::replace(&mut open.metadata.fields, write.fields.clone());
+        let marks_after = Marks {
+            orientation: marks_before.orientation,
+            ..write.marks
+        };
+        set_rating_label_and_tag(&mut open.metadata, &marks_after);
+        open.metadata.creator_contact_info = write.contact_info.clone();
+        let side = SideChange {
+            marks: (marks_before != marks_after).then_some((marks_before, marks_after)),
+            contact_info: (contact_before != write.contact_info)
+                .then_some((contact_before, write.contact_info)),
+        };
+        let unchanged = fields_before == write.fields && side.changed_values() == 0;
+        (!unchanged).then_some(PhotoChange {
+            photo: write.photo,
+            before: fields_before,
+            after: write.fields,
+            side,
+        })
     }
 
     fn replace_and_save(
@@ -225,11 +297,7 @@ impl EditedPhotos {
                 continue;
             }
             let before = std::mem::replace(current, after.clone());
-            changes.push(PhotoChange {
-                photo,
-                before,
-                after,
-            });
+            changes.push(PhotoChange::of_fields(photo, before, after));
         }
         changes
     }
@@ -239,6 +307,43 @@ impl EditedPhotos {
             self.store.save(&open.path, open.metadata.clone());
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Direction {
+    Forward,
+    Backward,
+}
+
+impl Direction {
+    fn pick<'a, Value>(self, after: &'a Value, before: &'a Value) -> (&'a Value, &'a Value) {
+        match self {
+            Direction::Forward => (before, after),
+            Direction::Backward => (after, before),
+        }
+    }
+}
+
+fn marks_of(metadata: &PhotoMetadata) -> Marks {
+    Marks {
+        rating: metadata.rating,
+        label: metadata.label,
+        tagged: metadata.tagged,
+        orientation: metadata.orientation,
+    }
+}
+
+fn set_rating_label_and_tag(metadata: &mut PhotoMetadata, marks: &Marks) {
+    metadata.rating = marks.rating;
+    metadata.label = marks.label;
+    metadata.tagged = marks.tagged;
+}
+
+pub(crate) struct TemplatedWrite {
+    pub(crate) photo: ImageId,
+    pub(crate) fields: MetadataFields,
+    pub(crate) marks: Marks,
+    pub(crate) contact_info: Option<String>,
 }
 
 fn count_changed_fields(changes: &[PhotoChange]) -> usize {

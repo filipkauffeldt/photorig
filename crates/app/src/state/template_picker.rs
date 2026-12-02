@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::{ImageId, MetadataFields};
-use cull_meta::{FieldMode, MetadataTemplate, apply_template, load_template};
+use cull_core::{ImageId, Rating};
+use cull_meta::{FieldMode, MetadataTemplate, TemplateApplication, apply_template, load_template};
 use rune::Tx;
 
 use super::State;
 use super::metadata_commands::counted;
 use super::overlay::Overlay;
-use crate::metadata::expansion_context;
+use crate::metadata::{Marks, TemplatedWrite, expansion_context};
 use crate::settings::ApplyMode;
 
 const TEMPLATE_EXTENSIONS: [&str; 2] = ["toml", "xmp"];
@@ -78,9 +78,10 @@ impl State {
             .collect();
         let writes = targets
             .into_iter()
-            .filter_map(|(index, photo)| Some((photo, self.expanded_for(template, index, photo)?)))
+            .filter_map(|(index, photo)| self.templated_write(template, index, photo))
             .collect();
-        let written = self.metadata.write(writes);
+        let written = self.metadata.write_templated(writes);
+        self.adopt_marks_of_open_photos();
         self.refresh_inspector();
         match written {
             Some(written) => {
@@ -95,17 +96,34 @@ impl State {
         }
     }
 
-    fn expanded_for(
+    fn templated_write(
         &self,
         template: &MetadataTemplate,
         index: usize,
         photo: ImageId,
-    ) -> Option<MetadataFields> {
+    ) -> Option<TemplatedWrite> {
         let record = self.records.get(index)?;
         let current = self.metadata.fields(photo)?;
         let context = expansion_context(record, current);
         let applied = apply_template(template, current, &context, Some(self.codes.set()));
-        Some(applied.fields)
+        let mode = self.settings.apply_mode;
+        Some(TemplatedWrite {
+            photo,
+            marks: marks_after(mode, self.metadata.marks(photo)?, &applied),
+            contact_info: contact_info_after(mode, self.metadata.contact_info(photo)?, &applied),
+            fields: applied.fields,
+        })
+    }
+
+    pub(super) fn adopt_marks_of_open_photos(&mut self) {
+        for record in &mut self.records {
+            if let Some(marks) = self.metadata.marks(record.id) {
+                record.rating = marks.rating;
+                record.label = marks.label;
+                record.tagged = marks.tagged;
+            }
+        }
+        self.counts_stale = true;
     }
 
     fn make_template_active(&mut self, path: &Path) {
@@ -134,6 +152,41 @@ impl State {
             .chain(recent.map(|path| (path, TemplateSource::Recent)))
             .map(|(path, source)| TemplateChoice { path, source })
             .collect()
+    }
+}
+
+fn marks_after(mode: ApplyMode, now: Marks, applied: &TemplateApplication) -> Marks {
+    let replaces = mode == ApplyMode::Replace;
+    let rating = match applied.rating {
+        Some(rating) if replaces || now.rating.0 == 0 => Rating(rating),
+        _ => now.rating,
+    };
+    let label = match applied.label {
+        Some(label) if replaces || now.label.is_none() => Some(label),
+        _ => now.label,
+    };
+    let tagged = match applied.tagged {
+        Some(tagged) if replaces || !now.tagged => tagged,
+        _ => now.tagged,
+    };
+    Marks {
+        rating,
+        label,
+        tagged,
+        ..now
+    }
+}
+
+fn contact_info_after(
+    mode: ApplyMode,
+    now: Option<String>,
+    applied: &TemplateApplication,
+) -> Option<String> {
+    match &applied.preserved_xmp {
+        Some(contact_info) if mode == ApplyMode::Replace || now.is_none() => {
+            Some(contact_info.clone())
+        }
+        _ => now,
     }
 }
 
@@ -167,6 +220,8 @@ fn is_template_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use cull_core::{ColorLabel, MetadataFields};
+
     use super::*;
 
     #[test]
@@ -204,6 +259,78 @@ mod tests {
                 .entries
                 .iter()
                 .all(|entry| entry.mode == FieldMode::FillEmpty)
+        );
+    }
+
+    fn applied(
+        rating: Option<u8>,
+        label: Option<ColorLabel>,
+        tagged: Option<bool>,
+        contact_info: Option<&str>,
+    ) -> TemplateApplication {
+        TemplateApplication {
+            fields: MetadataFields::default(),
+            overwritten: MetadataFields::default(),
+            unresolved: Vec::new(),
+            rating,
+            label,
+            tagged,
+            preserved_xmp: contact_info.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn replace_sets_the_marks_the_template_allows_and_leaves_the_others() {
+        let now = Marks {
+            rating: Rating(2),
+            label: Some(ColorLabel::Green),
+            ..Marks::default()
+        };
+        let template = applied(Some(4), None, Some(true), None);
+
+        let after = marks_after(ApplyMode::Replace, now, &template);
+
+        assert_eq!(after.rating, Rating(4));
+        assert_eq!(after.label, Some(ColorLabel::Green));
+        assert!(after.tagged);
+    }
+
+    #[test]
+    fn fill_empty_only_marks_what_is_not_marked_yet() {
+        let now = Marks {
+            rating: Rating(2),
+            ..Marks::default()
+        };
+        let template = applied(Some(5), Some(ColorLabel::Red), Some(true), None);
+
+        let after = marks_after(ApplyMode::FillEmpty, now, &template);
+
+        assert_eq!(after.rating, Rating(2));
+        assert_eq!(after.label, Some(ColorLabel::Red));
+        assert!(after.tagged);
+    }
+
+    #[test]
+    fn the_templates_contact_info_replaces_or_fills_by_mode() {
+        let template = applied(None, None, None, Some("<new/>"));
+        let held = Some("<old/>".to_owned());
+
+        assert_eq!(
+            contact_info_after(ApplyMode::Replace, held.clone(), &template).as_deref(),
+            Some("<new/>")
+        );
+        assert_eq!(
+            contact_info_after(ApplyMode::FillEmpty, held.clone(), &template),
+            held
+        );
+        assert_eq!(
+            contact_info_after(ApplyMode::FillEmpty, None, &template).as_deref(),
+            Some("<new/>")
+        );
+        let silent = applied(None, None, None, None);
+        assert_eq!(
+            contact_info_after(ApplyMode::Replace, held.clone(), &silent),
+            held
         );
     }
 }

@@ -484,3 +484,69 @@ fn the_right_click_menu_uses_the_checked_fields_and_offers_templates() {
     app.click("menu-apply-template");
     assert_eq!(app.state().overlay, Overlay::TemplatePicker);
 }
+
+const AGENCY_TEMPLATE: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+    xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+    xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/"
+    photoshop:City="Degerfors"
+    xmp:Rating="4"
+    xmp:Label="Red"
+    photomechanic:Tagged="True"
+    photomechanic:RatingApply="True"
+    photomechanic:ColorClassApply="True"
+    photomechanic:TagApply="False">
+   <Iptc4xmpCore:CreatorContactInfo Iptc4xmpCore:CiEmailWork="agency@example.com"/>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+fn saved_on_disk(app: &mut Harness, folder: &TempDir, name: &str) -> PhotoMetadata {
+    app.runtime.update(|state, _| state.save_before_closing());
+    read_photo_metadata(&folder.path().join(name)).unwrap()
+}
+
+#[test]
+fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_everything_back() {
+    let folder = photo_folder(PHOTOS);
+    let mut app = open(&folder);
+    saved_template(&app, "agency.xmp", AGENCY_TEMPLATE);
+    app.click("c1");
+    app.click_holding("c2", shift());
+
+    app.command_key('t');
+    app.click("template0");
+
+    assert_eq!(app.selected().len(), 2);
+    for index in app.selected() {
+        let record = &app.state().records[index];
+        assert_eq!(record.rating, cull_core::Rating(4));
+        assert_eq!(record.label, Some(cull_core::ColorLabel::Red));
+        assert!(!record.tagged);
+    }
+    let applied = app.state().records[app.selected()[0]].path.clone();
+    let name = applied.file_name().unwrap().to_string_lossy().into_owned();
+    let on_disk = saved_on_disk(&mut app, &folder, &name);
+    assert!(
+        on_disk
+            .creator_contact_info
+            .unwrap()
+            .contains("agency@example.com")
+    );
+    assert_eq!(on_disk.rating, cull_core::Rating(4));
+    assert_eq!(on_disk.fields.city.as_deref(), Some("Degerfors"));
+
+    app.click_text("Undo");
+
+    for index in app.selected() {
+        let record = &app.state().records[index];
+        assert_eq!((record.rating, record.label), (cull_core::Rating(0), None));
+    }
+    let restored = saved_on_disk(&mut app, &folder, &name);
+    assert_eq!(restored.creator_contact_info, None);
+    assert_eq!(restored.rating, cull_core::Rating(0));
+    assert_eq!(restored.fields.city, None);
+}

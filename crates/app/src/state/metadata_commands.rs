@@ -147,6 +147,7 @@ impl State {
     }
 
     fn refresh_after_history_change(&mut self, changed: bool) -> bool {
+        self.adopt_marks_of_open_photos();
         self.refresh_inspector();
         if changed {
             self.dismiss_undo_toast();
