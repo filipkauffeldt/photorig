@@ -11,7 +11,7 @@ use cull_meta::{PhotoMetadata, read_photo_metadata};
 use rune::{CloseResponse, Key};
 
 use super::*;
-use crate::facts::tests::exif_tiff;
+use crate::facts::tests::{exif_tiff, nef_rated_in_camera};
 use crate::ingest::{CardOrigin, IngestMessage, Media, WriterWrapper};
 use crate::metadata::Field;
 use crate::settings::IngestFileTypes;
@@ -90,6 +90,21 @@ impl Shoot {
                 false => exif_tiff("NIKON D5", &taken, 1),
             };
             std::fs::write(folder.join(name), contents).unwrap();
+        }
+        root
+    }
+
+    fn card_rated_in_camera(&self, card: &str, photos: &[(&str, u32, u8)]) -> PathBuf {
+        let root = self.root.path().join(card);
+        let folder = root.join("DCIM/100NCZ_6");
+        std::fs::create_dir_all(&folder).unwrap();
+        for &(name, second, stars) in photos {
+            let taken = format!("2026:12:01 14:{:02}:{:02}", second / 60, second % 60);
+            std::fs::write(
+                folder.join(name),
+                nef_rated_in_camera("NIKON Z 6", &taken, stars),
+            )
+            .unwrap();
         }
         root
     }
@@ -939,4 +954,81 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
     }
     assert!(saved("a1.NEF").tagged);
     assert!(!saved("a3.NEF").tagged);
+}
+
+fn rating_on_disk(app: &Harness, name: &str) -> Rating {
+    let path = app.state().records[index_of(app.state(), name)]
+        .path
+        .clone();
+    read_photo_metadata(&path).unwrap().rating
+}
+
+#[test]
+fn the_rating_set_in_the_camera_reaches_the_sidecar_and_the_grid_without_any_template() {
+    let shoot = Shoot::new();
+    let card =
+        shoot.card_rated_in_camera("A", &[("a1.NEF", 1, 3), ("a2.NEF", 2, 0), ("a3.NEF", 3, 5)]);
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.runtime.update(|state, _| state.save_before_closing());
+
+    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(3));
+    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(0));
+    assert_eq!(rating_on_disk(&app, "a3.NEF"), Rating(5));
+    app.wait_until("the camera ratings in the grid", |state| {
+        let shown = |name: &str| state.records[index_of(state, name)].rating;
+        (shown("a1.NEF"), shown("a2.NEF"), shown("a3.NEF")) == (Rating(3), Rating(0), Rating(5))
+    });
+}
+
+#[test]
+fn a_rating_the_card_sidecar_already_holds_beats_the_one_set_in_the_camera() {
+    let shoot = Shoot::new();
+    let card = shoot.card_rated_in_camera("A", &[("a1.NEF", 1, 3), ("a2.NEF", 2, 3)]);
+    let on_card = card.join("DCIM/100NCZ_6/a1.xmp");
+    std::fs::write(
+        on_card,
+        cull_meta::packet_for(&PhotoMetadata {
+            rating: Rating(1),
+            ..PhotoMetadata::default()
+        }),
+    )
+    .unwrap();
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(1));
+    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(3));
+}
+
+#[test]
+fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() {
+    let shoot = Shoot::new();
+    let card = shoot.card_rated_in_camera("A", &[("a1.NEF", 1, 3), ("a2.NEF", 2, 3)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF"]);
+    wait_for_photos(&mut app, 1);
+    let first = index_of(app.state(), "a1.NEF");
+    app.wait_until("the camera rating of the first photo", |state| {
+        state.records[first].rating == Rating(3)
+    });
+
+    app.type_text("5");
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    app.runtime.update(|state, _| state.save_before_closing());
+
+    assert_eq!(app.state().records[first].rating, Rating(5));
+    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(5));
+    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(3));
 }

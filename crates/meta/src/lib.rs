@@ -50,6 +50,7 @@ pub use template::{
     import_photomechanic_template, load_template, load_template_file,
 };
 pub use variables::{ExpansionContext, VariableExpansion, expand_variables};
+pub use xml::XmlElement;
 pub use xmp::{
     DC_NAMESPACE, IPTC_CORE_NAMESPACE, IPTC_EXT_NAMESPACE, PHOTOMECHANIC_NAMESPACE,
     PHOTOSHOP_NAMESPACE, PhotoMetadata, RDF_NAMESPACE, TIFF_NAMESPACE, XMP_NAMESPACE,

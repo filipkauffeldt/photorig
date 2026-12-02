@@ -113,6 +113,7 @@ pub(crate) mod tests {
     const MODEL_TAG: u16 = 0x0110;
     const ORIENTATION_TAG: u16 = 0x0112;
     const CAPTURE_TIME_TAG: u16 = 0x9003;
+    const XMP_PACKET_TAG: u16 = 0x02BC;
 
     pub(crate) fn jpeg_taken_with(model: &str, capture_time: &str, orientation: u16) -> Vec<u8> {
         let grey = RgbaImage {
@@ -132,10 +133,30 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn exif_tiff(model: &str, capture_time: &str, orientation: u16) -> Vec<u8> {
+        exif_tiff_with_xmp_packet(model, capture_time, orientation, None)
+    }
+
+    pub(crate) fn nef_rated_in_camera(model: &str, capture_time: &str, stars: u8) -> Vec<u8> {
+        let packet = format!(
+            "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"><xmp:CreatorTool>NIKON Z 6 Ver.03.40</xmp:CreatorTool><xmp:Rating>{stars}</xmp:Rating> </rdf:Description></rdf:RDF></x:xmpmeta>"
+        );
+        exif_tiff_with_xmp_packet(model, capture_time, 1, Some(&packet))
+    }
+
+    fn exif_tiff_with_xmp_packet(
+        model: &str,
+        capture_time: &str,
+        orientation: u16,
+        xmp_packet: Option<&str>,
+    ) -> Vec<u8> {
         let model = format!("{model}\0");
         let capture_time = format!("{capture_time}\0");
-        let texts_start: u32 = 8 + 2 + 3 * 12 + 4;
-        let mut tiff = b"II*\0\x08\0\0\0\x03\0".to_vec();
+        let entry_count = 3 + u32::from(xmp_packet.is_some());
+        let texts_start: u32 = 8 + 2 + entry_count * 12 + 4;
+        let capture_time_start = texts_start + model.len() as u32;
+        let packet_start = capture_time_start + capture_time.len() as u32;
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend((entry_count as u16).to_le_bytes());
         let mut entry = |tag: u16, kind: u16, count: u32, value: u32| {
             tiff.extend(tag.to_le_bytes());
             tiff.extend(kind.to_le_bytes());
@@ -144,15 +165,19 @@ pub(crate) mod tests {
         };
         entry(MODEL_TAG, 2, model.len() as u32, texts_start);
         entry(ORIENTATION_TAG, 3, 1, u32::from(orientation));
+        if let Some(packet) = xmp_packet {
+            entry(XMP_PACKET_TAG, 7, packet.len() as u32, packet_start);
+        }
         entry(
             CAPTURE_TIME_TAG,
             2,
             capture_time.len() as u32,
-            texts_start + model.len() as u32,
+            capture_time_start,
         );
         tiff.extend([0; 4]);
         tiff.extend(model.bytes());
         tiff.extend(capture_time.bytes());
+        tiff.extend(xmp_packet.unwrap_or_default().bytes());
         tiff
     }
 

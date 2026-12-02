@@ -4,8 +4,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 use cull_core::MetadataFields;
-use cull_meta::{MetaError, PhotoMetadata, read_photo_metadata, write_photo_metadata};
+use cull_meta::{MetaError, PhotoMetadata, write_photo_metadata};
 use rune::Waker;
+
+use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 
 pub(crate) struct SaveFailure {
     pub(crate) photo: PathBuf,
@@ -93,7 +95,7 @@ impl SidecarStore {
 
 impl MetadataStore for SidecarStore {
     fn load(&self, photo: &Path) -> cull_meta::Result<PhotoMetadata> {
-        read_photo_metadata(photo)
+        read_photo_metadata_showing_the_in_camera_rating(photo)
     }
 
     fn save(&mut self, photo: &Path, metadata: PhotoMetadata) {

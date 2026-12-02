@@ -6,9 +6,9 @@ use cull_ingest::{FileForMetadata, MetadataOutput};
 use cull_meta::fields::{self, FieldName};
 use cull_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
-    MetadataTemplate, PhotoMetadata, apply_template, decode_iim, embed_metadata, encode_iim_merged,
-    iptc_resources, is_jpeg_path, merge_metadata, new_document, parse_xmp, read_jpeg_segments,
-    read_metadata, serialize_packet,
+    MetadataTemplate, PhotoMetadata, XmlElement, apply_template, decode_iim, embed_metadata,
+    encode_iim_merged, iptc_resources, is_jpeg_path, merge_metadata, new_document, parse_xmp,
+    read_jpeg_segments, read_metadata, serialize_packet,
 };
 
 pub(crate) fn apply_template_to_file(
@@ -29,6 +29,32 @@ pub(crate) fn apply_template_to_file(
     }
 }
 
+pub(crate) fn write_in_camera_rating_to_file(
+    file: FileForMetadata,
+) -> Result<MetadataOutput, MetaError> {
+    let in_camera_rating = file.record.rating;
+    if is_jpeg_path(file.destination) || in_camera_rating.0 == 0 {
+        return Ok(MetadataOutput::Unchanged);
+    }
+    let mut document = document_of_card_sidecar(file.card_sidecar)?;
+    let mut metadata = read_metadata(&document);
+    let Some(rating) = rating_after_precedence(&metadata, None, in_camera_rating) else {
+        return Ok(MetadataOutput::Unchanged);
+    };
+    metadata.set_rating(rating);
+    merge_metadata(&mut document, &metadata);
+    Ok(MetadataOutput::Sidecar(
+        serialize_packet(&document).into_bytes(),
+    ))
+}
+
+fn document_of_card_sidecar(card_sidecar: Option<&[u8]>) -> Result<XmlElement, MetaError> {
+    match card_sidecar {
+        Some(packet) => parse_xmp(&String::from_utf8_lossy(packet)),
+        None => Ok(new_document()),
+    }
+}
+
 struct Application<'a> {
     file: FileForMetadata<'a>,
     template: &'a MetadataTemplate,
@@ -37,10 +63,7 @@ struct Application<'a> {
 
 impl Application<'_> {
     fn write_sidecar(&self) -> Result<Vec<u8>, MetaError> {
-        let mut document = match self.file.card_sidecar {
-            Some(packet) => parse_xmp(&String::from_utf8_lossy(packet))?,
-            None => new_document(),
-        };
+        let mut document = document_of_card_sidecar(self.file.card_sidecar)?;
         let metadata = self.with_template_applied(read_metadata(&document));
         merge_metadata(&mut document, &metadata);
         Ok(serialize_packet(&document).into_bytes())
@@ -81,12 +104,13 @@ impl Application<'_> {
             },
             Some(self.codes),
         );
+        let rating = rating_after_precedence(&existing, applied.rating, self.file.record.rating);
         let mut metadata = PhotoMetadata {
             fields: applied.fields,
             ..existing
         };
-        if let Some(rating) = applied.rating {
-            metadata.set_rating(Rating(rating));
+        if let Some(rating) = rating {
+            metadata.set_rating(rating);
         }
         if let Some(label) = applied.label {
             metadata.set_label(Some(label));
@@ -98,6 +122,19 @@ impl Application<'_> {
             metadata.creator_contact_info = Some(contact_info);
         }
         metadata
+    }
+}
+
+fn rating_after_precedence(
+    existing: &PhotoMetadata,
+    template_rating: Option<u8>,
+    in_camera_rating: Rating,
+) -> Option<Rating> {
+    let sidecar_states_a_rating = existing.rating.0 > 0 || existing.raw_rating.is_some();
+    match (sidecar_states_a_rating, template_rating) {
+        (true, _) => None,
+        (false, Some(template_rating)) => Some(Rating(template_rating)),
+        (false, None) => Some(in_camera_rating).filter(|rating| rating.0 > 0),
     }
 }
 
@@ -182,7 +219,18 @@ mod tests {
         bytes: &[u8],
         card_sidecar: Option<&[u8]>,
     ) -> MetadataOutput {
+        written_for_camera_rating(template, destination, bytes, card_sidecar, Rating(0))
+    }
+
+    fn written_for_camera_rating(
+        template: &MetadataTemplate,
+        destination: &str,
+        bytes: &[u8],
+        card_sidecar: Option<&[u8]>,
+        in_camera_rating: Rating,
+    ) -> MetadataOutput {
         let mut record = record_named(destination);
+        record.rating = in_camera_rating;
         record.camera.model = Some("NIKON D5".into());
         record.capture_time =
             NaiveDateTime::parse_from_str("2026-12-01 17:42:08", "%Y-%m-%d %H:%M:%S").ok();
@@ -359,5 +407,230 @@ mod tests {
         let metadata = read_sidecar(&output);
         assert_eq!(metadata.rating, Rating(3));
         assert!(metadata.tagged);
+    }
+
+    fn unrated_template() -> MetadataTemplate {
+        photo_mechanic_template(false)
+    }
+
+    fn sidecar_rated(stars: u8) -> String {
+        cull_meta::packet_for(&PhotoMetadata {
+            rating: Rating(stars),
+            ..PhotoMetadata::default()
+        })
+    }
+
+    #[test]
+    fn the_rating_set_in_the_camera_is_written_to_the_new_sidecar() {
+        let output = written_for_camera_rating(
+            &unrated_template(),
+            "/photos/a.NEF",
+            b"raw",
+            None,
+            Rating(3),
+        );
+
+        assert_eq!(read_sidecar(&output).rating, Rating(3));
+    }
+
+    #[test]
+    fn a_photo_rated_zero_in_the_camera_gets_no_rating() {
+        let output = written_for_camera_rating(
+            &unrated_template(),
+            "/photos/a.NEF",
+            b"raw",
+            None,
+            Rating(0),
+        );
+
+        let MetadataOutput::Sidecar(packet) = &output else {
+            panic!("a raw gets a sidecar");
+        };
+        assert_eq!(read_sidecar(&output).rating, Rating(0));
+        assert!(!String::from_utf8_lossy(packet).contains("xmp:Rating"));
+    }
+
+    #[test]
+    fn a_rating_already_in_the_sidecar_from_the_card_beats_the_camera_and_the_template() {
+        let from_card = sidecar_rated(2);
+
+        for template in [unrated_template(), photo_mechanic_template(true)] {
+            let output = written_for_camera_rating(
+                &template,
+                "/photos/a.NEF",
+                b"raw",
+                Some(from_card.as_bytes()),
+                Rating(5),
+            );
+
+            assert_eq!(read_sidecar(&output).rating, Rating(2));
+        }
+    }
+
+    #[test]
+    fn a_rejected_rating_in_the_sidecar_from_the_card_is_kept_over_the_camera() {
+        let from_card = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"><xmp:Rating>-1</xmp:Rating></rdf:Description></rdf:RDF></x:xmpmeta>";
+
+        let output = written_for_camera_rating(
+            &unrated_template(),
+            "/photos/a.NEF",
+            b"raw",
+            Some(from_card.as_bytes()),
+            Rating(5),
+        );
+
+        assert_eq!(read_sidecar(&output).raw_rating, Some(-1));
+    }
+
+    #[test]
+    fn a_template_rating_beats_the_camera_when_the_sidecar_has_none() {
+        let output = written_for_camera_rating(
+            &photo_mechanic_template(true),
+            "/photos/a.NEF",
+            b"raw",
+            None,
+            Rating(2),
+        );
+
+        assert_eq!(read_sidecar(&output).rating, Rating(4));
+    }
+
+    #[test]
+    fn the_camera_rating_fills_a_card_sidecar_that_has_none_and_keeps_its_other_marks() {
+        let from_card = cull_meta::packet_for(&PhotoMetadata {
+            tagged: true,
+            label: Some(cull_core::ColorLabel::Blue),
+            ..PhotoMetadata::default()
+        });
+
+        let output = written_for_camera_rating(
+            &unrated_template(),
+            "/photos/a.NEF",
+            b"raw",
+            Some(from_card.as_bytes()),
+            Rating(3),
+        );
+
+        let metadata = read_sidecar(&output);
+        assert_eq!(metadata.rating, Rating(3));
+        assert_eq!(metadata.label, Some(cull_core::ColorLabel::Blue));
+        assert!(metadata.tagged);
+    }
+
+    #[test]
+    fn a_re_run_with_a_camera_rating_writes_the_same_bytes() {
+        let first = written_for_camera_rating(
+            &photo_mechanic_template(false),
+            "/photos/a.NEF",
+            b"raw",
+            None,
+            Rating(3),
+        );
+        let MetadataOutput::Sidecar(first_packet) = &first else {
+            panic!("a raw gets a sidecar");
+        };
+
+        let again_from_scratch = written_for_camera_rating(
+            &photo_mechanic_template(false),
+            "/photos/a.NEF",
+            b"raw",
+            None,
+            Rating(3),
+        );
+        let again_over_its_own_sidecar = written_for_camera_rating(
+            &photo_mechanic_template(false),
+            "/photos/a.NEF",
+            b"raw",
+            Some(first_packet),
+            Rating(3),
+        );
+
+        assert_eq!(first, again_from_scratch);
+        assert_eq!(first, again_over_its_own_sidecar);
+        assert_eq!(
+            String::from_utf8_lossy(first_packet)
+                .matches("xmp:Rating")
+                .count(),
+            2
+        );
+    }
+
+    fn jpeg_rated_in_its_own_xmp(stars: u8) -> Vec<u8> {
+        let plain = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
+        let embed = JpegMetadataEmbed {
+            xmp_packet: sidecar_rated(stars).into_bytes(),
+            iim_block: Vec::new(),
+        };
+        let mut rated = Vec::new();
+        embed_metadata(plain.as_slice(), &mut rated, &embed).unwrap();
+        rated
+    }
+
+    fn rating_inside(jpeg_output: &MetadataOutput) -> Rating {
+        let MetadataOutput::RewrittenFile(bytes) = jpeg_output else {
+            panic!("a JPEG is rewritten");
+        };
+        let segments = read_jpeg_segments(bytes.as_slice()).unwrap();
+        let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
+        read_metadata(&parse_xmp(&packet).unwrap()).rating
+    }
+
+    #[test]
+    fn a_jpeg_keeps_the_rating_in_its_own_xmp_over_the_template() {
+        let jpeg = jpeg_rated_in_its_own_xmp(2);
+
+        let kept = written_with(&photo_mechanic_template(true), "/photos/a.jpg", &jpeg, None);
+        let rewritten_again = written_with(&unrated_template(), "/photos/a.jpg", &jpeg, None);
+
+        assert_eq!(rating_inside(&kept), Rating(2));
+        assert_eq!(rating_inside(&rewritten_again), Rating(2));
+    }
+
+    fn written_without_a_template(
+        destination: &str,
+        bytes: &[u8],
+        card_sidecar: Option<&[u8]>,
+        in_camera_rating: Rating,
+    ) -> MetadataOutput {
+        let mut record = record_named(destination);
+        record.rating = in_camera_rating;
+        let file = FileForMetadata {
+            record: &record,
+            destination: Path::new(destination),
+            sequence_number: 1,
+            bytes,
+            card_sidecar,
+        };
+        write_in_camera_rating_to_file(file).unwrap()
+    }
+
+    #[test]
+    fn without_a_template_the_camera_rating_still_gets_a_sidecar() {
+        let output = written_without_a_template("/photos/a.NEF", b"raw", None, Rating(3));
+
+        assert_eq!(read_sidecar(&output).rating, Rating(3));
+        assert_eq!(
+            output,
+            written_without_a_template("/photos/a.NEF", b"raw", None, Rating(3))
+        );
+    }
+
+    #[test]
+    fn without_a_template_photos_with_nothing_to_write_are_left_alone() {
+        let jpeg = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
+        let from_card = sidecar_rated(2);
+
+        let unrated = written_without_a_template("/photos/a.NEF", b"raw", None, Rating(0));
+        let jpeg_output = written_without_a_template("/photos/a.jpg", &jpeg, None, Rating(3));
+        let rated_on_the_card = written_without_a_template(
+            "/photos/a.NEF",
+            b"raw",
+            Some(from_card.as_bytes()),
+            Rating(3),
+        );
+
+        assert_eq!(unrated, MetadataOutput::Unchanged);
+        assert_eq!(jpeg_output, MetadataOutput::Unchanged);
+        assert_eq!(rated_on_the_card, MetadataOutput::Unchanged);
     }
 }

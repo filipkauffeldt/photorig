@@ -47,6 +47,7 @@ mod tests {
             camera: CameraInfo::default(),
             orientation: Orientation::Normal,
             lens: lens.map(str::to_owned),
+            in_camera_rating: None,
             previews: Vec::new(),
         }
     }

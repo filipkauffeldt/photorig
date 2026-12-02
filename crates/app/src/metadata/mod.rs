@@ -7,6 +7,7 @@ mod expansion;
 mod field;
 mod groups;
 mod history;
+mod in_camera_rating;
 mod keywords;
 mod mark_scan;
 mod store;

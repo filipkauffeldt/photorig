@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use cull_core::Rating;
 use cull_preview::{NefFile, NefInfo, PreviewFormat, SCREEN_EDGE, THUMBNAIL_EDGE};
 
 fn sample_directory() -> Option<PathBuf> {
@@ -62,5 +63,45 @@ fn reads_header_facts_and_previews_from_every_sample() {
             let is_portrait = info.orientation.swaps_dimensions();
             assert_eq!(rendered.height > rendered.width, is_portrait, "{name}");
         }
+    }
+}
+
+const UNRATED_PROPERTY: &[u8] = b"<xmp:Rating>0</xmp:Rating>";
+const THREE_STARS_PROPERTY: &[u8] = b"<xmp:Rating>3</xmp:Rating>";
+
+fn with_the_camera_rating_patched_to_three_stars(mut file_bytes: Vec<u8>) -> Vec<u8> {
+    let position = file_bytes
+        .windows(UNRATED_PROPERTY.len())
+        .position(|window| window == UNRATED_PROPERTY)
+        .expect("the sample carries the unrated XMP property the camera writes");
+    file_bytes[position..position + THREE_STARS_PROPERTY.len()]
+        .copy_from_slice(THREE_STARS_PROPERTY);
+    file_bytes
+}
+
+#[test]
+fn samples_straight_from_the_camera_are_unrated() {
+    for path in sample_nef_paths() {
+        let info = NefInfo::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
+
+        assert_eq!(info.in_camera_rating, None, "{}", path.display());
+    }
+}
+
+#[test]
+fn a_sample_patched_to_carry_three_stars_reads_as_rated() {
+    for path in sample_nef_paths() {
+        let patched = with_the_camera_rating_patched_to_three_stars(std::fs::read(&path).unwrap());
+
+        let from_bytes = NefInfo::from_bytes(&patched).unwrap();
+        let from_reader = NefInfo::from_reader(&mut std::io::Cursor::new(&patched)).unwrap();
+
+        assert_eq!(
+            from_bytes.in_camera_rating,
+            Some(Rating(3)),
+            "{}",
+            path.display()
+        );
+        assert_eq!(from_reader, from_bytes, "{}", path.display());
     }
 }
