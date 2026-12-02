@@ -1,0 +1,64 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use cull_meta::{
+    CodeReplacementSet, ExpansionContext, FieldMode, JpegMetadataEmbed, PhotoMetadata,
+    apply_template, embed_metadata, encode_iim, load_template, packet_for, read_photo_metadata,
+};
+
+use super::error::SendError;
+use crate::metadata::metadata_after_template;
+use crate::state::with_every_entry_in;
+
+#[derive(Debug, Clone)]
+pub(crate) struct TemplateUse {
+    pub(crate) path: PathBuf,
+    pub(crate) mode: FieldMode,
+    pub(crate) expansion: ExpansionContext,
+    pub(crate) codes: Arc<CodeReplacementSet>,
+}
+
+pub(crate) fn metadata_to_transmit(
+    source: &Path,
+    template: Option<&TemplateUse>,
+) -> Result<PhotoMetadata, SendError> {
+    let current = read_photo_metadata(source).map_err(|failure| SendError::MetadataUnusable {
+        path: source.to_owned(),
+        message: failure.to_string(),
+    })?;
+    match template {
+        Some(template) => apply_the_template(current, template),
+        None => Ok(current),
+    }
+}
+
+fn apply_the_template(
+    current: PhotoMetadata,
+    template: &TemplateUse,
+) -> Result<PhotoMetadata, SendError> {
+    let loaded = load_template(&template.path, template.mode)
+        .map(|loaded| with_every_entry_in(template.mode, loaded))
+        .map_err(|failure| SendError::TemplateUnusable {
+            path: template.path.clone(),
+            message: failure.to_string(),
+        })?;
+    let context = ExpansionContext {
+        fields: Some(current.fields.clone()),
+        ..template.expansion.clone()
+    };
+    let applied = apply_template(&loaded, &current.fields, &context, Some(&template.codes));
+    Ok(metadata_after_template(current, applied))
+}
+
+pub(crate) fn embed_in_jpeg(
+    encoded: &[u8],
+    metadata: &PhotoMetadata,
+) -> Result<Vec<u8>, cull_meta::MetaError> {
+    let embed = JpegMetadataEmbed {
+        xmp_packet: packet_for(metadata).into_bytes(),
+        iim_block: encode_iim(&metadata.fields).unwrap_or_default(),
+    };
+    let mut embedded = Vec::with_capacity(encoded.len() + embed.xmp_packet.len());
+    embed_metadata(&mut &encoded[..], &mut embedded, &embed)?;
+    Ok(embedded)
+}

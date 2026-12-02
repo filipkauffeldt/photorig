@@ -16,6 +16,7 @@ mod picture;
 mod quit;
 mod resize_control;
 mod resize_handle;
+pub(crate) mod send_options;
 mod settings;
 mod shortcuts;
 mod sidebar;

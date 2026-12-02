@@ -1,22 +1,21 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use cull_core::{ImageRecord, MetadataFields, Orientation};
-use cull_meta::{embed_metadata, encode_iim, expand_variables, packet_for, read_photo_metadata};
+use cull_meta::{expand_variables, read_photo_metadata};
 use cull_preview::{NefFile, RgbaImage, decode_jpeg, orient};
-use cull_transfer::{ResolvedDestination, UploadEvent};
+use cull_transfer::{IfExists, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
 use crate::facts::{is_jpeg, jpeg_exif};
 use crate::metadata::expansion_context;
+use crate::send::{PlannedFile, embed_in_jpeg, prepare_file};
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
-
 #[derive(Clone)]
 pub(crate) struct NoticeSink {
     notices: Arc<Mutex<Vec<WorkNotice>>>,
@@ -45,6 +44,7 @@ pub(crate) enum WorkNotice {
         photo: usize,
         file_name: String,
         reason: String,
+        target: UploadTarget,
     },
     ConnectionTested {
         preset: String,
@@ -58,21 +58,27 @@ pub(crate) enum WorkNotice {
     },
 }
 
-pub(crate) struct PreparedUpload {
-    pub(crate) photo: usize,
+#[derive(Debug, Clone)]
+pub(crate) struct UploadTarget {
     pub(crate) destination: ResolvedDestination,
     pub(crate) destination_name: String,
+    pub(crate) if_exists: IfExists,
+    pub(crate) log_folder: Option<PathBuf>,
+}
+
+pub(crate) struct PreparedUpload {
+    pub(crate) photo: usize,
+    pub(crate) target: UploadTarget,
     pub(crate) local_path: PathBuf,
-    pub(crate) remote_file_name: Option<String>,
+    pub(crate) is_temporary: bool,
+    pub(crate) remote_file_name: String,
 }
 
 pub(crate) struct PrepareUpload {
     pub(crate) photo: usize,
-    pub(crate) source: PathBuf,
-    pub(crate) long_edge: u32,
-    pub(crate) remote_file_name: Option<String>,
-    pub(crate) destination: ResolvedDestination,
-    pub(crate) destination_name: String,
+    pub(crate) planned: PlannedFile,
+    pub(crate) copy_folder: Option<PathBuf>,
+    pub(crate) target: UploadTarget,
 }
 
 pub(crate) struct ExportEntry {
@@ -106,35 +112,22 @@ pub(crate) fn start_prepare_worker(
 
 fn prepare_each(requests: Receiver<PrepareUpload>, sink: NoticeSink) {
     for request in requests {
-        let prepared_path = prepared_file_path();
-        match write_resized_jpeg(&request.source, request.long_edge, &prepared_path) {
-            Ok(()) => sink.deliver(WorkNotice::Prepared(PreparedUpload {
+        match prepare_file(&request.planned, request.copy_folder.as_deref()) {
+            Ok(prepared) => sink.deliver(WorkNotice::Prepared(PreparedUpload {
                 photo: request.photo,
-                destination: request.destination,
-                destination_name: request.destination_name,
-                local_path: prepared_path,
-                remote_file_name: request.remote_file_name,
+                target: request.target,
+                local_path: prepared.local_path,
+                is_temporary: prepared.is_temporary,
+                remote_file_name: request.planned.remote_file_name,
             })),
-            Err(reason) => sink.deliver(WorkNotice::PrepareFailed {
+            Err(failure) => sink.deliver(WorkNotice::PrepareFailed {
                 photo: request.photo,
-                file_name: file_name_of(&request.source),
-                reason,
+                file_name: request.planned.remote_file_name,
+                reason: failure.to_string(),
+                target: request.target,
             }),
         }
     }
-}
-
-const MOST_NAME_ATTEMPTS: u32 = 10_000;
-
-static PREPARED_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-fn prepared_file_path() -> PathBuf {
-    let sequence = PREPARED_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    prepared_directory().join(format!("resized-{sequence}.jpg"))
-}
-
-fn prepared_directory() -> PathBuf {
-    std::env::temp_dir().join("culling-experiment-uploads")
 }
 
 pub(crate) fn run_export(request: ExportRequest, sink: NoticeSink) {
@@ -178,37 +171,8 @@ fn create_without_overwriting(
     folder: &Path,
     wanted_name: &str,
 ) -> Result<(std::fs::File, PathBuf), String> {
-    for attempt in 0..MOST_NAME_ATTEMPTS {
-        let target = folder.join(name_for_attempt(wanted_name, attempt));
-        let created = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target);
-        match created {
-            Ok(file) => return Ok((file, target)),
-            Err(failure) if failure.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(failure) => return Err(export_failure(&target)(failure)),
-        }
-    }
-    Err(format!(
-        "no free name for {wanted_name} in {}",
-        cull_core::path::display_path(folder)
-    ))
-}
-
-fn name_for_attempt(wanted_name: &str, attempt: u32) -> String {
-    if attempt == 0 {
-        return wanted_name.to_owned();
-    }
-    let path = Path::new(wanted_name);
-    let stem = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    match path.extension() {
-        Some(extension) => format!("{stem}_{attempt}.{}", extension.to_string_lossy()),
-        None => format!("{stem}_{attempt}"),
-    }
+    crate::send::create_without_overwriting(folder, wanted_name)
+        .map_err(|failure| failure.to_string())
 }
 
 fn write_all_or_remove(
@@ -275,14 +239,6 @@ pub(crate) fn file_name_of(path: &Path) -> String {
         .into_owned()
 }
 
-fn write_resized_jpeg(source: &Path, long_edge: u32, target: &Path) -> Result<(), String> {
-    let jpeg = resized_jpeg_with_metadata(source, long_edge)?;
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(write_failure(target))?;
-    }
-    std::fs::write(target, jpeg).map_err(write_failure(target))
-}
-
 fn resized_jpeg_with_metadata(source: &Path, long_edge: u32) -> Result<Vec<u8>, String> {
     let pixels = upright_pixels(source, long_edge)?;
     let encoded = cull_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
@@ -292,14 +248,8 @@ fn resized_jpeg_with_metadata(source: &Path, long_edge: u32) -> Result<Vec<u8>, 
         )
     })?;
     let metadata = read_photo_metadata(source).unwrap_or_default();
-    let embed = cull_meta::JpegMetadataEmbed {
-        xmp_packet: packet_for(&metadata).into_bytes(),
-        iim_block: encode_iim(&metadata.fields).unwrap_or_default(),
-    };
-    let mut embedded = Vec::new();
-    embed_metadata(&mut &encoded[..], &mut embedded, &embed)
-        .map_err(|failure| format!("cannot embed metadata: {failure}"))?;
-    Ok(embedded)
+    embed_in_jpeg(&encoded, &metadata)
+        .map_err(|failure| format!("cannot embed metadata: {failure}"))
 }
 
 fn upright_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
@@ -466,12 +416,5 @@ mod tests {
 
         assert_eq!(std::fs::read(request.folder.join("a.jpg")).unwrap(), first);
         assert!(request.folder.join("a_1.jpg").is_file());
-    }
-
-    #[test]
-    fn a_numbered_name_keeps_the_extension_and_a_bare_name_gains_a_suffix() {
-        assert_eq!(name_for_attempt("a.NEF", 0), "a.NEF");
-        assert_eq!(name_for_attempt("a.NEF", 3), "a_3.NEF");
-        assert_eq!(name_for_attempt("notes", 2), "notes_2");
     }
 }

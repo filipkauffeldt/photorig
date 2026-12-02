@@ -1,12 +1,13 @@
 use std::path::Path;
 
+use crate::metadata::metadata_after_template;
 use chrono::NaiveDateTime;
 use cull_core::{ImageRecord, Rating};
 use cull_ingest::{FileForMetadata, MetadataOutput};
 use cull_meta::fields::{self, FieldName};
 use cull_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
-    MetadataTemplate, PhotoMetadata, XmlElement, apply_template, decode_iim, embed_metadata,
+    MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template, decode_iim, embed_metadata,
     encode_iim_merged, iptc_resources, is_jpeg_path, merge_metadata, new_document, parse_xmp,
     read_jpeg_segments, read_metadata, serialize_packet,
 };
@@ -105,23 +106,11 @@ impl Application<'_> {
             Some(self.codes),
         );
         let rating = rating_after_precedence(&existing, applied.rating, self.file.record.rating);
-        let mut metadata = PhotoMetadata {
-            fields: applied.fields,
-            ..existing
+        let applied = TemplateApplication {
+            rating: rating.map(|rating| rating.0),
+            ..applied
         };
-        if let Some(rating) = rating {
-            metadata.set_rating(rating);
-        }
-        if let Some(label) = applied.label {
-            metadata.set_label(Some(label));
-        }
-        if let Some(tagged) = applied.tagged {
-            metadata.tagged = tagged;
-        }
-        if let Some(contact_info) = applied.preserved_xmp {
-            metadata.creator_contact_info = Some(contact_info);
-        }
-        metadata
+        metadata_after_template(existing, applied)
     }
 }
 
@@ -191,7 +180,7 @@ fn expansion_context_at_ingest(
 
 #[cfg(test)]
 mod tests {
-    use cull_core::MetadataFields;
+    use cull_core::{MetadataFields, Rating};
     use cull_meta::FieldMode;
 
     use super::*;

@@ -64,6 +64,7 @@ fn job_state(job: &UploadJobView) -> El {
         UploadPhase::Sending => format!("{}%", (job.fraction() * 100.0).round()),
         UploadPhase::Retrying(attempt) => format!("retry {attempt}"),
         UploadPhase::Succeeded => "sent".to_owned(),
+        UploadPhase::Skipped => "skipped".to_owned(),
         UploadPhase::Canceled => "canceled".to_owned(),
         UploadPhase::Failed => job.failure.clone().unwrap_or_else(|| "failed".into()),
     };
@@ -77,7 +78,7 @@ fn job_state(job: &UploadJobView) -> El {
 
 fn job_progress(job: &UploadJobView) -> El {
     let filled = match job.phase {
-        UploadPhase::Succeeded => 1.0,
+        UploadPhase::Succeeded | UploadPhase::Skipped => 1.0,
         _ => job.fraction(),
     };
     row()
@@ -95,7 +96,7 @@ fn job_control(job: &UploadJobView) -> Option<El> {
         UploadPhase::Queued | UploadPhase::Sending | UploadPhase::Retrying(_) => {
             Some(cancel_button(job.job))
         }
-        UploadPhase::Succeeded => None,
+        UploadPhase::Succeeded | UploadPhase::Skipped => None,
     }
 }
 

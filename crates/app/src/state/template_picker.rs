@@ -190,7 +190,10 @@ fn contact_info_after(
     }
 }
 
-fn with_every_entry_in(mode: FieldMode, mut template: MetadataTemplate) -> MetadataTemplate {
+pub(crate) fn with_every_entry_in(
+    mode: FieldMode,
+    mut template: MetadataTemplate,
+) -> MetadataTemplate {
     for entry in &mut template.entries {
         entry.mode = mode;
     }

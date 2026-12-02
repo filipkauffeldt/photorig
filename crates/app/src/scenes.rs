@@ -469,8 +469,8 @@ fn show_upload_dialog(state: &mut State) {
     sample_upload_presets(state);
     state.select_several(vec![0, 2, 3]);
     state.open_upload_dialog();
-    state.upload_dialog.rename = rune::TextEdit::new("{filenamebase}-{seq:4}");
-    state.upload_dialog.resize.toggle();
+    state.upload_dialog.options.rename = rune::TextEdit::new("{filenamebase}-{seq:4}");
+    state.upload_dialog.options.resize.toggle();
 }
 
 fn show_uploads_mid_send(state: &mut State) {

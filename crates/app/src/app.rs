@@ -47,6 +47,9 @@ pub(crate) fn load_items(options: &Options) -> Result<Arc<[Item]>, AppError> {
 fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     // `headless_run` only answers from `init` on, and a one-frame `--snap` needs inline decode.
     let is_headless_run = rune::tooling::headless_run().is_some();
+    if !is_headless_run {
+        crate::send::remove_leftovers_from_a_previous_run();
+    }
     let mut config = config_files_for(options, is_headless_run);
     let (settings, settings_problem) = load_settings_or_stop_saving_them(&mut config);
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));

@@ -1,9 +1,12 @@
 use std::path::Path;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta};
-use cull_core::{ImageRecord, MetadataFields};
+use cull_core::{ImageRecord, MetadataFields, Rating};
 use cull_meta::fields::{self, FieldName};
-use cull_meta::{CodeReplacementSet, ExpansionContext, MetadataTemplate, apply_template};
+use cull_meta::{
+    CodeReplacementSet, ExpansionContext, MetadataTemplate, PhotoMetadata, TemplateApplication,
+    apply_template,
+};
 
 pub(crate) fn expansion_context(record: &ImageRecord, fields: &MetadataFields) -> ExpansionContext {
     let path = record.path.as_path();
@@ -101,4 +104,27 @@ mod tests {
             assert_eq!(fields.city.as_deref(), Some("Leipzig"));
         }
     }
+}
+
+pub(crate) fn metadata_after_template(
+    existing: PhotoMetadata,
+    applied: TemplateApplication,
+) -> PhotoMetadata {
+    let mut metadata = PhotoMetadata {
+        fields: applied.fields,
+        ..existing
+    };
+    if let Some(rating) = applied.rating {
+        metadata.set_rating(Rating(rating));
+    }
+    if let Some(label) = applied.label {
+        metadata.set_label(Some(label));
+    }
+    if let Some(tagged) = applied.tagged {
+        metadata.tagged = tagged;
+    }
+    if let Some(contact_info) = applied.preserved_xmp {
+        metadata.creator_contact_info = Some(contact_info);
+    }
+    metadata
 }

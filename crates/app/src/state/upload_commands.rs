@@ -1,22 +1,25 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use cull_meta::{expand_variables, sidecar_path_for};
+use chrono::Local;
+use cull_core::ImageRecord;
 use cull_transfer::{
-    AuthMethod, Credential, DestinationPreset, Protocol, ResolvedDestination, UploadEvent,
+    AuthMethod, Credential, DestinationPreset, JobId, Protocol, ResolvedDestination, UploadEvent,
     UploadJob,
 };
 use rune::{FileDialogOptions, Tx};
 use rune_kit::NumberFieldState;
 
 use super::State;
-use crate::facts::is_jpeg;
-use crate::metadata::expansion_context;
+use crate::send::{
+    LogLine, PlannedFile, SendOptions, SendRequest, append_to_upload_log, copy_folder_for,
+    format_log_line, plan_files, result_of,
+};
 use crate::settings::PairFile;
-use crate::state::{ConnectionTest, Overlay, UploadMark};
+use crate::state::{ConnectionTest, Overlay, QueuedUpload, UploadMark};
 use crate::upload::connection_test::{TestOutcome, run_connection_test, terse_reason};
 use crate::upload::work::{
-    ExportEntry, ExportRequest, PrepareUpload, WorkNotice, fields_of, file_name_of, run_export,
-    source_extension, with_extension,
+    ExportEntry, ExportRequest, PrepareUpload, UploadTarget, WorkNotice, fields_of, run_export,
 };
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -36,16 +39,23 @@ impl State {
             WorkNotice::Queue(event) => self.apply_queue_event(&event),
             WorkNotice::Prepared(prepared) => {
                 let photo = prepared.photo;
-                self.uploads.enqueue_prepared(photo, prepared);
+                self.uploads.enqueue_prepared(prepared);
                 self.mark_upload_state(photo, UploadMark::Sending);
             }
             WorkNotice::PrepareFailed {
                 photo,
                 file_name,
                 reason,
+                target,
             } => {
                 self.mark_upload_state(photo, UploadMark::Failed);
                 self.show_problem(format!("{file_name}: {reason}"));
+                self.write_upload_log_line(
+                    target.log_folder.as_deref(),
+                    &target.destination_name,
+                    &file_name,
+                    &format!("failed: {reason}"),
+                );
             }
             WorkNotice::ConnectionTested { preset, outcome } => {
                 self.record_connection_test(preset, outcome);
@@ -62,8 +72,12 @@ impl State {
 
     fn apply_queue_event(&mut self, event: &UploadEvent) {
         self.uploads.apply(event);
+        self.log_the_result_of(event);
         let (job, outcome) = match event {
-            UploadEvent::Succeeded { job, .. } => (*job, Some(UploadMark::Sent)),
+            UploadEvent::Succeeded { job, .. } | UploadEvent::Skipped { job, .. } => {
+                self.uploads.forget_temporary_file(*job);
+                (*job, Some(UploadMark::Sent))
+            }
             UploadEvent::Failed {
                 job, trust_problem, ..
             } => {
@@ -75,7 +89,6 @@ impl State {
             UploadEvent::Canceled { job, .. } => (*job, None),
             _ => return,
         };
-        self.uploads.forget_temporary_file(job);
         if outcome.is_none() {
             self.clear_sending_mark_of(job);
         }
@@ -87,7 +100,41 @@ impl State {
         }
     }
 
-    fn review_the_destination_of(&mut self, job: cull_transfer::JobId) {
+    fn log_the_result_of(&mut self, event: &UploadEvent) {
+        let job = crate::state::uploads::event_job(event);
+        let Some(view) = self.uploads.view_of(job) else {
+            return;
+        };
+        let Some(result) = result_of(event, &view.file_name) else {
+            return;
+        };
+        let folder = self.uploads.log_folder_of(job).map(Path::to_owned);
+        let (destination, name) = (view.destination_name.clone(), view.file_name.clone());
+        self.write_upload_log_line(folder.as_deref(), &destination, &name, &result);
+    }
+
+    fn write_upload_log_line(
+        &mut self,
+        folder: Option<&Path>,
+        destination: &str,
+        name: &str,
+        result: &str,
+    ) {
+        let Some(folder) = folder else {
+            return;
+        };
+        let line = format_log_line(&LogLine {
+            time: Local::now().naive_local(),
+            destination,
+            name,
+            result,
+        });
+        if let Err(failure) = append_to_upload_log(folder, &line) {
+            self.show_problem(failure.to_string());
+        }
+    }
+
+    fn review_the_destination_of(&mut self, job: JobId) {
         let destination_name = self
             .uploads
             .jobs
@@ -99,7 +146,7 @@ impl State {
         }
     }
 
-    fn clear_sending_mark_of(&mut self, job: cull_transfer::JobId) {
+    fn clear_sending_mark_of(&mut self, job: JobId) {
         let Some(photo) = self.uploads.photo_of(job) else {
             return;
         };
@@ -119,17 +166,13 @@ impl State {
         let Some(preset_name) = self.upload_dialog.destination.clone() else {
             return;
         };
-        let pair_file = self.upload_dialog.pair_file;
-        let options = self.upload_dialog.options();
-        let rename = options.rename();
-        let resize = options.resize_long_edge;
+        let options = self.upload_dialog.options.to_options();
         self.overlay = Overlay::None;
-        self.settings.uploads.pair_file = pair_file;
         self.settings.uploads.last_destination = Some(preset_name.clone());
         self.settings
             .uploads
             .options
-            .insert(preset_name.clone(), options);
+            .insert(preset_name.clone(), options.clone());
         self.save_settings();
         let Some(preset) = self.upload_presets.find(&preset_name).cloned() else {
             return;
@@ -138,9 +181,7 @@ impl State {
             Ok(destination) => self.send_selection(
                 destination,
                 &preset_name,
-                pair_file,
-                rename,
-                resize,
+                options,
                 preset.include_xmp_sidecar,
             ),
             Err(error) => self.report_problem("Cannot send", &error),
@@ -163,18 +204,13 @@ impl State {
         if auto_send.is_empty() || newly_tagged.is_empty() {
             return;
         }
-        let pair_file = self.settings.uploads.pair_file;
         for preset in auto_send {
             let name = preset.name.clone();
+            let options = self.saved_upload_options(Some(&name));
             match preset.resolve() {
-                Ok(destination) => self.send_selection(
-                    destination,
-                    &name,
-                    pair_file,
-                    None,
-                    None,
-                    preset.include_xmp_sidecar,
-                ),
+                Ok(destination) => {
+                    self.send_selection(destination, &name, options, preset.include_xmp_sidecar)
+                }
                 Err(error) => self.report_problem("Auto-send", &error),
             }
         }
@@ -184,130 +220,112 @@ impl State {
         &mut self,
         destination: ResolvedDestination,
         destination_name: &str,
-        pair_file: PairFile,
-        rename: Option<String>,
-        resize: Option<u32>,
+        options: SendOptions,
         include_sidecar: bool,
     ) {
-        for photo in self.selected_indices() {
-            let Some(record) = self.records.get(photo) else {
-                continue;
-            };
-            let source = source_for_pair(record, pair_file);
-            let remote_name = self.remote_name_for(photo, &source, rename.as_deref());
-            match resize.filter(|_| is_jpeg(&source)) {
-                Some(long_edge) => self.prepare_resized_source(
-                    photo,
-                    source,
-                    long_edge,
-                    remote_name,
-                    destination.clone(),
-                    destination_name,
-                ),
-                None => {
-                    self.enqueue_source(
-                        photo,
-                        &source,
-                        remote_name.clone(),
-                        destination.clone(),
-                        destination_name,
-                    );
-                    if include_sidecar {
-                        self.enqueue_sidecar_of(
-                            photo,
-                            &source,
-                            remote_name.as_deref(),
-                            &destination,
-                            destination_name,
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    fn prepare_resized_source(
-        &mut self,
-        photo: usize,
-        source: PathBuf,
-        long_edge: u32,
-        remote_file_name: Option<String>,
-        destination: ResolvedDestination,
-        destination_name: &str,
-    ) {
-        let request = PrepareUpload {
-            photo,
-            source: source.clone(),
-            long_edge,
-            remote_file_name,
+        let target = UploadTarget {
             destination,
             destination_name: destination_name.to_owned(),
+            if_exists: options.if_exists,
+            log_folder: options.upload_log_folder.clone(),
         };
-        if let Err(reason) = self.uploads.prepare_resized(request) {
-            self.mark_upload_state(photo, UploadMark::Failed);
-            self.show_problem(format!("{}: {reason}", file_name_of(&source)));
+        let codes = Arc::new(self.codes.set().clone());
+        let photos = self.selected_indices();
+        for (position, &photo) in photos.iter().enumerate() {
+            let sequence = options.next_sequence.saturating_add(position as u32);
+            let photo_send = PhotoSend {
+                photo,
+                sequence,
+                options: &options,
+                target: &target,
+                include_sidecar,
+                codes: &codes,
+            };
+            self.send_photo(&photo_send);
         }
+        self.remember_next_sequence(destination_name, options.next_sequence, photos.len());
     }
 
-    fn enqueue_source(
-        &mut self,
-        photo: usize,
-        source: &Path,
-        remote_name: Option<String>,
-        destination: ResolvedDestination,
-        destination_name: &str,
-    ) {
-        let display_name = remote_name.clone().unwrap_or_else(|| file_name_of(source));
-        let job = UploadJob {
-            local_path: source.to_owned(),
-            destination,
-            remote_file_name: remote_name,
+    fn send_photo(&mut self, send: &PhotoSend) {
+        let Some(record) = self.records.get(send.photo).cloned() else {
+            return;
         };
-        self.uploads
-            .enqueue(photo, job, display_name, destination_name.to_owned(), None);
-        self.mark_upload_state(photo, UploadMark::Sending);
-    }
-
-    fn enqueue_sidecar_of(
-        &mut self,
-        photo: usize,
-        raw: &Path,
-        raw_remote_name: Option<&str>,
-        destination: &ResolvedDestination,
-        destination_name: &str,
-    ) {
-        if is_jpeg(raw) {
-            return;
-        }
-        let sidecar = sidecar_path_for(raw);
-        if !sidecar.is_file() {
-            return;
-        }
-        let remote_name = raw_remote_name.map(sidecar_name_for);
-        self.enqueue_source(
-            photo,
-            &sidecar,
-            remote_name,
-            destination.clone(),
-            destination_name,
-        );
-    }
-
-    fn remote_name_for(
-        &mut self,
-        photo: usize,
-        source: &Path,
-        template: Option<&str>,
-    ) -> Option<String> {
-        let template = template.map(str::trim).filter(|text| !text.is_empty())?;
-        let record = self.records.get(photo)?;
         let fields = self
             .metadata
             .fields(record.id)
             .cloned()
-            .unwrap_or_else(|| fields_of(source));
-        let expansion = expand_variables(template, &expansion_context(record, &fields));
-        Some(with_extension(&expansion.text, &source_extension(source)))
+            .unwrap_or_else(|| fields_of(&record.path));
+        let request = SendRequest {
+            record: &record,
+            fields: &fields,
+            orientation: self.orientation_of(send.photo),
+            crop: self.crops.get(&record.id).copied(),
+            options: send.options,
+            sequence: send.sequence,
+            include_sidecar: send.include_sidecar,
+            template_mode: self.settings.apply_mode.field_mode(),
+            codes: send.codes,
+        };
+        let copy_folder = copy_folder_for(send.options, &record.path);
+        for planned in plan_files(&request) {
+            self.dispatch_planned(send, planned, copy_folder.clone());
+        }
+    }
+
+    fn dispatch_planned(
+        &mut self,
+        send: &PhotoSend,
+        planned: PlannedFile,
+        copy_folder: Option<PathBuf>,
+    ) {
+        let photo = send.photo;
+        if planned.is_sent_as_it_is() && copy_folder.is_none() {
+            self.enqueue_as_it_is(send, planned);
+            return;
+        }
+        let file_name = planned.remote_file_name.clone();
+        let request = PrepareUpload {
+            photo,
+            planned,
+            copy_folder,
+            target: send.target.clone(),
+        };
+        if let Err(reason) = self.uploads.prepare(request) {
+            self.mark_upload_state(photo, UploadMark::Failed);
+            self.show_problem(format!("{file_name}: {reason}"));
+        }
+    }
+
+    fn enqueue_as_it_is(&mut self, send: &PhotoSend, planned: PlannedFile) {
+        let job = UploadJob {
+            local_path: planned.source,
+            destination: send.target.destination.clone(),
+            remote_file_name: Some(planned.remote_file_name.clone()),
+            if_exists: send.target.if_exists,
+        };
+        self.uploads.enqueue(QueuedUpload {
+            photo: send.photo,
+            job,
+            display_name: planned.remote_file_name,
+            destination_name: send.target.destination_name.clone(),
+            temporary_file: None,
+            log_folder: send.target.log_folder.clone(),
+        });
+        self.mark_upload_state(send.photo, UploadMark::Sending);
+    }
+
+    fn remember_next_sequence(&mut self, destination_name: &str, first: u32, sent: usize) {
+        let next = first.saturating_add(sent as u32);
+        let saved = self
+            .settings
+            .uploads
+            .options
+            .entry(destination_name.to_owned())
+            .or_default();
+        if saved.next_sequence != next {
+            saved.next_sequence = next;
+            self.save_settings();
+        }
     }
 
     pub(crate) fn choose_export_folder(&mut self, transaction: &mut Tx) {
@@ -331,7 +349,7 @@ impl State {
         };
         let rename = template_of(&self.export_dialog.rename.text);
         let resize = self.export_dialog.resize.pixels();
-        let pair_file = self.settings.uploads.pair_file;
+        let pair_file = PairFile::default();
         let entries: Vec<ExportEntry> = self
             .selected_indices()
             .into_iter()
@@ -369,7 +387,8 @@ impl State {
         let Some(preset) = self.upload_presets.presets.get(position) else {
             return;
         };
-        self.settings_window.upload.draft = super::PresetDraft::editing(preset);
+        let options = self.saved_upload_options(Some(&preset.name));
+        self.settings_window.upload.draft = super::PresetDraft::editing(preset, &options);
         self.settings_window.upload.editing = true;
     }
 
@@ -409,11 +428,29 @@ impl State {
         if preset.default_destination {
             self.clear_default_destination_flags();
         }
+        self.store_draft_options(&preset.name);
         self.upload_presets.upsert(preset);
         if let Err(error) = self.config.save_upload_presets(&self.upload_presets) {
             self.report_problem("Upload presets not saved", &error);
         }
         self.settings_window.upload.editing = false;
+    }
+
+    fn store_draft_options(&mut self, preset_name: &str) {
+        let draft = &self.settings_window.upload.draft;
+        let options = draft.options.to_options();
+        let renamed_from = draft
+            .original_name
+            .clone()
+            .filter(|original| original != preset_name);
+        if let Some(original) = renamed_from {
+            self.settings.uploads.options.remove(&original);
+        }
+        self.settings
+            .uploads
+            .options
+            .insert(preset_name.to_owned(), options);
+        self.save_settings();
     }
 
     fn clear_default_destination_flags(&mut self) {
@@ -431,6 +468,9 @@ impl State {
             self.report_problem("Password not removed", &error);
         }
         self.upload_presets.remove(&name);
+        if self.settings.uploads.options.remove(&name).is_some() {
+            self.save_settings();
+        }
         if let Err(error) = self.config.save_upload_presets(&self.upload_presets) {
             self.report_problem("Upload presets not saved", &error);
         }
@@ -549,7 +589,7 @@ impl State {
     }
 }
 
-fn source_for_pair(record: &cull_core::ImageRecord, pair_file: PairFile) -> PathBuf {
+fn source_for_pair(record: &ImageRecord, pair_file: PairFile) -> PathBuf {
     match (&record.companion, pair_file) {
         (Some(companion), PairFile::Jpeg) => companion.clone(),
         _ => record.path.clone(),
@@ -571,14 +611,16 @@ fn exported_message(count: usize) -> String {
     }
 }
 
-fn sidecar_name_for(raw_remote_name: &str) -> String {
-    Path::new(raw_remote_name)
-        .with_extension("xmp")
-        .to_string_lossy()
-        .into_owned()
-}
-
 fn template_of(text: &str) -> Option<String> {
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+struct PhotoSend<'a> {
+    photo: usize,
+    sequence: u32,
+    options: &'a SendOptions,
+    target: &'a UploadTarget,
+    include_sidecar: bool,
+    codes: &'a Arc<cull_meta::CodeReplacementSet>,
 }

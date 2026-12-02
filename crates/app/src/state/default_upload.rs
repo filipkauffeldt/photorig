@@ -1,7 +1,7 @@
 use cull_transfer::DestinationPreset;
 
 use super::State;
-use crate::settings::SavedUploadOptions;
+use crate::send::SendOptions;
 
 impl State {
     pub(crate) fn send_to_default_destination(&mut self) -> bool {
@@ -12,14 +12,11 @@ impl State {
             return self.open_upload_dialog();
         };
         let options = self.saved_upload_options(Some(&preset.name));
-        let pair_file = self.settings.uploads.pair_file;
         match preset.resolve() {
             Ok(destination) => self.send_selection(
                 destination,
                 &preset.name,
-                pair_file,
-                options.rename(),
-                options.resize_long_edge,
+                options,
                 preset.include_xmp_sidecar,
             ),
             Err(error) => self.report_problem("Cannot send", &error),
@@ -37,7 +34,7 @@ impl State {
         self.default_preset().map(|preset| preset.name.clone())
     }
 
-    pub(crate) fn saved_upload_options(&self, destination: Option<&str>) -> SavedUploadOptions {
+    pub(crate) fn saved_upload_options(&self, destination: Option<&str>) -> SendOptions {
         destination
             .and_then(|name| self.settings.uploads.options.get(name))
             .cloned()

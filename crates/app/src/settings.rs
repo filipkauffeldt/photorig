@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use cull_meta::{FieldMode, FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::send::SendOptions;
 use crate::theme::size;
 
 const MOST_RECENT_FOLDERS: usize = 8;
@@ -28,28 +29,12 @@ pub(crate) struct Settings {
     pub(crate) uploads: UploadPreferences,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct UploadPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) last_destination: Option<String>,
-    pub(crate) pair_file: PairFile,
-    pub(crate) options: BTreeMap<String, SavedUploadOptions>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct SavedUploadOptions {
-    pub(crate) rename_template: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) resize_long_edge: Option<u32>,
-}
-
-impl SavedUploadOptions {
-    pub(crate) fn rename(&self) -> Option<String> {
-        let trimmed = self.rename_template.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
-    }
+    pub(crate) options: BTreeMap<String, SendOptions>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,7 +419,7 @@ mod tests {
 
     #[test]
     fn upload_options_default_to_no_resize() {
-        assert_eq!(SavedUploadOptions::default().resize_long_edge, None);
+        assert_eq!(SendOptions::default().resize_long_edge, None);
         let settings: Settings =
             toml::from_str("[uploads.options.agency]\nrename_template = \"{filenamebase}\"\n")
                 .unwrap();

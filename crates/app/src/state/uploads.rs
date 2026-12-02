@@ -9,8 +9,7 @@ use cull_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
 use crate::upload::work::{
-    NoticeSink, PrepareUpload, PreparedUpload, WorkNotice, file_name_of, relay_queue_events,
-    start_prepare_worker,
+    NoticeSink, PrepareUpload, PreparedUpload, WorkNotice, relay_queue_events, start_prepare_worker,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,13 +25,17 @@ pub(crate) enum UploadPhase {
     Sending,
     Retrying(u32),
     Succeeded,
+    Skipped,
     Failed,
     Canceled,
 }
 
 impl UploadPhase {
     pub(crate) fn is_finished(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Canceled)
+        matches!(
+            self,
+            Self::Succeeded | Self::Skipped | Self::Failed | Self::Canceled
+        )
     }
 }
 
@@ -56,6 +59,15 @@ impl UploadJobView {
     }
 }
 
+pub(crate) struct QueuedUpload {
+    pub(crate) photo: usize,
+    pub(crate) job: UploadJob,
+    pub(crate) display_name: String,
+    pub(crate) destination_name: String,
+    pub(crate) temporary_file: Option<PathBuf>,
+    pub(crate) log_folder: Option<PathBuf>,
+}
+
 pub(crate) struct Uploads {
     queue: UploadQueue,
     shutdown_handle: Option<UploadQueue>,
@@ -66,6 +78,7 @@ pub(crate) struct Uploads {
     pub(crate) jobs: Vec<UploadJobView>,
     job_photos: HashMap<JobId, usize>,
     temporary_files: HashMap<JobId, PathBuf>,
+    log_folders: HashMap<JobId, PathBuf>,
     marks: HashMap<ImageId, UploadMark>,
     waker: Option<Waker>,
 }
@@ -84,6 +97,7 @@ impl Uploads {
             jobs: Vec::new(),
             job_photos: HashMap::new(),
             temporary_files: HashMap::new(),
+            log_folders: HashMap::new(),
             marks: HashMap::new(),
             waker: None,
         }
@@ -107,23 +121,19 @@ impl Uploads {
         }
     }
 
-    pub(crate) fn enqueue(
-        &mut self,
-        photo: usize,
-        job: UploadJob,
-        display_name: String,
-        destination_name: String,
-        temporary_file: Option<PathBuf>,
-    ) -> JobId {
-        let job_id = self.queue.enqueue(job);
-        if let Some(path) = temporary_file {
+    pub(crate) fn enqueue(&mut self, upload: QueuedUpload) -> JobId {
+        let job_id = self.queue.enqueue(upload.job);
+        if let Some(path) = upload.temporary_file {
             self.temporary_files.insert(job_id, path);
         }
-        self.job_photos.insert(job_id, photo);
+        if let Some(folder) = upload.log_folder {
+            self.log_folders.insert(job_id, folder);
+        }
+        self.job_photos.insert(job_id, upload.photo);
         self.jobs.push(UploadJobView {
             job: job_id,
-            file_name: display_name,
-            destination_name,
+            file_name: upload.display_name,
+            destination_name: upload.destination_name,
             phase: UploadPhase::Queued,
             bytes_sent: 0,
             bytes_total: 0,
@@ -132,30 +142,28 @@ impl Uploads {
         job_id
     }
 
-    pub(crate) fn enqueue_prepared(&mut self, photo: usize, prepared: PreparedUpload) {
-        let display_name = prepared
-            .remote_file_name
-            .clone()
-            .unwrap_or_else(|| file_name_of(&prepared.local_path));
+    pub(crate) fn enqueue_prepared(&mut self, prepared: PreparedUpload) -> JobId {
         let job = UploadJob {
             local_path: prepared.local_path.clone(),
-            destination: prepared.destination,
-            remote_file_name: prepared.remote_file_name,
+            destination: prepared.target.destination,
+            remote_file_name: Some(prepared.remote_file_name.clone()),
+            if_exists: prepared.target.if_exists,
         };
-        self.enqueue(
-            photo,
+        self.enqueue(QueuedUpload {
+            photo: prepared.photo,
             job,
-            display_name,
-            prepared.destination_name,
-            Some(prepared.local_path),
-        );
+            display_name: prepared.remote_file_name,
+            destination_name: prepared.target.destination_name,
+            temporary_file: prepared.is_temporary.then_some(prepared.local_path),
+            log_folder: prepared.target.log_folder,
+        })
     }
 
-    pub(crate) fn prepare_resized(&mut self, request: PrepareUpload) -> Result<(), String> {
+    pub(crate) fn prepare(&mut self, request: PrepareUpload) -> Result<(), String> {
         if self.prepare_requests.is_none() {
             let (requests, worker) = match start_prepare_worker(self.sink()) {
                 Some(started) => started,
-                None => return Err("cannot start the resize worker".to_owned()),
+                None => return Err("cannot start the preparation worker".to_owned()),
             };
             self.prepare_worker = Some(worker);
             self.prepare_requests = Some(requests);
@@ -163,8 +171,8 @@ impl Uploads {
         match &self.prepare_requests {
             Some(requests) => requests
                 .send(request)
-                .map_err(|_| "the resize worker stopped".into()),
-            None => Err("the resize worker stopped".into()),
+                .map_err(|_| "the preparation worker stopped".into()),
+            None => Err("the preparation worker stopped".into()),
         }
     }
 
@@ -238,6 +246,14 @@ impl Uploads {
         }
     }
 
+    pub(crate) fn log_folder_of(&self, job: JobId) -> Option<&std::path::Path> {
+        self.log_folders.get(&job).map(PathBuf::as_path)
+    }
+
+    pub(crate) fn view_of(&self, job: JobId) -> Option<&UploadJobView> {
+        self.jobs.iter().find(|view| view.job == job)
+    }
+
     pub(crate) fn apply(&mut self, event: &UploadEvent) -> bool {
         let Some(view) = self
             .jobs
@@ -260,6 +276,7 @@ impl Uploads {
             }
             UploadEvent::Retrying { attempt, .. } => view.phase = UploadPhase::Retrying(*attempt),
             UploadEvent::Succeeded { .. } => view.phase = UploadPhase::Succeeded,
+            UploadEvent::Skipped { .. } => view.phase = UploadPhase::Skipped,
             UploadEvent::Failed { reason, .. } => {
                 view.phase = UploadPhase::Failed;
                 view.failure = Some(reason.clone());
@@ -279,15 +296,19 @@ impl Drop for Uploads {
         if let Some(queue) = self.shutdown_handle.take() {
             queue.shutdown();
         }
+        for path in self.temporary_files.values() {
+            std::fs::remove_file(path).ok();
+        }
     }
 }
 
-fn event_job(event: &UploadEvent) -> JobId {
+pub(crate) fn event_job(event: &UploadEvent) -> JobId {
     match event {
         UploadEvent::Queued { job, .. }
         | UploadEvent::Started { job, .. }
         | UploadEvent::Progress { job, .. }
         | UploadEvent::Succeeded { job, .. }
+        | UploadEvent::Skipped { job, .. }
         | UploadEvent::Failed { job, .. }
         | UploadEvent::Retrying { job, .. }
         | UploadEvent::Canceled { job, .. } => *job,

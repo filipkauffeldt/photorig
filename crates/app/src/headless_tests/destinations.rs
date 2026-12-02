@@ -4,7 +4,7 @@ use cull_transfer::{
 
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
 use super::*;
-use crate::state::ConnectionTest;
+use crate::state::{ConnectionTest, QueuedUpload};
 use crate::upload::connection_test::{TrustAction, TrustPrompt};
 
 const PASSWORD: &str = "correct horse";
@@ -382,17 +382,19 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
             default_destination: false,
         }];
         let destination = state.upload_presets.presets[0].resolve().unwrap();
-        let job = state.uploads.enqueue(
-            0,
-            cull_transfer::UploadJob {
+        let job = state.uploads.enqueue(QueuedUpload {
+            photo: 0,
+            job: cull_transfer::UploadJob {
                 local_path: source,
                 destination,
                 remote_file_name: None,
+                if_exists: Default::default(),
             },
-            "a.jpg".to_owned(),
-            "agency".to_owned(),
-            None,
-        );
+            display_name: "a.jpg".to_owned(),
+            destination_name: "agency".to_owned(),
+            temporary_file: None,
+            log_folder: None,
+        });
         let refusal = cull_transfer::UploadEvent::Failed {
             job,
             file_name: "a.jpg".to_owned(),

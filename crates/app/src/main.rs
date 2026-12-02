@@ -20,6 +20,7 @@ mod metadata;
 mod options;
 mod sample;
 mod scenes;
+mod send;
 mod settings;
 mod shooting_info;
 mod sidebar_layout;

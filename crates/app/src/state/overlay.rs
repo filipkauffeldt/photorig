@@ -5,10 +5,11 @@ use rune_kit::NumberFieldState;
 
 use super::State;
 use super::resize_choice::ResizeChoice;
+use super::send_options_draft::SendOptionsDraft;
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
+use crate::send::SendOptions;
 use crate::settings::CopyFields;
-use crate::settings::{PairFile, SavedUploadOptions};
 use crate::upload::connection_test::TrustPrompt;
 use cull_meta::FieldName;
 
@@ -115,6 +116,7 @@ pub(crate) struct PresetDraft {
     pub(crate) auto_send_tagged: bool,
     pub(crate) include_xmp_sidecar: bool,
     pub(crate) default_destination: bool,
+    pub(crate) options: SendOptionsDraft,
     pub(crate) test: ConnectionTest,
 }
 
@@ -137,11 +139,15 @@ impl PresetDraft {
             auto_send_tagged: false,
             include_xmp_sidecar: false,
             default_destination: false,
+            options: SendOptionsDraft::from_options(&SendOptions::default()),
             test: ConnectionTest::Idle,
         }
     }
 
-    pub(crate) fn editing(preset: &cull_transfer::DestinationPreset) -> Self {
+    pub(crate) fn editing(
+        preset: &cull_transfer::DestinationPreset,
+        options: &SendOptions,
+    ) -> Self {
         let key_file_path = match &preset.auth {
             cull_transfer::AuthMethod::KeyFile { path } => path.clone(),
             cull_transfer::AuthMethod::Password => String::new(),
@@ -163,6 +169,7 @@ impl PresetDraft {
             auto_send_tagged: preset.auto_send_tagged,
             include_xmp_sidecar: preset.include_xmp_sidecar,
             default_destination: preset.default_destination,
+            options: SendOptionsDraft::from_options(options),
             test: ConnectionTest::Idle,
         }
     }
@@ -171,36 +178,20 @@ impl PresetDraft {
 pub(crate) struct UploadDialog {
     pub(crate) destination: Option<String>,
     pub(crate) destination_open: bool,
-    pub(crate) pair_file: PairFile,
-    pub(crate) rename: TextEdit,
-    pub(crate) resize: ResizeChoice,
+    pub(crate) options: SendOptionsDraft,
 }
 
 impl UploadDialog {
-    pub(crate) fn remembered(
-        destination: Option<String>,
-        pair_file: PairFile,
-        options: &SavedUploadOptions,
-    ) -> Self {
+    pub(crate) fn remembered(destination: Option<String>, options: &SendOptions) -> Self {
         Self {
             destination,
             destination_open: false,
-            pair_file,
-            rename: TextEdit::new(&options.rename_template),
-            resize: ResizeChoice::remembered(options.resize_long_edge),
+            options: SendOptionsDraft::from_options(options),
         }
     }
 
-    pub(crate) fn use_options(&mut self, options: &SavedUploadOptions) {
-        self.rename = TextEdit::new(&options.rename_template);
-        self.resize = ResizeChoice::remembered(options.resize_long_edge);
-    }
-
-    pub(crate) fn options(&self) -> SavedUploadOptions {
-        SavedUploadOptions {
-            rename_template: self.rename.text.trim().to_owned(),
-            resize_long_edge: self.resize.pixels(),
-        }
+    pub(crate) fn use_options(&mut self, options: &SendOptions) {
+        self.options = SendOptionsDraft::from_options(options);
     }
 }
 
@@ -238,9 +229,8 @@ impl State {
         }
         let destination = self.default_destination_name();
         let options = self.saved_upload_options(destination.as_deref());
-        let pair_file = self.settings.uploads.pair_file;
         self.overlay = Overlay::UploadDialog;
-        self.upload_dialog = UploadDialog::remembered(destination, pair_file, &options);
+        self.upload_dialog = UploadDialog::remembered(destination, &options);
         true
     }
 

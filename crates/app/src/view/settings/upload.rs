@@ -7,8 +7,9 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::setting_row;
-use crate::state::{ConnectionTest, State};
+use crate::state::{ConnectionTest, DraftSlot, State};
 use crate::theme::{self, colors, kit, size, space, type_};
+use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
 
 const GROUP_LENGTH: usize = 4;
 const GROUPS_PER_ROW: usize = 8;
@@ -125,6 +126,7 @@ fn editor(state: &State) -> Option<El> {
             .w_full()
             .pt(space::XL)
             .gap(space::M)
+            .child(group_title("Destination"))
             .child(setting_row("Name", name_field(state)))
             .child(setting_row("Default destination", default_switch(state)))
             .child(setting_row("Protocol", protocol_choice(state)))
@@ -140,6 +142,11 @@ fn editor(state: &State) -> Option<El> {
             .children(pinned_row(state))
             .child(test_row(state))
             .children(trust_block(state))
+            .child(if_exists_row(state, DraftSlot::PresetEditor))
+            .child(group_title("Transmit"))
+            .children(transmit_rows(state, DraftSlot::PresetEditor))
+            .child(group_title("Operations"))
+            .children(operations_rows(state, DraftSlot::PresetEditor))
             .child(editor_buttons()),
     )
 }

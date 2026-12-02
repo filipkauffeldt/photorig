@@ -1,0 +1,380 @@
+use std::path::Path;
+
+use cull_core::Orientation;
+use cull_meta::{Crop, PhotoMetadata};
+use cull_preview::{NefFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
+
+use super::crop_pixels::cut_out;
+use super::error::SendError;
+use super::metadata::embed_in_jpeg;
+use super::options::LOWEST_JPEG_QUALITY;
+use crate::crop_geometry::crop_rectangle_in_picture;
+use crate::facts::is_jpeg;
+
+const SHRINK_NUMERATOR: u32 = 9;
+const SHRINK_DENOMINATOR: u32 = 10;
+const SMALLEST_LONG_EDGE: u32 = 64;
+const BYTES_PER_MEGABYTE: f64 = 1_000_000.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RenderSpec {
+    pub(crate) quality: u8,
+    pub(crate) size_limit_bytes: Option<u64>,
+    pub(crate) crop: Option<Crop>,
+    pub(crate) long_edge: Option<u32>,
+    pub(crate) orientation: Orientation,
+}
+
+pub(crate) fn render_jpeg(
+    source: &Path,
+    spec: &RenderSpec,
+    metadata: &PhotoMetadata,
+) -> Result<Vec<u8>, SendError> {
+    let stored = decode_stored_pixels(source)?;
+    let upright = orient(stored, spec.orientation);
+    let cropped = crop_if_asked(upright, spec);
+    let sized = shrink_to_long_edge(cropped, spec.long_edge, source)?;
+    encode_to_fit(source, sized, spec, metadata)
+}
+
+fn decode_stored_pixels(source: &Path) -> Result<RgbaImage, SendError> {
+    match is_jpeg(source) {
+        true => decode_jpeg_file(source),
+        false => decode_largest_embedded_jpeg(source),
+    }
+}
+
+fn decode_jpeg_file(source: &Path) -> Result<RgbaImage, SendError> {
+    let bytes = std::fs::read(source).map_err(|failure| SendError::unreadable(source, failure))?;
+    decode_jpeg(&bytes, None).map_err(|failure| undecodable(source, failure))
+}
+
+fn decode_largest_embedded_jpeg(source: &Path) -> Result<RgbaImage, SendError> {
+    let mut file = NefFile::open(source).map_err(|failure| undecodable(source, failure))?;
+    let preview = *file
+        .info
+        .full_jpeg()
+        .or(file.info.previews.last())
+        .ok_or_else(|| undecodable(source, "it has no preview"))?;
+    let bytes = file
+        .read(&preview)
+        .map_err(|failure| SendError::unreadable(source, failure))?;
+    preview
+        .decode(&bytes, None)
+        .map_err(|failure| undecodable(source, failure))
+}
+
+fn undecodable(source: &Path, failure: impl std::fmt::Display) -> SendError {
+    SendError::Undecodable {
+        path: source.to_owned(),
+        message: failure.to_string(),
+    }
+}
+
+fn crop_if_asked(upright: RgbaImage, spec: &RenderSpec) -> RgbaImage {
+    let Some(crop) = spec.crop else {
+        return upright;
+    };
+    let rectangle = crop_rectangle_in_picture(
+        crop,
+        spec.orientation,
+        upright.width as f32,
+        upright.height as f32,
+    );
+    match rectangle.and_then(|rectangle| cut_out(&upright, rectangle)) {
+        Some(cut) => cut,
+        None => upright,
+    }
+}
+
+fn shrink_to_long_edge(
+    image: RgbaImage,
+    long_edge: Option<u32>,
+    source: &Path,
+) -> Result<RgbaImage, SendError> {
+    match long_edge {
+        Some(long_edge) => {
+            resize_to_fit(image, long_edge).map_err(|failure| undecodable(source, failure))
+        }
+        None => Ok(image),
+    }
+}
+
+fn encode_to_fit(
+    source: &Path,
+    image: RgbaImage,
+    spec: &RenderSpec,
+    metadata: &PhotoMetadata,
+) -> Result<Vec<u8>, SendError> {
+    let encode =
+        |image: &RgbaImage, quality: u8| encode_with_metadata(source, image, quality, metadata);
+    let Some(limit) = spec.size_limit_bytes else {
+        return encode(&image, spec.quality);
+    };
+    let mut image = image;
+    loop {
+        if let Some(fitting) = best_quality_that_fits(&image, spec.quality, limit, &encode)? {
+            return Ok(fitting);
+        }
+        image = one_step_smaller(image, source, limit)?;
+    }
+}
+
+fn best_quality_that_fits(
+    image: &RgbaImage,
+    wanted_quality: u8,
+    limit: u64,
+    encode: &impl Fn(&RgbaImage, u8) -> Result<Vec<u8>, SendError>,
+) -> Result<Option<Vec<u8>>, SendError> {
+    let wanted_quality = wanted_quality.max(LOWEST_JPEG_QUALITY);
+    let wanted = encode(image, wanted_quality)?;
+    if fits(&wanted, limit) {
+        return Ok(Some(wanted));
+    }
+    let lowest = encode(image, LOWEST_JPEG_QUALITY)?;
+    if !fits(&lowest, limit) {
+        return Ok(None);
+    }
+    let (mut fitting_quality, mut best) = (LOWEST_JPEG_QUALITY, lowest);
+    let mut too_big_quality = wanted_quality;
+    while too_big_quality - fitting_quality > 1 {
+        let middle = fitting_quality + (too_big_quality - fitting_quality) / 2;
+        let candidate = encode(image, middle)?;
+        match fits(&candidate, limit) {
+            true => (fitting_quality, best) = (middle, candidate),
+            false => too_big_quality = middle,
+        }
+    }
+    Ok(Some(best))
+}
+
+fn fits(jpeg: &[u8], limit: u64) -> bool {
+    jpeg.len() as u64 <= limit
+}
+
+fn one_step_smaller(image: RgbaImage, source: &Path, limit: u64) -> Result<RgbaImage, SendError> {
+    let long_edge = image.width.max(image.height);
+    let smaller_edge = long_edge * SHRINK_NUMERATOR / SHRINK_DENOMINATOR;
+    if smaller_edge < SMALLEST_LONG_EDGE {
+        return Err(SendError::CannotFitSizeLimit {
+            path: source.to_owned(),
+            megabytes: limit as f64 / BYTES_PER_MEGABYTE,
+        });
+    }
+    resize_to_fit(image, smaller_edge).map_err(|failure| undecodable(source, failure))
+}
+
+fn encode_with_metadata(
+    source: &Path,
+    image: &RgbaImage,
+    quality: u8,
+    metadata: &PhotoMetadata,
+) -> Result<Vec<u8>, SendError> {
+    let unencodable = |failure: String| SendError::Unencodable {
+        path: source.to_owned(),
+        message: failure,
+    };
+    let encoded =
+        encode_jpeg(image, quality).map_err(|failure| unencodable(failure.to_string()))?;
+    embed_in_jpeg(&encoded, metadata).map_err(|failure| unencodable(failure.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn noisy_picture(width: u32, height: u32) -> RgbaImage {
+        let mut pixels = Vec::new();
+        let mut value = 0x2Du32;
+        for row in 0..height {
+            for column in 0..width {
+                value = value.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let noise = (value >> 16) as u8 / 4;
+                pixels.extend_from_slice(&[
+                    (column * 255 / width) as u8 / 2 + noise,
+                    (row * 255 / height) as u8 / 2 + noise,
+                    noise,
+                    255,
+                ]);
+            }
+        }
+        RgbaImage {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    fn source_jpeg(folder: &Path) -> std::path::PathBuf {
+        let source = folder.join("source.jpg");
+        let encoded = encode_jpeg(&noisy_picture(640, 480), 95).unwrap();
+        std::fs::write(&source, encoded).unwrap();
+        source
+    }
+
+    fn spec() -> RenderSpec {
+        RenderSpec {
+            quality: 90,
+            size_limit_bytes: None,
+            crop: None,
+            long_edge: None,
+            orientation: Orientation::Normal,
+        }
+    }
+
+    fn rendered(source: &Path, spec: &RenderSpec) -> Vec<u8> {
+        render_jpeg(source, spec, &PhotoMetadata::default()).unwrap()
+    }
+
+    fn decoded_size(jpeg: &[u8]) -> (u32, u32) {
+        let image = decode_jpeg(jpeg, None).unwrap();
+        (image.width, image.height)
+    }
+
+    #[test]
+    fn the_crop_is_cut_out_of_the_upright_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+        let spec = RenderSpec {
+            crop: Some(Crop {
+                left: 0.25,
+                top: 0.25,
+                right: 0.75,
+                bottom: 0.75,
+                angle_degrees: 0.0,
+            }),
+            ..spec()
+        };
+
+        assert_eq!(decoded_size(&rendered(&source, &spec)), (320, 240));
+    }
+
+    #[test]
+    fn a_crop_follows_the_orientation_the_picture_is_shown_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+        let spec = RenderSpec {
+            orientation: Orientation::Rotate90,
+            crop: Some(Crop {
+                left: 0.0,
+                top: 0.0,
+                right: 0.5,
+                bottom: 1.0,
+                angle_degrees: 0.0,
+            }),
+            ..spec()
+        };
+
+        assert_eq!(decoded_size(&rendered(&source, &spec)), (480, 320));
+    }
+
+    #[test]
+    fn a_lower_quality_makes_a_smaller_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+
+        let high = rendered(
+            &source,
+            &RenderSpec {
+                quality: 95,
+                ..spec()
+            },
+        );
+        let low = rendered(
+            &source,
+            &RenderSpec {
+                quality: 50,
+                ..spec()
+            },
+        );
+
+        assert!(low.len() < high.len());
+    }
+
+    #[test]
+    fn a_resize_never_enlarges() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+
+        let smaller = rendered(
+            &source,
+            &RenderSpec {
+                long_edge: Some(320),
+                ..spec()
+            },
+        );
+        let same = rendered(
+            &source,
+            &RenderSpec {
+                long_edge: Some(4000),
+                ..spec()
+            },
+        );
+
+        assert_eq!(decoded_size(&smaller), (320, 240));
+        assert_eq!(decoded_size(&same), (640, 480));
+    }
+
+    #[test]
+    fn the_size_limit_is_met_by_lowering_the_quality_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+        let unlimited = rendered(&source, &spec());
+        let limit = unlimited.len() as u64 * 6 / 10;
+
+        let limited = rendered(
+            &source,
+            &RenderSpec {
+                size_limit_bytes: Some(limit),
+                ..spec()
+            },
+        );
+
+        assert!(limited.len() as u64 <= limit);
+        assert_eq!(decoded_size(&limited), (640, 480));
+    }
+
+    #[test]
+    fn a_limit_lower_quality_cannot_meet_shrinks_the_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+        let lowest_quality = rendered(
+            &source,
+            &RenderSpec {
+                quality: LOWEST_JPEG_QUALITY,
+                ..spec()
+            },
+        );
+        let limit = lowest_quality.len() as u64 / 3;
+
+        let limited = rendered(
+            &source,
+            &RenderSpec {
+                size_limit_bytes: Some(limit),
+                ..spec()
+            },
+        );
+
+        let (width, _) = decoded_size(&limited);
+        assert!(limited.len() as u64 <= limit);
+        assert!(width < 640);
+    }
+
+    #[test]
+    fn an_impossible_limit_fails_instead_of_looping() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+
+        let failure = render_jpeg(
+            &source,
+            &RenderSpec {
+                size_limit_bytes: Some(10),
+                ..spec()
+            },
+            &PhotoMetadata::default(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(failure, SendError::CannotFitSizeLimit { .. }));
+    }
+}
