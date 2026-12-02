@@ -1,16 +1,20 @@
 use cull_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
+use rune_kit::{Button, ButtonVariant};
 
 use super::crop::crop_outline;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::picture::turned_picture;
 use crate::settings::ThumbnailsPerRow;
 use crate::state::{GridLayout, Placeholder, PointerPosition, State, grid_row_key};
-use crate::theme::{colors, size, type_};
+use crate::theme::{colors, kit, size, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 
 pub(super) fn thumbnail_grid(state: &State) -> El {
+    if state.library_is_empty() {
+        return empty_library();
+    }
     if state.order.grid().is_empty() {
         return empty_grid();
     }
@@ -60,6 +64,22 @@ fn scale_around(
 ) {
     transaction.instant();
     state.resize_thumbnails(per_row, Some(PointerPosition { x, y }), transaction);
+}
+
+fn empty_library() -> El {
+    let open_folder = Button::new("Open folder")
+        .variant(ButtonVariant::Contrast)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.choose_folder(transaction);
+        })
+        .build(kit())
+        .key("open-folder-empty");
+    el().key("empty-library")
+        .grow(1.0)
+        .h_full()
+        .center()
+        .child(open_folder)
 }
 
 fn empty_grid() -> El {

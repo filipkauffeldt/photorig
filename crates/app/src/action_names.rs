@@ -43,6 +43,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::Redo, "Redo"),
     (Action::Search, "Search"),
     (Action::OpenFolder, "Open folder"),
+    (Action::CloseFolder, "Close folder"),
     (Action::Ingest, "Ingest"),
     (Action::OpenInEditor, "Open in editor"),
     (Action::OpenUploadDialog, "Upload dialog"),

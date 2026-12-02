@@ -5,6 +5,7 @@ use rune::{FileDialogOptions, Tx};
 
 use super::{Filter, Placeholders, State, ViewMode, unculled_records};
 use crate::error::AppError;
+use crate::folder_identity::{plain_folder, same_folder};
 use crate::library::{self, Item};
 use crate::loader::Loader;
 
@@ -46,7 +47,7 @@ fn shortened_below_home(path: &Path) -> String {
 }
 
 fn describe_folder(path: &Path) -> Option<FolderRow> {
-    let path = cull_core::path::without_verbatim_prefix(path);
+    let path = plain_folder(path);
     let photo_count = library::items_in_folder(&path).ok()?.len();
     Some(FolderRow {
         name: library::file_name(&path),
@@ -94,28 +95,64 @@ impl State {
             .collect();
     }
 
-    pub(crate) fn refresh_subfolders(&mut self) {
-        self.subfolders = match &self.folder.path {
-            Some(open_folder) => library::subfolders_of(open_folder)
-                .iter()
-                .filter_map(|subfolder| describe_folder(subfolder))
-                .collect(),
-            None => Vec::new(),
-        };
+    pub(crate) fn library_is_empty(&self) -> bool {
+        self.folder.path.is_none() && !self.shows_sample_content
+    }
+
+    pub(crate) fn close_open_folder(&mut self, transaction: &mut Tx) {
+        match self.folder.path.clone() {
+            Some(open_folder) => self.close_folder(&open_folder, transaction),
+            None if self.shows_sample_content => {
+                self.open_the_folder_in_place_of(None, transaction)
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn close_folder(&mut self, closed: &Path, transaction: &mut Tx) {
+        let was_open = (self.folder.path.as_deref()).is_some_and(|open| same_folder(open, closed));
+        let position = self.position_in_recent_folders(closed);
+        self.settings.forget_folder(closed);
+        self.save_settings();
+        self.refresh_recent_folders();
+        if was_open {
+            self.open_the_folder_in_place_of(position, transaction);
+        }
+    }
+
+    fn position_in_recent_folders(&self, folder: &Path) -> Option<usize> {
+        (self.recent_folders.iter()).position(|row| same_folder(&row.path, folder))
+    }
+
+    fn open_the_folder_in_place_of(&mut self, position: Option<usize>, transaction: &mut Tx) {
+        let recent = &self.recent_folders;
+        let successor = recent.get(position.unwrap_or(0)).or(recent.last());
+        match successor.map(|row| row.path.clone()) {
+            Some(path) => self.open_folder(&path, transaction),
+            None => self.show_empty_library(transaction),
+        }
+    }
+
+    fn show_empty_library(&mut self, transaction: &mut Tx) {
+        let no_photos: Arc<[Item]> = Vec::new().into();
+        self.show_photos(&no_photos, Folder::default(), transaction);
     }
 
     fn try_open_folder(&mut self, path: &Path, transaction: &mut Tx) -> Result<(), AppError> {
         let items: Arc<[Item]> = library::items_in_folder(path)?.into();
+        self.show_photos(&items, Folder::at(path), transaction);
+        Ok(())
+    }
+
+    fn show_photos(&mut self, items: &Arc<[Item]>, folder: Folder, transaction: &mut Tx) {
         self.forget_metadata_of_the_open_folder();
-        self.replace_photos(&items);
-        self.folder = Folder::at(path);
+        self.replace_photos(items);
+        self.folder = folder;
         self.remember_current_folder();
-        self.refresh_subfolders();
         self.read_metadata_of_the_new_photos();
         self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
-        Ok(())
     }
 
     fn read_metadata_of_the_new_photos(&mut self) {

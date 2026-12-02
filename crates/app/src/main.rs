@@ -10,6 +10,7 @@ mod error;
 mod external_editor;
 mod facts;
 mod file_ops;
+mod folder_identity;
 #[cfg(test)]
 mod headless_tests;
 mod ingest;

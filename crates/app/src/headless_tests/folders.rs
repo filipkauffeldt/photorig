@@ -80,13 +80,12 @@ fn an_editor_that_cannot_start_is_reported() {
 }
 
 #[test]
-fn a_folder_opens_with_only_its_own_photos_and_its_subfolders_open_from_the_sidebar() {
+fn a_folder_opens_with_only_its_own_photos_and_the_sidebar_lists_no_subfolders() {
     let shoot = tempfile::tempdir().unwrap();
     for (name, second) in [
         ("top.jpg", "00"),
         ("2026-12-01/a.jpg", "01"),
         ("2026-12-02/b.jpg", "02"),
-        ("2026-12-02/c.jpg", "03"),
         ("Export/e.jpg", "04"),
     ] {
         let path = shoot.path().join(name);
@@ -103,34 +102,222 @@ fn a_folder_opens_with_only_its_own_photos_and_its_subfolders_open_from_the_side
     app.settle();
 
     assert_eq!(app.visible_names(), ["top.jpg"]);
-    let subfolders: Vec<(String, usize)> = app
-        .state()
-        .subfolders
-        .iter()
-        .map(|subfolder| (subfolder.name.clone(), subfolder.photo_count))
-        .collect();
-    assert_eq!(
-        subfolders,
-        [
-            ("2026-12-01".to_owned(), 1),
-            ("2026-12-02".to_owned(), 2),
-            ("Export".to_owned(), 1)
-        ]
-    );
-
-    app.click("subfolder1");
-
-    assert_eq!(app.visible_names(), ["b.jpg", "c.jpg"]);
-    assert!(app.state().subfolders.is_empty());
+    assert_eq!(app.recent_folder_names().len(), 2);
+    assert!(app.shows("folder0") && app.shows("folder1"));
+    assert!(!app.shows("folder2"));
+    assert!(!app.shows_text("Export"));
+    assert!(!app.shows_text("2026-12-01"));
 }
 
 #[test]
-fn a_folder_without_subfolders_lists_none() {
+fn opening_the_same_folder_by_another_spelling_lists_it_once() {
     let folder = photo_folder(TWO_PHOTOS);
+    let mut app = open(&folder);
+    let spelled_with_a_trailing_separator = PathBuf::from(format!(
+        "{}{}",
+        folder.path().display(),
+        std::path::MAIN_SEPARATOR
+    ));
 
-    let app = open(&folder);
+    app.runtime.update(|state, transaction| {
+        state.open_folder(&spelled_with_a_trailing_separator, transaction);
+    });
+    app.settle();
 
-    assert!(app.state().subfolders.is_empty());
+    assert_eq!(app.recent_folder_names().len(), 1);
+}
+
+fn three_recent_folders() -> (Vec<TempDir>, Harness) {
+    let folders: Vec<TempDir> = (0..3).map(|_| photo_folder(TWO_PHOTOS)).collect();
+    let mut app = open(&folders[0]);
+    for folder in &folders[1..] {
+        app.runtime.update(|state, transaction| {
+            state.open_folder(folder.path(), transaction);
+        });
+    }
+    app.settle();
+    (folders, app)
+}
+
+fn open_folder_path(app: &Harness) -> Option<PathBuf> {
+    app.state().folder.path.clone()
+}
+
+fn canonical_of(folder: &TempDir) -> PathBuf {
+    crate::state::canonical(folder.path())
+}
+
+fn recent_folder_paths(app: &Harness) -> Vec<PathBuf> {
+    app.state()
+        .recent_folders
+        .iter()
+        .map(|row| row.path.clone())
+        .collect()
+}
+
+impl Harness {
+    fn recent_folder_names(&self) -> Vec<String> {
+        self.state()
+            .recent_folders
+            .iter()
+            .map(|row| row.name.clone())
+            .collect()
+    }
+
+    fn opacity_of(&self, key: &str) -> f32 {
+        self.runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no element {key:?}"))
+            .opacity
+    }
+
+    fn middle_click(&mut self, key: &str) {
+        let (x, y) = self.position(key);
+        self.runtime.pointer_move(x, y);
+        self.runtime.button_down(x, y, rune::PointerButton::Middle);
+        self.runtime.button_up(x, y, rune::PointerButton::Middle);
+        self.settle();
+    }
+}
+
+#[test]
+fn the_close_button_is_always_shown_on_the_open_folder_and_on_hover_for_the_others() {
+    let (_folders, mut app) = three_recent_folders();
+    let (x, y) = app.position("folder1");
+    app.runtime.pointer_move(0.0, 0.0);
+    app.settle();
+
+    assert_eq!(app.opacity_of("close-folder0"), 1.0);
+    assert_eq!(app.opacity_of("close-folder1"), 0.0);
+
+    app.runtime.pointer_move(x, y);
+    app.settle();
+
+    assert_eq!(app.opacity_of("close-folder1"), 1.0);
+}
+
+#[test]
+fn closing_a_folder_that_is_not_open_leaves_the_open_one_alone() {
+    let (folders, mut app) = three_recent_folders();
+
+    app.click("close-folder1");
+
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[2])));
+    assert_eq!(
+        recent_folder_paths(&app),
+        [canonical_of(&folders[2]), canonical_of(&folders[0])]
+    );
+    assert!(folders[1].path().join("a.jpg").exists());
+}
+
+#[test]
+fn a_middle_click_closes_a_folder_without_opening_it() {
+    let (folders, mut app) = three_recent_folders();
+
+    app.middle_click("folder2");
+
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[2])));
+    assert_eq!(
+        recent_folder_paths(&app),
+        [canonical_of(&folders[2]), canonical_of(&folders[1])]
+    );
+    assert!(
+        !app.saved_settings()
+            .contains(folders[0].path().to_str().unwrap())
+    );
+}
+
+#[test]
+fn closing_the_open_folder_opens_the_next_one_in_the_list() {
+    let (folders, mut app) = three_recent_folders();
+    app.click("folder1");
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[1])));
+
+    app.click("close-folder1");
+
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[0])));
+    assert_eq!(app.state().image_count(), 2);
+}
+
+#[test]
+fn closing_the_last_folder_in_the_list_opens_the_one_before_it() {
+    let (folders, mut app) = three_recent_folders();
+    app.click("folder2");
+
+    app.click("close-folder2");
+
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[1])));
+}
+
+#[test]
+fn mod_w_closes_the_open_folder_and_opens_the_next() {
+    let (folders, mut app) = three_recent_folders();
+
+    app.command_key('w');
+
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[1])));
+    assert_eq!(
+        recent_folder_paths(&app),
+        [canonical_of(&folders[1]), canonical_of(&folders[0])]
+    );
+    assert!(folders[2].path().join("a.jpg").exists());
+}
+
+#[test]
+fn closing_every_folder_shows_an_empty_library_with_an_open_folder_button() {
+    let (folders, mut app) = three_recent_folders();
+
+    for _ in 0..3 {
+        app.command_key('w');
+    }
+
+    assert!(app.state().library_is_empty());
+    assert_eq!(app.state().image_count(), 0);
+    assert!(app.state().recent_folders.is_empty());
+    assert!(app.shows("open-folder-empty"));
+    assert!(!app.shows_text("No images"));
+    assert!(app.saved_settings().contains("recent_folders = []"));
+    assert!(
+        folders
+            .iter()
+            .all(|folder| folder.path().join("a.jpg").exists())
+    );
+
+    app.command_key('w');
+    assert!(app.state().library_is_empty());
+}
+
+#[test]
+fn the_open_folder_button_of_the_empty_library_asks_for_a_folder_and_opens_it() {
+    let folder = photo_folder(TWO_PHOTOS);
+    let mut app = open(&folder);
+    app.command_key('w');
+
+    app.click("open-folder-empty");
+    app.runtime
+        .resolve_file_dialog(Some(folder.path().to_owned()))
+        .unwrap();
+    app.settle();
+
+    assert_eq!(app.state().image_count(), 2);
+    assert!(!app.shows("open-folder-empty"));
+    assert_eq!(app.recent_folder_names().len(), 1);
+}
+
+#[test]
+fn closing_the_sample_library_opens_the_most_recent_folder() {
+    let folder = photo_folder(TWO_PHOTOS);
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state.settings.remember_folder(folder.path().to_owned());
+        state.refresh_recent_folders();
+    });
+
+    app.command_key('w');
+
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folder)));
 }
 
 fn raw_with_jpeg_folder(jpeg_name: &str) -> TempDir {

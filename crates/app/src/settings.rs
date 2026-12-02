@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use cull_meta::{FieldMode, FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::folder_identity::{plain_folder, resolved_without_duplicates, same_folder};
 use crate::send::SendOptions;
 use crate::theme::size;
 
@@ -115,10 +116,12 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
             });
         }
     };
-    toml::from_str(&toml_text).map_err(|source| SettingsError::Invalid {
-        path: path.to_owned(),
-        source,
-    })
+    let settings: Settings =
+        toml::from_str(&toml_text).map_err(|source| SettingsError::Invalid {
+            path: path.to_owned(),
+            source,
+        })?;
+    Ok(settings.with_recent_folders_deduplicated())
 }
 
 impl Settings {
@@ -133,11 +136,27 @@ impl Settings {
     }
 
     pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
-        if self.recent_folders.contains(&folder) {
+        let already_listed = self
+            .recent_folders
+            .iter()
+            .any(|known| same_folder(known, &folder));
+        if already_listed {
             return;
         }
-        self.recent_folders.insert(0, folder);
+        self.recent_folders.insert(0, plain_folder(&folder));
         self.recent_folders.truncate(MOST_RECENT_FOLDERS);
+    }
+
+    pub(crate) fn forget_folder(&mut self, folder: &Path) {
+        self.recent_folders
+            .retain(|known| !same_folder(known, folder));
+    }
+
+    fn with_recent_folders_deduplicated(self) -> Self {
+        Self {
+            recent_folders: resolved_without_duplicates(self.recent_folders),
+            ..self
+        }
     }
 }
 
@@ -562,6 +581,46 @@ mod tests {
         assert_eq!(
             settings.recent_folders,
             [PathBuf::from("/b"), PathBuf::from("/a")]
+        );
+    }
+
+    #[test]
+    fn remembering_a_folder_by_another_spelling_keeps_it_once() {
+        let mut settings = Settings::default();
+
+        for folder in [r"C:\x", r"\\?\C:\x", r"c:\x\"] {
+            settings.remember_folder(folder.into());
+        }
+
+        assert_eq!(settings.recent_folders, [PathBuf::from(r"C:\x")]);
+    }
+
+    #[test]
+    fn forgetting_a_folder_matches_any_spelling_of_it() {
+        let mut settings = Settings::default();
+        settings.remember_folder(r"C:\x".into());
+        settings.remember_folder(r"C:\y".into());
+
+        settings.forget_folder(Path::new(r"\\?\c:\X\"));
+
+        assert_eq!(settings.recent_folders, [PathBuf::from(r"C:\y")]);
+    }
+
+    #[test]
+    fn loading_settings_collapses_a_recent_list_with_duplicate_spellings() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        std::fs::write(
+            &path,
+            "recent_folders = ['\\\\?\\C:\\x', 'C:\\x', 'c:\\x\\', 'D:\\y']\n",
+        )
+        .unwrap();
+
+        let settings = load(&path).unwrap();
+
+        assert_eq!(
+            settings.recent_folders,
+            [PathBuf::from(r"C:\x"), PathBuf::from(r"D:\y")]
         );
     }
 

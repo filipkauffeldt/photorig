@@ -46,13 +46,14 @@ fn breadcrumb(state: &State) -> El {
         .truncate()
         .on_press_tx(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
+    let separator = text("/").font(type_::CRUMB).color(colors().dim);
+    let open_folder = (!state.library_is_empty()).then_some([separator, folder]);
     row()
         .min_w(0.0)
         .gap(space::M)
         .center_y()
         .child(library)
-        .child(text("/").font(type_::CRUMB).color(colors().dim))
-        .child(folder)
+        .children(open_folder.into_iter().flatten())
 }
 
 fn crumb_button(label: &'static str, ink: rune::Color) -> El {

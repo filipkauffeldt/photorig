@@ -25,6 +25,7 @@ impl State {
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
             Action::Search => self.open_search(),
             Action::OpenFolder => self.choose_folder(transaction),
+            Action::CloseFolder => self.close_open_folder(transaction),
             Action::ToggleAutoAdvance => self.toggle_auto_advance(),
             Action::ToggleShowCrop => self.toggle_show_crop(),
             Action::CloseLoupe if self.search.open => self.close_search(transaction),
