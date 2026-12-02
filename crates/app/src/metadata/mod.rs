@@ -24,6 +24,6 @@ pub(crate) use field::{
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
 pub(crate) use history::StepId;
 pub(crate) use keywords::add_keyword;
-pub(crate) use mark_scan::MarkScan;
+pub(crate) use mark_scan::{MarkScan, ScannedPhoto, scan_sidecar};
 pub(crate) use store::{MemoryStore, SidecarStore};
 pub(crate) use summary::{Shared, shared, shared_keywords};

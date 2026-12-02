@@ -52,7 +52,7 @@ impl MarkScan {
     }
 }
 
-fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> {
+pub(crate) fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> {
     let metadata = read_photo_metadata(path).ok()?;
     let marks = Marks {
         rating: metadata.rating,

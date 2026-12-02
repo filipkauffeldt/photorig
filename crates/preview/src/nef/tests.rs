@@ -16,6 +16,7 @@ enum TagValue {
     Long(Vec<u32>),
     Ascii(&'static str),
     Undefined(Vec<u8>),
+    Rational(Vec<(u32, u32)>),
 }
 
 struct TiffWriter {
@@ -105,6 +106,16 @@ impl TiffWriter {
             ),
             TagValue::Ascii(text) => (2, text.len() + 1, [text.as_bytes(), &[0]].concat()),
             TagValue::Undefined(raw) => (7, raw.len(), raw.clone()),
+            TagValue::Rational(pairs) => (
+                5,
+                pairs.len(),
+                pairs
+                    .iter()
+                    .flat_map(|&(numerator, denominator)| {
+                        [self.u32_bytes(numerator), self.u32_bytes(denominator)].concat()
+                    })
+                    .collect(),
+            ),
         }
     }
 
@@ -136,6 +147,8 @@ struct SyntheticNef {
     maker_note_byte_order: ByteOrder,
     orientation: u16,
     exif_serial: Option<&'static str>,
+    exif_lens_model: Option<&'static str>,
+    maker_note_lens_info: Option<[(u32, u32); 4]>,
     sensor_data_length: usize,
 }
 
@@ -146,6 +159,8 @@ impl Default for SyntheticNef {
             maker_note_byte_order: Little,
             orientation: 1,
             exif_serial: Some("2001234"),
+            exif_lens_model: None,
+            maker_note_lens_info: None,
             sensor_data_length: 0,
         }
     }
@@ -157,13 +172,14 @@ impl SyntheticNef {
         let small_jpeg = solid_jpeg(SMALL_SIZE.0, SMALL_SIZE.1);
         let jpeg_offset = writer.append(&small_jpeg);
         let preview_ifd = writer.append_ifd(jpeg_tags(jpeg_offset, &small_jpeg), 0);
-        let note_ifd = writer.append_ifd(
-            vec![
-                (tag::NIKON_SERIAL, TagValue::Ascii("NO= 3009999")),
-                (tag::NIKON_PREVIEW_IFD, TagValue::Long(vec![preview_ifd])),
-            ],
-            0,
-        );
+        let mut note_tags = vec![
+            (tag::NIKON_SERIAL, TagValue::Ascii("NO= 3009999")),
+            (tag::NIKON_PREVIEW_IFD, TagValue::Long(vec![preview_ifd])),
+        ];
+        if let Some(lens_info) = self.maker_note_lens_info {
+            note_tags.push((tag::NIKON_LENS_INFO, TagValue::Rational(lens_info.to_vec())));
+        }
+        let note_ifd = writer.append_ifd(note_tags, 0);
         let mut maker_note = b"Nikon\0\x02\x10\0\0".to_vec();
         maker_note.extend(writer.finish(note_ifd));
         maker_note
@@ -182,6 +198,9 @@ impl SyntheticNef {
         ];
         if let Some(serial) = self.exif_serial {
             exif_tags.push((tag::BODY_SERIAL, TagValue::Ascii(serial)));
+        }
+        if let Some(lens_model) = self.exif_lens_model {
+            exif_tags.push((tag::LENS_MODEL, TagValue::Ascii(lens_model)));
         }
         let exif_ifd = writer.append_ifd(exif_tags, 0);
 
@@ -536,4 +555,51 @@ fn fills_the_header_fields_of_an_image_record() {
     assert_eq!(record.camera, info.camera);
     assert_eq!(record.orientation, Orientation::Normal);
     assert!(record.tagged && record.rating == Rating(3));
+}
+
+#[test]
+fn reads_the_lens_model_from_exif_and_prefers_it_to_the_maker_note() {
+    let file_bytes = SyntheticNef {
+        exif_lens_model: Some("NIKKOR Z 24-70mm f/4 S"),
+        maker_note_lens_info: Some([(24, 1), (70, 1), (4, 1), (4, 1)]),
+        ..Default::default()
+    }
+    .build();
+
+    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+
+    assert_eq!(info.lens.as_deref(), Some("NIKKOR Z 24-70mm f/4 S"));
+}
+
+#[test]
+fn describes_the_lens_from_the_maker_note_when_exif_names_none() {
+    let describe = |lens_info| {
+        let file_bytes = SyntheticNef {
+            maker_note_lens_info: Some(lens_info),
+            ..Default::default()
+        }
+        .build();
+        NefInfo::from_bytes(&file_bytes).unwrap().lens
+    };
+
+    assert_eq!(
+        describe([(24, 1), (70, 1), (28, 10), (28, 10)]).as_deref(),
+        Some("24-70mm f/2.8")
+    );
+    assert_eq!(
+        describe([(50, 1), (50, 1), (18, 10), (18, 10)]).as_deref(),
+        Some("50mm f/1.8")
+    );
+    assert_eq!(
+        describe([(70, 1), (300, 1), (45, 10), (56, 10)]).as_deref(),
+        Some("70-300mm f/4.5-5.6")
+    );
+    assert_eq!(describe([(0, 1), (0, 1), (0, 1), (0, 1)]), None);
+}
+
+#[test]
+fn a_file_that_names_no_lens_has_none() {
+    let file_bytes = SyntheticNef::default().build();
+
+    assert_eq!(NefInfo::from_bytes(&file_bytes).unwrap().lens, None);
 }

@@ -6,8 +6,8 @@ use rune::{Tx, Waker};
 
 use super::State;
 use crate::metadata::{
-    CodeTables, EditedPhotos, FoldedGroup, MarkScan, Marks, MemoryStore, SidecarStore,
-    template_fields_that_do_not_depend_on_the_ingest,
+    CodeTables, EditedPhotos, FoldedGroup, MarkScan, Marks, MemoryStore, ScannedPhoto,
+    SidecarStore, template_fields_that_do_not_depend_on_the_ingest,
 };
 use crate::sample;
 use crate::shooting_info::read_shooting_info;
@@ -90,11 +90,7 @@ impl State {
         }
         let marks_arrived = !scanned.is_empty();
         for found in scanned {
-            if !self.metadata.is_open(found.photo) {
-                self.show_marks_read_from_disk(found.photo, found.marks);
-                self.metadata
-                    .note_scanned_search_text(found.photo, found.search_text);
-            }
+            self.show_scanned_photo(found);
         }
         if marks_arrived {
             self.counts_stale = true;
@@ -106,6 +102,15 @@ impl State {
             self.reorder(transaction);
         }
         changed
+    }
+
+    pub(super) fn show_scanned_photo(&mut self, found: ScannedPhoto) {
+        if self.metadata.is_open(found.photo) {
+            return;
+        }
+        self.show_marks_read_from_disk(found.photo, found.marks);
+        self.metadata
+            .note_scanned_search_text(found.photo, found.search_text);
     }
 
     pub(crate) fn save_before_closing(&mut self) {

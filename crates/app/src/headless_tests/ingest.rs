@@ -871,3 +871,49 @@ fn ingested_photos_do_not_differ_from_a_template_that_numbers_them() {
     assert!(!app.shows("differs-description"));
     assert!(!app.shows("differs-city"));
 }
+
+#[test]
+fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a2.jpg", 2), ("a3.NEF", 3)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    let template = shoot.root.path().join("agency.xmp");
+    std::fs::write(&template, super::metadata::AGENCY_TEMPLATE).unwrap();
+    app.runtime.update(move |state, _| {
+        state.set_metadata_template(Some(template));
+    });
+    start_ingest(&mut app);
+    gate.release(&["a1.NEF"]);
+    wait_for_photos(&mut app, 1);
+
+    let first = index_of(app.state(), "a1.NEF");
+    let landed = &app.state().records[first];
+    assert_eq!(landed.rating, Rating(4));
+    assert_eq!(landed.label, Some(cull_core::ColorLabel::Red));
+    assert!(!app.state().records[first].tagged);
+    app.type_text("t");
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    app.runtime.update(|state, _| state.save_before_closing());
+
+    let saved = |name: &str| -> PhotoMetadata {
+        let path = app.state().records[index_of(app.state(), name)]
+            .path
+            .clone();
+        read_photo_metadata(&path).unwrap()
+    };
+    for name in ["a1.NEF", "a2.jpg", "a3.NEF"] {
+        let metadata = saved(name);
+        assert_eq!(metadata.fields.city.as_deref(), Some("Degerfors"), "{name}");
+        assert_eq!(metadata.rating, Rating(4), "{name}");
+        assert!(
+            metadata
+                .creator_contact_info
+                .is_some_and(|contact| contact.contains("agency@example.com")),
+            "{name}"
+        );
+    }
+    assert!(saved("a1.NEF").tagged);
+    assert!(!saved("a3.NEF").tagged);
+}

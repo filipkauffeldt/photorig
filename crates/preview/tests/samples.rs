@@ -40,6 +40,7 @@ fn reads_header_facts_and_previews_from_every_sample() {
         assert!(info.capture_time.is_some(), "{name}");
         assert!(info.camera.model.is_some(), "{name}");
         assert!(info.camera.serial.is_some(), "{name}");
+        assert!(info.lens.is_some(), "{name}");
 
         let full_jpeg = info.full_jpeg().unwrap();
         assert!(full_jpeg.long_edge() > 4000, "{name}: {full_jpeg:?}");

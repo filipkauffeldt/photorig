@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -122,6 +123,8 @@ fn prepare_each(requests: Receiver<PrepareUpload>, sink: NoticeSink) {
     }
 }
 
+const MOST_NAME_ATTEMPTS: u32 = 10_000;
+
 static PREPARED_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn prepared_file_path() -> PathBuf {
@@ -152,13 +155,71 @@ fn export_each_entry(request: &ExportRequest) -> Result<usize, String> {
 }
 
 fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
-    let target = folder.join(exported_name(entry));
+    let wanted_name = exported_name(entry);
     match entry.resize {
-        Some(long_edge) => write_resized_jpeg(&entry.source, long_edge, &target),
-        None => std::fs::copy(&entry.source, &target)
-            .map(drop)
-            .map_err(export_failure(&target)),
+        Some(long_edge) => {
+            let jpeg = resized_jpeg_with_metadata(&entry.source, long_edge)?;
+            let (file, target) = create_without_overwriting(folder, &wanted_name)?;
+            write_all_or_remove(file, &target, |file| file.write_all(&jpeg))
+        }
+        None => {
+            let mut source = std::fs::File::open(&entry.source)
+                .map_err(|failure| read_failure(&entry.source, failure.to_string()))?;
+            let (file, target) = create_without_overwriting(folder, &wanted_name)?;
+            write_all_or_remove(file, &target, |file| {
+                std::io::copy(&mut source, file).map(drop)
+            })
+        }
     }
+}
+
+fn create_without_overwriting(
+    folder: &Path,
+    wanted_name: &str,
+) -> Result<(std::fs::File, PathBuf), String> {
+    for attempt in 0..MOST_NAME_ATTEMPTS {
+        let target = folder.join(name_for_attempt(wanted_name, attempt));
+        let created = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target);
+        match created {
+            Ok(file) => return Ok((file, target)),
+            Err(failure) if failure.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(failure) => return Err(export_failure(&target)(failure)),
+        }
+    }
+    Err(format!(
+        "no free name for {wanted_name} in {}",
+        folder.display()
+    ))
+}
+
+fn name_for_attempt(wanted_name: &str, attempt: u32) -> String {
+    if attempt == 0 {
+        return wanted_name.to_owned();
+    }
+    let path = Path::new(wanted_name);
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match path.extension() {
+        Some(extension) => format!("{stem}_{attempt}.{}", extension.to_string_lossy()),
+        None => format!("{stem}_{attempt}"),
+    }
+}
+
+fn write_all_or_remove(
+    mut file: std::fs::File,
+    target: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    write(&mut file).map_err(|failure| {
+        drop(file);
+        let _ = std::fs::remove_file(target);
+        write_failure(target)(failure)
+    })
 }
 
 fn exported_name(entry: &ExportEntry) -> String {
@@ -323,5 +384,76 @@ mod tests {
                 .xmp_packet()
                 .is_some()
         );
+    }
+
+    fn jpeg_source(folder: &Path, name: &str) -> PathBuf {
+        let source = folder.join(name);
+        std::fs::write(
+            &source,
+            crate::facts::tests::jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:00", 1),
+        )
+        .unwrap();
+        source
+    }
+
+    fn copy_entry(source: &Path) -> ExportEntry {
+        ExportEntry {
+            source: source.to_owned(),
+            record: crate::state::tests::record_named("a"),
+            rename: None,
+            resize: None,
+        }
+    }
+
+    #[test]
+    fn an_export_never_overwrites_a_file_that_is_already_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        let out = folder.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("a.jpg"), b"someone else's file").unwrap();
+        let request = ExportRequest {
+            folder: out.clone(),
+            entries: vec![copy_entry(&source), copy_entry(&source)],
+        };
+
+        let exported = export_each_entry(&request).unwrap();
+
+        assert_eq!(exported, 2);
+        assert_eq!(
+            std::fs::read(out.join("a.jpg")).unwrap(),
+            b"someone else's file"
+        );
+        let original = std::fs::read(&source).unwrap();
+        assert_eq!(std::fs::read(out.join("a_1.jpg")).unwrap(), original);
+        assert_eq!(std::fs::read(out.join("a_2.jpg")).unwrap(), original);
+    }
+
+    #[test]
+    fn exporting_again_adds_numbered_copies_for_resized_files_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        let resized = ExportEntry {
+            resize: Some(24),
+            ..copy_entry(&source)
+        };
+        let request = ExportRequest {
+            folder: folder.path().join("out"),
+            entries: vec![resized],
+        };
+
+        export_each_entry(&request).unwrap();
+        let first = std::fs::read(request.folder.join("a.jpg")).unwrap();
+        export_each_entry(&request).unwrap();
+
+        assert_eq!(std::fs::read(request.folder.join("a.jpg")).unwrap(), first);
+        assert!(request.folder.join("a_1.jpg").is_file());
+    }
+
+    #[test]
+    fn a_numbered_name_keeps_the_extension_and_a_bare_name_gains_a_suffix() {
+        assert_eq!(name_for_attempt("a.NEF", 0), "a.NEF");
+        assert_eq!(name_for_attempt("a.NEF", 3), "a_3.NEF");
+        assert_eq!(name_for_attempt("notes", 2), "notes_2");
     }
 }

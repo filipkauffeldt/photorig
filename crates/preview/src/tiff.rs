@@ -5,6 +5,7 @@ use crate::{Error, Result};
 const PAGE_LENGTH: u64 = 16 * 1024;
 const MAX_IFD_ENTRIES: u16 = 1024;
 const MAX_NUMERIC_VALUES: u32 = 64;
+const RATIONAL: u16 = 5;
 const MAX_TEXT_LENGTH: u64 = 256;
 const TIFF_MAGIC: u16 = 42;
 const ENTRY_LENGTH: usize = 12;
@@ -197,6 +198,30 @@ impl Tiff {
                 self.read_unsigned_value(source, entry.value_type, position)
             })
             .collect()
+    }
+
+    pub(crate) fn read_rationals(
+        &self,
+        source: &mut impl Source,
+        ifd: &Ifd,
+        tag: u16,
+    ) -> Result<Option<Vec<f64>>> {
+        let Some(entry) = ifd.entry(tag).filter(|entry| entry.value_type == RATIONAL) else {
+            return Ok(None);
+        };
+        let value_count = u64::from(entry.value_count.min(MAX_NUMERIC_VALUES));
+        let rationals = (0..value_count)
+            .map(|value_index| {
+                let position = entry.value_position + value_index * entry.bytes_per_value();
+                let numerator = self.read_u32(source, position)?;
+                let denominator = self.read_u32(source, position + 4)?;
+                Ok(match denominator {
+                    0 => f64::NAN,
+                    _ => f64::from(numerator) / f64::from(denominator),
+                })
+            })
+            .collect::<Result<Vec<f64>>>();
+        none_if_damaged(rationals)
     }
 
     pub(crate) fn first_unsigned_value(
