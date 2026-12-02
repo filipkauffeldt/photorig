@@ -7,8 +7,8 @@ use super::State;
 use super::resize_choice::ResizeChoice;
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
-use crate::settings::{PairFile, SavedUploadOptions};
 use crate::settings::CopyFields;
+use crate::settings::{PairFile, SavedUploadOptions};
 use cull_meta::FieldName;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

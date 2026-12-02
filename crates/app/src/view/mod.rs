@@ -1,9 +1,9 @@
 mod cards;
 mod compare;
 mod context_menu;
+mod copy_fields;
 mod export;
 mod file_ops;
-mod copy_fields;
 mod footer;
 mod grid;
 mod header;

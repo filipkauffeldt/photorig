@@ -448,3 +448,39 @@ fn a_template_that_cannot_be_read_changes_nothing_and_says_so() {
     assert!(app.shows_text("Unreadable template"));
     assert_eq!(app.state().settings.metadata_template, None);
 }
+
+fn open_menu_on(app: &mut Harness, index: usize) {
+    app.runtime.update(move |state, transaction| {
+        state.open_photo_menu(
+            index,
+            rune::PointerPress { x: 420.0, y: 150.0 },
+            transaction,
+        );
+    });
+    app.settle();
+}
+
+#[test]
+fn the_right_click_menu_uses_the_checked_fields_and_offers_templates() {
+    let mut app = synthetic(5);
+    app.click("c1");
+    set_headline_and_city(&mut app, 1, "Elsewhere", "Bonn");
+    app.click("c0");
+    set_headline_and_city(&mut app, 0, "Copied", "Leipzig");
+    app.runtime.update(|state, _| {
+        state.set_copy_fields(crate::settings::CopyFields::none());
+        state.toggle_copy_field(cull_meta::FieldName::Headline);
+    });
+
+    open_menu_on(&mut app, 0);
+    app.click("menu-copy-metadata");
+    open_menu_on(&mut app, 1);
+    app.click("menu-paste-metadata");
+
+    let pasted = fields_of(&app, 1);
+    assert_eq!(pasted.headline.as_deref(), Some("Copied"));
+    assert_eq!(pasted.city.as_deref(), Some("Bonn"));
+    open_menu_on(&mut app, 1);
+    app.click("menu-apply-template");
+    assert_eq!(app.state().overlay, Overlay::TemplatePicker);
+}

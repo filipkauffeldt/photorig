@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardFileCount};
-use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use cull_meta::FieldName;
+use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::ingest::{CardOrigin, CardRun, Media};
