@@ -1,3 +1,4 @@
+mod capture_time;
 mod codes;
 mod error;
 mod expand;
@@ -11,6 +12,8 @@ mod template;
 mod variables;
 mod xml;
 mod xmp;
+
+pub use capture_time::{CaptureTimeShift, shift_capture_time, sidecar_capture_time};
 
 pub use codes::{
     CodeReplacementSet, CodeReplacementTable, ReplacedRange, Replacement, SelectedReplacement,

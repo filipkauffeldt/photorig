@@ -9,9 +9,15 @@ use crate::metadata::{MetadataError, StepId};
 
 const SHOWN_FOR: Duration = Duration::from_secs(5);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UndoTarget {
+    Metadata(StepId),
+    FileOperation,
+}
+
 pub(crate) struct Toast {
     pub(crate) message: String,
-    pub(crate) undo: Option<StepId>,
+    pub(crate) undo: Option<UndoTarget>,
     expires_at: Option<f64>,
 }
 
@@ -19,7 +25,15 @@ impl State {
     pub(super) fn show_undo_toast(&mut self, message: String, step: StepId) {
         self.toast = Some(Toast {
             message,
-            undo: Some(step),
+            undo: Some(UndoTarget::Metadata(step)),
+            expires_at: None,
+        });
+    }
+
+    pub(super) fn show_file_undo_toast(&mut self, message: String) {
+        self.toast = Some(Toast {
+            message,
+            undo: Some(UndoTarget::FileOperation),
             expires_at: None,
         });
     }

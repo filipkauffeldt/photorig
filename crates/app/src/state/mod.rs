@@ -2,8 +2,10 @@ mod actions;
 mod arriving_photos;
 mod closing;
 mod compare;
+mod context_menu;
 mod counts;
 mod external;
+mod file_commands;
 mod filter;
 mod folder;
 mod grid;
@@ -62,6 +64,10 @@ pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use toast::Toast;
 
+pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
+pub(crate) use file_commands::FileUndoStep;
+pub(crate) use marking::Mark;
+
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +118,13 @@ pub(crate) struct State {
     pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
+    pub(crate) photo_menu: Option<(f32, f32)>,
+    pub(crate) folder_menu: Option<FolderMenu>,
+    pub(crate) rename_window: RenameWindow,
+    pub(crate) shift_window: ShiftWindow,
+    pub(crate) file_undo: Vec<FileUndoStep>,
+    pub(crate) trash: crate::file_ops::TrashFiles,
+    pub(crate) latest_change: LatestChange,
 }
 
 impl State {
@@ -158,6 +171,13 @@ impl State {
             shooting_info: HashMap::new(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
+            photo_menu: None,
+            folder_menu: None,
+            rename_window: RenameWindow::default(),
+            shift_window: ShiftWindow::default(),
+            file_undo: Vec::new(),
+            trash: crate::file_ops::trash_files,
+            latest_change: LatestChange::default(),
         };
         state.start_at_first_photo();
         state

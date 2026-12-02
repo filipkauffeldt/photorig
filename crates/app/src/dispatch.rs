@@ -10,6 +10,9 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
         Overlay::QuitConfirmation => dispatch_to_quit_confirmation(state, event),
+        Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
+        Overlay::Rename => dispatch_to_rename(state, event, transaction),
+        Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
         Overlay::None if transaction.text_focused() => {
             dispatch_past_text_field(state, event, transaction)
         }
@@ -94,6 +97,46 @@ fn dispatch_to_ingest_sheet(state: &mut State, event: &KeyEvent, transaction: &m
         Some(Action::Ingest) => state.close_overlay(),
         Some(Action::OpenSettings) => {
             state.apply(Action::OpenSettings, transaction);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn dispatch_to_delete_confirmation(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> bool {
+    match event.key {
+        Key::Escape => state.close_overlay(),
+        Key::Enter if event.mods == Mods::default() => {
+            transaction.blur();
+            state.confirm_delete(transaction);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn dispatch_to_rename(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => close_overlay_or_leave_field(state, transaction),
+        Key::Enter if event.mods == Mods::default() => {
+            transaction.blur();
+            state.apply_rename(transaction);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn dispatch_to_shift_time(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => close_overlay_or_leave_field(state, transaction),
+        Key::Enter if event.mods == Mods::default() => {
+            transaction.blur();
+            state.apply_shift_capture_time(transaction);
         }
         _ => return false,
     }

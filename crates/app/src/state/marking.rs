@@ -4,7 +4,7 @@ use rune::Tx;
 use super::{State, ViewMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
+pub(crate) enum Mark {
     ToggleTag,
     Rate(Rating),
     ToggleLabel(ColorLabel),
@@ -64,7 +64,7 @@ impl State {
         }
     }
 
-    pub(super) fn mark(&mut self, mark: Mark, transaction: &mut Tx) {
+    pub(crate) fn mark(&mut self, mark: Mark, transaction: &mut Tx) {
         let targets = self.action_targets();
         for &index in &targets {
             self.open_metadata(index);

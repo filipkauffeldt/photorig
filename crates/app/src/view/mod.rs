@@ -1,5 +1,7 @@
 mod cards;
 mod compare;
+mod context_menu;
+mod file_ops;
 mod footer;
 mod grid;
 mod header;
@@ -40,6 +42,8 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .child(backdrop.child(sheet(state, display_scale)))
         .children(sidebar_handle(state))
         .children(overlay(state))
+        .children(context_menu::photo_menu_layer(state))
+        .children(context_menu::folder_menu_layer(state))
         .children(toast::toast(state))
 }
 
@@ -61,6 +65,9 @@ fn overlay(state: &State) -> Option<El> {
         Overlay::Settings => settings::settings_dialog(state),
         Overlay::Ingest => ingest::ingest_dialog(state),
         Overlay::QuitConfirmation => quit::quit_dialog(),
+        Overlay::ConfirmDelete => file_ops::delete_dialog(state),
+        Overlay::Rename => file_ops::rename_dialog(state),
+        Overlay::ShiftTime => file_ops::shift_time_dialog(state),
     };
     let scrim = el()
         .key("scrim")

@@ -143,6 +143,10 @@ fn recent_folder_row(state: &State, position: usize, folder: &RecentFolder) -> E
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_folder(&path, transaction);
+        })
+        .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
+            transaction.instant();
+            state.open_folder_menu(position, press);
         });
     highlighted(entry, is_current)
 }

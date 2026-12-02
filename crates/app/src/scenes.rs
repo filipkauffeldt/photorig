@@ -37,6 +37,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("memo", show_voice_memo),
     ("quit", show_quit_question),
     ("resized", show_resized_panels),
+    ("menu", show_photo_menu_on_several),
+    ("rename", show_rename_template),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -205,6 +207,21 @@ fn show_several_selected(state: &mut State) {
     show_marked_grid(state);
     type_into(state, Field::Headline, " again");
     state.select_several(vec![2, 3, 4]);
+}
+
+fn show_photo_menu_on_several(state: &mut State) {
+    show_several_selected(state);
+    state.open_photo_menu(
+        3,
+        rune::PointerPress { x: 420.0, y: 150.0 },
+        &mut Tx::default(),
+    );
+}
+
+fn show_rename_template(state: &mut State) {
+    show_several_selected(state);
+    state.open_rename();
+    state.rename_window.template = rune::TextEdit::new("{date}_{filenamebase}_{sequence}");
 }
 
 fn show_pasted_toast(state: &mut State) {

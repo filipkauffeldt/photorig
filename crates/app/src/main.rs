@@ -8,6 +8,7 @@ mod dispatch;
 mod error;
 mod external_editor;
 mod facts;
+mod file_ops;
 #[cfg(test)]
 mod headless_tests;
 mod ingest;

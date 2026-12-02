@@ -131,6 +131,9 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
             transaction.instant();
             state.open_single_view();
         })
+        .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
+            state.open_photo_menu(index, press, transaction);
+        })
 }
 
 pub(super) fn selection_outline(state: &State, index: usize) -> Color {

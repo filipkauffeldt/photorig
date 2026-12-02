@@ -37,6 +37,9 @@ impl State {
     }
 
     fn apply_photo_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
+        if self.undo_reaches_files() && action == Action::Undo {
+            return self.undo_latest_file_operation(transaction);
+        }
         if !self.records.is_empty() && self.apply_metadata_action(action, transaction) {
             return true;
         }
@@ -62,6 +65,21 @@ impl State {
             Action::RotateRight => self.rotate_targets(Turn::Clockwise),
             Action::OpenInEditor => self.open_in_editor(transaction),
             Action::PlayVoiceMemo => return self.play_voice_memo(),
+            Action::DeleteSelection => return self.open_delete_confirmation(),
+            Action::RenameSelection => return self.open_rename(),
+            Action::ShiftCaptureTime => return self.open_shift_time(),
+            Action::RevealSelection => {
+                self.reveal_selected_in_file_manager(transaction);
+                return true;
+            }
+            Action::CopySelectionToFolder => {
+                self.choose_destination_for_copy(transaction);
+                return true;
+            }
+            Action::MoveSelectionToFolder => {
+                self.choose_destination_for_move(transaction);
+                return true;
+            }
             _ => return false,
         }
         true

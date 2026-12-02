@@ -66,6 +66,12 @@ pub enum Action {
     UploadToDefaultDestination,
     ToggleAutoAdvance,
     PlayVoiceMemo,
+    DeleteSelection,
+    RenameSelection,
+    RevealSelection,
+    CopySelectionToFolder,
+    MoveSelectionToFolder,
+    ShiftCaptureTime,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -180,6 +186,8 @@ impl Keymap {
             ("mod+shift+e", ExportSelection),
             ("mod+,", OpenSettings),
             ("p", PlayVoiceMemo),
+            ("delete", DeleteSelection),
+            ("f2", RenameSelection),
         ] {
             keymap.bind(chord, action);
         }
