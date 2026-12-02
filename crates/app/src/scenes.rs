@@ -328,9 +328,9 @@ fn show_resized_panels(state: &mut State) {
 fn show_copy_field_picker(state: &mut State) {
     show_single_view(state);
     for field in [
-        FieldName::Category,
-        FieldName::Urgency,
-        FieldName::PersonsShown,
+        FieldName::Source,
+        FieldName::CopyrightNotice,
+        FieldName::JobId,
     ] {
         state.toggle_copy_field(field);
     }
