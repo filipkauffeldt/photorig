@@ -472,8 +472,12 @@ Z 6 match samples: `~/ee-samples/d5-z6/` (91 NEFs, read-only; copy before writin
   - Templates show their name everywhere (sidebar, upload dialog, ingest sheet, settings): the
     template's own name if it has one, else the file stem; never `.toml`/`.xmp`.
 - **L. Capture time, pairs, watermark** (after J and K).
-  - "Adjust capture time…" from the right-click menu and the Cameras section: pick a reference
-    body, type per-body offsets or "Match" from one selected frame per body; written to XMP,
-    sort updates at once; Cameras list shows the offset.
-  - RAW+JPEG pairs: metadata edits also update the companion JPEG's embedded XMP/IPTC.
+  - Capture time: "Shift capture time…" (right-click, from PR #15) already does the flow the
+    owner wants (filter by camera, select all, shift by a typed offset, written to XMP). Fix:
+    the shift is undoable with Ctrl+Z like metadata edits; the corrected time must win
+    everywhere (reading shooting info must not overwrite `record.capture_time` with the NEF's
+    time, and the cached "Taken" text refreshes after a shift); a shifted photo shows a muted
+    `camera 18:27:37` line under "Taken".
+  - RAW+JPEG pairs: metadata edits and capture-time shifts also update the companion JPEG's
+    embedded XMP/IPTC.
   - Watermark in send options: off by default; PNG logo or text, 3 × 3 position, size, opacity.
