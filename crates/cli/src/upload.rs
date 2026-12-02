@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use cull_transfer::{
     AuthMethod, Credential, DestinationPreset, JobId, PresetFile, Protocol, QueueOptions,
-    ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue,
+    ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue, fresh_preset_id,
     ftps_certificate_fingerprint, keychain,
 };
 
@@ -246,6 +246,7 @@ fn print_events_until_settled(events: &Receiver<UploadEvent>, total_jobs: usize)
                 job,
                 file_name,
                 reason,
+                ..
             } => {
                 end_progress_line(progress_line_pending);
                 progress_line_pending = false;
@@ -310,6 +311,7 @@ fn run_preset_command(command: PresetsCommand) -> Result<()> {
                 None => AuthMethod::Password,
             };
             let preset = DestinationPreset {
+                id: String::new(),
                 name: name.clone(),
                 protocol: protocol.protocol(),
                 host,
@@ -386,19 +388,21 @@ fn add_preset(name: &str, preset: DestinationPreset) -> Result<()> {
     preset
         .validate()
         .with_context(|| format!("adding preset {name:?}"))?;
-    if matches!(preset.auth, AuthMethod::Password) {
-        let password = prompt_preset_password(name)?;
-        keychain::store_password(name, &password)
-            .context("storing the password in the OS keychain")?;
-    }
     let path = presets_path()?;
     let mut file = PresetFile::load(&path)?;
-    let pinned_certificate = file
-        .find(name)
-        .filter(|existing| existing.host == preset.host)
-        .and_then(|existing| existing.pinned_certificate.clone());
-    let mut preset = preset;
-    preset.pinned_certificate = pinned_certificate;
+    let existing = file.find(name);
+    let preset = DestinationPreset {
+        id: existing.map_or_else(fresh_preset_id, |existing| existing.id.clone()),
+        pinned_certificate: existing
+            .filter(|existing| existing.host == preset.host)
+            .and_then(|existing| existing.pinned_certificate.clone()),
+        ..preset
+    };
+    if matches!(preset.auth, AuthMethod::Password) {
+        let password = prompt_preset_password(name)?;
+        keychain::store_password(&preset.id, &password)
+            .context("storing the password in the OS keychain")?;
+    }
     file.upsert(preset);
     file.save(&path)?;
     println!("saved preset {name} in {}", path.display());
@@ -408,11 +412,12 @@ fn add_preset(name: &str, preset: DestinationPreset) -> Result<()> {
 fn remove_preset(name: &str) -> Result<()> {
     let path = presets_path()?;
     let mut file = PresetFile::load(&path)?;
-    if !file.remove(name) {
+    let Some(preset) = file.find(name).cloned() else {
         bail!("no preset named {name:?} in {}", path.display());
-    }
+    };
+    file.remove(name);
     file.save(&path)?;
-    if let Err(failure) = keychain::delete_password(name) {
+    if let Err(failure) = keychain::delete_password(preset.keychain_account()) {
         println!("note: the keychain password was not deleted: {failure}");
     }
     println!("removed preset {name}");

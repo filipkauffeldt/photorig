@@ -1,5 +1,5 @@
 use cull_core::Action;
-use cull_transfer::Protocol;
+use cull_transfer::{Protocol, ServerIdentity};
 use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
@@ -9,6 +9,7 @@ use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::settings::CopyFields;
 use crate::settings::{PairFile, SavedUploadOptions};
+use crate::upload::connection_test::TrustPrompt;
 use cull_meta::FieldName;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,7 +79,8 @@ pub(crate) enum ConnectionTest {
     #[default]
     Idle,
     Running,
-    Connected,
+    Connected(Option<ServerIdentity>),
+    Untrusted(TrustPrompt),
     Failed(String),
 }
 
@@ -97,6 +99,9 @@ impl Default for UploadSettingsWindow {
 }
 
 pub(crate) struct PresetDraft {
+    pub(crate) id: String,
+    pub(crate) pinned_certificate: Option<String>,
+    pub(crate) pinned_host: String,
     pub(crate) original_name: Option<String>,
     pub(crate) name: TextEdit,
     pub(crate) protocol: Protocol,
@@ -116,6 +121,9 @@ pub(crate) struct PresetDraft {
 impl PresetDraft {
     pub(crate) fn blank() -> Self {
         Self {
+            id: cull_transfer::fresh_preset_id(),
+            pinned_certificate: None,
+            pinned_host: String::new(),
             original_name: None,
             name: TextEdit::new(""),
             protocol: Protocol::Ftp,
@@ -139,6 +147,9 @@ impl PresetDraft {
             cull_transfer::AuthMethod::Password => String::new(),
         };
         Self {
+            id: preset.keychain_account().to_owned(),
+            pinned_certificate: preset.pinned_certificate.clone(),
+            pinned_host: preset.host.clone(),
             original_name: Some(preset.name.clone()),
             name: TextEdit::new(&preset.name),
             protocol: preset.protocol,

@@ -33,6 +33,7 @@ fn ftp_preset(
     include_xmp_sidecar: bool,
 ) -> DestinationPreset {
     DestinationPreset {
+        id: format!("{name}-id"),
         name: name.into(),
         protocol: Protocol::Ftp,
         host: host.into(),

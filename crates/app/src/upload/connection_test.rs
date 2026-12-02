@@ -1,0 +1,237 @@
+use std::path::Path;
+use std::time::Duration;
+
+use cull_transfer::{
+    Protocol, ResolvedDestination, ServerIdentity, TransferError, TrustProblem, known_hosts,
+    test_connection_with_known_hosts,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TrustAction {
+    PinCertificate,
+    ReplaceHostKey {
+        host: String,
+        port: u16,
+        key: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TrustPrompt {
+    pub(crate) problem: TrustProblem,
+    pub(crate) identity: ServerIdentity,
+    pub(crate) action: TrustAction,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TestOutcome {
+    Connected { host_key: Option<ServerIdentity> },
+    Untrusted(TrustPrompt),
+    Failed(String),
+}
+
+pub(crate) fn run_connection_test(
+    destination: &ResolvedDestination,
+    timeout: Duration,
+    known_hosts_store: Option<&Path>,
+) -> TestOutcome {
+    match test_connection_with_known_hosts(destination, timeout, known_hosts_store) {
+        Ok(()) => TestOutcome::Connected {
+            host_key: trusted_host_key_of(destination, known_hosts_store),
+        },
+        Err(error) => outcome_of_failure(&error, destination, || {
+            let unpinned = ResolvedDestination {
+                pinned_certificate: None,
+                ..destination.clone()
+            };
+            cull_transfer::ftps_server_identity(&unpinned, timeout)
+        }),
+    }
+}
+
+pub(crate) fn outcome_of_failure(
+    error: &TransferError,
+    destination: &ResolvedDestination,
+    fetch_certificate: impl FnOnce() -> cull_transfer::Result<ServerIdentity>,
+) -> TestOutcome {
+    eprintln!("connection test: {error}");
+    let Some(problem) = error.trust_problem() else {
+        return TestOutcome::Failed(terse_reason(error));
+    };
+    match error {
+        TransferError::HostKeyChanged {
+            presented_fingerprint,
+            presented_key,
+            ..
+        } => TestOutcome::Untrusted(TrustPrompt {
+            problem,
+            identity: ServerIdentity {
+                fingerprint: presented_fingerprint.clone(),
+                subject: None,
+                issuer: None,
+            },
+            action: TrustAction::ReplaceHostKey {
+                host: destination.host.clone(),
+                port: destination.port,
+                key: presented_key.clone(),
+            },
+        }),
+        _ => match fetch_certificate() {
+            Ok(identity) => TestOutcome::Untrusted(TrustPrompt {
+                problem,
+                identity,
+                action: TrustAction::PinCertificate,
+            }),
+            Err(fetch_failure) => TestOutcome::Failed(terse_reason(&fetch_failure)),
+        },
+    }
+}
+
+pub(crate) fn terse_reason(error: &TransferError) -> String {
+    match error {
+        TransferError::KeychainPasswordMissing { .. } => "Password not saved".to_owned(),
+        TransferError::KeychainUnavailable { .. } => "Keychain unavailable".to_owned(),
+        TransferError::CertificateNotTrusted { .. } => "Certificate not trusted".to_owned(),
+        TransferError::PinnedCertificateMismatch { .. } => "Certificate changed".to_owned(),
+        TransferError::HostKeyChanged { .. } => "Host key changed".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+fn trusted_host_key_of(
+    destination: &ResolvedDestination,
+    known_hosts_store: Option<&Path>,
+) -> Option<ServerIdentity> {
+    if destination.protocol != Protocol::Sftp {
+        return None;
+    }
+    let fingerprint =
+        known_hosts::trusted_fingerprint(known_hosts_store, &destination.host, destination.port)
+            .ok()??;
+    Some(ServerIdentity {
+        fingerprint,
+        subject: None,
+        issuer: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cull_transfer::Credential;
+
+    fn destination() -> ResolvedDestination {
+        ResolvedDestination {
+            protocol: Protocol::Ftps,
+            host: "ftp.example".into(),
+            port: 21,
+            username: "photographer".into(),
+            remote_directory: String::new(),
+            passive_mode: true,
+            credential: Credential::Password("x".into()),
+            pinned_certificate: None,
+        }
+    }
+
+    fn shown_certificate() -> ServerIdentity {
+        ServerIdentity {
+            fingerprint: "ab".repeat(32),
+            subject: Some("ftp.example".into()),
+            issuer: Some("ftp.example".into()),
+        }
+    }
+
+    #[test]
+    fn an_untrusted_certificate_offers_to_pin_the_one_the_server_showed() {
+        let error = TransferError::CertificateNotTrusted {
+            host: "ftp.example".into(),
+        };
+
+        let outcome = outcome_of_failure(&error, &destination(), || Ok(shown_certificate()));
+
+        assert_eq!(
+            outcome,
+            TestOutcome::Untrusted(TrustPrompt {
+                problem: TrustProblem::CertificateNotTrusted,
+                identity: shown_certificate(),
+                action: TrustAction::PinCertificate,
+            })
+        );
+    }
+
+    #[test]
+    fn a_certificate_that_changed_after_pinning_offers_the_same_trust_flow() {
+        let error = TransferError::PinnedCertificateMismatch {
+            host: "ftp.example".into(),
+            expected_fingerprint: "cd".repeat(32),
+        };
+
+        let outcome = outcome_of_failure(&error, &destination(), || Ok(shown_certificate()));
+
+        let TestOutcome::Untrusted(prompt) = outcome else {
+            panic!("expected a trust prompt, got {outcome:?}");
+        };
+        assert_eq!(prompt.problem, TrustProblem::CertificateChanged);
+        assert_eq!(prompt.action, TrustAction::PinCertificate);
+    }
+
+    #[test]
+    fn a_changed_host_key_offers_to_replace_the_remembered_one() {
+        let error = TransferError::HostKeyChanged {
+            host: "sftp.example".into(),
+            remembered_fingerprint: "SHA256:old".into(),
+            presented_fingerprint: "SHA256:new".into(),
+            presented_key: "ssh-ed25519 AAAA".into(),
+        };
+        let sftp = ResolvedDestination {
+            protocol: Protocol::Sftp,
+            host: "sftp.example".into(),
+            port: 22,
+            ..destination()
+        };
+
+        let outcome = outcome_of_failure(&error, &sftp, || unreachable!("no certificate for SFTP"));
+
+        let TestOutcome::Untrusted(prompt) = outcome else {
+            panic!("expected a trust prompt, got {outcome:?}");
+        };
+        assert_eq!(prompt.identity.fingerprint, "SHA256:new");
+        assert_eq!(
+            prompt.action,
+            TrustAction::ReplaceHostKey {
+                host: "sftp.example".into(),
+                port: 22,
+                key: "ssh-ed25519 AAAA".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn other_failures_stay_failures_in_terse_words() {
+        let error = TransferError::KeychainPasswordMissing {
+            account: "preset-id".into(),
+        };
+
+        let outcome = outcome_of_failure(&error, &destination(), || unreachable!());
+
+        assert_eq!(outcome, TestOutcome::Failed("Password not saved".into()));
+    }
+
+    #[test]
+    fn a_server_that_cannot_show_its_certificate_is_a_plain_failure() {
+        let error = TransferError::CertificateNotTrusted {
+            host: "ftp.example".into(),
+        };
+
+        let outcome = outcome_of_failure(&error, &destination(), || {
+            Err(TransferError::HostUnreachable {
+                host: "ftp.example".into(),
+            })
+        });
+
+        assert_eq!(
+            outcome,
+            TestOutcome::Failed("host unreachable: ftp.example".into())
+        );
+    }
+}

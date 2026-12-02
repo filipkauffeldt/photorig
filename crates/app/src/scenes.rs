@@ -421,6 +421,7 @@ fn agency_preset(
     include_xmp_sidecar: bool,
 ) -> DestinationPreset {
     DestinationPreset {
+        id: format!("{name}-id"),
         name: name.into(),
         protocol,
         host: host.into(),

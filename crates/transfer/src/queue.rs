@@ -364,6 +364,7 @@ fn run_upload(
                     job: job_id,
                     file_name,
                     reason: failure.to_string(),
+                    trust_problem: failure.trust_problem(),
                 },
             ),
         };
@@ -478,10 +479,10 @@ fn remote_file_name_of(local_path: &Path, override_name: Option<&str>) -> Result
 
 fn remote_paths(remote_directory: &str, remote_file_name: &str) -> (String, String) {
     let directory = remote_directory.trim_end_matches('/');
-    let prefix = if directory.is_empty() {
-        String::new()
-    } else {
-        format!("{directory}/")
+    let prefix = match (directory.is_empty(), remote_directory.is_empty()) {
+        (false, _) => format!("{directory}/"),
+        (true, true) => String::new(),
+        (true, false) => "/".to_owned(),
     };
     let final_path = format!("{prefix}{remote_file_name}");
     (format!("{final_path}.part"), final_path)
@@ -564,6 +565,15 @@ mod tests {
         let (bare_part, bare_final) = remote_paths("", "photo.NEF");
         assert_eq!(bare_part, "photo.NEF.part");
         assert_eq!(bare_final, "photo.NEF");
+    }
+
+    #[test]
+    fn the_server_root_stays_the_root_and_an_empty_directory_stays_the_login_directory() {
+        let (_, in_the_root) = remote_paths("/", "photo.NEF");
+        let (_, in_the_login_directory) = remote_paths("", "photo.NEF");
+
+        assert_eq!(in_the_root, "/photo.NEF");
+        assert_eq!(in_the_login_directory, "photo.NEF");
     }
 
     #[test]

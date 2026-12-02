@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -221,7 +220,7 @@ fn resolved_path(folder: &Path) -> Result<PathBuf, IngestError> {
     let resolved = absolute
         .ancestors()
         .find_map(|ancestor| {
-            let real_ancestor = fs::canonicalize(ancestor).ok()?;
+            let real_ancestor = cull_core::path::canonicalize(ancestor).ok()?;
             let rest = absolute.strip_prefix(ancestor).ok()?;
             Some(
                 real_ancestor

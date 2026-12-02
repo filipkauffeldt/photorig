@@ -1,3 +1,5 @@
+use crate::TrustProblem;
+
 pub type Result<T> = std::result::Result<T, TransferError>;
 
 #[derive(Debug, thiserror::Error)]
@@ -12,11 +14,11 @@ pub enum TransferError {
     ConnectionDropped { host: String },
     #[error("the remote disk is full")]
     RemoteDiskFull,
+    #[error("port {port} speaks SSH: choose SFTP")]
+    PortSpeaksSsh { port: u16 },
     #[error("the server rejected the request: {message}")]
     ServerRejected { message: String },
-    #[error(
-        "no password in the OS keychain for {account}: add one with `cull upload presets add {account}`"
-    )]
+    #[error("no password saved for this destination")]
     KeychainPasswordMissing { account: String },
     #[error("the OS keychain is unavailable: {message}")]
     KeychainUnavailable { message: String },
@@ -53,6 +55,7 @@ pub enum TransferError {
         host: String,
         remembered_fingerprint: String,
         presented_fingerprint: String,
+        presented_key: String,
     },
     #[error("cannot read the known-hosts file {path}: {message}")]
     KnownHostsUnreadable { path: String, message: String },
@@ -69,6 +72,8 @@ pub enum TransferError {
         host: String,
         expected_fingerprint: String,
     },
+    #[error("the certificate of {host} is not trusted")]
+    CertificateNotTrusted { host: String },
     #[error("the preset {name} pins an invalid SHA-256 fingerprint: {fingerprint}")]
     PinnedCertificateInvalid { name: String, fingerprint: String },
     #[error(
@@ -86,6 +91,15 @@ pub enum TransferError {
 }
 
 impl TransferError {
+    pub fn trust_problem(&self) -> Option<TrustProblem> {
+        match self {
+            Self::CertificateNotTrusted { .. } => Some(TrustProblem::CertificateNotTrusted),
+            Self::PinnedCertificateMismatch { .. } => Some(TrustProblem::CertificateChanged),
+            Self::HostKeyChanged { .. } => Some(TrustProblem::HostKeyChanged),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_retryable(&self) -> bool {
         matches!(
             self,

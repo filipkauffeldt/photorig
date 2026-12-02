@@ -10,6 +10,7 @@ const KEYMAP_FILE: &str = "keymap.toml";
 const SIDEBAR_LAYOUT_FILE: &str = "sidebar.toml";
 const INGEST_LEDGER_FILE: &str = "ingest-ledger.sqlite";
 const UPLOAD_PRESETS_FILE: &str = "upload-presets.toml";
+const KNOWN_HOSTS_FILE: &str = "known_hosts";
 const TEMPLATES_FOLDER: &str = "templates";
 
 #[derive(Debug, Clone, Default)]
@@ -19,6 +20,7 @@ pub(crate) struct ConfigFiles {
     pub(crate) sidebar_layout: Option<PathBuf>,
     pub(crate) ingest_ledger: Option<PathBuf>,
     pub(crate) upload_presets: Option<PathBuf>,
+    pub(crate) known_hosts: Option<PathBuf>,
     pub(crate) templates: Option<PathBuf>,
     pub(crate) writable: bool,
 }
@@ -31,6 +33,7 @@ impl ConfigFiles {
             sidebar_layout: Some(directory.join(SIDEBAR_LAYOUT_FILE)),
             ingest_ledger: Some(directory.join(INGEST_LEDGER_FILE)),
             upload_presets: Some(directory.join(UPLOAD_PRESETS_FILE)),
+            known_hosts: Some(directory.join(KNOWN_HOSTS_FILE)),
             templates: Some(directory.join(TEMPLATES_FOLDER)),
             writable,
         }

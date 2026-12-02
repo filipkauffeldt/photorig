@@ -365,7 +365,7 @@ fn an_earlier_photo_landing_does_not_take_over_from_a_field_being_typed_in() {
 }
 
 #[test]
-fn photos_sorted_into_subfolders_stay_in_view_when_the_destination_is_reopened() {
+fn ingest_with_a_folder_template_opens_the_folder_that_received_the_photos() {
     let shoot = Shoot::new();
     let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);
     let elsewhere = photo_folder(&[("x.jpg", "NIKON D5", "2026:12:01 10:00:00")]);
@@ -377,21 +377,44 @@ fn photos_sorted_into_subfolders_stay_in_view_when_the_destination_is_reopened()
     start_ingest(&mut app);
     gate.release(&["a1.NEF"]);
     wait_for_photos(&mut app, 1);
-    let destination = shoot.destination();
+    let day_folder = crate::state::canonical(&shoot.destination()).join("2026-12-01");
 
+    assert_eq!(
+        app.state().folder.path.as_deref(),
+        Some(day_folder.as_path())
+    );
+    assert_eq!(app.visible_names(), ["a1.NEF"]);
     app.runtime.update(|state, transaction| {
         state.open_folder(elsewhere.path(), transaction);
-        state.open_folder(&destination, transaction);
+        state.open_folder(&day_folder, transaction);
     });
     app.settle();
-
     assert_eq!(app.visible_names(), ["a1.NEF"]);
-    assert_eq!(names_still_copying(app.state()), ["a2.NEF"]);
     gate.release_everything();
     wait_until_idle(&mut app);
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
-    let landed = &app.state().records[index_of(app.state(), "a2.NEF")].path;
-    assert!(landed.parent().unwrap().ends_with("2026-12-01"));
+}
+
+#[test]
+fn ingest_leaves_the_user_where_they_went_when_photos_land_in_a_subfolder() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let elsewhere = photo_folder(&[("x.jpg", "NIKON D5", "2026:12:01 10:00:00")]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    app.runtime.update(|state, _| {
+        state.settings.ingest.folder_template = "{date}".into();
+    });
+    start_ingest(&mut app);
+    app.runtime.update(|state, transaction| {
+        state.open_folder(elsewhere.path(), transaction);
+    });
+    app.settle();
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert_eq!(app.visible_names(), ["x.jpg"]);
 }
 
 #[test]

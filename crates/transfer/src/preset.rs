@@ -1,8 +1,11 @@
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher as _, Hasher as _};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Credential, ResolvedDestination, Result, TransferError};
+use crate::{Credential, ResolvedDestination, Result, TransferError, keychain};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +46,8 @@ pub enum AuthMethod {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct DestinationPreset {
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub protocol: Protocol,
     pub host: String,
@@ -95,11 +100,18 @@ impl DestinationPreset {
         Ok(())
     }
 
+    pub fn keychain_account(&self) -> &str {
+        match self.id.is_empty() {
+            true => &self.name,
+            false => &self.id,
+        }
+    }
+
     pub fn resolve(&self) -> Result<ResolvedDestination> {
         self.validate()?;
         let credential = match &self.auth {
             AuthMethod::Password => Credential::Keychain {
-                account: self.name.clone(),
+                account: self.keychain_account().to_owned(),
             },
             AuthMethod::KeyFile { path } => Credential::KeyFile {
                 path: expand_home_directory(path),
@@ -116,6 +128,14 @@ impl DestinationPreset {
             pinned_certificate: self.pinned_certificate.clone(),
         })
     }
+}
+
+pub fn fresh_preset_id() -> String {
+    let nanoseconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let salt = RandomState::new().build_hasher().finish();
+    format!("{nanoseconds:x}{salt:016x}")
 }
 
 pub fn is_sha256_fingerprint(fingerprint: &str) -> bool {
@@ -167,13 +187,33 @@ impl PresetFile {
                 });
             }
         };
-        Self::from_toml(&text).map_err(|failure| match failure {
+        let mut file = Self::from_toml(&text).map_err(|failure| match failure {
             TransferError::PresetFileInvalid { message, .. } => TransferError::PresetFileInvalid {
                 path: path.display().to_string(),
                 message,
             },
             other => other,
-        })
+        })?;
+        if file.give_legacy_presets_ids() {
+            file.save(path)?;
+        }
+        Ok(file)
+    }
+
+    fn give_legacy_presets_ids(&mut self) -> bool {
+        let mut gave_any = false;
+        for preset in self
+            .presets
+            .iter_mut()
+            .filter(|preset| preset.id.is_empty())
+        {
+            preset.id = fresh_preset_id();
+            if let Err(failure) = keychain::move_password(&preset.name, &preset.id) {
+                eprintln!("preset {}: password not moved: {failure}", preset.name);
+            }
+            gave_any = true;
+        }
+        gave_any
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -188,7 +228,8 @@ impl PresetFile {
     }
 
     pub fn upsert(&mut self, preset: DestinationPreset) {
-        self.presets.retain(|existing| existing.name != preset.name);
+        self.presets
+            .retain(|existing| existing.id != preset.id && existing.name != preset.name);
         self.presets.push(preset);
     }
 
@@ -213,6 +254,7 @@ mod tests {
 
     fn wire_preset() -> DestinationPreset {
         DestinationPreset {
+            id: "acme-id".into(),
             name: "acme-ftp".into(),
             protocol: Protocol::Ftp,
             host: "ftp.acme.example".into(),
@@ -260,20 +302,77 @@ mod tests {
     }
 
     #[test]
-    fn resolving_a_password_preset_reads_the_keychain_under_its_name() {
-        let destination = wire_preset().resolve().unwrap();
+    fn resolving_a_password_preset_reads_the_keychain_under_its_id_not_its_name() {
+        let renamed = DestinationPreset {
+            name: "renamed".into(),
+            ..wire_preset()
+        };
+
+        let destination = renamed.resolve().unwrap();
+
         assert_eq!(destination.port, 21);
         assert_eq!(
             destination.credential,
             Credential::Keychain {
-                account: "acme-ftp".into()
+                account: "acme-id".into()
             }
         );
     }
 
     #[test]
+    fn saving_a_renamed_preset_replaces_the_one_with_the_same_id() {
+        let mut file = PresetFile {
+            presets: vec![wire_preset()],
+        };
+
+        file.upsert(DestinationPreset {
+            name: "renamed".into(),
+            ..wire_preset()
+        });
+
+        let names: Vec<&str> = file
+            .presets
+            .iter()
+            .map(|preset| preset.name.as_str())
+            .collect();
+        assert_eq!(names, ["renamed"]);
+    }
+
+    #[test]
+    fn fresh_ids_differ() {
+        assert_ne!(fresh_preset_id(), fresh_preset_id());
+    }
+
+    #[test]
+    fn loading_a_file_without_ids_gives_each_preset_an_id_and_moves_its_password() {
+        keychain::use_in_memory_store();
+        keychain::store_password("legacy-by-name", "secret").unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("presets.toml");
+        let legacy = DestinationPreset {
+            id: String::new(),
+            name: "legacy-by-name".into(),
+            ..wire_preset()
+        };
+        PresetFile {
+            presets: vec![legacy],
+        }
+        .save(&path)
+        .unwrap();
+
+        let loaded = PresetFile::load(&path).unwrap();
+
+        let id = loaded.presets[0].id.clone();
+        assert!(!id.is_empty());
+        assert_eq!(keychain::password(&id).unwrap(), "secret");
+        assert!(keychain::password("legacy-by-name").is_err());
+        assert_eq!(PresetFile::load(&path).unwrap().presets[0].id, id);
+    }
+
+    #[test]
     fn a_key_file_preset_resolves_to_an_sftp_key_credential() {
         let preset = DestinationPreset {
+            id: "newsroom-id".into(),
             name: "newsroom".into(),
             protocol: Protocol::Sftp,
             host: "sftp.newsroom.example".into(),
@@ -302,6 +401,7 @@ mod tests {
     #[test]
     fn a_key_file_is_rejected_for_ftp_presets() {
         let failure = DestinationPreset {
+            id: "bad-id".into(),
             name: "bad".into(),
             protocol: Protocol::Ftp,
             host: "ftp.example".into(),
@@ -342,6 +442,7 @@ mod tests {
     #[test]
     fn a_home_relative_key_path_expands_to_the_user_home() {
         let preset = DestinationPreset {
+            id: "newsroom-id".into(),
             name: "newsroom".into(),
             protocol: Protocol::Sftp,
             host: "sftp.newsroom.example".into(),

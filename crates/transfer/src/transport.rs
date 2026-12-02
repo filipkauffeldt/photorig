@@ -38,6 +38,14 @@ pub(crate) fn connect_transport(
 }
 
 pub fn test_connection(destination: &ResolvedDestination, connect_timeout: Duration) -> Result<()> {
-    let mut transport = connect_transport(destination, connect_timeout, None)?;
+    test_connection_with_known_hosts(destination, connect_timeout, None)
+}
+
+pub fn test_connection_with_known_hosts(
+    destination: &ResolvedDestination,
+    connect_timeout: Duration,
+    known_hosts_store: Option<&Path>,
+) -> Result<()> {
+    let mut transport = connect_transport(destination, connect_timeout, known_hosts_store)?;
     transport.ensure_remote_directory(&destination.remote_directory)
 }

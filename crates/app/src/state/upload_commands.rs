@@ -2,15 +2,18 @@ use std::path::{Path, PathBuf};
 
 use cull_meta::{expand_variables, sidecar_path_for};
 use cull_transfer::{
-    AuthMethod, DestinationPreset, Protocol, ResolvedDestination, UploadEvent, UploadJob,
+    AuthMethod, Credential, DestinationPreset, Protocol, ResolvedDestination, UploadEvent,
+    UploadJob,
 };
 use rune::{FileDialogOptions, Tx};
+use rune_kit::NumberFieldState;
 
 use super::State;
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
 use crate::settings::PairFile;
 use crate::state::{ConnectionTest, Overlay, UploadMark};
+use crate::upload::connection_test::{TestOutcome, run_connection_test, terse_reason};
 use crate::upload::work::{
     ExportEntry, ExportRequest, PrepareUpload, WorkNotice, fields_of, file_name_of, run_export,
     source_extension, with_extension,
@@ -44,8 +47,8 @@ impl State {
                 self.mark_upload_state(photo, UploadMark::Failed);
                 self.show_problem(format!("{file_name}: {reason}"));
             }
-            WorkNotice::ConnectionTested { preset, result } => {
-                self.record_connection_test(preset, result);
+            WorkNotice::ConnectionTested { preset, outcome } => {
+                self.record_connection_test(preset, outcome);
             }
             WorkNotice::Exported { file_count } => {
                 self.show_message(exported_message(file_count));
@@ -61,7 +64,14 @@ impl State {
         self.uploads.apply(event);
         let (job, outcome) = match event {
             UploadEvent::Succeeded { job, .. } => (*job, Some(UploadMark::Sent)),
-            UploadEvent::Failed { job, .. } => (*job, Some(UploadMark::Failed)),
+            UploadEvent::Failed {
+                job, trust_problem, ..
+            } => {
+                if trust_problem.is_some() {
+                    self.review_the_destination_of(*job);
+                }
+                (*job, Some(UploadMark::Failed))
+            }
             UploadEvent::Canceled { job, .. } => (*job, None),
             _ => return,
         };
@@ -74,6 +84,18 @@ impl State {
             && let Some(record) = self.records.get(photo)
         {
             self.uploads.set_mark(record.id, mark);
+        }
+    }
+
+    fn review_the_destination_of(&mut self, job: cull_transfer::JobId) {
+        let destination_name = self
+            .uploads
+            .jobs
+            .iter()
+            .find(|view| view.job == job)
+            .map(|view| view.destination_name.clone());
+        if let Some(name) = destination_name {
+            self.review_untrusted_destination(&name);
         }
     }
 
@@ -356,7 +378,10 @@ impl State {
     }
 
     pub(crate) fn set_preset_protocol(&mut self, protocol: Protocol) {
-        self.settings_window.upload.draft.protocol = protocol;
+        let draft = &mut self.settings_window.upload.draft;
+        let port = port_after_switching_protocol(draft.port.as_i64(), draft.protocol, protocol);
+        draft.port = NumberFieldState::new(port.map(f64::from));
+        draft.protocol = protocol;
     }
 
     pub(crate) fn toggle_preset_passive_mode(&mut self) {
@@ -380,7 +405,7 @@ impl State {
             self.show_problem(format!("Preset not saved: {error}"));
             return;
         }
-        self.store_draft_password(&preset.name);
+        self.store_draft_password(&preset.id);
         if preset.default_destination {
             self.clear_default_destination_flags();
         }
@@ -402,7 +427,7 @@ impl State {
             return;
         };
         let name = preset.name.clone();
-        if let Err(error) = cull_transfer::keychain::delete_password(&name) {
+        if let Err(error) = cull_transfer::keychain::delete_password(preset.keychain_account()) {
             self.report_problem("Password not removed", &error);
         }
         self.upload_presets.remove(&name);
@@ -414,27 +439,25 @@ impl State {
     pub(crate) fn test_preset_connection(&mut self) {
         let preset = self.preset_from_draft();
         let name = preset.name.clone();
-        if let Err(error) = preset.validate() {
-            self.settings_window.upload.draft.test = ConnectionTest::Failed(error.to_string());
-            return;
-        }
-        let destination = match preset.resolve() {
+        let destination = match self.destination_to_test(&preset) {
             Ok(destination) => destination,
             Err(error) => {
-                self.settings_window.upload.draft.test = ConnectionTest::Failed(error.to_string());
+                self.settings_window.upload.draft.test =
+                    ConnectionTest::Failed(terse_reason(&error));
                 return;
             }
         };
         self.settings_window.upload.draft.test = ConnectionTest::Running;
         let sink = self.uploads.sink();
+        let known_hosts = self.config.known_hosts.clone();
         let spawned = std::thread::Builder::new()
             .name("connection-test".into())
             .spawn(move || {
-                let result = cull_transfer::test_connection(&destination, CONNECT_TIMEOUT)
-                    .map_err(|error| error.to_string());
+                let outcome =
+                    run_connection_test(&destination, CONNECT_TIMEOUT, known_hosts.as_deref());
                 sink.deliver(WorkNotice::ConnectionTested {
                     preset: name,
-                    result,
+                    outcome,
                 });
             });
         if let Err(failure) = spawned {
@@ -443,14 +466,32 @@ impl State {
         }
     }
 
-    fn record_connection_test(&mut self, preset: String, result: Result<(), String>) {
+    fn destination_to_test(
+        &self,
+        preset: &DestinationPreset,
+    ) -> cull_transfer::Result<ResolvedDestination> {
+        preset.validate()?;
+        let destination = preset.resolve()?;
+        let typed = &self.settings_window.upload.draft.password.text;
+        let credential = match (&destination.credential, typed.is_empty()) {
+            (Credential::Keychain { .. }, false) => Credential::Password(typed.clone()),
+            (existing, _) => existing.clone(),
+        };
+        Ok(ResolvedDestination {
+            credential,
+            ..destination
+        })
+    }
+
+    fn record_connection_test(&mut self, preset: String, outcome: TestOutcome) {
         let upload_settings = &mut self.settings_window.upload;
         if !upload_settings.editing || upload_settings.draft.name.text.trim() != preset {
             return;
         }
-        upload_settings.draft.test = match result {
-            Ok(()) => ConnectionTest::Connected,
-            Err(reason) => ConnectionTest::Failed(reason),
+        upload_settings.draft.test = match outcome {
+            TestOutcome::Connected { host_key } => ConnectionTest::Connected(host_key),
+            TestOutcome::Untrusted(prompt) => ConnectionTest::Untrusted(prompt),
+            TestOutcome::Failed(reason) => ConnectionTest::Failed(reason),
         };
     }
 
@@ -462,8 +503,12 @@ impl State {
             _ => AuthMethod::Password,
         };
         let host = draft.host.text.trim().to_owned();
-        let pinned_certificate = self.pinned_certificate_still_valid(draft.protocol, &host);
+        let pinned_certificate = draft
+            .pinned_certificate
+            .clone()
+            .filter(|_| draft.protocol == Protocol::Ftps && draft.pinned_host == host);
         DestinationPreset {
+            id: draft.id.clone(),
             name: draft.name.text.trim().to_owned(),
             protocol: draft.protocol,
             host,
@@ -482,38 +527,16 @@ impl State {
         }
     }
 
-    fn pinned_certificate_still_valid(&self, protocol: Protocol, host: &str) -> Option<String> {
-        let original_name = self.settings_window.upload.draft.original_name.as_deref()?;
-        let original = self.upload_presets.find(original_name)?;
-        let unchanged_server = original.protocol == protocol && original.host == host;
-        unchanged_server
-            .then(|| original.pinned_certificate.clone())
-            .flatten()
-    }
-
-    fn store_draft_password(&mut self, name: &str) {
+    fn store_draft_password(&mut self, preset_id: &str) {
         let typed = self.settings_window.upload.draft.password.text.clone();
         if typed.is_empty() {
-            self.move_stored_password(name);
             return;
         }
-        if let Err(error) = cull_transfer::keychain::store_password(name, &typed) {
+        if let Err(error) = cull_transfer::keychain::store_password(preset_id, &typed) {
             self.report_problem("Password not saved", &error);
         }
     }
 
-    fn move_stored_password(&mut self, renamed_to: &str) {
-        let Some(renamed_from) = self.settings_window.upload.draft.original_name.clone() else {
-            return;
-        };
-        if renamed_from == renamed_to {
-            return;
-        }
-        if let Ok(password) = cull_transfer::keychain::password(&renamed_from) {
-            let _ = cull_transfer::keychain::store_password(renamed_to, &password);
-            let _ = cull_transfer::keychain::delete_password(&renamed_from);
-        }
-    }
     pub(crate) fn cancel_upload_job(&mut self, job: cull_transfer::JobId) {
         self.uploads.cancel(job);
     }
@@ -530,6 +553,14 @@ fn source_for_pair(record: &cull_core::ImageRecord, pair_file: PairFile) -> Path
     match (&record.companion, pair_file) {
         (Some(companion), PairFile::Jpeg) => companion.clone(),
         _ => record.path.clone(),
+    }
+}
+
+fn port_after_switching_protocol(port: Option<i64>, from: Protocol, to: Protocol) -> Option<u16> {
+    let kept = port.and_then(|port| u16::try_from(port).ok());
+    match kept {
+        Some(port) if port != from.default_port() => Some(port),
+        _ => Some(to.default_port()),
     }
 }
 

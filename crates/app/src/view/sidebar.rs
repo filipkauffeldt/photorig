@@ -6,7 +6,7 @@ use rune_theme_opencode::icons;
 use super::marks::grouped_thousands;
 use super::{cards, uploads_list};
 use crate::settings::PanelEdge;
-use crate::state::{Overlay, RecentFolder, State};
+use crate::state::{FolderRow, Overlay, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::{queued_upload_count, sending_fraction};
 
@@ -157,14 +157,42 @@ fn folder_section(state: &State) -> Vec<El> {
         .recent_folders
         .iter()
         .enumerate()
-        .map(|(position, folder)| recent_folder_row(state, position, folder));
+        .flat_map(|(position, folder)| recent_folder_with_subfolders(state, position, folder));
     std::iter::once(section_title("Folders", Some(open_button)))
         .chain(unsaved_folder)
         .chain(recent)
         .collect()
 }
 
-fn recent_folder_row(state: &State, position: usize, folder: &RecentFolder) -> El {
+fn recent_folder_with_subfolders(state: &State, position: usize, folder: &FolderRow) -> Vec<El> {
+    let is_current = state.folder.path.as_ref() == Some(&folder.path);
+    let subfolders = state
+        .subfolders
+        .iter()
+        .enumerate()
+        .filter(|_| is_current)
+        .map(|(subfolder_position, subfolder)| subfolder_row(subfolder_position, subfolder));
+    std::iter::once(recent_folder_row(state, position, folder))
+        .chain(subfolders)
+        .collect()
+}
+
+fn subfolder_row(position: usize, subfolder: &FolderRow) -> El {
+    let path = subfolder.path.clone();
+    navigation_row_nested(
+        &icons::FOLDER,
+        &subfolder.name,
+        Some(photo_count(subfolder.photo_count)),
+        size::NESTED_INDENT,
+    )
+    .key(format!("subfolder{position}"))
+    .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.open_folder(&path, transaction);
+    })
+}
+
+fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     let is_current = state.folder.path.as_ref() == Some(&folder.path);
     let count = match is_current {
         true => state.photo_count(),
@@ -217,10 +245,20 @@ fn highlighted(entry: El, is_highlighted: bool) -> El {
 }
 
 pub(super) fn navigation_row(glyph: &'static Icon, label: &str, trailing: Option<El>) -> El {
+    navigation_row_nested(glyph, label, trailing, 0.0)
+}
+
+fn navigation_row_nested(
+    glyph: &'static Icon,
+    label: &str,
+    trailing: Option<El>,
+    indent: f32,
+) -> El {
     row()
         .w_full()
         .h(size::NAV_ROW)
-        .px(space::L)
+        .pl(space::L + indent)
+        .pr(space::L)
         .gap(space::L)
         .radius(size::NAV_RADIUS)
         .center_y()

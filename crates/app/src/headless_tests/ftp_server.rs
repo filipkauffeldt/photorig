@@ -6,6 +6,7 @@ use std::time::Duration;
 #[derive(Clone, Default)]
 pub(crate) struct ServerBehavior {
     pub(crate) refuse_login: bool,
+    pub(crate) expected_password: Option<String>,
     pub(crate) read_delay: Duration,
 }
 
@@ -56,7 +57,9 @@ impl Connection {
                     let _ = self.reply(&mut control, "331 password needed");
                 }
                 "PASS" => {
-                    if self.behavior.refuse_login {
+                    let wrong_password = (self.behavior.expected_password.as_deref())
+                        .is_some_and(|expected| expected != argument);
+                    if self.behavior.refuse_login || wrong_password {
                         let _ = self.reply(&mut control, "530 login refused");
                     } else {
                         let _ = self.reply(&mut control, "230 logged in");

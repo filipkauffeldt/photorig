@@ -1,3 +1,4 @@
+pub(crate) mod connection_test;
 pub(crate) mod work;
 
 use crate::state::State;

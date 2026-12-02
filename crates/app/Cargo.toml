@@ -27,4 +27,5 @@ trash = "5"
 wgpu = { version = "~30.0.1", default-features = false }
 
 [dev-dependencies]
+cull-transfer = { workspace = true, features = ["in-memory-keychain"] }
 tempfile = "3"

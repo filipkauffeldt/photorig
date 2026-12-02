@@ -47,7 +47,7 @@ fn folder_choice(state: &State) -> El {
         .build(kit())
         .key("export-browse");
     let (shown, ink) = match state.export_dialog.folder.as_deref() {
-        Some(folder) => (folder.display().to_string(), colors().text),
+        Some(folder) => (cull_core::path::display_path(folder), colors().text),
         None => ("—".to_owned(), colors().dim),
     };
     row()
