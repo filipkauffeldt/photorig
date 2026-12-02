@@ -13,6 +13,7 @@ use rune::Waker;
 
 use crate::facts::{is_jpeg, jpeg_exif};
 use crate::metadata::expansion_context;
+use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
 
@@ -47,7 +48,7 @@ pub(crate) enum WorkNotice {
     },
     ConnectionTested {
         preset: String,
-        result: Result<(), String>,
+        outcome: TestOutcome,
     },
     Exported {
         file_count: usize,
@@ -191,7 +192,7 @@ fn create_without_overwriting(
     }
     Err(format!(
         "no free name for {wanted_name} in {}",
-        folder.display()
+        cull_core::path::display_path(folder)
     ))
 }
 
@@ -284,8 +285,12 @@ fn write_resized_jpeg(source: &Path, long_edge: u32, target: &Path) -> Result<()
 
 fn resized_jpeg_with_metadata(source: &Path, long_edge: u32) -> Result<Vec<u8>, String> {
     let pixels = upright_pixels(source, long_edge)?;
-    let encoded = cull_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY)
-        .map_err(|failure| format!("cannot encode {}: {failure}", source.display()))?;
+    let encoded = cull_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
+        format!(
+            "cannot encode {}: {failure}",
+            cull_core::path::display_path(source)
+        )
+    })?;
     let metadata = read_photo_metadata(source).unwrap_or_default();
     let embed = cull_meta::JpegMetadataEmbed {
         xmp_packet: packet_for(&metadata).into_bytes(),
@@ -313,15 +318,28 @@ fn upright_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
 }
 
 fn read_failure(path: &Path, message: String) -> String {
-    format!("cannot read {}: {message}", path.display())
+    format!(
+        "cannot read {}: {message}",
+        cull_core::path::display_path(path)
+    )
 }
 
 fn write_failure(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
-    move |failure| format!("cannot write {}: {failure}", path.display())
+    move |failure| {
+        format!(
+            "cannot write {}: {failure}",
+            cull_core::path::display_path(path)
+        )
+    }
 }
 
 fn export_failure(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
-    move |failure| format!("cannot write {}: {failure}", path.display())
+    move |failure| {
+        format!(
+            "cannot write {}: {failure}",
+            cull_core::path::display_path(path)
+        )
+    }
 }
 
 #[cfg(test)]

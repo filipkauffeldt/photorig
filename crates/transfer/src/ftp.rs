@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::net::ToSocketAddrs as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -13,10 +14,12 @@ use suppaftp::rustls::{ClientConfig, DigitallySignedStruct, Error as TlsError, S
 use suppaftp::types::FileType;
 use suppaftp::{FtpError, FtpStream, RustlsFtpStream, Status};
 
+use crate::identity::identity_of_certificate;
 use crate::keychain;
 use crate::transport::Transport;
-use crate::{Credential, Protocol, ResolvedDestination, Result, TransferError};
+use crate::{Credential, Protocol, ResolvedDestination, Result, ServerIdentity, TransferError};
 
+const SSH_BANNER_PREFIX: &[u8] = b"SSH-";
 const CHUNK_SIZE: usize = 64 * 1024;
 const ACTIVE_MODE_ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -30,19 +33,23 @@ enum FtpConnection {
     Secure(RustlsFtpStream),
 }
 
-static WEBPKI_CLIENT_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+static WEBPKI_ROOTS: LazyLock<Arc<suppaftp::rustls::RootCertStore>> = LazyLock::new(|| {
     let mut roots = suppaftp::rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = suppaftp::rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Arc::new(config)
+    Arc::new(roots)
 });
 
 pub fn ftps_certificate_fingerprint(
     destination: &ResolvedDestination,
     connect_timeout: Duration,
 ) -> Result<String> {
+    ftps_server_identity(destination, connect_timeout).map(|identity| identity.fingerprint)
+}
+
+pub fn ftps_server_identity(
+    destination: &ResolvedDestination,
+    connect_timeout: Duration,
+) -> Result<ServerIdentity> {
     if destination.protocol != Protocol::Ftps {
         return Err(TransferError::FingerprintFetchUnsupported {
             protocol: protocol_name(destination.protocol),
@@ -50,8 +57,10 @@ pub fn ftps_certificate_fingerprint(
     }
     let socket_address = resolve_socket_address(destination)?;
     let presented_certificate = Arc::new(std::sync::Mutex::new(None));
-    let mut stream = RustlsFtpStream::connect_timeout(socket_address, connect_timeout)
-        .map_err(|failure| map_ftp_error(failure, &destination.host))?;
+    let mut stream =
+        RustlsFtpStream::connect_timeout(socket_address, connect_timeout).map_err(|failure| {
+            greeting_failure(failure, destination, socket_address, connect_timeout)
+        })?;
     if !destination.passive_mode {
         stream = stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT);
     }
@@ -70,7 +79,75 @@ pub fn ftps_certificate_fingerprint(
     let certificate = certificate.ok_or(TransferError::ServerCertificateMissing {
         host: destination.host.clone(),
     })?;
-    Ok(sha256_fingerprint(&certificate))
+    Ok(identity_of_certificate(&certificate))
+}
+
+#[derive(Debug)]
+struct TrustCheckingVerifier {
+    inner: Arc<dyn ServerCertVerifier>,
+    rejected: Arc<AtomicBool>,
+}
+
+impl TrustCheckingVerifier {
+    fn against_the_web_roots() -> Result<Self> {
+        let inner = suppaftp::rustls::client::WebPkiServerVerifier::builder_with_provider(
+            WEBPKI_ROOTS.clone(),
+            ring_provider(),
+        )
+        .build()
+        .map_err(|failure| TransferError::ServerRejected {
+            message: failure.to_string(),
+        })?;
+        Ok(Self {
+            inner,
+            rejected: Arc::new(AtomicBool::new(false)),
+        })
+    }
+}
+
+impl ServerCertVerifier for TrustCheckingVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, TlsError> {
+        let verdict = self.inner.verify_server_cert(
+            end_entity,
+            intermediates,
+            server_name,
+            ocsp_response,
+            now,
+        );
+        if verdict.is_err() {
+            self.rejected.store(true, Ordering::Relaxed);
+        }
+        verdict
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
 }
 
 #[derive(Debug)]
@@ -234,6 +311,57 @@ fn provider_verify_schemes() -> Vec<SignatureScheme> {
         .collect()
 }
 
+fn secure_failure(
+    failure: FtpError,
+    destination: &ResolvedDestination,
+    pin_outcome: Option<&PinOutcome>,
+    rejected_by_the_web_roots: Option<&AtomicBool>,
+) -> TransferError {
+    if let Some(pin) = pin_outcome.filter(|pin| pin.saw_a_mismatch()) {
+        return TransferError::PinnedCertificateMismatch {
+            host: destination.host.clone(),
+            expected_fingerprint: pin.expected_fingerprint_hex(),
+        };
+    }
+    match rejected_by_the_web_roots.is_some_and(|rejected| rejected.load(Ordering::Relaxed)) {
+        true => TransferError::CertificateNotTrusted {
+            host: destination.host.clone(),
+        },
+        false => map_ftp_error(failure, &destination.host),
+    }
+}
+
+fn greeting_failure(
+    failure: FtpError,
+    destination: &ResolvedDestination,
+    socket_address: std::net::SocketAddr,
+    connect_timeout: Duration,
+) -> TransferError {
+    match failure {
+        FtpError::BadResponse if greets_with_ssh(socket_address, connect_timeout) => {
+            TransferError::PortSpeaksSsh {
+                port: destination.port,
+            }
+        }
+        other => map_ftp_error(other, &destination.host),
+    }
+}
+
+fn greets_with_ssh(socket_address: std::net::SocketAddr, connect_timeout: Duration) -> bool {
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&socket_address, connect_timeout)
+    else {
+        return false;
+    };
+    let mut greeting = [0u8; SSH_BANNER_PREFIX.len()];
+    stream.set_read_timeout(Some(connect_timeout)).is_ok()
+        && stream.read_exact(&mut greeting).is_ok()
+        && is_ssh_banner(&greeting)
+}
+
+fn is_ssh_banner(greeting: &[u8]) -> bool {
+    greeting.starts_with(SSH_BANNER_PREFIX)
+}
+
 fn protocol_name(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::Ftp => "ftp",
@@ -261,13 +389,6 @@ fn parse_sha256_fingerprint(fingerprint: &str) -> Option<[u8; 32]> {
         *digest_byte = u8::from_str_radix(byte, 16).ok()?;
     }
     Some(digest)
-}
-
-fn sha256_fingerprint(certificate: &[u8]) -> String {
-    sha256_digest(certificate)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
@@ -327,40 +448,52 @@ impl FtpTransport {
         let mut connection = match destination.protocol {
             Protocol::Ftps => {
                 let mut stream = RustlsFtpStream::connect_timeout(socket_address, connect_timeout)
-                    .map_err(|failure| map_ftp_error(failure, &destination.host))?;
+                    .map_err(|failure| {
+                        greeting_failure(failure, destination, socket_address, connect_timeout)
+                    })?;
                 if !destination.passive_mode {
                     stream = stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT);
                 }
-                let (connector, pin_outcome) = match &destination.pinned_certificate {
-                    Some(fingerprint) => {
-                        let verifier = PinnedCertificateVerifier::pinned(fingerprint)?;
-                        let pin_outcome = verifier.pin.clone();
-                        let config = custom_verifier_client_config(Arc::new(verifier))?;
-                        (suppaftp::RustlsConnector::from(config), Some(pin_outcome))
-                    }
-                    None => (
-                        suppaftp::RustlsConnector::from(WEBPKI_CLIENT_CONFIG.clone()),
-                        None,
-                    ),
-                };
+                let (connector, pin_outcome, rejected_by_the_web_roots) =
+                    match &destination.pinned_certificate {
+                        Some(fingerprint) => {
+                            let verifier = PinnedCertificateVerifier::pinned(fingerprint)?;
+                            let pin_outcome = verifier.pin.clone();
+                            let config = custom_verifier_client_config(Arc::new(verifier))?;
+                            (
+                                suppaftp::RustlsConnector::from(config),
+                                Some(pin_outcome),
+                                None,
+                            )
+                        }
+                        None => {
+                            let verifier = TrustCheckingVerifier::against_the_web_roots()?;
+                            let rejected = verifier.rejected.clone();
+                            let config = custom_verifier_client_config(Arc::new(verifier))?;
+                            (
+                                suppaftp::RustlsConnector::from(config),
+                                None,
+                                Some(rejected),
+                            )
+                        }
+                    };
                 match stream.into_secure(connector, &destination.host) {
                     Ok(secure_stream) => FtpConnection::Secure(secure_stream),
                     Err(failure) => {
-                        return Err(
-                            match pin_outcome.as_ref().filter(|pin| pin.saw_a_mismatch()) {
-                                Some(pin) => TransferError::PinnedCertificateMismatch {
-                                    host: destination.host.clone(),
-                                    expected_fingerprint: pin.expected_fingerprint_hex(),
-                                },
-                                None => map_ftp_error(failure, &destination.host),
-                            },
-                        );
+                        return Err(secure_failure(
+                            failure,
+                            destination,
+                            pin_outcome.as_deref(),
+                            rejected_by_the_web_roots.as_deref(),
+                        ));
                     }
                 }
             }
             Protocol::Ftp => {
                 let mut stream = FtpStream::connect_timeout(socket_address, connect_timeout)
-                    .map_err(|failure| map_ftp_error(failure, &destination.host))?;
+                    .map_err(|failure| {
+                        greeting_failure(failure, destination, socket_address, connect_timeout)
+                    })?;
                 if !destination.passive_mode {
                     stream = stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT);
                 }

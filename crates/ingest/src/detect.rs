@@ -13,7 +13,26 @@ use crate::{Card, IngestError};
 pub(crate) struct MountedVolume {
     pub(crate) mount_point: PathBuf,
     pub(crate) filesystem_uuid: Option<String>,
+    pub(crate) volume_label: Option<String>,
+    pub(crate) file_system: String,
     pub(crate) capacity: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeFacts {
+    pub file_system: String,
+    pub capacity: u64,
+}
+
+pub fn volume_facts_at(mount_point: &Path) -> Option<VolumeFacts> {
+    mounted_volumes()
+        .ok()?
+        .into_iter()
+        .find(|volume| volume.mount_point == mount_point)
+        .map(|volume| VolumeFacts {
+            file_system: volume.file_system,
+            capacity: volume.capacity,
+        })
 }
 
 pub(crate) fn mounted_volumes() -> Result<Vec<MountedVolume>, IngestError> {
@@ -24,6 +43,8 @@ pub(crate) fn mounted_volumes() -> Result<Vec<MountedVolume>, IngestError> {
         .map(|disk| MountedVolume {
             mount_point: disk.mount_point().to_owned(),
             filesystem_uuid: filesystem_uuid(Path::new(disk.name())),
+            volume_label: volume_label_of(disk.name()),
+            file_system: disk.file_system().to_string_lossy().into_owned(),
             capacity: disk.total_space(),
         })
         .collect();
@@ -105,6 +126,17 @@ fn changes_between(
     removed.chain(detected).collect()
 }
 
+#[cfg(windows)]
+fn volume_label_of(disk_name: &std::ffi::OsStr) -> Option<String> {
+    let label = disk_name.to_string_lossy().trim().to_owned();
+    (!label.is_empty()).then_some(label)
+}
+
+#[cfg(not(windows))]
+fn volume_label_of(_disk_name: &std::ffi::OsStr) -> Option<String> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 fn filesystem_uuid(device: &Path) -> Option<String> {
     let device = std::fs::canonicalize(device).ok()?;
@@ -128,6 +160,8 @@ mod tests {
         Card::from_volume(&MountedVolume {
             mount_point: PathBuf::from(mount_point),
             filesystem_uuid: None,
+            volume_label: None,
+            file_system: "exfat".to_owned(),
             capacity: 64_000_000_000,
         })
     }

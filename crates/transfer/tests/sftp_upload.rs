@@ -14,8 +14,8 @@ use russh_sftp::protocol::{
 };
 
 use cull_transfer::{
-    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent, UploadJob,
-    UploadQueue, known_hosts,
+    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, TransferError, TrustProblem,
+    UploadEvent, UploadJob, UploadQueue, known_hosts, test_connection_with_known_hosts,
 };
 
 #[derive(Default)]
@@ -494,6 +494,28 @@ fn creates_missing_nested_remote_directories() {
 }
 
 #[test]
+fn an_empty_remote_directory_uploads_into_the_login_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let local_folder = temp.path().join("local");
+    std::fs::create_dir(&local_folder).unwrap();
+    let source = upload_source_file(&local_folder);
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    assert!(temp.path().join(source.file_name().unwrap()).is_file());
+}
+
+#[test]
 fn resumes_a_dropped_connection_mid_file() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(TestState {
@@ -555,6 +577,24 @@ fn authenticates_with_a_private_key_file() {
         .join("incoming")
         .join(source.file_name().unwrap());
     assert!(uploaded.is_file(), "the uploaded file should exist");
+}
+
+fn try_connect_with_store(
+    destination: &ResolvedDestination,
+    known_hosts_store: &Path,
+) -> Result<(), TransferError> {
+    test_connection_with_known_hosts(
+        destination,
+        Duration::from_secs(10),
+        Some(known_hosts_store),
+    )
+}
+
+fn test_connection_with_store(
+    destination: &ResolvedDestination,
+    known_hosts_store: &Path,
+) -> TransferError {
+    try_connect_with_store(destination, known_hosts_store).unwrap_err()
 }
 
 fn unrelated_host_key() -> russh::keys::ssh_key::PublicKey {
@@ -631,6 +671,54 @@ fn a_changed_host_key_fails_the_connection_without_retrying() {
     assert_eq!(count_retrying_events(&collected), 0);
     let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
     assert_eq!(remembered.len(), 1, "the changed key was not recorded");
+}
+
+#[test]
+fn a_changed_host_key_names_the_presented_fingerprint_and_can_be_trusted_after_review() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let known_hosts_store = temp.path().join("known_hosts");
+    known_hosts::remember_host_key(&known_hosts_store, "127.0.0.1", port, &unrelated_host_key())
+        .unwrap();
+    let destination = sftp_destination(port, "/incoming", password_credential());
+    let refusal = test_connection_with_store(&destination, &known_hosts_store);
+
+    let TransferError::HostKeyChanged {
+        presented_fingerprint,
+        presented_key,
+        ..
+    } = &refusal
+    else {
+        panic!("expected a changed host key, got {refusal:?}");
+    };
+    assert_eq!(refusal.trust_problem(), Some(TrustProblem::HostKeyChanged));
+    known_hosts::trust_presented_key(Some(&known_hosts_store), "127.0.0.1", port, presented_key)
+        .unwrap();
+
+    assert_eq!(
+        known_hosts::trusted_fingerprint(Some(&known_hosts_store), "127.0.0.1", port)
+            .unwrap()
+            .as_deref(),
+        Some(presented_fingerprint.as_str())
+    );
+    assert!(try_connect_with_store(&destination, &known_hosts_store).is_ok());
+}
+
+#[test]
+fn the_first_connection_leaves_its_trusted_fingerprint_to_show() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let known_hosts_store = temp.path().join("known_hosts");
+    let destination = sftp_destination(port, "/incoming", password_credential());
+
+    try_connect_with_store(&destination, &known_hosts_store).unwrap();
+
+    let fingerprint = known_hosts::trusted_fingerprint(Some(&known_hosts_store), "127.0.0.1", port)
+        .unwrap()
+        .expect("the first connection recorded the key");
+    assert!(fingerprint.starts_with("SHA256:"), "{fingerprint}");
 }
 
 #[test]

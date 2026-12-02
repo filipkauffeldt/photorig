@@ -31,8 +31,10 @@ pub(crate) fn media_mounted_at(mount_point: &Path) -> Media {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn media_mounted_at(_mount_point: &Path) -> Media {
-    Media::Card
+pub(crate) fn media_mounted_at(mount_point: &Path) -> Media {
+    cull_ingest::volume_facts_at(mount_point).map_or(Media::Card, |volume| {
+        media_of_volume(&volume.file_system, volume.capacity)
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -55,6 +57,19 @@ fn device_in_mount_table(mounts: &str, mount_point: &Path) -> Option<String> {
 fn reader_model_of(device: &str) -> Option<String> {
     let disk = device.trim_end_matches(|character: char| character.is_ascii_digit());
     std::fs::read_to_string(format!("/sys/block/{disk}/device/model")).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+const LARGEST_FAT32_SD_CARD_BYTES: u64 = 34_359_738_368;
+
+#[cfg(not(target_os = "linux"))]
+fn media_of_volume(file_system: &str, capacity: u64) -> Media {
+    let is_fat32 =
+        file_system.eq_ignore_ascii_case("fat32") || file_system.eq_ignore_ascii_case("msdos");
+    match is_fat32 && capacity <= LARGEST_FAT32_SD_CARD_BYTES {
+        true => Media::Sd,
+        false => Media::Card,
+    }
 }
 
 fn media_of_device(device: &str, reader_model: &str) -> Media {
@@ -86,6 +101,16 @@ mod tests {
         assert_eq!(media_of_device("sda1", "XQD/CFE Reader"), Media::Xqd);
         assert_eq!(media_of_device("sdb1", "USB3.0 SD Reader"), Media::Sd);
         assert_eq!(media_of_device("sdc1", "Mass Storage"), Media::Card);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_small_fat32_volume_is_an_sd_card_and_anything_else_is_just_a_card() {
+        assert_eq!(media_of_volume("FAT32", 32_000_000_000), Media::Sd);
+        assert_eq!(media_of_volume("FAT32", 128_000_000_000), Media::Card);
+        assert_eq!(media_of_volume("exFAT", 64_000_000_000), Media::Card);
+        assert_eq!(media_of_volume("NTFS", 16_000_000_000), Media::Card);
+        assert_eq!(media_of_volume("", 0), Media::Card);
     }
 
     #[test]

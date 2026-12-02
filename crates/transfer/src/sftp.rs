@@ -147,6 +147,7 @@ fn host_key_failure(outcome: &Arc<StdMutex<HostKeyCheck>>, host: &str) -> Transf
             host: host.into(),
             remembered_fingerprint: known_hosts::fingerprint_of(remembered),
             presented_fingerprint: known_hosts::fingerprint_of(presented),
+            presented_key: presented.to_openssh().unwrap_or_default(),
         },
         _ => TransferError::HostUnreachable { host: host.into() },
     }

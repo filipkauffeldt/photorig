@@ -19,7 +19,7 @@ mod stream;
 
 pub use card::Card;
 pub use card_job::{CardOutcome, CardSummary};
-pub use detect::{CardWatcher, detect_cards, watch_cards};
+pub use detect::{CardWatcher, VolumeFacts, detect_cards, volume_facts_at, watch_cards};
 pub use error::IngestError;
 pub use filters::{CardFileCount, FileTypes, IngestFilters, LockFilter, count_files_on_card};
 pub use ledger::default_ledger_path;

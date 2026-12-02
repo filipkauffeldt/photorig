@@ -747,3 +747,99 @@ fn retrying_a_failed_job_runs_it_again() {
         .any(|event| matches!(event, UploadEvent::Queued { .. }));
     assert!(queued_again, "expected a fresh Queued event after retry");
 }
+
+#[test]
+fn an_empty_remote_directory_uploads_into_the_login_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    assert!(server_root.join(source.file_name().unwrap()).is_file());
+    let commands = shared.commands.lock().unwrap();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command.starts_with("CWD") || command.starts_with("MKD")),
+        "an empty directory should not change directory: {commands:?}"
+    );
+}
+
+#[test]
+fn testing_an_empty_remote_directory_succeeds() {
+    let temp = tempfile::tempdir().unwrap();
+    let (address, _) = ScriptedFtpServer::spawn(temp.path(), ServerBehavior::default());
+
+    let result =
+        cull_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5));
+
+    assert!(result.is_ok(), "{result:?}");
+}
+
+fn spawn_ssh_server() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binding the SSH listener");
+    let address = listener.local_addr().expect("reading the SSH address");
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                break;
+            };
+            let _ = connection.write_all(b"SSH-2.0-OpenSSH_9.6\r\n");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+    address
+}
+
+#[test]
+fn an_ftp_or_ftps_connection_to_an_ssh_port_says_to_choose_sftp() {
+    let address = spawn_ssh_server();
+
+    for protocol in [Protocol::Ftp, Protocol::Ftps] {
+        let destination = ResolvedDestination {
+            protocol,
+            ..ftp_destination(address, "")
+        };
+
+        let failure =
+            cull_transfer::test_connection(&destination, Duration::from_secs(5)).unwrap_err();
+
+        assert_eq!(
+            failure.to_string(),
+            format!("port {} speaks SSH: choose SFTP", address.port()),
+            "{protocol:?}"
+        );
+    }
+}
+
+#[test]
+fn a_server_that_greets_with_garbage_is_still_a_malformed_response() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                break;
+            };
+            let _ = connection.write_all(b"hello there\r\n");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+
+    let failure =
+        cull_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5))
+            .unwrap_err();
+
+    assert!(
+        failure.to_string().contains("malformed response"),
+        "{failure}"
+    );
+}

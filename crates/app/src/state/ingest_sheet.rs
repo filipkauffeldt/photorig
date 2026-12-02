@@ -304,7 +304,7 @@ fn resolved_as_far_as_it_exists(folder: &Path) -> PathBuf {
     folder
         .ancestors()
         .find_map(|ancestor| {
-            let real = ancestor.canonicalize().ok()?;
+            let real = cull_core::path::canonicalize(ancestor).ok()?;
             Some(real.join(folder.strip_prefix(ancestor).ok()?))
         })
         .unwrap_or_else(|| folder.to_owned())

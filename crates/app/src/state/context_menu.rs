@@ -1,7 +1,7 @@
 use rune::{PointerPress, TextEdit, Tx};
 
 use super::State;
-use crate::state::RecentFolder;
+use crate::state::FolderRow;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FolderMenu {
@@ -72,7 +72,7 @@ impl State {
         self.folder_menu = None;
     }
 
-    pub(crate) fn folder_menu_target(&self) -> Option<RecentFolder> {
+    pub(crate) fn folder_menu_target(&self) -> Option<FolderRow> {
         let menu = self.folder_menu.as_ref()?;
         self.recent_folders.get(menu.position).cloned()
     }

@@ -74,7 +74,7 @@ fn path_choice(
 ) -> El {
     let key = key_of(which);
     let (shown, ink) = match path {
-        Some(path) => (path.display().to_string(), colors().text),
+        Some(path) => (cull_core::path::display_path(path), colors().text),
         None => ("—".to_owned(), colors().dim),
     };
     let remove = remove_label.map(|label| {

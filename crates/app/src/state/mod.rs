@@ -2,6 +2,7 @@ mod actions;
 mod arriving_photos;
 mod closing;
 mod compare;
+mod connection_trust;
 mod context_menu;
 mod counts;
 mod default_upload;
@@ -57,7 +58,7 @@ use crate::voice_memo::VoiceMemos;
 
 pub(crate) use counts::LibraryCounts;
 pub(crate) use filter::Filter;
-pub(crate) use folder::{Folder, RecentFolder, canonical};
+pub(crate) use folder::{Folder, FolderRow, canonical};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
@@ -118,7 +119,8 @@ pub(crate) struct State {
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
-    pub(crate) recent_folders: Vec<RecentFolder>,
+    pub(crate) recent_folders: Vec<FolderRow>,
+    pub(crate) subfolders: Vec<FolderRow>,
     pub(crate) ingest: IngestState,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
@@ -179,6 +181,7 @@ impl State {
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
             recent_folders: Vec::new(),
+            subfolders: Vec::new(),
             ingest: IngestState::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,

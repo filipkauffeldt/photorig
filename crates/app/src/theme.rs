@@ -152,6 +152,7 @@ pub(crate) mod size {
     pub(crate) const HAIRLINE: f32 = 1.0;
 
     pub(crate) const NAV_ROW: f32 = 32.0;
+    pub(crate) const NESTED_INDENT: f32 = 14.0;
     pub(crate) const NAV_RADIUS: f32 = 7.0;
     pub(crate) const ICON: f32 = 16.0;
     pub(crate) const PROGRESS: f32 = 2.0;

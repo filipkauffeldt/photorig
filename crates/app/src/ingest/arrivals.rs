@@ -25,6 +25,16 @@ pub(crate) struct Arrival {
     pub(crate) state: ArrivalState,
 }
 
+impl Arrival {
+    fn is_shown_in(&self, folder: &Path) -> bool {
+        match &self.state {
+            ArrivalState::Landed(record) => record.path.parent() == Some(folder),
+            ArrivalState::Copying | ArrivalState::Failed => self.destination == folder,
+            ArrivalState::Withdrawn => false,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Arrivals {
     in_listing_order: Vec<Arrival>,
@@ -48,13 +58,10 @@ impl Arrivals {
         self.in_listing_order.get_mut(position)
     }
 
-    pub(crate) fn bound_for<'a>(
-        &'a self,
-        destination: &'a Path,
-    ) -> impl Iterator<Item = &'a Arrival> {
+    pub(crate) fn shown_in<'a>(&'a self, folder: &'a Path) -> impl Iterator<Item = &'a Arrival> {
         self.in_listing_order
             .iter()
-            .filter(move |arrival| arrival.destination == destination)
+            .filter(move |arrival| arrival.is_shown_in(folder))
     }
 
     pub(crate) fn withdraw_those_still_copying(&mut self, card: CardId) -> Vec<ArrivalKey> {
@@ -96,10 +103,27 @@ mod tests {
         arrivals.list(copying(1, 10));
 
         let states: Vec<ArrivalState> = arrivals
-            .bound_for(Path::new("/photos"))
+            .shown_in(Path::new("/photos"))
             .map(|arrival| arrival.state.clone())
             .collect();
         assert_eq!(states, [ArrivalState::Copying]);
+    }
+
+    #[test]
+    fn a_landed_photo_is_shown_only_in_the_folder_that_received_it() {
+        let mut arrivals = Arrivals::default();
+        arrivals.list(copying(1, 10));
+        let landed = ImageRecord {
+            path: "/photos/2026-12-01/10.NEF".into(),
+            ..crate::state::tests::record_named("/photos/2026-12-01/10.NEF")
+        };
+        arrivals.get_mut(copying(1, 10).key).unwrap().state =
+            ArrivalState::Landed(Box::new(landed));
+
+        let in_destination = arrivals.shown_in(Path::new("/photos")).count();
+        let in_day_folder = arrivals.shown_in(Path::new("/photos/2026-12-01")).count();
+
+        assert_eq!((in_destination, in_day_folder), (0, 1));
     }
 
     #[test]

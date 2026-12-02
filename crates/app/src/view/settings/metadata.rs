@@ -85,7 +85,7 @@ fn code_file_row(position: usize, file: &Path) -> El {
 
 fn path_text(file: Option<&Path>) -> El {
     let (shown, ink) = match file {
-        Some(file) => (file.display().to_string(), colors().text),
+        Some(file) => (cull_core::path::display_path(file), colors().text),
         None => ("—".to_owned(), colors().dim),
     };
     text(shown)

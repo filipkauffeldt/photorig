@@ -9,8 +9,8 @@ use suppaftp::rustls::pki_types::PrivateKeyDer;
 use suppaftp::rustls::{ServerConfig, ServerConnection, StreamOwned};
 
 use cull_transfer::{
-    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent, UploadJob,
-    UploadQueue, ftps_certificate_fingerprint,
+    Credential, JobId, Protocol, QueueOptions, ResolvedDestination, TrustProblem, UploadEvent,
+    UploadJob, UploadQueue, ftps_certificate_fingerprint, ftps_server_identity, test_connection,
 };
 
 const CONTROL_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -401,4 +401,94 @@ fn a_fingerprint_cannot_be_fetched_for_non_ftps_destinations() {
     };
     let failure = ftps_certificate_fingerprint(&destination, Duration::from_secs(10)).unwrap_err();
     assert!(failure.to_string().contains("FTPS"));
+}
+
+#[test]
+fn a_self_signed_certificate_is_reported_as_not_trusted_and_not_retried() {
+    let directory = tempfile::tempdir().unwrap();
+    let certificate = generate_certificate();
+    let address = spawn_ftps_server(directory.path(), &certificate);
+    let source = upload_source_file(directory.path());
+
+    let (collected, _job) = run_one_upload(&source, ftps_destination(address.port(), None));
+
+    let failure = collected
+        .iter()
+        .find_map(|event| match event {
+            UploadEvent::Failed {
+                reason,
+                trust_problem,
+                ..
+            } => Some((reason.clone(), *trust_problem)),
+            _ => None,
+        })
+        .expect("a Failed event");
+    assert_eq!(
+        failure,
+        (
+            "the certificate of 127.0.0.1 is not trusted".to_owned(),
+            Some(TrustProblem::CertificateNotTrusted)
+        )
+    );
+    assert_eq!(
+        collected
+            .iter()
+            .filter(|event| matches!(event, UploadEvent::Retrying { .. }))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn the_untrusted_servers_identity_names_its_fingerprint_subject_and_issuer() {
+    let directory = tempfile::tempdir().unwrap();
+    let certificate = generate_certificate();
+    let address = spawn_ftps_server(directory.path(), &certificate);
+
+    let identity = ftps_server_identity(
+        &ftps_destination(address.port(), None),
+        Duration::from_secs(10),
+    )
+    .unwrap();
+
+    assert_eq!(identity.fingerprint, certificate.fingerprint);
+    assert_eq!(identity.subject.as_deref(), Some("rcgen self signed cert"));
+    assert_eq!(identity.issuer, identity.subject);
+}
+
+#[test]
+fn trusting_the_shown_fingerprint_lets_the_connection_test_pass() {
+    let directory = tempfile::tempdir().unwrap();
+    let certificate = generate_certificate();
+    let address = spawn_ftps_server(directory.path(), &certificate);
+    let untrusted = ftps_destination(address.port(), None);
+    let refusal = test_connection(&untrusted, Duration::from_secs(10)).unwrap_err();
+    assert_eq!(
+        refusal.trust_problem(),
+        Some(TrustProblem::CertificateNotTrusted)
+    );
+    let shown = ftps_server_identity(&untrusted, Duration::from_secs(10)).unwrap();
+
+    let pinned = ftps_destination(address.port(), Some(shown.fingerprint));
+
+    assert!(test_connection(&pinned, Duration::from_secs(10)).is_ok());
+}
+
+#[test]
+fn a_certificate_that_changed_after_pinning_is_reported_as_changed() {
+    let directory = tempfile::tempdir().unwrap();
+    let certificate = generate_certificate();
+    let address = spawn_ftps_server(directory.path(), &certificate);
+    let old_pin = generate_certificate().fingerprint;
+
+    let refusal = test_connection(
+        &ftps_destination(address.port(), Some(old_pin)),
+        Duration::from_secs(10),
+    )
+    .unwrap_err();
+
+    assert_eq!(
+        refusal.trust_problem(),
+        Some(TrustProblem::CertificateChanged)
+    );
 }

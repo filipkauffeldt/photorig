@@ -80,9 +80,15 @@ fn an_editor_that_cannot_start_is_reported() {
 }
 
 #[test]
-fn a_folder_opens_with_the_photos_of_its_date_subfolders() {
+fn a_folder_opens_with_only_its_own_photos_and_its_subfolders_open_from_the_sidebar() {
     let shoot = tempfile::tempdir().unwrap();
-    for (name, second) in [("2026-12-01/a.jpg", "00"), ("2026-12-02/b.jpg", "01")] {
+    for (name, second) in [
+        ("top.jpg", "00"),
+        ("2026-12-01/a.jpg", "01"),
+        ("2026-12-02/b.jpg", "02"),
+        ("2026-12-02/c.jpg", "03"),
+        ("Export/e.jpg", "04"),
+    ] {
         let path = shoot.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let taken = format!("2026:12:01 10:00:{second}");
@@ -96,5 +102,76 @@ fn a_folder_opens_with_the_photos_of_its_date_subfolders() {
     });
     app.settle();
 
-    assert_eq!(app.visible_names(), ["a.jpg", "b.jpg"]);
+    assert_eq!(app.visible_names(), ["top.jpg"]);
+    let subfolders: Vec<(String, usize)> = app
+        .state()
+        .subfolders
+        .iter()
+        .map(|subfolder| (subfolder.name.clone(), subfolder.photo_count))
+        .collect();
+    assert_eq!(
+        subfolders,
+        [
+            ("2026-12-01".to_owned(), 1),
+            ("2026-12-02".to_owned(), 2),
+            ("Export".to_owned(), 1)
+        ]
+    );
+
+    app.click("subfolder1");
+
+    assert_eq!(app.visible_names(), ["b.jpg", "c.jpg"]);
+    assert!(app.state().subfolders.is_empty());
+}
+
+#[test]
+fn a_folder_without_subfolders_lists_none() {
+    let folder = photo_folder(TWO_PHOTOS);
+
+    let app = open(&folder);
+
+    assert!(app.state().subfolders.is_empty());
+}
+
+fn raw_with_jpeg_folder(jpeg_name: &str) -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    let raw = crate::facts::tests::exif_tiff("NIKON D5", "2026:12:01 10:00:00", 1);
+    std::fs::write(folder.path().join("ND5_0829.NEF"), raw).unwrap();
+    let jpeg = jpeg_taken_with("NIKON D5", "2026:12:01 10:00:00", 1);
+    std::fs::write(folder.path().join(jpeg_name), jpeg).unwrap();
+    folder
+}
+
+#[test]
+fn a_raw_and_its_jpeg_open_as_one_cell_whatever_the_case_of_the_extension() {
+    for jpeg_name in ["ND5_0829.jpg", "ND5_0829.JPG", "ND5_0829.jpeg"] {
+        let folder = raw_with_jpeg_folder(jpeg_name);
+
+        let app = open(&folder);
+
+        assert_eq!(app.visible_names(), ["ND5_0829.NEF"], "{jpeg_name}");
+        assert_eq!(
+            app.state().records[0].companion,
+            Some(folder.path().join(jpeg_name)),
+            "{jpeg_name}"
+        );
+    }
+}
+
+#[test]
+fn marks_on_a_pair_go_to_its_one_cell_and_come_back_on_reopening() {
+    let folder = raw_with_jpeg_folder("ND5_0829.jpg");
+    let mut app = open(&folder);
+
+    app.type_text("3");
+    app.runtime.update(|state, _| state.save_before_closing());
+
+    let sidecar = std::fs::read_to_string(folder.path().join("ND5_0829.xmp")).unwrap();
+    assert!(sidecar.contains("<xmp:Rating>3</xmp:Rating>"), "{sidecar}");
+    assert!(!folder.path().join("ND5_0829.jpg.xmp").exists());
+    let mut reopened = open(&folder);
+    reopened.wait_until("the saved rating", |state| {
+        state.records[0].rating == cull_core::Rating(3)
+    });
+    assert_eq!(reopened.visible_names(), ["ND5_0829.NEF"]);
 }

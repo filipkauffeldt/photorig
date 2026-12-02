@@ -49,6 +49,31 @@ pub fn remember_host_key(store: &Path, host: &str, port: u16, key: &PublicKey) -
     append_host_key(store, host, port, key)
 }
 
+pub fn trusted_fingerprint(store: Option<&Path>, host: &str, port: u16) -> Result<Option<String>> {
+    let store = store_or_default(store)?;
+    let keys = remembered_keys(&store, host, port)?;
+    Ok(keys.first().map(fingerprint_of))
+}
+
+pub fn trust_presented_key(
+    store: Option<&Path>,
+    host: &str,
+    port: u16,
+    presented_key_in_openssh_form: &str,
+) -> Result<()> {
+    let store = store_or_default(store)?;
+    let key = PublicKey::from_openssh(presented_key_in_openssh_form)
+        .map_err(|failure| invalid_store(&store, failure))?;
+    replace_host_key(&store, host, port, &key)
+}
+
+fn store_or_default(store: Option<&Path>) -> Result<PathBuf> {
+    store
+        .map(Path::to_path_buf)
+        .or_else(path_in_config_directory)
+        .ok_or(TransferError::KnownHostsStoreUnavailable)
+}
+
 pub fn forget_host(store: &Path, host: &str, port: u16) -> Result<bool> {
     let _write_guard = lock_store_writes()?;
     remove_entries_for(store, host, port)

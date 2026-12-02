@@ -1,4 +1,5 @@
 mod culling;
+mod destinations;
 mod filters;
 mod folders;
 #[path = "ftp_server.rs"]
@@ -42,6 +43,7 @@ fn launch(options: Options) -> Harness {
 }
 
 fn launch_with_config(options: Options, config: TempDir) -> Harness {
+    cull_transfer::keychain::use_in_memory_store();
     let options = Options {
         config_directory: Some(config.path().to_owned()),
         ..options

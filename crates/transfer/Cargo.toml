@@ -12,15 +12,29 @@ serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 dirs = "7"
-keyring = "4"
+keyring-core = "1"
 russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "4.0"
 sha2 = "0.11"
 suppaftp = { version = "13", features = ["rustls-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util"] }
 webpki-roots = "1"
+x509-parser = { version = "0.18", default-features = false }
+
+[features]
+in-memory-keychain = ["keyring-core/sample"]
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [dev-dependencies]
+keyring-core = { version = "1", features = ["sample"] }
 rand = "0.10"
 rcgen = "0.14"
 tempfile = "3"

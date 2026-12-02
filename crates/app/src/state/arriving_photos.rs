@@ -33,14 +33,24 @@ impl State {
         key: ArrivalKey,
         record: ImageRecord,
         preview_jpeg: Option<Vec<u8>>,
+        transaction: &mut Tx,
     ) {
         let Some(arrival) = self.ingest.arrivals.get_mut(key) else {
             return;
         };
         arrival.state = ArrivalState::Landed(Box::new(record.clone()));
+        let destination = arrival.destination.clone();
+        if self.is_following_into_the_receiving_folder(&destination, &record) {
+            self.follow_into_the_receiving_folder(&record, preview_jpeg, transaction);
+            return;
+        }
         let bound = self.ingest.record_of_arrival.get(&key).copied();
         let belongs_here = (self.folder.path.as_deref())
             .is_some_and(|folder| library::lists(folder, &record.path));
+        if let (Some(placeholder), false) = (bound, belongs_here) {
+            self.placeholders.set(placeholder, Placeholder::Withdrawn);
+            return;
+        }
         let index = match (bound, self.index_of_path(&record.path)) {
             (Some(placeholder), Some(listed)) if placeholder != listed => {
                 self.placeholders.set(placeholder, Placeholder::Withdrawn);
@@ -52,6 +62,36 @@ impl State {
         };
         self.ingest.record_of_arrival.insert(key, index);
         self.fill_record(index, record, preview_jpeg);
+    }
+
+    fn is_following_into_the_receiving_folder(
+        &self,
+        destination: &Path,
+        record: &ImageRecord,
+    ) -> bool {
+        let shows_destination = self.folder.path.as_deref() == Some(destination);
+        let received_below_it = record
+            .path
+            .parent()
+            .is_some_and(|folder| folder != destination);
+        self.ingest.follows_arrivals && shows_destination && received_below_it
+    }
+
+    fn follow_into_the_receiving_folder(
+        &mut self,
+        record: &ImageRecord,
+        preview_jpeg: Option<Vec<u8>>,
+        transaction: &mut Tx,
+    ) {
+        let Some(receiving_folder) = record.path.parent() else {
+            return;
+        };
+        self.open_folder(receiving_folder, transaction);
+        self.ingest.follows_arrivals = true;
+        if let (Some(preview), Some(index)) = (preview_jpeg, self.index_of_path(&record.path)) {
+            self.loader
+                .offer_preview(index, preview, record.orientation);
+        }
     }
 
     fn fill_record(&mut self, index: usize, landed: ImageRecord, preview_jpeg: Option<Vec<u8>>) {
@@ -129,7 +169,7 @@ impl State {
         let Some(folder) = self.folder.path.clone() else {
             return;
         };
-        let arrivals: Vec<Arrival> = self.ingest.arrivals.bound_for(&folder).cloned().collect();
+        let arrivals: Vec<Arrival> = self.ingest.arrivals.shown_in(&folder).cloned().collect();
         if arrivals.is_empty() {
             return;
         }

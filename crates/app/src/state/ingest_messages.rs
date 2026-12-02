@@ -21,7 +21,7 @@ impl State {
         let place = self.place_to_keep_while_photos_arrive();
         let mut grid_changed = false;
         for message in messages {
-            grid_changed |= self.apply_ingest_message(message);
+            grid_changed |= self.apply_ingest_message(message, transaction);
         }
         if grid_changed {
             self.reorder(transaction);
@@ -56,9 +56,9 @@ impl State {
         }
     }
 
-    fn apply_ingest_message(&mut self, message: IngestMessage) -> bool {
+    fn apply_ingest_message(&mut self, message: IngestMessage, transaction: &mut Tx) -> bool {
         match message {
-            IngestMessage::Copy(event) => return self.apply_copy_event(event),
+            IngestMessage::Copy(event) => return self.apply_copy_event(event, transaction),
             IngestMessage::CardRejected { card, reason } => {
                 self.reject_card(card, "Card not ingested", reason)
             }
@@ -90,7 +90,7 @@ impl State {
         }
     }
 
-    fn apply_copy_event(&mut self, event: IngestEvent) -> bool {
+    fn apply_copy_event(&mut self, event: IngestEvent, transaction: &mut Tx) -> bool {
         match event {
             IngestEvent::CardListed {
                 card,
@@ -109,7 +109,7 @@ impl State {
                     card,
                     photo: record.id,
                 };
-                self.land(key, record, preview_jpeg);
+                self.land(key, record, preview_jpeg, transaction);
             }
             IngestEvent::FileSkipped { card, id, .. } => {
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Withdrawn);

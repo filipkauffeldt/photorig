@@ -27,29 +27,30 @@ impl Folder {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RecentFolder {
+pub(crate) struct FolderRow {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     pub(crate) photo_count: usize,
 }
 
 pub(crate) fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+    cull_core::path::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
 fn shortened_below_home(path: &Path) -> String {
     let below_home = dirs::home_dir().and_then(|home| path.strip_prefix(home).ok());
     match below_home {
         Some(below) => format!("~/{}", below.display()),
-        None => path.display().to_string(),
+        None => cull_core::path::display_path(path),
     }
 }
 
-fn describe_recent(path: &Path) -> Option<RecentFolder> {
-    let photo_count = library::items_in_folder(path).ok()?.len();
-    Some(RecentFolder {
-        path: path.to_owned(),
-        name: library::file_name(path),
+fn describe_folder(path: &Path) -> Option<FolderRow> {
+    let path = cull_core::path::without_verbatim_prefix(path);
+    let photo_count = library::items_in_folder(&path).ok()?.len();
+    Some(FolderRow {
+        name: library::file_name(&path),
+        path,
         photo_count,
     })
 }
@@ -89,8 +90,18 @@ impl State {
             .settings
             .recent_folders
             .iter()
-            .filter_map(|path| describe_recent(path))
+            .filter_map(|path| describe_folder(path))
             .collect();
+    }
+
+    pub(crate) fn refresh_subfolders(&mut self) {
+        self.subfolders = match &self.folder.path {
+            Some(open_folder) => library::subfolders_of(open_folder)
+                .iter()
+                .filter_map(|subfolder| describe_folder(subfolder))
+                .collect(),
+            None => Vec::new(),
+        };
     }
 
     fn try_open_folder(&mut self, path: &Path, transaction: &mut Tx) -> Result<(), AppError> {
@@ -99,6 +110,7 @@ impl State {
         self.replace_photos(&items);
         self.folder = Folder::at(path);
         self.remember_current_folder();
+        self.refresh_subfolders();
         self.read_metadata_of_the_new_photos();
         self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);

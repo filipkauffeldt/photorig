@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ResolvedDestination;
+use crate::{ResolvedDestination, TrustProblem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct JobId(pub u64);
@@ -31,6 +31,8 @@ pub enum UploadEvent {
         job: JobId,
         file_name: String,
         reason: String,
+        #[serde(default)]
+        trust_problem: Option<TrustProblem>,
     },
     Retrying {
         job: JobId,

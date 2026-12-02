@@ -1,4 +1,4 @@
-use cull_transfer::{DestinationPreset, Protocol};
+use cull_transfer::{DestinationPreset, Protocol, TrustProblem, fingerprint_in_groups};
 use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, IconButton, IconButtonVariant, NumberField, SegmentedControl, Switch,
@@ -10,6 +10,8 @@ use super::setting_row;
 use crate::state::{ConnectionTest, State};
 use crate::theme::{self, colors, kit, size, space, type_};
 
+const GROUP_LENGTH: usize = 4;
+const GROUPS_PER_ROW: usize = 8;
 const PROTOCOLS: [Protocol; 3] = [Protocol::Ftp, Protocol::Ftps, Protocol::Sftp];
 
 pub(super) fn upload_settings(state: &State) -> El {
@@ -135,7 +137,9 @@ fn editor(state: &State) -> Option<El> {
             .child(setting_row("Passive", passive_switch(state)))
             .child(setting_row("Auto-send tagged", auto_send_switch(state)))
             .child(setting_row("XMP sidecar", sidecar_switch(state)))
+            .children(pinned_row(state))
             .child(test_row(state))
+            .children(trust_block(state))
             .child(editor_buttons()),
     )
 }
@@ -326,7 +330,10 @@ fn test_result(state: &State) -> El {
     let (shown, ink) = match &state.settings_window.upload.draft.test {
         ConnectionTest::Idle => return el(),
         ConnectionTest::Running => ("testing…".to_owned(), colors().dim),
-        ConnectionTest::Connected => ("connected".to_owned(), colors().text),
+        ConnectionTest::Connected(_) => ("connected".to_owned(), colors().text),
+        ConnectionTest::Untrusted(prompt) => {
+            (trust_headline(prompt.problem).to_owned(), colors().text)
+        }
         ConnectionTest::Failed(reason) => (reason.clone(), colors().text),
     };
     text(shown)
@@ -334,8 +341,117 @@ fn test_result(state: &State) -> El {
         .grow(1.0)
         .min_w(0.0)
         .truncate()
-        .font(type_::MONO)
+        .font(type_::BODY)
         .color(ink)
+}
+
+fn trust_headline(problem: TrustProblem) -> &'static str {
+    match problem {
+        TrustProblem::CertificateNotTrusted => "Certificate not trusted",
+        TrustProblem::CertificateChanged => "Certificate changed",
+        TrustProblem::HostKeyChanged => "Host key changed",
+    }
+}
+
+fn pinned_row(state: &State) -> Option<El> {
+    let draft = &state.settings_window.upload.draft;
+    let is_pinned = draft.protocol == Protocol::Ftps && draft.pinned_certificate.is_some();
+    if !is_pinned {
+        return None;
+    }
+    let forget = Button::new("Forget")
+        .variant(ButtonVariant::Ghost)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.forget_pinned_certificate();
+        })
+        .build(kit())
+        .key("preset-forget-pin");
+    let pinned = row()
+        .grow(1.0)
+        .center_y()
+        .child(text("Pinned").font(type_::BODY).color(colors().text))
+        .child(spacer())
+        .child(forget);
+    Some(setting_row("Certificate", pinned))
+}
+
+fn trust_block(state: &State) -> Option<El> {
+    let (identity, trusting) = match &state.settings_window.upload.draft.test {
+        ConnectionTest::Untrusted(prompt) => (&prompt.identity, true),
+        ConnectionTest::Connected(Some(host_key)) => (host_key, false),
+        _ => return None,
+    };
+    let fingerprint = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::XXS)
+        .children(
+            fingerprint_rows(&identity.fingerprint)
+                .into_iter()
+                .map(|line| text(line).font(type_::BODY).color(colors().text)),
+        )
+        .children(identity_detail("Subject", identity.subject.as_deref()))
+        .children(identity_detail("Issuer", identity.issuer.as_deref()));
+    let label = match trusting {
+        true => "Fingerprint",
+        false => "Host key",
+    };
+    let trust = trusting.then(trust_button);
+    Some(
+        col()
+            .key("preset-identity")
+            .w_full()
+            .gap(space::M)
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::L)
+                    .child(
+                        el().w(size::SETTINGS_LABEL)
+                            .child(text(label).font(type_::BODY).color(colors().muted)),
+                    )
+                    .child(fingerprint),
+            )
+            .children(trust.map(|button| row().w_full().child(spacer()).child(button))),
+    )
+}
+
+fn identity_detail(label: &'static str, value: Option<&str>) -> Option<El> {
+    value.map(|value| {
+        row()
+            .gap(space::M)
+            .child(text(label).font(type_::BODY).color(colors().muted))
+            .child(
+                text(value.to_owned())
+                    .min_w(0.0)
+                    .truncate()
+                    .font(type_::BODY)
+                    .color(colors().text),
+            )
+    })
+}
+
+fn trust_button() -> El {
+    Button::new("Trust")
+        .variant(ButtonVariant::Contrast)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.trust_the_shown_identity();
+        })
+        .build(kit())
+        .key("preset-trust")
+}
+
+fn fingerprint_rows(fingerprint: &str) -> Vec<String> {
+    let digits = fingerprint
+        .split_once(':')
+        .map_or(fingerprint, |(_, rest)| rest);
+    let groups = fingerprint_in_groups(digits, GROUP_LENGTH);
+    groups
+        .chunks(GROUPS_PER_ROW)
+        .map(|row_of_groups| row_of_groups.join(" "))
+        .collect()
 }
 
 fn editor_buttons() -> El {
@@ -362,4 +478,27 @@ fn editor_buttons() -> El {
         .child(spacer())
         .child(cancel)
         .child(save)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hex_fingerprint_reads_in_two_rows_of_eight_groups_of_four() {
+        let fingerprint = "a3f5c9e1b2d4f607".repeat(4);
+
+        let rows = fingerprint_rows(&fingerprint);
+
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], "a3f5 c9e1 b2d4 f607 a3f5 c9e1 b2d4 f607");
+    }
+
+    #[test]
+    fn a_host_key_fingerprint_drops_its_algorithm_prefix_and_reads_in_groups() {
+        let rows = fingerprint_rows("SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG");
+
+        assert_eq!(rows[0], "abcd efgh ijkl mnop qrst uvwx yz01 2345");
+        assert_eq!(rows[1], "6789 ABCD EFG");
+    }
 }

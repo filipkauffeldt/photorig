@@ -8,6 +8,8 @@ mod jpeg;
 mod paste;
 mod paths;
 mod photo;
+#[cfg(test)]
+mod rating_reading_tests;
 mod template;
 mod variables;
 mod xml;

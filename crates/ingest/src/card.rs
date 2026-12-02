@@ -1,7 +1,7 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use cull_core::CardId;
+use cull_core::path::{canonicalize, drive_designator};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::IngestError;
@@ -17,7 +17,7 @@ pub struct Card {
 
 impl Card {
     pub fn open(path: &Path) -> Result<Self, IngestError> {
-        let root = fs::canonicalize(path)
+        let root = canonicalize(path)
             .ok()
             .filter(|root| root.is_dir())
             .ok_or_else(|| IngestError::NotAFolder(path.to_owned()))?;
@@ -48,11 +48,16 @@ impl Card {
     }
 
     pub(crate) fn from_volume(volume: &MountedVolume) -> Self {
-        let label = folder_name(&volume.mount_point);
+        let mount_name = folder_name(&volume.mount_point);
         let identity = match &volume.filesystem_uuid {
             Some(uuid) => format!("volume:{uuid}"),
-            None => format!("volume:{label}:{}", volume.capacity),
+            None => format!("volume:{mount_name}:{}", volume.capacity),
         };
+        let label = volume_label(
+            volume.volume_label.as_deref(),
+            &volume.mount_point,
+            &mount_name,
+        );
         Self::new(identity, label, volume.mount_point.clone())
     }
 
@@ -72,9 +77,65 @@ impl Card {
     }
 }
 
+fn volume_label(volume_name: Option<&str>, mount_point: &Path, mount_name: &str) -> String {
+    match (volume_name, drive_designator(mount_point)) {
+        (Some(name), Some(drive)) => format!("{name} ({drive})"),
+        (None, Some(drive)) => drive,
+        (Some(name), None) => name.to_owned(),
+        (None, None) => mount_name.to_owned(),
+    }
+}
+
 fn folder_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn windows_volume(label: Option<&str>) -> MountedVolume {
+        MountedVolume {
+            mount_point: PathBuf::from(r"D:\"),
+            filesystem_uuid: None,
+            volume_label: label.map(str::to_owned),
+            file_system: "exFAT".to_owned(),
+            capacity: 128_000_000_000,
+        }
+    }
+
+    #[test]
+    fn a_windows_card_is_named_by_its_volume_label_then_its_drive() {
+        let card = Card::from_volume(&windows_volume(Some("NIKON D5")));
+
+        assert_eq!(card.label(), "NIKON D5 (D:)");
+    }
+
+    #[test]
+    fn a_windows_card_without_a_label_is_named_by_its_drive() {
+        let card = Card::from_volume(&windows_volume(None));
+
+        assert_eq!(card.label(), "D:");
+    }
+
+    #[test]
+    fn a_card_mounted_in_a_folder_is_named_by_the_folder() {
+        let volume = MountedVolume {
+            mount_point: PathBuf::from("/media/filip/NIKON D5"),
+            ..windows_volume(None)
+        };
+
+        assert_eq!(Card::from_volume(&volume).label(), "NIKON D5");
+    }
+
+    #[test]
+    fn a_card_keeps_its_identity_when_its_label_changes() {
+        let labelled = Card::from_volume(&windows_volume(Some("NIKON D5")));
+        let unlabelled = Card::from_volume(&windows_volume(None));
+
+        assert_eq!(labelled.id(), unlabelled.id());
+    }
 }

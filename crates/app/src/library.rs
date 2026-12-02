@@ -86,17 +86,7 @@ impl Item {
 }
 
 pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
-    let (mut image_files, mut voice_memos) = list_images_and_voice_memos(folder)?;
-    for subfolder in immediate_subfolders(folder) {
-        match list_images_and_voice_memos(&subfolder) {
-            Ok((images, memos)) => {
-                image_files.extend(images);
-                voice_memos.extend(memos);
-            }
-            Err(error) => eprintln!("{}", crate::error::describe(&error)),
-        }
-    }
-    image_files.sort();
+    let (image_files, voice_memos) = list_images_and_voice_memos(folder)?;
     Ok(attach_voice_memos(
         pair_jpegs_with_raws(image_files),
         voice_memos,
@@ -104,8 +94,7 @@ pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
 }
 
 pub(crate) fn lists(folder: &Path, file: &Path) -> bool {
-    let beside = file.parent();
-    beside == Some(folder) || beside.and_then(Path::parent) == Some(folder)
+    file.parent() == Some(folder)
 }
 
 pub(crate) fn file_name(path: &Path) -> String {
@@ -115,16 +104,18 @@ pub(crate) fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn immediate_subfolders(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn subfolders_of(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
-    entries
+    let mut subfolders: Vec<PathBuf> = entries
         .flatten()
         .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.path())
-        .collect()
+        .collect();
+    subfolders.sort();
+    subfolders
 }
 
 fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
@@ -147,9 +138,9 @@ fn is_wav(path: &Path) -> bool {
 }
 
 fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> {
-    let mut memo_by_basename: HashMap<PathBuf, PathBuf> = voice_memos
+    let mut memo_by_basename: HashMap<PairingKey, PathBuf> = voice_memos
         .into_iter()
-        .map(|memo| (memo.with_extension(""), memo))
+        .map(|memo| (pairing_key(&memo), memo))
         .collect();
     items
         .into_iter()
@@ -157,7 +148,7 @@ fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> 
             Item::File {
                 path, companion, ..
             } => Item::File {
-                voice_memo: memo_by_basename.remove(&path.with_extension("")),
+                voice_memo: memo_by_basename.remove(&pairing_key(&path)),
                 path,
                 companion,
             },
@@ -171,17 +162,33 @@ fn is_raw(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("nef"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PairingKey {
+    folder: Option<PathBuf>,
+    lowercase_stem: String,
+}
+
+fn pairing_key(path: &Path) -> PairingKey {
+    PairingKey {
+        folder: path.parent().map(Path::to_owned),
+        lowercase_stem: path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_lowercase())
+            .unwrap_or_default(),
+    }
+}
+
 fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
     let (jpegs, raws): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|path| is_jpeg(path));
-    let mut jpeg_by_basename: HashMap<PathBuf, PathBuf> = jpegs
+    let mut jpeg_by_basename: HashMap<PairingKey, PathBuf> = jpegs
         .into_iter()
-        .map(|jpeg| (jpeg.with_extension(""), jpeg))
+        .map(|jpeg| (pairing_key(&jpeg), jpeg))
         .collect();
     let mut items: Vec<Item> = raws
         .into_iter()
         .map(|raw| Item::File {
-            companion: jpeg_by_basename.remove(&raw.with_extension("")),
+            companion: jpeg_by_basename.remove(&pairing_key(&raw)),
             path: raw,
             voice_memo: None,
         })
@@ -258,37 +265,109 @@ mod tests {
         assert_eq!(items[0].voice_memo(), None);
     }
 
+    fn touch(folder: &Path, relative: &str) {
+        let path = folder.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"").unwrap();
+    }
+
     #[test]
-    fn lists_photos_of_the_immediate_subfolders_but_not_hidden_or_deeper_ones() {
+    fn lists_only_the_photos_directly_in_the_folder() {
         let folder = tempfile::tempdir().unwrap();
-        for name in ["top.jpg", "2026-12-01/day.NEF", "2026-12-01/day.WAV"] {
-            let path = folder.path().join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, b"").unwrap();
-        }
-        for name in ["2026-12-01/deeper/deep.jpg", ".hidden/secret.jpg"] {
-            let path = folder.path().join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, b"").unwrap();
+        for name in [
+            "top.jpg",
+            "2026-12-01/day.NEF",
+            "2026-12-01/day.WAV",
+            "Export/final.jpg",
+            ".hidden/secret.jpg",
+        ] {
+            touch(folder.path(), name);
         }
 
         let items = items_in_folder(folder.path()).unwrap();
 
         let names: Vec<String> = items.iter().map(Item::name).collect();
-        assert_eq!(names, ["day.NEF", "top.jpg"]);
+        assert_eq!(names, ["top.jpg"]);
+        assert_eq!(items[0].voice_memo(), None);
+    }
+
+    #[test]
+    fn a_raw_and_its_jpeg_are_one_item_whatever_the_case_of_their_names() {
+        for (raw, jpeg) in [
+            ("ND5_0829.NEF", "ND5_0829.jpg"),
+            ("ND5_0829.NEF", "ND5_0829.JPG"),
+            ("ND5_0829.NEF", "ND5_0829.jpeg"),
+            ("ND5_0829.NEF", "ND5_0829.Jpeg"),
+            ("ND5_0829.nef", "ND5_0829.JPEG"),
+            ("ND5_0829.NEF", "nd5_0829.jpg"),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            touch(folder.path(), raw);
+            touch(folder.path(), jpeg);
+
+            let items = items_in_folder(folder.path()).unwrap();
+
+            assert_eq!(items.len(), 1, "{raw} + {jpeg}");
+            assert_eq!(items[0].name(), raw);
+            assert_eq!(items[0].companion(), Some(folder.path().join(jpeg)));
+        }
+    }
+
+    #[test]
+    fn a_jpeg_in_another_folder_does_not_pair_with_a_raw() {
+        let folder = tempfile::tempdir().unwrap();
+        touch(folder.path(), "ND5_0829.NEF");
+        touch(folder.path(), "Export/ND5_0829.jpg");
+
+        let items = items_in_folder(folder.path()).unwrap();
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].companion(), None);
+    }
+
+    #[test]
+    fn a_voice_memo_attaches_to_its_photo_whatever_the_case_of_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        touch(folder.path(), "ND5_0829.NEF");
+        touch(folder.path(), "nd5_0829.WAV");
+
+        let items = items_in_folder(folder.path()).unwrap();
+
         assert_eq!(
             items[0].voice_memo(),
-            Some(folder.path().join("2026-12-01/day.WAV"))
+            Some(folder.path().join("nd5_0829.WAV"))
         );
     }
 
     #[test]
-    fn a_folder_lists_files_in_it_and_in_its_subfolders() {
+    fn names_the_visible_subfolders_in_order() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "2026-12-02/b.jpg",
+            "2026-12-01/a.jpg",
+            ".hidden/c.jpg",
+            "top.jpg",
+        ] {
+            touch(folder.path(), name);
+        }
+
+        let subfolders = subfolders_of(folder.path());
+
+        assert_eq!(
+            subfolders,
+            [
+                folder.path().join("2026-12-01"),
+                folder.path().join("2026-12-02")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_lists_the_files_in_it_and_not_those_in_its_subfolders() {
         let folder = Path::new("/photos");
 
         assert!(lists(folder, Path::new("/photos/a.NEF")));
-        assert!(lists(folder, Path::new("/photos/2026-12-01/a.NEF")));
-        assert!(!lists(folder, Path::new("/photos/2026-12-01/deeper/a.NEF")));
+        assert!(!lists(folder, Path::new("/photos/2026-12-01/a.NEF")));
         assert!(!lists(folder, Path::new("/elsewhere/a.NEF")));
     }
 
