@@ -31,6 +31,31 @@ fn describe_nef(info: &NefInfo) -> ShootingInfo {
             .capture_time
             .map(|taken| taken.format("%Y-%m-%d %H:%M:%S%.f").to_string()),
         camera: info.camera.model.clone(),
-        lens: None,
+        lens: info.lens.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cull_core::{CameraInfo, Orientation};
+
+    use super::*;
+
+    fn nef_info_with(lens: Option<&str>) -> NefInfo {
+        NefInfo {
+            capture_time: None,
+            camera: CameraInfo::default(),
+            orientation: Orientation::Normal,
+            lens: lens.map(str::to_owned),
+            previews: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_lens_row_shows_the_lens_the_file_names() {
+        let info = describe_nef(&nef_info_with(Some("24-70mm f/2.8")));
+
+        assert_eq!(info.lens.as_deref(), Some("24-70mm f/2.8"));
+        assert_eq!(describe_nef(&nef_info_with(None)).lens, None);
     }
 }
