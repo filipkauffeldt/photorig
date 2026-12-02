@@ -61,6 +61,29 @@ fn modification_time(path: &Path) -> Option<NaiveDateTime> {
     Some(DateTime::<Local>::from(modified).naive_local())
 }
 
+pub(crate) fn metadata_after_template(
+    existing: PhotoMetadata,
+    applied: TemplateApplication,
+) -> PhotoMetadata {
+    let mut metadata = PhotoMetadata {
+        fields: applied.fields,
+        ..existing
+    };
+    if let Some(rating) = applied.rating {
+        metadata.set_rating(Rating(rating));
+    }
+    if let Some(label) = applied.label {
+        metadata.set_label(Some(label));
+    }
+    if let Some(tagged) = applied.tagged {
+        metadata.tagged = tagged;
+    }
+    if let Some(contact_info) = applied.preserved_xmp {
+        metadata.creator_contact_info = Some(contact_info);
+    }
+    metadata
+}
+
 #[cfg(test)]
 mod tests {
     use cull_meta::FieldMode;
@@ -104,27 +127,4 @@ mod tests {
             assert_eq!(fields.city.as_deref(), Some("Leipzig"));
         }
     }
-}
-
-pub(crate) fn metadata_after_template(
-    existing: PhotoMetadata,
-    applied: TemplateApplication,
-) -> PhotoMetadata {
-    let mut metadata = PhotoMetadata {
-        fields: applied.fields,
-        ..existing
-    };
-    if let Some(rating) = applied.rating {
-        metadata.set_rating(Rating(rating));
-    }
-    if let Some(label) = applied.label {
-        metadata.set_label(Some(label));
-    }
-    if let Some(tagged) = applied.tagged {
-        metadata.tagged = tagged;
-    }
-    if let Some(contact_info) = applied.preserved_xmp {
-        metadata.creator_contact_info = Some(contact_info);
-    }
-    metadata
 }

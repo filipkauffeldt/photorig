@@ -23,7 +23,7 @@ impl State {
 
     pub(crate) fn choose_send_copy_folder(&mut self, slot: DraftSlot, transaction: &mut Tx) {
         self.choose_send_folder("Copy folder", slot, transaction, |draft, folder| {
-            draft.save_copy_folder = rune::TextEdit::new(&folder.display().to_string());
+            draft.save_copy_folder = rune::TextEdit::new(folder.display().to_string());
         });
     }
 

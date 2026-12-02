@@ -1,11 +1,11 @@
 use cull_core::Rating;
 use cull_transfer::{
-    AuthMethod, Credential, DestinationPreset, Protocol, ResolvedDestination, UploadJob,
+    AuthMethod, Credential, DestinationPreset, IfExists, Protocol, ResolvedDestination, UploadJob,
 };
 use rune::Key;
 
 use super::*;
-use crate::send::SendOptions;
+use crate::send::{SendOptions, Transmit};
 use crate::state::{Overlay, QueuedUpload, UploadMark, UploadPhase};
 
 fn raw_pair_folder() -> TempDir {
@@ -204,7 +204,7 @@ fn the_uploads_panel_follows_queue_events() {
     app.runtime.update(|state, _| {
         for (photo, name) in [(0, "a.jpg"), (1, "b.jpg")] {
             state.uploads.enqueue(QueuedUpload {
-                photo: photo,
+                photo,
                 job: UploadJob {
                     local_path: folder.path().join(name),
                     destination: password_destination(server.address),
@@ -788,4 +788,97 @@ impl Harness {
         });
         self.settle();
     }
+}
+
+#[test]
+fn a_send_applies_the_options_saved_for_the_destination() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+    let logs = tempfile::tempdir().unwrap();
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        jpeg_quality: 70,
+        rename_template: "match-{seq:3}".into(),
+        next_sequence: 5,
+        save_copy: true,
+        upload_log_folder: Some(logs.path().to_owned()),
+        ..SendOptions::default()
+    };
+
+    app.runtime.update(|state, _| {
+        state.select_several(vec![0, 1]);
+        state.send_selection(
+            password_destination(server.address),
+            "agency",
+            options,
+            false,
+        );
+    });
+    app.wait_until("both photos sent", |state| {
+        state.uploads.jobs().len() == 2
+            && state
+                .uploads
+                .jobs()
+                .iter()
+                .all(|job| job.phase == UploadPhase::Succeeded)
+    });
+
+    let incoming = server_root.path().join("incoming");
+    for name in ["match-005.jpg", "match-006.jpg"] {
+        let uploaded = std::fs::read(incoming.join(name)).unwrap();
+        assert!(cull_preview::decode_jpeg(&uploaded, None).is_ok(), "{name}");
+        assert_eq!(
+            std::fs::read(folder.path().join("sent").join(name)).unwrap(),
+            uploaded
+        );
+    }
+    let log = std::fs::read_to_string(logs.path().join("upload-log.txt")).unwrap();
+    let mut lines: Vec<&str> = log.lines().collect();
+    lines.sort_by_key(|line| line.split('\t').nth(2).map(str::to_owned));
+    assert_eq!(lines.len(), 2, "{log}");
+    assert!(lines[0].ends_with("\tagency\tmatch-005.jpg\tsent"), "{log}");
+    assert!(lines[1].ends_with("\tagency\tmatch-006.jpg\tsent"), "{log}");
+    assert_eq!(
+        app.state().settings.uploads.options["agency"].next_sequence,
+        7
+    );
+    assert_eq!(app.state().uploads.staged_file_count(), 0);
+    assert!(app.saved_settings().contains("next_sequence = 7"));
+    assert_eq!(
+        std::fs::read(folder.path().join("a.jpg")).unwrap(),
+        jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:00", 1)
+    );
+}
+
+#[test]
+fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    app.key_with(Key::Command('u'), alt_command());
+    app.runtime.update(|state, _| {
+        let draft = &mut state.upload_dialog.options;
+        draft.if_exists = IfExists::Skip;
+        draft.transmit = Transmit::SavedAsJpeg;
+        draft.rename = rune::TextEdit::new("web-{seq}");
+    });
+    app.click("upload-send");
+    app.press(Key::Right);
+
+    app.command_key('u');
+
+    let saved = &app.state().settings.uploads.options["agency"];
+    assert_eq!(saved.if_exists, IfExists::Skip);
+    assert_eq!(saved.transmit, Transmit::SavedAsJpeg);
+    assert!(app.saved_settings().contains("if_exists = \"skip\""));
+    app.wait_until("both prepared", |state| state.uploads.jobs().len() == 2);
+    assert_eq!(job_names(&app), ["web-1.jpg", "web-2.jpg"]);
 }

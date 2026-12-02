@@ -176,10 +176,10 @@ fn size_limit_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             .max(100.0)
             .decimals(1)
             .suffix("MB")
-            .width(None)
+            .width(Some(size::LIMIT_FIELD))
             .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).size_limit)
             .build(kit());
-        el().key("send-limit").grow(1.0).min_w(0.0).child(input)
+        el().key("send-limit").child(input)
     });
     row()
         .grow(1.0)

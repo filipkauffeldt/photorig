@@ -415,7 +415,52 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    use cull_transfer::IfExists;
+
     use super::*;
+    use crate::send::{PairedFiles, Transmit};
+
+    #[test]
+    fn send_options_survive_a_trip_through_settings_toml() {
+        let mut settings = Settings::default();
+        settings.uploads.options.insert(
+            "agency".into(),
+            SendOptions {
+                if_exists: IfExists::RenameUniquely,
+                transmit: Transmit::SavedAsJpeg,
+                jpeg_quality: 82,
+                size_limit_megabytes: Some(2.5),
+                paired_files: PairedFiles::JpegOnly,
+                voice_memos: true,
+                apply_crop: false,
+                resize_long_edge: Some(2048),
+                metadata_template: Some(PathBuf::from("/templates/web.toml")),
+                rename_template: "{filenamebase}-{seq:4}".into(),
+                next_sequence: 41,
+                save_copy: true,
+                save_copy_folder: "/backup/sent".into(),
+                upload_log_folder: Some(PathBuf::from("/logs")),
+            },
+        );
+
+        let reloaded: Settings = toml::from_str(&settings.to_toml()).unwrap();
+
+        assert_eq!(reloaded, settings);
+    }
+
+    #[test]
+    fn settings_saved_before_send_options_existed_load_with_their_defaults() {
+        let settings: Settings = toml::from_str(
+            "[uploads.options.agency]\nrename_template = \"{filenamebase}\"\nresize_long_edge = 1600\n",
+        )
+        .unwrap();
+
+        let loaded = &settings.uploads.options["agency"];
+        assert_eq!(loaded.resize_long_edge, Some(1600));
+        assert_eq!(loaded.if_exists, IfExists::Replace);
+        assert_eq!(loaded.transmit, Transmit::Original);
+        assert_eq!(loaded.next_sequence, 1);
+    }
 
     #[test]
     fn upload_options_default_to_no_resize() {
