@@ -5,11 +5,15 @@ use std::ops::Range;
 use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
-use cull_core::{CameraInfo, ImageRecord, Orientation};
+use cull_core::{CameraInfo, ImageRecord, Orientation, Rating};
 
 use crate::decode::resize_to_optional_edge;
 use crate::tiff::{Ifd, PagedSource, SliceSource, Source, Tiff, none_if_damaged};
 use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
+
+use in_camera_rating::read_in_camera_rating;
+
+mod in_camera_rating;
 
 const MAX_VISITED_IFDS: usize = 32;
 const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
@@ -35,6 +39,7 @@ mod tag {
     pub(super) const SAMPLES_PER_PIXEL: u16 = 0x0115;
     pub(super) const STRIP_BYTE_COUNTS: u16 = 0x0117;
     pub(super) const SUB_IFDS: u16 = 0x014A;
+    pub(super) const XMP_PACKET: u16 = 0x02BC;
     pub(super) const JPEG_OFFSET: u16 = 0x0201;
     pub(super) const JPEG_LENGTH: u16 = 0x0202;
     pub(super) const EXIF_IFD: u16 = 0x8769;
@@ -136,6 +141,7 @@ pub struct NefInfo {
     pub camera: CameraInfo,
     pub orientation: Orientation,
     pub lens: Option<String>,
+    pub in_camera_rating: Option<Rating>,
     pub previews: Vec<Preview>,
 }
 
@@ -163,6 +169,9 @@ impl NefInfo {
         record.capture_time = self.capture_time;
         record.camera = self.camera.clone();
         record.orientation = self.orientation;
+        if let Some(rating) = self.in_camera_rating {
+            record.rating = rating;
+        }
     }
 
     fn jpeg_previews(&self) -> impl DoubleEndedIterator<Item = &Preview> {
@@ -244,6 +253,7 @@ fn parse_header(source: &mut impl Source) -> Result<NefInfo> {
     )?;
     let orientation = read_orientation(source, tiff, &main_ifd)?;
     let lens = read_lens(source, tiff, exif_ifd.as_ref(), maker_note.as_ref())?;
+    let in_camera_rating = read_in_camera_rating(source, &main_ifd)?;
 
     let mut previews = read_maker_note_previews(source, maker_note.as_ref())?;
     previews.extend(read_ifd_tree_previews(
@@ -259,6 +269,7 @@ fn parse_header(source: &mut impl Source) -> Result<NefInfo> {
         camera,
         orientation,
         lens,
+        in_camera_rating,
         previews,
     })
 }

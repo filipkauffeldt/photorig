@@ -8,7 +8,7 @@ use cull_ingest::{
 use cull_meta::{CodeReplacementSet, MetadataTemplate};
 
 use super::inbox::{IngestMessage, Post};
-use super::metadata_writer::apply_template_to_file;
+use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_file};
 use super::order::{IngestOrder, OrderError, load_codes};
 use crate::error::{AppError, describe};
 use crate::library::file_name;
@@ -174,9 +174,20 @@ fn writer_applying(
 ) -> MetadataWriter {
     Box::new(move |file: FileForMetadata| {
         let Some(template) = &template else {
-            return Ok(MetadataOutput::Unchanged);
+            return Ok(in_camera_rating_or_unchanged_copy(file));
         };
         Ok(template_or_unchanged_copy(file, template, &codes, &post))
+    })
+}
+
+fn in_camera_rating_or_unchanged_copy(file: FileForMetadata) -> MetadataOutput {
+    write_in_camera_rating_to_file(file).unwrap_or_else(|error| {
+        eprintln!(
+            "in-camera rating: {}: {}",
+            file_name(file.destination),
+            describe(&error)
+        );
+        MetadataOutput::Unchanged
     })
 }
 

@@ -3,11 +3,12 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, OnceLock};
 
 use cull_core::ImageId;
-use cull_meta::{Crop, read_photo_metadata};
+use cull_meta::Crop;
 use rune::Waker;
 
 use super::edited_photos::Marks;
 use super::field::search_text_of;
+use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 
 pub(crate) struct ScannedPhoto {
     pub(crate) photo: ImageId,
@@ -54,7 +55,7 @@ impl MarkScan {
 }
 
 pub(crate) fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> {
-    let metadata = read_photo_metadata(path).ok()?;
+    let metadata = read_photo_metadata_showing_the_in_camera_rating(path).ok()?;
     let marks = Marks {
         rating: metadata.rating,
         label: metadata.label,
