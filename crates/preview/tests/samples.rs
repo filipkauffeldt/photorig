@@ -105,3 +105,38 @@ fn a_sample_patched_to_carry_three_stars_reads_as_rated() {
         assert_eq!(from_reader, from_bytes, "{}", path.display());
     }
 }
+
+#[test]
+fn every_sample_reports_its_exposure_a_named_lens_and_a_focal_length() {
+    for path in sample_nef_paths() {
+        let info = NefInfo::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
+        let name = path.display();
+
+        assert!(info.shooting.shutter_text().is_some(), "{name}");
+        assert!(info.shooting.aperture_text().is_some(), "{name}");
+        assert!(info.shooting.iso_text().is_some(), "{name}");
+        assert!(info.shooting.focal_length_text().is_some(), "{name}");
+        let lens = info.shooting.lens.as_deref().unwrap_or_default();
+        assert!(lens.contains("Nikkor"), "{name}: {lens}");
+        assert!(
+            !lens.ends_with("mm f/2.8"),
+            "{name}: the range text means the lens ID failed"
+        );
+    }
+}
+
+#[test]
+fn at_least_three_in_four_samples_say_where_the_camera_focused() {
+    let paths = sample_nef_paths();
+    let focused = paths
+        .iter()
+        .filter_map(|path| NefInfo::from_bytes(&std::fs::read(path).unwrap()).ok())
+        .filter_map(|info| info.focus.primary)
+        .inspect(|area| {
+            assert!((0.0..=1.0).contains(&area.center_x) && (0.0..=1.0).contains(&area.center_y));
+            assert!(area.width > 0.0 && area.width < 0.5);
+        })
+        .count();
+
+    assert!(paths.is_empty() || focused * 4 >= paths.len() * 3);
+}

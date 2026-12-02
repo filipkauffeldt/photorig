@@ -1,11 +1,11 @@
 use chrono::format::strftime::StrftimeItems;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
-use cull_core::MetadataFields;
+use cull_core::{MetadataFields, ShootingData};
 
 use crate::codes::ReplacedRange;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExpansionContext {
     pub file_path: Option<String>,
     pub photo_folder: Option<String>,
@@ -17,6 +17,7 @@ pub struct ExpansionContext {
     pub camera_make: Option<String>,
     pub camera_model: Option<String>,
     pub camera_serial: Option<String>,
+    pub shooting: ShootingData,
     pub fields: Option<MetadataFields>,
     pub sequence: Option<u64>,
 }
@@ -223,6 +224,17 @@ fn resolve_variable(name: &str, context: &ExpansionContext) -> Option<String> {
         "make" => Some(context.camera_make.clone().unwrap_or_default()),
         "model" | "modl" | "camera" => Some(context.camera_model.clone().unwrap_or_default()),
         "serial" | "serialnum" | "snum" => Some(context.camera_serial.clone().unwrap_or_default()),
+        "shutter" | "ss" => Some(context.shooting.shutter_text().unwrap_or_default()),
+        "aperture" | "f" => Some(context.shooting.aperture_text().unwrap_or_default()),
+        "iso" => Some(context.shooting.iso_text().unwrap_or_default()),
+        "exposurecomp" | "comp" => Some(
+            context
+                .shooting
+                .exposure_compensation_text()
+                .unwrap_or_default(),
+        ),
+        "focallength" => Some(context.shooting.focal_length_text().unwrap_or_default()),
+        "lens" | "lenstype" | "lt" => Some(context.shooting.lens.clone().unwrap_or_default()),
         "sequence" | "seqn" | "auto" | "seq" => {
             context.sequence.map(|sequence| sequence.to_string())
         }
@@ -604,6 +616,84 @@ mod tests {
             sequence: Some(7),
             ..ExpansionContext::default()
         }
+    }
+
+    fn context_with_shooting(shooting: ShootingData) -> ExpansionContext {
+        ExpansionContext {
+            shooting,
+            ..ExpansionContext::default()
+        }
+    }
+
+    fn z_6_shot() -> ShootingData {
+        ShootingData {
+            shutter_seconds: Some(1.0 / 500.0),
+            f_number: Some(4.0),
+            iso: Some(1600),
+            exposure_compensation_stops: Some(-1.0 / 3.0),
+            focal_length_millimetres: Some(35.0),
+            lens: Some("NIKKOR Z 24-70mm f/2.8 S".to_owned()),
+        }
+    }
+
+    #[test]
+    fn expands_the_exposure_variables_from_the_shooting_data() {
+        let context = context_with_shooting(z_6_shot());
+        for (variable, expected) in [
+            ("{shutter}", "1/500"),
+            ("{ss}", "1/500"),
+            ("{aperture}", "f/4"),
+            ("{f}", "f/4"),
+            ("{iso}", "1600"),
+            ("{exposurecomp}", "-0.3"),
+            ("{comp}", "-0.3"),
+            ("{focallength}", "35"),
+            ("{lens}", "NIKKOR Z 24-70mm f/2.8 S"),
+            ("{lenstype}", "NIKKOR Z 24-70mm f/2.8 S"),
+            ("{lt}", "NIKKOR Z 24-70mm f/2.8 S"),
+        ] {
+            let expansion = expand_variables(variable, &context);
+
+            assert_eq!(expansion.text, expected, "{variable}");
+            assert!(expansion.unknown_variables.is_empty(), "{variable}");
+        }
+    }
+
+    #[test]
+    fn exposure_variables_combine_with_other_text() {
+        let context = context_with_shooting(z_6_shot());
+
+        let expansion = expand_variables(
+            "{shutter} {aperture} ISO {iso} @ {focallength} mm",
+            &context,
+        );
+
+        assert_eq!(expansion.text, "1/500 f/4 ISO 1600 @ 35 mm");
+    }
+
+    #[test]
+    fn exposure_variables_are_empty_when_the_file_does_not_say() {
+        let context = context_with_shooting(ShootingData::default());
+
+        let expansion = expand_variables(
+            "[{shutter}|{aperture}|{iso}|{exposurecomp}|{focallength}|{lens}]",
+            &context,
+        );
+
+        assert_eq!(expansion.text, "[|||||]");
+        assert!(expansion.unknown_variables.is_empty());
+    }
+
+    #[test]
+    fn a_compensation_of_zero_expands_to_nothing() {
+        let level = ShootingData {
+            exposure_compensation_stops: Some(0.0),
+            ..z_6_shot()
+        };
+
+        let expansion = expand_variables("{exposurecomp}", &context_with_shooting(level));
+
+        assert_eq!(expansion.text, "");
     }
 
     #[test]

@@ -80,4 +80,6 @@ pub struct ImageRecord {
     pub tagged: bool,
     pub rating: Rating,
     pub label: Option<ColorLabel>,
+    #[serde(default)]
+    pub shooting: crate::ShootingData,
 }

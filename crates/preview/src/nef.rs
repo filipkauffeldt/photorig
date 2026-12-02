@@ -11,9 +11,22 @@ use crate::decode::resize_to_optional_edge;
 use crate::tiff::{Ifd, PagedSource, SliceSource, Source, Tiff, none_if_damaged};
 use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 
+use cull_core::ShootingData;
+use focus::read_focus_points;
 use in_camera_rating::read_in_camera_rating;
+use lens::read_lens;
+use shooting::read_shooting_data;
 
+pub use focus::{FocusArea, FocusPoints};
+
+mod decryption;
+mod decryption_table;
+mod focus;
+mod focus_labels;
 mod in_camera_rating;
+mod lens;
+mod lens_table;
+mod shooting;
 
 const MAX_VISITED_IFDS: usize = 32;
 const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
@@ -47,9 +60,18 @@ mod tag {
     pub(super) const MAKER_NOTE: u16 = 0x927C;
     pub(super) const SUBSEC_TIME_ORIGINAL: u16 = 0x9291;
     pub(super) const BODY_SERIAL: u16 = 0xA431;
+    pub(super) const EXPOSURE_TIME: u16 = 0x829A;
+    pub(super) const F_NUMBER: u16 = 0x829D;
+    pub(super) const ISO: u16 = 0x8827;
+    pub(super) const EXPOSURE_BIAS: u16 = 0x9204;
+    pub(super) const FOCAL_LENGTH: u16 = 0x920A;
     pub(super) const LENS_MODEL: u16 = 0xA434;
+    pub(super) const NIKON_LENS_TYPE: u16 = 0x0083;
     pub(super) const NIKON_LENS_INFO: u16 = 0x0084;
     pub(super) const NIKON_SERIAL: u16 = 0x001D;
+    pub(super) const NIKON_SHUTTER_COUNT: u16 = 0x00A7;
+    pub(super) const NIKON_LENS_DATA: u16 = 0x0098;
+    pub(super) const NIKON_AF_INFO_2: u16 = 0x00B7;
     pub(super) const NIKON_PREVIEW_IFD: u16 = 0x0011;
 }
 
@@ -141,6 +163,8 @@ pub struct NefInfo {
     pub camera: CameraInfo,
     pub orientation: Orientation,
     pub lens: Option<String>,
+    pub shooting: ShootingData,
+    pub focus: FocusPoints,
     pub in_camera_rating: Option<Rating>,
     pub previews: Vec<Preview>,
 }
@@ -169,6 +193,7 @@ impl NefInfo {
         record.capture_time = self.capture_time;
         record.camera = self.camera.clone();
         record.orientation = self.orientation;
+        record.shooting = self.shooting.clone();
         if let Some(rating) = self.in_camera_rating {
             record.rating = rating;
         }
@@ -252,7 +277,15 @@ fn parse_header(source: &mut impl Source) -> Result<NefInfo> {
         maker_note.as_ref(),
     )?;
     let orientation = read_orientation(source, tiff, &main_ifd)?;
-    let lens = read_lens(source, tiff, exif_ifd.as_ref(), maker_note.as_ref())?;
+    let lens = read_lens(
+        source,
+        tiff,
+        exif_ifd.as_ref(),
+        maker_note.as_ref(),
+        camera.model.as_deref(),
+    )?;
+    let shooting = read_shooting_data(source, tiff, exif_ifd.as_ref(), lens.clone())?;
+    let focus = read_focus_points(source, maker_note.as_ref())?;
     let in_camera_rating = read_in_camera_rating(source, &main_ifd)?;
 
     let mut previews = read_maker_note_previews(source, maker_note.as_ref())?;
@@ -269,76 +302,11 @@ fn parse_header(source: &mut impl Source) -> Result<NefInfo> {
         camera,
         orientation,
         lens,
+        shooting,
+        focus,
         in_camera_rating,
         previews,
     })
-}
-
-fn read_lens(
-    source: &mut impl Source,
-    tiff: Tiff,
-    exif_ifd: Option<&Ifd>,
-    maker_note: Option<&MakerNote>,
-) -> Result<Option<String>> {
-    let exif_lens_model = match exif_ifd {
-        Some(exif_ifd) => tiff.read_text(source, exif_ifd, tag::LENS_MODEL)?,
-        None => None,
-    };
-    if exif_lens_model.is_some() {
-        return Ok(exif_lens_model);
-    }
-    let Some(MakerNote { tiff, ifd }) = maker_note else {
-        return Ok(None);
-    };
-    let lens_info = tiff.read_rationals(source, ifd, tag::NIKON_LENS_INFO)?;
-    Ok(lens_info.and_then(|values| describe_lens_info(&values)))
-}
-
-fn describe_lens_info(values: &[f64]) -> Option<String> {
-    let &[
-        shortest_focal,
-        longest_focal,
-        widest_aperture,
-        narrowest_aperture,
-    ] = values
-    else {
-        return None;
-    };
-    let plausible = [
-        shortest_focal,
-        longest_focal,
-        widest_aperture,
-        narrowest_aperture,
-    ]
-    .iter()
-    .all(|value| value.is_finite() && *value > 0.0);
-    if !plausible {
-        return None;
-    }
-    let focal = match shortest_focal == longest_focal {
-        true => format!("{}mm", compact_number(shortest_focal)),
-        false => format!(
-            "{}-{}mm",
-            compact_number(shortest_focal),
-            compact_number(longest_focal)
-        ),
-    };
-    let aperture = match widest_aperture == narrowest_aperture {
-        true => format!("f/{}", compact_number(widest_aperture)),
-        false => format!(
-            "f/{}-{}",
-            compact_number(widest_aperture),
-            compact_number(narrowest_aperture)
-        ),
-    };
-    Some(format!("{focal} {aperture}"))
-}
-
-fn compact_number(value: f64) -> String {
-    let one_decimal = format!("{value:.1}");
-    one_decimal
-        .strip_suffix(".0")
-        .map_or(one_decimal.clone(), str::to_owned)
 }
 
 fn read_exif_ifd(source: &mut impl Source, tiff: Tiff, main_ifd: &Ifd) -> Result<Option<Ifd>> {
