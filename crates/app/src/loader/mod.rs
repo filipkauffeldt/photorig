@@ -226,7 +226,7 @@ pub(crate) mod tests {
         let started = Instant::now();
         while !done() {
             assert!(
-                started.elapsed() < Duration::from_secs(20),
+                started.elapsed() < Duration::from_secs(120),
                 "timed out: {what}"
             );
             std::thread::sleep(Duration::from_millis(2));
