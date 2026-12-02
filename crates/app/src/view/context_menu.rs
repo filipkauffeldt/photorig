@@ -39,7 +39,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         ))
         .item(action_item(
             "menu-apply-template",
-            "Apply template…",
+            apply_template_label(state),
             Action::ApplyTemplate,
         ))
         .separator_keyed("menu-metadata-sep")
@@ -164,6 +164,13 @@ fn run_action(action: Action) -> impl Fn(&mut State, &mut Tx) {
         transaction.instant();
         state.close_photo_menu();
         state.apply(action, transaction);
+    }
+}
+
+fn apply_template_label(state: &State) -> &'static str {
+    match state.settings.metadata_template {
+        Some(_) => "Apply template",
+        None => "Apply template…",
     }
 }
 

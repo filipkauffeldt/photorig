@@ -79,7 +79,9 @@ pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
-pub(crate) use template_picker::{TemplateChoice, TemplateSource, with_every_entry_in};
+pub(crate) use template_picker::{
+    TemplateChoice, TemplatePickerPurpose, TemplateSource, with_every_entry_in,
+};
 pub(crate) use toast::Toast;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
@@ -133,6 +135,7 @@ pub(crate) struct State {
     pub(crate) codes: CodeTables,
     pub(crate) copied_metadata: Option<CopiedMetadata>,
     pub(crate) template_choices: Vec<TemplateChoice>,
+    pub(crate) template_picker_purpose: TemplatePickerPurpose,
     pub(crate) toast: Option<Toast>,
     counts_stale: bool,
     template: Option<MetadataTemplate>,
@@ -194,6 +197,7 @@ impl State {
             codes: CodeTables::default(),
             copied_metadata: None,
             template_choices: Vec::new(),
+            template_picker_purpose: TemplatePickerPurpose::default(),
             toast: None,
             counts_stale: false,
             template: None,

@@ -315,6 +315,13 @@ fn paste_waits_for_a_copy_and_previous_fills_from_the_photo_before() {
     assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
 }
 
+const CHEMNITZ_TEMPLATE: &str = r#"
+[[entry]]
+field = "city"
+mode = "replace"
+value = "Chemnitz"
+"#;
+
 const MATCH_TEMPLATE: &str = r#"
 [[entry]]
 field = "description"
@@ -431,8 +438,153 @@ fn the_picker_opens_from_the_key_and_the_button_closes_on_escape_and_remembers_b
     app.settle();
     assert_eq!(city_in(&app, 0).as_deref(), Some("Leipzig"));
 
-    app.command_key('t');
+    app.click("template-name");
     assert!(app.shows_text("press.toml") && app.shows_text("Recent"));
+}
+
+fn make_template_active(app: &mut Harness, template: &std::path::Path) {
+    let template = template.to_owned();
+    app.runtime
+        .update(move |state, _| state.set_metadata_template(Some(template)));
+}
+
+fn untouched_cities(app: &Harness) -> Vec<Option<String>> {
+    (0..3).map(|index| city_in(app, index)).collect()
+}
+
+#[test]
+fn clicking_the_template_name_opens_the_picker_and_choosing_changes_no_photo() {
+    let mut app = synthetic(5);
+    let first = saved_template(&app, "a-first.toml", CHEMNITZ_TEMPLATE);
+    let second = saved_template(&app, "b-second.toml", CHEMNITZ_TEMPLATE);
+    make_template_active(&mut app, &first);
+    select_first_three(&mut app);
+    let before = untouched_cities(&app);
+
+    app.click("template-name");
+    assert_eq!(app.state().overlay, Overlay::TemplatePicker);
+    assert!(app.shows_text("Choose template"));
+    app.click("template1");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(app.state().settings.metadata_template, Some(second));
+    assert_eq!(untouched_cities(&app), before);
+    assert!(!app.shows_text("Applied 1 field to 3 photos"));
+}
+
+#[test]
+fn apply_and_the_shortcut_apply_the_active_template_at_once_as_one_undo_step_each() {
+    let mut app = synthetic(5);
+    let template = saved_template(&app, "match.toml", CHEMNITZ_TEMPLATE);
+    make_template_active(&mut app, &template);
+    select_first_three(&mut app);
+    let before = untouched_cities(&app);
+
+    app.click("apply-template");
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(
+        untouched_cities(&app)
+            .iter()
+            .all(|city| city.as_deref() == Some("Chemnitz"))
+    );
+    assert!(app.shows_text("Applied 1 field to 3 photos"));
+    app.click_text("Undo");
+    assert_eq!(untouched_cities(&app), before);
+
+    app.command_key('t');
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(
+        untouched_cities(&app)
+            .iter()
+            .all(|city| city.as_deref() == Some("Chemnitz"))
+    );
+    app.click_text("Undo");
+    assert_eq!(untouched_cities(&app), before);
+}
+
+#[test]
+fn apply_uses_the_mode_last_chosen_in_the_picker() {
+    let mut app = synthetic(5);
+    let template = saved_template(&app, "match.toml", CHEMNITZ_TEMPLATE);
+    make_template_active(&mut app, &template);
+    app.click("c1");
+    app.click("c0");
+    for (index, city) in [(0, None), (1, Some("Bonn"))] {
+        let photo = app.state().records[index].id;
+        app.runtime.update(move |state, _| {
+            let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
+            fields.city = city.map(str::to_owned);
+        });
+    }
+    app.click_holding("c1", shift());
+    app.click("template-name");
+    app.click_text("Fill empty");
+    app.press(Key::Escape);
+
+    app.click("apply-template");
+
+    assert_eq!(city_in(&app, 0).as_deref(), Some("Chemnitz"));
+    assert_eq!(city_in(&app, 1).as_deref(), Some("Bonn"));
+}
+
+#[test]
+fn without_an_active_template_the_row_says_so_and_apply_and_the_shortcut_open_the_picker() {
+    let mut app = synthetic(5);
+    let template = saved_template(&app, "match.toml", CHEMNITZ_TEMPLATE);
+    select_first_three(&mut app);
+    let before = untouched_cities(&app);
+    assert!(app.shows_text("No template"));
+
+    app.click("apply-template");
+    assert_eq!(app.state().overlay, Overlay::TemplatePicker);
+    assert!(app.shows_text("Apply template"));
+    assert_eq!(untouched_cities(&app), before);
+    app.press(Key::Escape);
+    app.command_key('t');
+    assert_eq!(app.state().overlay, Overlay::TemplatePicker);
+
+    app.click("template0");
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(
+        untouched_cities(&app)
+            .iter()
+            .all(|city| city.as_deref() == Some("Chemnitz"))
+    );
+    assert_eq!(app.state().settings.metadata_template, Some(template));
+}
+
+#[test]
+fn the_right_click_menu_applies_the_active_template_without_a_dialog() {
+    let mut app = synthetic(5);
+    let template = saved_template(&app, "match.toml", CHEMNITZ_TEMPLATE);
+    make_template_active(&mut app, &template);
+
+    open_menu_on(&mut app, 0);
+    assert!(app.shows_text("Apply template") && !app.shows_text("Apply template…"));
+    app.click("menu-apply-template");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(city_in(&app, 0).as_deref(), Some("Chemnitz"));
+}
+
+#[test]
+fn the_sidebar_and_the_ingest_sheet_share_one_active_template() {
+    let mut app = synthetic(5);
+    let from_ingest = saved_template(&app, "a-ingest.toml", CHEMNITZ_TEMPLATE);
+    let from_sidebar = saved_template(&app, "b-sidebar.toml", CHEMNITZ_TEMPLATE);
+
+    let chosen = from_ingest.clone();
+    app.runtime.update(move |state, _| {
+        state.set_ingest_path(crate::state::IngestPath::Template, Some(chosen))
+    });
+    app.settle();
+    assert!(app.shows_text("a-ingest.toml"));
+    assert_eq!(app.state().settings.metadata_template, Some(from_ingest));
+
+    app.click("template-name");
+    app.click("template1");
+    assert!(app.shows_text("b-sidebar.toml"));
+    assert_eq!(app.state().settings.ingest_template(), Some(&from_sidebar));
 }
 
 #[test]

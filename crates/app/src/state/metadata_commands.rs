@@ -24,7 +24,7 @@ impl State {
             Action::CopyMetadataDefault => self.copy_current_metadata(),
             Action::PasteMetadata => self.paste_copied_metadata(),
             Action::PastePreviousMetadata => self.paste_previous_metadata(),
-            Action::ApplyTemplate => self.open_template_picker(),
+            Action::ApplyTemplate => self.apply_active_template(),
             Action::Undo => self.undo_metadata(),
             Action::Redo => self.redo_metadata(),
             _ => false,

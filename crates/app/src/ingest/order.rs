@@ -102,14 +102,12 @@ mod tests {
     }
 
     #[test]
-    fn applies_the_metadata_template_unless_ingest_turns_it_off_or_picks_its_own() {
+    fn applies_the_active_template_unless_ingest_turns_it_off() {
         let mut settings = settings();
         let template_of =
             |settings: &Settings| IngestOrder::from_settings(settings).unwrap().template;
 
         assert_eq!(template_of(&settings), Some("/templates/match.toml".into()));
-        settings.ingest.template = Some("/templates/press.toml".into());
-        assert_eq!(template_of(&settings), Some("/templates/press.toml".into()));
         settings.ingest.apply_template = false;
         assert_eq!(template_of(&settings), None);
     }

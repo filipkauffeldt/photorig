@@ -238,10 +238,17 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
   to metadata: they stay text copy and paste. A per-copy field picker is deferred;
   `CopyMetadata` stays unbound until then.
 - **Apply template** (⌘T, and an "Apply" button beside the template name in the metadata
-  sidebar's IPTC header): a small picker of saved and recent templates (Photo Mechanic `.xmp` or
-  TOML), mode Replace / Fill empty, applied to every selected photo with codes and variables
-  expanded per photo. One undo step, with the same toast as paste. The picked template becomes
-  the active one used for `≠ template` marks.
+  sidebar's IPTC header): applies the active template at once to every selected photo, with
+  codes and variables expanded per photo, in the mode last chosen in the picker (Replace or
+  Fill empty, default Replace). No dialog; one undo step, with the same toast as paste. The
+  right-click menu's "Apply template" does the same. **Clicking the template name** opens the
+  picker (saved and recent templates, Photo Mechanic `.xmp` or TOML, the mode switch, Browse…)
+  only to *choose* the active template: choosing applies nothing. With no active template the
+  row reads "No template", and Apply, ⌘T and the menu entry (shown as "Apply template…") open
+  the picker, and picking one applies it once and makes it active. The active template is the
+  one used for `≠ template` marks and is the same template the ingest sheet applies: one
+  setting, `metadata_template`, shared by the sidebar, Settings → Metadata and the ingest
+  sheet's Template field. An older `[ingest] template` is moved into it on load.
 - **Buttons at the bottom of the metadata sidebar:** Copy, Paste, Previous, pinned to the
   sidebar's bottom edge. **Copy is a split button**: the main area copies the default field set;
   a small `⋯` area inside the button's right edge (a button within the button, divided by a

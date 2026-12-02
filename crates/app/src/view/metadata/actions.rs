@@ -1,5 +1,5 @@
 use cull_core::Action;
-use rune::{El, Tx, el, icon, row, text};
+use rune::{Color, El, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;
 
@@ -26,16 +26,35 @@ pub(super) fn template_header(state: &State) -> El {
         .w_full()
         .gap(space::M)
         .center_y()
+        .child(template_name_button(name.0, name.1))
+        .child(apply)
+}
+
+fn template_name_button(name: String, color: Color) -> El {
+    row()
+        .key("template-name")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(size::FIELD)
+        .px(space::M)
+        .gap(space::S)
+        .center_y()
+        .radius(size::FIELD_RADIUS)
+        .role("button")
+        .label("Choose template")
+        .hover_fill(colors().hover)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.open_template_chooser();
+        })
         .child(
-            text(name.0)
-                .key("template-name")
-                .grow(1.0)
+            text(name)
                 .min_w(0.0)
                 .truncate()
                 .font(type_::SECONDARY)
-                .color(name.1),
+                .color(color),
         )
-        .child(apply)
+        .child(icon(&icons::CHEVRON_DOWN, size::ICON).color(colors().dim))
 }
 
 pub(super) fn action_bar(state: &State) -> El {

@@ -121,10 +121,19 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
             path: path.to_owned(),
             source,
         })?;
-    Ok(settings.with_recent_folders_deduplicated())
+    Ok(settings
+        .with_recent_folders_deduplicated()
+        .with_one_active_template())
 }
 
 impl Settings {
+    fn with_one_active_template(mut self) -> Self {
+        if let Some(ingest_choice) = self.ingest.retired_ingest_template.take() {
+            self.metadata_template = Some(ingest_choice);
+        }
+        self
+    }
+
     pub(crate) fn to_toml(&self) -> String {
         toml::to_string_pretty(self).expect("settings serialize")
     }
@@ -383,8 +392,8 @@ pub(crate) struct IngestDefaults {
     pub(crate) skip_ingested: bool,
     pub(crate) verify: bool,
     pub(crate) apply_template: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) template: Option<PathBuf>,
+    #[serde(rename = "template", skip_serializing)]
+    pub(crate) retired_ingest_template: Option<PathBuf>,
 }
 
 impl Default for IngestDefaults {
@@ -400,7 +409,7 @@ impl Default for IngestDefaults {
             skip_ingested: true,
             verify: false,
             apply_template: true,
-            template: None,
+            retired_ingest_template: None,
         }
     }
 }
@@ -425,9 +434,8 @@ impl IngestDefaults {
 
 impl Settings {
     pub(crate) fn ingest_template(&self) -> Option<&PathBuf> {
-        let chosen = self.ingest.template.as_ref();
-        chosen
-            .or(self.metadata_template.as_ref())
+        self.metadata_template
+            .as_ref()
             .filter(|_| self.ingest.apply_template)
     }
 }
@@ -551,6 +559,43 @@ mod tests {
             [PathBuf::from("/codes.txt")]
         );
         assert_eq!(settings.metadata_template, None);
+    }
+
+    #[test]
+    fn the_ingest_template_wins_over_the_metadata_template_when_both_are_in_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        std::fs::write(
+            &path,
+            "metadata_template = \"/templates/sidebar.toml\"\n[ingest]\ntemplate = \"/templates/ingest.toml\"\n",
+        )
+        .unwrap();
+
+        let settings = load(&path).unwrap();
+
+        assert_eq!(
+            settings.metadata_template,
+            Some(PathBuf::from("/templates/ingest.toml"))
+        );
+        assert_eq!(settings.to_toml().matches("ingest.toml").count(), 1);
+        assert_eq!(
+            settings.ingest_template(),
+            settings.metadata_template.as_ref()
+        );
+    }
+
+    #[test]
+    fn the_ingest_template_alone_becomes_the_metadata_template() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        std::fs::write(&path, "[ingest]\ntemplate = \"/templates/ingest.toml\"\n").unwrap();
+
+        let settings = load(&path).unwrap();
+
+        assert_eq!(
+            settings.metadata_template,
+            Some(PathBuf::from("/templates/ingest.toml"))
+        );
     }
 
     #[test]
