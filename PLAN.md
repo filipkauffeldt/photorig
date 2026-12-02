@@ -441,3 +441,43 @@ Port logic into idiomatic Rust; don't copy its architecture.
 
 ### Wave 3: driven by the owner's testing
 Capture time sync between bodies, compare view, settings, eject, packaging.
+
+### Wave 4: from the 2026-12-03 review
+
+Mockups: `~/.cache/culling-experiment/mockups/wave4-review.png` (HTML source next to it). Real
+Z 6 match samples: `~/ee-samples/d5-z6/` (91 NEFs, read-only; copy before writing).
+
+- **J. Camera data in the info panel.**
+  - Exposure row: shutter, aperture, ISO, exposure compensation (`1/500  f/4  ISO 1600  −0.3`);
+    Focal row (`35 mm`). Read from Exif in NEFs **and JPEGs**; JPEGs currently show no info.
+  - Lens row shows the lens model name (Exif LensModel, else a Nikon lens ID table), not the
+    focal/aperture range.
+  - Histogram under the info rows, computed from the screen preview off the UI thread, with
+    small corner marks that light when highlights or shadows clip.
+  - Template variables `{shutter}`, `{aperture}`, `{iso}`, `{exposurecomp}`, `{focallength}`,
+    `{lens}` (PM names where PM has them).
+  - Focus point: draw the focus point (and fainter other active AF points) from the Nikon
+    MakerNote AF info as a thin frame in the single view. **Off by default**; a toggle action
+    (unbound) and a Settings switch. Zoom to 100% centres on the focus point when one is known.
+- **K. Polish and ingest.**
+  - Filter bar: each group starts with its icon (tag, star, label circle); clicking the icon
+    toggles the group, dimmed when off. Remove the "All n" chip; a "Clear" text action appears
+    only while something is filtered out.
+  - Sidebar: remove the "Send" button on the Uploads row; while sending show `5 / 12` and a thin
+    progress line.
+  - Switches: on = light track with dark knob, off = dark track with grey knob.
+  - Ingest sheet: "Folder" becomes "Subfolder" with a "None" placeholder and a muted line with
+    the resulting path; an eject icon per card row; "Eject when done" switch that ejects each
+    card after its copy and verify finish (Linux udisks/umount, Windows, macOS diskutil).
+  - Templates show their name everywhere (sidebar, upload dialog, ingest sheet, settings): the
+    template's own name if it has one, else the file stem; never `.toml`/`.xmp`.
+- **L. Capture time, pairs, watermark** (after J and K).
+  - Capture time: "Shift capture time…" (right-click, from PR #15) already does the flow the
+    owner wants (filter by camera, select all, shift by a typed offset, written to XMP). Fix:
+    the shift is undoable with Ctrl+Z like metadata edits; the corrected time must win
+    everywhere (reading shooting info must not overwrite `record.capture_time` with the NEF's
+    time, and the cached "Taken" text refreshes after a shift); a shifted photo shows a muted
+    `camera 18:27:37` line under "Taken".
+  - RAW+JPEG pairs: metadata edits and capture-time shifts also update the companion JPEG's
+    embedded XMP/IPTC.
+  - Watermark in send options: off by default; PNG logo or text, 3 × 3 position, size, opacity.
