@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,31 @@ pub(crate) struct Settings {
     pub(crate) panels: Panels,
     pub(crate) editor: ExternalEditor,
     pub(crate) ingest: IngestDefaults,
+    pub(crate) uploads: UploadPreferences,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct UploadPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_destination: Option<String>,
+    pub(crate) pair_file: PairFile,
+    pub(crate) options: BTreeMap<String, SavedUploadOptions>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SavedUploadOptions {
+    pub(crate) rename_template: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) resize_long_edge: Option<u32>,
+}
+
+impl SavedUploadOptions {
+    pub(crate) fn rename(&self) -> Option<String> {
+        let trimmed = self.rename_template.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -329,6 +355,16 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_options_default_to_no_resize() {
+        assert_eq!(SavedUploadOptions::default().resize_long_edge, None);
+        let settings: Settings =
+            toml::from_str("[uploads.options.agency]\nrename_template = \"{filenamebase}\"\n")
+                .unwrap();
+        assert_eq!(settings.uploads.options["agency"].resize_long_edge, None);
+        assert!(Settings::default().uploads.options.is_empty());
+    }
 
     #[test]
     fn settings_round_trip_through_toml() {

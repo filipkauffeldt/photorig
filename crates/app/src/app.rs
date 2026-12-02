@@ -61,6 +61,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     state.ingest.watches_volumes = options.watches_for_cards && !is_headless_run;
     state.config = config;
     state.settings = settings;
+    state.upload_presets = load_upload_presets(&state.config);
     state.loupe.prefetch = options.loupe_prefetch;
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
@@ -73,6 +74,16 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
         state.report_problem("Settings error", &problem);
     }
     state
+}
+
+fn load_upload_presets(config: &ConfigFiles) -> cull_transfer::PresetFile {
+    match config.load_upload_presets() {
+        Ok(presets) => presets,
+        Err(error) => {
+            eprintln!("upload presets: {error}");
+            cull_transfer::PresetFile::default()
+        }
+    }
 }
 
 fn open_initial_folder(state: &mut State, options: &Options) {
@@ -161,6 +172,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.connect_metadata_waker(waker.clone());
     state.ingest.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
+    state.uploads.connect_waker(waker.clone());
     state.waker = Some(waker);
 }
 
@@ -180,12 +192,15 @@ fn save_before_closing(state: &mut State, _: &mut Tx) {
 }
 
 fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bool {
+    let loader_changed = state.apply_loader_events(transaction);
     let metadata_changed = state.apply_metadata_events(transaction);
+    let uploads_changed = state.apply_upload_events(transaction);
     let ingest_changed = state.apply_ingest_messages(transaction);
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
-    state.apply_loader_events(transaction)
+    loader_changed
         || metadata_changed
+        || uploads_changed
         || ingest_changed
         || playback_failed
         || toast_expired

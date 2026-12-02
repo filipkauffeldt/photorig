@@ -13,6 +13,9 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::Rename => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
+        Overlay::UploadDialog | Overlay::Export => {
+            dispatch_to_upload_overlay(state, event, transaction)
+        }
         Overlay::None if transaction.text_focused() => {
             dispatch_past_text_field(state, event, transaction)
         }
@@ -157,6 +160,20 @@ fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut T
         state.close_overlay();
     }
     reopens
+}
+
+fn dispatch_to_upload_overlay(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if event.key != Key::Escape {
+        return false;
+    }
+    if state.overlay == Overlay::UploadDialog && state.upload_dialog.destination_open {
+        return false;
+    }
+    match transaction.text_focused() {
+        true => transaction.blur(),
+        false => state.close_overlay(),
+    }
+    true
 }
 
 fn record_or_cancel(state: &mut State, event: &KeyEvent, transaction: &mut Tx) {

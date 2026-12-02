@@ -75,6 +75,9 @@ impl State {
             self.save_marks_of(index);
         }
         self.refresh_counts();
+        if mark == Mark::ToggleTag {
+            self.auto_send_newly_tagged(&targets);
+        }
         if let Some(next) = advance_to {
             self.move_cursor(next, transaction);
         }

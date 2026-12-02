@@ -2,12 +2,13 @@ use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardFileCount};
+use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::ingest::{CardOrigin, CardRun, Media};
 use crate::metadata::{Field, FoldedGroup};
 use crate::settings::{IngestFileTypes, PanelEdge};
-use crate::state::{Placeholder, SettingsTab, State};
+use crate::state::{Placeholder, SettingsTab, State, UploadJobView, UploadMark, UploadPhase};
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -39,6 +40,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
     ("rename", show_rename_template),
+    ("upload-settings", show_upload_settings),
+    ("upload-dialog", show_upload_dialog),
+    ("uploads", show_uploads_mid_send),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -325,6 +329,109 @@ fn show_voice_memo(state: &mut State) {
     give_voice_memos(state, &[2, 4, 7]);
     state.select(2);
     state.open_single_view();
+}
+
+fn agency_preset(
+    name: &str,
+    protocol: Protocol,
+    host: &str,
+    auto_send_tagged: bool,
+    include_xmp_sidecar: bool,
+) -> DestinationPreset {
+    DestinationPreset {
+        name: name.into(),
+        protocol,
+        host: host.into(),
+        port: None,
+        user: "photographer".into(),
+        remote_directory: "/incoming".into(),
+        passive_mode: true,
+        auth: AuthMethod::Password,
+        auto_send_tagged,
+        include_xmp_sidecar,
+        default_destination: false,
+        pinned_certificate: None,
+    }
+}
+
+fn sample_upload_presets(state: &mut State) {
+    state.upload_presets.presets = vec![
+        agency_preset(
+            "ImageFrank",
+            Protocol::Ftp,
+            "ftp.imagefrank.example",
+            false,
+            true,
+        ),
+        agency_preset(
+            "Reuters",
+            Protocol::Sftp,
+            "sftp.reuters.example",
+            true,
+            false,
+        ),
+    ];
+    state.upload_presets.presets[0].default_destination = true;
+}
+
+fn show_upload_settings(state: &mut State) {
+    mark_the_first_photos(state);
+    sample_upload_presets(state);
+    state.open_settings(SettingsTab::Upload);
+    state.start_editing_preset(0);
+}
+
+fn show_upload_dialog(state: &mut State) {
+    mark_the_first_photos(state);
+    sample_upload_presets(state);
+    state.select_several(vec![0, 2, 3]);
+    state.open_upload_dialog();
+    state.upload_dialog.rename = rune::TextEdit::new("{filenamebase}-{seq:4}");
+    state.upload_dialog.resize.toggle();
+}
+
+fn show_uploads_mid_send(state: &mut State) {
+    mark_the_first_photos(state);
+    state.uploads.jobs = vec![
+        sample_upload_job(3, "DSC_8337.jpg", UploadPhase::Succeeded, 1.0, None),
+        sample_upload_job(
+            2,
+            "DSC_8336.NEF",
+            UploadPhase::Failed,
+            0.0,
+            Some("login refused for photographer on sftp.reuters.example"),
+        ),
+        sample_upload_job(1, "DSC_8335.NEF", UploadPhase::Queued, 0.0, None),
+        sample_upload_job(0, "DSC_8334-0002.NEF", UploadPhase::Sending, 0.2, None),
+    ];
+    for (image, mark) in [
+        (3, UploadMark::Sent),
+        (4, UploadMark::Sending),
+        (5, UploadMark::Sending),
+        (6, UploadMark::Failed),
+    ] {
+        state.uploads.set_mark(cull_core::ImageId(image), mark);
+    }
+    state.uploads_panel_open = true;
+}
+
+fn sample_upload_job(
+    id: u64,
+    file_name: &str,
+    phase: UploadPhase,
+    fraction: f32,
+    failure: Option<&str>,
+) -> UploadJobView {
+    const FILE_BYTES: u64 = 17_301_504;
+    UploadJobView {
+        job: JobId(id),
+        file_name: file_name.into(),
+        destination_name: "ImageFrank".into(),
+        phase,
+        bytes_sent: (FILE_BYTES as f32 * fraction) as u64,
+        bytes_total: FILE_BYTES,
+        failure: failure.map(str::to_owned),
+    }
 }
 
 fn type_into(state: &mut State, field: Field, text: &str) {

@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use cull_transfer::PresetFile;
+
 use crate::error::AppError;
 use crate::settings::{self, Settings, SettingsError};
 
@@ -7,6 +9,7 @@ const SETTINGS_FILE: &str = "settings.toml";
 const KEYMAP_FILE: &str = "keymap.toml";
 const SIDEBAR_LAYOUT_FILE: &str = "sidebar.toml";
 const INGEST_LEDGER_FILE: &str = "ingest-ledger.sqlite";
+const UPLOAD_PRESETS_FILE: &str = "upload-presets.toml";
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConfigFiles {
@@ -14,6 +17,7 @@ pub(crate) struct ConfigFiles {
     pub(crate) keymap: Option<PathBuf>,
     pub(crate) sidebar_layout: Option<PathBuf>,
     pub(crate) ingest_ledger: Option<PathBuf>,
+    pub(crate) upload_presets: Option<PathBuf>,
     pub(crate) writable: bool,
 }
 
@@ -24,6 +28,7 @@ impl ConfigFiles {
             keymap: Some(directory.join(KEYMAP_FILE)),
             sidebar_layout: Some(directory.join(SIDEBAR_LAYOUT_FILE)),
             ingest_ledger: Some(directory.join(INGEST_LEDGER_FILE)),
+            upload_presets: Some(directory.join(UPLOAD_PRESETS_FILE)),
             writable,
         }
     }
@@ -37,6 +42,17 @@ impl ConfigFiles {
 
     pub(crate) fn save_settings(&self, settings: &Settings) -> Result<(), AppError> {
         self.write(self.settings.as_deref(), &settings.to_toml())
+    }
+
+    pub(crate) fn load_upload_presets(&self) -> Result<PresetFile, cull_transfer::TransferError> {
+        match &self.upload_presets {
+            Some(path) => PresetFile::load(path),
+            None => Ok(PresetFile::default()),
+        }
+    }
+
+    pub(crate) fn save_upload_presets(&self, presets: &PresetFile) -> Result<(), AppError> {
+        self.write(self.upload_presets.as_deref(), &presets.to_toml())
     }
 
     pub(crate) fn save_keymap(&self, keymap_toml: &str) -> Result<(), AppError> {

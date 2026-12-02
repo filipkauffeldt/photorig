@@ -2,7 +2,7 @@ use cull_core::ImageRecord;
 use rune::{El, SurfaceFit, Tx, col, el, row, spacer};
 
 use super::grid::selection_outline;
-use super::marks::{cover, earned_stars, speaker_mark};
+use super::marks::{cover, earned_stars, speaker_mark, upload_mark_of};
 use super::picture::{shown_aspect, turned_picture};
 use super::resize_handle::resize_handle;
 use crate::settings::PanelEdge;
@@ -141,7 +141,7 @@ fn filmstrip_frame(state: &State, index: usize, record: &ImageRecord) -> El {
                 )
                 .opacity(if current { 1.0 } else { size::STRIP_DIMMED }),
         )
-        .child(filmstrip_marks(index, record))
+        .child(filmstrip_marks(state, index, record))
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
@@ -164,7 +164,7 @@ fn filmstrip_picture(state: &State, index: usize, width: f32) -> El {
     frame.child(picture)
 }
 
-fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
+fn filmstrip_marks(state: &State, index: usize, record: &ImageRecord) -> El {
     let stars = earned_stars(record.rating.0, type_::SMALL_STARS)
         .map(|stars| stars.key(format!("strip-stars{index}")));
     let dot = record.label.map(|label| {
@@ -173,6 +173,7 @@ fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
             .radius(size::STRIP_DOT / 2.0)
             .fill(theme::label_color(label))
     });
+    let upload = upload_mark_of(state, record.id, true);
     let tag = el()
         .key(format!("tag{index}"))
         .size(size::STRIP_TAG, size::STRIP_TAG)
@@ -194,5 +195,6 @@ fn filmstrip_marks(index: usize, record: &ImageRecord) -> El {
         .children(stars)
         .child(spacer())
         .children(dot)
+        .children(upload)
         .child(tag)
 }

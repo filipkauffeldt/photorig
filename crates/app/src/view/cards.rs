@@ -123,7 +123,7 @@ fn speed_or_cancel(position: usize, card: &CardProgress) -> El {
     )
 }
 
-fn progress_line(fraction: f32) -> El {
+pub(super) fn progress_line(fraction: f32) -> El {
     row()
         .w_full()
         .h(size::PROGRESS)

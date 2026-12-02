@@ -11,6 +11,7 @@ cull-core.workspace = true
 cull-ingest.workspace = true
 cull-meta.workspace = true
 cull-preview.workspace = true
+cull-transfer.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608", default-features = false }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }

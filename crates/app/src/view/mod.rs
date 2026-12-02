@@ -1,6 +1,7 @@
 mod cards;
 mod compare;
 mod context_menu;
+mod export;
 mod file_ops;
 mod footer;
 mod grid;
@@ -11,22 +12,29 @@ mod marks;
 mod metadata;
 mod picture;
 mod quit;
+mod resize_control;
 mod resize_handle;
 mod settings;
 mod shortcuts;
 mod sidebar;
 mod single;
 mod toast;
+mod upload_dialog;
+mod uploads_list;
 
-use rune::{El, col, el, row};
+use rune::{El, Tx, col, el, row, spacer, text};
+use rune_kit::{IconButton, IconButtonVariant};
+use rune_theme_opencode::icons;
 
 use resize_handle::resize_handle;
 
 use crate::settings::PanelEdge;
 use crate::state::{Overlay, State, ViewMode};
-use crate::theme::{colors, size};
+use crate::theme::{colors, kit, size, type_};
 
 pub(crate) fn window(state: &State, display_scale: f32) -> El {
+    let mut popups = Vec::new();
+    let overlay = overlay(state, &mut popups);
     let backdrop = row()
         .w_full()
         .h_full()
@@ -41,9 +49,10 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .h_full()
         .child(backdrop.child(sheet(state, display_scale)))
         .children(sidebar_handle(state))
-        .children(overlay(state))
+        .children(overlay)
         .children(context_menu::photo_menu_layer(state))
         .children(context_menu::folder_menu_layer(state))
+        .children(popups)
         .children(toast::toast(state))
 }
 
@@ -58,7 +67,7 @@ fn sidebar_handle(state: &State) -> Option<El> {
     state.settings.panels.sidebar.then_some(handle)
 }
 
-fn overlay(state: &State) -> Option<El> {
+fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
     let dialog = match state.overlay {
         Overlay::None => return None,
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
@@ -68,6 +77,8 @@ fn overlay(state: &State) -> Option<El> {
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
         Overlay::Rename => file_ops::rename_dialog(state),
         Overlay::ShiftTime => file_ops::shift_time_dialog(state),
+        Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
+        Overlay::Export => export::export_dialog(state),
     };
     let scrim = el()
         .key("scrim")
@@ -103,4 +114,27 @@ fn sheet_body(state: &State, display_scale: f32) -> El {
     }
     body.child(resize_handle(PanelEdge::Metadata))
         .child(metadata::metadata_sidebar(state))
+}
+
+pub(super) fn dialog_header(title: &'static str, close_key: &'static str) -> El {
+    let close = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Close dialog")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_overlay();
+        })
+        .build(kit())
+        .key(close_key);
+    row()
+        .w_full()
+        .h(size::SETTINGS_ROW)
+        .center_y()
+        .child(
+            text(title.to_owned())
+                .font(type_::TITLE)
+                .color(colors().text),
+        )
+        .child(spacer())
+        .child(close)
 }

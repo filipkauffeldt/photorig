@@ -1,7 +1,7 @@
 use cull_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 
-use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square};
+use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::picture::turned_picture;
 use crate::settings::ThumbnailsPerRow;
 use crate::state::{GridLayout, Placeholder, PointerPosition, State, grid_row_key};
@@ -216,7 +216,7 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
                 .key(format!("marks{index}"))
                 .gap(size::MARKS_GAP)
                 .center_y()
-                .children(culling_marks(index, record)),
+                .children(culling_marks(state, index, record)),
         ),
     }
 }
@@ -229,14 +229,15 @@ fn placeholder_label(placeholder: Placeholder) -> &'static str {
     }
 }
 
-fn culling_marks(index: usize, record: &ImageRecord) -> impl Iterator<Item = El> {
+fn culling_marks(state: &State, index: usize, record: &ImageRecord) -> impl Iterator<Item = El> {
     let memo = record
         .voice_memo
         .is_some()
         .then(|| speaker_mark(size::MEMO_MARK).key(format!("memo{index}")));
     let stars = earned_stars(record.rating.0, type_::CELL_STARS);
     let dot = record.label.map(label_dot);
-    [memo, stars, dot, Some(tag_square(record.tagged))]
+    let upload = upload_mark_of(state, record.id, false);
+    [memo, stars, dot, upload, Some(tag_square(record.tagged))]
         .into_iter()
         .flatten()
 }

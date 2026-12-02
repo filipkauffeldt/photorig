@@ -4,6 +4,7 @@ mod closing;
 mod compare;
 mod context_menu;
 mod counts;
+mod default_upload;
 mod external;
 mod file_commands;
 mod filter;
@@ -21,10 +22,13 @@ mod order;
 mod overlay;
 mod placeholders;
 mod preferences;
+mod resize_choice;
 mod rotation;
 mod search;
 mod selection;
 mod toast;
+mod upload_commands;
+mod uploads;
 mod voice_memo;
 
 use std::collections::HashMap;
@@ -33,6 +37,7 @@ use std::sync::Arc;
 
 use cull_core::{CameraInfo, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
 use cull_meta::MetadataTemplate;
+use cull_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
@@ -42,7 +47,7 @@ use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
-use crate::settings::{PanelEdge, Settings};
+use crate::settings::{PairFile, PanelEdge, SavedUploadOptions, Settings};
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
@@ -57,12 +62,17 @@ pub(crate) use inspector::Inspector;
 pub(crate) use loupe::{Loupe, ZoomStep};
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use order::Order;
-pub(crate) use overlay::{Capture, Overlay, SettingsTab, SettingsWindow};
+pub(crate) use overlay::{
+    Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
+    UploadDialog,
+};
 pub(crate) use placeholders::{Placeholder, Placeholders};
+pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use toast::Toast;
+pub(crate) use uploads::{UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
@@ -116,6 +126,11 @@ pub(crate) struct State {
     template_values: HashMap<ImageId, MetadataFields>,
     mark_scan: Option<MarkScan>,
     pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
+    pub(crate) uploads: Uploads,
+    pub(crate) uploads_panel_open: bool,
+    pub(crate) upload_presets: PresetFile,
+    pub(crate) upload_dialog: UploadDialog,
+    pub(crate) export_dialog: ExportDialog,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) photo_menu: Option<(f32, f32)>,
@@ -169,6 +184,15 @@ impl State {
             template_values: HashMap::new(),
             mark_scan: None,
             shooting_info: HashMap::new(),
+            uploads: Uploads::new(),
+            uploads_panel_open: false,
+            upload_presets: PresetFile::default(),
+            upload_dialog: UploadDialog::remembered(
+                None,
+                PairFile::default(),
+                &SavedUploadOptions::default(),
+            ),
+            export_dialog: ExportDialog::default(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
             photo_menu: None,
