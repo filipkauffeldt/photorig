@@ -1,4 +1,4 @@
-use rune::Key;
+use rune::{Key, WheelEvent};
 
 use super::*;
 use crate::state::{Overlay, ViewMode};
@@ -150,4 +150,100 @@ fn question_mark_and_f1_open_the_shortcut_list_and_it_swallows_keys() {
     app.press(Key::Function(1));
 
     assert_eq!(app.state().overlay, Overlay::None);
+}
+
+fn wheel_over(app: &mut Harness, key: &str, dy: f32, notch: bool) {
+    let (x, y) = app.position(key);
+    app.runtime
+        .wheel_event(WheelEvent::new(0.0, dy).at(x, y).notch(notch));
+    app.settle();
+}
+
+#[test]
+fn the_wheel_moves_through_the_photos_one_notch_at_a_time_at_fit() {
+    let mut app = synthetic(10);
+    app.type_text("e");
+
+    wheel_over(&mut app, "stage", -120.0, true);
+    wheel_over(&mut app, "stage", -120.0, true);
+    assert_eq!(app.state().cursor, 2);
+    wheel_over(&mut app, "stage", 120.0, true);
+
+    assert_eq!(app.state().cursor, 1);
+    wheel_over(&mut app, "stage", 120.0, true);
+    wheel_over(&mut app, "stage", 120.0, true);
+    assert_eq!(app.state().cursor, 0);
+}
+
+#[test]
+fn trackpad_deltas_add_up_before_the_wheel_moves_a_photo() {
+    let mut app = synthetic(10);
+    app.type_text("e");
+
+    for _ in 0..2 {
+        wheel_over(&mut app, "stage", -35.0, false);
+    }
+    assert_eq!(app.state().cursor, 0);
+    wheel_over(&mut app, "stage", -35.0, false);
+    assert_eq!(app.state().cursor, 1);
+    wheel_over(&mut app, "stage", -3000.0, false);
+
+    assert_eq!(app.state().cursor, 2);
+}
+
+#[test]
+fn the_wheel_stays_inside_the_filter_and_saves_the_open_field() {
+    let mut app = synthetic(10);
+    for tagged in [2, 5] {
+        app.click(&format!("c{tagged}"));
+        app.type_text("t");
+    }
+    app.click("filter-untagged");
+    app.click("c2");
+    app.type_text("e");
+    app.command_key('i');
+    app.type_text("Kickoff ");
+
+    wheel_over(&mut app, "stage", -120.0, true);
+
+    assert_eq!(app.state().cursor, 5);
+    app.runtime.update(|state, _| state.save_before_closing());
+    let first = app.state().records[2].id;
+    let saved = app.state().metadata.fields(first).unwrap();
+    assert!(saved.description.as_deref().unwrap().contains("Kickoff"));
+}
+
+#[test]
+fn zoomed_in_the_stage_pans_but_the_filmstrip_still_moves_through_the_photos() {
+    let mut app = synthetic(10);
+    app.type_text("e");
+    app.command_key('=');
+    assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: true });
+
+    wheel_over(&mut app, "stage", -120.0, true);
+    assert_eq!(app.state().cursor, 0);
+    app.runtime.wheel_ended();
+    wheel_over(&mut app, "filmstrip", -120.0, true);
+
+    assert_eq!(app.state().cursor, 1);
+}
+
+#[test]
+fn the_wheel_over_the_filmstrip_moves_through_the_photos() {
+    let mut app = synthetic(10);
+    app.type_text("e");
+
+    wheel_over(&mut app, "filmstrip", -120.0, true);
+
+    assert_eq!(app.state().cursor, 1);
+}
+
+#[test]
+fn the_wheel_in_the_grid_still_scrolls_it() {
+    let mut app = synthetic(500);
+
+    wheel_over(&mut app, "grid", -300.0, true);
+
+    assert_eq!(app.state().cursor, 0);
+    assert!(app.state().grid.scroll_offset.get() > 0.0);
 }

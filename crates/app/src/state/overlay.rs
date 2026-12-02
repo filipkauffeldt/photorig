@@ -7,7 +7,9 @@ use super::State;
 use super::resize_choice::ResizeChoice;
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
+use crate::settings::CopyFields;
 use crate::settings::{PairFile, SavedUploadOptions};
+use cull_meta::FieldName;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Overlay {
@@ -22,6 +24,8 @@ pub(crate) enum Overlay {
     ShiftTime,
     UploadDialog,
     Export,
+    CopyFields,
+    TemplatePicker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -246,6 +250,21 @@ impl State {
         self.settings_window.tab = tab;
         self.settings_window.capture = Capture::Idle;
         self.reset_ingest_form();
+    }
+
+    pub(crate) fn open_copy_fields(&mut self) {
+        self.commit_open_field();
+        self.overlay = Overlay::CopyFields;
+    }
+
+    pub(crate) fn toggle_copy_field(&mut self, field: FieldName) {
+        self.settings.copy_fields.toggle(field);
+        self.save_settings();
+    }
+
+    pub(crate) fn set_copy_fields(&mut self, fields: CopyFields) {
+        self.settings.copy_fields = fields;
+        self.save_settings();
     }
 
     pub(crate) fn close_overlay(&mut self) {

@@ -1,0 +1,76 @@
+use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Placement, popover};
+
+use crate::metadata::{Field, field_label, field_slug};
+use crate::settings::CopyFields;
+use crate::state::State;
+use crate::theme::{colors, kit, size, space, type_};
+
+const MOST_ROWS_SHOWN: usize = 12;
+
+pub(super) fn copy_fields_popover(state: &State) -> El {
+    let rows = col()
+        .w_full()
+        .children(Field::ALL.into_iter().map(|field| field_row(state, field)));
+    let list = col()
+        .key("copy-fields-list")
+        .w_full()
+        .max_h(MOST_ROWS_SHOWN as f32 * size::FIELD)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(rows);
+    let surface = col()
+        .key("copy-fields-popover")
+        .w(size::COPY_FIELDS_POPOVER)
+        .px(space::M)
+        .py(space::M)
+        .gap(space::S)
+        .child(everything_or_nothing())
+        .child(list);
+    let surface = popover::raised(kit(), surface, size::SHEET_RADIUS)
+        .modal(true, |state: &mut State| state.close_overlay());
+    popover::anchored(kit(), surface, "copy-fields", Placement::TopEnd, space::S)
+}
+
+fn everything_or_nothing() -> El {
+    let button = |label: &'static str, key: &'static str, fields: fn() -> CopyFields| {
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Regular)
+            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                state.set_copy_fields(fields());
+            })
+            .build(kit())
+            .key(key)
+    };
+    row()
+        .w_full()
+        .gap(space::XS)
+        .child(button("All", "copy-fields-all", CopyFields::all))
+        .child(button("None", "copy-fields-none", CopyFields::none))
+        .child(spacer())
+}
+
+fn field_row(state: &State, field: Field) -> El {
+    let checked = state.settings.copy_fields.contains(field);
+    let label = field_label(field);
+    let checkbox = Checkbox::new(checked)
+        .label(label.to_owned())
+        .hide_label()
+        .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_copy_field(field);
+        })
+        .build(kit())
+        .key(format!("copy-field-{}", field_slug(field)));
+    row()
+        .w_full()
+        .h(size::FIELD)
+        .px(space::S)
+        .gap(space::L)
+        .center_y()
+        .child(checkbox)
+        .child(text(label).font(type_::SECONDARY).color(colors().muted))
+}

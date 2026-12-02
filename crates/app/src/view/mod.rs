@@ -1,6 +1,7 @@
 mod cards;
 mod compare;
 mod context_menu;
+mod copy_fields;
 mod export;
 mod file_ops;
 mod footer;
@@ -18,6 +19,7 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod single;
+mod template_picker;
 mod toast;
 mod upload_dialog;
 mod uploads_list;
@@ -70,6 +72,7 @@ fn sidebar_handle(state: &State) -> Option<El> {
 fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
     let dialog = match state.overlay {
         Overlay::None => return None,
+        Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state),
         Overlay::Ingest => ingest::ingest_dialog(state),
@@ -79,6 +82,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::ShiftTime => file_ops::shift_time_dialog(state),
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
         Overlay::Export => export::export_dialog(state),
+        Overlay::TemplatePicker => template_picker::template_dialog(state),
     };
     let scrim = el()
         .key("scrim")

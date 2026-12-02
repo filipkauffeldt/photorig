@@ -1,3 +1,4 @@
+mod actions;
 mod fields;
 mod group;
 mod info;
@@ -40,10 +41,20 @@ impl Panel<'_> {
 }
 
 pub(super) fn metadata_sidebar(state: &State) -> El {
-    let sidebar = col()
+    col()
         .key("inspector")
         .w(state.panel_length(PanelEdge::Metadata))
         .h_full()
+        .child(scrolling_panel(state))
+        .child(actions::action_bar(state))
+}
+
+fn scrolling_panel(state: &State) -> El {
+    let sidebar = col()
+        .key("inspector-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -71,6 +82,7 @@ pub(super) fn metadata_sidebar(state: &State) -> El {
     }
     sidebar
         .child(always_shown_fields(&panel))
+        .child(actions::template_header(state))
         .child(folded_groups(&panel))
 }
 

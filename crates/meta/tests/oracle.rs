@@ -78,6 +78,7 @@ fn sample_metadata() -> PhotoMetadata {
         label: Some(ColorLabel::Green),
         tagged: true,
         orientation: None,
+        creator_contact_info: None,
         raw_rating: None,
         raw_label: None,
     }

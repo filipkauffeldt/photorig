@@ -25,6 +25,8 @@ pub struct PhotoMetadata {
     pub tagged: bool,
     #[serde(default)]
     pub orientation: Option<Orientation>,
+    #[serde(default)]
+    pub creator_contact_info: Option<String>,
     #[serde(skip)]
     pub raw_rating: Option<i32>,
     #[serde(skip)]
@@ -203,6 +205,8 @@ const FIELD_PROPERTIES: [FieldProperty; 23] = [
 const RATING_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Rating");
 const LABEL_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Label");
 const TAGGED_PROPERTY: PropertySpec = simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "Tagged");
+const CONTACT_INFO_PROPERTY: PropertySpec =
+    simple(IPTC_CORE_NAMESPACE, "Iptc4xmpCore", "CreatorContactInfo");
 const ORIENTATION_PROPERTY: PropertySpec = simple(TIFF_NAMESPACE, "tiff", "Orientation");
 
 pub const EXIF_NAMESPACE: &str = "http://ns.adobe.com/exif/1.0/";
@@ -257,6 +261,7 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         label,
         tagged: tagged_of(document),
         orientation: orientation_of(document),
+        creator_contact_info: preserved_creator_contact_info(document),
         raw_rating,
         raw_label,
     }
@@ -309,6 +314,12 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
         if let Some(orientation) = metadata.orientation {
             let exif_value = (orientation as u16).to_string();
             append_property(document, ORIENTATION_PROPERTY, vec![exif_value]);
+        }
+    }
+    if metadata.creator_contact_info != current.creator_contact_info {
+        remove_property(document, CONTACT_INFO_PROPERTY);
+        if let Some(fragment) = &metadata.creator_contact_info {
+            merge_preserved_fragment(document, fragment).ok();
         }
     }
 }
@@ -721,6 +732,7 @@ mod tests {
             label: Some(ColorLabel::Green),
             tagged: true,
             orientation: Some(Orientation::Rotate90),
+            creator_contact_info: None,
             raw_rating: None,
             raw_label: None,
         }
@@ -791,6 +803,7 @@ mod tests {
             label: None,
             tagged: false,
             orientation: None,
+            creator_contact_info: None,
             raw_rating: None,
             raw_label: None,
         };

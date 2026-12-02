@@ -1,16 +1,46 @@
 use cull_core::{ImageId, MetadataFields};
 use cull_meta::fields;
 
+use super::edited_photos::Marks;
 use super::field::changed_fields;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StepId(u64);
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SideChange {
+    pub(crate) marks: Option<(Marks, Marks)>,
+    pub(crate) contact_info: Option<(Option<String>, Option<String>)>,
+}
+
+impl SideChange {
+    pub(crate) fn changed_values(&self) -> usize {
+        let marks = self.marks.as_ref().map_or(0, |(before, after)| {
+            usize::from(before.rating != after.rating)
+                + usize::from(before.label != after.label)
+                + usize::from(before.tagged != after.tagged)
+        });
+        marks + usize::from(self.contact_info.is_some())
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct PhotoChange {
     pub(crate) photo: ImageId,
     pub(crate) before: MetadataFields,
     pub(crate) after: MetadataFields,
+    pub(crate) side: SideChange,
+}
+
+impl PhotoChange {
+    pub(crate) fn of_fields(photo: ImageId, before: MetadataFields, after: MetadataFields) -> Self {
+        Self {
+            photo,
+            before,
+            after,
+            side: SideChange::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

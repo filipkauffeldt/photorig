@@ -3,11 +3,13 @@ use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use cull_meta::{FieldMode, FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::theme::size;
 
 const MOST_RECENT_FOLDERS: usize = 8;
+const MOST_RECENT_TEMPLATES: usize = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +17,9 @@ pub(crate) struct Settings {
     pub(crate) code_replacement_files: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) metadata_template: Option<PathBuf>,
+    pub(crate) copy_fields: CopyFields,
+    pub(crate) recent_templates: Vec<PathBuf>,
+    pub(crate) apply_mode: ApplyMode,
     pub(crate) recent_folders: Vec<PathBuf>,
     pub(crate) general: General,
     pub(crate) panels: Panels,
@@ -44,6 +49,59 @@ impl SavedUploadOptions {
     pub(crate) fn rename(&self) -> Option<String> {
         let trimmed = self.rename_template.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApplyMode {
+    #[default]
+    Replace,
+    FillEmpty,
+}
+
+impl ApplyMode {
+    pub(crate) fn field_mode(self) -> FieldMode {
+        match self {
+            ApplyMode::Replace => FieldMode::Replace,
+            ApplyMode::FillEmpty => FieldMode::FillEmpty,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct CopyFields(Vec<FieldName>);
+
+impl Default for CopyFields {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl CopyFields {
+    pub(crate) fn all() -> Self {
+        Self(FieldName::ALL.to_vec())
+    }
+
+    pub(crate) fn none() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(crate) fn contains(&self, field: FieldName) -> bool {
+        self.0.contains(&field)
+    }
+
+    pub(crate) fn selection(&self) -> FieldSelection {
+        FieldSelection::only(&self.0)
+    }
+
+    pub(crate) fn toggle(&mut self, field: FieldName) {
+        let checked: Vec<FieldName> = FieldName::ALL
+            .into_iter()
+            .filter(|&candidate| self.contains(candidate) != (candidate == field))
+            .collect();
+        self.0 = checked;
     }
 }
 
@@ -81,6 +139,12 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
 impl Settings {
     pub(crate) fn to_toml(&self) -> String {
         toml::to_string_pretty(self).expect("settings serialize")
+    }
+
+    pub(crate) fn remember_template(&mut self, template: PathBuf) {
+        self.recent_templates.retain(|known| *known != template);
+        self.recent_templates.insert(0, template);
+        self.recent_templates.truncate(MOST_RECENT_TEMPLATES);
     }
 
     pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
@@ -494,5 +558,42 @@ mod tests {
             PanelEdge::Filmstrip.length_after_dragging(120.0, (30.0, -40.0)),
             160.0
         );
+    }
+
+    #[test]
+    fn the_copy_fields_start_as_every_field_toggle_in_order_and_round_trip() {
+        let mut fields = CopyFields::default();
+        assert!(
+            FieldName::ALL
+                .into_iter()
+                .all(|field| fields.contains(field))
+        );
+
+        fields.toggle(FieldName::Headline);
+        fields.toggle(FieldName::City);
+        fields.toggle(FieldName::Headline);
+        let settings = Settings {
+            copy_fields: CopyFields::none(),
+            ..Settings::default()
+        };
+        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+
+        assert!(fields.contains(FieldName::Headline) && !fields.contains(FieldName::City));
+        assert_eq!(read_back.copy_fields, CopyFields::none());
+        assert_eq!(read_back.copy_fields.selection(), FieldSelection::default());
+    }
+
+    #[test]
+    fn remembers_each_template_once_newest_first_up_to_eight() {
+        let mut settings = Settings::default();
+
+        for number in 0..10 {
+            settings.remember_template(format!("/t/{number}.toml").into());
+        }
+        settings.remember_template("/t/5.toml".into());
+
+        assert_eq!(settings.recent_templates.len(), 8);
+        assert_eq!(settings.recent_templates[0], PathBuf::from("/t/5.toml"));
+        assert_eq!(settings.recent_templates[1], PathBuf::from("/t/9.toml"));
     }
 }

@@ -26,10 +26,12 @@ mod resize_choice;
 mod rotation;
 mod search;
 mod selection;
+mod template_picker;
 mod toast;
 mod upload_commands;
 mod uploads;
 mod voice_memo;
+mod wheel_travel;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -61,6 +63,7 @@ pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::{Loupe, ZoomStep};
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
+pub(crate) use metadata_commands::CopiedMetadata;
 pub(crate) use order::Order;
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
@@ -71,12 +74,14 @@ pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
+pub(crate) use template_picker::{TemplateChoice, TemplateSource};
 pub(crate) use toast::Toast;
 pub(crate) use uploads::{UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::Mark;
+pub(crate) use wheel_travel::WheelTravel;
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
@@ -109,6 +114,7 @@ pub(crate) struct State {
     pub(crate) selection: Selection,
     pub(crate) compare_panes: Vec<usize>,
     pub(crate) orientations: HashMap<usize, Orientation>,
+    pub(crate) wheel_travel: WheelTravel,
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
@@ -119,7 +125,8 @@ pub(crate) struct State {
     pub(crate) metadata: EditedPhotos,
     pub(crate) inspector: Inspector,
     pub(crate) codes: CodeTables,
-    pub(crate) copied_metadata: Option<MetadataFields>,
+    pub(crate) copied_metadata: Option<CopiedMetadata>,
+    pub(crate) template_choices: Vec<TemplateChoice>,
     pub(crate) toast: Option<Toast>,
     counts_stale: bool,
     template: Option<MetadataTemplate>,
@@ -167,6 +174,7 @@ impl State {
             selection: Selection::default(),
             compare_panes: Vec::new(),
             orientations: HashMap::new(),
+            wheel_travel: WheelTravel::default(),
             search: Search::default(),
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
@@ -178,6 +186,7 @@ impl State {
             inspector: Inspector::default(),
             codes: CodeTables::default(),
             copied_metadata: None,
+            template_choices: Vec::new(),
             toast: None,
             counts_stale: false,
             template: None,

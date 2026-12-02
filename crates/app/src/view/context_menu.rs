@@ -37,6 +37,11 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
             "Same as previous",
             Action::PastePreviousMetadata,
         ))
+        .item(action_item(
+            "menu-apply-template",
+            "Apply template…",
+            Action::ApplyTemplate,
+        ))
         .separator_keyed("menu-metadata-sep")
         .item(action_item(
             "menu-rotate-left",

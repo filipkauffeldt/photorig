@@ -2,13 +2,17 @@ use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardFileCount};
+use cull_meta::FieldName;
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::ingest::{CardOrigin, CardRun, Media};
 use crate::metadata::{Field, FoldedGroup};
 use crate::settings::{IngestFileTypes, PanelEdge};
-use crate::state::{Placeholder, SettingsTab, State, UploadJobView, UploadMark, UploadPhase};
+use crate::state::{
+    Overlay, Placeholder, SettingsTab, State, TemplateChoice, TemplateSource, UploadJobView,
+    UploadMark, UploadPhase,
+};
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -43,6 +47,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("upload-settings", show_upload_settings),
     ("upload-dialog", show_upload_dialog),
     ("uploads", show_uploads_mid_send),
+    ("copy-fields", show_copy_field_picker),
+    ("template-picker", show_template_picker),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -317,6 +323,36 @@ fn show_resized_panels(state: &mut State) {
         .panels
         .set_length(PanelEdge::Filmstrip, 190.0);
     show_filmstrip_marks(state);
+}
+
+fn show_copy_field_picker(state: &mut State) {
+    show_single_view(state);
+    for field in [
+        FieldName::Source,
+        FieldName::CopyrightNotice,
+        FieldName::JobId,
+    ] {
+        state.toggle_copy_field(field);
+    }
+    state.open_copy_fields();
+}
+
+fn show_template_picker(state: &mut State) {
+    show_single_view(state);
+    state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
+    let choice = |path: &str, source| TemplateChoice {
+        path: path.into(),
+        source,
+    };
+    state.template_choices = vec![
+        choice("/home/alex/templates/match-day.toml", TemplateSource::Saved),
+        choice("/home/alex/templates/press-room.xmp", TemplateSource::Saved),
+        choice(
+            "/home/alex/Downloads/agency-credit.xmp",
+            TemplateSource::Recent,
+        ),
+    ];
+    state.overlay = Overlay::TemplatePicker;
 }
 
 fn show_quit_question(state: &mut State) {

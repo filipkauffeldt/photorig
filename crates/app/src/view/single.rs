@@ -15,7 +15,7 @@ pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(stage(state, zoomed, display_scale))
+        .child(stage(state, zoomed, display_scale).on_wheel(State::wheel_through_photos_at_fit))
         .child(resize_handle(PanelEdge::Filmstrip))
         .child(filmstrip(state))
 }
@@ -82,6 +82,7 @@ fn filmstrip(state: &State) -> El {
         .center_y()
         .justify_center()
         .clip_rounded(0.0)
+        .on_wheel(State::wheel_through_photos)
         .children(
             filmstrip_window(state)
                 .into_iter()

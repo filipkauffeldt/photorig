@@ -161,6 +161,38 @@ fn the_preserved_contact_info_lands_in_written_sidecars_exactly_once() {
     );
 }
 
+#[test]
+fn the_contact_info_is_part_of_the_photo_metadata_so_it_can_be_set_replaced_and_removed() {
+    let template = imported_template(&fixture_path());
+    let directory = tempfile::tempdir().unwrap();
+    let raw_path = directory.path().join("match.NEF");
+    std::fs::write(&raw_path, b"a raw file").unwrap();
+    let sidecar_path = directory.path().join("match.xmp");
+    let mut metadata = read_photo_metadata(&raw_path).unwrap();
+    assert_eq!(metadata.creator_contact_info, None);
+
+    metadata.creator_contact_info = template.preserved_xmp.clone();
+    cull_meta::write_photo_metadata(&raw_path, &metadata).unwrap();
+    let read_back = read_photo_metadata(&raw_path).unwrap();
+
+    assert_eq!(read_back.creator_contact_info, template.preserved_xmp);
+    let sidecar = std::fs::read_to_string(&sidecar_path).unwrap();
+    assert_eq!(sidecar.matches("CreatorContactInfo").count(), 1);
+    cull_meta::write_photo_metadata(&raw_path, &read_back).unwrap();
+    let rewritten = std::fs::read_to_string(&sidecar_path).unwrap();
+    assert_eq!(rewritten, sidecar);
+
+    let mut without = read_back;
+    without.creator_contact_info = None;
+    cull_meta::write_photo_metadata(&raw_path, &without).unwrap();
+    let removed = std::fs::read_to_string(&sidecar_path).unwrap();
+    assert!(!removed.contains("CreatorContactInfo"));
+    assert_eq!(
+        read_photo_metadata(&raw_path).unwrap().creator_contact_info,
+        None
+    );
+}
+
 const MARKS_PACKET: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/">
  <rdf:RDF>
   <rdf:Description rdf:about="" photomechanic:RatingApply="{rating_apply}" photomechanic:ColorClassApply="{label_apply}" photomechanic:TagApply="{tag_apply}">
