@@ -6,9 +6,11 @@ use rune_kit::{
 };
 use rune_theme_opencode::icons;
 
+use crate::ingest::first_file_landing_line;
 use crate::settings::{IngestFileTypes, IngestLocks};
 use crate::state::{IngestPath, State};
-use crate::theme::{self, colors, kit, size, space, type_};
+use crate::template_name::template_name;
+use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
 
 const FILE_TYPES: [IngestFileTypes; 3] = [
     IngestFileTypes::Raw,
@@ -41,7 +43,7 @@ pub(crate) fn ingest_fields(state: &State) -> El {
                 locked,
             ),
         ))
-        .child(field_row("Folder", folder_template(state, locked)))
+        .child(subfolder_rows(state, locked))
         .child(field_row("Rename", rename_row(state, locked)))
         .child(field_row("Types", file_types_choice(state)))
         .child(field_row("Lock", locks_choice(state)))
@@ -51,6 +53,27 @@ pub(crate) fn ingest_fields(state: &State) -> El {
         ))
         .child(field_row("Template", template_choice(state, locked)))
         .child(field_row("Verify", verify_switch(state, locked)))
+        .child(field_row("Eject when done", eject_when_done_switch(state)))
+}
+
+fn subfolder_rows(state: &State, locked: bool) -> El {
+    let landing = first_file_landing_line(state).map(|line| {
+        row()
+            .key("landing-line")
+            .w_full()
+            .pl(size::SETTINGS_LABEL + space::L)
+            .child(
+                text(line)
+                    .min_w(0.0)
+                    .truncate()
+                    .font(type_::MONO)
+                    .color(colors().dim),
+            )
+    });
+    col()
+        .w_full()
+        .child(field_row("Subfolder", folder_template(state, locked)))
+        .children(landing)
 }
 
 fn field_row(name: &'static str, control: El) -> El {
@@ -74,8 +97,12 @@ fn path_choice(
 ) -> El {
     let key = key_of(which);
     let (shown, ink) = match path {
-        Some(path) => (cull_core::path::display_path(path), colors().text),
+        Some(path) => (shown_path(path, which), colors().text),
         None => ("—".to_owned(), colors().dim),
+    };
+    let font = match which {
+        IngestPath::Template => type_::BODY,
+        IngestPath::Destination | IngestPath::Backup => type_::MONO,
     };
     let remove = remove_label.map(|label| {
         IconButton::new(&icons::CLOSE_SMALL)
@@ -109,11 +136,18 @@ fn path_choice(
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate()
-                .font(type_::MONO)
+                .font(font)
                 .color(ink),
         )
         .children(remove)
         .child(browse)
+}
+
+fn shown_path(path: &Path, which: IngestPath) -> String {
+    match which {
+        IngestPath::Template => template_name(path),
+        IngestPath::Destination | IngestPath::Backup => cull_core::path::display_path(path),
+    }
 }
 
 fn key_of(which: IngestPath) -> &'static str {
@@ -127,8 +161,8 @@ fn key_of(which: IngestPath) -> &'static str {
 fn folder_template(state: &State, locked: bool) -> El {
     template_input(
         &state.ingest.form.folder_template,
-        "Folder",
-        "—",
+        "Subfolder",
+        "None",
         locked,
         |state| &mut state.ingest.form.folder_template,
     )
@@ -173,7 +207,7 @@ fn rename_row(state: &State, locked: bool) -> El {
             transaction.instant();
             state.toggle_ingest_rename();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("rename-toggle");
     let template = match state.settings.ingest.rename {
         true => file_name_template(state, locked),
@@ -231,7 +265,7 @@ fn skip_ingested_switch(state: &State, locked: bool) -> El {
             transaction.instant();
             state.toggle_ingest_skip();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("skip-ingested")
 }
 
@@ -245,7 +279,7 @@ fn template_choice(state: &State, locked: bool) -> El {
             transaction.instant();
             state.toggle_ingest_template();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("apply-template");
     let chosen = state.settings.metadata_template.as_ref();
     let remove_label = chosen.map(|_| "Clear template");
@@ -275,6 +309,18 @@ fn verify_switch(state: &State, locked: bool) -> El {
             transaction.instant();
             state.toggle_ingest_verify();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("verify")
+}
+
+fn eject_when_done_switch(state: &State) -> El {
+    Switch::new(state.settings.ingest.eject_when_done)
+        .label("Eject when done")
+        .hide_label()
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_eject_when_done();
+        })
+        .build(switch_kit())
+        .key("eject-when-done")
 }

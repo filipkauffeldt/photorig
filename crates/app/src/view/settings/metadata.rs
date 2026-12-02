@@ -6,6 +6,7 @@ use rune_theme_opencode::icons;
 
 use super::setting_row;
 use crate::state::State;
+use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn metadata_settings(state: &State) -> El {
@@ -48,7 +49,7 @@ fn template_choice(state: &State) -> El {
         .min_w(0.0)
         .gap(space::M)
         .center_y()
-        .child(path_text(template).key("template-path"))
+        .child(template_text(template).key("template-path"))
         .children(clear)
         .child(browse)
 }
@@ -81,6 +82,19 @@ fn code_file_row(position: usize, file: &Path) -> El {
         .child(el().w(size::SETTINGS_LABEL))
         .child(path_text(Some(file)))
         .child(remove)
+}
+
+fn template_text(template: Option<&Path>) -> El {
+    let (shown, ink) = match template {
+        Some(template) => (template_name(template), colors().text),
+        None => ("—".to_owned(), colors().dim),
+    };
+    text(shown)
+        .grow(1.0)
+        .min_w(0.0)
+        .truncate()
+        .font(type_::BODY)
+        .color(ink)
 }
 
 fn path_text(file: Option<&Path>) -> El {

@@ -2,7 +2,7 @@ use rune::{El, Tx, el, row};
 use rune_kit::{NumberField, Switch};
 
 use crate::state::{DraftSlot, ResizeChoice, State};
-use crate::theme::{kit, space};
+use crate::theme::{kit, space, switch_kit};
 
 #[derive(Clone, Copy)]
 pub(super) enum ResizeTarget {
@@ -33,7 +33,7 @@ pub(super) fn resize_control(control: ResizeControl) -> El {
             transaction.instant();
             choice_of(state, edit).toggle();
         })
-        .build(kit())
+        .build(switch_kit())
         .key(control.toggle_key);
     let field = control.choice.enabled.then(|| long_edge_field(&control));
     row()

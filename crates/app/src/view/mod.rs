@@ -6,6 +6,7 @@ mod crop;
 mod export;
 mod file_ops;
 mod footer;
+mod glyphs;
 mod grid;
 mod header;
 mod ingest;

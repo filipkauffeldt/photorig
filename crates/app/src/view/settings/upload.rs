@@ -8,7 +8,7 @@ use rune_theme_opencode::icons;
 
 use super::setting_row;
 use crate::state::{ConnectionTest, DraftSlot, State};
-use crate::theme::{self, colors, kit, size, space, type_};
+use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
 
 const GROUP_LENGTH: usize = 4;
@@ -270,7 +270,7 @@ fn passive_switch(state: &State) -> El {
             transaction.instant();
             state.toggle_preset_passive_mode();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("preset-passive")
 }
 
@@ -282,7 +282,7 @@ fn auto_send_switch(state: &State) -> El {
             transaction.instant();
             state.toggle_preset_auto_send();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("preset-auto-send")
 }
 
@@ -294,7 +294,7 @@ fn sidecar_switch(state: &State) -> El {
             transaction.instant();
             state.toggle_preset_sidecar();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("preset-sidecar")
 }
 
@@ -306,7 +306,7 @@ fn default_switch(state: &State) -> El {
             transaction.instant();
             state.toggle_preset_default();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("preset-default")
 }
 

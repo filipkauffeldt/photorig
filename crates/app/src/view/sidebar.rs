@@ -1,6 +1,6 @@
 use cull_core::Action;
 use rune::{El, Icon, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::marks::grouped_thousands;
@@ -9,7 +9,7 @@ use crate::folder_identity::same_folder;
 use crate::settings::PanelEdge;
 use crate::state::{FolderRow, Overlay, State};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::upload::{queued_upload_count, sending_fraction};
+use crate::upload::{finished_over_total, sending_fraction};
 
 pub(super) fn sidebar(state: &State) -> El {
     col()
@@ -71,12 +71,8 @@ fn navigation(state: &State) -> [El; 3] {
 }
 
 fn uploads_row(state: &State) -> El {
-    let trailing = row()
-        .gap(space::S)
-        .center_y()
-        .children(queued_upload_count(state).map(photo_count))
-        .child(send_button());
-    let uploads = navigation_row(&icons::ARROW_UP, "Uploads", Some(trailing))
+    let trailing = finished_over_total(state).map(dim_mono_count);
+    let uploads = navigation_row(&icons::ARROW_UP, "Uploads", trailing)
         .key("nav-uploads")
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -96,18 +92,6 @@ fn uploads_row(state: &State) -> El {
         None => entry,
     };
     entry.children(uploads_list::uploads_list(state))
-}
-
-fn send_button() -> El {
-    Button::new("Send")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Mini)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.apply(Action::UploadToDefaultDestination, transaction);
-        })
-        .build(kit())
-        .key("uploads-send")
 }
 
 fn action_row(
@@ -283,6 +267,10 @@ fn photo_count(count: usize) -> El {
     text(grouped_thousands(count))
         .font(type_::MONO)
         .color(colors().dim)
+}
+
+fn dim_mono_count(content: String) -> El {
+    text(content).font(type_::MONO).color(colors().dim)
 }
 
 fn section_title(title: &'static str, trailing: Option<El>) -> El {

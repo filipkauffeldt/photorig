@@ -1,0 +1,77 @@
+use cull_core::CardId;
+
+use super::State;
+use crate::error::describe;
+use crate::ingest::{CardOrigin, EjectError, IngestMessage, eject_card};
+
+impl State {
+    pub(crate) fn can_eject_card(&self, card: CardId) -> bool {
+        let is_mounted_volume = self
+            .ingest
+            .available
+            .find(card)
+            .is_some_and(|known| known.origin == CardOrigin::MountedVolume);
+        is_mounted_volume && !self.ingest.is_copying(card) && !self.ingest.ejecting.contains(&card)
+    }
+
+    pub(crate) fn toggle_eject_when_done(&mut self) {
+        self.settings.ingest.eject_when_done = !self.settings.ingest.eject_when_done;
+        self.save_settings();
+    }
+
+    pub(super) fn eject_finished_card_if_asked(&mut self, card: CardId) {
+        let finished_cleanly = self
+            .ingest
+            .run_mut(card)
+            .is_some_and(|run| run.finished_without_failures());
+        if finished_cleanly && self.settings.ingest.eject_when_done {
+            self.eject_card_in_background(card);
+        }
+    }
+
+    pub(crate) fn eject_card_in_background(&mut self, card: CardId) {
+        if !self.can_eject_card(card) {
+            return;
+        }
+        let Some(known) = self.ingest.available.find(card) else {
+            return;
+        };
+        let mount_point = known.card.root().to_owned();
+        let label = known.card.label().to_owned();
+        let post = self.ingest.inbox.post();
+        self.ingest.ejecting.insert(card);
+        let ejecting = std::thread::Builder::new()
+            .name("card-eject".into())
+            .spawn(move || {
+                let result = eject_card(&mount_point);
+                post.send(IngestMessage::CardEjected {
+                    card,
+                    label,
+                    result,
+                });
+            });
+        if let Err(error) = ejecting {
+            self.ingest.ejecting.remove(&card);
+            self.show_notice(format!("Cannot eject: {error}"));
+        }
+    }
+
+    pub(super) fn apply_card_ejected(
+        &mut self,
+        card: CardId,
+        label: &str,
+        result: Result<(), EjectError>,
+    ) {
+        self.ingest.ejecting.remove(&card);
+        match result {
+            Ok(()) => {
+                self.ingest.available.remove_volume(card);
+                self.show_notice(format!("Ejected {label}"));
+            }
+            Err(error) => {
+                eprintln!("eject {label}: {}", describe(&error));
+                self.show_notice(format!("Cannot eject {label}: {error}"));
+            }
+        }
+    }
+}

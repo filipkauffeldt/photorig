@@ -4,7 +4,8 @@ use cull_core::ColorLabel;
 use rune::color::hex;
 use rune::{Color, TextStyle};
 use rune_kit::{
-    CheckboxColors, FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, TextAreaMetrics,
+    CheckboxColors, FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, SwitchLook,
+    TextAreaMetrics,
 };
 
 pub(crate) use rune_theme_opencode::{FAMILIES, FONTS};
@@ -118,6 +119,25 @@ pub(crate) fn segmented_kit() -> &'static Kit {
         segmented.c.border_base = colors.line;
         segmented.c.border_strong = Color::TRANSPARENT;
         segmented
+    });
+    &KIT
+}
+
+pub(crate) fn switch_kit() -> &'static Kit {
+    static KIT: LazyLock<Kit> = LazyLock::new(|| {
+        let colors = colors();
+        let mut switches = kit().clone();
+        switches.c.bg_accent = colors.text;
+        switches.c.knob_on = colors.base;
+        switches.c.layer_04 = colors.base;
+        switches.c.knob = colors.dim;
+        switches.metrics.switch_look = Some(SwitchLook {
+            track_border: size::HAIRLINE,
+            track_border_off: colors.line_strong,
+            track_border_on: colors.text,
+            ..SwitchLook::flat(&switches)
+        });
+        switches
     });
     &KIT
 }

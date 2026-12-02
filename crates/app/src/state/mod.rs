@@ -6,6 +6,7 @@ mod connection_trust;
 mod context_menu;
 mod counts;
 mod default_upload;
+mod eject;
 mod external;
 mod file_commands;
 mod filter;

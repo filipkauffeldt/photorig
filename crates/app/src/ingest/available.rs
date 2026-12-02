@@ -1,5 +1,5 @@
 use cull_core::CardId;
-use cull_ingest::{Card, CardFileCount};
+use cull_ingest::{Card, CardFileCount, CardSurvey, FirstFile};
 
 use super::media::Media;
 
@@ -15,6 +15,7 @@ pub(crate) struct AvailableCard {
     pub(crate) media: Media,
     pub(crate) origin: CardOrigin,
     pub(crate) file_count: Option<CardFileCount>,
+    pub(crate) first_file: Option<FirstFile>,
     pub(crate) checked: bool,
 }
 
@@ -38,6 +39,7 @@ impl AvailableCards {
             media,
             origin,
             file_count: None,
+            first_file: None,
             checked: true,
         });
         true
@@ -53,9 +55,10 @@ impl AvailableCards {
             .retain(|known| known.card.id() != id || known.origin != CardOrigin::AddedFolder);
     }
 
-    pub(crate) fn record_file_count(&mut self, id: CardId, count: CardFileCount) {
+    pub(crate) fn record_survey(&mut self, id: CardId, survey: CardSurvey) {
         if let Some(known) = self.find_mut(id) {
-            known.file_count = Some(count);
+            known.file_count = Some(survey.count);
+            known.first_file = survey.first_file;
         }
     }
 
@@ -63,6 +66,10 @@ impl AvailableCards {
         if let Some(known) = self.find_mut(id) {
             known.checked = !known.checked;
         }
+    }
+
+    pub(crate) fn find(&self, id: CardId) -> Option<&AvailableCard> {
+        self.cards.iter().find(|known| known.card.id() == id)
     }
 
     pub(crate) fn media_of(&self, id: CardId) -> Option<Media> {
