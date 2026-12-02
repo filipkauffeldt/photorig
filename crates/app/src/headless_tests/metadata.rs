@@ -485,7 +485,7 @@ fn the_right_click_menu_uses_the_checked_fields_and_offers_templates() {
     assert_eq!(app.state().overlay, Overlay::TemplatePicker);
 }
 
-const AGENCY_TEMPLATE: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+pub(super) const AGENCY_TEMPLATE: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:xmp="http://ns.adobe.com/xap/1.0/"

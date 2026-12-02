@@ -6,6 +6,7 @@ use rune::Tx;
 use super::{Placeholder, State, unculled_record};
 use crate::ingest::{Arrival, ArrivalKey, ArrivalState};
 use crate::library::{self, Item};
+use crate::metadata::scan_sidecar;
 
 impl State {
     pub(super) fn list_arrivals(&mut self, card: CardId, files: Vec<(ImageId, PathBuf)>) {
@@ -70,6 +71,10 @@ impl State {
             label: record.label,
             ..landed
         };
+        let (photo, path) = (record.id, record.path.clone());
+        if let Some(found) = scan_sidecar(photo, &path) {
+            self.show_scanned_photo(found);
+        }
     }
 
     fn index_of_path(&self, path: &Path) -> Option<usize> {

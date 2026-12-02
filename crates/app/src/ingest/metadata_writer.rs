@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use chrono::NaiveDateTime;
-use cull_core::ImageRecord;
+use cull_core::{ImageRecord, Rating};
 use cull_ingest::{FileForMetadata, MetadataOutput};
 use cull_meta::fields::{self, FieldName};
 use cull_meta::{
@@ -81,10 +81,23 @@ impl Application<'_> {
             },
             Some(self.codes),
         );
-        PhotoMetadata {
+        let mut metadata = PhotoMetadata {
             fields: applied.fields,
             ..existing
+        };
+        if let Some(rating) = applied.rating {
+            metadata.set_rating(Rating(rating));
         }
+        if let Some(label) = applied.label {
+            metadata.set_label(Some(label));
+        }
+        if let Some(tagged) = applied.tagged {
+            metadata.tagged = tagged;
+        }
+        if let Some(contact_info) = applied.preserved_xmp {
+            metadata.creator_contact_info = Some(contact_info);
+        }
+        metadata
     }
 }
 
@@ -160,6 +173,15 @@ mod tests {
     }
 
     fn written(destination: &str, bytes: &[u8], card_sidecar: Option<&[u8]>) -> MetadataOutput {
+        written_with(&captioned_template(), destination, bytes, card_sidecar)
+    }
+
+    fn written_with(
+        template: &MetadataTemplate,
+        destination: &str,
+        bytes: &[u8],
+        card_sidecar: Option<&[u8]>,
+    ) -> MetadataOutput {
         let mut record = record_named(destination);
         record.camera.model = Some("NIKON D5".into());
         record.capture_time =
@@ -171,12 +193,37 @@ mod tests {
             bytes,
             card_sidecar,
         };
-        apply_template_to_file(
-            file,
-            &captioned_template(),
-            &CodeReplacementSet::empty(None),
-        )
-        .unwrap()
+        apply_template_to_file(file, template, &CodeReplacementSet::empty(None)).unwrap()
+    }
+
+    fn photo_mechanic_template(marks_allowed: bool) -> MetadataTemplate {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../meta/tests/fixtures/pm-template-sanitized.xmp");
+        let packet = std::fs::read_to_string(fixture).unwrap();
+        let packet = match marks_allowed {
+            true => packet
+                .replace(
+                    "xmlns:photomechanic=",
+                    "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:photomechanic=",
+                )
+                .replace(
+                    "photomechanic:RatingApply=\"False\"",
+                    "photomechanic:RatingApply=\"True\" xmp:Rating=\"4\"",
+                )
+                .replace(
+                    "photomechanic:ColorClassApply=\"False\"",
+                    "photomechanic:ColorClassApply=\"True\" xmp:Label=\"Red\"",
+                )
+                .replace(
+                    "photomechanic:TagApply=\"False\"",
+                    "photomechanic:TagApply=\"True\" photomechanic:Tagged=\"True\"",
+                ),
+            false => packet,
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("agency.xmp");
+        std::fs::write(&path, packet).unwrap();
+        cull_meta::load_template(&path, FieldMode::Replace).unwrap()
     }
 
     fn read_sidecar(output: &MetadataOutput) -> PhotoMetadata {
@@ -232,5 +279,85 @@ mod tests {
         let segments = read_jpeg_segments(rewritten.as_slice()).unwrap();
         let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
         assert!(packet.contains("Leipzig"));
+    }
+
+    #[test]
+    fn a_photo_mechanic_template_writes_its_contact_info_into_a_sidecar_and_a_jpeg() {
+        let template = photo_mechanic_template(false);
+
+        let sidecar = written_with(&template, "/photos/a.NEF", b"raw", None);
+        let jpeg_bytes = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
+        let jpeg = written_with(&template, "/photos/a.jpg", &jpeg_bytes, None);
+
+        let in_sidecar = read_sidecar(&sidecar);
+        assert_eq!(in_sidecar.fields.city.as_deref(), Some("Degerfors"));
+        assert!(
+            in_sidecar
+                .creator_contact_info
+                .unwrap()
+                .contains("kontakt@example.com")
+        );
+        let MetadataOutput::RewrittenFile(rewritten) = jpeg else {
+            panic!("a JPEG is rewritten");
+        };
+        let segments = read_jpeg_segments(rewritten.as_slice()).unwrap();
+        let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
+        assert_eq!(packet.matches("CreatorContactInfo").count(), 1);
+        assert!(packet.contains("kontakt@example.com"));
+    }
+
+    #[test]
+    fn the_marks_a_photo_mechanic_template_allows_are_written_and_the_others_left_alone() {
+        let allowed = photo_mechanic_template(true);
+        let withheld = photo_mechanic_template(false);
+
+        let marked = read_sidecar(&written_with(&allowed, "/photos/a.NEF", b"raw", None));
+        let unmarked = read_sidecar(&written_with(&withheld, "/photos/a.NEF", b"raw", None));
+
+        assert_eq!(marked.rating, Rating(4));
+        assert_eq!(marked.label, Some(cull_core::ColorLabel::Red));
+        assert!(marked.tagged);
+        assert_eq!(unmarked.rating, Rating(0));
+        assert_eq!(unmarked.label, None);
+        assert!(!unmarked.tagged);
+    }
+
+    #[test]
+    fn a_re_run_writes_the_same_bytes_and_one_contact_info_block() {
+        let template = photo_mechanic_template(true);
+
+        let first = written_with(&template, "/photos/a.NEF", b"raw", None);
+        let from_first = match &first {
+            MetadataOutput::Sidecar(packet) => Some(packet.as_slice()),
+            _ => None,
+        };
+        let second = written_with(&template, "/photos/a.NEF", b"raw", from_first);
+
+        assert_eq!(first, second);
+        let MetadataOutput::Sidecar(packet) = second else {
+            panic!("a raw gets a sidecar");
+        };
+        let packet = String::from_utf8_lossy(&packet).into_owned();
+        assert_eq!(packet.matches("CreatorContactInfo").count(), 1);
+    }
+
+    #[test]
+    fn marks_from_the_card_stay_when_the_template_sets_none() {
+        let from_card = cull_meta::packet_for(&PhotoMetadata {
+            rating: Rating(3),
+            tagged: true,
+            ..PhotoMetadata::default()
+        });
+
+        let output = written_with(
+            &photo_mechanic_template(false),
+            "/photos/a.NEF",
+            b"raw",
+            Some(from_card.as_bytes()),
+        );
+
+        let metadata = read_sidecar(&output);
+        assert_eq!(metadata.rating, Rating(3));
+        assert!(metadata.tagged);
     }
 }
