@@ -565,7 +565,9 @@ fn show_uploads_mid_send(state: &mut State) {
             "DSC_8336.NEF",
             UploadPhase::Failed,
             0.0,
-            Some("login refused for photographer on sftp.reuters.example"),
+            Some(
+                "the server rejected the request: 421 Could not listen for passive connection: invalid passive IP",
+            ),
         ),
         sample_upload_job(1, "DSC_8335.NEF", UploadPhase::Queued, 0.0, None),
         sample_upload_job(0, "DSC_8334-0002.NEF", UploadPhase::Sending, 0.2, None),
