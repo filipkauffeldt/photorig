@@ -12,7 +12,7 @@ use suppaftp::rustls::client::danger::{
 use suppaftp::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use suppaftp::rustls::{ClientConfig, DigitallySignedStruct, Error as TlsError, SignatureScheme};
 use suppaftp::types::FileType;
-use suppaftp::{FtpError, FtpStream, RustlsFtpStream, Status};
+use suppaftp::{FtpError, FtpStream, Mode, RustlsFtpStream, Status};
 
 use crate::identity::identity_of_certificate;
 use crate::keychain;
@@ -458,9 +458,7 @@ impl FtpTransport {
                     .map_err(|failure| {
                         greeting_failure(failure, destination, socket_address, connect_timeout)
                     })?;
-                if !destination.passive_mode {
-                    stream = stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT);
-                }
+                stream = with_data_mode(stream, destination.passive_mode, socket_address);
                 let (connector, pin_outcome, rejected_by_the_web_roots) =
                     match &destination.pinned_certificate {
                         Some(fingerprint) => {
@@ -497,13 +495,12 @@ impl FtpTransport {
                 }
             }
             Protocol::Ftp => {
-                let mut stream = FtpStream::connect_timeout(socket_address, connect_timeout)
-                    .map_err(|failure| {
+                let stream = FtpStream::connect_timeout(socket_address, connect_timeout).map_err(
+                    |failure| {
                         greeting_failure(failure, destination, socket_address, connect_timeout)
-                    })?;
-                if !destination.passive_mode {
-                    stream = stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT);
-                }
+                    },
+                )?;
+                let stream = with_data_mode(stream, destination.passive_mode, socket_address);
                 FtpConnection::Plain(stream)
             }
             _ => unreachable!("connect_transport routes SFTP to the SFTP transport"),
@@ -623,6 +620,21 @@ impl Transport for FtpTransport {
                 message: map_ftp_error(failure, &self.host).to_string(),
             }),
         }
+    }
+}
+
+fn with_data_mode<S: suppaftp::TlsStream>(
+    mut stream: suppaftp::ImplFtpStream<S>,
+    passive_mode: bool,
+    socket_address: std::net::SocketAddr,
+) -> suppaftp::ImplFtpStream<S> {
+    match (passive_mode, socket_address.is_ipv6()) {
+        (false, _) => stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT),
+        (true, true) => {
+            stream.set_mode(Mode::ExtendedPassive);
+            stream
+        }
+        (true, false) => stream,
     }
 }
 
