@@ -233,8 +233,8 @@ fn resolve_variable(name: &str, context: &ExpansionContext) -> Option<String> {
                 .exposure_compensation_text()
                 .unwrap_or_default(),
         ),
-        "focallength" => Some(context.shooting.focal_length_text().unwrap_or_default()),
-        "lens" | "lenstype" | "lt" => Some(context.shooting.lens.clone().unwrap_or_default()),
+        "focallength" | "lens" => Some(context.shooting.focal_length_text().unwrap_or_default()),
+        "lenstype" | "lt" => Some(context.shooting.lens.clone().unwrap_or_default()),
         "sequence" | "seqn" | "auto" | "seq" => {
             context.sequence.map(|sequence| sequence.to_string())
         }
@@ -648,7 +648,7 @@ mod tests {
             ("{exposurecomp}", "-0.3"),
             ("{comp}", "-0.3"),
             ("{focallength}", "35"),
-            ("{lens}", "NIKKOR Z 24-70mm f/2.8 S"),
+            ("{lens}", "35"),
             ("{lenstype}", "NIKKOR Z 24-70mm f/2.8 S"),
             ("{lt}", "NIKKOR Z 24-70mm f/2.8 S"),
         ] {

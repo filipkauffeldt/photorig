@@ -455,7 +455,7 @@ Z 6 match samples: `~/ee-samples/d5-z6/` (91 NEFs, read-only; copy before writin
   - Histogram under the info rows, computed from the screen preview off the UI thread, with
     small corner marks that light when highlights or shadows clip.
   - Template variables `{shutter}`, `{aperture}`, `{iso}`, `{exposurecomp}`, `{focallength}`,
-    `{lens}` (PM names where PM has them).
+    `{lenstype}` (lens name), `{lens}` (focal length, as in Photo Mechanic).
   - Focus point: draw the focus point (and fainter other active AF points) from the Nikon
     MakerNote AF info as a thin frame in the single view. **Off by default**; a toggle action
     (unbound) and a Settings switch. Zoom to 100% centres on the focus point when one is known.
