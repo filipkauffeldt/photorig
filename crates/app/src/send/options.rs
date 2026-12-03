@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use cull_transfer::IfExists;
 use serde::{Deserialize, Serialize};
 
+use super::watermark::Watermark;
+
 pub(crate) const DEFAULT_JPEG_QUALITY: u8 = 90;
 pub(crate) const LOWEST_JPEG_QUALITY: u8 = 40;
 pub(crate) const DEFAULT_SIZE_LIMIT_MEGABYTES: f64 = 2.0;
@@ -42,6 +44,8 @@ pub(crate) struct SendOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) resize_long_edge: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) watermark: Option<Watermark>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) metadata_template: Option<PathBuf>,
     pub(crate) rename_template: String,
     pub(crate) next_sequence: u32,
@@ -62,6 +66,7 @@ impl Default for SendOptions {
             voice_memos: false,
             apply_crop: true,
             resize_long_edge: None,
+            watermark: None,
             metadata_template: None,
             rename_template: String::new(),
             next_sequence: FIRST_SEQUENCE_NUMBER,
@@ -105,6 +110,7 @@ mod tests {
         assert_eq!(options.paired_files, PairedFiles::Both);
         assert!(!options.voice_memos);
         assert_eq!(options.resize_long_edge, None);
+        assert_eq!(options.watermark, None);
     }
 
     #[test]

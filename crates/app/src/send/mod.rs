@@ -8,6 +8,7 @@ mod plan;
 mod prepare;
 mod render;
 mod scratch;
+mod watermark;
 
 pub(crate) use copies::{copy_folder_for, create_without_overwriting, save_copy};
 pub(crate) use log::{LogLine, append_to_upload_log, format_log_line, result_of};
@@ -18,6 +19,9 @@ pub(crate) use options::{
 pub(crate) use plan::{PlannedFile, SendRequest, plan_files};
 pub(crate) use prepare::prepare_file;
 pub(crate) use scratch::remove_leftovers_from_a_previous_run;
+pub(crate) use watermark::{
+    DEFAULT_OPACITY_PERCENT, DEFAULT_SIZE_PERCENT, GridPosition, Watermark, WatermarkMark,
+};
 
 #[cfg(test)]
 mod preparation_tests;

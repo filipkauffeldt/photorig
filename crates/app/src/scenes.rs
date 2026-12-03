@@ -51,6 +51,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
     ("upload-dialog", show_upload_dialog),
+    ("upload-watermark", show_upload_watermark),
     ("uploads", show_uploads_mid_send),
     ("copy-fields", show_copy_field_picker),
     ("template-picker", show_template_picker),
@@ -527,6 +528,29 @@ fn show_upload_dialog(state: &mut State) {
         next_sequence: 12,
         save_copy: true,
         upload_log_folder: Some("/home/photographer/logs".into()),
+        ..crate::send::SendOptions::default()
+    };
+    state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);
+}
+
+fn show_upload_watermark(state: &mut State) {
+    mark_the_first_photos(state);
+    sample_upload_presets(state);
+    state.select_several(vec![0, 2, 3]);
+    state.open_upload_dialog();
+    let options = crate::send::SendOptions {
+        transmit: crate::send::Transmit::SavedAsJpeg,
+        jpeg_quality: 85,
+        resize_long_edge: Some(2048),
+        watermark: Some(crate::send::Watermark {
+            mark: crate::send::WatermarkMark::Logo {
+                file: "/home/photographer/logos/logo.png".into(),
+            },
+            position: crate::send::GridPosition::BottomRight,
+            size_percent: 20,
+            opacity_percent: 60,
+        }),
+        metadata_template: Some("/home/photographer/templates/agency.toml".into()),
         ..crate::send::SendOptions::default()
     };
     state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);

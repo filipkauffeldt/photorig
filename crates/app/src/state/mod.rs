@@ -38,6 +38,7 @@ mod toast;
 mod upload_commands;
 pub(crate) mod uploads;
 mod voice_memo;
+mod watermark_choice;
 mod wheel_travel;
 
 use std::collections::HashMap;
@@ -94,6 +95,7 @@ pub(crate) use capture_time_shift::CaptureTimeHistory;
 pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::Mark;
+pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;

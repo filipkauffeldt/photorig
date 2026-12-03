@@ -449,7 +449,7 @@ mod tests {
     use cull_transfer::IfExists;
 
     use super::*;
-    use crate::send::{PairedFiles, Transmit};
+    use crate::send::{GridPosition, PairedFiles, Transmit, Watermark, WatermarkMark};
 
     #[test]
     fn send_options_survive_a_trip_through_settings_toml() {
@@ -465,6 +465,14 @@ mod tests {
                 voice_memos: true,
                 apply_crop: false,
                 resize_long_edge: Some(2048),
+                watermark: Some(Watermark {
+                    mark: WatermarkMark::Logo {
+                        file: PathBuf::from("/logos/agency.png"),
+                    },
+                    position: GridPosition::TopRight,
+                    size_percent: 25,
+                    opacity_percent: 70,
+                }),
                 metadata_template: Some(PathBuf::from("/templates/web.toml")),
                 rename_template: "{filenamebase}-{seq:4}".into(),
                 next_sequence: 41,
@@ -496,6 +504,7 @@ mod tests {
     #[test]
     fn upload_options_default_to_no_resize() {
         assert_eq!(SendOptions::default().resize_long_edge, None);
+        assert_eq!(SendOptions::default().watermark, None);
         let settings: Settings =
             toml::from_str("[uploads.options.agency]\nrename_template = \"{filenamebase}\"\n")
                 .unwrap();

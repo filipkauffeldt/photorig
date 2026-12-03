@@ -8,6 +8,7 @@ use super::crop_pixels::cut_out;
 use super::error::SendError;
 use super::metadata::embed_in_jpeg;
 use super::options::LOWEST_JPEG_QUALITY;
+use super::watermark::{Watermark, apply_watermark};
 use crate::crop_geometry::crop_rectangle_in_picture;
 use crate::facts::is_jpeg;
 
@@ -22,6 +23,7 @@ pub(crate) struct RenderSpec {
     pub(crate) size_limit_bytes: Option<u64>,
     pub(crate) crop: Option<Crop>,
     pub(crate) long_edge: Option<u32>,
+    pub(crate) watermark: Option<Watermark>,
     pub(crate) orientation: Orientation,
 }
 
@@ -34,7 +36,8 @@ pub(crate) fn render_jpeg(
     let upright = orient(stored, spec.orientation);
     let cropped = crop_if_asked(upright, spec);
     let sized = shrink_to_long_edge(cropped, spec.long_edge, source)?;
-    encode_to_fit(source, sized, spec, metadata)
+    let marked = watermark_if_asked(sized, spec, source)?;
+    encode_to_fit(source, marked, spec, metadata)
 }
 
 fn decode_stored_pixels(source: &Path) -> Result<RgbaImage, SendError> {
@@ -98,6 +101,20 @@ fn shrink_to_long_edge(
         }
         None => Ok(image),
     }
+}
+
+fn watermark_if_asked(
+    image: RgbaImage,
+    spec: &RenderSpec,
+    source: &Path,
+) -> Result<RgbaImage, SendError> {
+    let Some(watermark) = &spec.watermark else {
+        return Ok(image);
+    };
+    apply_watermark(image, watermark).map_err(|failure| SendError::Unwatermarkable {
+        path: source.to_owned(),
+        failure,
+    })
 }
 
 fn encode_to_fit(
@@ -218,6 +235,7 @@ mod tests {
             size_limit_bytes: None,
             crop: None,
             long_edge: None,
+            watermark: None,
             orientation: Orientation::Normal,
         }
     }
@@ -266,6 +284,75 @@ mod tests {
         };
 
         assert_eq!(decoded_size(&rendered(&source, &spec)), (480, 320));
+    }
+
+    fn logo_file(folder: &Path) -> std::path::PathBuf {
+        let file = folder.join("logo.png");
+        let writer = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
+        let mut encoder = png::Encoder::new(writer, 20, 10);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[255, 255, 255, 255].repeat(200))
+            .unwrap();
+        writer.finish().unwrap();
+        file
+    }
+
+    fn bottom_right_watermark(file: std::path::PathBuf, size_percent: u8) -> Watermark {
+        Watermark {
+            mark: super::super::watermark::WatermarkMark::Logo { file },
+            position: super::super::watermark::GridPosition::BottomRight,
+            size_percent,
+            opacity_percent: 100,
+        }
+    }
+
+    fn brightness_at(jpeg: &[u8], column: u32, row: u32) -> u8 {
+        let image = decode_jpeg(jpeg, None).unwrap();
+        image.pixels[((row * image.width + column) * 4) as usize]
+    }
+
+    #[test]
+    fn a_watermark_is_drawn_after_the_resize_so_its_size_follows_the_sent_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+        let watermark = bottom_right_watermark(logo_file(folder.path()), 50);
+        let spec = RenderSpec {
+            long_edge: Some(320),
+            watermark: Some(watermark),
+            ..spec()
+        };
+
+        let marked = rendered(&source, &spec);
+
+        assert_eq!(decoded_size(&marked), (320, 240));
+        assert!(brightness_at(&marked, 300, 225) > 230);
+        assert!(brightness_at(&marked, 150, 120) < 200);
+        let unmarked = rendered(
+            &source,
+            &RenderSpec {
+                watermark: None,
+                ..spec
+            },
+        );
+        assert!(brightness_at(&unmarked, 300, 225) < 230);
+    }
+
+    #[test]
+    fn a_broken_logo_fails_the_render_instead_of_sending_an_unmarked_photo() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_jpeg(folder.path());
+        let missing = folder.path().join("missing.png");
+        let spec = RenderSpec {
+            watermark: Some(bottom_right_watermark(missing, 20)),
+            ..spec()
+        };
+
+        let failure = render_jpeg(&source, &spec, &PhotoMetadata::default()).unwrap_err();
+
+        assert!(matches!(failure, SendError::Unwatermarkable { .. }));
     }
 
     #[test]

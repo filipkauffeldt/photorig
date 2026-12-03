@@ -6,6 +6,7 @@ use rune_kit::NumberFieldState;
 
 use super::State;
 use super::resize_choice::ResizeChoice;
+use super::watermark_choice::WatermarkChoice;
 use crate::send::{DEFAULT_SIZE_LIMIT_MEGABYTES, PairedFiles, SendOptions, Transmit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub(crate) struct SendOptionsDraft {
     pub(crate) voice_memos: bool,
     pub(crate) apply_crop: bool,
     pub(crate) resize: ResizeChoice,
+    pub(crate) watermark: WatermarkChoice,
     pub(crate) metadata_template: Option<PathBuf>,
     pub(crate) rename: TextEdit,
     pub(crate) next_sequence: NumberFieldState,
@@ -64,6 +66,7 @@ impl SendOptionsDraft {
             voice_memos: options.voice_memos,
             apply_crop: options.apply_crop,
             resize: ResizeChoice::remembered(options.resize_long_edge),
+            watermark: WatermarkChoice::remembered(options.watermark.as_ref()),
             metadata_template: options.metadata_template.clone(),
             rename: TextEdit::new(&options.rename_template),
             next_sequence: NumberFieldState::new(Some(f64::from(options.next_sequence))),
@@ -84,6 +87,7 @@ impl SendOptionsDraft {
             voice_memos: self.voice_memos,
             apply_crop: self.apply_crop,
             resize_long_edge: self.resize.pixels(),
+            watermark: self.watermark.watermark(),
             metadata_template: self.metadata_template.clone(),
             rename_template: self.rename.text.trim().to_owned(),
             next_sequence: self.first_sequence_number(defaults.next_sequence),
@@ -133,6 +137,7 @@ impl SendOptionsDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::send::{GridPosition, Watermark, WatermarkMark};
 
     #[test]
     fn an_untouched_draft_gives_back_the_options_it_came_from() {
@@ -145,6 +150,14 @@ mod tests {
             voice_memos: true,
             apply_crop: false,
             resize_long_edge: Some(1600),
+            watermark: Some(Watermark {
+                mark: WatermarkMark::Text {
+                    text: "Alex Photo".into(),
+                },
+                position: GridPosition::Bottom,
+                size_percent: 30,
+                opacity_percent: 45,
+            }),
             metadata_template: Some(PathBuf::from("/templates/web.toml")),
             rename_template: "{filenamebase}-{seq:3}".into(),
             next_sequence: 12,

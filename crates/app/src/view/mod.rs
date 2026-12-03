@@ -27,6 +27,7 @@ mod template_picker;
 mod toast;
 mod upload_dialog;
 mod uploads_list;
+mod watermark_control;
 
 use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};

@@ -83,6 +83,7 @@ fn rendered_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
         size_limit_bytes: options.size_limit_bytes(),
         crop: request.crop.filter(|_| options.apply_crop),
         long_edge: options.resize_long_edge,
+        watermark: options.watermark.clone(),
         orientation: request.orientation,
     };
     PlannedFile {
@@ -222,6 +223,56 @@ mod tests {
             include_sidecar: false,
             sequence: 7,
         }
+    }
+
+    fn planned_contents(scenario: &Scenario) -> Vec<Content> {
+        let fields = MetadataFields::default();
+        let codes = Arc::new(CodeReplacementSet::empty(None));
+        let request = SendRequest {
+            record: &scenario.record,
+            fields: &fields,
+            orientation: Orientation::Normal,
+            crop: None,
+            options: &scenario.options,
+            sequence: scenario.sequence,
+            include_sidecar: scenario.include_sidecar,
+            template_mode: FieldMode::Replace,
+            codes: &codes,
+        };
+        plan_files(&request)
+            .into_iter()
+            .map(|planned| planned.content)
+            .collect()
+    }
+
+    fn a_watermark() -> crate::send::Watermark {
+        crate::send::Watermark {
+            mark: crate::send::WatermarkMark::Text {
+                text: "Alex Photo".into(),
+            },
+            position: crate::send::GridPosition::BottomRight,
+            size_percent: 20,
+            opacity_percent: 60,
+        }
+    }
+
+    #[test]
+    fn a_watermark_is_planned_only_for_photos_saved_as_jpeg() {
+        let mut pair = paired(scenario());
+        pair.options.watermark = Some(a_watermark());
+
+        assert!(
+            planned_contents(&pair)
+                .iter()
+                .all(|content| matches!(content, Content::Original))
+        );
+
+        pair.options.transmit = Transmit::SavedAsJpeg;
+        let contents = planned_contents(&pair);
+        assert!(matches!(
+            contents.as_slice(),
+            [Content::Rendered { spec, .. }] if spec.watermark == Some(a_watermark())
+        ));
     }
 
     fn planned_names(scenario: &Scenario) -> Vec<String> {

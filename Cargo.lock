@@ -1148,6 +1148,7 @@ dependencies = [
 name = "cull-app"
 version = "0.0.1"
 dependencies = [
+ "ab_glyph",
  "chrono",
  "cull-core",
  "cull-ingest",
@@ -1156,6 +1157,7 @@ dependencies = [
  "cull-transfer",
  "dirs",
  "fast_image_resize",
+ "png 0.18.1",
  "rune",
  "rune-kit",
  "rune-theme-opencode",

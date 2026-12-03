@@ -266,6 +266,9 @@ pub(crate) mod size {
     pub(crate) const QUALITY_SLIDER: f32 = 160.0;
     pub(crate) const SEQUENCE_FIELD: f32 = 84.0;
     pub(crate) const LIMIT_FIELD: f32 = 110.0;
+    pub(crate) const WATERMARK_CELL: f32 = 16.0;
+    pub(crate) const WATERMARK_CELL_GAP: f32 = 4.0;
+    pub(crate) const WATERMARK_PERCENT: f32 = 40.0;
     pub(crate) const UPLOADS_LIST_MAX_HEIGHT: f32 = 180.0;
     pub(crate) const UPLOADS_LIST_STATE_WIDTH: f32 = 90.0;
     pub(crate) const EXPORT_DIALOG: (f32, f32) = (420.0, 300.0);
