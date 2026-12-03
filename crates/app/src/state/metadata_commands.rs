@@ -143,6 +143,9 @@ impl State {
             UndoTarget::FileOperation => {
                 self.undo_latest_file_operation(transaction);
             }
+            UndoTarget::CaptureTime => {
+                self.undo_capture_time_shift(transaction);
+            }
         }
     }
 

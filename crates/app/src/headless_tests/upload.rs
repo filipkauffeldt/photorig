@@ -439,6 +439,50 @@ fn the_upload_dialog_resizes_nothing_until_the_resize_switch_is_turned_on() {
 }
 
 #[test]
+fn the_watermark_is_off_until_its_switch_is_turned_on_and_only_offered_for_jpeg() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    app.key_with(Key::Command('u'), alt_command());
+    assert!(!app.shows("send-watermark-toggle"));
+
+    app.runtime.update(|state, _| {
+        state.upload_dialog.options.transmit = crate::send::Transmit::SavedAsJpeg
+    });
+    app.settle();
+    assert!(app.shows("send-watermark-toggle"));
+    assert!(!app.shows("send-watermark-cell-0"));
+    assert_eq!(
+        app.state().upload_dialog.options.to_options().watermark,
+        None
+    );
+
+    app.click("send-watermark-toggle");
+    app.click("send-watermark-kind");
+    app.runtime.update(|state, _| {
+        let draft = &mut state.upload_dialog.options.watermark;
+        draft.kind = crate::state::MarkKind::Text;
+        draft.text = rune::TextEdit::new("Alex Photo");
+    });
+    app.settle();
+    app.click("send-watermark-cell-0");
+
+    let watermark = app
+        .state()
+        .upload_dialog
+        .options
+        .to_options()
+        .watermark
+        .expect("a switched-on watermark with text");
+    assert_eq!(watermark.position, crate::send::GridPosition::TopLeft);
+    assert!(app.shows("send-watermark-size"));
+    assert!(app.shows("send-watermark-opacity"));
+}
+
+#[test]
 fn sending_without_the_resize_switch_uploads_the_original_file_as_is() {
     let folder = two_photo_library();
     let mut app = open(&folder);

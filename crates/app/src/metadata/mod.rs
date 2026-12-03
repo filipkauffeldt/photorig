@@ -10,6 +10,8 @@ mod history;
 mod in_camera_rating;
 mod keywords;
 mod mark_scan;
+#[cfg(test)]
+mod pair_tests;
 mod store;
 mod summary;
 

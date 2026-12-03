@@ -1,5 +1,6 @@
 mod actions;
 mod arriving_photos;
+mod capture_time_shift;
 mod closing;
 mod compare;
 mod connection_trust;
@@ -37,6 +38,7 @@ mod toast;
 mod upload_commands;
 pub(crate) mod uploads;
 mod voice_memo;
+mod watermark_choice;
 mod wheel_travel;
 
 use std::collections::HashMap;
@@ -89,9 +91,11 @@ pub(crate) use template_picker::{
 pub(crate) use toast::Toast;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
+pub(crate) use capture_time_shift::CaptureTimeHistory;
 pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::Mark;
+pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
@@ -159,6 +163,7 @@ pub(crate) struct State {
     pub(crate) rename_window: RenameWindow,
     pub(crate) shift_window: ShiftWindow,
     pub(crate) file_undo: Vec<FileUndoStep>,
+    pub(crate) capture_time_history: CaptureTimeHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
     pub(crate) latest_change: LatestChange,
 }
@@ -222,6 +227,7 @@ impl State {
             rename_window: RenameWindow::default(),
             shift_window: ShiftWindow::default(),
             file_undo: Vec::new(),
+            capture_time_history: CaptureTimeHistory::default(),
             trash: crate::file_ops::trash_files,
             latest_change: LatestChange::default(),
         };

@@ -12,6 +12,11 @@ pub(crate) enum SendError {
     Unencodable { path: PathBuf, message: String },
     #[error("cannot write {}: {message}", display_path(path))]
     Unwritable { path: PathBuf, message: String },
+    #[error("cannot watermark {}: {failure}", display_path(path))]
+    Unwatermarkable {
+        path: PathBuf,
+        failure: super::watermark::WatermarkError,
+    },
     #[error("cannot read the template {}: {message}", display_path(path))]
     TemplateUnusable { path: PathBuf, message: String },
     #[error("cannot read the metadata of {}: {message}", display_path(path))]

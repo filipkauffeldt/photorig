@@ -1,12 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::NaiveDateTime;
 use cull_core::ImageRecord;
-use cull_meta::{expand_variables, shift_capture_time};
+use cull_meta::expand_variables;
 use rune::{FileDialogOptions, Tx};
 
-use super::{LatestChange, RenameWindow, ShiftWindow, State, ViewMode};
+use super::{LatestChange, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::Loader;
@@ -268,100 +267,6 @@ impl State {
         moved > 0
     }
 
-    pub(crate) fn open_shift_time(&mut self) -> bool {
-        if self.selected_indices().is_empty() {
-            return false;
-        }
-        self.commit_open_field();
-        self.shift_window = ShiftWindow::default();
-        self.overlay = super::Overlay::ShiftTime;
-        true
-    }
-
-    pub(crate) fn set_shift_direction(&mut self, backwards: bool) {
-        self.shift_window.backwards = backwards;
-    }
-
-    pub(crate) fn shift_goes_backwards(&self) -> bool {
-        self.shift_window.backwards
-    }
-
-    pub(crate) fn shift_offset_seconds(&self) -> i64 {
-        let sign = match self.shift_window.backwards {
-            true => -1,
-            false => 1,
-        };
-        let seconds_of = |text: &str, most: i64| {
-            text.trim()
-                .chars()
-                .take(3)
-                .filter(|character| character.is_ascii_digit())
-                .collect::<String>()
-                .parse::<i64>()
-                .map(|value| value.min(most))
-                .unwrap_or(0)
-        };
-        let hours = seconds_of(&self.shift_window.hours.text, 999);
-        let minutes = seconds_of(&self.shift_window.minutes.text, 59);
-        let seconds = seconds_of(&self.shift_window.seconds.text, 59);
-        sign * (hours * 3600 + minutes * 60 + seconds)
-    }
-
-    pub(crate) fn shifted_time_preview(&self) -> Option<(NaiveDateTime, NaiveDateTime)> {
-        let record = self.records.get(self.cursor)?;
-        let before = record.capture_time?;
-        let after = before
-            .checked_add_signed(chrono::TimeDelta::seconds(self.shift_offset_seconds()))
-            .filter(|&after| after != before)?;
-        Some((before, after))
-    }
-
-    pub(crate) fn shift_target_count(&self) -> usize {
-        self.selected_indices()
-            .into_iter()
-            .filter(|&index| self.records.get(index).is_some_and(has_a_clock_time))
-            .count()
-    }
-
-    pub(crate) fn apply_shift_capture_time(&mut self, transaction: &mut Tx) -> bool {
-        let offset = self.shift_offset_seconds();
-        let targets: Vec<usize> = self
-            .selected_indices()
-            .into_iter()
-            .filter(|&index| self.records.get(index).is_some_and(has_a_clock_time))
-            .collect();
-        if offset == 0 || targets.is_empty() {
-            return false;
-        }
-        let mut shifted = 0;
-        let mut failures = Vec::new();
-        for index in targets {
-            let record = self.records[index].clone();
-            let Some(before) = record.capture_time else {
-                continue;
-            };
-            match shift_capture_time(&record.path, before, offset) {
-                Ok(Some(shift)) => {
-                    self.records[index].capture_time = Some(shift.after);
-                    shifted += 1;
-                }
-                Ok(None) => {}
-                Err(failure) => failures.push(failure),
-            }
-        }
-        self.close_overlay();
-        if shifted > 0 {
-            self.show_notice(format!("Shifted {}", counted(shifted)));
-            if self.settings.general.sort == crate::settings::SortOrder::CaptureTime {
-                self.refresh_order(transaction);
-            }
-        }
-        for failure in failures {
-            self.report_problem("Cannot shift capture time", &failure);
-        }
-        shifted > 0
-    }
-
     pub(crate) fn undo_latest_file_operation(&mut self, transaction: &mut Tx) -> bool {
         let Some(step) = self.file_undo.pop() else {
             return false;
@@ -482,10 +387,6 @@ impl State {
             .position(|record| record.path == path)
             .filter(|&index| !self.placeholders.contains(index))
     }
-}
-
-fn has_a_clock_time(record: &ImageRecord) -> bool {
-    record.capture_time.is_some()
 }
 
 fn renamed_path(moves: &[MovedFile], from: &Path) -> Option<PathBuf> {
@@ -662,26 +563,6 @@ mod tests {
             assert!(exists(folder.path(), &format!("b.{extension}")));
         }
         assert_eq!(state.records.len(), 1);
-    }
-
-    #[test]
-    fn the_offset_reads_the_form_and_respects_the_sign() {
-        let mut state = crate::state::tests::five_column_state(1);
-        state.shift_window.hours.text = "2".into();
-        state.shift_window.minutes.text = "5".into();
-        state.shift_window.seconds.text = "30".into();
-        assert_eq!(state.shift_offset_seconds(), 7530);
-        state.set_shift_direction(true);
-        assert_eq!(state.shift_offset_seconds(), -7530);
-    }
-
-    #[test]
-    fn minute_and_second_fields_never_pass_fifty_nine() {
-        let mut state = crate::state::tests::five_column_state(1);
-        state.shift_window.hours.text = "99".into();
-        state.shift_window.minutes.text = "75".into();
-        state.shift_window.seconds.text = "75".into();
-        assert_eq!(state.shift_offset_seconds(), 99 * 3600 + 59 * 60 + 59);
     }
 
     #[test]

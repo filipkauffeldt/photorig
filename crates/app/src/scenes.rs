@@ -46,9 +46,12 @@ pub(crate) const SCENES: &[Scene] = &[
     ("quit", show_quit_question),
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
+    ("shift-time", show_shift_capture_time),
+    ("taken-shifted", show_shifted_taken_row),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
     ("upload-dialog", show_upload_dialog),
+    ("upload-watermark", show_upload_watermark),
     ("uploads", show_uploads_mid_send),
     ("copy-fields", show_copy_field_picker),
     ("template-picker", show_template_picker),
@@ -286,6 +289,26 @@ fn show_rename_template(state: &mut State) {
     state.rename_window.template = rune::TextEdit::new("{date}_{filenamebase}_{sequence}");
 }
 
+fn show_shift_capture_time(state: &mut State) {
+    show_several_selected(state);
+    state.open_shift_time();
+    state.shift_window.seconds.text = "3".into();
+}
+
+fn show_shifted_taken_row(state: &mut State) {
+    state.select(2);
+    let camera_time = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
+        .and_then(|day| day.and_hms_milli_opt(17, 42, 8, 310))
+        .expect("a valid sample time");
+    if let Some(record) = state.records.get_mut(2) {
+        record.capture_time = Some(camera_time + chrono::TimeDelta::seconds(3));
+        let mut info = crate::sample::shooting_info();
+        info.camera_time = Some(camera_time);
+        state.shooting_info.insert(record.id, info);
+    }
+    state.open_single_view();
+}
+
 fn show_pasted_toast(state: &mut State) {
     show_single_view(state);
     type_into(state, Field::Headline, " and march to the ground");
@@ -505,6 +528,29 @@ fn show_upload_dialog(state: &mut State) {
         next_sequence: 12,
         save_copy: true,
         upload_log_folder: Some("/home/photographer/logs".into()),
+        ..crate::send::SendOptions::default()
+    };
+    state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);
+}
+
+fn show_upload_watermark(state: &mut State) {
+    mark_the_first_photos(state);
+    sample_upload_presets(state);
+    state.select_several(vec![0, 2, 3]);
+    state.open_upload_dialog();
+    let options = crate::send::SendOptions {
+        transmit: crate::send::Transmit::SavedAsJpeg,
+        jpeg_quality: 85,
+        resize_long_edge: Some(2048),
+        watermark: Some(crate::send::Watermark {
+            mark: crate::send::WatermarkMark::Logo {
+                file: "/home/photographer/logos/logo.png".into(),
+            },
+            position: crate::send::GridPosition::BottomRight,
+            size_percent: 20,
+            opacity_percent: 60,
+        }),
+        metadata_template: Some("/home/photographer/templates/agency.toml".into()),
         ..crate::send::SendOptions::default()
     };
     state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);

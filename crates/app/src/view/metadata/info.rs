@@ -6,7 +6,7 @@ use rune_theme_opencode::icons;
 use super::super::marks::{grouped_thousands, label_dot, rating_stars, tag_square};
 use super::histogram::histogram_row;
 use crate::metadata::{Shared, shared};
-use crate::shooting_info::ShootingInfo;
+use crate::shooting_info::{ShootingInfo, camera_clock_note, taken_text};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -38,7 +38,8 @@ pub(super) fn info_rows(state: &State) -> El {
         .gap(space::S)
         .child(info_row("File", file_value(state, &selected)))
         .child(info_row("Size", shared_value(&infos, size_text)))
-        .child(info_row("Taken", taken_value(&infos)))
+        .child(info_row("Taken", taken_value(&selected)))
+        .children(camera_clock_row(&selected, &infos))
         .child(info_row(
             "Camera",
             shared_value(&infos, |info| info.camera.clone().unwrap_or_default()),
@@ -140,18 +141,28 @@ fn size_text(info: &ShootingInfo) -> String {
         .unwrap_or_default()
 }
 
-fn taken_value(infos: &[ShootingInfo]) -> El {
-    let mut times: Vec<&str> = infos
+fn taken_value(selected: &[&ImageRecord]) -> El {
+    let times: Vec<_> = selected
         .iter()
-        .filter_map(|info| info.taken.as_deref())
+        .filter_map(|record| record.capture_time)
         .collect();
-    times.sort_unstable();
-    let range = match (times.first(), times.last()) {
-        (Some(first), Some(last)) if first != last => taken_range(first, last),
-        (Some(first), _) => (*first).to_owned(),
+    let range = match (times.iter().min(), times.iter().max()) {
+        (Some(first), Some(last)) if first != last => {
+            taken_range(&taken_text(*first), &taken_text(*last))
+        }
+        (Some(first), _) => taken_text(*first),
         (None, _) => String::new(),
     };
     value_text(range)
+}
+
+fn camera_clock_row(selected: &[&ImageRecord], infos: &[ShootingInfo]) -> Option<El> {
+    let ([record], [info]) = (selected, infos) else {
+        return None;
+    };
+    let note = camera_clock_note(record.capture_time, info.camera_time)?;
+    let line = text(note).font(type_::MONO).color(colors().dim);
+    Some(info_row("", line).key("camera-clock"))
 }
 
 fn taken_range(first: &str, last: &str) -> String {

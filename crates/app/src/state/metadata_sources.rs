@@ -131,7 +131,9 @@ impl State {
         if self.metadata.is_open(photo) {
             return Some(photo);
         }
-        let opened = self.metadata.open(photo, &record.path);
+        let opened = self
+            .metadata
+            .open(photo, &record.path, record.companion.as_deref());
         self.report(opened)?;
         if let Some(marks) = self.metadata.marks(photo) {
             self.show_marks_read_from_disk(photo, marks);

@@ -7,6 +7,7 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
+use super::watermark_control::watermark_rows;
 use crate::send::{LOWEST_JPEG_QUALITY, PairedFiles, Transmit};
 use crate::state::{DraftSlot, SendOptionsDraft, State};
 use crate::template_name::template_name;
@@ -94,6 +95,7 @@ pub(super) fn operations_rows(state: &State, slot: DraftSlot) -> Vec<El> {
             ),
         ));
         rows.push(labelled_row("Resize", resize_field(draft, slot)));
+        rows.extend(watermark_rows(draft, slot));
     }
     rows.push(labelled_row("Template", template_control(draft, slot)));
     rows.push(labelled_row("Rename", rename_control(draft, slot)));
@@ -240,15 +242,15 @@ fn log_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     )
 }
 
-struct PathControl {
-    chosen: Option<String>,
-    font: TextStyle,
-    choose_key: &'static str,
-    clear_key: &'static str,
-    label: &'static str,
+pub(super) struct PathControl {
+    pub(super) chosen: Option<String>,
+    pub(super) font: TextStyle,
+    pub(super) choose_key: &'static str,
+    pub(super) clear_key: &'static str,
+    pub(super) label: &'static str,
 }
 
-fn path_control(
+pub(super) fn path_control(
     control: PathControl,
     choose: impl Fn(&mut State, &mut Tx) + 'static,
     clear: impl Fn(&mut State) + 'static,
@@ -359,7 +361,7 @@ fn copy_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         .children(choose)
 }
 
-fn switch(
+pub(super) fn switch(
     label: &'static str,
     key: &'static str,
     on: bool,

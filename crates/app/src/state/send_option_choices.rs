@@ -21,6 +21,22 @@ impl State {
         });
     }
 
+    pub(crate) fn choose_watermark_logo(&mut self, slot: DraftSlot, transaction: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Logo".into(),
+            ..FileDialogOptions::default()
+        }
+        .filter("PNG", &["png"]);
+        transaction.open_file(options, move |state: &mut State, chosen, transaction| {
+            transaction.instant();
+            match chosen {
+                Ok(Some(path)) => state.send_draft_mut(slot).watermark.logo = Some(path),
+                Ok(None) => {}
+                Err(error) => state.report_problem("File dialog failed", &error),
+            }
+        });
+    }
+
     pub(crate) fn choose_send_copy_folder(&mut self, slot: DraftSlot, transaction: &mut Tx) {
         self.choose_send_folder("Copy folder", slot, transaction, |draft, folder| {
             draft.save_copy_folder = rune::TextEdit::new(folder.display().to_string());

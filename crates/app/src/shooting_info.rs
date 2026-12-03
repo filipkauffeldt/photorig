@@ -1,3 +1,4 @@
+use chrono::NaiveDateTime;
 use cull_core::{ImageRecord, ShootingData};
 use cull_preview::{FocusPoints, NefFile, NefInfo, jpeg_frame_size};
 
@@ -6,7 +7,7 @@ use crate::facts::{is_jpeg, jpeg_exif, read_jpeg_header};
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ShootingInfo {
     pub(crate) size: Option<(u32, u32)>,
-    pub(crate) taken: Option<String>,
+    pub(crate) camera_time: Option<NaiveDateTime>,
     pub(crate) camera: Option<String>,
     pub(crate) shooting: ShootingData,
     pub(crate) focus: FocusPoints,
@@ -23,7 +24,7 @@ fn read_nef_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
     let Ok(nef) = NefFile::open(&record.path) else {
         return ShootingInfo::default();
     };
-    record.capture_time = nef.info.capture_time;
+    record.capture_time = corrected_or_camera_time(&record.path, nef.info.capture_time);
     record.camera = nef.info.camera.clone();
     record.shooting = nef.info.shooting.clone();
     describe(&nef.info, nef_picture_size(&nef.info))
@@ -44,13 +45,37 @@ fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
 fn describe(info: &NefInfo, size: Option<(u32, u32)>) -> ShootingInfo {
     ShootingInfo {
         size,
-        taken: info
-            .capture_time
-            .map(|taken| taken.format("%Y-%m-%d %H:%M:%S%.f").to_string()),
+        camera_time: info.capture_time,
         camera: info.camera.model.clone(),
         shooting: info.shooting.clone(),
         focus: info.focus.clone(),
     }
+}
+
+fn corrected_or_camera_time(
+    raw: &std::path::Path,
+    camera_time: Option<NaiveDateTime>,
+) -> Option<NaiveDateTime> {
+    cull_meta::sidecar_capture_time(raw).or(camera_time)
+}
+
+pub(crate) fn taken_text(time: NaiveDateTime) -> String {
+    time.format("%Y-%m-%d %H:%M:%S%.f").to_string()
+}
+
+pub(crate) fn camera_clock_note(
+    shown: Option<NaiveDateTime>,
+    camera: Option<NaiveDateTime>,
+) -> Option<String> {
+    let (shown, camera) = (shown?, camera?);
+    if shown == camera {
+        return None;
+    }
+    let clock = match shown.date() == camera.date() {
+        true => camera.format("%H:%M:%S"),
+        false => camera.format("%Y-%m-%d %H:%M:%S"),
+    };
+    Some(format!("camera {clock}"))
 }
 
 fn nef_picture_size(info: &NefInfo) -> Option<(u32, u32)> {
@@ -185,6 +210,39 @@ pub(crate) mod tests {
 
         assert_eq!(record.shooting.iso, Some(1600));
         assert_eq!(record.shooting.shutter_text().as_deref(), Some("1/500"));
+    }
+
+    fn at(text: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap()
+    }
+
+    #[test]
+    fn a_photo_whose_time_was_corrected_notes_the_cameras_own_clock() {
+        let note = camera_clock_note(
+            Some(at("2026-12-01 18:27:40")),
+            Some(at("2026-12-01 18:27:37")),
+        );
+
+        assert_eq!(note.as_deref(), Some("camera 18:27:37"));
+    }
+
+    #[test]
+    fn a_correction_across_midnight_names_the_cameras_day() {
+        let note = camera_clock_note(
+            Some(at("2026-12-02 00:00:10")),
+            Some(at("2026-12-01 23:59:50")),
+        );
+
+        assert_eq!(note.as_deref(), Some("camera 2026-12-01 23:59:50"));
+    }
+
+    #[test]
+    fn an_uncorrected_photo_has_no_camera_note() {
+        let same = Some(at("2026-12-01 18:27:37"));
+
+        assert_eq!(camera_clock_note(same, same), None);
+        assert_eq!(camera_clock_note(None, same), None);
+        assert_eq!(camera_clock_note(same, None), None);
     }
 
     #[test]

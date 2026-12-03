@@ -103,7 +103,7 @@ mod tests {
         let mut metadata = EditedPhotos::new(MemoryStore::default());
         let mut captioned = record_named("a.NEF");
         captioned.id = ImageId(1);
-        metadata.open(captioned.id, &captioned.path).unwrap();
+        metadata.open(captioned.id, &captioned.path, None).unwrap();
         metadata
             .unsaved_fields_mut(captioned.id)
             .unwrap()

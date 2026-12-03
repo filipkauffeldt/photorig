@@ -549,7 +549,7 @@ fn saves_the_caption_into_the_sidecar_of_a_sample_nef() {
     let sidecar = std::fs::read_to_string(session.folder.path().join("a.xmp")).unwrap();
     assert!(sidecar.contains("Kickoff"));
     let info = &session.runtime.state.shooting_info[&session.runtime.state.records[0].id];
-    assert!(info.size.is_some() && info.camera.is_some() && info.taken.is_some());
+    assert!(info.size.is_some() && info.camera.is_some() && info.camera_time.is_some());
     assert!(info.shooting.lens.is_some());
 }
 
