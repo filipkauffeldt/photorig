@@ -47,6 +47,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
     ("shift-time", show_shift_capture_time),
+    ("taken-shifted", show_shifted_taken_row),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
     ("upload-dialog", show_upload_dialog),
@@ -291,6 +292,20 @@ fn show_shift_capture_time(state: &mut State) {
     show_several_selected(state);
     state.open_shift_time();
     state.shift_window.seconds.text = "3".into();
+}
+
+fn show_shifted_taken_row(state: &mut State) {
+    state.select(2);
+    let camera_time = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
+        .and_then(|day| day.and_hms_milli_opt(17, 42, 8, 310))
+        .expect("a valid sample time");
+    if let Some(record) = state.records.get_mut(2) {
+        record.capture_time = Some(camera_time + chrono::TimeDelta::seconds(3));
+        let mut info = crate::sample::shooting_info();
+        info.camera_time = Some(camera_time);
+        state.shooting_info.insert(record.id, info);
+    }
+    state.open_single_view();
 }
 
 fn show_pasted_toast(state: &mut State) {
