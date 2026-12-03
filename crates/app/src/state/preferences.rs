@@ -65,6 +65,11 @@ impl State {
         self.save_settings();
     }
 
+    pub(crate) fn toggle_show_focus_point(&mut self) {
+        self.settings.general.show_focus_point = !self.settings.general.show_focus_point;
+        self.save_settings();
+    }
+
     pub(crate) fn sort_by(&mut self, sort: SortOrder, transaction: &mut Tx) {
         self.settings.general.sort = sort;
         self.save_settings();

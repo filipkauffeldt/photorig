@@ -164,6 +164,7 @@ impl State {
         self.mark_scan = None;
         self.template_values.clear();
         self.shooting_info.clear();
+        self.histograms.clear();
     }
 
     pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {

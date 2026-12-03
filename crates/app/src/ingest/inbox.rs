@@ -9,7 +9,7 @@ use super::media::Media;
 
 #[derive(Debug)]
 pub(crate) enum IngestMessage {
-    Copy(IngestEvent),
+    Copy(Box<IngestEvent>),
     CardRejected { card: CardId, reason: String },
     NotStarted { cards: Vec<CardId>, reason: String },
     TemplateSkipped { photo: String, reason: String },

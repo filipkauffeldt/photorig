@@ -9,8 +9,10 @@ mod default_upload;
 mod external;
 mod file_commands;
 mod filter;
+mod focus_point;
 mod folder;
 mod grid;
+mod histograms;
 mod ingest_messages;
 mod ingest_sheet;
 mod inspector;
@@ -47,6 +49,7 @@ use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
 use crate::facts::{CaptureFacts, synthetic_capture_facts};
+use crate::histogram::Histogram;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
@@ -142,6 +145,7 @@ pub(crate) struct State {
     template_values: HashMap<ImageId, MetadataFields>,
     mark_scan: Option<MarkScan>,
     pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
+    histograms: HashMap<ImageId, Histogram>,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_panel_open: bool,
     pub(crate) upload_presets: PresetFile,
@@ -204,6 +208,7 @@ impl State {
             template_values: HashMap::new(),
             mark_scan: None,
             shooting_info: HashMap::new(),
+            histograms: HashMap::new(),
             uploads: Uploads::new(),
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),
@@ -395,6 +400,10 @@ impl State {
                     view_changed = true;
                 }
                 LoaderEvent::PictureShapeChanged => view_changed = true,
+                LoaderEvent::HistogramComputed { index, histogram } => {
+                    self.keep_histogram(index, histogram);
+                    view_changed = true;
+                }
             }
         }
         view_changed
@@ -492,6 +501,7 @@ fn unculled_record(index: usize, item: &Item) -> ImageRecord {
         tagged: false,
         rating: Rating(0),
         label: None,
+        shooting: Default::default(),
     };
     if let Item::Synthetic(number) = item {
         synthetic_capture_facts(*number).apply_to(&mut record);

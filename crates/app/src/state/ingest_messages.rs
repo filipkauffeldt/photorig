@@ -58,7 +58,7 @@ impl State {
 
     fn apply_ingest_message(&mut self, message: IngestMessage, transaction: &mut Tx) -> bool {
         match message {
-            IngestMessage::Copy(event) => return self.apply_copy_event(event, transaction),
+            IngestMessage::Copy(event) => return self.apply_copy_event(*event, transaction),
             IngestMessage::CardRejected { card, reason } => {
                 self.reject_card(card, "Card not ingested", reason)
             }

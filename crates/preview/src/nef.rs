@@ -231,6 +231,10 @@ impl NefFile {
     }
 }
 
+pub fn jpeg_frame_size(jpeg_bytes: &[u8]) -> Option<(u32, u32)> {
+    read_jpeg_frame_size(&mut SliceSource(jpeg_bytes), 0, jpeg_bytes.len() as u64).ok()
+}
+
 pub fn render_from_bytes(info: &NefInfo, file_bytes: &[u8], long_edge: u32) -> Result<RgbaImage> {
     let stored_image = decode_best_available_preview(info, long_edge, |preview| {
         preview.decode(preview.slice(file_bytes)?, Some(long_edge))

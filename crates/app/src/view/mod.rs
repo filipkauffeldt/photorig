@@ -5,6 +5,7 @@ mod copy_fields;
 mod crop;
 mod export;
 mod file_ops;
+mod focus;
 mod footer;
 mod grid;
 mod header;

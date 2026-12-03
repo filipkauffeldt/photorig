@@ -3,6 +3,7 @@ use std::time::Duration;
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardFileCount};
 use cull_meta::{Crop, FieldName};
+use cull_preview::{FocusArea, FocusPoints};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -51,6 +52,11 @@ pub(crate) const SCENES: &[Scene] = &[
     ("uploads", show_uploads_mid_send),
     ("copy-fields", show_copy_field_picker),
     ("template-picker", show_template_picker),
+    ("info", show_exposure_and_histogram),
+    ("info-clipped", show_clipped_highlights),
+    ("focus", show_focus_point),
+    ("focus-points", show_several_focus_points),
+    ("focus-zoom", show_zoom_on_focus_point),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -532,4 +538,67 @@ fn sample_upload_job(
 fn type_into(state: &mut State, field: Field, text: &str) {
     state.inspector.editor_mut(field).text.insert(text);
     state.field_typed(field);
+}
+
+fn show_exposure_and_histogram(state: &mut State) {
+    state.select(2);
+    state.open_single_view();
+}
+
+fn show_focus_point(state: &mut State) {
+    show_focus_point_at(state, 0.62, 0.45, Vec::new());
+}
+
+fn show_several_focus_points(state: &mut State) {
+    let neighbours = [(0.682, 0.45), (0.558, 0.45), (0.62, 0.36), (0.62, 0.54)];
+    show_focus_point_at(state, 0.62, 0.45, neighbours.to_vec());
+}
+
+fn show_zoom_on_focus_point(state: &mut State) {
+    show_focus_point_at(state, 0.62, 0.45, Vec::new());
+    state.apply(Action::ZoomToggle, &mut Tx::default());
+}
+
+fn show_focus_point_at(state: &mut State, x: f32, y: f32, others: Vec<(f32, f32)>) {
+    state.settings.general.show_focus_point = true;
+    state.select(2);
+    let area = |(center_x, center_y): (f32, f32), width: f32| FocusArea {
+        center_x,
+        center_y,
+        width,
+        height: width * 1.5,
+    };
+    let focus = FocusPoints {
+        primary: Some(area((x, y), 0.06)),
+        others: others.into_iter().map(|at| area(at, 0.03)).collect(),
+    };
+    if let Some(record) = state.records.get(2) {
+        let mut info = crate::sample::shooting_info();
+        info.focus = focus;
+        state.shooting_info.insert(record.id, info);
+    }
+    state.open_single_view();
+}
+
+fn show_clipped_highlights(state: &mut State) {
+    show_exposure_and_histogram(state);
+    state.apply_loader_events(&mut Tx::default());
+    let blown_sky: Vec<u8> = (0..400u32 * 100)
+        .flat_map(|pixel| match pixel % 5 {
+            0 => [255, 255, 255, 255],
+            _ => {
+                let level = (40 + pixel / 400 + (pixel % 400) / 3) as u8;
+                [level, level, level, 255]
+            }
+        })
+        .collect();
+    let picture = cull_preview::RgbaImage {
+        width: 400,
+        height: 100,
+        pixels: blown_sky,
+    };
+    state.keep_histogram(
+        2,
+        Box::new(crate::histogram::Histogram::of_luminance(&picture)),
+    );
 }

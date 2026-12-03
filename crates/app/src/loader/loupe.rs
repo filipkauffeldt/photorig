@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::{Condvar, Mutex};
 
+use cull_preview::RgbaImage;
 use rune::Pixels;
 
 use super::{LoaderEvent, Shared, lock};
@@ -120,11 +121,15 @@ pub(super) fn decode_into(
     }
 }
 
+pub(super) fn screen_picture(item: &Item) -> Result<RgbaImage, AppError> {
+    match item.preview()? {
+        Some(preview) => Ok(preview),
+        None => decode::scaled_copy(&item.full()?, SCREEN_EDGE),
+    }
+}
+
 fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
-    let screen = match item.preview()? {
-        Some(preview) => preview,
-        None => decode::scaled_copy(&item.full()?, SCREEN_EDGE)?,
-    };
+    let screen = screen_picture(item)?;
     textures
         .screen
         .set(screen.width, screen.height, screen.pixels);

@@ -67,6 +67,7 @@ pub enum Action {
     UploadToDefaultDestination,
     ToggleAutoAdvance,
     ToggleShowCrop,
+    ToggleFocusPoint,
     PlayVoiceMemo,
     DeleteSelection,
     RenameSelection,

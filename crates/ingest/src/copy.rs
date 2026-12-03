@@ -271,6 +271,7 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
         tagged: false,
         rating: Rating::default(),
         label: None,
+        shooting: Default::default(),
     };
     if let Some(info) = &shot.facts.info {
         info.apply_to(&mut record);
