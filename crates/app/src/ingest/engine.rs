@@ -139,7 +139,7 @@ impl Driver {
             .name("ingest-events".into())
             .spawn(move || {
                 for event in received {
-                    post.send(IngestMessage::Copy(Box::new(event)));
+                    post.send(IngestMessage::Copy(event));
                 }
             })?;
         Ok(IngestSession::start(plan, events)?)

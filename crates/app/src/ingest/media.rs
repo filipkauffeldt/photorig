@@ -38,7 +38,7 @@ pub(crate) fn media_mounted_at(mount_point: &Path) -> Media {
 }
 
 #[cfg(target_os = "linux")]
-fn device_mounted_at(mount_point: &Path) -> Option<String> {
+pub(super) fn device_mounted_at(mount_point: &Path) -> Option<String> {
     let mounts = std::fs::read_to_string("/proc/mounts").ok()?;
     device_in_mount_table(&mounts, mount_point)
 }

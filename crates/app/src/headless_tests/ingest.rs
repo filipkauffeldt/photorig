@@ -626,7 +626,7 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
     app.settle();
     app.click("verify");
 
-    assert!(app.shows_text("Folder") && app.state().can_start_ingest());
+    assert!(app.shows_text("Subfolder") && app.state().can_start_ingest());
     let saved = app.saved_settings();
     assert!(
         saved.contains("verify = true") && saved.contains("match day"),
@@ -1031,4 +1031,160 @@ fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() 
     assert_eq!(app.state().records[first].rating, Rating(5));
     assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(5));
     assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(3));
+}
+
+fn wait_for_first_file_of_every_card(app: &mut Harness) {
+    app.wait_until("the first file of each card", |state| {
+        let cards = state.ingest.available.all();
+        !cards.is_empty() && cards.iter().all(|known| known.first_file.is_some())
+    });
+}
+
+#[test]
+fn the_sheet_says_where_the_first_file_will_land() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a2.NEF", 2), ("a1.NEF", 1)]);
+    let mut app = synthetic(5);
+    let destination = shoot.destination();
+    app.runtime
+        .update(|state, _| state.settings.ingest.destination = Some(destination));
+    app.command_key('g');
+    assert!(!app.shows("landing-line"));
+
+    add_folder_as_card(&mut app, card);
+    wait_for_first_file_of_every_card(&mut app);
+    app.settle();
+
+    assert!(app.shows_text("→ …/match day/a1.NEF"));
+}
+
+#[test]
+fn the_landing_line_follows_the_subfolder_template() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let mut app = synthetic(5);
+    let destination = shoot.destination();
+    app.runtime.update(|state, _| {
+        state.settings.ingest.destination = Some(destination);
+        state.settings.ingest.folder_template = "{date}".into();
+    });
+    app.command_key('g');
+
+    add_folder_as_card(&mut app, card);
+    wait_for_first_file_of_every_card(&mut app);
+    app.settle();
+
+    assert!(app.shows_text("→ …/match day/2026-12-01/a1.NEF"));
+}
+
+#[test]
+fn the_eject_choice_is_remembered_in_the_settings() {
+    let mut app = synthetic(5);
+    app.command_key('g');
+
+    app.click("eject-when-done");
+
+    assert!(app.state().settings.ingest.eject_when_done);
+    assert!(app.saved_settings().contains("eject_when_done = true"));
+}
+
+fn mounted_card_ready_to_ingest(shoot: &Shoot, gate: &Gate) -> (Harness, cull_core::CardId) {
+    let card = shoot.card("NIKON D5", &[("a1.NEF", 1)]);
+    let mut app = synthetic(5);
+    let destination = shoot.destination();
+    let wrapper = gate.holding_each_photo();
+    app.runtime.update(|state, _| {
+        state.settings.ingest.destination = Some(destination);
+        state.ingest.writer_wrapper_for_tests = Some(wrapper);
+        state.voice_memos.speaker = Speaker::Silent;
+    });
+    let mounted = Card::open(&card).unwrap();
+    let id = mounted.id();
+    app.state()
+        .ingest
+        .inbox
+        .post()
+        .send(IngestMessage::VolumeAppeared {
+            card: mounted,
+            media: Media::Xqd,
+        });
+    app.wait_until("the card", |state| state.ingest.available.all().len() == 1);
+    (app, id)
+}
+
+fn notice_of(app: &Harness) -> String {
+    app.state()
+        .toast
+        .as_ref()
+        .map(|toast| toast.message.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_card_that_cannot_be_ejected_says_so_in_a_terse_notice() {
+    let shoot = Shoot::new();
+    let (mut app, _) = mounted_card_ready_to_ingest(&shoot, &Gate::default());
+    app.command_key('g');
+
+    app.click("eject-card0");
+
+    app.wait_until("the eject notice", |state| {
+        state
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.message.starts_with("Cannot eject NIKON D5: "))
+    });
+    assert!(app.state().ingest.ejecting.is_empty());
+}
+
+#[test]
+fn a_card_cannot_be_ejected_while_it_is_copying() {
+    let shoot = Shoot::new();
+    let gate = Gate::default();
+    let (mut app, card) = mounted_card_ready_to_ingest(&shoot, &gate);
+    start_ingest(&mut app);
+    app.wait_until("the copy to start", |state| state.ingest.is_copying(card));
+
+    assert!(!app.state().can_eject_card(card));
+    app.runtime
+        .update(|state, _| state.eject_card_in_background(card));
+
+    assert!(app.state().ingest.ejecting.is_empty());
+    gate.release_everything();
+    wait_until_idle(&mut app);
+}
+
+#[test]
+fn a_finished_card_is_ejected_when_the_switch_is_on() {
+    let shoot = Shoot::new();
+    let gate = Gate::default();
+    gate.release_everything();
+    let (mut app, _) = mounted_card_ready_to_ingest(&shoot, &gate);
+    app.runtime
+        .update(|state, _| state.settings.ingest.eject_when_done = true);
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    app.wait_until("the eject attempt", |state| {
+        state
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.message.starts_with("Cannot eject NIKON D5: "))
+    });
+}
+
+#[test]
+fn a_finished_card_stays_when_the_switch_is_off() {
+    let shoot = Shoot::new();
+    let gate = Gate::default();
+    gate.release_everything();
+    let (mut app, _) = mounted_card_ready_to_ingest(&shoot, &gate);
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.settle();
+
+    assert!(app.state().ingest.ejecting.is_empty());
+    assert!(!notice_of(&app).contains("eject"));
 }

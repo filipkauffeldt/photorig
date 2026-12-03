@@ -59,7 +59,22 @@ pub(crate) fn destination_name(
     pending: &PendingShot,
     facts: &CaptureFacts,
 ) -> DestinationName {
-    let primary = &pending.shot.primary;
+    name_for_file(
+        &context.settings.layout,
+        card.label(),
+        &pending.shot.primary,
+        pending.sequence_number,
+        facts,
+    )
+}
+
+pub(crate) fn name_for_file(
+    layout: &Layout,
+    card_label: &str,
+    primary: &SourceFile,
+    sequence_number: u32,
+    facts: &CaptureFacts,
+) -> DestinationName {
     let original_stem = primary.stem();
     let values = NameValues {
         captured: capture_time_or_modification_time(facts, primary),
@@ -67,13 +82,13 @@ pub(crate) fn destination_name(
             .info
             .as_ref()
             .and_then(|info| info.camera.model.as_deref()),
-        card: card.label(),
-        sequence_number: pending.sequence_number,
+        card: card_label,
+        sequence_number,
         original_stem: &original_stem,
     };
-    let folder = context.settings.layout.relative_folder(&values);
+    let folder = layout.relative_folder(&values);
     let wanted_stem = match primary.kind.takes_template_name() {
-        true => context.settings.layout.file_stem(&values, &original_stem),
+        true => layout.file_stem(&values, &original_stem),
         false => original_stem.clone(),
     };
     DestinationName {

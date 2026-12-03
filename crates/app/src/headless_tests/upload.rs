@@ -672,7 +672,7 @@ fn ctrl_u_opens_the_upload_dialog_when_there_is_no_preset_yet() {
 }
 
 #[test]
-fn the_sidebar_send_button_sends_to_the_default_without_opening_the_job_list() {
+fn the_send_shortcut_sends_to_the_default_without_opening_the_job_list() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
@@ -680,7 +680,7 @@ fn the_sidebar_send_button_sends_to_the_default_without_opening_the_job_list() {
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
 
-    app.click("uploads-send");
+    app.command_key('u');
 
     assert_eq!(job_names(&app), ["a.jpg"]);
     assert!(!app.shows("uploads-panel"));

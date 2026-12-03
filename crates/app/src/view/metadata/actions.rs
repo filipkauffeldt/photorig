@@ -3,13 +3,13 @@ use rune::{Color, El, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;
 
-use crate::library::file_name;
 use crate::state::State;
+use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn template_header(state: &State) -> El {
     let name = match &state.settings.metadata_template {
-        Some(path) => (file_name(path), colors().muted),
+        Some(path) => (template_name(path), colors().muted),
         None => ("No template".to_owned(), colors().dim),
     };
     let apply = Button::new("Apply")

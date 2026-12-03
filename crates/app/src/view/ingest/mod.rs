@@ -5,6 +5,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
+use super::glyphs;
 use super::marks::grouped_thousands;
 use crate::ingest::{AvailableCard, CardOrigin};
 use crate::state::State;
@@ -131,6 +132,26 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
                 .justify_end()
                 .child(text(count).font(type_::MONO).color(colors().dim)),
         )
+        .child(eject_slot(position, known, state))
+}
+
+fn eject_slot(position: usize, known: &AvailableCard, state: &State) -> El {
+    let slot = el().w(size::ICON + space::M).h(size::CARD_CANCEL).center();
+    if known.origin != CardOrigin::MountedVolume {
+        return slot;
+    }
+    let id = known.card.id();
+    let eject = IconButton::new(&glyphs::EJECT)
+        .variant(IconButtonVariant::Ghost)
+        .label("Eject card")
+        .disabled(!state.can_eject_card(id))
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.eject_card_in_background(id);
+        })
+        .build(kit())
+        .key(format!("eject-card{position}"));
+    slot.child(eject)
 }
 
 fn file_count_text(count: CardFileCount) -> String {

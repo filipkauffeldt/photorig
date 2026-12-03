@@ -69,6 +69,10 @@ impl CardRun {
         self.status == CardStatus::Copying
     }
 
+    pub(crate) fn finished_without_failures(&self) -> bool {
+        self.status == CardStatus::Done && self.files_failed == 0
+    }
+
     pub(crate) fn record_listing(&mut self, bytes_total: u64) {
         self.bytes_total = bytes_total;
         self.started = Instant::now();

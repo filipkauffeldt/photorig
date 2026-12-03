@@ -18,7 +18,7 @@ fn marked_app() -> Harness {
 }
 
 #[test]
-fn the_checkboxes_combine_and_all_checks_everything_again() {
+fn the_checkboxes_combine_and_clear_checks_everything_again() {
     let mut app = marked_app();
 
     app.click("filter-untagged");
@@ -27,9 +27,49 @@ fn the_checkboxes_combine_and_all_checks_everything_again() {
     assert_eq!(app.state().order.visible(), [1]);
     app.click("filter-untagged");
     assert_eq!(app.state().order.visible(), [1, 4]);
-    app.click("filter-all");
+    app.click("filter-clear");
 
     assert_eq!(app.state().order.len(), 40);
+}
+
+#[test]
+fn clear_is_there_only_while_something_is_filtered_out() {
+    let mut app = marked_app();
+    assert!(!app.shows("filter-clear"));
+
+    app.click("filter-star-0");
+    assert!(app.shows("filter-clear"));
+    app.click("filter-star-0");
+
+    assert!(!app.shows("filter-clear"));
+}
+
+#[test]
+fn clear_checks_every_box_of_every_group_again() {
+    let mut app = marked_app();
+    app.click("filter-untagged");
+    app.click("filter-red");
+    app.click("filter-star-3");
+    assert!(app.state().filter.filters_marks());
+
+    app.click("filter-clear");
+
+    assert_eq!(app.state().order.len(), 40);
+    assert!(!app.state().filter.filters_marks());
+}
+
+#[test]
+fn the_tag_icon_switches_the_tag_filter_off_and_on() {
+    let mut app = marked_app();
+    app.click("filter-untagged");
+    assert_eq!(app.state().order.visible(), [1, 2]);
+
+    app.click("filter-tags");
+    assert_eq!(app.state().order.len(), 40);
+    assert!(!app.shows("filter-clear"));
+    app.click("filter-tags");
+
+    assert_eq!(app.state().order.visible(), [1, 2]);
 }
 
 #[test]
@@ -97,7 +137,7 @@ fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
 
     app.click("filter-untagged");
     assert!(app.state().order.is_empty());
-    app.click("filter-all");
+    app.click("filter-clear");
 
     assert_eq!((app.state().cursor, app.selected()), (3, vec![3]));
 }

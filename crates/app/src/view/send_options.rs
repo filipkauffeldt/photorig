@@ -1,5 +1,5 @@
 use cull_transfer::IfExists;
-use rune::{El, Tx, el, row, text};
+use rune::{El, TextStyle, Tx, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, NumberField,
     SegmentedControl, Slider, Switch, TextInput,
@@ -9,7 +9,8 @@ use rune_theme_opencode::icons;
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
 use crate::send::{LOWEST_JPEG_QUALITY, PairedFiles, Transmit};
 use crate::state::{DraftSlot, SendOptionsDraft, State};
-use crate::theme::{self, colors, kit, size, space, type_};
+use crate::template_name::template_name;
+use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
 
 const IF_EXISTS: [IfExists; 3] = [IfExists::Replace, IfExists::Skip, IfExists::RenameUniquely];
 const TRANSMITS: [Transmit; 2] = [Transmit::Original, Transmit::SavedAsJpeg];
@@ -203,11 +204,11 @@ fn template_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     let chosen = draft
         .metadata_template
         .as_ref()
-        .and_then(|path| path.file_name())
-        .map(|name| name.to_string_lossy().into_owned());
+        .map(|path| template_name(path));
     path_control(
         PathControl {
             chosen,
+            font: type_::SECONDARY,
             choose_key: "send-template",
             clear_key: "send-template-clear",
             label: "Template",
@@ -227,6 +228,7 @@ fn log_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     path_control(
         PathControl {
             chosen,
+            font: type_::MONO,
             choose_key: "send-log",
             clear_key: "send-log-clear",
             label: "Upload log folder",
@@ -240,6 +242,7 @@ fn log_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
 
 struct PathControl {
     chosen: Option<String>,
+    font: TextStyle,
     choose_key: &'static str,
     clear_key: &'static str,
     label: &'static str,
@@ -264,7 +267,7 @@ fn path_control(
             .grow(1.0)
             .min_w(0.0)
             .truncate()
-            .font(type_::MONO)
+            .font(control.font)
             .color(colors().muted)
     });
     let remove = shown.then(|| {
@@ -370,6 +373,6 @@ fn switch(
             transaction.instant();
             toggle(state.send_draft_mut(slot));
         })
-        .build(kit())
+        .build(switch_kit())
         .key(key)
 }

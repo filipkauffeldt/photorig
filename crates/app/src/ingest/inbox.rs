@@ -2,20 +2,41 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 
 use cull_core::{CardId, IngestEvent};
-use cull_ingest::{Card, CardFileCount};
+use cull_ingest::{Card, CardSurvey};
 use rune::Waker;
 
+use super::eject::EjectError;
 use super::media::Media;
 
 #[derive(Debug)]
 pub(crate) enum IngestMessage {
-    Copy(Box<IngestEvent>),
-    CardRejected { card: CardId, reason: String },
-    NotStarted { cards: Vec<CardId>, reason: String },
-    TemplateSkipped { photo: String, reason: String },
-    VolumeAppeared { card: Card, media: Media },
+    Copy(IngestEvent),
+    CardRejected {
+        card: CardId,
+        reason: String,
+    },
+    NotStarted {
+        cards: Vec<CardId>,
+        reason: String,
+    },
+    TemplateSkipped {
+        photo: String,
+        reason: String,
+    },
+    VolumeAppeared {
+        card: Card,
+        media: Media,
+    },
     VolumeDisappeared(CardId),
-    FilesCounted { card: CardId, count: CardFileCount },
+    CardSurveyed {
+        card: CardId,
+        survey: CardSurvey,
+    },
+    CardEjected {
+        card: CardId,
+        label: String,
+        result: Result<(), EjectError>,
+    },
 }
 
 #[derive(Clone)]
