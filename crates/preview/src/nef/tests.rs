@@ -11,12 +11,14 @@ const FULL_SIZE: (u32, u32) = (1200, 800);
 const MIDDLE_SIZE: (u32, u32) = (640, 424);
 const SMALL_SIZE: (u32, u32) = (320, 212);
 
+#[derive(Clone)]
 enum TagValue {
     Short(Vec<u16>),
     Long(Vec<u32>),
     Ascii(&'static str),
     Undefined(Vec<u8>),
     Rational(Vec<(u32, u32)>),
+    SignedRational(Vec<(i32, i32)>),
 }
 
 struct TiffWriter {
@@ -116,6 +118,20 @@ impl TiffWriter {
                     })
                     .collect(),
             ),
+            TagValue::SignedRational(pairs) => (
+                10,
+                pairs.len(),
+                pairs
+                    .iter()
+                    .flat_map(|&(numerator, denominator)| {
+                        [
+                            self.u32_bytes(numerator as u32),
+                            self.u32_bytes(denominator as u32),
+                        ]
+                        .concat()
+                    })
+                    .collect(),
+            ),
         }
     }
 
@@ -150,6 +166,9 @@ struct SyntheticNef {
     exif_lens_model: Option<&'static str>,
     xmp_packet: Option<String>,
     maker_note_lens_info: Option<[(u32, u32); 4]>,
+    maker_note_serial: &'static str,
+    exif_extra_tags: Vec<(u16, TagValue)>,
+    maker_note_extra_tags: Vec<(u16, TagValue)>,
     sensor_data_length: usize,
 }
 
@@ -163,6 +182,9 @@ impl Default for SyntheticNef {
             exif_lens_model: None,
             xmp_packet: None,
             maker_note_lens_info: None,
+            maker_note_serial: "NO= 3009999",
+            exif_extra_tags: Vec::new(),
+            maker_note_extra_tags: Vec::new(),
             sensor_data_length: 0,
         }
     }
@@ -175,12 +197,13 @@ impl SyntheticNef {
         let jpeg_offset = writer.append(&small_jpeg);
         let preview_ifd = writer.append_ifd(jpeg_tags(jpeg_offset, &small_jpeg), 0);
         let mut note_tags = vec![
-            (tag::NIKON_SERIAL, TagValue::Ascii("NO= 3009999")),
+            (tag::NIKON_SERIAL, TagValue::Ascii(self.maker_note_serial)),
             (tag::NIKON_PREVIEW_IFD, TagValue::Long(vec![preview_ifd])),
         ];
         if let Some(lens_info) = self.maker_note_lens_info {
             note_tags.push((tag::NIKON_LENS_INFO, TagValue::Rational(lens_info.to_vec())));
         }
+        note_tags.extend(self.maker_note_extra_tags.clone());
         let note_ifd = writer.append_ifd(note_tags, 0);
         let mut maker_note = b"Nikon\0\x02\x10\0\0".to_vec();
         maker_note.extend(writer.finish(note_ifd));
@@ -204,6 +227,7 @@ impl SyntheticNef {
         if let Some(lens_model) = self.exif_lens_model {
             exif_tags.push((tag::LENS_MODEL, TagValue::Ascii(lens_model)));
         }
+        exif_tags.extend(self.exif_extra_tags.clone());
         let exif_ifd = writer.append_ifd(exif_tags, 0);
 
         let thumbnail_offset = writer.append(&[7; 16 * 12 * 3]);
@@ -555,6 +579,7 @@ fn fills_the_header_fields_of_an_image_record() {
         tagged: true,
         rating: Rating(3),
         label: None,
+        shooting: Default::default(),
     };
     info.apply_to(&mut record);
     assert_eq!(record.capture_time, info.capture_time);
@@ -704,6 +729,7 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
         tagged: false,
         rating: Rating(0),
         label: None,
+        shooting: Default::default(),
     };
 
     NefInfo::default().apply_to(&mut record);
@@ -711,3 +737,5 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
     rated.apply_to(&mut record);
     assert_eq!(record.rating, Rating(4));
 }
+
+mod camera_data;

@@ -2,6 +2,7 @@ use cull_core::ImageRecord;
 use rune::{El, SurfaceFit, Tx, col, el, row, spacer};
 
 use super::crop::crop_outline;
+use super::focus::focus_frames;
 use super::grid::selection_outline;
 use super::marks::{cover, earned_stars, speaker_mark, upload_mark_of};
 use super::picture::{shown_aspect, turned_picture};
@@ -40,12 +41,15 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
 fn actual_pixels(state: &State, display_scale: f32) -> Option<El> {
     let image = state.loupe.images.get(&state.cursor)?;
     let (width, height) = state.zoomed_content_size(display_scale)?;
-    let content = el().size(width, height).child(turned_picture(
-        &image.textures.full,
-        state.turns_of(state.cursor),
-        width,
-        height,
-    ));
+    let content = el()
+        .size(width, height)
+        .child(turned_picture(
+            &image.textures.full,
+            state.turns_of(state.cursor),
+            width,
+            height,
+        ))
+        .children(focus_frames(state, state.cursor, width, height));
     Some(cover().key("zoom").scroll_xy().child(content))
 }
 
@@ -57,7 +61,9 @@ fn fitted_picture(state: &State) -> El {
         .absolute(size::SHEET_PAD, space::XS)
         .size(width.max(0.0), height.max(0.0));
     let outline = crop_outline(state, state.cursor, width, height, "stage-crop".to_owned());
-    photo_layers(state, state.cursor, area, width, height).children(outline)
+    photo_layers(state, state.cursor, area, width, height)
+        .children(outline)
+        .children(focus_frames(state, state.cursor, width, height))
 }
 
 pub(super) fn photo_layers(state: &State, index: usize, area: El, width: f32, height: f32) -> El {

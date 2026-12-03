@@ -74,6 +74,10 @@ impl Loupe {
     }
 }
 
+fn scroll_offset_centering(anchor: f32, content_length: f32, stage_length: f32) -> f32 {
+    (anchor - stage_length / 2.0).clamp(0.0, (content_length - stage_length).max(0.0))
+}
+
 fn next_zoom(current: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
     match step {
         ZoomStep::In => {
@@ -158,7 +162,7 @@ impl State {
     pub(crate) fn set_zoom(&mut self, zoomed: bool, transaction: &mut Tx) {
         self.view_mode = ViewMode::Single { zoomed };
         if zoomed {
-            self.scroll_zoom_to_center(transaction);
+            self.scroll_zoom_to_focus_or_center(transaction);
         }
     }
 
@@ -195,15 +199,17 @@ impl State {
         (stage_width / at_actual_size(width)).min(self.stage_size[1] / at_actual_size(height))
     }
 
-    fn scroll_zoom_to_center(&self, transaction: &mut Tx) {
+    fn scroll_zoom_to_focus_or_center(&self, transaction: &mut Tx) {
         let Some((width, height)) = self.zoomed_content_size(transaction.scale()) else {
             return;
         };
-        let centered = |content: f32, stage: f32| ((content - stage) / 2.0).max(0.0);
+        let (anchor_x, anchor_y) = self
+            .focus_center_in_picture_of(self.cursor, width, height)
+            .unwrap_or((width / 2.0, height / 2.0));
         transaction.scroll_to_instant(
             "zoom",
-            centered(width, self.stage_size[0]),
-            centered(height, self.stage_size[1]),
+            scroll_offset_centering(anchor_x, width, self.stage_size[0]),
+            scroll_offset_centering(anchor_y, height, self.stage_size[1]),
         );
     }
 
@@ -222,7 +228,7 @@ impl State {
         }
         image.full_size = Some(size);
         if index == self.cursor && self.view_mode == (ViewMode::Single { zoomed: true }) {
-            self.scroll_zoom_to_center(transaction);
+            self.scroll_zoom_to_focus_or_center(transaction);
         }
         true
     }
@@ -273,6 +279,22 @@ mod tests {
         state.apply(Action::CloseLoupe, &mut Tx::default());
 
         assert!(state.loupe.images.is_empty());
+    }
+
+    #[test]
+    fn scrolling_to_the_middle_of_the_content_centres_it_in_the_stage() {
+        assert_eq!(scroll_offset_centering(3000.0, 6000.0, 1000.0), 2500.0);
+    }
+
+    #[test]
+    fn scrolling_to_a_point_near_an_edge_stops_at_that_edge() {
+        assert_eq!(scroll_offset_centering(100.0, 6000.0, 1000.0), 0.0);
+        assert_eq!(scroll_offset_centering(5900.0, 6000.0, 1000.0), 5000.0);
+    }
+
+    #[test]
+    fn content_smaller_than_the_stage_does_not_scroll() {
+        assert_eq!(scroll_offset_centering(300.0, 600.0, 1000.0), 0.0);
     }
 
     #[test]

@@ -22,6 +22,10 @@ pub(crate) struct Colors {
     pub(crate) dim: Color,
     pub(crate) scrim: Color,
     pub(crate) crop_line: Color,
+    pub(crate) focus_line: Color,
+    pub(crate) focus_line_faint: Color,
+    pub(crate) histogram_fill: Color,
+    pub(crate) histogram_edge: Color,
 }
 
 pub(crate) fn colors() -> &'static Colors {
@@ -37,6 +41,10 @@ pub(crate) fn colors() -> &'static Colors {
         dim: palette_color("#6a6a6e"),
         scrim: palette_color("#000000").alpha(0.55),
         crop_line: palette_color("#ededed").alpha(0.7),
+        focus_line: palette_color("#ffffff").alpha(0.95),
+        focus_line_faint: palette_color("#ffffff").alpha(0.32),
+        histogram_fill: palette_color("#ededed").alpha(0.16),
+        histogram_edge: palette_color("#ededed").alpha(0.55),
     });
     &COLORS
 }
@@ -173,6 +181,10 @@ pub(crate) mod size {
     pub(crate) const SHEET_PAD: f32 = 18.0;
     pub(crate) const HAIRLINE: f32 = 1.0;
     pub(crate) const CROP_LINE: f32 = 1.0;
+    pub(crate) const FOCUS_LINE: f32 = 1.0;
+    pub(crate) const HISTOGRAM: f32 = 64.0;
+    pub(crate) const HISTOGRAM_MARK: f32 = 7.0;
+    pub(crate) const HISTOGRAM_BASELINE: f32 = 1.0;
 
     pub(crate) const NAV_ROW: f32 = 32.0;
     pub(crate) const FOLDER_CLOSE: f32 = 20.0;

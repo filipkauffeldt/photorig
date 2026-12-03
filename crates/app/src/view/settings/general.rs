@@ -14,6 +14,10 @@ pub(super) fn general_settings(state: &State) -> El {
         .gap(space::M)
         .child(setting_row("Auto-advance", auto_advance_switch(state)))
         .child(setting_row("Show crop", show_crop_switch(state)))
+        .child(setting_row(
+            "Show focus point",
+            show_focus_point_switch(state),
+        ))
         .child(setting_row("Sort", sort_choice(state)))
 }
 
@@ -27,6 +31,18 @@ fn show_crop_switch(state: &State) -> El {
         })
         .build(switch_kit())
         .key("show-crop-switch")
+}
+
+fn show_focus_point_switch(state: &State) -> El {
+    Switch::new(state.settings.general.show_focus_point)
+        .label("Show focus point")
+        .hide_label()
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_show_focus_point();
+        })
+        .build(switch_kit())
+        .key("show-focus-point-switch")
 }
 
 fn auto_advance_switch(state: &State) -> El {

@@ -1,6 +1,7 @@
 mod actions;
 mod fields;
 mod group;
+mod histogram;
 mod info;
 mod keywords;
 

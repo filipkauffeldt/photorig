@@ -6,6 +6,7 @@ const PAGE_LENGTH: u64 = 16 * 1024;
 const MAX_IFD_ENTRIES: u16 = 1024;
 const MAX_NUMERIC_VALUES: u32 = 64;
 const RATIONAL: u16 = 5;
+const SIGNED_RATIONAL: u16 = 10;
 const MAX_TEXT_LENGTH: u64 = 256;
 const TIFF_MAGIC: u16 = 42;
 const ENTRY_LENGTH: usize = 12;
@@ -124,6 +125,32 @@ impl ByteOrder {
 }
 
 #[derive(Debug, Clone, Copy)]
+enum RationalKind {
+    Unsigned,
+    Signed,
+}
+
+impl RationalKind {
+    fn value_type(self) -> u16 {
+        match self {
+            Self::Unsigned => RATIONAL,
+            Self::Signed => SIGNED_RATIONAL,
+        }
+    }
+
+    fn ratio(self, numerator: u32, denominator: u32) -> f64 {
+        let (numerator, denominator) = match self {
+            Self::Unsigned => (f64::from(numerator), f64::from(denominator)),
+            Self::Signed => (f64::from(numerator as i32), f64::from(denominator as i32)),
+        };
+        match denominator == 0.0 {
+            true => f64::NAN,
+            false => numerator / denominator,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Tiff {
     pub(crate) base: u64,
     pub(crate) byte_order: ByteOrder,
@@ -206,22 +233,59 @@ impl Tiff {
         ifd: &Ifd,
         tag: u16,
     ) -> Result<Option<Vec<f64>>> {
-        let Some(entry) = ifd.entry(tag).filter(|entry| entry.value_type == RATIONAL) else {
+        self.read_ratios(source, ifd, tag, RationalKind::Unsigned)
+    }
+
+    pub(crate) fn read_signed_rationals(
+        &self,
+        source: &mut impl Source,
+        ifd: &Ifd,
+        tag: u16,
+    ) -> Result<Option<Vec<f64>>> {
+        self.read_ratios(source, ifd, tag, RationalKind::Signed)
+    }
+
+    pub(crate) fn read_bytes(
+        &self,
+        source: &mut impl Source,
+        ifd: &Ifd,
+        tag: u16,
+        longest_accepted: u64,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some(entry) = ifd
+            .entry(tag)
+            .filter(|entry| entry.byte_length() <= longest_accepted)
+        else {
+            return Ok(None);
+        };
+        let mut value_bytes = vec![0; entry.byte_length() as usize];
+        let read = none_if_damaged(source.read_at(entry.value_position, &mut value_bytes))?;
+        Ok(read.map(|()| value_bytes))
+    }
+
+    fn read_ratios(
+        &self,
+        source: &mut impl Source,
+        ifd: &Ifd,
+        tag: u16,
+        kind: RationalKind,
+    ) -> Result<Option<Vec<f64>>> {
+        let Some(entry) = ifd
+            .entry(tag)
+            .filter(|entry| entry.value_type == kind.value_type())
+        else {
             return Ok(None);
         };
         let value_count = u64::from(entry.value_count.min(MAX_NUMERIC_VALUES));
-        let rationals = (0..value_count)
+        let ratios = (0..value_count)
             .map(|value_index| {
                 let position = entry.value_position + value_index * entry.bytes_per_value();
                 let numerator = self.read_u32(source, position)?;
                 let denominator = self.read_u32(source, position + 4)?;
-                Ok(match denominator {
-                    0 => f64::NAN,
-                    _ => f64::from(numerator) / f64::from(denominator),
-                })
+                Ok(kind.ratio(numerator, denominator))
             })
             .collect::<Result<Vec<f64>>>();
-        none_if_damaged(rationals)
+        none_if_damaged(ratios)
     }
 
     pub(crate) fn first_unsigned_value(

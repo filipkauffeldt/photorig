@@ -154,10 +154,16 @@ fn template_use(request: &SendRequest) -> Option<TemplateUse> {
 
 fn remote_name(request: &SendRequest, source: &Path, output_extension: &str) -> String {
     let base = match request.options.rename() {
-        Some(template) => expand_variables(&template, &sequenced_context(request)).text,
+        Some(template) => {
+            without_path_separators(&expand_variables(&template, &sequenced_context(request)).text)
+        }
         None => stem_of(source),
     };
     name_with_extension(&base, &extension_of(source), output_extension)
+}
+
+fn without_path_separators(name: &str) -> String {
+    name.replace(['/', '\\'], "_")
 }
 
 fn sequenced_context(request: &SendRequest) -> ExpansionContext {
@@ -259,6 +265,17 @@ mod tests {
         scenario.options.rename_template = "match-{seq:4}".into();
 
         assert_eq!(planned_names(&scenario), ["match-0007.NEF"]);
+    }
+
+    #[test]
+    fn exposure_variables_in_a_rename_never_add_a_folder_level() {
+        let mut scenario = scenario();
+        scenario.record.path = PathBuf::from("/photos/DSC_0001.NEF");
+        scenario.record.shooting.shutter_seconds = Some(1.0 / 500.0);
+        scenario.record.shooting.f_number = Some(2.8);
+        scenario.options.rename_template = "{filenamebase}_{shutter}_{aperture}".into();
+
+        assert_eq!(planned_names(&scenario), ["DSC_0001_1_500_f_2.8.NEF"]);
     }
 
     #[test]

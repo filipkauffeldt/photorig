@@ -1,4 +1,5 @@
-use cull_core::MetadataFields;
+use cull_core::{MetadataFields, ShootingData};
+use cull_preview::{FocusArea, FocusPoints};
 
 use crate::shooting_info::ShootingInfo;
 
@@ -27,7 +28,15 @@ pub(crate) fn shooting_info() -> ShootingInfo {
         size: Some((6048, 4024)),
         taken: text("2026-12-01 17:42:08.31"),
         camera: text("NIKON Z 6"),
-        lens: text("24–70 mm"),
+        shooting: ShootingData {
+            shutter_seconds: Some(1.0 / 500.0),
+            f_number: Some(4.0),
+            iso: Some(1600),
+            exposure_compensation_stops: Some(-1.0 / 3.0),
+            focal_length_millimetres: Some(35.0),
+            lens: text("NIKKOR Z 24-70mm f/2.8 S"),
+        },
+        focus: sample_focus(),
     }
 }
 
@@ -39,5 +48,17 @@ pub(crate) fn template_fields() -> MetadataFields {
         creator: text("Alex Example"),
         credit_line: text("Example Sport"),
         ..MetadataFields::default()
+    }
+}
+
+fn sample_focus() -> FocusPoints {
+    FocusPoints {
+        primary: Some(FocusArea {
+            center_x: 0.5,
+            center_y: 0.5,
+            width: 0.05,
+            height: 0.075,
+        }),
+        others: Vec::new(),
     }
 }

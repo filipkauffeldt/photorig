@@ -173,6 +173,7 @@ fn expansion_context_at_ingest(
         camera_make: None,
         camera_model: record.camera.model.clone(),
         camera_serial: record.camera.serial.clone(),
+        shooting: record.shooting.clone(),
         fields: None,
         sequence: Some(u64::from(sequence_number)),
     }
@@ -281,6 +282,43 @@ mod tests {
             Some("NIKON D5 007 ABC_1 2026-12-01 17:42:08")
         );
         assert_eq!(fields.city.as_deref(), Some("Leipzig"));
+    }
+
+    #[test]
+    fn the_exposure_variables_of_a_template_come_from_the_shot() {
+        let template = MetadataTemplate::from_fields(
+            &MetadataFields {
+                description: Some(
+                    "{shutter} {aperture} ISO {iso} {exposurecomp} {focallength}mm {lens}".into(),
+                ),
+                ..MetadataFields::default()
+            },
+            FieldMode::Replace,
+        );
+        let mut record = record_named("/photos/ABC_1.NEF");
+        record.shooting = cull_core::ShootingData {
+            shutter_seconds: Some(1.0 / 500.0),
+            f_number: Some(4.0),
+            iso: Some(1600),
+            exposure_compensation_stops: Some(-0.7),
+            focal_length_millimetres: Some(35.0),
+            lens: Some("NIKKOR Z 24-70mm f/2.8 S".into()),
+        };
+        let file = FileForMetadata {
+            record: &record,
+            destination: Path::new("/photos/ABC_1.NEF"),
+            sequence_number: 1,
+            bytes: b"raw",
+            card_sidecar: None,
+        };
+
+        let output =
+            apply_template_to_file(file, &template, &CodeReplacementSet::empty(None)).unwrap();
+
+        assert_eq!(
+            read_sidecar(&output).fields.description.as_deref(),
+            Some("1/500 f/4 ISO 1600 -0.7 35mm NIKKOR Z 24-70mm f/2.8 S")
+        );
     }
 
     #[test]

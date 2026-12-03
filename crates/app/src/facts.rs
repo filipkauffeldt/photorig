@@ -3,7 +3,7 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use cull_core::{CameraInfo, ImageRecord, Orientation};
+use cull_core::{CameraInfo, ImageRecord, Orientation, ShootingData};
 use cull_preview::NefInfo;
 
 const JPEG_HEADER_BYTES: u64 = 256 * 1024;
@@ -14,6 +14,7 @@ pub(crate) struct CaptureFacts {
     pub(crate) capture_time: Option<NaiveDateTime>,
     pub(crate) camera: CameraInfo,
     pub(crate) orientation: Orientation,
+    pub(crate) shooting: ShootingData,
 }
 
 impl CaptureFacts {
@@ -21,6 +22,7 @@ impl CaptureFacts {
         record.capture_time = self.capture_time;
         record.camera = self.camera;
         record.orientation = self.orientation;
+        record.shooting = self.shooting;
     }
 }
 
@@ -48,6 +50,7 @@ pub(crate) fn synthetic_capture_facts(index: u32) -> CaptureFacts {
             serial: None,
         },
         orientation: Orientation::Normal,
+        shooting: ShootingData::default(),
     }
 }
 
@@ -66,6 +69,7 @@ fn facts_from(info: NefInfo) -> CaptureFacts {
         capture_time: info.capture_time,
         camera: info.camera,
         orientation: info.orientation,
+        shooting: info.shooting,
     }
 }
 
@@ -75,13 +79,17 @@ fn read_raw_header(path: &Path) -> Option<NefInfo> {
 }
 
 fn read_jpeg_exif(path: &Path) -> Option<NefInfo> {
+    jpeg_exif(&read_jpeg_header(path)?)
+}
+
+pub(crate) fn read_jpeg_header(path: &Path) -> Option<Vec<u8>> {
     let mut header = Vec::new();
     File::open(path)
         .ok()?
         .take(JPEG_HEADER_BYTES)
         .read_to_end(&mut header)
         .ok()?;
-    jpeg_exif(&header)
+    Some(header)
 }
 
 fn exif_tiff_block(jpeg: &[u8]) -> Option<&[u8]> {

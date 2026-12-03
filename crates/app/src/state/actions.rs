@@ -28,6 +28,7 @@ impl State {
             Action::CloseFolder => self.close_open_folder(transaction),
             Action::ToggleAutoAdvance => self.toggle_auto_advance(),
             Action::ToggleShowCrop => self.toggle_show_crop(),
+            Action::ToggleFocusPoint => self.toggle_show_focus_point(),
             Action::CloseLoupe if self.search.open => self.close_search(transaction),
             Action::Ingest => return Some(ingest::open_ingest(self)),
             Action::OpenUploadDialog | Action::UploadSelection => {

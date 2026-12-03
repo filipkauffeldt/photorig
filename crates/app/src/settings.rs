@@ -174,6 +174,7 @@ impl Settings {
 pub(crate) struct General {
     pub(crate) auto_advance: bool,
     pub(crate) show_crop: bool,
+    pub(crate) show_focus_point: bool,
     pub(crate) sort: SortOrder,
     pub(crate) thumbnails_per_row: ThumbnailsPerRow,
 }
@@ -183,6 +184,7 @@ impl Default for General {
         Self {
             auto_advance: false,
             show_crop: true,
+            show_focus_point: false,
             sort: SortOrder::default(),
             thumbnails_per_row: ThumbnailsPerRow::default(),
         }
@@ -508,6 +510,15 @@ mod tests {
         assert!(older.general.show_crop);
         let switched_off: Settings = toml::from_str("[general]\nshow_crop = false\n").unwrap();
         assert!(!switched_off.general.show_crop);
+    }
+
+    #[test]
+    fn the_focus_point_is_hidden_by_default_and_remembered_once_switched_on() {
+        assert!(!Settings::default().general.show_focus_point);
+        let older: Settings = toml::from_str("[general]\nshow_crop = false\n").unwrap();
+        assert!(!older.general.show_focus_point);
+        let switched_on: Settings = toml::from_str("[general]\nshow_focus_point = true\n").unwrap();
+        assert!(switched_on.general.show_focus_point);
     }
 
     #[test]

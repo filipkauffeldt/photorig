@@ -4,6 +4,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::super::marks::{grouped_thousands, label_dot, rating_stars, tag_square};
+use super::histogram::histogram_row;
 use crate::metadata::{Shared, shared};
 use crate::shooting_info::ShootingInfo;
 use crate::state::State;
@@ -44,9 +45,20 @@ pub(super) fn info_rows(state: &State) -> El {
         ))
         .child(info_row(
             "Lens",
-            shared_value(&infos, |info| info.lens.clone().unwrap_or_default()),
+            shared_value(&infos, |info| {
+                info.shooting.lens.clone().unwrap_or_default()
+            }),
+        ))
+        .child(info_row(
+            "Exposure",
+            shared_value(&infos, |info| info.shooting.exposure_summary()),
+        ))
+        .child(info_row(
+            "Focal",
+            shared_value(&infos, |info| info.shooting.focal_length_summary()),
         ))
         .child(info_row("Rating", marks_value(&selected)))
+        .children(histogram_row(state))
         .children(voice_memo_row(state))
 }
 

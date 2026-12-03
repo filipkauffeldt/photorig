@@ -1,4 +1,5 @@
 mod facts_scan;
+mod histograms;
 mod loupe;
 mod previews;
 mod thumbnails;
@@ -12,6 +13,7 @@ use rune::Waker;
 
 use crate::error::{AppError, describe};
 use crate::facts::CaptureFacts;
+use crate::histogram::Histogram;
 use crate::library::Item;
 
 pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
@@ -33,6 +35,10 @@ pub(crate) enum LoaderEvent {
     },
     FactsRead(Vec<(usize, CaptureFacts)>),
     PictureShapeChanged,
+    HistogramComputed {
+        index: usize,
+        histogram: Box<Histogram>,
+    },
 }
 
 pub(crate) struct ThumbnailStats {
@@ -46,6 +52,7 @@ struct Shared {
     previews: Mutex<previews::Previews>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
+    histograms: histograms::Queue,
     events: Mutex<Vec<LoaderEvent>>,
     waker: OnceLock<Waker>,
     closed: AtomicBool,
@@ -98,6 +105,7 @@ impl Loader {
             previews: Mutex::default(),
             thumbnails: thumbnails::Queue::default(),
             loupe: loupe::Queue::default(),
+            histograms: histograms::Queue::default(),
             events: Mutex::default(),
             waker: OnceLock::new(),
             closed: AtomicBool::new(false),
@@ -157,6 +165,13 @@ impl Loader {
         self.shared.loupe.replace(requests);
     }
 
+    pub(crate) fn want_histogram(&self, index: usize) {
+        match self.decode_inline {
+            true => histograms::compute_into(&self.shared, index),
+            false => self.shared.histograms.want(index),
+        }
+    }
+
     pub(crate) fn thumbnails_outstanding(&self) -> usize {
         self.shared.thumbnails.outstanding()
     }
@@ -179,6 +194,7 @@ impl Drop for Loader {
         self.shared.closed.store(true, Ordering::Relaxed);
         self.shared.thumbnails.close();
         self.shared.loupe.close();
+        self.shared.histograms.close();
     }
 }
 
@@ -200,6 +216,7 @@ fn start_workers(shared: &Arc<Shared>) -> Result<(), AppError> {
     for number in 0..LOUPE_WORKERS {
         spawn_worker(format!("loupe-{number}"), shared, loupe::work)?;
     }
+    spawn_worker("histogram".into(), shared, histograms::work)?;
     spawn_worker("capture-facts".into(), shared, facts_scan::scan)
 }
 

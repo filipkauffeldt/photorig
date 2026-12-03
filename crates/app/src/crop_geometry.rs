@@ -26,7 +26,11 @@ pub(crate) fn crop_rectangle_in_picture(
     ))
 }
 
-fn sensor_size(orientation: Orientation, picture_width: f32, picture_height: f32) -> (f32, f32) {
+pub(crate) fn sensor_size(
+    orientation: Orientation,
+    picture_width: f32,
+    picture_height: f32,
+) -> (f32, f32) {
     match orientation.swaps_dimensions() {
         true => (picture_height, picture_width),
         false => (picture_width, picture_height),
@@ -90,7 +94,7 @@ fn turned_into_picture(
     }
 }
 
-fn sensor_point_in_picture((x, y): (f32, f32), orientation: Orientation) -> (f32, f32) {
+pub(crate) fn sensor_point_in_picture((x, y): (f32, f32), orientation: Orientation) -> (f32, f32) {
     match orientation {
         Orientation::Normal => (x, y),
         Orientation::FlipH => (1.0 - x, y),

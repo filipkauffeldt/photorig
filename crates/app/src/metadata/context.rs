@@ -23,6 +23,7 @@ pub(crate) fn expansion_context(record: &ImageRecord, fields: &MetadataFields) -
         camera_make: None,
         camera_model: record.camera.model.clone(),
         camera_serial: record.camera.serial.clone(),
+        shooting: record.shooting.clone(),
         fields: Some(fields.clone()),
         sequence: None,
     }
