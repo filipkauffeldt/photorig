@@ -33,8 +33,23 @@ pub(crate) struct Marks {
     pub(crate) orientation: Option<Orientation>,
 }
 
+struct Companion {
+    path: PathBuf,
+    orientation: Option<Orientation>,
+}
+
+impl Companion {
+    fn mirror_of(&self, metadata: &PhotoMetadata) -> PhotoMetadata {
+        PhotoMetadata {
+            orientation: self.orientation,
+            ..metadata.clone()
+        }
+    }
+}
+
 struct OpenPhoto {
     path: PathBuf,
+    companion: Option<Companion>,
     metadata: PhotoMetadata,
 }
 
@@ -55,7 +70,12 @@ impl EditedPhotos {
         }
     }
 
-    pub(crate) fn open(&mut self, photo: ImageId, path: &Path) -> Result<(), MetadataError> {
+    pub(crate) fn open(
+        &mut self,
+        photo: ImageId,
+        path: &Path,
+        companion: Option<&Path>,
+    ) -> Result<(), MetadataError> {
         if self.open.contains_key(&photo) {
             return Ok(());
         }
@@ -66,8 +86,16 @@ impl EditedPhotos {
                 path: path.to_owned(),
                 source,
             })?;
+        let companion = companion.and_then(|jpeg| self.read_companion(jpeg));
         let path = path.to_owned();
-        self.open.insert(photo, OpenPhoto { path, metadata });
+        self.open.insert(
+            photo,
+            OpenPhoto {
+                path,
+                companion,
+                metadata,
+            },
+        );
         Ok(())
     }
 
@@ -302,9 +330,22 @@ impl EditedPhotos {
         changes
     }
 
+    fn read_companion(&self, jpeg: &Path) -> Option<Companion> {
+        let metadata = self.store.load(jpeg).ok()?;
+        Some(Companion {
+            path: jpeg.to_owned(),
+            orientation: metadata.orientation,
+        })
+    }
+
     fn save(&mut self, photo: ImageId) {
-        if let Some(open) = self.open.get(&photo) {
-            self.store.save(&open.path, open.metadata.clone());
+        let Some(open) = self.open.get(&photo) else {
+            return;
+        };
+        self.store.save(&open.path, open.metadata.clone());
+        if let Some(companion) = &open.companion {
+            self.store
+                .save(&companion.path, companion.mirror_of(&open.metadata));
         }
     }
 }
@@ -367,7 +408,7 @@ mod tests {
         let mut photos = EditedPhotos::new(MemoryStore::default());
         for photo in [FIRST, SECOND, THIRD] {
             let path = PathBuf::from(format!("{}.NEF", photo.0));
-            photos.open(photo, &path).unwrap();
+            photos.open(photo, &path, None).unwrap();
         }
         photos
     }
@@ -460,7 +501,7 @@ mod tests {
     fn a_photo_that_could_not_be_read_is_never_written() {
         let mut photos = EditedPhotos::new(UnreadableStore);
 
-        let opened = photos.open(FIRST, Path::new("a.NEF"));
+        let opened = photos.open(FIRST, Path::new("a.NEF"), None);
         let written = photos.write(vec![(FIRST, in_city("Bonn"))]);
         photos.save_marks(
             FIRST,
