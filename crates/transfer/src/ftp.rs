@@ -629,7 +629,6 @@ impl Transport for FtpTransport {
         }
     }
 
-    // LIST rather than NLST: some servers answer NLST of an empty directory with an error.
     fn verify_data_channel(&mut self) -> Result<()> {
         self.connection
             .list_current_directory()
