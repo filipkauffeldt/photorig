@@ -153,6 +153,17 @@ impl FtpsSession {
                         "425 data failed"
                     });
                 }
+                "LIST" => {
+                    control.reply("150 ready for data");
+                    let listed = pending_data_listener.take().is_some_and(|listener| {
+                        send_empty_listing(&listener, &self.certificate.server_config).is_ok()
+                    });
+                    control.reply(if listed {
+                        "226 listed"
+                    } else {
+                        "425 data failed"
+                    });
+                }
                 "RNFR" => {
                     rename_source = Some(argument);
                     control.reply("350 ready to rename");
@@ -194,6 +205,17 @@ fn receive_data_connection(
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(target, received)
+}
+
+fn send_empty_listing(
+    listener: &TcpListener,
+    server_config: &Arc<ServerConfig>,
+) -> std::io::Result<()> {
+    let (data_socket, _) = listener.accept()?;
+    let mut secure_data = wrap_server_tls(data_socket, server_config)?;
+    secure_data.conn.complete_io(&mut secure_data.sock)?;
+    secure_data.conn.send_close_notify();
+    secure_data.flush()
 }
 
 struct TlsLineChannel {

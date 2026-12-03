@@ -424,6 +424,13 @@ impl FtpConnection {
         }
     }
 
+    fn list_current_directory(&mut self) -> suppaftp::FtpResult<Vec<String>> {
+        match self {
+            Self::Plain(stream) => stream.list(None),
+            Self::Secure(stream) => stream.list(None),
+        }
+    }
+
     fn size(&mut self, path: &str) -> suppaftp::FtpResult<usize> {
         match self {
             Self::Plain(stream) => stream.size(path),
@@ -620,6 +627,14 @@ impl Transport for FtpTransport {
                 message: map_ftp_error(failure, &self.host).to_string(),
             }),
         }
+    }
+
+    // LIST rather than NLST: some servers answer NLST of an empty directory with an error.
+    fn verify_data_channel(&mut self) -> Result<()> {
+        self.connection
+            .list_current_directory()
+            .map(drop)
+            .map_err(|failure| map_ftp_error(failure, &self.host))
     }
 }
 
