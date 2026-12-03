@@ -18,6 +18,7 @@ struct ServerBehavior {
     drop_after_bytes: Option<u64>,
     read_delay: Duration,
     wait_for_two_concurrent_uploads: bool,
+    listen_on_ipv6: bool,
 }
 
 #[derive(Default)]
@@ -43,7 +44,8 @@ struct ScriptedFtpServer {
 
 impl ScriptedFtpServer {
     fn spawn(root: &Path, behavior: ServerBehavior) -> (SocketAddr, Arc<SharedState>) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("binding the control listener");
+        let listener =
+            TcpListener::bind(loopback_of(&behavior)).expect("binding the control listener");
         let address = listener
             .local_addr()
             .expect("reading the control listener address");
@@ -107,6 +109,12 @@ impl ScriptedFtpServer {
                 "PWD" => {
                     let _ = self.reply(&mut control, "257 \"/\"");
                 }
+                "PASV" if self.behavior.listen_on_ipv6 => {
+                    let _ = self.reply(
+                        &mut control,
+                        "421 Could not listen for passive connection: invalid passive IP",
+                    );
+                }
                 "PASV" => {
                     let listener =
                         TcpListener::bind("127.0.0.1:0").expect("binding the data listener");
@@ -123,8 +131,8 @@ impl ScriptedFtpServer {
                     );
                 }
                 "EPSV" => {
-                    let listener =
-                        TcpListener::bind("127.0.0.1:0").expect("binding the data listener");
+                    let listener = TcpListener::bind(loopback_of(&self.behavior))
+                        .expect("binding the data listener");
                     let address = listener
                         .local_addr()
                         .expect("reading the data listener address");
@@ -319,6 +327,13 @@ impl ScriptedFtpServer {
     }
 }
 
+fn loopback_of(behavior: &ServerBehavior) -> &'static str {
+    match behavior.listen_on_ipv6 {
+        true => "[::1]:0",
+        false => "127.0.0.1:0",
+    }
+}
+
 fn passive_reply_tail(address: SocketAddr) -> String {
     let octets = match address.ip() {
         std::net::IpAddr::V4(ip) => ip.octets(),
@@ -353,7 +368,7 @@ fn quick_options() -> QueueOptions {
 fn ftp_destination(address: SocketAddr, remote_directory: &str) -> ResolvedDestination {
     ResolvedDestination {
         protocol: Protocol::Ftp,
-        host: "127.0.0.1".into(),
+        host: address.ip().to_string(),
         port: address.port(),
         username: "photographer".into(),
         remote_directory: remote_directory.into(),
@@ -503,6 +518,35 @@ fn uploads_a_file_through_a_part_name_then_a_rename() {
     drop(commands);
     let leftover_part = format!("{}.part", source.file_name().unwrap().to_string_lossy());
     assert!(!server_root.join("incoming").join(leftover_part).exists());
+}
+
+#[test]
+fn uploads_over_ipv6_where_the_server_only_offers_extended_passive_mode() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        listen_on_ipv6: true,
+        ..ServerBehavior::default()
+    };
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let source = upload_source_file(temp.path());
+    let source_bytes = std::fs::read(&source).unwrap();
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let uploaded = server_root.join(source.file_name().unwrap());
+    assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
+    let commands = shared.commands.lock().unwrap();
+    assert!(
+        commands.iter().any(|command| command == "EPSV"),
+        "expected EPSV in {commands:?}"
+    );
 }
 
 #[test]
