@@ -29,6 +29,7 @@ mod sidebar_layout;
 mod sidebar_tests;
 mod state;
 mod synthetic;
+mod template_name;
 mod theme;
 mod upload;
 mod view;

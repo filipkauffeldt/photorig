@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cull_ingest::{Card, count_files_on_card};
+use cull_ingest::{Card, survey_card};
 use rune::{FileDialogOptions, TextEdit, Tx};
 
 use super::{Overlay, State, ViewMode, canonical};
@@ -84,7 +84,7 @@ impl State {
         }
         self.settings.ingest.file_types = file_types;
         self.save_ingest_settings();
-        self.recount_files_on_available_cards();
+        self.survey_cards_on_the_sheet();
     }
 
     pub(crate) fn set_ingest_locks(&mut self, locks: IngestLocks) {
@@ -93,7 +93,7 @@ impl State {
         }
         self.settings.ingest.locks = locks;
         self.save_ingest_settings();
-        self.recount_files_on_available_cards();
+        self.survey_cards_on_the_sheet();
     }
 
     fn save_ingest_settings(&mut self) {
@@ -144,12 +144,12 @@ impl State {
         if !self.ingest.available.add(card.clone(), media, origin) {
             return;
         }
-        self.recount_files_on_card(&card);
+        self.survey_card_in_background(&card);
     }
 
     pub(crate) fn refresh_cards(&mut self) {
         for card in self.cards_on_the_sheet() {
-            self.recount_files_on_card(&card);
+            self.survey_card_in_background(&card);
         }
         let post = self.ingest.inbox.post();
         let detect_cards = std::thread::Builder::new()
@@ -172,9 +172,9 @@ impl State {
         }
     }
 
-    fn recount_files_on_available_cards(&mut self) {
+    fn survey_cards_on_the_sheet(&mut self) {
         for card in self.cards_on_the_sheet() {
-            self.recount_files_on_card(&card);
+            self.survey_card_in_background(&card);
         }
     }
 
@@ -187,19 +187,21 @@ impl State {
             .collect()
     }
 
-    fn recount_files_on_card(&mut self, card: &Card) {
+    fn survey_card_in_background(&mut self, card: &Card) {
         let filters = self.settings.ingest.ingest_filters();
         let post = self.ingest.inbox.post();
-        let root = card.root().to_owned();
-        let id = card.id();
-        let counting = std::thread::Builder::new()
-            .name("card-count".into())
-            .spawn(move || match count_files_on_card(&root, &filters) {
-                Ok(count) => post.send(IngestMessage::FilesCounted { card: id, count }),
-                Err(error) => eprintln!("card file count: {}", error),
+        let card = card.clone();
+        let surveying = std::thread::Builder::new()
+            .name("card-survey".into())
+            .spawn(move || match survey_card(&card, &filters) {
+                Ok(survey) => post.send(IngestMessage::CardSurveyed {
+                    card: card.id(),
+                    survey,
+                }),
+                Err(error) => eprintln!("card survey: {}", error),
             });
-        if let Err(error) = counting {
-            eprintln!("card file count: {error}");
+        if let Err(error) = surveying {
+            eprintln!("card survey: {error}");
         }
     }
 

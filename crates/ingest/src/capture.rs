@@ -1,3 +1,6 @@
+use std::fs::File;
+use std::path::Path;
+
 use cull_preview::{NefInfo, PreviewFormat};
 
 use crate::listing::FileKind;
@@ -7,7 +10,7 @@ const JPEG_APP1: u8 = 0xE1;
 const JPEG_START_OF_SCAN: u8 = 0xDA;
 const EXIF_SIGNATURE: &[u8] = b"Exif\0\0";
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct CaptureFacts {
     pub(crate) info: Option<NefInfo>,
     pub(crate) preview_jpeg: Option<Vec<u8>>,
@@ -28,6 +31,30 @@ pub(crate) fn read_capture_facts(
     CaptureFacts {
         info: Some(info),
         preview_jpeg,
+    }
+}
+
+pub(crate) fn read_header_facts(kind: FileKind, path: &Path) -> CaptureFacts {
+    match kind {
+        FileKind::Raw => read_raw_header(path),
+        FileKind::Jpeg => std::fs::read(path)
+            .map(|bytes| read_capture_facts(kind, &bytes, 0))
+            .unwrap_or_default(),
+        FileKind::OtherPhoto
+        | FileKind::VoiceMemo
+        | FileKind::CardSidecar
+        | FileKind::Video
+        | FileKind::Other => CaptureFacts::default(),
+    }
+}
+
+fn read_raw_header(path: &Path) -> CaptureFacts {
+    let info = File::open(path)
+        .ok()
+        .and_then(|mut file| NefInfo::from_reader(&mut file).ok());
+    CaptureFacts {
+        info,
+        preview_jpeg: None,
     }
 }
 

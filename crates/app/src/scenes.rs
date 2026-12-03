@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
-use cull_ingest::{Card, CardFileCount};
+use cull_ingest::{Card, CardFileCount, CardSurvey, survey_card};
 use cull_meta::{Crop, FieldName};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, Tx};
@@ -295,30 +295,41 @@ fn show_ingest_sheet(state: &mut State) {
     state.settings.ingest.file_types = IngestFileTypes::Raw;
     state.settings.ingest.verify = true;
     state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
-    let mounted = Card::open(&scene_card_folder("NIKON D5")).unwrap();
+    state.settings.ingest.eject_when_done = true;
+    state.settings.ingest.rename = false;
+    let mounted = Card::open(&scene_card_folder_with_a_photo("NIKON D5", "_DSC8359.NEF")).unwrap();
     let added = Card::open(&scene_card_folder("match day raw")).unwrap();
     let mounted_id = mounted.id();
     let added_id = added.id();
     state
         .ingest
         .available
-        .add(mounted, Media::Xqd, CardOrigin::MountedVolume);
+        .add(mounted.clone(), Media::Xqd, CardOrigin::MountedVolume);
     state
         .ingest
         .available
         .add(added, Media::Folder, CardOrigin::AddedFolder);
-    state.ingest.available.record_file_count(
+    let first_file = survey_card(&mounted, &state.settings.ingest.ingest_filters())
+        .unwrap()
+        .first_file;
+    state.ingest.available.record_survey(
         mounted_id,
-        CardFileCount {
-            total: 412,
-            kept: 412,
+        CardSurvey {
+            count: CardFileCount {
+                total: 412,
+                kept: 412,
+            },
+            first_file,
         },
     );
-    state.ingest.available.record_file_count(
+    state.ingest.available.record_survey(
         added_id,
-        CardFileCount {
-            total: 235,
-            kept: 120,
+        CardSurvey {
+            count: CardFileCount {
+                total: 235,
+                kept: 120,
+            },
+            first_file: None,
         },
     );
     state.open_ingest_sheet();
@@ -327,6 +338,14 @@ fn show_ingest_sheet(state: &mut State) {
 fn scene_card_folder(name: &str) -> std::path::PathBuf {
     let folder = std::env::temp_dir().join("culling-scene").join(name);
     std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn scene_card_folder_with_a_photo(name: &str, photo: &str) -> std::path::PathBuf {
+    let folder = scene_card_folder(name);
+    let photo_folder = folder.join("DCIM").join("100NIKON");
+    std::fs::create_dir_all(&photo_folder).unwrap();
+    std::fs::write(photo_folder.join(photo), b"x").unwrap();
     folder
 }
 

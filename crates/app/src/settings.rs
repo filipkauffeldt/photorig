@@ -391,6 +391,7 @@ pub(crate) struct IngestDefaults {
     pub(crate) locks: IngestLocks,
     pub(crate) skip_ingested: bool,
     pub(crate) verify: bool,
+    pub(crate) eject_when_done: bool,
     pub(crate) apply_template: bool,
     #[serde(rename = "template", skip_serializing)]
     pub(crate) retired_ingest_template: Option<PathBuf>,
@@ -408,6 +409,7 @@ impl Default for IngestDefaults {
             locks: IngestLocks::default(),
             skip_ingested: true,
             verify: false,
+            eject_when_done: false,
             apply_template: true,
             retired_ingest_template: None,
         }
@@ -522,6 +524,7 @@ mod tests {
         settings.metadata_template = Some("/template.toml".into());
         settings.ingest.destination = Some("/photos".into());
         settings.ingest.verify = true;
+        settings.ingest.eject_when_done = true;
         settings.ingest.folder_template = "{date}".into();
         settings.ingest.rename = true;
         settings.ingest.file_types = IngestFileTypes::Raw;

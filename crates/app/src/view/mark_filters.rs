@@ -1,34 +1,36 @@
 use cull_core::ColorLabel;
-use rune::{El, Tx, el, row, text};
+use rune::{El, Icon, Tx, el, icon, row, text};
 
-use super::header::pill;
+use super::glyphs;
 use super::marks::{label_dot, tag_square};
-use crate::state::{LabelOption, MOST_STARS, State, TagOption};
+use crate::state::{LabelOption, MOST_STARS, MarkFilter, State, TagOption};
 use crate::theme::{colors, size, space, type_};
 
 pub(super) fn mark_filters(state: &State) -> El {
     row()
         .gap(space::XL)
         .center_y()
-        .child(all_pill(state))
         .child(tag_options(state))
         .child(star_options(state))
         .child(label_options(state))
+        .children(clear_action(state))
 }
 
-fn all_pill(state: &State) -> El {
-    pill(
-        "All",
-        Some(state.counts.in_scope),
-        !state.filter.filters_marks(),
-    )
-    .on_press_tx(|state: &mut State, transaction: &mut Tx| {
-        transaction.instant();
-        state.filter.clear_mark_filters();
-        state.refresh_order(transaction);
+fn clear_action(state: &State) -> Option<El> {
+    state.filter.filters_marks().then(|| {
+        text("Clear")
+            .key("filter-clear")
+            .font(type_::SECONDARY)
+            .color(colors().muted)
+            .role("button")
+            .hover_fill(colors().raised)
+            .hit()
+            .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                state.filter.clear_mark_filters();
+                state.refresh_order(transaction);
+            })
     })
-    .build(crate::theme::kit())
-    .key("filter-all")
 }
 
 fn tag_options(state: &State) -> El {
@@ -37,19 +39,27 @@ fn tag_options(state: &State) -> El {
     let options = [
         (TagOption::Tagged, "Tagged", counts.tagged_in_scope),
         (TagOption::Untagged, "Untagged", counts.untagged_in_scope()),
-    ];
-    row()
-        .center_y()
-        .children(options.map(|(option, name, count)| {
-            let key = format!("filter-{}", name.to_lowercase());
-            let content = tag_square(option == TagOption::Tagged);
-            option_cell(&key, content, marks.is_tag_checked(option), name, count).on_press_tx(
-                move |state: &mut State, transaction: &mut Tx| {
-                    transaction.instant();
-                    state.change_mark_filter(|marks| marks.toggle_tag(option), transaction);
-                },
-            )
-        }))
+    ]
+    .map(|(option, name, count)| {
+        let key = format!("filter-{}", name.to_lowercase());
+        let content = tag_square(option == TagOption::Tagged);
+        option_cell(&key, content, marks.is_tag_checked(option), name, count).on_press_tx(
+            move |state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                state.change_mark_filter(|marks| marks.toggle_tag(option), transaction);
+            },
+        )
+    });
+    group_of_options(
+        GroupIcon {
+            key: "filter-tags",
+            name: "Tag filter",
+            glyph: &glyphs::TAG,
+        },
+        marks.tags.enabled,
+        options,
+        |marks| marks.tags.toggle_group(),
+    )
 }
 
 fn star_options(state: &State) -> El {
@@ -73,8 +83,11 @@ fn star_options(state: &State) -> El {
         })
     });
     group_of_options(
-        "filter-stars",
-        "Star filter",
+        GroupIcon {
+            key: "filter-stars",
+            name: "Star filter",
+            glyph: &glyphs::STAR,
+        },
         group.enabled,
         options,
         |marks| marks.stars.toggle_group(),
@@ -99,29 +112,42 @@ fn label_options(state: &State) -> El {
         })
     });
     group_of_options(
-        "filter-labels",
-        "Label filter",
+        GroupIcon {
+            key: "filter-labels",
+            name: "Label filter",
+            glyph: &glyphs::CIRCLE,
+        },
         group.enabled,
         options,
         |marks| marks.labels.toggle_group(),
     )
 }
 
+struct GroupIcon {
+    key: &'static str,
+    name: &'static str,
+    glyph: &'static Icon,
+}
+
 fn group_of_options(
-    toggle_key: &'static str,
-    toggle_name: &'static str,
+    group_icon: GroupIcon,
     enabled: bool,
-    options: impl Iterator<Item = El>,
-    toggle: fn(&mut crate::state::MarkFilter),
+    options: impl IntoIterator<Item = El>,
+    toggle: fn(&mut MarkFilter),
 ) -> El {
-    let switch = el()
-        .key(toggle_key)
+    let ink = match enabled {
+        true => colors().text,
+        false => colors().dim,
+    };
+    let toggle_icon = el()
+        .key(group_icon.key)
         .size(size::FILTER_CELL, size::FILTER_CELL)
         .radius(size::CHIP_RADIUS)
         .center()
-        .child(tag_square(enabled))
+        .child(icon(group_icon.glyph, size::ICON).color(ink))
         .role("switch")
-        .label(toggle_name)
+        .checked(enabled)
+        .label(group_icon.name)
         .hover_fill(colors().raised)
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -133,8 +159,8 @@ fn group_of_options(
     };
     row()
         .center_y()
-        .gap(space::XXS)
-        .child(switch)
+        .gap(space::S)
+        .child(toggle_icon)
         .child(row().center_y().opacity(dimmed_when_off).children(options))
 }
 

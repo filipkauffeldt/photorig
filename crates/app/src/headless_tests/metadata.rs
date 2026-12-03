@@ -360,7 +360,7 @@ fn applying_a_template_fills_every_selected_photo_from_its_own_name_as_one_undo_
     select_first_three(&mut app);
 
     app.click("apply-template");
-    assert!(app.shows_text("match.toml") && app.shows("template0"));
+    assert!(app.shows_text("match") && app.shows("template0"));
     app.click("template0");
 
     for index in 0..3 {
@@ -439,7 +439,7 @@ fn the_picker_opens_from_the_key_and_the_button_closes_on_escape_and_remembers_b
     assert_eq!(city_in(&app, 0).as_deref(), Some("Leipzig"));
 
     app.click("template-name");
-    assert!(app.shows_text("press.toml") && app.shows_text("Recent"));
+    assert!(app.shows_text("press") && app.shows_text("Recent"));
 }
 
 fn make_template_active(app: &mut Harness, template: &std::path::Path) {
@@ -578,13 +578,30 @@ fn the_sidebar_and_the_ingest_sheet_share_one_active_template() {
         state.set_ingest_path(crate::state::IngestPath::Template, Some(chosen))
     });
     app.settle();
-    assert!(app.shows_text("a-ingest.toml"));
+    assert!(app.shows_text("a-ingest"));
     assert_eq!(app.state().settings.metadata_template, Some(from_ingest));
 
     app.click("template-name");
     app.click("template1");
-    assert!(app.shows_text("b-sidebar.toml"));
+    assert!(app.shows_text("b-sidebar"));
     assert_eq!(app.state().settings.ingest_template(), Some(&from_sidebar));
+}
+
+#[test]
+fn a_template_that_has_its_own_name_shows_it_instead_of_the_file_name() {
+    let mut app = synthetic(5);
+    let named = saved_template(
+        &app,
+        "match-day.toml",
+        &format!("name = \"Degerfors match\"\n{CHEMNITZ_TEMPLATE}"),
+    );
+
+    app.runtime
+        .update(move |state, _| state.set_metadata_template(Some(named)));
+    app.settle();
+
+    assert!(app.shows_text("Degerfors match"));
+    assert!(!app.shows_text("match-day.toml") && !app.shows_text("match-day"));
 }
 
 #[test]

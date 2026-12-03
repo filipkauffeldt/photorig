@@ -1,9 +1,9 @@
 use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl};
 
-use crate::library::file_name;
 use crate::settings::ApplyMode;
 use crate::state::{State, TemplateChoice, TemplatePickerPurpose, TemplateSource};
+use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, type_};
 
 const MOST_ROWS_SHOWN: usize = 8;
@@ -90,7 +90,7 @@ fn choice_row(position: usize, choice: &TemplateChoice) -> El {
         .radius(size::NAV_RADIUS)
         .center_y()
         .child(
-            text(file_name(&choice.path))
+            text(template_name(&choice.path))
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate()

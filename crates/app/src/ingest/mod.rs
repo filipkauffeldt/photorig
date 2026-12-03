@@ -1,7 +1,9 @@
 mod arrivals;
 mod available;
+mod eject;
 mod engine;
 mod inbox;
+mod landing;
 mod media;
 mod metadata_writer;
 mod order;
@@ -9,7 +11,7 @@ mod runs;
 mod timing_log;
 mod watch;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -21,9 +23,11 @@ use crate::state::State;
 
 pub(crate) use arrivals::{Arrival, ArrivalKey, ArrivalState, Arrivals};
 pub(crate) use available::{AvailableCard, AvailableCards, CardOrigin};
+pub(crate) use eject::{EjectError, eject_card};
 #[cfg(test)]
 pub(crate) use engine::WriterWrapper;
 pub(crate) use inbox::{Inbox, IngestMessage};
+pub(crate) use landing::first_file_landing_line;
 pub(crate) use media::{Media, media_mounted_at};
 pub(crate) use order::{IngestOrder, OrderError};
 pub(crate) use runs::{CardProgress, CardRun, CardStatus, summary_of};
@@ -52,6 +56,7 @@ pub(crate) struct IngestState {
     pub(crate) record_of_arrival: HashMap<ArrivalKey, usize>,
     pub(crate) destination_of_card: HashMap<CardId, PathBuf>,
     pub(crate) follows_arrivals: bool,
+    pub(crate) ejecting: HashSet<CardId>,
     pub(crate) problem: Option<String>,
     pub(crate) watches_volumes: bool,
     pub(crate) inbox: Inbox,

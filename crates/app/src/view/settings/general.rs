@@ -4,7 +4,7 @@ use rune_kit::{SegmentedControl, Switch};
 use super::setting_row;
 use crate::settings::SortOrder;
 use crate::state::State;
-use crate::theme::{self, kit, space};
+use crate::theme::{self, space, switch_kit};
 
 const SORT_ORDERS: [SortOrder; 2] = [SortOrder::CaptureTime, SortOrder::Filename];
 
@@ -25,7 +25,7 @@ fn show_crop_switch(state: &State) -> El {
             transaction.instant();
             state.toggle_show_crop();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("show-crop-switch")
 }
 
@@ -37,7 +37,7 @@ fn auto_advance_switch(state: &State) -> El {
             transaction.instant();
             state.toggle_auto_advance();
         })
-        .build(kit())
+        .build(switch_kit())
         .key("auto-advance-switch")
 }
 

@@ -75,8 +75,13 @@ impl State {
                 self.offer_card(card, media, CardOrigin::MountedVolume)
             }
             IngestMessage::VolumeDisappeared(card) => self.ingest.available.remove_volume(card),
-            IngestMessage::FilesCounted { card, count } => {
-                self.ingest.available.record_file_count(card, count)
+            IngestMessage::CardEjected {
+                card,
+                label,
+                result,
+            } => self.apply_card_ejected(card, &label, result),
+            IngestMessage::CardSurveyed { card, survey } => {
+                self.ingest.available.record_survey(card, survey)
             }
         }
         false
@@ -179,6 +184,7 @@ impl State {
             run.finish();
         }
         self.withdraw_unfinished(card);
+        self.eject_finished_card_if_asked(card);
     }
 
     fn remove_card(&mut self, card: CardId) {
