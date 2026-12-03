@@ -44,6 +44,9 @@ impl State {
     }
 
     fn apply_photo_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
+        if let Some(handled) = self.undo_or_redo_capture_time(action, transaction) {
+            return handled;
+        }
         if self.undo_reaches_files() && action == Action::Undo {
             return self.undo_latest_file_operation(transaction);
         }

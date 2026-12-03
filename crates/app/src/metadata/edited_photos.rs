@@ -144,6 +144,12 @@ impl EditedPhotos {
         self.save(photo);
     }
 
+    pub(crate) fn adopt_date_created(&mut self, photo: ImageId, date_created: Option<String>) {
+        if let Some(open) = self.open.get_mut(&photo) {
+            open.metadata.fields.date_created = date_created;
+        }
+    }
+
     pub(crate) fn unsaved_fields_mut(&mut self, photo: ImageId) -> Option<&mut MetadataFields> {
         self.open
             .get_mut(&photo)

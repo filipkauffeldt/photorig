@@ -46,6 +46,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("quit", show_quit_question),
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
+    ("shift-time", show_shift_capture_time),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
     ("upload-dialog", show_upload_dialog),
@@ -284,6 +285,12 @@ fn show_rename_template(state: &mut State) {
     show_several_selected(state);
     state.open_rename();
     state.rename_window.template = rune::TextEdit::new("{date}_{filenamebase}_{sequence}");
+}
+
+fn show_shift_capture_time(state: &mut State) {
+    show_several_selected(state);
+    state.open_shift_time();
+    state.shift_window.seconds.text = "3".into();
 }
 
 fn show_pasted_toast(state: &mut State) {

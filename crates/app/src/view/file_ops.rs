@@ -165,27 +165,24 @@ pub(super) fn shift_time_dialog(state: &State) -> El {
                 .child(text("Offset").font(type_::BODY).color(colors().muted)),
         )
         .child(direction)
-        .child(number_input(
-            "shift-hours",
-            "Hours",
+        .child(unit_input(
+            ("shift-hours", "Hours", "h"),
             &state.shift_window.hours,
             |state| &mut state.shift_window.hours,
         ))
-        .child(number_input(
-            "shift-minutes",
-            "Minutes",
+        .child(unit_input(
+            ("shift-minutes", "Minutes", "m"),
             &state.shift_window.minutes,
             |state| &mut state.shift_window.minutes,
         ))
-        .child(number_input(
-            "shift-seconds",
-            "Seconds",
+        .child(unit_input(
+            ("shift-seconds", "Seconds", "s"),
             &state.shift_window.seconds,
             |state| &mut state.shift_window.seconds,
         ));
     col()
         .key("shift-sheet")
-        .w(size::CONFIRM_DIALOG)
+        .w(size::SHIFT_DIALOG)
         .px(space::XXL)
         .py(space::L)
         .gap(space::L)
@@ -196,6 +193,18 @@ pub(super) fn shift_time_dialog(state: &State) -> El {
         .child(offset_row)
         .child(shift_preview(state))
         .child(shift_footer(state))
+}
+
+fn unit_input(
+    (key, label, unit): (&'static str, &'static str, &'static str),
+    edit: &rune::TextEdit,
+    edited: fn(&mut State) -> &mut rune::TextEdit,
+) -> El {
+    row()
+        .gap(space::S)
+        .center_y()
+        .child(number_input(key, label, edit, edited))
+        .child(text(unit).font(type_::SECONDARY).color(colors().dim))
 }
 
 fn number_input(

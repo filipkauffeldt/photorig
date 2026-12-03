@@ -349,6 +349,27 @@ pub(crate) fn set_simple_date(
     append_property(document, spec, vec![value.to_owned()]);
 }
 
+pub(crate) fn carries_no_properties(document: &XmlElement) -> bool {
+    let Some(rdf) = document.find(RDF_NAMESPACE, "RDF") else {
+        return true;
+    };
+    rdf.child_elements().all(|description| {
+        description.child_elements().next().is_none()
+            && description.attributes.iter().all(|attribute| {
+                attribute.name == "rdf:about" || attribute.name.starts_with("xmlns")
+            })
+    })
+}
+
+pub(crate) fn remove_simple_date(
+    document: &mut XmlElement,
+    namespace: &'static str,
+    prefix: &'static str,
+    local: &'static str,
+) {
+    remove_property(document, simple(namespace, prefix, local));
+}
+
 pub(crate) fn simple_date_text(
     document: &XmlElement,
     namespace: &'static str,

@@ -16,7 +16,10 @@ mod variables;
 mod xml;
 mod xmp;
 
-pub use capture_time::{CaptureTimeShift, shift_capture_time, sidecar_capture_time};
+pub use capture_time::{
+    CaptureTimeShift, StoredCaptureDates, redo_capture_time_shift, shift_capture_time,
+    sidecar_capture_time, undo_capture_time_shift,
+};
 
 pub use codes::{
     CodeReplacementSet, CodeReplacementTable, ReplacedRange, Replacement, SelectedReplacement,

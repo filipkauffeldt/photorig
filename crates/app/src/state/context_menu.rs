@@ -38,6 +38,8 @@ pub(crate) enum LatestChange {
     #[default]
     Metadata,
     Files,
+    CaptureTime,
+    UndoneCaptureTime,
 }
 
 impl State {

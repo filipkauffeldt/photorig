@@ -10,14 +10,62 @@ use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_f
 use crate::photo::read_photo_metadata;
 use crate::xml::XmlElement;
 use crate::xmp::{
-    EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, merge_metadata, new_document, parse_xmp,
-    serialize_packet, set_simple_date, simple_date_text,
+    EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, carries_no_properties, merge_metadata,
+    new_document, parse_xmp, remove_simple_date, serialize_packet, set_simple_date,
+    simple_date_text,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StoredCaptureDates {
+    pub exif_date_time_original: Option<String>,
+    pub xmp_create_date: Option<String>,
+    pub photoshop_date_created: Option<String>,
+}
+
+impl StoredCaptureDates {
+    pub fn at(time: NaiveDateTime) -> Self {
+        let with_fraction = xmp_date_with_fraction(time);
+        Self {
+            exif_date_time_original: Some(with_fraction.clone()),
+            xmp_create_date: Some(with_fraction),
+            photoshop_date_created: Some(xmp_date(time)),
+        }
+    }
+
+    fn read_from(document: &XmlElement) -> Self {
+        Self {
+            exif_date_time_original: simple_date_text(document, EXIF_NAMESPACE, "DateTimeOriginal"),
+            xmp_create_date: simple_date_text(document, XMP_NAMESPACE, "CreateDate"),
+            photoshop_date_created: simple_date_text(document, PHOTOSHOP_NAMESPACE, "DateCreated"),
+        }
+    }
+
+    fn write_to(&self, document: &mut XmlElement) {
+        write_date(
+            document,
+            (EXIF_NAMESPACE, "exif", "DateTimeOriginal"),
+            &self.exif_date_time_original,
+        );
+        write_date(
+            document,
+            (XMP_NAMESPACE, "xmp", "CreateDate"),
+            &self.xmp_create_date,
+        );
+        write_date(
+            document,
+            (PHOTOSHOP_NAMESPACE, "photoshop", "DateCreated"),
+            &self.photoshop_date_created,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureTimeShift {
     pub before: NaiveDateTime,
     pub after: NaiveDateTime,
+    pub previous_dates: StoredCaptureDates,
+    sidecar_before: Option<String>,
+    sidecar_after: Option<String>,
 }
 
 const EXIF_APP1_SIGNATURE: &[u8] = b"Exif\0\0";
@@ -44,43 +92,134 @@ pub fn shift_capture_time(
     else {
         return Ok(None);
     };
-    let shift = CaptureTimeShift {
+    let previous_dates = read_previous_dates(path)?;
+    let sidecar_before = read_sidecar_text(path);
+    write_capture_time(path, after, &StoredCaptureDates::at(after))?;
+    let sidecar_after = read_sidecar_text(path);
+    Ok(Some(CaptureTimeShift {
         before: current,
         after,
-    };
-    match is_jpeg_path(path) {
-        true => shift_in_jpeg(path, shift)?,
-        false => shift_in_sidecar(path, shift)?,
-    };
-    Ok(Some(shift))
+        previous_dates,
+        sidecar_before,
+        sidecar_after,
+    }))
 }
 
-fn shift_in_sidecar(path: &Path, shift: CaptureTimeShift) -> Result<()> {
-    let sidecar = match metadata_target(path) {
+pub fn undo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
+    if sidecar_is_as_the_shift_left_it(path, shift) {
+        return restore_sidecar_as_it_was(path, shift);
+    }
+    write_capture_time(path, shift.before, &shift.previous_dates)?;
+    if shift.sidecar_before.is_none() {
+        remove_the_sidecar_if_blank(path)?;
+    }
+    Ok(())
+}
+
+pub fn redo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
+    write_capture_time(path, shift.after, &StoredCaptureDates::at(shift.after))
+}
+
+fn read_previous_dates(path: &Path) -> Result<StoredCaptureDates> {
+    match is_jpeg_path(path) {
+        true => read_embedded_dates(path),
+        false => read_sidecar_dates(&sidecar_of(path)),
+    }
+}
+
+fn read_sidecar_dates(sidecar: &Path) -> Result<StoredCaptureDates> {
+    match sidecar.exists() {
+        true => {
+            let document = parse_xmp(&fs::read_to_string(sidecar)?)?;
+            Ok(StoredCaptureDates::read_from(&document))
+        }
+        false => Ok(StoredCaptureDates::default()),
+    }
+}
+
+fn read_sidecar_text(path: &Path) -> Option<String> {
+    match is_jpeg_path(path) {
+        true => None,
+        false => fs::read_to_string(sidecar_of(path)).ok(),
+    }
+}
+
+fn sidecar_is_as_the_shift_left_it(path: &Path, shift: &CaptureTimeShift) -> bool {
+    shift.sidecar_after.is_some() && read_sidecar_text(path) == shift.sidecar_after
+}
+
+fn restore_sidecar_as_it_was(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
+    let sidecar = sidecar_of(path);
+    match &shift.sidecar_before {
+        Some(text) => write_bytes_atomically(&sidecar, text.as_bytes()),
+        None => Ok(fs::remove_file(&sidecar)?),
+    }
+}
+
+fn read_embedded_dates(path: &Path) -> Result<StoredCaptureDates> {
+    let segments = jpeg::read_jpeg_segments(fs::File::open(path)?)?;
+    let document = match segments.xmp_packet() {
+        Some(packet) => parse_xmp(&String::from_utf8_lossy(packet))?,
+        None => new_document(),
+    };
+    Ok(StoredCaptureDates::read_from(&document))
+}
+
+fn write_capture_time(
+    path: &Path,
+    clock_time: NaiveDateTime,
+    dates: &StoredCaptureDates,
+) -> Result<()> {
+    match is_jpeg_path(path) {
+        true => write_dates_in_jpeg(path, clock_time, dates),
+        false => write_dates_in_sidecar(path, dates),
+    }
+}
+
+fn sidecar_of(path: &Path) -> PathBuf {
+    match metadata_target(path) {
         MetadataTarget::Sidecar(sidecar) => sidecar,
         MetadataTarget::Embedded => sidecar_path_for(path),
-    };
-    let document = match sidecar.exists() {
+    }
+}
+
+fn write_dates_in_sidecar(path: &Path, dates: &StoredCaptureDates) -> Result<()> {
+    let sidecar = sidecar_of(path);
+    let mut document = match sidecar.exists() {
         true => parse_xmp(&fs::read_to_string(&sidecar)?)?,
         false => new_document(),
     };
-    let mut document = document;
-    write_capture_dates(&mut document, shift.after);
+    dates.write_to(&mut document);
     write_bytes_atomically(&sidecar, serialize_packet(&document).as_bytes())
 }
 
-fn shift_in_jpeg(path: &Path, shift: CaptureTimeShift) -> Result<()> {
+fn remove_the_sidecar_if_blank(path: &Path) -> Result<()> {
+    let sidecar = sidecar_of(path);
+    let Ok(packet) = fs::read_to_string(&sidecar) else {
+        return Ok(());
+    };
+    if carries_no_properties(&parse_xmp(&packet)?) {
+        fs::remove_file(&sidecar)?;
+    }
+    Ok(())
+}
+
+fn write_dates_in_jpeg(
+    path: &Path,
+    clock_time: NaiveDateTime,
+    dates: &StoredCaptureDates,
+) -> Result<()> {
     let mut metadata = read_photo_metadata(path)?;
-    metadata.fields.date_created = Some(xmp_date(shift.after));
+    metadata.fields.date_created = dates.photoshop_date_created.clone();
     let mut bytes = fs::read(path)?;
-    patch_exif_capture_times(&mut bytes, shift.after);
+    patch_exif_capture_times(&mut bytes, clock_time);
     let segments = jpeg::read_jpeg_segments(&mut &bytes[..])?;
     let mut document = match segments.xmp_packet() {
         Some(packet) => parse_xmp(&String::from_utf8_lossy(packet))?,
         None => new_document(),
     };
     merge_metadata(&mut document, &metadata);
-    write_capture_dates(&mut document, shift.after);
+    dates.write_to(&mut document);
     let embed = JpegMetadataEmbed {
         xmp_packet: serialize_packet(&document).into_bytes(),
         iim_block: crate::iim::encode_iim_merged(&metadata.fields, &concatenated_iim(&segments)?)?,
@@ -105,17 +244,15 @@ fn concatenated_iim(segments: &jpeg::JpegSegments) -> Result<Vec<u8>> {
     Ok(blocks)
 }
 
-fn write_capture_dates(document: &mut XmlElement, after: NaiveDateTime) {
-    let date = xmp_date(after);
-    set_simple_date(document, EXIF_NAMESPACE, "exif", "DateTimeOriginal", &date);
-    set_simple_date(document, XMP_NAMESPACE, "xmp", "CreateDate", &date);
-    set_simple_date(
-        document,
-        PHOTOSHOP_NAMESPACE,
-        "photoshop",
-        "DateCreated",
-        &date,
-    );
+fn write_date(
+    document: &mut XmlElement,
+    (namespace, prefix, local): (&'static str, &'static str, &'static str),
+    date: &Option<String>,
+) {
+    match date {
+        Some(date) => set_simple_date(document, namespace, prefix, local, date),
+        None => remove_simple_date(document, namespace, prefix, local),
+    }
 }
 
 fn first_capture_date(document: &XmlElement) -> Option<String> {
@@ -126,6 +263,10 @@ fn first_capture_date(document: &XmlElement) -> Option<String> {
 
 fn xmp_date(time: NaiveDateTime) -> String {
     time.format("%Y-%m-%dT%H:%M:%S").to_string()
+}
+
+fn xmp_date_with_fraction(time: NaiveDateTime) -> String {
+    time.format("%Y-%m-%dT%H:%M:%S%.f").to_string()
 }
 
 fn exif_date(time: NaiveDateTime) -> String {
@@ -445,6 +586,138 @@ mod tests {
         assert_eq!(
             metadata.fields.date_created.as_deref(),
             Some("2026-12-01T18:42:08")
+        );
+    }
+
+    fn at(text: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap()
+    }
+
+    #[test]
+    fn undoing_a_raw_shift_restores_the_sidecar_dates_exactly_and_keeps_other_properties() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw_path = folder.path().join("sample.NEF");
+        std::fs::write(&raw_path, b"a raw file").unwrap();
+        let sidecar = folder.path().join("sample.xmp");
+        let mut document = new_document();
+        set_simple_date(
+            &mut document,
+            EXIF_NAMESPACE,
+            "exif",
+            "DateTimeOriginal",
+            "2026-12-01T17:42:08",
+        );
+        set_simple_date(
+            &mut document,
+            XMP_NAMESPACE,
+            "xmp",
+            "CreateDate",
+            "2026-12-01T17:00:00",
+        );
+        std::fs::write(&sidecar, serialize_packet(&document)).unwrap();
+        let original = fs::read_to_string(&sidecar).unwrap();
+
+        let shift = shift_capture_time(&raw_path, at("2026-12-01 17:42:08"), 7200)
+            .unwrap()
+            .unwrap();
+        assert_ne!(fs::read_to_string(&sidecar).unwrap(), original);
+        undo_capture_time_shift(&raw_path, &shift).unwrap();
+
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), original);
+        let restored = parse_xmp(&fs::read_to_string(&sidecar).unwrap()).unwrap();
+        assert_eq!(
+            StoredCaptureDates::read_from(&restored),
+            StoredCaptureDates {
+                exif_date_time_original: Some("2026-12-01T17:42:08".into()),
+                xmp_create_date: Some("2026-12-01T17:00:00".into()),
+                photoshop_date_created: None,
+            }
+        );
+        redo_capture_time_shift(&raw_path, &shift).unwrap();
+        assert_eq!(
+            sidecar_capture_time(&raw_path),
+            Some(at("2026-12-01 19:42:08"))
+        );
+    }
+
+    #[test]
+    fn undoing_after_the_sidecar_was_edited_restores_the_dates_and_keeps_the_edit() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw_path = folder.path().join("sample.NEF");
+        std::fs::write(&raw_path, b"a raw file").unwrap();
+        let shift = shift_capture_time(&raw_path, at("2026-12-01 17:42:08"), 60)
+            .unwrap()
+            .unwrap();
+        let mut metadata = read_photo_metadata(&raw_path).unwrap();
+        metadata.fields.city = Some("Bonn".into());
+        crate::photo::write_photo_metadata(&raw_path, &metadata).unwrap();
+
+        undo_capture_time_shift(&raw_path, &shift).unwrap();
+
+        let restored = read_photo_metadata(&raw_path).unwrap();
+        assert_eq!(restored.fields.city.as_deref(), Some("Bonn"));
+        assert_eq!(restored.fields.date_created, None);
+        assert_eq!(sidecar_capture_time(&raw_path), None);
+    }
+
+    #[test]
+    fn a_shift_keeps_the_fraction_of_a_second_in_the_sidecar() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw_path = folder.path().join("sample.NEF");
+        std::fs::write(&raw_path, b"a raw file").unwrap();
+        let burst_frame = at("2026-12-01 17:42:08") + chrono::TimeDelta::milliseconds(570);
+
+        let shift = shift_capture_time(&raw_path, burst_frame, 60)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(sidecar_capture_time(&raw_path), Some(shift.after));
+        assert_eq!(
+            read_photo_metadata(&raw_path)
+                .unwrap()
+                .fields
+                .date_created
+                .as_deref(),
+            Some("2026-12-01T17:43:08")
+        );
+    }
+
+    #[test]
+    fn undoing_a_shift_that_created_the_sidecar_removes_it_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw_path = folder.path().join("sample.NEF");
+        std::fs::write(&raw_path, b"a raw file").unwrap();
+
+        let shift = shift_capture_time(&raw_path, at("2026-12-01 17:42:08"), 60)
+            .unwrap()
+            .unwrap();
+        assert!(folder.path().join("sample.xmp").exists());
+        undo_capture_time_shift(&raw_path, &shift).unwrap();
+
+        assert!(!folder.path().join("sample.xmp").exists());
+    }
+
+    #[test]
+    fn undoing_a_jpeg_shift_restores_exif_and_xmp_dates() {
+        let folder = tempfile::tempdir().unwrap();
+        let jpeg_path = folder.path().join("photo.jpg");
+        let tiff = sample_tiff_with_capture_time(Endian::Little);
+        std::fs::write(&jpeg_path, jpeg_with_exif(&tiff)).unwrap();
+
+        let shift = shift_capture_time(&jpeg_path, at("2026-12-01 17:42:08"), 3600)
+            .unwrap()
+            .unwrap();
+        undo_capture_time_shift(&jpeg_path, &shift).unwrap();
+
+        let restored = fs::read(&jpeg_path).unwrap();
+        assert!(
+            restored
+                .windows(19)
+                .any(|window| window == b"2026:12:01 17:42:08")
+        );
+        assert_eq!(
+            read_photo_metadata(&jpeg_path).unwrap().fields.date_created,
+            None
         );
     }
 

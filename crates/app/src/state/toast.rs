@@ -13,6 +13,7 @@ const SHOWN_FOR: Duration = Duration::from_secs(5);
 pub(crate) enum UndoTarget {
     Metadata(StepId),
     FileOperation,
+    CaptureTime,
 }
 
 pub(crate) struct Toast {
@@ -34,6 +35,14 @@ impl State {
         self.toast = Some(Toast {
             message,
             undo: Some(UndoTarget::FileOperation),
+            expires_at: None,
+        });
+    }
+
+    pub(super) fn show_capture_time_undo_toast(&mut self, message: String) {
+        self.toast = Some(Toast {
+            message,
+            undo: Some(UndoTarget::CaptureTime),
             expires_at: None,
         });
     }
