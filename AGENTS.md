@@ -86,7 +86,8 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
 - Branch: `feature/<short-slug>`, `fix/<...>` or `chore/<...>`. No issue numbers.
 - Commit as you go. When done, push and open a PR to `main` with `gh pr create`.
 - To bring your branch up to date, rebase onto `origin/main` and `git push --force-with-lease`.
-  Never merge `main` into your branch. PRs are merged without squashing, so keep commits tidy.
+  Never merge `main` into your branch. PRs are merged with a merge commit (no squash, no
+  rebase merge), so keep commits tidy.
 - PR title: plain description. PR body sections:
   - **Summary**: what it does.
   - **How to try it**: exact commands.
