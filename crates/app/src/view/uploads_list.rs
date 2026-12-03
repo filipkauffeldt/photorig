@@ -55,6 +55,7 @@ fn job_row(job: &UploadJobView) -> El {
                 .child(job_state(job))
                 .children(job_control(job)),
         )
+        .children(job_failure_reason(job))
         .child(job_progress(job))
 }
 
@@ -66,14 +67,24 @@ fn job_state(job: &UploadJobView) -> El {
         UploadPhase::Succeeded => "sent".to_owned(),
         UploadPhase::Skipped => "skipped".to_owned(),
         UploadPhase::Canceled => "canceled".to_owned(),
-        UploadPhase::Failed => job.failure.clone().unwrap_or_else(|| "failed".into()),
+        UploadPhase::Failed => "failed".to_owned(),
     };
-    text(shown)
-        .font(type_::SMALL)
-        .color(colors().dim)
-        .truncate()
-        .min_w(0.0)
-        .max_w(size::UPLOADS_LIST_STATE_WIDTH)
+    text(shown).font(type_::SMALL).color(colors().dim)
+}
+
+fn job_failure_reason(job: &UploadJobView) -> Option<El> {
+    if job.phase != UploadPhase::Failed {
+        return None;
+    }
+    let reason = job.failure.clone()?;
+    Some(
+        text(reason)
+            .key(format!("job{}-failure", job.job.0))
+            .w_full()
+            .wrap_anywhere()
+            .font(type_::SMALL)
+            .color(colors().dim),
+    )
 }
 
 fn job_progress(job: &UploadJobView) -> El {

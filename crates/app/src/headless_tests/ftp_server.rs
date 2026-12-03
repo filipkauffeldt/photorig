@@ -145,6 +145,17 @@ impl Connection {
                     rest_offset = 0;
                     let _ = self.reply(&mut control, "226 transfer complete");
                 }
+                "LIST" => {
+                    let Some(listener) = data_listener.take() else {
+                        let _ = self.reply(&mut control, "425 no data connection");
+                        continue;
+                    };
+                    let _ = self.reply(&mut control, "150 opening data connection");
+                    let _ = match listener.accept() {
+                        Ok(_) => self.reply(&mut control, "226 transfer complete"),
+                        Err(_) => self.reply(&mut control, "425 no data connection"),
+                    };
+                }
                 "RNFR" => {
                     rename_source = Some(argument.into());
                     let _ = self.reply(&mut control, "350 ready for destination");

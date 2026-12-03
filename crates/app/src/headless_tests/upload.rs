@@ -6,7 +6,7 @@ use rune::Key;
 
 use super::*;
 use crate::send::{SendOptions, Transmit};
-use crate::state::{Overlay, QueuedUpload, UploadMark, UploadPhase};
+use crate::state::{Overlay, QueuedUpload, UploadJobView, UploadMark, UploadPhase};
 
 fn raw_pair_folder() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
@@ -288,6 +288,35 @@ fn the_uploads_panel_follows_queue_events() {
         failed.failure
     );
     assert!(app.shows_text("Retry"));
+}
+
+#[test]
+fn a_failed_job_shows_its_whole_reason_on_lines_under_its_name() {
+    let reason = "the server rejected the request: 421 Could not listen for passive connection: invalid passive IP";
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state.uploads.jobs = vec![UploadJobView {
+            job: cull_transfer::JobId(7),
+            file_name: "a.jpg".into(),
+            destination_name: "agency".into(),
+            phase: UploadPhase::Failed,
+            bytes_sent: 0,
+            bytes_total: 1024,
+            failure: Some(reason.into()),
+        }];
+    });
+
+    app.click("nav-uploads");
+
+    assert!(app.shows_text("failed"));
+    assert!(app.shows_text(reason));
+    assert!(app.shows("job7-retry"));
+    let [row_left, row_top, row_width, _] = element_rect(&app, "job7");
+    let [left, top, width, height] = element_rect(&app, "job7-failure");
+    let [_, bar_top, _, _] = element_rect(&app, "job7-bar");
+    assert_eq!((left, width), (row_left, row_width));
+    assert!(height > 2.0 * crate::theme::type_::SMALL.size, "{height}");
+    assert!(top > row_top && top + height <= bar_top);
 }
 
 #[test]

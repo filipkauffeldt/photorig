@@ -19,6 +19,7 @@ struct ServerBehavior {
     read_delay: Duration,
     wait_for_two_concurrent_uploads: bool,
     listen_on_ipv6: bool,
+    refuse_data_connections: bool,
 }
 
 #[derive(Default)]
@@ -108,6 +109,9 @@ impl ScriptedFtpServer {
                 }
                 "PWD" => {
                     let _ = self.reply(&mut control, "257 \"/\"");
+                }
+                "PASV" | "EPSV" if self.behavior.refuse_data_connections => {
+                    let _ = self.reply(&mut control, "425 cannot open a data connection");
                 }
                 "PASV" if self.behavior.listen_on_ipv6 => {
                     let _ = self.reply(
@@ -199,6 +203,22 @@ impl ScriptedFtpServer {
                     }
                     rest_offset = 0;
                     let _ = self.reply(&mut control, "226 transfer complete");
+                }
+                "LIST" => {
+                    let Some(listener) = data_listener.take() else {
+                        let _ = self.reply(&mut control, "425 no data connection");
+                        continue;
+                    };
+                    let _ = self.reply(&mut control, "150 opening data connection");
+                    match listener.accept() {
+                        Ok((data, _)) => {
+                            drop(data);
+                            let _ = self.reply(&mut control, "226 transfer complete");
+                        }
+                        Err(_) => {
+                            let _ = self.reply(&mut control, "425 no data connection");
+                        }
+                    }
                 }
                 "RNFR" => {
                     rename_source = Some(argument.into());
@@ -840,6 +860,53 @@ fn testing_an_empty_remote_directory_succeeds() {
         cull_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5));
 
     assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn testing_a_connection_lists_over_a_data_channel_without_sending_a_file() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("incoming")).unwrap();
+    let (address, shared) = ScriptedFtpServer::spawn(temp.path(), ServerBehavior::default());
+
+    for remote_directory in ["", "/incoming", "/incoming/not-yet-there"] {
+        let result = cull_transfer::test_connection(
+            &ftp_destination(address, remote_directory),
+            Duration::from_secs(5),
+        );
+
+        assert!(result.is_ok(), "{remote_directory:?}: {result:?}");
+    }
+
+    let commands = shared.commands.lock().unwrap();
+    let listings = commands.iter().filter(|command| *command == "LIST").count();
+    assert_eq!(listings, 3, "{commands:?}");
+    assert!(
+        !commands.iter().any(|command| command.starts_with("STOR")),
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn testing_a_server_that_refuses_data_connections_fails_with_its_reason() {
+    for listen_on_ipv6 in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let behavior = ServerBehavior {
+            listen_on_ipv6,
+            refuse_data_connections: true,
+            ..ServerBehavior::default()
+        };
+        let (address, _) = ScriptedFtpServer::spawn(temp.path(), behavior);
+
+        let failure =
+            cull_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5))
+                .unwrap_err();
+
+        assert_eq!(
+            failure.to_string(),
+            "the server rejected the request: 425 cannot open a data connection",
+            "IPv6: {listen_on_ipv6}"
+        );
+    }
 }
 
 fn spawn_ssh_server() -> SocketAddr {
