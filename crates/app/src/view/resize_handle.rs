@@ -21,7 +21,7 @@ pub(super) fn resize_handle(edge: PanelEdge) -> El {
         .label(label)
         .cursor(cursor)
         .hover_group()
-        .child(hairline(edge, colors().line).group_opacity(1.0, 0.0))
+        .child(hairline(edge, resting_color(edge)).group_opacity(1.0, 0.0))
         .child(hairline(edge, colors().muted).group_opacity(0.0, 1.0))
         .on_drag(
             move |state: &mut State, drag: &mut Drag, transaction: &mut Tx| {
@@ -31,12 +31,23 @@ pub(super) fn resize_handle(edge: PanelEdge) -> El {
         )
 }
 
+fn resting_color(edge: PanelEdge) -> Color {
+    match edge {
+        PanelEdge::Sidebar => Color::TRANSPARENT,
+        PanelEdge::Metadata | PanelEdge::Filmstrip => colors().line,
+    }
+}
+
 fn hairline(edge: PanelEdge, color: Color) -> El {
     let line = match edge {
         PanelEdge::Filmstrip => el().w_full().h(size::HAIRLINE),
         PanelEdge::Sidebar | PanelEdge::Metadata => el().w(size::HAIRLINE).h_full(),
     };
-    cover().center().child(line.fill(color))
+    let area = match edge {
+        PanelEdge::Sidebar => cover().py(size::SHEET_RADIUS),
+        PanelEdge::Metadata | PanelEdge::Filmstrip => cover(),
+    };
+    area.center().child(line.fill(color))
 }
 
 impl State {
