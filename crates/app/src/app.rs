@@ -99,17 +99,20 @@ fn open_initial_folder(state: &mut State, options: &Options) {
             state.remember_current_folder();
             state.read_metadata_from_files();
         }
-        None => {
-            state.folder = synthetic_folder();
-            state.refresh_recent_folders();
-            state.show_sample_content();
-        }
+        None if options.synthetic_count > 0 => show_synthetic_folder(state),
+        None => state.reopen_last_folder(&mut Tx::default()),
     }
     state.apply_metadata_settings();
     state.refresh_order(&mut Tx::default());
     state.select(state.order.first().unwrap_or(0));
     state.show_current_photo_in_inspector();
     state.apply_loader_events(&mut Tx::default());
+}
+
+fn show_synthetic_folder(state: &mut State) {
+    state.folder = synthetic_folder();
+    state.refresh_recent_folders();
+    state.show_sample_content();
 }
 
 fn synthetic_folder() -> Folder {

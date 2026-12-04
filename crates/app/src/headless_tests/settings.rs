@@ -74,7 +74,7 @@ fn rebinding_a_key_applies_at_once_and_is_saved() {
     let saved = std::fs::read_to_string(app.config_file("keymap.toml")).unwrap();
     assert!(saved.contains("j = \"toggle_tag\""), "{saved}");
     let config = app.config;
-    let mut reopened = launch_with_config(Options::default(), config);
+    let mut reopened = synthetic_with_config(5, config);
     reopened.type_text("j");
     assert!(reopened.state().records[0].tagged);
 }

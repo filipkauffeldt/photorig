@@ -19,7 +19,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .px(size::SHEET_PAD)
         .gap(space::XL)
         .center_y()
-        .child(icon(&icons::FOLDER, size::ICON).color(colors().dim))
+        .children(folder_glyph(state))
         .child(
             footer_text(state.folder.display_path.clone())
                 .min_w(0.0)
@@ -30,6 +30,10 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .child(auto_advance_toggle(state))
         .children(slider)
         .child(photo_counts(state))
+}
+
+fn folder_glyph(state: &State) -> Option<El> {
+    (!state.library_is_empty()).then(|| icon(&icons::FOLDER, size::ICON).color(colors().dim))
 }
 
 fn footer_text(content: String) -> El {

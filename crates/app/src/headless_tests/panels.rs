@@ -35,7 +35,7 @@ fn command_b_toggles_each_panel_and_the_choice_is_remembered() {
     assert!(!app.shows("inspector"));
     assert!(app.saved_settings().contains("sidebar = false"));
     let config = app.config;
-    let reopened = launch_with_config(Options::default(), config);
+    let reopened = synthetic_with_config(50, config);
 
     assert!(!reopened.shows("sidebar") && !reopened.shows("inspector"));
 }
@@ -184,7 +184,7 @@ fn panel_sizes_come_back_after_a_restart() {
     let Harness { runtime, config } = app;
     drop(runtime);
 
-    let restarted = launch_with_config(Options::default(), config);
+    let restarted = synthetic_with_config(50, config);
 
     assert_eq!(
         width_of(&restarted, "sidebar"),

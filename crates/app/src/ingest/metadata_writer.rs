@@ -289,7 +289,8 @@ mod tests {
         let template = MetadataTemplate::from_fields(
             &MetadataFields {
                 description: Some(
-                    "{shutter} {aperture} ISO {iso} {exposurecomp} {focallength}mm {lenstype}".into(),
+                    "{shutter} {aperture} ISO {iso} {exposurecomp} {focallength}mm {lenstype}"
+                        .into(),
                 ),
                 ..MetadataFields::default()
             },

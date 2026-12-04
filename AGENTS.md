@@ -30,6 +30,9 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
   `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/502c90e/`: start from `examples/`, the examples
   `README.md` and `crates/rune/README.md`.
 - Rune apps render headless to PNG (`-- --snap out.png`); use that to check UI work.
+- `cull-app` starts on the last opened folder, or empty. For made-up sample photos pass
+  `--synthetic N` (`--scene` and `--bench` bring 10,000 themselves). Give snapshots a temp
+  `--config <dir>`, so they don't pick up your own settings.
 
 ## Code style (the owner's C# taste, adapted to Rust; reviewed on every PR)
 
