@@ -326,7 +326,7 @@ fn test_row(state: &State) -> El {
     .key("preset-test");
     row()
         .w_full()
-        .h(size::SETTINGS_ROW)
+        .min_h(size::SETTINGS_ROW)
         .gap(space::M)
         .center_y()
         .child(test)
@@ -347,7 +347,7 @@ fn test_result(state: &State) -> El {
         .key("preset-test-result")
         .grow(1.0)
         .min_w(0.0)
-        .truncate()
+        .wrap()
         .font(type_::BODY)
         .color(ink)
 }

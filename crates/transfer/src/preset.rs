@@ -119,7 +119,7 @@ impl DestinationPreset {
         };
         Ok(ResolvedDestination {
             protocol: self.protocol,
-            host: self.host.clone(),
+            host: bare_host_name(&self.host).to_owned(),
             port: self.port.unwrap_or_else(|| self.protocol.default_port()),
             username: self.user.clone(),
             remote_directory: self.remote_directory.clone(),
@@ -128,6 +128,12 @@ impl DestinationPreset {
             pinned_certificate: self.pinned_certificate.clone(),
         })
     }
+}
+
+fn bare_host_name(typed: &str) -> &str {
+    let trimmed = typed.trim();
+    let without_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
+    without_scheme.split('/').next().unwrap_or(without_scheme)
 }
 
 pub fn fresh_preset_id() -> String {
@@ -367,6 +373,28 @@ mod tests {
         assert_eq!(keychain::password(&id).unwrap(), "secret");
         assert!(keychain::password("legacy-by-name").is_err());
         assert_eq!(PresetFile::load(&path).unwrap().presets[0].id, id);
+    }
+
+    #[test]
+    fn a_host_typed_with_a_scheme_a_path_or_spaces_resolves_to_the_bare_host_name() {
+        for typed in [
+            "u472918-sub1.your-storagebox.de/",
+            " u472918-sub1.your-storagebox.de ",
+            "sftp://u472918-sub1.your-storagebox.de/incoming",
+            "u472918-sub1.your-storagebox.de",
+        ] {
+            let preset = DestinationPreset {
+                host: typed.into(),
+                ..wire_preset()
+            };
+
+            let destination = preset.resolve().unwrap();
+
+            assert_eq!(
+                destination.host, "u472918-sub1.your-storagebox.de",
+                "{typed:?}"
+            );
+        }
     }
 
     #[test]

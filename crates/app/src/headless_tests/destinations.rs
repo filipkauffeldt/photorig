@@ -415,3 +415,25 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
 
     assert_eq!(app.state().overlay, crate::state::Overlay::Settings);
 }
+
+#[test]
+fn a_long_test_failure_wraps_instead_of_being_cut_off() {
+    let reason = "the server rejected the request: 501 Your request does not meet the configured security requirements";
+    let mut app = synthetic(5);
+    fill_destination_form(&mut app, 21, "secret");
+
+    app.runtime.update(|state, _| {
+        state.settings_window.upload.draft.test = ConnectionTest::Failed(reason.to_owned());
+    });
+    app.settle();
+
+    assert!(app.shows_text(reason));
+    let [_, _, _, height] = app
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("preset-test-result"))
+        .expect("the test result is shown")
+        .rect;
+    assert!(height > 1.5 * crate::theme::type_::BODY.size, "{height}");
+}
