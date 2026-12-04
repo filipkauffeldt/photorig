@@ -32,7 +32,6 @@ pub fn default_ledger_path() -> Option<PathBuf> {
     dirs::data_dir().map(|data| data.join("culling-experiment").join("ingest-ledger.sqlite"))
 }
 
-// takes no write lock: a running ingest would fail at once, not wait, if it met one mid-transaction
 pub(crate) fn read_which_shots_are_ingested(
     path: &Path,
     destination: &Path,
