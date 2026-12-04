@@ -22,7 +22,6 @@ impl Drop for DecodingTurn {
     }
 }
 
-// glibc raises its mmap threshold as pictures are freed, then retains them in per-thread arenas.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub(super) fn keep_freed_pictures_out_of_allocator_arenas() {
     const OWN_MAPPING_FROM_BYTES: libc::c_int = 128 * 1024;
