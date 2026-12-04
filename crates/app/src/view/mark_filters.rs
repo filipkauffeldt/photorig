@@ -1,5 +1,5 @@
 use cull_core::ColorLabel;
-use rune::{El, Icon, Tx, el, icon, row, text};
+use rune::{Color, El, Icon, Tx, el, icon, row, text};
 
 use super::glyphs;
 use super::marks::{label_dot, tag_square};
@@ -13,14 +13,14 @@ pub(super) fn mark_filters(state: &State) -> El {
         .child(tag_options(state))
         .child(star_options(state))
         .child(label_options(state))
-        .children(clear_action(state))
+        .child(clear_action(state))
 }
 
-fn clear_action(state: &State) -> Option<El> {
-    state.filter.filters_marks().then(|| {
-        text("Clear")
+fn clear_action(state: &State) -> El {
+    let label = text("Clear").font(type_::SECONDARY);
+    match state.filter.filters_marks() {
+        true => label
             .key("filter-clear")
-            .font(type_::SECONDARY)
             .color(colors().muted)
             .role("button")
             .hover_fill(colors().raised)
@@ -29,8 +29,9 @@ fn clear_action(state: &State) -> Option<El> {
                 transaction.instant();
                 state.filter.clear_mark_filters();
                 state.refresh_order(transaction);
-            })
-    })
+            }),
+        false => label.key("filter-clear-space").color(Color::TRANSPARENT),
+    }
 }
 
 fn tag_options(state: &State) -> El {
