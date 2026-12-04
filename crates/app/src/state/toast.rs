@@ -3,9 +3,10 @@ use std::time::Duration;
 
 use rune::Tx;
 
-use super::State;
+use super::{ProblemSource, State};
 use crate::error::describe;
 use crate::metadata::{MetadataError, StepId};
+use crate::problem::Problem;
 
 const SHOWN_FOR: Duration = Duration::from_secs(5);
 
@@ -18,6 +19,7 @@ pub(crate) enum UndoTarget {
 
 pub(crate) struct Toast {
     pub(crate) message: String,
+    pub(crate) detail: Option<String>,
     pub(crate) undo: Option<UndoTarget>,
     expires_at: Option<f64>,
 }
@@ -26,6 +28,7 @@ impl State {
     pub(super) fn show_undo_toast(&mut self, message: String, step: StepId) {
         self.toast = Some(Toast {
             message,
+            detail: None,
             undo: Some(UndoTarget::Metadata(step)),
             expires_at: None,
         });
@@ -34,6 +37,7 @@ impl State {
     pub(super) fn show_file_undo_toast(&mut self, message: String) {
         self.toast = Some(Toast {
             message,
+            detail: None,
             undo: Some(UndoTarget::FileOperation),
             expires_at: None,
         });
@@ -42,6 +46,7 @@ impl State {
     pub(super) fn show_capture_time_undo_toast(&mut self, message: String) {
         self.toast = Some(Toast {
             message,
+            detail: None,
             undo: Some(UndoTarget::CaptureTime),
             expires_at: None,
         });
@@ -60,24 +65,24 @@ impl State {
     pub(crate) fn show_notice(&mut self, message: String) {
         self.toast = Some(Toast {
             message,
+            detail: None,
             undo: None,
             expires_at: None,
         });
     }
 
     pub(crate) fn report_problem(&mut self, message: &str, error: &dyn Error) {
-        eprintln!("{message}: {}", describe(error));
-        self.toast = Some(Toast {
-            message: message.to_owned(),
-            undo: None,
-            expires_at: None,
-        });
+        self.show_failure(Problem::new(message, describe(error)));
     }
 
-    pub(crate) fn show_problem(&mut self, message: String) {
-        eprintln!("{message}");
+    pub(crate) fn show_failure(&mut self, problem: Problem) {
+        match &problem.detail {
+            Some(detail) => eprintln!("{}: {detail}", problem.summary),
+            None => eprintln!("{}", problem.summary),
+        }
         self.toast = Some(Toast {
-            message,
+            message: problem.summary,
+            detail: problem.detail,
             undo: None,
             expires_at: None,
         });
@@ -86,15 +91,21 @@ impl State {
     pub(crate) fn show_message(&mut self, message: String) {
         self.toast = Some(Toast {
             message,
+            detail: None,
             undo: None,
             expires_at: None,
         });
     }
 
     pub(crate) fn expire_toast(&mut self, now: f64, transaction: &mut Tx) -> bool {
+        let is_being_read = self.problem_details == Some(ProblemSource::Toast);
         let Some(toast) = &mut self.toast else {
             return false;
         };
+        if is_being_read {
+            toast.expires_at = None;
+            return false;
+        }
         match toast.expires_at {
             None => {
                 toast.expires_at = Some(now + SHOWN_FOR.as_secs_f64());

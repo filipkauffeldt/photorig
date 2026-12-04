@@ -4,6 +4,7 @@ use cull_transfer::{
 };
 use rune::Key;
 
+use super::problem_details::shown_details;
 use super::*;
 use crate::send::{SendOptions, Transmit};
 use crate::state::{Overlay, QueuedUpload, UploadJobView, UploadMark, UploadPhase};
@@ -291,7 +292,7 @@ fn the_uploads_panel_follows_queue_events() {
 }
 
 #[test]
-fn a_failed_job_shows_its_whole_reason_on_lines_under_its_name() {
+fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
     let reason = "the server rejected the request: 421 Could not listen for passive connection: invalid passive IP";
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
@@ -305,18 +306,43 @@ fn a_failed_job_shows_its_whole_reason_on_lines_under_its_name() {
             failure: Some(reason.into()),
         }];
     });
-
     app.click("nav-uploads");
+    assert!(app.shows_text("failed") && app.shows("job7-retry"));
+    assert!(!app.shows_text(reason));
 
-    assert!(app.shows_text("failed"));
-    assert!(app.shows_text(reason));
-    assert!(app.shows("job7-retry"));
-    let [row_left, row_top, row_width, _] = element_rect(&app, "job7");
-    let [left, top, width, height] = element_rect(&app, "job7-failure");
-    let [_, bar_top, _, _] = element_rect(&app, "job7-bar");
-    assert_eq!((left, width), (row_left, row_width));
-    assert!(height > 2.0 * crate::theme::type_::SMALL.size, "{height}");
-    assert!(top > row_top && top + height <= bar_top);
+    app.click("job7-details");
+
+    assert_eq!(shown_details(&app).as_deref(), Some(reason));
+}
+
+#[test]
+fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the_icon() {
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state
+            .uploads
+            .sink()
+            .deliver(crate::upload::work::WorkNotice::PrepareFailed {
+                photo: 0,
+                file_name: "a.jpg".into(),
+                reason: "cannot read the photo: permission denied".into(),
+                target: crate::upload::work::UploadTarget {
+                    destination: password_destination("127.0.0.1:21".parse().unwrap()),
+                    destination_name: "agency".into(),
+                    if_exists: IfExists::Skip,
+                    log_folder: None,
+                },
+            });
+    });
+    app.wait_until("the notice", |state| state.toast.is_some());
+
+    assert!(app.shows_text("Upload failed"));
+    app.click("toast-details");
+
+    assert_eq!(
+        shown_details(&app).as_deref(),
+        Some("a.jpg: cannot read the photo: permission denied")
+    );
 }
 
 #[test]

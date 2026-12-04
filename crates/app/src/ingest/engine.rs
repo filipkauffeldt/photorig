@@ -12,6 +12,7 @@ use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_f
 use super::order::{IngestOrder, OrderError, load_codes};
 use crate::error::{AppError, describe};
 use crate::library::file_name;
+use crate::problem::Problem;
 
 const EVENT_QUEUE_LENGTH: usize = 64;
 
@@ -104,7 +105,7 @@ impl Driver {
             Err(error) => {
                 self.post.send(IngestMessage::NotStarted {
                     cards: ids,
-                    reason: describe(&error),
+                    problem: Problem::new("Ingest failed", describe(&error)),
                 });
                 return;
             }
@@ -112,7 +113,7 @@ impl Driver {
         for rejected in session.add_cards(cards) {
             self.post.send(IngestMessage::CardRejected {
                 card: rejected.card.id(),
-                reason: describe(&rejected.reason),
+                problem: rejection_problem(&rejected.reason),
             });
         }
     }
@@ -165,6 +166,16 @@ impl Driver {
             session.finish();
         }
     }
+}
+
+fn rejection_problem(reason: &IngestError) -> Problem {
+    let summary = match reason {
+        IngestError::NotAFolder(_)
+        | IngestError::ListCard { .. }
+        | IngestError::ReadSource { .. } => "Card unreadable",
+        _ => "Card not ingested",
+    };
+    Problem::new(summary, describe(reason))
 }
 
 fn writer_applying(

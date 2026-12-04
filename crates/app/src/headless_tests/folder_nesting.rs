@@ -68,7 +68,7 @@ impl Harness {
             .collect()
     }
 
-    fn fill_of(&self, key: &str) -> rune::Color {
+    pub(super) fn fill_of(&self, key: &str) -> rune::Color {
         self.runtime
             .elements()
             .into_iter()

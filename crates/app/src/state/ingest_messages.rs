@@ -4,6 +4,7 @@ use rune::Tx;
 use super::grid::PlaceInGrid;
 use super::{Placeholder, State, ViewMode};
 use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, IngestMessage};
+use crate::problem::Problem;
 
 impl State {
     pub(crate) fn dismiss_ingest_summary(&mut self) {
@@ -59,17 +60,15 @@ impl State {
     fn apply_ingest_message(&mut self, message: IngestMessage, transaction: &mut Tx) -> bool {
         match message {
             IngestMessage::Copy(event) => return self.apply_copy_event(*event, transaction),
-            IngestMessage::CardRejected { card, reason } => {
-                self.reject_card(card, "Card not ingested", reason)
-            }
-            IngestMessage::NotStarted { cards, reason } => {
+            IngestMessage::CardRejected { card, problem } => self.reject_card(card, problem),
+            IngestMessage::NotStarted { cards, problem } => {
                 for card in cards {
-                    self.reject_card(card, "Ingest not started", reason.clone());
+                    self.reject_card(card, problem.clone());
                 }
             }
             IngestMessage::TemplateSkipped { photo, reason } => {
-                eprintln!("template {photo}: {reason}");
-                self.show_notice(format!("Template not applied: {photo}"));
+                let summary = format!("Template not applied: {photo}");
+                self.show_failure(Problem::new(summary, reason));
             }
             IngestMessage::VolumeAppeared { card, media } => {
                 self.offer_card(card, media, CardOrigin::MountedVolume)
@@ -92,11 +91,10 @@ impl State {
         false
     }
 
-    fn reject_card(&mut self, card: CardId, summary: &str, reason: String) {
-        eprintln!("{summary}: {reason}");
-        self.show_notice(format!("{summary}: {reason}"));
+    fn reject_card(&mut self, card: CardId, problem: Problem) {
+        self.show_failure(problem.clone());
         if let Some(run) = self.ingest.run_mut(card) {
-            run.status = CardStatus::Rejected(reason);
+            run.status = CardStatus::Rejected(problem);
         }
     }
 

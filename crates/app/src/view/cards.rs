@@ -2,8 +2,10 @@ use rune::{El, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
-use crate::ingest::{CardProgress, cards_in_progress, summary_of};
-use crate::state::State;
+use super::problem::{details_button, problem_line};
+use crate::ingest::{CardProgress, cards_in_progress, rejections_of, summary_of};
+use crate::problem::Problem;
+use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn card_section(state: &State, title: El) -> Vec<El> {
@@ -24,20 +26,25 @@ pub(super) fn card_section(state: &State, title: El) -> Vec<El> {
 }
 
 fn summary_line(state: &State) -> El {
+    let rejections =
+        rejections_of(&state.ingest.runs).map(|_| details_button(ProblemSource::IngestSummary));
     row()
         .key("ingest-summary")
         .w_full()
         .px(space::L)
         .py(space::S)
+        .gap(space::S)
+        .center_y()
         .radius(size::NAV_RADIUS)
         .child(
             text(summary_of(&state.ingest.runs))
                 .grow(1.0)
-                .min_w(0.0)
-                .truncate()
+                .shrink()
+                .wrap()
                 .font(type_::MONO)
                 .color(colors().muted),
         )
+        .children(rejections)
         .role("button")
         .label("Clear ingest summary")
         .hover_fill(colors().raised)
@@ -133,6 +140,33 @@ pub(super) fn progress_line(fraction: f32) -> El {
 }
 
 fn card_status(card: &CardProgress) -> El {
+    match &card.rejection {
+        Some(rejection) => rejected_status(card, rejection),
+        None => copy_status(card),
+    }
+}
+
+fn rejected_status(card: &CardProgress, rejection: &Problem) -> El {
+    let summary = text(rejection.summary.clone())
+        .font(type_::SMALL)
+        .color(colors().text);
+    let source = ProblemSource::Card(card.card);
+    row()
+        .w_full()
+        .gap(space::M)
+        .center_y()
+        .child(problem_line(summary, rejection, source))
+        .child(spacer())
+        .child(media_label(card))
+}
+
+fn media_label(card: &CardProgress) -> El {
+    text(card.media.clone())
+        .font(type_::SMALL)
+        .color(colors().dim)
+}
+
+fn copy_status(card: &CardProgress) -> El {
     let trailing = match card.problem.is_empty() {
         true => dim_mono(card.time_left.clone()),
         false => text(card.problem.clone())
@@ -146,11 +180,7 @@ fn card_status(card: &CardProgress) -> El {
         .gap(space::M)
         .center_y()
         .child(dim_mono(format!("{} / {}", card.done, card.total)))
-        .child(
-            text(card.media.clone())
-                .font(type_::SMALL)
-                .color(colors().dim),
-        )
+        .child(media_label(card))
         .child(spacer())
         .child(trailing)
 }

@@ -50,8 +50,43 @@ pub(crate) fn describe(error: &dyn Error) -> String {
     let mut description = error.to_string();
     let mut cause = error.source();
     while let Some(underlying) = cause {
-        description = format!("{description}: {underlying}");
+        let stated = underlying.to_string();
+        if !description.ends_with(&stated) {
+            description = format!("{description}: {stated}");
+        }
         cause = underlying.source();
     }
     description
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("cannot read a.jpg: {source}")]
+    struct SpellsOutItsCause {
+        source: std::io::Error,
+    }
+
+    #[test]
+    fn a_cause_the_message_already_spells_out_is_not_repeated() {
+        let error = SpellsOutItsCause {
+            source: std::io::Error::other("permission denied"),
+        };
+
+        assert_eq!(describe(&error), "cannot read a.jpg: permission denied");
+    }
+
+    #[test]
+    fn a_cause_the_message_leaves_out_follows_it() {
+        let error = AppError::SpawnWorkerThread {
+            source: std::io::Error::other("out of threads"),
+        };
+
+        assert_eq!(
+            describe(&error),
+            "cannot start a worker thread: out of threads"
+        );
+    }
 }

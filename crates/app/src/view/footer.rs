@@ -3,6 +3,7 @@ use rune::{El, Tx, el, icon, row, spacer, text};
 use rune_kit::{ControlSize, Slider};
 use rune_theme_opencode::icons;
 
+use super::greyed_out_without_photos;
 use super::marks::{grouped_thousands, tag_square};
 use crate::settings::ThumbnailsPerRow;
 use crate::state::{State, ViewMode};
@@ -11,7 +12,6 @@ use crate::theme::{colors, kit, size, space, type_};
 pub(super) fn sheet_footer(state: &State) -> El {
     let keymap_error =
         (!state.keymap_problems.is_empty()).then(|| footer_text("Keymap error".into()));
-    let slider = (state.view_mode == ViewMode::Grid).then(|| thumbnail_size_slider(state));
     row()
         .key("footer")
         .w_full()
@@ -19,22 +19,25 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .px(size::SHEET_PAD)
         .gap(space::XL)
         .center_y()
-        .children(folder_glyph(state))
+        .child(folder_glyph())
         .child(
             footer_text(state.folder.display_path.clone())
-                .min_w(0.0)
+                .shrink()
                 .truncate(),
         )
-        .child(spacer())
         .children(keymap_error.map(|error| error.color(colors().text)))
-        .child(auto_advance_toggle(state))
-        .children(slider)
-        .children(zoom_level(state))
+        .child(spacer())
         .child(photo_counts(state))
+        .children(
+            [auto_advance_toggle(state), view_control(state)]
+                .map(|control| greyed_out_without_photos(control, state)),
+        )
 }
 
-fn folder_glyph(state: &State) -> Option<El> {
-    (!state.library_is_empty()).then(|| icon(&icons::FOLDER, size::ICON).color(colors().dim))
+fn folder_glyph() -> El {
+    icon(&icons::FOLDER, size::ICON)
+        .key("footer-folder")
+        .color(colors().dim)
 }
 
 fn footer_text(content: String) -> El {
@@ -57,6 +60,18 @@ fn auto_advance_toggle(state: &State) -> El {
         })
 }
 
+fn view_control(state: &State) -> El {
+    let slider = (state.view_mode == ViewMode::Grid).then(|| thumbnail_size_slider(state));
+    row()
+        .key("view-control")
+        .w(size::SLIDER)
+        .h(size::ICON)
+        .center_y()
+        .justify_end()
+        .children(slider)
+        .children(zoom_level(state))
+}
+
 fn thumbnail_size_slider(state: &State) -> El {
     let fraction = state.settings.general.thumbnails_per_row.size_fraction();
     let slider = Slider::new("thumbnail-size", fraction)
@@ -77,12 +92,8 @@ fn thumbnail_size_slider(state: &State) -> El {
 fn zoom_level(state: &State) -> Option<El> {
     let level = state.zoomed_level()?;
     let percent = format!("{:.0} %", level * 100.0);
-    Some(
-        text(percent)
-            .key("zoom-level")
-            .font(type_::MONO)
-            .color(colors().dim),
-    )
+    let shown = text(percent).font(type_::MONO).color(colors().dim);
+    Some(row().key("zoom-level").w_full().justify_end().child(shown))
 }
 
 fn photo_counts(state: &State) -> El {

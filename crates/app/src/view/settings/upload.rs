@@ -1,5 +1,5 @@
 use cull_transfer::{DestinationPreset, Protocol, TrustProblem, fingerprint_in_groups};
-use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, IconButton, IconButtonVariant, NumberField, SegmentedControl, Switch,
     TextInput,
@@ -7,8 +7,9 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::setting_row;
-use crate::state::{ConnectionTest, DraftSlot, State};
+use crate::state::{ConnectionTest, DraftSlot, ProblemSource, State};
 use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
+use crate::view::problem::problem_line;
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
 
 const GROUP_LENGTH: usize = 4;
@@ -334,20 +335,26 @@ fn test_row(state: &State) -> El {
 }
 
 fn test_result(state: &State) -> El {
-    let (shown, ink) = match &state.settings_window.upload.draft.test {
-        ConnectionTest::Idle => return el(),
-        ConnectionTest::Running => ("testing…".to_owned(), colors().dim),
-        ConnectionTest::Connected(_) => ("connected".to_owned(), colors().text),
+    match &state.settings_window.upload.draft.test {
+        ConnectionTest::Idle => el(),
+        ConnectionTest::Running => test_result_text("testing…", colors().dim),
+        ConnectionTest::Connected(_) => test_result_text("connected", colors().text),
         ConnectionTest::Untrusted(prompt) => {
-            (trust_headline(prompt.problem).to_owned(), colors().text)
+            test_result_text(trust_headline(prompt.problem), colors().text)
         }
-        ConnectionTest::Failed(reason) => (reason.clone(), colors().text),
-    };
-    text(shown)
+        ConnectionTest::Failed(problem) => problem_line(
+            test_result_text(&problem.summary, colors().text),
+            problem,
+            ProblemSource::ConnectionTest,
+        ),
+    }
+}
+
+fn test_result_text(shown: &str, ink: Color) -> El {
+    text(shown.to_owned())
         .key("preset-test-result")
-        .grow(1.0)
         .min_w(0.0)
-        .wrap()
+        .truncate()
         .font(type_::BODY)
         .color(ink)
 }

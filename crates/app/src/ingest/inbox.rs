@@ -8,17 +8,18 @@ use rune::Waker;
 
 use super::eject::EjectError;
 use super::media::Media;
+use crate::problem::Problem;
 
 #[derive(Debug)]
 pub(crate) enum IngestMessage {
     Copy(Box<IngestEvent>),
     CardRejected {
         card: CardId,
-        reason: String,
+        problem: Problem,
     },
     NotStarted {
         cards: Vec<CardId>,
-        reason: String,
+        problem: Problem,
     },
     TemplateSkipped {
         photo: String,

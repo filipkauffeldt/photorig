@@ -29,6 +29,7 @@ mod order;
 mod overlay;
 mod placeholders;
 mod preferences;
+mod problem_details;
 mod resize_choice;
 mod rotation;
 mod search;
@@ -85,6 +86,7 @@ pub(crate) use overlay::{
     UploadDialog,
 };
 pub(crate) use placeholders::{Placeholder, Placeholders};
+pub(crate) use problem_details::ProblemSource;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
@@ -153,6 +155,7 @@ pub(crate) struct State {
     pub(crate) template_choices: Vec<TemplateChoice>,
     pub(crate) template_picker_purpose: TemplatePickerPurpose,
     pub(crate) toast: Option<Toast>,
+    pub(crate) problem_details: Option<ProblemSource>,
     counts_stale: bool,
     template: Option<MetadataTemplate>,
     template_values: HashMap<ImageId, MetadataFields>,
@@ -219,6 +222,7 @@ impl State {
             template_choices: Vec::new(),
             template_picker_purpose: TemplatePickerPurpose::default(),
             toast: None,
+            problem_details: None,
             counts_stale: false,
             template: None,
             template_values: HashMap::new(),
@@ -258,6 +262,10 @@ impl State {
 
     pub(crate) fn photo_count(&self) -> usize {
         self.image_count() - self.placeholders.withdrawn_count()
+    }
+
+    pub(crate) fn has_photos(&self) -> bool {
+        self.photo_count() > 0
     }
 
     pub(crate) fn is_single_view(&self) -> bool {

@@ -10,6 +10,7 @@ use cull_ingest::{Card, MetadataWriter};
 use cull_meta::{PhotoMetadata, read_photo_metadata};
 use rune::{CloseResponse, Key};
 
+use super::problem_details::shown_details;
 use super::*;
 use crate::facts::tests::{exif_tiff, nef_rated_in_camera};
 use crate::ingest::{CardOrigin, IngestMessage, Media, WriterWrapper};
@@ -1130,9 +1131,12 @@ fn a_card_that_cannot_be_ejected_says_so_in_a_terse_notice() {
         state
             .toast
             .as_ref()
-            .is_some_and(|toast| toast.message.starts_with("Cannot eject NIKON D5: "))
+            .is_some_and(|toast| toast.message == "Cannot eject NIKON D5")
     });
     assert!(app.state().ingest.ejecting.is_empty());
+    app.click("toast-details");
+    assert!(shown_details(&app).is_some_and(|reason| !reason.is_empty()));
+    assert_eq!(app.state().overlay, Overlay::Ingest);
 }
 
 #[test]
@@ -1168,7 +1172,7 @@ fn a_finished_card_is_ejected_when_the_switch_is_on() {
         state
             .toast
             .as_ref()
-            .is_some_and(|toast| toast.message.starts_with("Cannot eject NIKON D5: "))
+            .is_some_and(|toast| toast.message == "Cannot eject NIKON D5")
     });
 }
 
@@ -1185,4 +1189,64 @@ fn a_finished_card_stays_when_the_switch_is_off() {
 
     assert!(app.state().ingest.ejecting.is_empty());
     assert!(!notice_of(&app).contains("eject"));
+}
+
+fn remove_the_card_after_adding_it(card: &Path) {
+    std::fs::remove_dir_all(card).unwrap();
+}
+
+#[test]
+fn an_unreadable_card_reads_short_in_the_summary_with_its_reason_behind_the_icon() {
+    let shoot = Shoot::new();
+    let card = shoot.card("NIKON D5", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    remove_the_card_after_adding_it(&card);
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.settle();
+
+    assert_eq!(notice_of(&app), "Card unreadable");
+    app.click("ingest-summary-details");
+    let reason = shown_details(&app).expect("the details are open");
+    assert!(reason.starts_with("NIKON D5: "), "{reason}");
+    assert!(reason.contains(&card.display().to_string()), "{reason}");
+    assert!(app.shows("ingest-summary"));
+}
+
+#[test]
+fn a_rejected_card_among_copying_ones_keeps_its_reason_behind_the_icon_on_its_row() {
+    let shoot = Shoot::new();
+    let missing = shoot.card("A", &[("a1.NEF", 1)]);
+    let copying = shoot.card("B", &[("b1.NEF", 2)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&missing, &copying], &gate);
+    remove_the_card_after_adding_it(&missing);
+
+    start_ingest(&mut app);
+    app.wait_until("the rejection", |state| {
+        state
+            .ingest
+            .runs
+            .iter()
+            .any(|run| run.rejection().is_some())
+    });
+    app.settle();
+    let rejected = app
+        .state()
+        .ingest
+        .runs
+        .iter()
+        .find(|run| run.rejection().is_some())
+        .map(|run| run.card)
+        .unwrap();
+
+    assert!(app.shows_text("Card unreadable"));
+    app.click(&format!("card{}-details", rejected.0));
+    let reason = shown_details(&app).expect("the details are open");
+    assert!(reason.contains(&missing.display().to_string()), "{reason}");
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
 }

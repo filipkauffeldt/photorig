@@ -8,6 +8,9 @@ use crate::{ingest, upload};
 
 impl State {
     pub(crate) fn apply(&mut self, action: Action, transaction: &mut Tx) -> bool {
+        if !self.has_photos() && needs_photos(action) {
+            return false;
+        }
         self.ingest.follows_arrivals = false;
         match self.apply_window_action(action, transaction) {
             Some(handled) => handled,
@@ -199,6 +202,20 @@ impl State {
             self.save_marks_of(index);
         }
     }
+}
+
+fn needs_photos(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Search
+            | Action::OpenLoupe
+            | Action::SingleView
+            | Action::CompareView
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ToggleAutoAdvance
+            | Action::ToggleMetadataSidebar
+    )
 }
 
 #[cfg(test)]

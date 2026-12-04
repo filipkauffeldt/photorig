@@ -1,8 +1,10 @@
 mod camera_data;
 mod capture_time;
+mod chrome_layout;
 mod crop;
 mod culling;
 mod destinations;
+mod empty_library;
 mod filters;
 mod folder_nesting;
 mod folder_switcher;
@@ -14,6 +16,7 @@ mod ingest_amounts;
 mod memory;
 mod metadata;
 mod panels;
+mod problem_details;
 mod scaling;
 mod selection;
 mod settings;

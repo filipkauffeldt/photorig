@@ -7,8 +7,9 @@ use rune_theme_opencode::icons;
 
 use super::glyphs;
 use super::marks::grouped_thousands;
+use super::problem::problem_line;
 use crate::ingest::{AvailableCard, CardOrigin};
-use crate::state::State;
+use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view_text::byte_size_text;
 
@@ -208,12 +209,10 @@ fn add_folder_row() -> El {
 
 fn start_row(state: &State) -> El {
     let problem = state.ingest_sheet_problem().map(|problem| {
-        text(problem)
-            .key("ingest-problem")
-            .min_w(0.0)
-            .truncate()
+        let summary = text(problem.summary.clone())
             .font(type_::SECONDARY)
-            .color(colors().text)
+            .color(colors().text);
+        problem_line(summary, &problem, ProblemSource::IngestSheet).key("ingest-problem")
     });
     let can_start = state.can_start_ingest();
     let mut start = Button::new("Ingest").variant(ButtonVariant::Contrast);

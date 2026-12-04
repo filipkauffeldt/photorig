@@ -5,6 +5,9 @@ use crate::keys::belongs_to_a_text_field;
 use crate::state::{Overlay, State, SwitcherStep, ViewMode};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if state.shown_problem_details().is_some() {
+        return dispatch_to_problem_details(state, event, transaction);
+    }
     let handled = match state.overlay {
         Overlay::Settings => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
@@ -57,6 +60,15 @@ fn lets_go_of_a_chord_modifier(event: &KeyEvent) -> bool {
         Modifier::SuperLeft | Modifier::SuperRight => !event.mods.logo,
         _ => false,
     }
+}
+
+fn dispatch_to_problem_details(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    let closes = event.key == Key::Escape;
+    if closes {
+        state.close_problem_details();
+        transaction.instant();
+    }
+    closes
 }
 
 fn dispatch_to_folder_switcher(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use cull_core::{CardId, FileTiming};
 
 use super::media::Media;
+use crate::problem::Problem;
 use crate::view_text::grouped_thousands;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,7 +12,7 @@ pub(crate) enum CardStatus {
     Done,
     Cancelled,
     Removed,
-    Rejected(String),
+    Rejected(Problem),
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +44,7 @@ pub(crate) struct CardProgress {
     pub(crate) media: String,
     pub(crate) time_left: String,
     pub(crate) problem: String,
+    pub(crate) rejection: Option<Problem>,
     pub(crate) can_cancel: bool,
 }
 
@@ -71,6 +73,13 @@ impl CardRun {
 
     pub(crate) fn finished_without_failures(&self) -> bool {
         self.status == CardStatus::Done && self.files_failed == 0
+    }
+
+    pub(crate) fn rejection(&self) -> Option<&Problem> {
+        match &self.status {
+            CardStatus::Rejected(problem) => Some(problem),
+            _ => None,
+        }
     }
 
     pub(crate) fn record_listing(&mut self, bytes_total: u64) {
@@ -126,6 +135,7 @@ impl CardRun {
             media: self.media.label().to_owned(),
             time_left: left.map(duration_text).unwrap_or_default(),
             problem: self.problem_text(),
+            rejection: self.rejection().cloned(),
             can_cancel: self.is_copying() && !self.cancel_requested,
         }
     }
@@ -134,11 +144,10 @@ impl CardRun {
         match &self.status {
             CardStatus::Removed => "removed".to_owned(),
             CardStatus::Cancelled => "cancelled".to_owned(),
-            CardStatus::Rejected(reason) => reason.clone(),
             CardStatus::Copying | CardStatus::Done if self.files_failed > 0 => {
                 format!("{} failed", self.files_failed)
             }
-            CardStatus::Copying | CardStatus::Done => String::new(),
+            CardStatus::Copying | CardStatus::Done | CardStatus::Rejected(_) => String::new(),
         }
     }
 }
@@ -171,6 +180,17 @@ pub(crate) fn summary_of(runs: &[CardRun]) -> String {
             .map(|(number, what)| format!("{number} {what}")),
     );
     parts.join(" · ")
+}
+
+pub(crate) fn rejections_of(runs: &[CardRun]) -> Option<String> {
+    let lines: Vec<String> = runs.iter().filter_map(rejection_line).collect();
+    (!lines.is_empty()).then(|| lines.join("\n\n"))
+}
+
+fn rejection_line(run: &CardRun) -> Option<String> {
+    let problem = run.rejection()?;
+    let reason = problem.detail.as_deref().unwrap_or(&problem.summary);
+    Some(format!("{}: {reason}", run.name))
 }
 
 fn counted(number: usize, noun: &str) -> String {

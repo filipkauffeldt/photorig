@@ -18,6 +18,12 @@ pub(super) static CIRCLE: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor"/>"#,
 };
 
+pub(super) static INFO: Icon = Icon {
+    name: "info",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor"/><path d="M8 7.4V11" stroke-linecap="round" stroke="currentColor"/><circle cx="8" cy="5.1" r="0.8" fill="currentColor"/>"#,
+};
+
 pub(super) static EJECT: Icon = Icon {
     name: "eject",
     view: 16.0,

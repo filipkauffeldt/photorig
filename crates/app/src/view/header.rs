@@ -6,6 +6,7 @@ use rune_kit::{
 };
 use rune_theme_opencode::icons;
 
+use super::greyed_out_without_photos;
 use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
 use super::sidebar::sidebar_toggle;
@@ -23,14 +24,33 @@ pub(super) fn sheet_header(state: &State) -> El {
         .gap(space::M)
         .center_y()
         .children((!state.settings.panels.sidebar).then(sidebar_toggle))
-        .child(breadcrumb(state))
+        .child(title_area(state))
+        .children(
+            [
+                mark_filters(state),
+                sort_button(state),
+                view_switcher(state),
+                metadata_toggle(state),
+            ]
+            .map(|control| greyed_out_without_photos(control, state)),
+        )
+}
+
+fn title_area(state: &State) -> El {
+    let title = match state.search.open {
+        true => search_field(state),
+        false => breadcrumb(state),
+    };
+    row()
+        .grow(1.0)
+        .shrink()
+        .h_full()
+        .gap(space::M)
+        .center_y()
+        .clip_rounded(0.0)
+        .child(title)
         .child(spacer())
-        .children(state.search.open.then(|| search_field(state)))
-        .child(mark_filters(state))
         .children(camera_filter(state))
-        .child(sort_button(state))
-        .child(view_switcher(state))
-        .child(metadata_toggle(state))
 }
 
 fn breadcrumb(state: &State) -> El {
@@ -43,7 +63,6 @@ fn breadcrumb(state: &State) -> El {
     let folder = text(state.folder.name.clone())
         .font(type_::CRUMB)
         .color(colors().text)
-        .min_w(0.0)
         .truncate()
         .on_press_tx(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
@@ -51,20 +70,29 @@ fn breadcrumb(state: &State) -> El {
         Some(path) => folder.help(display_path(path)),
         None => folder,
     };
-    let ancestors = (state.folders_above_the_open_folder().into_iter())
-        .enumerate()
+    let ancestors = state.folders_above_the_open_folder();
+    let folder = folder_slot(folder, !ancestors.is_empty());
+    let ancestors = (ancestors.into_iter().enumerate())
         .flat_map(|(position, crumb)| [separator(), ancestor_crumb(position, crumb)]);
-    let folder = row().max_w(size::CRUMB_FOLDER).child(folder);
     let open_folder = (!state.library_is_empty()).then_some([separator(), folder]);
     row()
         .key("breadcrumb")
         .shrink()
         .min_w(0.0)
+        .clip_rounded(0.0)
         .gap(space::M)
         .center_y()
         .child(library)
         .children(ancestors)
         .children(open_folder.into_iter().flatten())
+}
+
+fn folder_slot(folder_name: El, has_ancestors_to_cut_first: bool) -> El {
+    let slot = row().max_w(size::CRUMB_FOLDER).child(folder_name);
+    match has_ancestors_to_cut_first {
+        true => slot,
+        false => slot.shrink(),
+    }
 }
 
 fn separator() -> El {
@@ -97,7 +125,7 @@ fn search_field(state: &State) -> El {
     let input = TextInput::new(&state.search.edit)
         .label("Search")
         .placeholder("Name, caption, keywords")
-        .width(Some(size::SEARCH_FIELD))
+        .width(None)
         .on_edit(|state: &mut State| &mut state.search.edit)
         .on_change(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -115,9 +143,15 @@ fn search_field(state: &State) -> El {
         .build(kit())
         .key("close-search");
     row()
+        .shrink()
         .gap(space::XS)
         .center_y()
-        .child(el().key("search").child(input))
+        .child(
+            el().key("search")
+                .w(size::SEARCH_FIELD)
+                .shrink()
+                .child(input),
+        )
         .child(close)
 }
 
@@ -169,6 +203,7 @@ fn sort_button(state: &State) -> El {
         })
         .build(kit())
         .key("sort")
+        .w(size::SORT_BUTTON)
 }
 
 fn view_switcher(state: &State) -> El {
@@ -177,7 +212,7 @@ fn view_switcher(state: &State) -> El {
         ViewMode::Single { .. } => 1,
         ViewMode::Compare => 2,
     };
-    SegmentedControl::new(&["Grid", "Single", "Compare"], Some(selected))
+    let switcher = SegmentedControl::new(&["Grid", "Single", "Compare"], Some(selected))
         .label("View")
         .fit()
         .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
@@ -186,7 +221,8 @@ fn view_switcher(state: &State) -> El {
                 state.apply(action, transaction);
             }
         })
-        .build(theme::segmented_kit())
+        .build(theme::segmented_kit());
+    row().key("view-switcher").child(switcher)
 }
 
 fn metadata_toggle(state: &State) -> El {
