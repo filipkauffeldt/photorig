@@ -217,10 +217,12 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
     name_the_window_after_a_nested_folder(state, transaction);
+    let details_vanished = state.forget_vanished_problem_details();
     loader_changed
         || metadata_changed
         || uploads_changed
         || ingest_changed
         || playback_failed
         || toast_expired
+        || details_vanished
 }

@@ -21,6 +21,7 @@ use cull_core::CardId;
 use cull_ingest::{CardWatcher, IngestHistory};
 use rune::{TextEdit, Waker};
 
+use crate::problem::Problem;
 use crate::state::State;
 
 pub(crate) use arrivals::{Arrival, ArrivalKey, ArrivalState, Arrivals};
@@ -34,7 +35,7 @@ pub(crate) use inbox::{Inbox, IngestMessage};
 pub(crate) use landing::first_file_landing_line;
 pub(crate) use media::{Media, media_mounted_at};
 pub(crate) use order::{IngestOrder, OrderError};
-pub(crate) use runs::{CardProgress, CardRun, CardStatus, summary_of};
+pub(crate) use runs::{CardProgress, CardRun, CardStatus, rejections_of, summary_of};
 pub(crate) use timing_log::TimingLog;
 
 pub(crate) struct IngestForm {
@@ -62,7 +63,7 @@ pub(crate) struct IngestState {
     pub(crate) follows_arrivals: bool,
     pub(crate) ejecting: HashSet<CardId>,
     pub(crate) free_space: HashMap<PathBuf, u64>,
-    pub(crate) problem: Option<String>,
+    pub(crate) problem: Option<Problem>,
     pub(crate) watches_volumes: bool,
     pub(crate) inbox: Inbox,
     session_order: Option<IngestOrder>,

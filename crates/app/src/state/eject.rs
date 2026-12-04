@@ -3,6 +3,7 @@ use cull_core::CardId;
 use super::State;
 use crate::error::describe;
 use crate::ingest::{CardOrigin, EjectError, IngestMessage, eject_card};
+use crate::problem::Problem;
 
 impl State {
     pub(crate) fn can_eject_card(&self, card: CardId) -> bool {
@@ -52,7 +53,7 @@ impl State {
             });
         if let Err(error) = ejecting {
             self.ingest.ejecting.remove(&card);
-            self.show_notice(format!("Cannot eject: {error}"));
+            self.show_failure(Problem::new("Cannot eject", error.to_string()));
         }
     }
 
@@ -69,8 +70,8 @@ impl State {
                 self.show_notice(format!("Ejected {label}"));
             }
             Err(error) => {
-                eprintln!("eject {label}: {}", describe(&error));
-                self.show_notice(format!("Cannot eject {label}: {error}"));
+                let summary = format!("Cannot eject {label}");
+                self.show_failure(Problem::new(summary, describe(&error)));
             }
         }
     }

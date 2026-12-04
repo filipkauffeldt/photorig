@@ -23,6 +23,7 @@ mod library;
 mod loader;
 mod metadata;
 mod options;
+mod problem;
 mod sample;
 mod scenes;
 mod send;

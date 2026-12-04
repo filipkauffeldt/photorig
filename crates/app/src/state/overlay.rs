@@ -8,6 +8,7 @@ use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
+use crate::problem::Problem;
 use crate::send::SendOptions;
 use crate::settings::CopyFields;
 use crate::upload::connection_test::TrustPrompt;
@@ -83,7 +84,7 @@ pub(crate) enum ConnectionTest {
     Running,
     Connected(Option<ServerIdentity>),
     Untrusted(TrustPrompt),
-    Failed(String),
+    Failed(Problem),
 }
 
 pub(crate) struct UploadSettingsWindow {

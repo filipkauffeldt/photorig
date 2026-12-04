@@ -254,6 +254,10 @@ pub(crate) mod size {
     pub(crate) const CARD_CANCEL: f32 = 18.0;
     pub(crate) const CARD_SPEED: f32 = 72.0;
     pub(crate) const DISABLED: f32 = 0.4;
+    pub(crate) const DETAILS_BUTTON: f32 = 18.0;
+    pub(crate) const DETAILS_ICON: f32 = 14.0;
+    pub(crate) const PROBLEM_DETAILS: f32 = 320.0;
+    pub(crate) const PROBLEM_DETAILS_HEIGHT: f32 = 240.0;
 
     pub(crate) const FIELD: f32 = 30.0;
     pub(crate) const FIELD_RADIUS: f32 = 7.0;

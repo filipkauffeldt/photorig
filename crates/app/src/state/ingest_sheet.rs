@@ -9,6 +9,7 @@ use crate::ingest::{
     AmountToCopy, CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, Media, OrderError,
     amount_to_copy, measure_free_space_in_background, media_mounted_at,
 };
+use crate::problem::Problem;
 use crate::settings::{IngestFileTypes, IngestLocks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,10 +269,10 @@ impl State {
         self.ingest.running_order().is_some()
     }
 
-    pub(crate) fn ingest_sheet_problem(&self) -> Option<String> {
+    pub(crate) fn ingest_sheet_problem(&self) -> Option<Problem> {
         let from_settings = match self.order_for_new_cards() {
             Ok(_) | Err(OrderError::NoDestination) => None,
-            Err(error) => Some(error.to_string()),
+            Err(error) => Some(error.problem()),
         };
         self.ingest.problem.clone().or(from_settings)
     }
@@ -286,7 +287,7 @@ impl State {
             return;
         }
         if let Err(error) = self.try_start_ingest(cards, transaction) {
-            self.ingest.problem = Some(error.to_string());
+            self.ingest.problem = Some(error.problem());
         }
     }
 

@@ -15,6 +15,7 @@ mod ingest_amounts;
 mod memory;
 mod metadata;
 mod panels;
+mod problem_details;
 mod scaling;
 mod selection;
 mod settings;

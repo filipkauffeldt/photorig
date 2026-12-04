@@ -11,18 +11,23 @@ use rune::{FileDialogOptions, Tx};
 use rune_kit::NumberFieldState;
 
 use super::State;
+use crate::problem::Problem;
 use crate::send::{
     LogLine, PlannedFile, SendOptions, SendRequest, append_to_upload_log, copy_folder_for,
     format_log_line, plan_files, result_of,
 };
 use crate::settings::PairFile;
 use crate::state::{ConnectionTest, Overlay, QueuedUpload, UploadMark};
-use crate::upload::connection_test::{TestOutcome, run_connection_test, terse_reason};
+use crate::upload::connection_test::{TestOutcome, failure_problem, run_connection_test};
 use crate::upload::work::{
     ExportEntry, ExportRequest, PrepareUpload, UploadTarget, WorkNotice, fields_of, run_export,
 };
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+fn upload_failure(file_name: &str, reason: &str) -> Problem {
+    Problem::new("Upload failed", format!("{file_name}: {reason}"))
+}
 
 impl State {
     pub(crate) fn apply_upload_events(&mut self, transaction: &mut Tx) -> bool {
@@ -49,7 +54,7 @@ impl State {
                 target,
             } => {
                 self.mark_upload_state(photo, UploadMark::Failed);
-                self.show_problem(format!("{file_name}: {reason}"));
+                self.show_failure(upload_failure(&file_name, &reason));
                 self.write_upload_log_line(
                     target.log_folder.as_deref(),
                     &target.destination_name,
@@ -61,13 +66,16 @@ impl State {
                 self.record_connection_test(preset, outcome);
             }
             WorkNotice::CopyFailed { file_name, reason } => {
-                self.show_problem(format!("{file_name}: {reason}"));
+                self.show_failure(Problem::new(
+                    "Sent copy not saved",
+                    format!("{file_name}: {reason}"),
+                ));
             }
             WorkNotice::Exported { file_count } => {
                 self.show_message(exported_message(file_count));
             }
             WorkNotice::ExportFailed { reason } => {
-                self.show_problem(reason);
+                self.show_failure(Problem::new("Export failed", reason));
             }
         }
         transaction.instant();
@@ -137,7 +145,7 @@ impl State {
             result,
         });
         if let Err(failure) = append_to_upload_log(folder, &line) {
-            self.show_problem(failure.to_string());
+            self.show_failure(Problem::new("Upload log not written", failure.to_string()));
         }
     }
 
@@ -299,7 +307,7 @@ impl State {
         };
         if let Err(reason) = self.uploads.prepare(request) {
             self.mark_upload_state(photo, UploadMark::Failed);
-            self.show_problem(format!("{file_name}: {reason}"));
+            self.show_failure(upload_failure(&file_name, &reason));
         }
     }
 
@@ -387,7 +395,10 @@ impl State {
             .spawn(move || run_export(request, sink))
         {
             Ok(_) => {}
-            Err(failure) => self.show_problem(format!("cannot start the export: {failure}")),
+            Err(failure) => self.show_failure(Problem::new(
+                "Export failed",
+                format!("cannot start the export: {failure}"),
+            )),
         }
     }
 
@@ -434,7 +445,7 @@ impl State {
     pub(crate) fn save_preset_draft(&mut self) {
         let preset = self.preset_from_draft();
         if let Err(error) = preset.validate() {
-            self.show_problem(format!("Preset not saved: {error}"));
+            self.show_failure(Problem::new("Preset not saved", error.to_string()));
             return;
         }
         self.store_draft_password(&preset.id);
@@ -496,7 +507,7 @@ impl State {
             Ok(destination) => destination,
             Err(error) => {
                 self.settings_window.upload.draft.test =
-                    ConnectionTest::Failed(terse_reason(&error));
+                    ConnectionTest::Failed(failure_problem(&error));
                 return;
             }
         };
@@ -515,7 +526,7 @@ impl State {
             });
         if let Err(failure) = spawned {
             self.settings_window.upload.draft.test =
-                ConnectionTest::Failed(format!("cannot start the test: {failure}"));
+                ConnectionTest::Failed(Problem::new("Cannot start the test", failure.to_string()));
         }
     }
 
@@ -544,7 +555,7 @@ impl State {
         upload_settings.draft.test = match outcome {
             TestOutcome::Connected { host_key } => ConnectionTest::Connected(host_key),
             TestOutcome::Untrusted(prompt) => ConnectionTest::Untrusted(prompt),
-            TestOutcome::Failed(reason) => ConnectionTest::Failed(reason),
+            TestOutcome::Failed(problem) => ConnectionTest::Failed(problem),
         };
     }
 

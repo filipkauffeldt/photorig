@@ -2,7 +2,8 @@ use cull_transfer::JobId;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
-use crate::state::{State, UploadJobView, UploadPhase};
+use super::problem::details_button;
+use crate::state::{ProblemSource, State, UploadJobView, UploadPhase};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn uploads_list(state: &State) -> Option<El> {
@@ -53,9 +54,9 @@ fn job_row(job: &UploadJobView) -> El {
                         .color(colors().text),
                 )
                 .child(job_state(job))
+                .children(job_failure_details(job))
                 .children(job_control(job)),
         )
-        .children(job_failure_reason(job))
         .child(job_progress(job))
 }
 
@@ -72,19 +73,9 @@ fn job_state(job: &UploadJobView) -> El {
     text(shown).font(type_::SMALL).color(colors().dim)
 }
 
-fn job_failure_reason(job: &UploadJobView) -> Option<El> {
-    if job.phase != UploadPhase::Failed {
-        return None;
-    }
-    let reason = job.failure.clone()?;
-    Some(
-        text(reason)
-            .key(format!("job{}-failure", job.job.0))
-            .w_full()
-            .wrap_anywhere()
-            .font(type_::SMALL)
-            .color(colors().dim),
-    )
+fn job_failure_details(job: &UploadJobView) -> Option<El> {
+    let failed = job.phase == UploadPhase::Failed && job.failure.is_some();
+    failed.then(|| details_button(ProblemSource::UploadJob(job.job)))
 }
 
 fn job_progress(job: &UploadJobView) -> El {

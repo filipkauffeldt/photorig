@@ -3,7 +3,9 @@ use cull_transfer::{
 };
 
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
+use super::problem_details::shown_details;
 use super::*;
+use crate::problem::Problem;
 use crate::state::{ConnectionTest, QueuedUpload};
 use crate::upload::connection_test::{TrustAction, TrustPrompt};
 
@@ -94,7 +96,10 @@ fn a_wrong_typed_password_is_a_refused_login_not_a_missing_one() {
 
     assert_eq!(
         test_result(&app),
-        ConnectionTest::Failed("login refused for photographer on 127.0.0.1".to_owned())
+        ConnectionTest::Failed(Problem::new(
+            "Login refused",
+            "login refused for photographer on 127.0.0.1"
+        ))
     );
 }
 
@@ -109,7 +114,10 @@ fn testing_with_no_password_typed_or_saved_says_the_password_is_not_saved() {
 
     assert_eq!(
         test_result(&app),
-        ConnectionTest::Failed("Password not saved".to_owned())
+        ConnectionTest::Failed(Problem::new(
+            "Password not saved",
+            "no password saved for this destination"
+        ))
     );
     assert!(app.shows_text("Password not saved"));
 }
@@ -417,23 +425,18 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
 }
 
 #[test]
-fn a_long_test_failure_wraps_instead_of_being_cut_off() {
+fn a_failed_connection_test_reads_short_with_the_whole_reason_behind_the_icon() {
     let reason = "the server rejected the request: 501 Your request does not meet the configured security requirements";
     let mut app = synthetic(5);
     fill_destination_form(&mut app, 21, "secret");
-
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.test = ConnectionTest::Failed(reason.to_owned());
+        state.settings_window.upload.draft.test =
+            ConnectionTest::Failed(Problem::new("Connection failed", reason));
     });
     app.settle();
+    assert!(app.shows_text("Connection failed") && !app.shows_text(reason));
 
-    assert!(app.shows_text(reason));
-    let [_, _, _, height] = app
-        .runtime
-        .elements()
-        .into_iter()
-        .find(|element| element.key.as_deref() == Some("preset-test-result"))
-        .expect("the test result is shown")
-        .rect;
-    assert!(height > 1.5 * crate::theme::type_::BODY.size, "{height}");
+    app.click("preset-test-details");
+
+    assert_eq!(shown_details(&app).as_deref(), Some(reason));
 }

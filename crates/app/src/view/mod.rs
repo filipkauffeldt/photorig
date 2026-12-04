@@ -16,6 +16,7 @@ mod mark_filters;
 mod marks;
 mod metadata;
 mod picture;
+mod problem;
 mod quit;
 mod resize_control;
 mod resize_handle;
@@ -62,6 +63,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .children(context_menu::folder_menu_layer(state))
         .children(popups)
         .children(toast::toast(state))
+        .children(problem::problem_details_layer(state))
 }
 
 fn sidebar_handle(state: &State) -> Option<El> {
@@ -96,8 +98,23 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(colors().scrim)
         .center()
-        .child(dialog.modal(true, |state: &mut State| state.close_overlay()));
+        .child(
+            dialog
+                .child(dialog_corner())
+                .modal(true, |state: &mut State| state.close_overlay()),
+        );
     Some(scrim)
+}
+
+const DIALOG_CORNER: &str = "dialog-corner";
+
+fn dialog_corner() -> El {
+    el().key(DIALOG_CORNER)
+        .pin(None, None, Some(0.0), Some(0.0))
+}
+
+fn has_modal_dialog(overlay: Overlay) -> bool {
+    !matches!(overlay, Overlay::None | Overlay::CopyFields)
 }
 
 fn sheet(state: &State, display_scale: f32) -> El {

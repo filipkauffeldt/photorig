@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use cull_ingest::{IngestFilters, IngestPlan, Layout, TemplateError};
 use cull_meta::{CodeReplacementSet, FieldMode, MetaError, MetadataTemplate, load_template};
 
+use crate::error::describe;
+use crate::problem::Problem;
 use crate::settings::Settings;
 
 const PREVIEW_LONG_EDGE: u32 = 640;
@@ -36,6 +38,16 @@ pub(crate) enum OrderError {
     CreateDestination(#[source] std::io::Error),
     #[error("Cannot start ingest")]
     Engine(#[source] crate::error::AppError),
+}
+
+impl OrderError {
+    pub(crate) fn problem(&self) -> Problem {
+        let summary = match self {
+            Self::Template(_) => "Invalid template".to_owned(),
+            named => named.to_string(),
+        };
+        Problem::new(summary, describe(self))
+    }
 }
 
 impl IngestOrder {

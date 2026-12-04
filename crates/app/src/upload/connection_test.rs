@@ -6,6 +6,8 @@ use cull_transfer::{
     test_connection_with_known_hosts,
 };
 
+use crate::problem::Problem;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TrustAction {
     PinCertificate,
@@ -27,7 +29,7 @@ pub(crate) struct TrustPrompt {
 pub(crate) enum TestOutcome {
     Connected { host_key: Option<ServerIdentity> },
     Untrusted(TrustPrompt),
-    Failed(String),
+    Failed(Problem),
 }
 
 pub(crate) fn run_connection_test(
@@ -56,7 +58,7 @@ pub(crate) fn outcome_of_failure(
 ) -> TestOutcome {
     eprintln!("connection test: {error}");
     let Some(problem) = error.trust_problem() else {
-        return TestOutcome::Failed(terse_reason(error));
+        return TestOutcome::Failed(failure_problem(error));
     };
     match error {
         TransferError::HostKeyChanged {
@@ -82,19 +84,25 @@ pub(crate) fn outcome_of_failure(
                 identity,
                 action: TrustAction::PinCertificate,
             }),
-            Err(fetch_failure) => TestOutcome::Failed(terse_reason(&fetch_failure)),
+            Err(fetch_failure) => TestOutcome::Failed(failure_problem(&fetch_failure)),
         },
     }
 }
 
-pub(crate) fn terse_reason(error: &TransferError) -> String {
+pub(crate) fn failure_problem(error: &TransferError) -> Problem {
+    Problem::new(failure_summary(error), error.to_string())
+}
+
+fn failure_summary(error: &TransferError) -> &'static str {
     match error {
-        TransferError::KeychainPasswordMissing { .. } => "Password not saved".to_owned(),
-        TransferError::KeychainUnavailable { .. } => "Keychain unavailable".to_owned(),
-        TransferError::CertificateNotTrusted { .. } => "Certificate not trusted".to_owned(),
-        TransferError::PinnedCertificateMismatch { .. } => "Certificate changed".to_owned(),
-        TransferError::HostKeyChanged { .. } => "Host key changed".to_owned(),
-        other => other.to_string(),
+        TransferError::KeychainPasswordMissing { .. } => "Password not saved",
+        TransferError::KeychainUnavailable { .. } => "Keychain unavailable",
+        TransferError::CertificateNotTrusted { .. } => "Certificate not trusted",
+        TransferError::PinnedCertificateMismatch { .. } => "Certificate changed",
+        TransferError::HostKeyChanged { .. } => "Host key changed",
+        TransferError::LoginRefused { .. } => "Login refused",
+        TransferError::HostUnreachable { .. } => "Host unreachable",
+        _ => "Connection failed",
     }
 }
 
@@ -207,14 +215,17 @@ mod tests {
     }
 
     #[test]
-    fn other_failures_stay_failures_in_terse_words() {
+    fn other_failures_read_short_and_keep_the_whole_error() {
         let error = TransferError::KeychainPasswordMissing {
             account: "preset-id".into(),
         };
 
         let outcome = outcome_of_failure(&error, &destination(), || unreachable!());
 
-        assert_eq!(outcome, TestOutcome::Failed("Password not saved".into()));
+        assert_eq!(
+            outcome,
+            TestOutcome::Failed(Problem::new("Password not saved", error.to_string()))
+        );
     }
 
     #[test]
@@ -231,7 +242,10 @@ mod tests {
 
         assert_eq!(
             outcome,
-            TestOutcome::Failed("host unreachable: ftp.example".into())
+            TestOutcome::Failed(Problem::new(
+                "Host unreachable",
+                "host unreachable: ftp.example"
+            ))
         );
     }
 }
