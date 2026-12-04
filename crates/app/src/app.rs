@@ -15,6 +15,11 @@ use crate::voice_memo::Speaker;
 use crate::{scenes, theme, view};
 
 pub(crate) const WINDOW: (f32, f32) = (1440.0, 900.0);
+const WINDOW_TITLE: &str = if cfg!(debug_assertions) {
+    "Culling Experiment"
+} else {
+    "Cull"
+};
 const SYNTHETIC_FOLDER: &str = "2026-12-01 Match day";
 
 pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
@@ -26,7 +31,7 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         scenes: scenes::SCENES,
         fonts: theme::FONTS,
         families: theme::FAMILIES,
-        ..AppSpec::new("Culling Experiment", WINDOW, state_is_built_by_init, render)
+        ..AppSpec::new(WINDOW_TITLE, WINDOW, state_is_built_by_init, render)
     };
     // Capture: a clicked cell takes focus and would otherwise swallow Return, Tab and arrows.
     Ok(App::new(spec)

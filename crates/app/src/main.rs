@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod action_names;
 mod app;
 mod bench;
@@ -58,6 +60,16 @@ fn run() -> Result<(), AppError> {
         return bench::run(&options);
     }
     send::remove_leftovers_from_a_previous_run();
+    use_executable_icon_for_windows();
     app::build(&options)?.run();
     Ok(())
 }
+
+#[cfg(windows)]
+fn use_executable_icon_for_windows() {
+    const EXECUTABLE_ICON_RESOURCE_ID: u16 = 1;
+    rune::set_app_icon_resource(EXECUTABLE_ICON_RESOURCE_ID);
+}
+
+#[cfg(not(windows))]
+fn use_executable_icon_for_windows() {}
