@@ -15,21 +15,41 @@ pub(crate) fn same_folder(left: &Path, right: &Path) -> bool {
     comparison_key(left) == comparison_key(right)
 }
 
-pub(crate) fn names_below(ancestor: &Path, folder: &Path) -> Option<Vec<String>> {
-    let (above, is_windows_above) = names_from_the_root(ancestor);
-    let (mut below, is_windows_below) = names_from_the_root(folder);
-    if is_windows_above != is_windows_below || below.len() <= above.len() {
-        return None;
+pub(crate) struct NamesFromTheRoot {
+    as_spelled: Vec<String>,
+    as_compared: Vec<String>,
+    is_windows: bool,
+}
+
+impl NamesFromTheRoot {
+    pub(crate) fn of(folder: &Path) -> Self {
+        let plain = cull_core::path::without_verbatim_prefix(folder);
+        let text = plain.to_string_lossy();
+        let trimmed = without_trailing_separators(&text);
+        let is_windows = is_windows_style(trimmed);
+        let separators: &[char] = match is_windows {
+            true => &['/', '\\'],
+            false => &['/'],
+        };
+        let as_spelled: Vec<String> = trimmed.split(separators).map(str::to_owned).collect();
+        let as_compared = match is_windows {
+            true => as_spelled.iter().map(|name| name.to_lowercase()).collect(),
+            false => as_spelled.clone(),
+        };
+        Self {
+            as_spelled,
+            as_compared,
+            is_windows,
+        }
     }
-    let same_name = |upper: &String, lower: &String| match is_windows_below {
-        true => upper.to_lowercase() == lower.to_lowercase(),
-        false => upper == lower,
-    };
-    let is_inside = above
-        .iter()
-        .zip(&below)
-        .all(|(upper, lower)| same_name(upper, lower));
-    is_inside.then(|| below.split_off(above.len()))
+
+    pub(crate) fn below(&self, ancestor: &Self) -> Option<&[String]> {
+        let depth_of_the_ancestor = ancestor.as_compared.len();
+        let is_inside = self.is_windows == ancestor.is_windows
+            && self.as_compared.len() > depth_of_the_ancestor
+            && self.as_compared.starts_with(&ancestor.as_compared);
+        is_inside.then(|| &self.as_spelled[depth_of_the_ancestor..])
+    }
 }
 
 pub(crate) fn without_duplicates(folders: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
@@ -59,19 +79,6 @@ fn comparison_key(path: &Path) -> String {
         true => trimmed.replace('/', r"\").to_lowercase(),
         false => trimmed.to_owned(),
     }
-}
-
-fn names_from_the_root(path: &Path) -> (Vec<String>, bool) {
-    let plain = cull_core::path::without_verbatim_prefix(path);
-    let text = plain.to_string_lossy();
-    let trimmed = without_trailing_separators(&text);
-    let is_windows = is_windows_style(trimmed);
-    let separators: &[char] = match is_windows {
-        true => &['/', '\\'],
-        false => &['/'],
-    };
-    let names = trimmed.split(separators).map(str::to_owned).collect();
-    (names, is_windows)
 }
 
 fn without_trailing_separators(text: &str) -> &str {
@@ -143,7 +150,9 @@ mod tests {
     }
 
     fn below(ancestor: &str, folder: &str) -> Option<Vec<String>> {
-        names_below(Path::new(ancestor), Path::new(folder))
+        NamesFromTheRoot::of(Path::new(folder))
+            .below(&NamesFromTheRoot::of(Path::new(ancestor)))
+            .map(<[String]>::to_vec)
     }
 
     #[test]
