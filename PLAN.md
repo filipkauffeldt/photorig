@@ -66,10 +66,10 @@ view). Match them.
   Generous gutters. Caption line under each image: filename in mono (dim; bright when selected),
   stars, label dot, tag square. Selection is a 2 px white outline with a 3 px offset. Files
   still copying show as plain raised placeholders labelled "copying".
-- **Scrolling in single view moves through the photos** at Fit: wheel down / right = next,
-  up / left = previous, one photo per notch (trackpad deltas accumulate to a threshold so a
-  flick doesn't skip ten). When zoomed in, the wheel pans instead. Filmstrip wheel scrolls the
-  strip.
+- **Scrolling in single view moves through the photos**: wheel down / right = next,
+  up / left = previous, one photo per notch, at Fit and zoomed (zoomed, the next photo keeps the
+  zoom and spot). Trackpad deltas accumulate to a threshold at Fit so a flick doesn't skip ten;
+  zoomed, the trackpad pans. Drag pans. Filmstrip wheel scrolls the strip.
 - **Voice memos:** a photo with a memo shows a small speaker mark on its cell and filmstrip
   frame. In single view a play button (and a remappable key) plays it; playback never blocks
   culling.

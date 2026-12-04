@@ -277,7 +277,6 @@ impl State {
         }
     }
 
-    // The next photo of a burst keeps its zoom while its own full decode is still running.
     fn full_size_or_expected(&self, index: usize) -> Option<(u32, u32)> {
         let image = self.loupe.images.get(&index)?;
         image.full_size.or_else(|| {
