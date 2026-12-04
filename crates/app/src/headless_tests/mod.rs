@@ -1,5 +1,6 @@
 mod camera_data;
 mod capture_time;
+mod chrome_layout;
 mod crop;
 mod culling;
 mod destinations;
