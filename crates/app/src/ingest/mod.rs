@@ -2,6 +2,8 @@ mod arrivals;
 mod available;
 mod eject;
 mod engine;
+mod estimate;
+mod free_space;
 mod inbox;
 mod landing;
 mod media;
@@ -12,11 +14,11 @@ mod timing_log;
 mod watch;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cull_core::CardId;
-use cull_ingest::CardWatcher;
+use cull_ingest::{CardWatcher, IngestHistory};
 use rune::{TextEdit, Waker};
 
 use crate::state::State;
@@ -26,6 +28,8 @@ pub(crate) use available::{AvailableCard, AvailableCards, CardOrigin};
 pub(crate) use eject::{EjectError, eject_card};
 #[cfg(test)]
 pub(crate) use engine::WriterWrapper;
+pub(crate) use estimate::{AmountToCopy, amount_to_copy};
+pub(crate) use free_space::{free_space_note, measure_free_space_in_background};
 pub(crate) use inbox::{Inbox, IngestMessage};
 pub(crate) use landing::first_file_landing_line;
 pub(crate) use media::{Media, media_mounted_at};
@@ -57,6 +61,7 @@ pub(crate) struct IngestState {
     pub(crate) destination_of_card: HashMap<CardId, PathBuf>,
     pub(crate) follows_arrivals: bool,
     pub(crate) ejecting: HashSet<CardId>,
+    pub(crate) free_space: HashMap<PathBuf, u64>,
     pub(crate) problem: Option<String>,
     pub(crate) watches_volumes: bool,
     pub(crate) inbox: Inbox,
@@ -72,6 +77,27 @@ pub(crate) struct IngestState {
 impl IngestState {
     pub(crate) fn use_ledger(&mut self, ledger: Option<PathBuf>) {
         self.ledger = ledger;
+    }
+
+    pub(crate) fn history_of(&self, destination: Option<&Path>) -> Option<IngestHistory> {
+        Some(IngestHistory {
+            ledger_path: self.ledger.clone()?,
+            destination: destination?.to_owned(),
+        })
+    }
+
+    pub(crate) fn sources_to_copy(&self) -> impl Iterator<Item = &AvailableCard> {
+        self.available
+            .all()
+            .iter()
+            .filter(|known| known.checked && !self.is_copying(known.card.id()))
+    }
+
+    pub(crate) fn record_free_space(&mut self, folder: PathBuf, available: Option<u64>) {
+        match available {
+            Some(bytes) => self.free_space.insert(folder, bytes),
+            None => self.free_space.remove(&folder),
+        };
     }
 
     pub(crate) fn use_timing_log_folder(&mut self, folder: Option<PathBuf>) {

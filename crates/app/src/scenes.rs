@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
-use cull_ingest::{Card, CardFileCount, CardSurvey, survey_card};
+use cull_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
 use cull_meta::{Crop, FieldName};
 use cull_preview::{FocusArea, FocusPoints};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
@@ -317,8 +317,10 @@ fn show_pasted_toast(state: &mut State) {
 }
 
 fn show_ingest_sheet(state: &mut State) {
-    state.settings.ingest.destination = Some("/home/alex/Pictures/2026-12-01 Match day".into());
-    state.settings.ingest.backup = Some("/mnt/backup/2026-12-01".into());
+    let destination = std::path::PathBuf::from("/home/alex/Pictures/2026-12-01 Match day");
+    let backup = std::path::PathBuf::from("/mnt/backup/2026-12-01");
+    state.settings.ingest.destination = Some(destination.clone());
+    state.settings.ingest.backup = Some(backup.clone());
     state.settings.ingest.rename = true;
     state.settings.ingest.file_name_template = "{date:%Y%m%d}_{seq}".into();
     state.settings.ingest.file_types = IngestFileTypes::Raw;
@@ -328,7 +330,6 @@ fn show_ingest_sheet(state: &mut State) {
     state.settings.ingest.rename = false;
     let mounted = Card::open(&scene_card_folder_with_a_photo("NIKON D5", "_DSC8359.NEF")).unwrap();
     let added = Card::open(&scene_card_folder("match day raw")).unwrap();
-    let mounted_id = mounted.id();
     let added_id = added.id();
     state
         .ingest
@@ -338,30 +339,51 @@ fn show_ingest_sheet(state: &mut State) {
         .ingest
         .available
         .add(added, Media::Folder, CardOrigin::AddedFolder);
-    let first_file = survey_card(&mounted, &state.settings.ingest.ingest_filters())
+    record_sample_surveys(state, &mounted, added_id);
+    state.ingest.free_space.extend([
+        (destination, tenths_of_gigabytes(12_288)),
+        (backup, tenths_of_gigabytes(98)),
+    ]);
+    show_ingest_sheet_keeping_the_sample_figures(state);
+}
+
+fn show_ingest_sheet_keeping_the_sample_figures(state: &mut State) {
+    state.reset_ingest_form();
+    state.overlay = Overlay::Ingest;
+}
+
+fn record_sample_surveys(state: &mut State, mounted: &Card, added: CardId) {
+    let first_file = survey_card(mounted, None)
         .unwrap()
-        .first_file;
-    state.ingest.available.record_survey(
-        mounted_id,
-        CardSurvey {
-            count: CardFileCount {
-                total: 412,
-                kept: 412,
-            },
-            first_file,
-        },
-    );
-    state.ingest.available.record_survey(
-        added_id,
-        CardSurvey {
-            count: CardFileCount {
-                total: 235,
-                kept: 120,
-            },
-            first_file: None,
-        },
-    );
-    state.open_ingest_sheet();
+        .first_file(&state.settings.ingest.ingest_filters())
+        .cloned();
+    let mut mounted_shots = sample_shots(ShotKind::Raw, 412, tenths_of_gigabytes(106));
+    mounted_shots[0].first_file = first_file;
+    let added_shots = [
+        sample_shots(ShotKind::Raw, 120, tenths_of_gigabytes(31)),
+        sample_shots(ShotKind::Jpeg, 115, tenths_of_gigabytes(9)),
+    ]
+    .concat();
+    for (card, shots) in [(mounted.id(), mounted_shots), (added, added_shots)] {
+        let survey = CardSurvey::of_shots_in_filename_order(shots);
+        state.ingest.available.record_survey(card, survey);
+    }
+}
+
+fn sample_shots(kind: ShotKind, count: u32, total_bytes: u64) -> Vec<SurveyedShot> {
+    let shot = SurveyedShot {
+        kind,
+        locked: false,
+        already_ingested: false,
+        files: 1,
+        bytes: total_bytes / u64::from(count),
+        first_file: None,
+    };
+    vec![shot; count as usize]
+}
+
+fn tenths_of_gigabytes(tenths: u64) -> u64 {
+    tenths * (1 << 30) / 10
 }
 
 fn scene_card_folder(name: &str) -> std::path::PathBuf {

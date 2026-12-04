@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use cull_ingest::{Card, survey_card};
+use cull_core::CardId;
+use cull_ingest::{Card, CardSurvey, survey_card};
 use rune::{FileDialogOptions, TextEdit, Tx};
 
 use super::{Overlay, State, ViewMode, canonical};
 use crate::ingest::{
-    CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, Media, OrderError,
-    media_mounted_at,
+    AmountToCopy, CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, Media, OrderError,
+    amount_to_copy, measure_free_space_in_background, media_mounted_at,
 };
 use crate::settings::{IngestFileTypes, IngestLocks};
 
@@ -24,6 +25,8 @@ impl State {
         self.ingest.problem = None;
         self.ingest.watch_volumes_once();
         self.overlay = Overlay::Ingest;
+        self.survey_cards_on_the_sheet();
+        self.measure_free_space_of_chosen_folders();
     }
 
     pub(crate) fn reset_ingest_form(&mut self) {
@@ -42,11 +45,15 @@ impl State {
 
     pub(crate) fn set_ingest_path(&mut self, which: IngestPath, path: Option<PathBuf>) {
         match which {
-            IngestPath::Destination => self.settings.ingest.destination = path,
+            IngestPath::Destination => {
+                self.settings.ingest.destination = path;
+                self.survey_cards_on_the_sheet();
+            }
             IngestPath::Backup => self.settings.ingest.backup = path,
             IngestPath::Template => return self.set_active_template_from_ingest(path),
         }
         self.save_ingest_settings();
+        self.measure_free_space_of_chosen_folders();
     }
 
     fn set_active_template_from_ingest(&mut self, path: Option<PathBuf>) {
@@ -84,7 +91,6 @@ impl State {
         }
         self.settings.ingest.file_types = file_types;
         self.save_ingest_settings();
-        self.survey_cards_on_the_sheet();
     }
 
     pub(crate) fn set_ingest_locks(&mut self, locks: IngestLocks) {
@@ -93,7 +99,6 @@ impl State {
         }
         self.settings.ingest.locks = locks;
         self.save_ingest_settings();
-        self.survey_cards_on_the_sheet();
     }
 
     fn save_ingest_settings(&mut self) {
@@ -136,7 +141,7 @@ impl State {
         }
     }
 
-    pub(crate) fn remove_card_folder(&mut self, card: cull_core::CardId) {
+    pub(crate) fn remove_card_folder(&mut self, card: CardId) {
         self.ingest.available.remove_added_folder(card);
     }
 
@@ -148,9 +153,11 @@ impl State {
     }
 
     pub(crate) fn refresh_cards(&mut self) {
-        for card in self.cards_on_the_sheet() {
-            self.survey_card_in_background(&card);
-        }
+        self.survey_cards_on_the_sheet();
+        self.detect_cards_in_background();
+    }
+
+    fn detect_cards_in_background(&mut self) {
         let post = self.ingest.inbox.post();
         let detect_cards = std::thread::Builder::new()
             .name("card-detect".into())
@@ -173,29 +180,44 @@ impl State {
     }
 
     fn survey_cards_on_the_sheet(&mut self) {
-        for card in self.cards_on_the_sheet() {
+        for card in self.cards_free_to_survey() {
             self.survey_card_in_background(&card);
         }
     }
 
-    fn cards_on_the_sheet(&self) -> Vec<Card> {
+    pub(super) fn survey_finished_card_if_on_the_open_sheet(&mut self, card: CardId) {
+        if self.overlay != Overlay::Ingest {
+            return;
+        }
+        let finished = self.cards_free_to_survey();
+        if let Some(finished) = finished.iter().find(|known| known.id() == card) {
+            self.survey_card_in_background(finished);
+        }
+    }
+
+    fn cards_free_to_survey(&self) -> Vec<Card> {
         self.ingest
             .available
             .all()
             .iter()
             .map(|known| known.card.clone())
+            .filter(|card| {
+                !self.ingest.is_copying(card.id()) && !self.ingest.ejecting.contains(&card.id())
+            })
             .collect()
     }
 
     fn survey_card_in_background(&mut self, card: &Card) {
-        let filters = self.settings.ingest.ingest_filters();
+        let destination = self.settings.ingest.destination.clone();
+        let history = self.ingest.history_of(destination.as_deref());
         let post = self.ingest.inbox.post();
         let card = card.clone();
         let surveying = std::thread::Builder::new()
             .name("card-survey".into())
-            .spawn(move || match survey_card(&card, &filters) {
+            .spawn(move || match survey_card(&card, history.as_ref()) {
                 Ok(survey) => post.send(IngestMessage::CardSurveyed {
                     card: card.id(),
+                    destination,
                     survey,
                 }),
                 Err(error) => eprintln!("card survey: {}", error),
@@ -205,12 +227,32 @@ impl State {
         }
     }
 
+    pub(super) fn record_survey_for(
+        &mut self,
+        card: CardId,
+        destination: Option<&Path>,
+        survey: CardSurvey,
+    ) {
+        if self.settings.ingest.destination.as_deref() == destination {
+            self.ingest.available.record_survey(card, survey);
+        }
+    }
+
+    fn measure_free_space_of_chosen_folders(&self) {
+        let chosen = &self.settings.ingest;
+        for folder in chosen.destination.iter().chain(&chosen.backup) {
+            measure_free_space_in_background(folder.clone(), self.ingest.inbox.post());
+        }
+    }
+
+    pub(crate) fn amount_to_copy(&self) -> Option<AmountToCopy> {
+        let filters = self.settings.ingest.ingest_filters();
+        amount_to_copy(self.ingest.sources_to_copy(), &filters)
+    }
+
     pub(crate) fn cards_to_ingest(&self) -> Vec<Card> {
         self.ingest
-            .available
-            .all()
-            .iter()
-            .filter(|known| known.checked && !self.ingest.is_copying(known.card.id()))
+            .sources_to_copy()
             .map(|known| known.card.clone())
             .collect()
     }

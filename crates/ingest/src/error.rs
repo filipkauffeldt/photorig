@@ -33,6 +33,10 @@ pub enum IngestError {
     Metadata(String),
     #[error("ingest ledger: {0}")]
     Ledger(#[from] rusqlite::Error),
+    #[error("no folder on the way to {} exists", .0.display())]
+    NoExistingFolder(PathBuf),
+    #[error("cannot tell the free space at {}: {source}", path.display())]
+    FreeSpace { path: PathBuf, source: io::Error },
     #[error("cannot create the ledger folder {}: {source}", path.display())]
     LedgerFolder { path: PathBuf, source: io::Error },
 }

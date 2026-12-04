@@ -11,7 +11,7 @@ pub(crate) fn first_file_landing_line(state: &State) -> Option<String> {
         .all()
         .iter()
         .filter(|known| known.checked)
-        .find_map(|known| known.first_file.as_ref())?;
+        .find_map(|known| known.first_file(&order.filters))?;
     let landing = first_file.destination_in(&order.layout, &order.destination);
     Some(landing_line(&order.destination, &landing))
 }

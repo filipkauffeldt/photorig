@@ -212,7 +212,7 @@ fn destination_roots(plan: &IngestPlan) -> Result<Vec<PathBuf>, IngestError> {
     Ok(std::iter::once(primary).chain(backup).collect())
 }
 
-fn resolved_path(folder: &Path) -> Result<PathBuf, IngestError> {
+pub(crate) fn resolved_path(folder: &Path) -> Result<PathBuf, IngestError> {
     let absolute = path::absolute(folder).map_err(|source| IngestError::WriteDestination {
         path: folder.to_owned(),
         source,
@@ -262,7 +262,7 @@ fn pending_shots(
         .collect()
 }
 
-fn file_keys(card: &Card, shot: &Shot) -> Vec<FileKey> {
+pub(crate) fn file_keys(card: &Card, shot: &Shot) -> Vec<FileKey> {
     shot.files()
         .map(|file| FileKey::new(card.identity(), file))
         .collect()
