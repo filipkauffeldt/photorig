@@ -8,6 +8,7 @@ use crate::theme::{colors, size, space, type_};
 
 pub(super) fn mark_filters(state: &State) -> El {
     row()
+        .key("mark-filters")
         .gap(space::XL)
         .center_y()
         .child(tag_options(state))

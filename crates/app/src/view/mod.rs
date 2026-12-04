@@ -66,6 +66,13 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .children(problem::problem_details_layer(state))
 }
 
+fn greyed_out_without_photos(control: El, state: &State) -> El {
+    match state.has_photos() {
+        true => control,
+        false => control.inert().opacity(size::DISABLED),
+    }
+}
+
 fn sidebar_handle(state: &State) -> Option<El> {
     let seam = state.panel_length(PanelEdge::Sidebar);
     let handle = resize_handle(PanelEdge::Sidebar).pin(

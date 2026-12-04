@@ -264,6 +264,10 @@ impl State {
         self.image_count() - self.placeholders.withdrawn_count()
     }
 
+    pub(crate) fn has_photos(&self) -> bool {
+        self.photo_count() > 0
+    }
+
     pub(crate) fn is_single_view(&self) -> bool {
         matches!(self.view_mode, ViewMode::Single { .. })
     }

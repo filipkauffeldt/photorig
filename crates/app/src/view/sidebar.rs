@@ -4,6 +4,7 @@ use rune::{El, Icon, Span, Tx, col, el, icon, rich, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
+use super::greyed_out_without_photos;
 use super::marks::grouped_thousands;
 use super::{cards, uploads_list};
 use crate::folder_identity::same_folder;
@@ -66,7 +67,7 @@ fn navigation(state: &State) -> [El; 3] {
     );
     [
         highlighted(ingest, state.overlay == Overlay::Ingest),
-        highlighted(search, state.search.open),
+        greyed_out_without_photos(highlighted(search, state.search.open), state),
         uploads_row(state),
     ]
 }

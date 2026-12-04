@@ -6,6 +6,7 @@ use rune_kit::{
 };
 use rune_theme_opencode::icons;
 
+use super::greyed_out_without_photos;
 use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
 use super::sidebar::sidebar_toggle;
@@ -24,10 +25,15 @@ pub(super) fn sheet_header(state: &State) -> El {
         .center_y()
         .children((!state.settings.panels.sidebar).then(sidebar_toggle))
         .child(title_area(state))
-        .child(mark_filters(state))
-        .child(sort_button(state))
-        .child(view_switcher(state))
-        .child(metadata_toggle(state))
+        .children(
+            [
+                mark_filters(state),
+                sort_button(state),
+                view_switcher(state),
+                metadata_toggle(state),
+            ]
+            .map(|control| greyed_out_without_photos(control, state)),
+        )
 }
 
 fn title_area(state: &State) -> El {

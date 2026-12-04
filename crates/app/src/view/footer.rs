@@ -3,6 +3,7 @@ use rune::{El, Tx, el, icon, row, spacer, text};
 use rune_kit::{ControlSize, Slider};
 use rune_theme_opencode::icons;
 
+use super::greyed_out_without_photos;
 use super::marks::{grouped_thousands, tag_square};
 use crate::settings::ThumbnailsPerRow;
 use crate::state::{State, ViewMode};
@@ -18,7 +19,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .px(size::SHEET_PAD)
         .gap(space::XL)
         .center_y()
-        .children(folder_glyph(state))
+        .child(folder_glyph())
         .child(
             footer_text(state.folder.display_path.clone())
                 .shrink()
@@ -27,12 +28,16 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .children(keymap_error.map(|error| error.color(colors().text)))
         .child(spacer())
         .child(photo_counts(state))
-        .child(auto_advance_toggle(state))
-        .child(view_control(state))
+        .children(
+            [auto_advance_toggle(state), view_control(state)]
+                .map(|control| greyed_out_without_photos(control, state)),
+        )
 }
 
-fn folder_glyph(state: &State) -> Option<El> {
-    (!state.library_is_empty()).then(|| icon(&icons::FOLDER, size::ICON).color(colors().dim))
+fn folder_glyph() -> El {
+    icon(&icons::FOLDER, size::ICON)
+        .key("footer-folder")
+        .color(colors().dim)
 }
 
 fn footer_text(content: String) -> El {
