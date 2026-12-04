@@ -167,6 +167,16 @@ pub(crate) fn field_kit() -> &'static Kit {
     &KIT
 }
 
+pub(crate) fn quiet_kit() -> &'static Kit {
+    static KIT: LazyLock<Kit> = LazyLock::new(|| {
+        let mut quiet = kit().clone();
+        quiet.c.text_base = colors().muted;
+        quiet.ty.ui_medium = type_::SECONDARY;
+        quiet
+    });
+    &KIT
+}
+
 pub(crate) mod size {
     pub(crate) const INSET: f32 = 8.0;
     pub(crate) const HANDLE: f32 = 7.0;
@@ -239,6 +249,10 @@ pub(crate) mod size {
     pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
     pub(crate) const SHIFT_DIALOG: f32 = 520.0;
     pub(crate) const TEMPLATE_DIALOG: f32 = 440.0;
+    pub(crate) const TEMPLATE_EDITOR: (f32, f32) = (780.0, 560.0);
+    pub(crate) const TEMPLATE_CHECKBOX: f32 = 16.0;
+    pub(crate) const TEMPLATE_LABEL: f32 = 104.0;
+    pub(crate) const TEMPLATE_MODE: f32 = 88.0;
     pub(crate) const COPY_FIELDS_POPOVER: f32 = 230.0;
     pub(crate) const DIALOG_TABS: f32 = 172.0;
     pub(crate) const SWITCHER_CARD: f32 = 148.0;

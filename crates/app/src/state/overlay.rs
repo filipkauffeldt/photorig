@@ -30,6 +30,7 @@ pub(crate) enum Overlay {
     Export,
     CopyFields,
     TemplatePicker,
+    TemplateEditor,
     FolderSwitcher,
 }
 

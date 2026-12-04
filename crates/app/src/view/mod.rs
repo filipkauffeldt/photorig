@@ -1,4 +1,5 @@
 mod cards;
+mod chips;
 mod compare;
 mod context_menu;
 mod copy_fields;
@@ -25,6 +26,7 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod single;
+mod template_editor;
 mod template_picker;
 mod toast;
 mod upload_dialog;
@@ -61,6 +63,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .children(overlay)
         .children(context_menu::photo_menu_layer(state))
         .children(context_menu::folder_menu_layer(state))
+        .children(context_menu::template_menu_layer(state))
         .children(popups)
         .children(toast::toast(state))
         .children(problem::problem_details_layer(state))
@@ -98,6 +101,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
         Overlay::Export => export::export_dialog(state),
         Overlay::TemplatePicker => template_picker::template_dialog(state),
+        Overlay::TemplateEditor => template_editor::editor_dialog(state, popups),
         Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),
     };
     let scrim = el()
@@ -105,12 +109,15 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(colors().scrim)
         .center()
-        .child(
-            dialog
-                .child(dialog_corner())
-                .modal(true, |state: &mut State| state.close_overlay()),
-        );
+        .child(dialog.child(dialog_corner()).modal_tx(true, dismiss_dialog));
     Some(scrim)
+}
+
+fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
+    match state.overlay {
+        Overlay::TemplateEditor => state.close_template_editor_asking_about_changes(transaction),
+        _ => state.close_overlay(),
+    }
 }
 
 const DIALOG_CORNER: &str = "dialog-corner";

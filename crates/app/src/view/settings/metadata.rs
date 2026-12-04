@@ -52,6 +52,13 @@ fn template_choice(state: &State) -> El {
         })
         .build(kit())
         .key("template-browse");
+    let edit = browse_button("Edit")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.edit_active_template(transaction);
+        })
+        .build(kit())
+        .key("template-edit");
     row()
         .grow(1.0)
         .min_w(0.0)
@@ -59,6 +66,7 @@ fn template_choice(state: &State) -> El {
         .center_y()
         .child(template_text(template).key("template-path"))
         .children(clear)
+        .child(edit)
         .child(browse)
 }
 

@@ -22,6 +22,7 @@ pub(crate) use context::{
 };
 pub(crate) use edited_photos::{EditedPhotos, Marks, MetadataError, TemplatedWrite, Written};
 pub(crate) use editor::FieldEditor;
+pub(crate) use field::comma_separated;
 pub(crate) use field::{
     Field, differs_from_template, field_label, field_slug, field_text, is_multiline,
     set_field_from_text,

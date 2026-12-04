@@ -74,6 +74,14 @@ impl State {
         self.folder_menu = None;
     }
 
+    pub(crate) fn open_template_menu(&mut self, press: PointerPress) {
+        self.template_menu = Some((press.x, press.y));
+    }
+
+    pub(crate) fn close_template_menu(&mut self) {
+        self.template_menu = None;
+    }
+
     pub(crate) fn folder_menu_target(&self) -> Option<FolderRow> {
         let menu = self.folder_menu.as_ref()?;
         self.recent_folders.get(menu.position).cloned()

@@ -23,6 +23,7 @@ mod scaling;
 mod selection;
 mod settings;
 mod startup;
+mod template_editor;
 mod upload;
 mod views;
 mod zoom;

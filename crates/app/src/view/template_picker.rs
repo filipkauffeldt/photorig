@@ -2,7 +2,7 @@ use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::settings::ApplyMode;
-use crate::state::{State, TemplateChoice, TemplatePickerPurpose, TemplateSource};
+use crate::state::{EditorStep, State, TemplateChoice, TemplatePickerPurpose, TemplateSource};
 use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -76,6 +76,15 @@ fn choices(state: &State) -> El {
 }
 
 fn choice_row(position: usize, choice: &TemplateChoice) -> El {
+    row()
+        .w_full()
+        .gap(space::S)
+        .center_y()
+        .child(chosen_by_pressing(position, choice))
+        .child(edit_button(position, choice))
+}
+
+fn chosen_by_pressing(position: usize, choice: &TemplateChoice) -> El {
     let path = choice.path.clone();
     let place = match choice.source {
         TemplateSource::Saved => "Saved",
@@ -83,7 +92,8 @@ fn choice_row(position: usize, choice: &TemplateChoice) -> El {
     };
     row()
         .key(format!("template{position}"))
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .h(size::CARD_ROW)
         .px(space::L)
         .gap(space::L)
@@ -106,7 +116,27 @@ fn choice_row(position: usize, choice: &TemplateChoice) -> El {
         })
 }
 
+fn edit_button(position: usize, choice: &TemplateChoice) -> El {
+    let path = choice.path.clone();
+    Button::new("Edit")
+        .variant(ButtonVariant::Ghost)
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.edit_template(EditorStep::Open(path.clone()), transaction);
+        })
+        .build(kit())
+        .key(format!("template-edit{position}"))
+}
+
 fn browse_row() -> El {
+    let new = Button::new("New")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.edit_template(EditorStep::New, transaction);
+        })
+        .build(kit())
+        .key("template-new");
     let browse = Button::new("Browse…")
         .variant(ButtonVariant::Neutral)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
@@ -115,5 +145,5 @@ fn browse_row() -> El {
         })
         .build(kit())
         .key("template-browse-file");
-    row().w_full().child(browse)
+    row().w_full().gap(space::M).child(new).child(browse)
 }

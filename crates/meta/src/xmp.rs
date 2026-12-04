@@ -205,10 +205,11 @@ const FIELD_PROPERTIES: [FieldProperty; 23] = [
     },
 ];
 
-const RATING_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Rating");
-const LABEL_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Label");
-const TAGGED_PROPERTY: PropertySpec = simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "Tagged");
-const CONTACT_INFO_PROPERTY: PropertySpec =
+pub(crate) const RATING_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Rating");
+pub(crate) const LABEL_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Label");
+pub(crate) const TAGGED_PROPERTY: PropertySpec =
+    simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "Tagged");
+pub(crate) const CONTACT_INFO_PROPERTY: PropertySpec =
     simple(IPTC_CORE_NAMESPACE, "Iptc4xmpCore", "CreatorContactInfo");
 const ORIENTATION_PROPERTY: PropertySpec = simple(TIFF_NAMESPACE, "tiff", "Orientation");
 
@@ -435,36 +436,6 @@ fn tagged_of(document: &XmlElement) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PhotomechanicMarks {
-    pub rating: Option<u8>,
-    pub label: Option<ColorLabel>,
-    pub tagged: Option<bool>,
-}
-
-pub(crate) fn photomechanic_marks_to_apply(
-    document: &XmlElement,
-    metadata: &PhotoMetadata,
-) -> PhotomechanicMarks {
-    PhotomechanicMarks {
-        rating: (metadata.rating.0 > 0 && apply_flag_is_enabled(document, "RatingApply"))
-            .then_some(metadata.rating.0),
-        label: metadata
-            .label
-            .filter(|_| apply_flag_is_enabled(document, "ColorClassApply")),
-        tagged: (metadata.tagged && apply_flag_is_enabled(document, "TagApply"))
-            .then_some(metadata.tagged),
-    }
-}
-
-fn apply_flag_is_enabled(document: &XmlElement, control: &'static str) -> bool {
-    let control_property = simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", control);
-    property_texts(document, control_property)
-        .first()
-        .map(|text| !matches!(text.trim().to_lowercase().as_str(), "false" | "0"))
-        .unwrap_or(true)
-}
-
 pub(crate) fn preserved_creator_contact_info(document: &XmlElement) -> Option<String> {
     let contact_info = find_property_element(document, IPTC_CORE_NAMESPACE, "CreatorContactInfo")?;
     let mut fragment = contact_info.clone();
@@ -512,6 +483,36 @@ fn find_property_element<'a>(
             find_property_element(child, namespace, local)
         }
     })
+}
+
+pub(crate) fn property_of(field: FieldName) -> PropertySpec {
+    FIELD_PROPERTIES
+        .iter()
+        .find(|property| property.field == field)
+        .expect("every field has an XMP property")
+        .spec
+}
+
+pub(crate) fn has_property(element: &XmlElement, spec: PropertySpec) -> bool {
+    element
+        .attributes
+        .iter()
+        .any(|attribute| attribute_matches_spec(attribute, spec))
+        || element.child_elements().any(|child| {
+            (child.namespace == spec.namespace && child.local == spec.local)
+                || has_property(child, spec)
+        })
+}
+
+pub(crate) fn replace_property(
+    document: &mut XmlElement,
+    spec: PropertySpec,
+    texts: Option<Vec<String>>,
+) {
+    remove_property(document, spec);
+    if let Some(texts) = texts {
+        append_property(document, spec, texts);
+    }
 }
 
 fn append_property(document: &mut XmlElement, spec: PropertySpec, texts: Vec<String>) {
@@ -701,7 +702,7 @@ fn element_value_texts(element: &XmlElement) -> Vec<String> {
     items.into_iter().map(|item| item.direct_text()).collect()
 }
 
-fn color_label_name(label: ColorLabel) -> &'static str {
+pub(crate) fn color_label_name(label: ColorLabel) -> &'static str {
     match label {
         ColorLabel::Red => "Red",
         ColorLabel::Yellow => "Yellow",
