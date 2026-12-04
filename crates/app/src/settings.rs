@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use cull_meta::{FieldMode, FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::folder_identity::{plain_folder, resolved_without_duplicates, same_folder};
+use crate::folder_identity::{
+    plain_folder, resolved_without_duplicates, same_folder, without_duplicates,
+};
 use crate::send::SendOptions;
 use crate::theme::size;
 
@@ -23,8 +25,9 @@ pub(crate) struct Settings {
     pub(crate) recent_templates: Vec<PathBuf>,
     pub(crate) apply_mode: ApplyMode,
     pub(crate) recent_folders: Vec<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) last_opened_folder: Option<PathBuf>,
+    pub(crate) folders_by_recency: Vec<PathBuf>,
+    #[serde(rename = "last_opened_folder", skip_serializing)]
+    retired_last_opened_folder: Option<PathBuf>,
     pub(crate) general: General,
     pub(crate) panels: Panels,
     pub(crate) editor: ExternalEditor,
@@ -124,6 +127,7 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
             source,
         })?;
     Ok(settings
+        .with_one_recency_order()
         .with_recent_folders_deduplicated()
         .with_one_active_template())
 }
@@ -147,38 +151,64 @@ impl Settings {
     }
 
     pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
-        self.last_opened_folder = Some(plain_folder(&folder));
-        let already_listed = self
-            .recent_folders
-            .iter()
-            .any(|known| same_folder(known, &folder));
-        if already_listed {
-            return;
+        let folder = plain_folder(&folder);
+        let by_recency = self.recency_with_folder_first(&folder);
+        if !lists(&self.recent_folders, &folder) {
+            self.recent_folders.insert(0, folder);
         }
-        self.recent_folders.insert(0, plain_folder(&folder));
-        self.recent_folders.truncate(MOST_RECENT_FOLDERS);
+        self.recent_folders
+            .retain(|listed| lists(&by_recency, listed));
+        self.folders_by_recency = by_recency;
     }
 
     pub(crate) fn forget_folder(&mut self, folder: &Path) {
         self.recent_folders
             .retain(|known| !same_folder(known, folder));
-        self.last_opened_folder
-            .take_if(|last| same_folder(last, folder));
+        self.folders_by_recency
+            .retain(|known| !same_folder(known, folder));
+    }
+
+    pub(crate) fn folders_most_recently_opened_first(&self) -> Vec<PathBuf> {
+        let ranked_then_unranked = self.folders_by_recency.iter().chain(&self.recent_folders);
+        without_duplicates(ranked_then_unranked.cloned())
+            .into_iter()
+            .filter(|folder| lists(&self.recent_folders, folder))
+            .collect()
     }
 
     pub(crate) fn folder_to_reopen(&self) -> Option<&Path> {
-        let last_opened = self.last_opened_folder.as_ref();
+        let last_opened = self.folders_by_recency.first();
         last_opened
             .or_else(|| self.recent_folders.first())
             .map(PathBuf::as_path)
     }
 
+    fn recency_with_folder_first(&self, folder: &Path) -> Vec<PathBuf> {
+        let mut by_recency = self.folders_most_recently_opened_first();
+        by_recency.retain(|known| !same_folder(known, folder));
+        by_recency.insert(0, folder.to_owned());
+        by_recency.truncate(MOST_RECENT_FOLDERS);
+        by_recency
+    }
+
+    fn with_one_recency_order(mut self) -> Self {
+        if let Some(last_opened) = self.retired_last_opened_folder.take() {
+            self.folders_by_recency.insert(0, last_opened);
+        }
+        self
+    }
+
     fn with_recent_folders_deduplicated(self) -> Self {
         Self {
             recent_folders: resolved_without_duplicates(self.recent_folders),
+            folders_by_recency: resolved_without_duplicates(self.folders_by_recency),
             ..self
         }
     }
+}
+
+fn lists(folders: &[PathBuf], wanted: &Path) -> bool {
+    folders.iter().any(|folder| same_folder(folder, wanted))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -203,7 +233,7 @@ impl Default for General {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SortOrder {
     #[default]
@@ -685,6 +715,58 @@ mod tests {
         settings.forget_folder(Path::new("/a"));
 
         assert_eq!(settings.folder_to_reopen(), Some(Path::new("/c")));
+    }
+
+    #[test]
+    fn ranks_folders_by_when_they_were_opened_and_keeps_the_listed_order() {
+        let mut settings = Settings::default();
+
+        for folder in ["/a", "/b", "/c", "/a"] {
+            settings.remember_folder(folder.into());
+        }
+
+        assert_eq!(
+            settings.folders_most_recently_opened_first(),
+            ["/a", "/c", "/b"].map(PathBuf::from)
+        );
+        assert_eq!(
+            settings.recent_folders,
+            ["/c", "/b", "/a"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn a_full_list_drops_the_folder_opened_longest_ago() {
+        let mut settings = Settings::default();
+        for number in 0..MOST_RECENT_FOLDERS {
+            settings.remember_folder(format!("/{number}").into());
+        }
+        settings.remember_folder("/0".into());
+
+        settings.remember_folder("/new".into());
+
+        assert_eq!(settings.recent_folders.len(), MOST_RECENT_FOLDERS);
+        assert!(lists(&settings.recent_folders, Path::new("/0")));
+        assert!(!lists(&settings.recent_folders, Path::new("/1")));
+    }
+
+    #[test]
+    fn a_saved_last_opened_folder_ranks_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        std::fs::write(
+            &path,
+            "recent_folders = ['/b', '/a']\nlast_opened_folder = '/a'\n",
+        )
+        .unwrap();
+
+        let settings = load(&path).unwrap();
+
+        assert_eq!(
+            settings.folders_most_recently_opened_first(),
+            ["/a", "/b"].map(PathBuf::from)
+        );
+        assert!(!settings.to_toml().contains("last_opened_folder"));
     }
 
     #[test]
