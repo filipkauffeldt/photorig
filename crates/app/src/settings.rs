@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::folder_identity::{
     plain_folder, resolved_without_duplicates, same_folder, without_duplicates,
 };
+use crate::metadata::CaptionStartRules;
 use crate::send::SendOptions;
 use crate::theme::size;
 
@@ -21,6 +22,7 @@ pub(crate) struct Settings {
     pub(crate) code_replacement_files: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) metadata_template: Option<PathBuf>,
+    pub(crate) caption_start: CaptionStartRules,
     pub(crate) copy_fields: CopyFields,
     pub(crate) recent_templates: Vec<PathBuf>,
     pub(crate) apply_mode: ApplyMode,
@@ -491,6 +493,7 @@ mod tests {
     use cull_transfer::IfExists;
 
     use super::*;
+    use crate::metadata::{CaptionStartRule, RuleKind};
     use crate::send::{GridPosition, PairedFiles, Transmit, Watermark, WatermarkMark};
 
     #[test]
@@ -624,6 +627,54 @@ mod tests {
             [PathBuf::from("/codes.txt")]
         );
         assert_eq!(settings.metadata_template, None);
+    }
+
+    #[test]
+    fn a_settings_file_without_caption_start_rules_skips_a_leading_date() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        std::fs::write(&path, "code_replacement_files = []\n").unwrap();
+
+        let settings = load(&path).unwrap();
+
+        assert_eq!(settings.caption_start, CaptionStartRules::default());
+        assert_eq!(settings.caption_start.caret_position("20261201 Fans"), 9);
+    }
+
+    #[test]
+    fn caption_start_rules_round_trip_and_match_once_read_back() {
+        let settings = Settings {
+            caption_start: CaptionStartRules::new([
+                CaptionStartRule::new(RuleKind::Pattern, r"\d{4} 'x'"),
+                CaptionStartRule::new(RuleKind::Text, "EXCLUSIVE:"),
+                CaptionStartRule::new(RuleKind::Pattern, "("),
+            ]),
+            ..Settings::default()
+        };
+
+        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+
+        assert_eq!(read_back, settings);
+        assert_eq!(
+            read_back.caption_start.caret_position("EXCLUSIVE: Fans"),
+            11
+        );
+    }
+
+    #[test]
+    fn removing_every_caption_start_rule_is_saved_as_an_empty_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        let settings = Settings {
+            caption_start: CaptionStartRules::new([]),
+            ..Settings::default()
+        };
+
+        std::fs::write(&path, settings.to_toml()).unwrap();
+        let read_back = load(&path).unwrap();
+
+        assert!(settings.to_toml().contains("caption_start = []"));
+        assert_eq!(read_back.caption_start, CaptionStartRules::new([]));
     }
 
     #[test]

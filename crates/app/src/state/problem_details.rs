@@ -1,7 +1,7 @@
 use cull_core::CardId;
 use cull_transfer::JobId;
 
-use super::{ConnectionTest, Overlay, State, UploadPhase};
+use super::{ConnectionTest, Overlay, SettingsTab, State, UploadPhase};
 use crate::ingest::rejections_of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +11,7 @@ pub(crate) enum ProblemSource {
     IngestSheet,
     UploadJob(JobId),
     ConnectionTest,
+    CaptionStartRule(usize),
     Toast,
 }
 
@@ -22,6 +23,7 @@ impl ProblemSource {
             Self::IngestSheet => "ingest-problem-details".to_owned(),
             Self::UploadJob(job) => format!("job{}-details", job.0),
             Self::ConnectionTest => "preset-test-details".to_owned(),
+            Self::CaptionStartRule(position) => format!("caption-rule{position}-details"),
             Self::Toast => "toast-details".to_owned(),
         }
     }
@@ -56,6 +58,7 @@ impl State {
             ProblemSource::IngestSheet => self.ingest_sheet_detail(),
             ProblemSource::UploadJob(job) => self.upload_failure_of(job),
             ProblemSource::ConnectionTest => self.connection_test_detail(),
+            ProblemSource::CaptionStartRule(position) => self.caption_start_rule_detail(position),
             ProblemSource::Toast => self.toast.as_ref()?.detail.clone(),
         }
     }
@@ -88,6 +91,20 @@ impl State {
             UploadPhase::Failed => view.failure.clone(),
             _ => None,
         }
+    }
+
+    fn caption_start_rule_detail(&self, position: usize) -> Option<String> {
+        let shows_the_rules =
+            self.overlay == Overlay::Settings && self.settings_window.tab == SettingsTab::Metadata;
+        if !shows_the_rules {
+            return None;
+        }
+        self.settings
+            .caption_start
+            .in_order()
+            .get(position)?
+            .problem()?
+            .detail
     }
 
     fn connection_test_detail(&self) -> Option<String> {

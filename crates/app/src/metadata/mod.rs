@@ -1,4 +1,4 @@
-mod caption;
+mod caption_start;
 mod code_tables;
 mod context;
 mod edited_photos;
@@ -15,7 +15,7 @@ mod pair_tests;
 mod store;
 mod summary;
 
-pub(crate) use caption::caption_caret_position;
+pub(crate) use caption_start::{CaptionPreview, CaptionStartRule, CaptionStartRules, RuleKind};
 pub(crate) use code_tables::CodeTables;
 pub(crate) use context::{
     expansion_context, metadata_after_template, template_fields_that_do_not_depend_on_the_ingest,

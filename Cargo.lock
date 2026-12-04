@@ -1159,6 +1159,7 @@ dependencies = [
  "fast_image_resize",
  "libc",
  "png 0.18.1",
+ "regex",
  "rune",
  "rune-kit",
  "rune-theme-opencode",

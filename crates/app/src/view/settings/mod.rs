@@ -1,3 +1,4 @@
+mod caption_start;
 mod editor;
 mod general;
 mod ingest;
@@ -129,14 +130,18 @@ fn page_header(shown: SettingsTab) -> El {
 }
 
 fn setting_row(name: &'static str, control: El) -> El {
+    labelled_row(el().child(text(name).font(type_::BODY).color(colors().muted))).child(control)
+}
+
+fn unlabelled_row() -> El {
+    labelled_row(el())
+}
+
+fn labelled_row(label: El) -> El {
     row()
         .w_full()
         .h(size::SETTINGS_ROW)
         .gap(space::L)
         .center_y()
-        .child(
-            el().w(size::SETTINGS_LABEL)
-                .child(text(name).font(type_::BODY).color(colors().muted)),
-        )
-        .child(control)
+        .child(label.w(size::SETTINGS_LABEL))
 }

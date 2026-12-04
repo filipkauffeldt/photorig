@@ -4,6 +4,7 @@ use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
 use super::State;
+use super::caption_start::caption_start_inputs;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use crate::chords::chord_from_event;
@@ -61,6 +62,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) action_search: TextEdit,
     pub(crate) editor_command: TextEdit,
     pub(crate) editor_arguments: TextEdit,
+    pub(crate) caption_start_inputs: Vec<TextEdit>,
     pub(crate) upload: UploadSettingsWindow,
 }
 
@@ -72,6 +74,7 @@ impl Default for SettingsWindow {
             action_search: TextEdit::new(""),
             editor_command: TextEdit::new(""),
             editor_arguments: TextEdit::new(""),
+            caption_start_inputs: Vec::new(),
             upload: UploadSettingsWindow::default(),
         }
     }
@@ -221,6 +224,7 @@ impl State {
             tab,
             editor_command: TextEdit::new(&self.settings.editor.command),
             editor_arguments: TextEdit::new(&self.settings.editor.arguments),
+            caption_start_inputs: caption_start_inputs(&self.settings.caption_start),
             ..SettingsWindow::default()
         };
     }

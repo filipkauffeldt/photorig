@@ -5,8 +5,8 @@ use rune::{Key, KeyEvent};
 
 use super::{LatestChange, State};
 use crate::metadata::{
-    Field, FieldEditor, add_keyword, caption_caret_position, expansion_context, field_text,
-    is_multiline, set_field_from_text,
+    Field, FieldEditor, add_keyword, expansion_context, field_text, is_multiline,
+    set_field_from_text,
 };
 
 struct TypingSession {
@@ -336,7 +336,7 @@ impl State {
         }
         self.show_metadata_panel();
         let caption = &mut self.inspector.editor_mut(Field::Description).text;
-        let caret = caption_caret_position(&caption.text);
+        let caret = self.settings.caption_start.caret_position(&caption.text);
         caption.set_caret(caret);
         caption.focused = true;
         true
