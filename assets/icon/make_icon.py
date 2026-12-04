@@ -82,11 +82,21 @@ def png(size, rows):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
+def dib(size, rows):
+    header = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, 0, 0, 0, 0, 0)
+    pixels = b"".join(
+        bytes(b for i in range(size) for b in (row[4 * i + 2], row[4 * i + 1], row[4 * i], row[4 * i + 3]))
+        for row in reversed(rows)
+    )
+    mask_stride = ((size + 31) // 32) * 4
+    return header + pixels + bytes(mask_stride * size)
+
 sizes = [16, 20, 24, 32, 40, 48, 64, 256]
 images = []
 for size in sizes:
-    data = png(size, render(size, small(size) if size <= 24 else large(size), ss=4 if size == 256 else 8))
-    images.append((size, data))
+    rows = render(size, small(size) if size <= 24 else large(size), ss=4 if size == 256 else 8)
+    data = png(size, rows)
+    images.append((size, data if size >= 256 else dib(size, rows)))
     if size == 256:
         open(os.path.join(OUT, "cull-256.png"), "wb").write(data)
 
