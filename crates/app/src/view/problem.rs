@@ -1,4 +1,4 @@
-use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Placement, popover};
 
 use super::glyphs;
@@ -38,7 +38,7 @@ pub(super) fn problem_details_layer(state: &State) -> Option<El> {
         .w_full()
         .wrap_anywhere()
         .selectable(true)
-        .font(type_::BODY)
+        .font(detail_font(source))
         .color(colors().text);
     let surface = col()
         .key("problem-details")
@@ -64,4 +64,11 @@ pub(super) fn problem_details_layer(state: &State) -> Option<El> {
         Placement::BottomStart,
         space::XS,
     ))
+}
+
+fn detail_font(source: ProblemSource) -> TextStyle {
+    match source {
+        ProblemSource::CaptionStartRule(_) => type_::MONO,
+        _ => type_::BODY,
+    }
 }

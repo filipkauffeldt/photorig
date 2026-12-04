@@ -13,7 +13,7 @@ const PHOTOS: &[(&str, &str, &str)] = &[
     ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:05"),
 ];
 
-fn captioned_folder(captions: &[(&str, &str)]) -> TempDir {
+pub(super) fn captioned_folder(captions: &[(&str, &str)]) -> TempDir {
     let folder = photo_folder(PHOTOS);
     for (name, caption) in captions {
         let metadata = PhotoMetadata {
@@ -33,7 +33,7 @@ fn saved(app: &mut Harness, folder: &TempDir, name: &str) -> PhotoMetadata {
     read_photo_metadata(&folder.path().join(name)).unwrap()
 }
 
-fn caption(app: &Harness) -> String {
+pub(super) fn caption(app: &Harness) -> String {
     app.state()
         .current_fields()
         .and_then(|fields| fields.description.clone())

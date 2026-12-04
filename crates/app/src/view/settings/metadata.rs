@@ -1,19 +1,27 @@
 use std::path::Path;
 
-use rune::{El, FileDialogOptions, Tx, col, el, row, spacer, text};
+use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
-use super::setting_row;
+use super::caption_start::caption_start_settings;
+use super::{setting_row, unlabelled_row};
 use crate::state::State;
 use crate::template_name::template_name;
-use crate::theme::{colors, kit, size, space, type_};
+use crate::theme::{colors, kit, space, type_};
 
 pub(super) fn metadata_settings(state: &State) -> El {
     col()
+        .key("metadata-settings")
         .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .gap(space::L)
         .child(setting_row("Template", template_choice(state)))
+        .children(caption_start_settings(state))
         .child(setting_row("Code files", add_code_file_button()))
         .children(
             state
@@ -74,14 +82,7 @@ fn code_file_row(position: usize, file: &Path) -> El {
         })
         .build(kit())
         .key(format!("code-file-remove{position}"));
-    row()
-        .w_full()
-        .h(size::SETTINGS_ROW)
-        .gap(space::L)
-        .center_y()
-        .child(el().w(size::SETTINGS_LABEL))
-        .child(path_text(Some(file)))
-        .child(remove)
+    unlabelled_row().child(path_text(Some(file))).child(remove)
 }
 
 fn template_text(template: Option<&Path>) -> El {

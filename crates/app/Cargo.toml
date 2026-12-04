@@ -24,6 +24,7 @@ ab_glyph = "0.2"
 dirs = "7"
 fast_image_resize = "6"
 png = "0.18"
+regex = "1"
 trash = "5"
 # `--bench` waits for the GPU; the version must be Rune's.
 wgpu = { version = "~30.0.1", default-features = false }

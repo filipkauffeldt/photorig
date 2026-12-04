@@ -1,4 +1,5 @@
 mod camera_data;
+mod caption_start;
 mod capture_time;
 mod chrome_layout;
 mod crop;

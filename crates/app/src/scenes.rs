@@ -5,14 +5,14 @@ use cull_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
 use cull_meta::{Crop, FieldName};
 use cull_preview::{FocusArea, FocusPoints};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
 use crate::ingest::{CardOrigin, CardRun, Media};
-use crate::metadata::{Field, FoldedGroup};
+use crate::metadata::{CaptionStartRule, CaptionStartRules, Field, FoldedGroup, RuleKind};
 use crate::settings::{IngestFileTypes, PanelEdge};
 use crate::state::{
-    Overlay, Placeholder, SettingsTab, State, SwitcherStep, TemplateChoice, TemplateSource,
-    UploadJobView, UploadMark, UploadPhase,
+    Overlay, Placeholder, ProblemSource, SettingsTab, State, SwitcherStep, TemplateChoice,
+    TemplateSource, UploadJobView, UploadMark, UploadPhase,
 };
 
 type Scene = (&'static str, fn(&mut State));
@@ -34,6 +34,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("cropped", show_cropped_grid),
     ("cropped-single", show_cropped_single_view),
     ("metadata-settings", show_metadata_settings),
+    ("caption-start", show_stacked_caption_start_rules),
+    ("caption-start-none", show_no_caption_start_rules),
+    ("caption-start-invalid", show_invalid_caption_start_pattern),
     ("caption", show_caption_being_typed),
     ("unresolved", show_unresolved_code),
     ("keywords", show_keyword_being_typed),
@@ -215,6 +218,34 @@ fn show_metadata_settings(state: &mut State) {
     ];
     state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
     state.open_settings(SettingsTab::Metadata);
+}
+
+fn show_stacked_caption_start_rules(state: &mut State) {
+    let caption = "20261201 EXCLUSIVE: Supporters of FC Example including Jane Doe (23) \
+                   march to the ground ahead of the match.";
+    state.inspector.editor_mut(Field::Description).text = TextEdit::new("");
+    type_into(state, Field::Description, caption);
+    show_caption_start_rules(
+        state,
+        [
+            CaptionStartRule::new(RuleKind::Pattern, r"\d{6}(\d{2})?"),
+            CaptionStartRule::new(RuleKind::Text, "EXCLUSIVE:"),
+        ],
+    );
+}
+
+fn show_no_caption_start_rules(state: &mut State) {
+    show_caption_start_rules(state, []);
+}
+
+fn show_invalid_caption_start_pattern(state: &mut State) {
+    show_caption_start_rules(state, [CaptionStartRule::new(RuleKind::Pattern, r"\d{6(")]);
+    state.show_problem_details(ProblemSource::CaptionStartRule(0));
+}
+
+fn show_caption_start_rules(state: &mut State, rules: impl IntoIterator<Item = CaptionStartRule>) {
+    state.settings.caption_start = CaptionStartRules::new(rules);
+    show_metadata_settings(state);
 }
 
 fn show_keyboard_settings(state: &mut State) {

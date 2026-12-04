@@ -1,5 +1,6 @@
 mod actions;
 mod arriving_photos;
+mod caption_start;
 mod capture_time_shift;
 mod closing;
 mod compare;
