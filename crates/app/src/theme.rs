@@ -4,8 +4,8 @@ use cull_core::ColorLabel;
 use rune::color::hex;
 use rune::{Color, TextStyle};
 use rune_kit::{
-    CheckboxColors, FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, SwitchLook,
-    TextAreaMetrics,
+    BySize, CheckboxColors, FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, SwitchLook,
+    SwitchMetrics, TextAreaMetrics,
 };
 
 pub(crate) use rune_theme_opencode::{FAMILIES, FONTS};
@@ -131,6 +131,25 @@ pub(crate) fn segmented_kit() -> &'static Kit {
     &KIT
 }
 
+const ROUND_KNOB_SWITCHES: BySize<SwitchMetrics> = BySize {
+    mini: round_knob_switch(16.0, 1.0),
+    small: round_knob_switch(20.0, 2.0),
+    regular: round_knob_switch(24.0, 2.0),
+    large: round_knob_switch(28.0, 2.0),
+    extra_large: round_knob_switch(36.0, 3.0),
+};
+
+const fn round_knob_switch(track_height: f32, inset: f32) -> SwitchMetrics {
+    let knob = track_height - 2.0 * inset;
+    SwitchMetrics {
+        track_width: 2.0 * knob + 2.0 * inset,
+        track_height,
+        knob_width: knob,
+        knob_height: knob,
+        inset,
+    }
+}
+
 pub(crate) fn switch_kit() -> &'static Kit {
     static KIT: LazyLock<Kit> = LazyLock::new(|| {
         let colors = colors();
@@ -139,6 +158,7 @@ pub(crate) fn switch_kit() -> &'static Kit {
         switches.c.knob_on = colors.base;
         switches.c.layer_04 = colors.base;
         switches.c.knob = colors.dim;
+        switches.metrics.switch = Some(ROUND_KNOB_SWITCHES);
         switches.metrics.switch_look = Some(SwitchLook {
             track_border: size::HAIRLINE,
             track_border_off: colors.line_strong,
