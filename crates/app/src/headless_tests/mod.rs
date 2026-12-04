@@ -4,6 +4,7 @@ mod crop;
 mod culling;
 mod destinations;
 mod filters;
+mod folder_nesting;
 mod folder_switcher;
 mod folders;
 #[path = "ftp_server.rs"]

@@ -9,7 +9,7 @@ use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
 use super::sidebar::sidebar_toggle;
 use crate::settings::SortOrder;
-use crate::state::{State, ViewMode};
+use crate::state::{Crumb, State, ViewMode};
 use crate::theme::{self, colors, kit, size, space, type_};
 
 const VIEW_ACTIONS: [Action; 3] = [Action::GridView, Action::SingleView, Action::CompareView];
@@ -46,18 +46,40 @@ fn breadcrumb(state: &State) -> El {
         .truncate()
         .on_press_tx(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
-    let separator = text("/").font(type_::CRUMB).color(colors().dim);
-    let open_folder = (!state.library_is_empty()).then_some([separator, folder]);
+    let ancestors = (state.folders_above_the_open_folder().into_iter())
+        .enumerate()
+        .flat_map(|(position, crumb)| [separator(), ancestor_crumb(position, crumb)]);
+    let folder = row().max_w(size::CRUMB_FOLDER).child(folder);
+    let open_folder = (!state.library_is_empty()).then_some([separator(), folder]);
     row()
+        .key("breadcrumb")
+        .shrink()
         .min_w(0.0)
         .gap(space::M)
         .center_y()
         .child(library)
+        .children(ancestors)
         .children(open_folder.into_iter().flatten())
 }
 
-fn crumb_button(label: &'static str, ink: rune::Color) -> El {
-    text(label)
+fn separator() -> El {
+    text("/").font(type_::CRUMB).color(colors().dim)
+}
+
+fn ancestor_crumb(position: usize, crumb: Crumb) -> El {
+    let path = crumb.path;
+    crumb_button(crumb.name, colors().muted)
+        .min_w(0.0)
+        .truncate()
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.open_folder(&path, transaction);
+        })
+        .key(format!("crumb{position}"))
+}
+
+fn crumb_button(label: impl Into<String>, ink: rune::Color) -> El {
+    text(label.into())
         .font(type_::CRUMB)
         .color(ink)
         .role("button")

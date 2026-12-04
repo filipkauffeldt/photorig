@@ -1,5 +1,5 @@
 use cull_core::Action;
-use rune::{El, Icon, Tx, col, el, icon, row, spacer, text};
+use rune::{El, Icon, Span, Tx, col, el, icon, rich, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
@@ -157,7 +157,7 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     let trailing = count_and_close_button(position, folder, count, is_current);
     let open_path = folder.path.clone();
     let middle_path = folder.path.clone();
-    let entry = navigation_row(&icons::FOLDER, &folder.name, Some(trailing))
+    let entry = labelled_row(&icons::FOLDER, folder_label(folder), Some(trailing))
         .key(format!("folder{position}"))
         .hover_group()
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
@@ -172,7 +172,61 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
             transaction.instant();
             state.open_folder_menu(position, press);
         });
-    highlighted(entry, is_current)
+    indented_under_its_parent(
+        highlighted(entry, is_current),
+        &state.recent_folders,
+        position,
+    )
+}
+
+fn folder_label(folder: &FolderRow) -> El {
+    let unopened = folder.dim_label_prefix();
+    match unopened.is_empty() {
+        true => text(folder.name.clone()).truncate(),
+        false => {
+            let dimmed = Span::new(0, unopened.len()).color(colors().dim);
+            rich(folder.label(), vec![dimmed]).truncate_head()
+        }
+    }
+}
+
+fn indented_under_its_parent(entry: El, rows: &[FolderRow], position: usize) -> El {
+    let depth = rows[position].depth();
+    if depth == 0 {
+        return entry;
+    }
+    let rows_spanned = rows_up_to_the_sibling_or_parent_above(rows, position);
+    entry
+        .pl(space::L + depth as f32 * size::FOLDER_INDENT)
+        .child(tree_guide(depth, rows_spanned).key(format!("folder-guide{position}")))
+}
+
+fn rows_up_to_the_sibling_or_parent_above(rows: &[FolderRow], position: usize) -> usize {
+    let depth = rows[position].depth();
+    let deeper_rows_between = (rows[..position].iter().rev())
+        .take_while(|above| above.depth() > depth)
+        .count();
+    deeper_rows_between + 1
+}
+
+fn tree_guide(depth: usize, rows_spanned: usize) -> El {
+    let row_pitch = size::NAV_ROW + space::XXS;
+    let rise = size::TREE_RISE + (rows_spanned - 1) as f32 * row_pitch;
+    let under_the_parent_icon =
+        space::L + (depth - 1) as f32 * size::FOLDER_INDENT + size::ICON / 2.0;
+    let elbow_height = size::NAV_ROW / 2.0;
+    el().pin(
+        Some(under_the_parent_icon),
+        Some(elbow_height - rise),
+        None,
+        None,
+    )
+    .size(size::TREE_ELBOW, rise)
+    .border_sides(
+        [0.0, 0.0, size::HAIRLINE, size::HAIRLINE],
+        colors().line_strong,
+    )
+    .corners([0.0, 0.0, 0.0, size::TREE_RADIUS])
 }
 
 fn count_and_close_button(
@@ -240,6 +294,10 @@ fn highlighted(entry: El, is_highlighted: bool) -> El {
 }
 
 pub(super) fn navigation_row(glyph: &'static Icon, label: &str, trailing: Option<El>) -> El {
+    labelled_row(glyph, text(label.to_owned()).truncate(), trailing)
+}
+
+fn labelled_row(glyph: &'static Icon, label: El, trailing: Option<El>) -> El {
     row()
         .w_full()
         .h(size::NAV_ROW)
@@ -250,10 +308,9 @@ pub(super) fn navigation_row(glyph: &'static Icon, label: &str, trailing: Option
         .center_y()
         .child(icon(glyph, size::ICON).color(colors().muted))
         .child(
-            text(label.to_owned())
+            label
                 .grow(1.0)
                 .min_w(0.0)
-                .truncate()
                 .font(type_::BODY)
                 .color(colors().muted),
         )

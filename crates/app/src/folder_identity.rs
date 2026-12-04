@@ -15,6 +15,23 @@ pub(crate) fn same_folder(left: &Path, right: &Path) -> bool {
     comparison_key(left) == comparison_key(right)
 }
 
+pub(crate) fn names_below(ancestor: &Path, folder: &Path) -> Option<Vec<String>> {
+    let (above, is_windows_above) = names_from_the_root(ancestor);
+    let (mut below, is_windows_below) = names_from_the_root(folder);
+    if is_windows_above != is_windows_below || below.len() <= above.len() {
+        return None;
+    }
+    let same_name = |upper: &String, lower: &String| match is_windows_below {
+        true => upper.to_lowercase() == lower.to_lowercase(),
+        false => upper == lower,
+    };
+    let is_inside = above
+        .iter()
+        .zip(&below)
+        .all(|(upper, lower)| same_name(upper, lower));
+    is_inside.then(|| below.split_off(above.len()))
+}
+
 pub(crate) fn without_duplicates(folders: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     folders
@@ -42,6 +59,19 @@ fn comparison_key(path: &Path) -> String {
         true => trimmed.replace('/', r"\").to_lowercase(),
         false => trimmed.to_owned(),
     }
+}
+
+fn names_from_the_root(path: &Path) -> (Vec<String>, bool) {
+    let plain = cull_core::path::without_verbatim_prefix(path);
+    let text = plain.to_string_lossy();
+    let trimmed = without_trailing_separators(&text);
+    let is_windows = is_windows_style(trimmed);
+    let separators: &[char] = match is_windows {
+        true => &['/', '\\'],
+        false => &['/'],
+    };
+    let names = trimmed.split(separators).map(str::to_owned).collect();
+    (names, is_windows)
 }
 
 fn without_trailing_separators(text: &str) -> &str {
@@ -110,6 +140,42 @@ mod tests {
             Path::new(r"\\?\UNC\nas\photos\2026"),
             Path::new(r"\\NAS\photos\2026\")
         ));
+    }
+
+    fn below(ancestor: &str, folder: &str) -> Option<Vec<String>> {
+        names_below(Path::new(ancestor), Path::new(folder))
+    }
+
+    #[test]
+    fn a_windows_folder_is_inside_another_whatever_the_case_separators_or_prefix() {
+        assert_eq!(
+            below(r"c:\photos\Match\", r"\\?\C:/Photos/match/Edits\web"),
+            Some(vec!["Edits".to_owned(), "web".to_owned()])
+        );
+        assert_eq!(
+            below(r"\\NAS\photos", r"\\?\UNC\nas\Photos\2026"),
+            Some(vec!["2026".to_owned()])
+        );
+        assert_eq!(below(r"D:\", r"d:\DCIM"), Some(vec!["DCIM".to_owned()]));
+    }
+
+    #[test]
+    fn a_unix_folder_is_inside_another_only_with_the_same_case() {
+        assert_eq!(
+            below("/photos/match/", "/photos/match/Export"),
+            Some(vec!["Export".to_owned()])
+        );
+        assert_eq!(below("/", "/photos"), Some(vec!["photos".to_owned()]));
+        assert_eq!(below("/photos/Match", "/photos/match/Export"), None);
+    }
+
+    #[test]
+    fn a_folder_is_not_inside_itself_a_namesake_prefix_or_its_own_child() {
+        assert_eq!(below("/photos/match", "/photos/match/"), None);
+        assert_eq!(below("/photos/match", "/photos/match 2"), None);
+        assert_eq!(below("/photos/match/Export", "/photos/match"), None);
+        assert_eq!(below(r"C:\match", r"D:\match\Export"), None);
+        assert_eq!(below("/", r"\\nas\photos"), None);
     }
 
     #[test]

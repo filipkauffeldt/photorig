@@ -202,6 +202,13 @@ fn save_before_closing(state: &mut State, _: &mut Tx) {
     state.save_before_closing();
 }
 
+fn name_the_window_after_a_nested_folder(state: &State, transaction: &mut Tx) {
+    match state.nested_name_of_the_open_folder() {
+        Some(name) => transaction.set_title(format!("{name} — {WINDOW_TITLE}")),
+        None => transaction.set_title(WINDOW_TITLE),
+    }
+}
+
 fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bool {
     let loader_changed = state.apply_loader_events(transaction);
     let metadata_changed = state.apply_metadata_events(transaction);
@@ -209,6 +216,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let ingest_changed = state.apply_ingest_messages(transaction);
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
+    name_the_window_after_a_nested_folder(state, transaction);
     loader_changed
         || metadata_changed
         || uploads_changed
