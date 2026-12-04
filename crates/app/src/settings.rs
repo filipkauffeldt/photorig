@@ -163,6 +163,15 @@ impl Settings {
         self.folders_by_recency = by_recency;
     }
 
+    pub(crate) fn lists_folder(&self, folder: &Path) -> bool {
+        lists(&self.recent_folders, folder)
+    }
+
+    pub(crate) fn remember_subfolders(&mut self, parent: &Path, subfolders_by_name: &[PathBuf]) {
+        self.folders_by_recency = self.recency_with_unlisted_following(parent, subfolders_by_name);
+        list_among_their_siblings(&mut self.recent_folders, parent, subfolders_by_name);
+    }
+
     pub(crate) fn forget_folder(&mut self, folder: &Path) {
         self.recent_folders
             .retain(|known| !same_folder(known, folder));
@@ -188,8 +197,22 @@ impl Settings {
     fn recency_with_folder_first(&self, folder: &Path) -> Vec<PathBuf> {
         let mut by_recency = self.folders_most_recently_opened_first();
         by_recency.retain(|known| !same_folder(known, folder));
+        let room_for = MOST_RECENT_FOLDERS.max(self.recent_folders.len());
         by_recency.insert(0, folder.to_owned());
-        by_recency.truncate(MOST_RECENT_FOLDERS);
+        by_recency.truncate(room_for);
+        by_recency
+    }
+
+    fn recency_with_unlisted_following(&self, parent: &Path, folders: &[PathBuf]) -> Vec<PathBuf> {
+        let mut by_recency = self.folders_most_recently_opened_first();
+        let after_the_parent =
+            position_of(&by_recency, parent).map_or(by_recency.len(), |position| position + 1);
+        let unlisted: Vec<PathBuf> = folders
+            .iter()
+            .filter(|folder| !self.lists_folder(folder))
+            .map(|folder| plain_folder(folder))
+            .collect();
+        by_recency.splice(after_the_parent..after_the_parent, unlisted);
         by_recency
     }
 
@@ -210,7 +233,41 @@ impl Settings {
 }
 
 fn lists(folders: &[PathBuf], wanted: &Path) -> bool {
-    folders.iter().any(|folder| same_folder(folder, wanted))
+    position_of(folders, wanted).is_some()
+}
+
+fn position_of(folders: &[PathBuf], wanted: &Path) -> Option<usize> {
+    folders
+        .iter()
+        .position(|folder| same_folder(folder, wanted))
+}
+
+fn list_among_their_siblings(listed: &mut Vec<PathBuf>, parent: &Path, subfolders: &[PathBuf]) {
+    let mut previous = None;
+    for subfolder in subfolders {
+        let position = position_of(listed, subfolder).unwrap_or_else(|| {
+            let free = match previous {
+                Some(previous) => previous + 1,
+                None => place_of_the_first_subfolder(listed, parent, subfolders),
+            };
+            listed.insert(free, plain_folder(subfolder));
+            free
+        });
+        previous = Some(position);
+    }
+}
+
+fn place_of_the_first_subfolder(
+    listed: &[PathBuf],
+    parent: &Path,
+    subfolders: &[PathBuf],
+) -> usize {
+    let before_a_listed_sibling = subfolders
+        .iter()
+        .find_map(|subfolder| position_of(listed, subfolder));
+    before_a_listed_sibling
+        .or_else(|| position_of(listed, parent).map(|position| position + 1))
+        .unwrap_or(listed.len())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -799,6 +856,54 @@ mod tests {
         assert_eq!(settings.recent_folders.len(), MOST_RECENT_FOLDERS);
         assert!(lists(&settings.recent_folders, Path::new("/0")));
         assert!(!lists(&settings.recent_folders, Path::new("/1")));
+    }
+
+    fn remembering_subfolders(opened: &[&str], parent: &str, subfolders: &[&str]) -> Settings {
+        let mut settings = Settings::default();
+        for folder in opened {
+            settings.remember_folder(folder.into());
+        }
+        let subfolders: Vec<PathBuf> = subfolders.iter().map(PathBuf::from).collect();
+        settings.remember_subfolders(Path::new(parent), &subfolders);
+        settings
+    }
+
+    #[test]
+    fn subfolders_are_listed_after_their_folder_and_rank_just_below_it() {
+        let settings = remembering_subfolders(&["/old", "/p"], "/p", &["/p/a", "/p/b"]);
+
+        let expected = ["/p", "/p/a", "/p/b", "/old"].map(PathBuf::from);
+        assert_eq!(settings.recent_folders, expected);
+        assert_eq!(settings.folders_most_recently_opened_first(), expected);
+        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/p")));
+    }
+
+    #[test]
+    fn a_listed_subfolder_stays_put_and_its_new_siblings_are_listed_around_it() {
+        let settings = remembering_subfolders(&["/p", "/p/b"], "/p", &["/p/a", "/p/b", "/p/c"]);
+
+        assert_eq!(
+            settings.recent_folders,
+            ["/p/a", "/p/b", "/p/c", "/p"].map(PathBuf::from)
+        );
+        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/p/b")));
+    }
+
+    #[test]
+    fn subfolders_beyond_the_usual_room_are_all_kept_and_the_list_does_not_grow_further() {
+        let subfolders: Vec<String> = (0..MOST_RECENT_FOLDERS + 4)
+            .map(|number| format!("/p/{number:02}"))
+            .collect();
+        let subfolders: Vec<&str> = subfolders.iter().map(String::as_str).collect();
+        let mut settings = remembering_subfolders(&["/old", "/p"], "/p", &subfolders);
+        let listed_with_the_tree = settings.recent_folders.len();
+
+        settings.remember_folder("/new".into());
+
+        assert_eq!(listed_with_the_tree, subfolders.len() + 2);
+        assert_eq!(settings.recent_folders.len(), listed_with_the_tree);
+        assert!(!settings.lists_folder(Path::new("/old")));
+        assert!(settings.lists_folder(Path::new("/p/00")));
     }
 
     #[test]

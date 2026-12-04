@@ -1,6 +1,6 @@
 use cull_core::Action;
 use cull_core::path::display_path;
-use rune::{El, Icon, Span, Tx, col, el, icon, rich, row, spacer, text};
+use rune::{El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
@@ -140,13 +140,27 @@ fn folder_section(state: &State) -> Vec<El> {
         );
         highlighted(current, true)
     });
-    let recent = (state.recent_folders.iter())
-        .enumerate()
-        .map(|(position, folder)| recent_folder_row(state, position, folder));
     std::iter::once(section_title("Folders", Some(open_button)))
         .chain(sample_folder)
-        .chain(recent)
+        .chain(recent_folder_list(state))
         .collect()
+}
+
+fn recent_folder_list(state: &State) -> Option<El> {
+    let rows = (state.recent_folders.iter())
+        .enumerate()
+        .map(|(position, folder)| recent_folder_row(state, position, folder));
+    let list = col()
+        .key("folder-list")
+        .w_full()
+        .gap(space::XXS)
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .children(rows);
+    (!state.recent_folders.is_empty()).then_some(list)
 }
 
 fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {

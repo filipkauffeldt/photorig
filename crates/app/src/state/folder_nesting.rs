@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
 use super::{FolderRow, State};
-use crate::folder_identity::names_below;
+use crate::folder_identity::NamesFromTheRoot;
 
 const SEPARATOR: &str = " / ";
 
@@ -17,6 +17,12 @@ pub(crate) struct Nesting {
 pub(crate) struct Crumb {
     pub(crate) name: String,
     pub(crate) path: PathBuf,
+}
+
+struct OpenFolder<'rows> {
+    position: usize,
+    row: &'rows FolderRow,
+    names: NamesFromTheRoot,
 }
 
 struct OpenAncestor<'rows> {
@@ -72,7 +78,8 @@ impl FolderRow {
 impl State {
     pub(crate) fn nested_name_of_the_open_folder(&self) -> Option<String> {
         let path = self.folder.path.as_deref()?;
-        let nesting = nesting_below(&open_ancestors(path, &self.recent_folders))?;
+        let open = with_their_names(&self.recent_folders);
+        let nesting = nesting_below(&open_ancestors(&NamesFromTheRoot::of(path), &open))?;
         Some(nesting.name_with_parent(&self.folder.name))
     }
 
@@ -85,32 +92,45 @@ impl State {
 }
 
 pub(super) fn nested_under_open_ancestors(listed: Vec<FolderRow>) -> Vec<FolderRow> {
-    let mut placed: Vec<(Vec<usize>, FolderRow)> = listed
+    let open = with_their_names(&listed);
+    let mut placed: Vec<(Vec<usize>, FolderRow)> = open
         .iter()
-        .enumerate()
-        .map(|(position, row)| {
-            let above = open_ancestors(&row.path, &listed);
+        .map(|folder| {
+            let above = open_ancestors(&folder.names, &open);
             let place_in_tree = above.iter().map(|ancestor| ancestor.position);
             let nested = FolderRow {
                 nesting: nesting_below(&above),
-                ..row.clone()
+                ..folder.row.clone()
             };
-            (place_in_tree.chain([position]).collect(), nested)
+            (place_in_tree.chain([folder.position]).collect(), nested)
         })
         .collect();
     placed.sort_by(|(left, _), (right, _)| left.cmp(right));
     placed.into_iter().map(|(_, row)| row).collect()
 }
 
-fn open_ancestors<'rows>(folder: &Path, open: &'rows [FolderRow]) -> Vec<OpenAncestor<'rows>> {
+fn with_their_names(rows: &[FolderRow]) -> Vec<OpenFolder<'_>> {
+    rows.iter()
+        .enumerate()
+        .map(|(position, row)| OpenFolder {
+            position,
+            row,
+            names: NamesFromTheRoot::of(&row.path),
+        })
+        .collect()
+}
+
+fn open_ancestors<'rows>(
+    folder: &NamesFromTheRoot,
+    open: &[OpenFolder<'rows>],
+) -> Vec<OpenAncestor<'rows>> {
     let mut outermost_first: Vec<OpenAncestor> = open
         .iter()
-        .enumerate()
-        .filter_map(|(position, row)| {
+        .filter_map(|candidate| {
             Some(OpenAncestor {
-                position,
-                row,
-                names_down_to_the_folder: names_below(&row.path, folder)?,
+                position: candidate.position,
+                row: candidate.row,
+                names_down_to_the_folder: folder.below(&candidate.names)?.to_vec(),
             })
         })
         .collect();
@@ -128,8 +148,10 @@ fn nesting_below(outermost_first: &[OpenAncestor]) -> Option<Nesting> {
     })
 }
 
-fn crumbs_above(folder: &Path, open: &[FolderRow]) -> Vec<Crumb> {
-    let Some(outermost) = open_ancestors(folder, open).into_iter().next() else {
+fn crumbs_above(folder: &Path, rows: &[FolderRow]) -> Vec<Crumb> {
+    let open = with_their_names(rows);
+    let ancestors = open_ancestors(&NamesFromTheRoot::of(folder), &open);
+    let Some(outermost) = ancestors.into_iter().next() else {
         return Vec::new();
     };
     let top = Crumb {

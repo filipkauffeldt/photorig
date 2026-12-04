@@ -1157,7 +1157,9 @@ dependencies = [
  "cull-transfer",
  "dirs",
  "fast_image_resize",
+ "futures-lite",
  "libc",
+ "percent-encoding",
  "png 0.18.1",
  "regex",
  "rune",
@@ -1169,7 +1171,9 @@ dependencies = [
  "toml 0.8.23",
  "trash",
  "wgpu",
+ "windows",
  "winresource",
+ "zbus",
 ]
 
 [[package]]

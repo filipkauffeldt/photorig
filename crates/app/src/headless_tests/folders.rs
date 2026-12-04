@@ -11,10 +11,7 @@ fn command_o_asks_for_a_folder_and_opens_it() {
     let mut app = synthetic(50);
 
     app.command_key('o');
-    app.runtime
-        .resolve_file_dialog(Some(folder.path().to_owned()))
-        .unwrap();
-    app.settle();
+    app.answer_folder_dialog(Some(folder.path()), false);
 
     assert_eq!(app.state().image_count(), 2);
     assert!(!app.shows_text("NIKON D5"));
@@ -27,10 +24,7 @@ fn a_recent_folder_opens_on_a_click() {
     let second = photo_folder(&TWO_PHOTOS[..1]);
     let mut app = open(&first);
     app.click("open-folder");
-    app.runtime
-        .resolve_file_dialog(Some(second.path().to_owned()))
-        .unwrap();
-    app.settle();
+    app.answer_folder_dialog(Some(second.path()), false);
     assert_eq!(app.state().image_count(), 1);
 
     app.click("folder1");
@@ -296,10 +290,7 @@ fn the_open_folder_button_of_the_empty_library_asks_for_a_folder_and_opens_it() 
     app.command_key('w');
 
     app.click("open-folder-empty");
-    app.runtime
-        .resolve_file_dialog(Some(folder.path().to_owned()))
-        .unwrap();
-    app.settle();
+    app.answer_folder_dialog(Some(folder.path()), false);
 
     assert_eq!(app.state().image_count(), 2);
     assert!(!app.shows("open-folder-empty"));

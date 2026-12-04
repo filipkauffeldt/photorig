@@ -16,6 +16,7 @@ mod ingest;
 mod ingest_amounts;
 mod memory;
 mod metadata;
+mod open_with_subfolders;
 mod panels;
 mod problem_details;
 mod scaling;

@@ -5,6 +5,7 @@ use crate::folder_identity::same_folder;
 use crate::loader::{CoverRequest, CoverTiles};
 
 const FEWEST_FOLDERS_TO_SWITCH_BETWEEN: usize = 2;
+const MOST_FOLDERS_TO_SWITCH_BETWEEN: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwitcherStep {
@@ -70,6 +71,7 @@ impl State {
             .filter_map(|path| {
                 (self.recent_folders.iter()).find(|row| same_folder(&row.path, path))
             })
+            .take(MOST_FOLDERS_TO_SWITCH_BETWEEN)
             .cloned()
             .collect()
     }

@@ -13,10 +13,12 @@ mod external_editor;
 mod facts;
 mod file_ops;
 mod focus_geometry;
+mod folder_dialog;
 mod folder_identity;
 #[cfg(test)]
 mod headless_tests;
 mod histogram;
+mod inbox;
 mod ingest;
 mod keys;
 mod library;

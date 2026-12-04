@@ -5,12 +5,13 @@ use rune::{App, AppSpec, CloseResponse, Cx, El, QuitReason, QuitResponse, Tx, Wa
 use crate::config_files::{self, ConfigFiles};
 use crate::dispatch::{dispatch_key, dispatch_modifier_key};
 use crate::error::AppError;
+use crate::folder_dialog::MainWindow;
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::options::Options;
 use crate::settings::{Settings, SettingsError};
-use crate::state::{Folder, State};
+use crate::state::{Folder, FolderOpening, State};
 use crate::voice_memo::Speaker;
 use crate::{scenes, theme, view};
 
@@ -34,10 +35,16 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         families: theme::FAMILIES,
         ..AppSpec::new(WINDOW_TITLE, WINDOW, state_is_built_by_init, render)
     };
+    let main_window = MainWindow::default();
+    let remembered_window = main_window.clone();
     // Capture: a clicked cell takes focus and would otherwise swallow Return, Tab and arrows.
     Ok(App::new(spec)
         .maximized(true)
-        .init(move || initial_state(&options, &items))
+        .init(move || {
+            let folder_opening = FolderOpening::through(options.folder_dialog, main_window.clone());
+            initial_state(&options, &items, folder_opening)
+        })
+        .on_window(move |window| remembered_window.remember(window))
         .on_key_capture(dispatch_key)
         .modifier_keys()
         .on_close_request(ask_before_closing)
@@ -52,7 +59,7 @@ pub(crate) fn load_items(options: &Options) -> Result<Arc<[Item]>, AppError> {
     }
 }
 
-fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
+fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderOpening) -> State {
     // `headless_run` only answers from `init` on, and a one-frame `--snap` needs inline decode.
     let is_headless_run = rune::tooling::headless_run().is_some();
     let mut config = config_files_for(options, is_headless_run);
@@ -69,6 +76,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     state.ingest.watches_volumes = options.watches_for_cards && !is_headless_run;
     state.config = config;
     state.settings = settings;
+    state.folder_opening = folder_opening;
     state.upload_presets = load_upload_presets(&state.config);
     state.loupe.prefetch = options.loupe_prefetch;
     if is_headless_run {
@@ -184,6 +192,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.ingest.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
     state.uploads.connect_waker(waker.clone());
+    state.folder_opening.wake_through(waker.clone());
     state.waker = Some(waker);
 }
 
@@ -214,6 +223,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let metadata_changed = state.apply_metadata_events(transaction);
     let uploads_changed = state.apply_upload_events(transaction);
     let ingest_changed = state.apply_ingest_messages(transaction);
+    let folders_changed = state.apply_folder_messages(transaction);
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
     name_the_window_after_a_nested_folder(state, transaction);
@@ -222,6 +232,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || metadata_changed
         || uploads_changed
         || ingest_changed
+        || folders_changed
         || playback_failed
         || toast_expired
         || details_vanished
