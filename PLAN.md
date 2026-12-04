@@ -186,8 +186,9 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 `caption-caret.ts`, `keyboard.ts`, `components/LibraryInspector.tsx` (KeywordsEditor), and
 `packages/metadata/src/{code-replacement-tokens,caption,variables,template}.ts`.
 
-- **⌘I** focuses the caption. If the caption starts with an 8-digit date (`20261201 `), the
-  caret goes after the date (and its spaces); otherwise to the start. Nothing is selected.
+- **⌘I** focuses the caption. The caret skips the caption start rules from Settings → Metadata
+  (Text or Pattern, stacked; default a 6- or 8-digit date) and the spaces after them; otherwise
+  it goes to the start. Nothing is selected.
   If panels are hidden (Tab), they are shown first. With several photos selected, ⌘I opens
   batch caption instead.
 - **⌘K** focuses the keyword input, empty, ready for a new keyword. Enter adds it (no
