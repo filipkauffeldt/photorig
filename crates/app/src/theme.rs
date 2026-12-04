@@ -239,6 +239,10 @@ pub(crate) mod size {
     pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
     pub(crate) const SHIFT_DIALOG: f32 = 520.0;
     pub(crate) const TEMPLATE_DIALOG: f32 = 440.0;
+    pub(crate) const TEMPLATE_EDITOR: (f32, f32) = (780.0, 560.0);
+    pub(crate) const TEMPLATE_CHECKBOX: f32 = 16.0;
+    pub(crate) const TEMPLATE_LABEL: f32 = 104.0;
+    pub(crate) const TEMPLATE_MODE: f32 = 88.0;
     pub(crate) const COPY_FIELDS_POPOVER: f32 = 230.0;
     pub(crate) const DIALOG_TABS: f32 = 172.0;
     pub(crate) const SWITCHER_CARD: f32 = 148.0;

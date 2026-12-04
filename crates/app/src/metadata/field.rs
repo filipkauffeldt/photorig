@@ -79,7 +79,7 @@ pub(super) fn changed_fields<'metadata>(
         .filter(|&field| fields::value(before, field) != fields::value(after, field))
 }
 
-fn comma_separated(typed: &str) -> Vec<String> {
+pub(crate) fn comma_separated(typed: &str) -> Vec<String> {
     typed
         .split(',')
         .map(str::trim)

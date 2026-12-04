@@ -101,11 +101,15 @@ impl State {
             }
         };
         self.close_overlay();
-        self.apply_to_the_selection(&template);
+        self.apply_to_the_selection(&template, self.settings.apply_mode);
         self.make_template_active(path);
     }
 
-    fn apply_to_the_selection(&mut self, template: &MetadataTemplate) {
+    pub(super) fn apply_to_the_selection(
+        &mut self,
+        template: &MetadataTemplate,
+        mode: ApplyMode,
+    ) {
         self.commit_typing();
         let targets: Vec<(usize, ImageId)> = self
             .selected_indices()
@@ -114,7 +118,7 @@ impl State {
             .collect();
         let writes = targets
             .into_iter()
-            .filter_map(|(index, photo)| self.templated_write(template, index, photo))
+            .filter_map(|(index, photo)| self.templated_write(template, mode, index, photo))
             .collect();
         let written = self.metadata.write_templated(writes);
         self.adopt_marks_of_open_photos();
@@ -135,6 +139,7 @@ impl State {
     fn templated_write(
         &self,
         template: &MetadataTemplate,
+        mode: ApplyMode,
         index: usize,
         photo: ImageId,
     ) -> Option<TemplatedWrite> {
@@ -142,7 +147,6 @@ impl State {
         let current = self.metadata.fields(photo)?;
         let context = expansion_context(record, current);
         let applied = apply_template(template, current, &context, Some(self.codes.set()));
-        let mode = self.settings.apply_mode;
         Some(TemplatedWrite {
             photo,
             marks: marks_after(mode, self.metadata.marks(photo)?, &applied),
@@ -167,7 +171,7 @@ impl State {
         self.set_metadata_template(Some(path.to_owned()));
     }
 
-    fn templates_to_choose_from(&self) -> Vec<TemplateChoice> {
+    pub(super) fn templates_to_choose_from(&self) -> Vec<TemplateChoice> {
         let saved = self
             .config
             .templates
@@ -198,7 +202,7 @@ fn marks_after(mode: ApplyMode, now: Marks, applied: &TemplateApplication) -> Ma
         _ => now.rating,
     };
     let label = match applied.label {
-        Some(label) if replaces || now.label.is_none() => Some(label),
+        Some(label) if replaces || now.label.is_none() => label.color(),
         _ => now.label,
     };
     let tagged = match applied.tagged {
@@ -260,6 +264,7 @@ fn is_template_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use cull_core::{ColorLabel, MetadataFields};
+    use cull_meta::TemplateLabel;
 
     use super::*;
 
@@ -312,7 +317,7 @@ mod tests {
             overwritten: MetadataFields::default(),
             unresolved: Vec::new(),
             rating,
-            label,
+            label: label.map(TemplateLabel::Color),
             tagged,
             preserved_xmp: contact_info.map(str::to_owned),
         }

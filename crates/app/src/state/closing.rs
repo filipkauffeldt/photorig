@@ -4,6 +4,9 @@ use super::{Capture, Overlay, State};
 
 impl State {
     pub(crate) fn ask_before_closing(&mut self) -> CloseResponse {
+        if self.ask_about_unsaved_template_before_closing() {
+            return CloseResponse::Defer;
+        }
         match self.ingest.is_idle() {
             true => CloseResponse::Close,
             false => {

@@ -74,7 +74,7 @@ pub(crate) fn metadata_after_template(
         metadata.set_rating(Rating(rating));
     }
     if let Some(label) = applied.label {
-        metadata.set_label(Some(label));
+        metadata.set_label(label.color());
     }
     if let Some(tagged) = applied.tagged {
         metadata.tagged = tagged;

@@ -26,6 +26,7 @@ pub(crate) use field::{
     Field, differs_from_template, field_label, field_slug, field_text, is_multiline,
     set_field_from_text,
 };
+pub(crate) use field::comma_separated;
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
 pub(crate) use history::StepId;
 pub(crate) use keywords::add_keyword;

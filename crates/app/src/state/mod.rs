@@ -39,6 +39,7 @@ mod selection;
 mod send_option_choices;
 mod send_options_draft;
 mod subfolder_scan;
+mod template_editor;
 mod template_picker;
 mod toast;
 mod upload_commands;
@@ -96,6 +97,7 @@ pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
+pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};
 pub(crate) use template_picker::{
     TemplateChoice, TemplatePickerPurpose, TemplateSource, with_every_entry_in,
 };
@@ -159,6 +161,8 @@ pub(crate) struct State {
     pub(crate) copied_metadata: Option<CopiedMetadata>,
     pub(crate) template_choices: Vec<TemplateChoice>,
     pub(crate) template_picker_purpose: TemplatePickerPurpose,
+    pub(crate) template_editor: TemplateEditor,
+    pub(crate) template_menu: Option<(f32, f32)>,
     pub(crate) toast: Option<Toast>,
     pub(crate) problem_details: Option<ProblemSource>,
     counts_stale: bool,
@@ -227,6 +231,8 @@ impl State {
             copied_metadata: None,
             template_choices: Vec::new(),
             template_picker_purpose: TemplatePickerPurpose::default(),
+            template_editor: TemplateEditor::default(),
+            template_menu: None,
             toast: None,
             problem_details: None,
             counts_stale: false,

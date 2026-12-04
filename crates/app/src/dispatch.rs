@@ -2,7 +2,7 @@ use cull_core::Action;
 use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;
-use crate::state::{Overlay, State, SwitcherStep, ViewMode};
+use crate::state::{Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.shown_problem_details().is_some() {
@@ -15,6 +15,7 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::QuitConfirmation | Overlay::CopyFields | Overlay::TemplatePicker => {
             dispatch_to_small_dialog(state, event)
         }
+        Overlay::TemplateEditor => dispatch_to_template_editor(state, event, transaction),
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::Rename => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
@@ -144,6 +145,19 @@ fn dispatch_to_small_dialog(state: &mut State, event: &KeyEvent) -> bool {
         state.close_overlay();
     }
     keeps_running
+}
+
+fn dispatch_to_template_editor(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    let editor = &state.template_editor;
+    if event.key != Key::Escape || editor.open_mode_menu.is_some() {
+        return false;
+    }
+    match (editor.asking.is_some(), transaction.text_focused()) {
+        (true, _) => state.answer_unsaved_prompt(UnsavedAnswer::Cancel, transaction),
+        (false, true) => transaction.blur(),
+        (false, false) => state.close_template_editor_asking_about_changes(transaction),
+    }
+    true
 }
 
 fn dispatch_to_ingest_sheet(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

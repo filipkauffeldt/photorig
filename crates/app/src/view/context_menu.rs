@@ -2,7 +2,7 @@ use cull_core::{Action, ColorLabel, Rating};
 use rune::{El, Tx, el, row, text};
 use rune_kit::{Menu, MenuItem};
 
-use crate::state::{Mark, State};
+use crate::state::{EditorStep, Mark, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
@@ -152,6 +152,42 @@ pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
                     transaction.instant();
                     state.close_folder_menu();
                     state.remove_folder_menu_target_from_list();
+                }),
+        )
+        .build(kit(), &mut layer);
+    layer.push(trigger);
+    layer
+}
+
+pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
+    let Some((x, y)) = state.template_menu else {
+        return Vec::new();
+    };
+    let mut layer = Vec::new();
+    let trigger = Menu::new("template-menu")
+        .label("Template")
+        .min_width(180.0)
+        .at(x, y)
+        .open(true)
+        .modal_secondary_repost(true)
+        .on_close_tx(|state: &mut State, _: &mut Tx| state.close_template_menu())
+        .item(
+            MenuItem::new("Edit template")
+                .key("template-menu-edit")
+                .disabled(state.settings.metadata_template.is_none())
+                .on_select_tx(|state: &mut State, transaction: &mut Tx| {
+                    transaction.instant();
+                    state.close_template_menu();
+                    state.edit_active_template(transaction);
+                }),
+        )
+        .item(
+            MenuItem::new("New template")
+                .key("template-menu-new")
+                .on_select_tx(|state: &mut State, transaction: &mut Tx| {
+                    transaction.instant();
+                    state.close_template_menu();
+                    state.edit_template(EditorStep::New, transaction);
                 }),
         )
         .build(kit(), &mut layer);
