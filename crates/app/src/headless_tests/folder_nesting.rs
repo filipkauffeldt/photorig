@@ -86,6 +86,43 @@ impl Harness {
             .text_cut
     }
 
+    fn help_of(&self, key: &str) -> Option<String> {
+        self.runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no element {key:?}"))
+            .help
+    }
+
+    fn rest_the_pointer_on(&mut self, key: &str) -> Option<String> {
+        let (x, y) = self.position(key);
+        self.runtime.pointer_move(x, y);
+        for _ in 0..180 {
+            self.runtime.frame(1.0 / 60.0);
+        }
+        self.runtime.help_tooltip().map(|(text, _)| text.to_owned())
+    }
+
+    fn hold_control_and_tab(&mut self) {
+        self.runtime.physical_input(PhysicalInput::Key {
+            key: PhysicalKeyCode::ControlLeft,
+            mods: Mods::default(),
+            pressed: true,
+            repeat: false,
+            text: None,
+            consumed_mods: Mods::default(),
+        });
+        self.key_with(
+            Key::Tab,
+            Mods {
+                ctrl: true,
+                cmd: !cfg!(target_os = "macos"),
+                ..Mods::default()
+            },
+        );
+    }
+
     fn label_indent(&self, position: usize) -> f32 {
         let key = format!("folder{position}");
         self.texts_within(&key)[0].1[0] - rect_of(self, &key)[0]
@@ -346,28 +383,42 @@ fn the_window_title_names_a_nested_folder_with_its_parent() {
 fn the_folder_switcher_names_nested_folders_with_their_parent() {
     let (_shoot, mut app) = degerfors_with_export_open();
 
-    app.runtime.physical_input(PhysicalInput::Key {
-        key: PhysicalKeyCode::ControlLeft,
-        mods: Mods::default(),
-        pressed: true,
-        repeat: false,
-        text: None,
-        consumed_mods: Mods::default(),
-    });
-    app.key_with(
-        Key::Tab,
-        Mods {
-            ctrl: true,
-            cmd: !cfg!(target_os = "macos"),
-            ..Mods::default()
-        },
-    );
+    app.hold_control_and_tab();
 
     assert_eq!(
         app.texts_within("switch-folder0")[0].0,
         "20261129 Degerfors / Export"
     );
     assert_eq!(app.texts_within("switch-folder1")[0].0, PARENT);
+}
+
+#[test]
+fn resting_the_pointer_on_a_nested_folder_row_shows_its_full_path() {
+    let (shoot, mut app) = degerfors_with_export_open();
+
+    let shown = app.rest_the_pointer_on("folder1");
+
+    assert_eq!(shown, Some(full_path(&shoot, "20261129 Degerfors/Export")));
+}
+
+#[test]
+fn every_place_that_names_a_folder_offers_its_full_path_on_hover() {
+    let (shoot, mut app) = degerfors_with_export_open();
+    let parent = Some(full_path(&shoot, PARENT));
+    let export = Some(full_path(&shoot, "20261129 Degerfors/Export"));
+
+    assert_eq!(app.help_of("folder0"), parent);
+    assert_eq!(app.help_of("crumb0"), parent);
+    assert_eq!(app.help_of("folder-name"), export);
+
+    app.hold_control_and_tab();
+
+    assert_eq!(app.help_of("switch-folder0"), export);
+    assert_eq!(app.help_of("switch-folder1"), parent);
+}
+
+fn full_path(shoot: &Shoot, folder: &str) -> String {
+    cull_core::path::display_path(&shoot.path(folder))
 }
 
 #[cfg(unix)]

@@ -1,4 +1,5 @@
 use cull_core::Action;
+use cull_core::path::display_path;
 use rune::{El, Icon, Span, Tx, col, el, icon, rich, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
@@ -159,6 +160,7 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     let middle_path = folder.path.clone();
     let entry = labelled_row(&icons::FOLDER, folder_label(folder), Some(trailing))
         .key(format!("folder{position}"))
+        .help(display_path(&folder.path))
         .hover_group()
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();

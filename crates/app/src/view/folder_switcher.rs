@@ -1,3 +1,4 @@
+use cull_core::path::display_path;
 use rune::{Color, El, Pixels, SurfaceFit, Tx, col, el, row, text};
 
 use super::marks::{cover, grouped_thousands};
@@ -60,6 +61,7 @@ fn folder_card(position: usize, card: &SwitcherCard, selected: bool) -> El {
         )
         .role("button")
         .label(card.folder.name_with_parent())
+        .help(display_path(&card.folder.path))
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.switch_to_folder_card(position, transaction);

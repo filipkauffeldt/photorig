@@ -1,4 +1,5 @@
 use cull_core::Action;
+use cull_core::path::display_path;
 use rune::{El, Tx, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,
@@ -46,6 +47,10 @@ fn breadcrumb(state: &State) -> El {
         .truncate()
         .on_press_tx(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
+    let folder = match &state.folder.path {
+        Some(path) => folder.help(display_path(path)),
+        None => folder,
+    };
     let ancestors = (state.folders_above_the_open_folder().into_iter())
         .enumerate()
         .flat_map(|(position, crumb)| [separator(), ancestor_crumb(position, crumb)]);
@@ -68,6 +73,7 @@ fn separator() -> El {
 
 fn ancestor_crumb(position: usize, crumb: Crumb) -> El {
     let path = crumb.path;
+    let full_path = display_path(&path);
     crumb_button(crumb.name, colors().muted)
         .min_w(0.0)
         .truncate()
@@ -76,6 +82,7 @@ fn ancestor_crumb(position: usize, crumb: Crumb) -> El {
             state.open_folder(&path, transaction);
         })
         .key(format!("crumb{position}"))
+        .help(full_path)
 }
 
 fn crumb_button(label: impl Into<String>, ink: rune::Color) -> El {
