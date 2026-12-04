@@ -177,6 +177,7 @@ pub(crate) mod size {
     pub(crate) const SIDEBAR: f32 = 232.0;
     pub(crate) const INSPECTOR: f32 = 330.0;
     pub(crate) const HEADER: f32 = 50.0;
+    pub(crate) const CRUMB_FOLDER: f32 = 320.0;
     pub(crate) const FOOTER: f32 = 34.0;
     pub(crate) const SHEET_PAD: f32 = 18.0;
     pub(crate) const HAIRLINE: f32 = 1.0;
@@ -188,6 +189,10 @@ pub(crate) mod size {
 
     pub(crate) const NAV_ROW: f32 = 32.0;
     pub(crate) const FOLDER_CLOSE: f32 = 20.0;
+    pub(crate) const FOLDER_INDENT: f32 = 24.0;
+    pub(crate) const TREE_RISE: f32 = 22.0;
+    pub(crate) const TREE_ELBOW: f32 = 10.0;
+    pub(crate) const TREE_RADIUS: f32 = 4.0;
     pub(crate) const NAV_RADIUS: f32 = 7.0;
     pub(crate) const ICON: f32 = 16.0;
     pub(crate) const PROGRESS: f32 = 2.0;

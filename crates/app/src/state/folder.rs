@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use rune::{FileDialogOptions, Tx};
 
-use super::{Filter, Placeholders, State, ViewMode, unculled_records};
+use super::folder_nesting::nested_under_open_ancestors;
+use super::{Filter, Nesting, Placeholders, State, ViewMode, unculled_records};
 use crate::error::AppError;
 use crate::folder_identity::{plain_folder, same_folder};
 use crate::library::{self, Item};
@@ -32,6 +33,7 @@ pub(crate) struct FolderRow {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     pub(crate) photo_count: usize,
+    pub(crate) nesting: Option<Nesting>,
 }
 
 pub(crate) fn canonical(path: &Path) -> PathBuf {
@@ -53,6 +55,7 @@ fn describe_folder(path: &Path) -> Option<FolderRow> {
         name: library::file_name(&path),
         path,
         photo_count,
+        nesting: None,
     })
 }
 
@@ -87,12 +90,13 @@ impl State {
     }
 
     pub(crate) fn refresh_recent_folders(&mut self) {
-        self.recent_folders = self
+        let listed = self
             .settings
             .recent_folders
             .iter()
             .filter_map(|path| describe_folder(path))
             .collect();
+        self.recent_folders = nested_under_open_ancestors(listed);
     }
 
     pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) {
@@ -115,7 +119,8 @@ impl State {
         match self.folder.path.clone() {
             Some(open_folder) => self.close_folder(&open_folder, transaction),
             None if self.shows_sample_content => {
-                self.open_the_folder_in_place_of(None, transaction)
+                let successors = self.folders_to_open_after_closing(None);
+                self.open_the_first_still_listed(&successors, transaction);
             }
             None => {}
         }
@@ -123,12 +128,12 @@ impl State {
 
     pub(crate) fn close_folder(&mut self, closed: &Path, transaction: &mut Tx) {
         let was_open = self.is_open_folder(closed);
-        let position = self.position_in_recent_folders(closed);
+        let successors = self.folders_to_open_after_closing(Some(closed));
         self.settings.forget_folder(closed);
         self.save_settings();
         self.refresh_recent_folders();
         if was_open {
-            self.open_the_folder_in_place_of(position, transaction);
+            self.open_the_first_still_listed(&successors, transaction);
         }
     }
 
@@ -136,14 +141,25 @@ impl State {
         (self.folder.path.as_deref()).is_some_and(|open| same_folder(open, folder))
     }
 
-    fn position_in_recent_folders(&self, folder: &Path) -> Option<usize> {
-        (self.recent_folders.iter()).position(|row| same_folder(&row.path, folder))
+    fn folders_to_open_after_closing(&self, closed: Option<&Path>) -> Vec<PathBuf> {
+        let rows = &self.recent_folders;
+        let position =
+            closed.and_then(|folder| rows.iter().position(|row| same_folder(&row.path, folder)));
+        let (above, from_the_closed_row_down) = rows.split_at(position.unwrap_or(0));
+        let below = from_the_closed_row_down
+            .iter()
+            .skip(usize::from(position.is_some()));
+        below
+            .chain(above.iter().rev())
+            .map(|row| row.path.clone())
+            .collect()
     }
 
-    fn open_the_folder_in_place_of(&mut self, position: Option<usize>, transaction: &mut Tx) {
-        let recent = &self.recent_folders;
-        let successor = recent.get(position.unwrap_or(0)).or(recent.last());
-        match successor.map(|row| row.path.clone()) {
+    fn open_the_first_still_listed(&mut self, candidates: &[PathBuf], transaction: &mut Tx) {
+        let still_listed = candidates.iter().find(|candidate| {
+            (self.recent_folders.iter()).any(|row| same_folder(&row.path, candidate))
+        });
+        match still_listed.cloned() {
             Some(path) => self.open_folder(&path, transaction),
             None => self.show_empty_library(transaction),
         }

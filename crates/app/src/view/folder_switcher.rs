@@ -1,8 +1,9 @@
+use cull_core::path::display_path;
 use rune::{Color, El, Pixels, SurfaceFit, Tx, col, el, row, text};
 
 use super::marks::{cover, grouped_thousands};
 use crate::loader::CoverTiles;
-use crate::state::{State, SwitcherCard};
+use crate::state::{FolderRow, State, SwitcherCard};
 use crate::theme::{colors, size, space, type_};
 
 const TILES_PER_ROW: usize = 2;
@@ -46,11 +47,10 @@ fn folder_card(position: usize, card: &SwitcherCard, selected: bool) -> El {
         .radius(size::NAV_RADIUS)
         .child(mosaic(&card.tiles).key(format!("mosaic{position}")))
         .child(
-            text(card.folder.name.clone())
+            card_name(&card.folder)
                 .mt(space::XS)
                 .w_full()
                 .min_w(0.0)
-                .truncate()
                 .font(type_::BODY)
                 .color(colors().text),
         )
@@ -60,11 +60,20 @@ fn folder_card(position: usize, card: &SwitcherCard, selected: bool) -> El {
                 .color(colors().dim),
         )
         .role("button")
-        .label(card.folder.name.clone())
+        .label(card.folder.name_with_parent())
+        .help(display_path(&card.folder.path))
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.switch_to_folder_card(position, transaction);
         })
+}
+
+fn card_name(folder: &FolderRow) -> El {
+    let name = text(folder.name_with_parent());
+    match folder.nesting {
+        Some(_) => name.truncate_middle(),
+        None => name.truncate(),
+    }
 }
 
 fn mosaic(tiles: &CoverTiles) -> El {

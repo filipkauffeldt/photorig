@@ -164,7 +164,7 @@ impl Harness {
             .collect()
     }
 
-    fn opacity_of(&self, key: &str) -> f32 {
+    pub(super) fn opacity_of(&self, key: &str) -> f32 {
         self.runtime
             .elements()
             .into_iter()
