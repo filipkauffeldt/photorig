@@ -417,6 +417,13 @@ impl FtpConnection {
         }
     }
 
+    fn pwd(&mut self) -> suppaftp::FtpResult<String> {
+        match self {
+            Self::Plain(stream) => stream.pwd(),
+            Self::Secure(stream) => stream.pwd(),
+        }
+    }
+
     fn mkdir(&mut self, path: &str) -> suppaftp::FtpResult<()> {
         match self {
             Self::Plain(stream) => stream.mkdir(path),
@@ -424,10 +431,10 @@ impl FtpConnection {
         }
     }
 
-    fn list_current_directory(&mut self) -> suppaftp::FtpResult<Vec<String>> {
+    fn list(&mut self, directory: Option<&str>) -> suppaftp::FtpResult<Vec<String>> {
         match self {
-            Self::Plain(stream) => stream.list(None),
-            Self::Secure(stream) => stream.list(None),
+            Self::Plain(stream) => stream.list(directory),
+            Self::Secure(stream) => stream.list(directory),
         }
     }
 
@@ -548,39 +555,17 @@ impl Transport for FtpTransport {
         if remote_directory.is_empty() {
             return Ok(());
         }
-        let absolute = remote_directory.starts_with('/');
-        if absolute {
-            let _ = self.connection.cwd("/");
-        }
-        let mut walked = String::new();
-        for segment in remote_directory
-            .split('/')
-            .filter(|segment| !segment.is_empty())
-        {
-            if !walked.is_empty() {
-                walked.push('/');
-            }
-            walked.push_str(segment);
-            let candidate = if absolute {
-                format!("/{walked}")
-            } else {
-                walked.clone()
-            };
-            if self.connection.cwd(&candidate).is_ok() {
-                continue;
-            }
-            match self.connection.mkdir(&candidate) {
-                Ok(()) => {}
-                Err(_) if self.connection.cwd(&candidate).is_ok() => {}
-                Err(failure) => {
-                    return Err(TransferError::RemoteDirectoryUncreatable {
-                        path: candidate,
-                        message: map_ftp_error(failure, &self.host).to_string(),
-                    });
-                }
-            }
-        }
-        Ok(())
+        let login_directory = self
+            .connection
+            .pwd()
+            .map_err(|failure| map_ftp_error(failure, &self.host))?;
+        let absolute = absolute_remote_directory(&login_directory, remote_directory);
+        let created = self.create_each_missing_segment(&absolute);
+        let returned = self
+            .connection
+            .cwd(&login_directory)
+            .map_err(|failure| map_ftp_error(failure, &self.host));
+        created.and(returned)
     }
 
     fn remote_file_size(&mut self, remote_path: &str) -> Result<Option<u64>> {
@@ -629,11 +614,50 @@ impl Transport for FtpTransport {
         }
     }
 
-    fn verify_data_channel(&mut self) -> Result<()> {
+    fn verify_data_channel(&mut self, remote_directory: &str) -> Result<()> {
+        let directory = (!remote_directory.is_empty()).then_some(remote_directory);
         self.connection
-            .list_current_directory()
+            .list(directory)
             .map(drop)
             .map_err(|failure| map_ftp_error(failure, &self.host))
+    }
+}
+
+impl FtpTransport {
+    fn create_each_missing_segment(&mut self, absolute_directory: &str) -> Result<()> {
+        let mut walked = String::new();
+        for segment in absolute_directory
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+        {
+            walked.push('/');
+            walked.push_str(segment);
+            if self.connection.cwd(&walked).is_ok() {
+                continue;
+            }
+            match self.connection.mkdir(&walked) {
+                Ok(()) => {}
+                Err(_) if self.connection.cwd(&walked).is_ok() => {}
+                Err(failure) => {
+                    return Err(TransferError::RemoteDirectoryUncreatable {
+                        path: walked,
+                        message: map_ftp_error(failure, &self.host).to_string(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn absolute_remote_directory(login_directory: &str, remote_directory: &str) -> String {
+    match remote_directory.starts_with('/') {
+        true => remote_directory.to_owned(),
+        false => format!(
+            "{}/{}",
+            login_directory.trim_end_matches('/'),
+            remote_directory
+        ),
     }
 }
 

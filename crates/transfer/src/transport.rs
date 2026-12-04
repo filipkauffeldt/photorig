@@ -18,7 +18,7 @@ pub(crate) trait Transport {
     ) -> Result<()>;
     fn remove_file(&mut self, remote_path: &str) -> Result<()>;
     fn rename_file(&mut self, from: &str, to: &str) -> Result<()>;
-    fn verify_data_channel(&mut self) -> Result<()> {
+    fn verify_data_channel(&mut self, _remote_directory: &str) -> Result<()> {
         Ok(())
     }
 }
@@ -52,5 +52,5 @@ pub fn test_connection_with_known_hosts(
 ) -> Result<()> {
     let mut transport = connect_transport(destination, connect_timeout, known_hosts_store)?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
-    transport.verify_data_channel()
+    transport.verify_data_channel(&destination.remote_directory)
 }

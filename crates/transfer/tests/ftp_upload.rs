@@ -659,6 +659,51 @@ fn reports_a_full_remote_disk_clearly() {
 }
 
 #[test]
+fn a_relative_remote_directory_is_created_under_the_login_directory_and_the_session_returns_there()
+{
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(
+        &source,
+        ftp_destination(address, "incoming/2026"),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let uploaded = server_root
+        .join("incoming")
+        .join("2026")
+        .join(source.file_name().unwrap());
+    assert!(uploaded.exists());
+    let commands = shared.commands.lock().unwrap();
+    let made: Vec<&String> = commands
+        .iter()
+        .filter(|command| command.starts_with("MKD"))
+        .collect();
+    assert_eq!(
+        made,
+        ["MKD /incoming", "MKD /incoming/2026"],
+        "{commands:?}"
+    );
+    let stor = commands
+        .iter()
+        .position(|command| command.starts_with("STOR"))
+        .expect("an STOR");
+    let back_home = commands[..stor]
+        .iter()
+        .rposition(|command| command.starts_with("CWD"))
+        .map(|at| commands[at].as_str());
+    assert_eq!(back_home, Some("CWD /"), "{commands:?}");
+}
+
+#[test]
 fn creates_missing_nested_remote_directories() {
     let temp = tempfile::tempdir().unwrap();
     let server_root = temp.path().join("remote");
@@ -878,7 +923,10 @@ fn testing_a_connection_lists_over_a_data_channel_without_sending_a_file() {
     }
 
     let commands = shared.commands.lock().unwrap();
-    let listings = commands.iter().filter(|command| *command == "LIST").count();
+    let listings = commands
+        .iter()
+        .filter(|command| command.starts_with("LIST"))
+        .count();
     assert_eq!(listings, 3, "{commands:?}");
     assert!(
         !commands.iter().any(|command| command.starts_with("STOR")),
