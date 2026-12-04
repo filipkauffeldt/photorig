@@ -64,7 +64,6 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Optio
             "--bench-scale" => options.bench_scale = number(&flag, value()?)?,
             "--bench" => options.bench = true,
             "--scene" => starts_from_a_scene = true,
-            // Anything else is for Rune, which reads the arguments itself (`--snap`).
             _ => {}
         }
     }
