@@ -18,6 +18,7 @@ mod settings;
 mod startup;
 mod upload;
 mod views;
+mod zoom;
 
 use std::path::PathBuf;
 

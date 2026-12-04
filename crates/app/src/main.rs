@@ -39,6 +39,7 @@ mod upload;
 mod view;
 mod view_text;
 mod voice_memo;
+mod zoom_geometry;
 
 use std::process::ExitCode;
 

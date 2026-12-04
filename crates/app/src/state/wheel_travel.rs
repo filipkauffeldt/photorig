@@ -1,6 +1,6 @@
 use rune::{Tx, WheelEvent};
 
-use super::{State, ViewMode};
+use super::State;
 use cull_core::Action;
 
 const POINTS_PER_PHOTO: f32 = 90.0;
@@ -56,17 +56,6 @@ fn direction_of(travel: f32) -> Direction {
 }
 
 impl State {
-    pub(crate) fn wheel_through_photos_at_fit(
-        &mut self,
-        wheel: WheelEvent,
-        transaction: &mut Tx,
-    ) -> bool {
-        match self.view_mode {
-            ViewMode::Single { zoomed: false } => self.wheel_through_photos(wheel, transaction),
-            _ => false,
-        }
-    }
-
     pub(crate) fn wheel_through_photos(&mut self, wheel: WheelEvent, transaction: &mut Tx) -> bool {
         if !self.is_single_view() {
             return false;
