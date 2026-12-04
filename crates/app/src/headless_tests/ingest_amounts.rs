@@ -1,0 +1,150 @@
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::state::Overlay;
+
+const KIB: u64 = 1024;
+const MIB: u64 = 1024 * KIB;
+
+fn card_of(root: &Path, card: &str, files: &[(&str, u64)]) -> PathBuf {
+    let card = root.join(card);
+    let folder = card.join("DCIM/100NCZ_6");
+    std::fs::create_dir_all(&folder).unwrap();
+    for &(name, size) in files {
+        std::fs::File::create(folder.join(name))
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+    card
+}
+
+fn sheet_with_cards(destination: &Path, cards: &[&Path]) -> Harness {
+    let mut app = synthetic(5);
+    let destination = destination.to_owned();
+    app.runtime.update(|state, _| {
+        state.settings.ingest.destination = Some(destination);
+    });
+    app.command_key('g');
+    app.runtime.update(|state, _| {
+        for card in cards {
+            state.add_card_folder(card);
+        }
+    });
+    wait_for_every_survey(&mut app);
+    app
+}
+
+fn wait_for_every_survey(app: &mut Harness) {
+    app.wait_until("the card surveys", |state| {
+        let cards = state.ingest.available.all();
+        !cards.is_empty() && cards.iter().all(|known| known.survey.is_some())
+    });
+    app.settle();
+}
+
+fn text_of(app: &Harness, key: &str) -> String {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .and_then(|element| element.text)
+        .unwrap_or_else(|| panic!("no text at {key:?}"))
+}
+
+fn amount_at(app: &Harness, key: &str) -> (String, String) {
+    (
+        text_of(app, &format!("{key}-files")),
+        text_of(app, &format!("{key}-size")),
+    )
+}
+
+fn amount(files: &str, size: &str) -> (String, String) {
+    (files.to_owned(), size.to_owned())
+}
+
+#[test]
+fn each_source_and_the_total_show_the_files_and_bytes_the_file_types_would_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let camera = card_of(
+        root.path(),
+        "A",
+        &[
+            ("a1.NEF", 5 * MIB),
+            ("a2.NEF", 5 * MIB),
+            ("a3.JPG", 3 * MIB / 2),
+        ],
+    );
+    let second = card_of(root.path(), "B", &[("b1.NEF", 2 * MIB)]);
+    let mut app = sheet_with_cards(&root.path().join("match day"), &[&camera, &second]);
+
+    assert_eq!(amount_at(&app, "card0"), amount("3 files", "11.5 MB"));
+    assert_eq!(amount_at(&app, "card1"), amount("1 file", "2.0 MB"));
+    assert_eq!(amount_at(&app, "total"), amount("4 files", "13.5 MB"));
+
+    app.click_text("RAW");
+
+    assert_eq!(amount_at(&app, "card0"), amount("2 of 3", "10.0 MB"));
+    assert_eq!(amount_at(&app, "total"), amount("3 files", "12.0 MB"));
+
+    app.click("card-check1");
+
+    assert_eq!(amount_at(&app, "total"), amount("2 files", "10.0 MB"));
+}
+
+#[test]
+fn files_already_ingested_count_again_once_skip_ingested_is_off_without_rereading_the_card() {
+    let root = tempfile::tempdir().unwrap();
+    let card = card_of(root.path(), "A", &[("a1.NEF", MIB), ("a2.NEF", MIB)]);
+    let mut app = sheet_with_cards(&root.path().join("match day"), &[&card]);
+    app.click("start-ingest");
+    app.wait_until("the card to finish", |state| {
+        !state.ingest.runs.is_empty() && state.ingest.is_idle()
+    });
+
+    app.command_key('g');
+    app.wait_until("the card surveyed against the ledger", |state| {
+        state
+            .amount_to_copy()
+            .is_some_and(|amount| amount.files == 0)
+    });
+    app.settle();
+    assert_eq!(amount_at(&app, "card0"), amount("0 of 2", "0 KB"));
+
+    std::fs::remove_dir_all(&card).unwrap();
+    app.click("skip-ingested");
+
+    assert_eq!(amount_at(&app, "card0"), amount("2 files", "2.0 MB"));
+    assert_eq!(amount_at(&app, "total"), amount("2 files", "2.0 MB"));
+}
+
+#[test]
+fn a_total_larger_than_the_free_space_is_warned_about_and_can_still_be_ingested() {
+    let root = tempfile::tempdir().unwrap();
+    let card = card_of(root.path(), "A", &[("a1.NEF", 2 * MIB)]);
+    let destination = root.path().join("match day");
+    let backup = root.path().join("backup");
+    let mut app = sheet_with_cards(&destination, &[&card]);
+    app.runtime.update(|state, _| {
+        state.set_ingest_path(crate::state::IngestPath::Backup, Some(backup.clone()));
+    });
+    app.wait_until("the free space of both folders", |state| {
+        state.ingest.free_space.len() == 2
+    });
+
+    app.runtime.update(|state, _| {
+        state.ingest.free_space.insert(destination.clone(), MIB);
+        state.ingest.free_space.insert(backup.clone(), 200 * MIB);
+    });
+    app.settle();
+
+    assert_eq!(
+        text_of(&app, "destination-space"),
+        "1.0 MB free · not enough"
+    );
+    assert_eq!(text_of(&app, "backup-space"), "200 MB free");
+    assert!(app.state().can_start_ingest());
+    app.click("start-ingest");
+    assert_eq!(app.state().overlay, Overlay::None);
+    app.wait_until("the card to finish", |state| state.ingest.is_idle());
+}

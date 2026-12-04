@@ -20,6 +20,27 @@ pub enum LockFilter {
     UnlockedOnly,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShotKind {
+    Raw,
+    Jpeg,
+    Other,
+}
+
+impl ShotKind {
+    pub(crate) fn of(shot: &Shot) -> Self {
+        match shot.primary.kind {
+            FileKind::Raw => Self::Raw,
+            FileKind::Jpeg => Self::Jpeg,
+            FileKind::OtherPhoto
+            | FileKind::VoiceMemo
+            | FileKind::CardSidecar
+            | FileKind::Video
+            | FileKind::Other => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IngestFilters {
     pub file_types: FileTypes,
@@ -39,15 +60,19 @@ impl Default for IngestFilters {
 
 impl IngestFilters {
     pub(crate) fn keeps_shot(&self, shot: &Shot) -> bool {
+        self.keeps(ShotKind::of(shot), shot_is_locked(shot))
+    }
+
+    pub(crate) fn keeps(&self, kind: ShotKind, locked: bool) -> bool {
         let type_keeps = match self.file_types {
             FileTypes::All => true,
-            FileTypes::Raw => shot.primary.kind == FileKind::Raw,
-            FileTypes::Jpeg => shot.primary.kind == FileKind::Jpeg,
+            FileTypes::Raw => kind == ShotKind::Raw,
+            FileTypes::Jpeg => kind == ShotKind::Jpeg,
         };
         let lock_keeps = match self.lock {
             LockFilter::All => true,
-            LockFilter::LockedOnly => shot_is_locked(shot),
-            LockFilter::UnlockedOnly => !shot_is_locked(shot),
+            LockFilter::LockedOnly => locked,
+            LockFilter::UnlockedOnly => !locked,
         };
         type_keeps && lock_keeps
     }

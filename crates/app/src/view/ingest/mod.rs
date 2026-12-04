@@ -10,6 +10,7 @@ use super::marks::grouped_thousands;
 use crate::ingest::{AvailableCard, CardOrigin};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view_text::byte_size_text;
 
 pub(crate) use fields::ingest_fields;
 
@@ -84,10 +85,17 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
         })
         .build(kit())
         .key(format!("card-check{position}"));
-    let count = match (is_copying, known.file_count) {
-        (true, _) => "copying".to_owned(),
-        (false, None) => String::new(),
-        (false, Some(count)) => file_count_text(count),
+    let amount = match is_copying {
+        true => Some(text("copying").font(type_::MONO).color(colors().dim)),
+        false => known
+            .selection(&state.settings.ingest.ingest_filters())
+            .map(|selection| {
+                files_and_size(
+                    &format!("card{position}"),
+                    file_count_text(selection.count),
+                    selection.bytes,
+                )
+            }),
     };
     let remove = match (known.origin, is_copying) {
         (CardOrigin::AddedFolder, false) => Some(
@@ -126,12 +134,7 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
                     .color(colors().muted),
             ),
         )
-        .child(
-            row()
-                .w(size::CARD_FILE_COUNT)
-                .justify_end()
-                .child(text(count).font(type_::MONO).color(colors().dim)),
-        )
+        .child(row().w(size::CARD_AMOUNT).justify_end().children(amount))
         .child(eject_slot(position, known, state))
 }
 
@@ -154,15 +157,31 @@ fn eject_slot(position: usize, known: &AvailableCard, state: &State) -> El {
     slot.child(eject)
 }
 
+fn files_and_size(key: &str, files: String, bytes: u64) -> El {
+    let part = |content: String, ink| text(content).font(type_::MONO).color(ink);
+    row()
+        .gap(space::S)
+        .center_y()
+        .child(part(files, colors().dim).key(format!("{key}-files")))
+        .child(part("·".to_owned(), colors().dim))
+        .child(part(byte_size_text(bytes), colors().text).key(format!("{key}-size")))
+}
+
 fn file_count_text(count: CardFileCount) -> String {
-    match (count.total, count.kept == count.total) {
-        (1, _) => "1 file".to_owned(),
-        (_, true) => format!("{} files", grouped_thousands(count.total as usize)),
-        (_, false) => format!(
+    match count.kept == count.total {
+        true => files_text(count.total),
+        false => format!(
             "{} of {}",
             grouped_thousands(count.kept as usize),
             grouped_thousands(count.total as usize)
         ),
+    }
+}
+
+fn files_text(count: u32) -> String {
+    match count {
+        1 => "1 file".to_owned(),
+        _ => format!("{} files", grouped_thousands(count as usize)),
     }
 }
 
@@ -205,6 +224,9 @@ fn start_row(state: &State) -> El {
         });
     }
     let start = start.build(kit()).key("start-ingest");
+    let total = state
+        .amount_to_copy()
+        .map(|amount| files_and_size("total", files_text(amount.files), amount.bytes));
     row()
         .w_full()
         .h(size::SETTINGS_ROW)
@@ -212,5 +234,6 @@ fn start_row(state: &State) -> El {
         .center_y()
         .children(problem)
         .child(spacer())
+        .children(total)
         .child(start.opacity(if can_start { 1.0 } else { size::DISABLED }))
 }

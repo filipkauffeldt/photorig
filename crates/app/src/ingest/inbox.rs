@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 
@@ -10,7 +11,7 @@ use super::media::Media;
 
 #[derive(Debug)]
 pub(crate) enum IngestMessage {
-    Copy(IngestEvent),
+    Copy(Box<IngestEvent>),
     CardRejected {
         card: CardId,
         reason: String,
@@ -30,7 +31,12 @@ pub(crate) enum IngestMessage {
     VolumeDisappeared(CardId),
     CardSurveyed {
         card: CardId,
+        destination: Option<PathBuf>,
         survey: CardSurvey,
+    },
+    FreeSpaceMeasured {
+        folder: PathBuf,
+        available: Option<u64>,
     },
     CardEjected {
         card: CardId,

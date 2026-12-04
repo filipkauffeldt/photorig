@@ -10,6 +10,7 @@ mod detect;
 mod error;
 mod filters;
 mod first_file;
+mod free_space;
 mod ledger;
 mod listing;
 mod metadata;
@@ -17,14 +18,19 @@ mod naming;
 mod session;
 mod source;
 mod stream;
+mod survey;
 
 pub use card::Card;
 pub use card_job::{CardOutcome, CardSummary};
 pub use detect::{CardWatcher, VolumeFacts, detect_cards, volume_facts_at, watch_cards};
 pub use error::IngestError;
-pub use filters::{CardFileCount, FileTypes, IngestFilters, LockFilter, count_files_on_card};
-pub use first_file::{CardSurvey, FirstFile, survey_card};
+pub use filters::{
+    CardFileCount, FileTypes, IngestFilters, LockFilter, ShotKind, count_files_on_card,
+};
+pub use first_file::FirstFile;
+pub use free_space::available_space_for;
 pub use ledger::default_ledger_path;
 pub use metadata::{FileForMetadata, MetadataOutput, MetadataWriter};
 pub use naming::{Layout, TemplateError};
 pub use session::{IngestPlan, IngestSession, MAX_CONCURRENT_CARDS, RejectedCard};
+pub use survey::{CardSurvey, CopySelection, IngestHistory, SurveyedShot, survey_card};

@@ -6,7 +6,7 @@ use rune_kit::{
 };
 use rune_theme_opencode::icons;
 
-use crate::ingest::first_file_landing_line;
+use crate::ingest::{first_file_landing_line, free_space_note};
 use crate::settings::{IngestFileTypes, IngestLocks};
 use crate::state::{IngestPath, State};
 use crate::template_name::template_name;
@@ -31,6 +31,11 @@ pub(crate) fn ingest_fields(state: &State) -> El {
                 defaults.destination.as_deref(),
                 IngestPath::Destination,
                 None,
+                free_space_label(
+                    state,
+                    IngestPath::Destination,
+                    defaults.destination.as_deref(),
+                ),
                 locked,
             ),
         ))
@@ -40,6 +45,7 @@ pub(crate) fn ingest_fields(state: &State) -> El {
                 defaults.backup.as_deref(),
                 IngestPath::Backup,
                 defaults.backup.as_ref().map(|_| "Remove backup"),
+                free_space_label(state, IngestPath::Backup, defaults.backup.as_deref()),
                 locked,
             ),
         ))
@@ -93,6 +99,7 @@ fn path_choice(
     path: Option<&Path>,
     which: IngestPath,
     remove_label: Option<&'static str>,
+    free_space: Option<El>,
     locked: bool,
 ) -> El {
     let key = key_of(which);
@@ -140,7 +147,23 @@ fn path_choice(
                 .color(ink),
         )
         .children(remove)
+        .children(free_space)
         .child(browse)
+}
+
+fn free_space_label(state: &State, which: IngestPath, folder: Option<&Path>) -> Option<El> {
+    let available = *state.ingest.free_space.get(folder?)?;
+    let needed = state.amount_to_copy().map(|amount| amount.bytes);
+    let note = free_space_note(available, needed);
+    let ink = match note.warns {
+        true => colors().text,
+        false => colors().dim,
+    };
+    let label = text(note.text)
+        .key(format!("{}-space", key_of(which)))
+        .font(type_::MONO)
+        .color(ink);
+    Some(label)
 }
 
 fn shown_path(path: &Path, which: IngestPath) -> String {
@@ -294,6 +317,7 @@ fn template_choice(state: &State, locked: bool) -> El {
                 chosen.map(|path| path.as_path()),
                 IngestPath::Template,
                 remove_label,
+                None,
                 locked,
             )
             .opacity(if applies { 1.0 } else { size::DISABLED }),

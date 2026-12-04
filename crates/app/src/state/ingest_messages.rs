@@ -58,7 +58,7 @@ impl State {
 
     fn apply_ingest_message(&mut self, message: IngestMessage, transaction: &mut Tx) -> bool {
         match message {
-            IngestMessage::Copy(event) => return self.apply_copy_event(event, transaction),
+            IngestMessage::Copy(event) => return self.apply_copy_event(*event, transaction),
             IngestMessage::CardRejected { card, reason } => {
                 self.reject_card(card, "Card not ingested", reason)
             }
@@ -80,8 +80,13 @@ impl State {
                 label,
                 result,
             } => self.apply_card_ejected(card, &label, result),
-            IngestMessage::CardSurveyed { card, survey } => {
-                self.ingest.available.record_survey(card, survey)
+            IngestMessage::CardSurveyed {
+                card,
+                destination,
+                survey,
+            } => self.record_survey_for(card, destination.as_deref(), survey),
+            IngestMessage::FreeSpaceMeasured { folder, available } => {
+                self.ingest.record_free_space(folder, available)
             }
         }
         false
@@ -185,6 +190,7 @@ impl State {
         }
         self.withdraw_unfinished(card);
         self.eject_finished_card_if_asked(card);
+        self.survey_finished_card_if_on_the_open_sheet(card);
     }
 
     fn remove_card(&mut self, card: CardId) {

@@ -8,6 +8,7 @@ mod folders;
 #[path = "ftp_server.rs"]
 mod ftp_server;
 mod ingest;
+mod ingest_amounts;
 mod metadata;
 mod panels;
 mod scaling;

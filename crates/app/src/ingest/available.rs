@@ -1,5 +1,5 @@
 use cull_core::CardId;
-use cull_ingest::{Card, CardFileCount, CardSurvey, FirstFile};
+use cull_ingest::{Card, CardSurvey, CopySelection, FirstFile, IngestFilters};
 
 use super::media::Media;
 
@@ -14,9 +14,18 @@ pub(crate) struct AvailableCard {
     pub(crate) card: Card,
     pub(crate) media: Media,
     pub(crate) origin: CardOrigin,
-    pub(crate) file_count: Option<CardFileCount>,
-    pub(crate) first_file: Option<FirstFile>,
+    pub(crate) survey: Option<CardSurvey>,
     pub(crate) checked: bool,
+}
+
+impl AvailableCard {
+    pub(crate) fn selection(&self, filters: &IngestFilters) -> Option<CopySelection> {
+        self.survey.as_ref().map(|survey| survey.selection(filters))
+    }
+
+    pub(crate) fn first_file(&self, filters: &IngestFilters) -> Option<&FirstFile> {
+        self.survey.as_ref()?.first_file(filters)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -38,8 +47,7 @@ impl AvailableCards {
             card,
             media,
             origin,
-            file_count: None,
-            first_file: None,
+            survey: None,
             checked: true,
         });
         true
@@ -57,8 +65,7 @@ impl AvailableCards {
 
     pub(crate) fn record_survey(&mut self, id: CardId, survey: CardSurvey) {
         if let Some(known) = self.find_mut(id) {
-            known.file_count = Some(survey.count);
-            known.first_file = survey.first_file;
+            known.survey = Some(survey);
         }
     }
 

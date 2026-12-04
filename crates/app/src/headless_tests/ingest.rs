@@ -590,14 +590,7 @@ fn the_sheet_follows_cards_as_they_come_and_go() {
         card: detected.clone(),
         media: Media::Xqd,
     });
-    app.wait_until("the file count", |state| {
-        state
-            .ingest
-            .available
-            .all()
-            .iter()
-            .any(|known| known.file_count.is_some_and(|count| count.kept == 2))
-    });
+    wait_for_file_count(&mut app, 2, 2);
     assert!(app.shows_text("NIKON D5") && app.shows_text("XQD") && app.shows_text("2 files"));
     assert_eq!(
         app.state().ingest.available.all()[0].origin,
@@ -646,10 +639,11 @@ fn add_folder_as_card(app: &mut Harness, folder: PathBuf) {
 
 fn wait_for_file_count(app: &mut Harness, kept: u32, total: u32) {
     app.wait_until("the file count", move |state| {
+        let filters = state.settings.ingest.ingest_filters();
         state.ingest.available.all().iter().any(|known| {
-            known
-                .file_count
-                .is_some_and(|count| (count.kept, count.total) == (kept, total))
+            known.selection(&filters).is_some_and(|selection| {
+                (selection.count.kept, selection.count.total) == (kept, total)
+            })
         })
     });
 }
@@ -1035,8 +1029,12 @@ fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() 
 
 fn wait_for_first_file_of_every_card(app: &mut Harness) {
     app.wait_until("the first file of each card", |state| {
+        let filters = state.settings.ingest.ingest_filters();
         let cards = state.ingest.available.all();
-        !cards.is_empty() && cards.iter().all(|known| known.first_file.is_some())
+        !cards.is_empty()
+            && cards
+                .iter()
+                .all(|known| known.first_file(&filters).is_some())
     });
 }
 

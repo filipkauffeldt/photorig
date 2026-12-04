@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use crate::IngestError;
 use crate::listing::SourceFile;
@@ -30,6 +30,28 @@ const SCHEMA: &str = "
 
 pub fn default_ledger_path() -> Option<PathBuf> {
     dirs::data_dir().map(|data| data.join("culling-experiment").join("ingest-ledger.sqlite"))
+}
+
+// takes no write lock: a running ingest would fail at once, not wait, if it met one mid-transaction
+pub(crate) fn read_which_shots_are_ingested(
+    path: &Path,
+    destination: &Path,
+    shots: &[Vec<FileKey>],
+) -> Result<Vec<bool>, IngestError> {
+    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    if file_columns(&connection)?.is_empty() {
+        return Ok(vec![false; shots.len()]);
+    }
+    if has_files_before_destinations(&connection)? {
+        keep_files_per_destination(&mut connection)?;
+    }
+    let destination = destination.to_string_lossy();
+    let transaction = connection.transaction()?;
+    shots
+        .iter()
+        .map(|keys| is_every_file_ingested(&transaction, &destination, keys))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,6 +304,18 @@ fn adopt_row_from_before_destinations(
     destination: &str,
     key: &FileKey,
 ) -> Result<Option<LedgerRow>, IngestError> {
+    let Some(row) = find_row_from_before_destinations(connection, destination, key)? else {
+        return Ok(None);
+    };
+    move_row_to_destination(connection, destination, key)?;
+    Ok(Some(row))
+}
+
+fn find_row_from_before_destinations(
+    connection: &Connection,
+    destination: &str,
+    key: &FileKey,
+) -> Result<Option<LedgerRow>, IngestError> {
     let mut statement = connection.prepare_cached(
         "SELECT sequence_number, destination_stem FROM files
          WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
@@ -299,15 +333,23 @@ fn adopt_row_from_before_destinations(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((sequence_number, stem)) = legacy else {
-        return Ok(None);
+    let belongs_here = |(_, stem): &(u32, Option<String>)| {
+        stem.as_deref()
+            .is_none_or(|stem| is_written_below(stem, destination))
     };
-    if !stem
-        .as_deref()
-        .is_none_or(|stem| is_written_below(stem, destination))
-    {
-        return Ok(None);
-    }
+    Ok(legacy
+        .filter(belongs_here)
+        .map(|(sequence_number, stem)| LedgerRow {
+            sequence_number,
+            is_ingested: stem.is_some(),
+        }))
+}
+
+fn move_row_to_destination(
+    connection: &Connection,
+    destination: &str,
+    key: &FileKey,
+) -> Result<(), IngestError> {
     connection.execute(
         "UPDATE files SET destination = ?5
          WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
@@ -321,10 +363,32 @@ fn adopt_row_from_before_destinations(
             LEGACY_DESTINATION
         ],
     )?;
-    Ok(Some(LedgerRow {
-        sequence_number,
-        is_ingested: stem.is_some(),
-    }))
+    Ok(())
+}
+
+fn is_every_file_ingested(
+    connection: &Connection,
+    destination: &str,
+    keys: &[FileKey],
+) -> Result<bool, IngestError> {
+    for key in keys {
+        if !is_file_ingested(connection, destination, key)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn is_file_ingested(
+    connection: &Connection,
+    destination: &str,
+    key: &FileKey,
+) -> Result<bool, IngestError> {
+    let row = match find_row(connection, destination, key)? {
+        Some(row) => Some(row),
+        None => find_row_from_before_destinations(connection, destination, key)?,
+    };
+    Ok(row.is_some_and(|row| row.is_ingested))
 }
 
 fn is_written_below(destination_stem: &str, destination: &str) -> bool {
@@ -371,11 +435,16 @@ fn keep_files_per_destination(connection: &mut Connection) -> Result<(), IngestE
 }
 
 fn has_files_before_destinations(connection: &Connection) -> Result<bool, IngestError> {
+    let columns = file_columns(connection)?;
+    Ok(!columns.is_empty() && !columns.iter().any(|column| column == "destination"))
+}
+
+fn file_columns(connection: &Connection) -> Result<Vec<String>, IngestError> {
     let mut statement = connection.prepare("PRAGMA table_info(files)")?;
-    let columns: Vec<String> = statement
+    let columns = statement
         .query_map([], |row| row.get(1))?
         .collect::<Result<_, _>>()?;
-    Ok(!columns.is_empty() && !columns.iter().any(|column| column == "destination"))
+    Ok(columns)
 }
 
 fn nanos_since_epoch(time: SystemTime) -> i64 {
@@ -561,5 +630,30 @@ mod tests {
         let reopened = ledger_for(&path, "/photos");
 
         assert_eq!(reopened.highest_sequence_number().unwrap(), Some(8));
+    }
+
+    #[test]
+    fn reading_the_history_does_not_wait_for_an_ingest_that_is_writing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ledger.sqlite");
+        let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
+        ledger
+            .enlist_shots(&[numbered("a"), numbered("b")], &mut 1, true)
+            .unwrap();
+        ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
+        let mut writing = ledger.connection();
+        let _held = writing
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let started = std::time::Instant::now();
+
+        let ingested = read_which_shots_are_ingested(
+            &path,
+            Path::new("/photos"),
+            &[vec![key("a")], vec![key("b")]],
+        );
+
+        assert_eq!(ingested.unwrap(), [true, false]);
+        assert!(started.elapsed() < BUSY_TIMEOUT);
     }
 }
