@@ -1,7 +1,10 @@
+use std::sync::LazyLock;
+
 use cull_preview::{FocusArea, FocusPoints, RgbaImage, encode_jpeg};
 use rune::{Cursor, GesturePhase, Key, MagnifyEvent, WheelEvent};
 use tempfile::TempDir;
 
+use super::memory::{DecodingTurn, wait_for_a_decoding_turn};
 use super::*;
 
 const LONG_EDGE: u32 = 3000;
@@ -12,9 +15,13 @@ const PHOTOS: usize = 6;
 const ONE_NOTCH_IN: f32 = 0.2;
 const SCREEN_WIDTH: u32 = 2560;
 
+static LANDSCAPE_JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| grey_jpeg(LONG_EDGE, SHORT_EDGE));
+static PORTRAIT_JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| grey_jpeg(SHORT_EDGE, LONG_EDGE));
+
 struct SingleView {
     app: Harness,
     _folder: TempDir,
+    _turn: DecodingTurn,
 }
 
 impl std::ops::Deref for SingleView {
@@ -42,12 +49,10 @@ fn grey_jpeg(width: u32, height: u32) -> Vec<u8> {
 
 fn photos_of_known_size() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
-    let landscape = grey_jpeg(LONG_EDGE, SHORT_EDGE);
-    let portrait = grey_jpeg(SHORT_EDGE, LONG_EDGE);
     for number in 0..PHOTOS {
-        let jpeg = match number == PORTRAIT_PHOTO {
-            true => &portrait,
-            false => &landscape,
+        let jpeg: &[u8] = match number == PORTRAIT_PHOTO {
+            true => &PORTRAIT_JPEG,
+            false => &LANDSCAPE_JPEG,
         };
         std::fs::write(folder.path().join(format!("photo{number}.jpg")), jpeg).unwrap();
     }
@@ -59,6 +64,7 @@ fn single_view_of_decoded_photos() -> SingleView {
 }
 
 fn single_view_with_keymap(keymap: Option<PathBuf>) -> SingleView {
+    let turn = wait_for_a_decoding_turn();
     let folder = photos_of_known_size();
     let mut app = launch(Options {
         folder: Some(folder.path().to_owned()),
@@ -66,23 +72,12 @@ fn single_view_with_keymap(keymap: Option<PathBuf>) -> SingleView {
         ..Options::default()
     });
     app.type_text("e");
-    wait_for_the_full_picture(&mut app);
+    app.wait_for_the_full_picture();
     SingleView {
         app,
         _folder: folder,
+        _turn: turn,
     }
-}
-
-fn wait_for_the_full_picture(app: &mut Harness) {
-    app.wait_until("the full picture", |state| {
-        state
-            .loupe
-            .images
-            .get(&state.cursor)
-            .is_some_and(|image| image.full_size.is_some())
-    });
-    app.runtime.update(|_, transaction| transaction.instant());
-    app.settle();
 }
 
 fn zoom_level(app: &Harness) -> Option<f32> {
@@ -372,7 +367,7 @@ fn the_next_photo_keeps_the_zoom_and_the_spot_in_the_frame_even_past_a_portrait(
     let mut app = single_view_of_decoded_photos();
     notch(&mut app, -120.0);
     notch(&mut app, -120.0);
-    wait_for_the_full_picture(&mut app);
+    app.wait_for_the_full_picture();
     app.type_text("z");
     app.type_text("+");
     trackpad_scroll(&mut app, 1500.0, -900.0);
@@ -380,12 +375,12 @@ fn the_next_photo_keeps_the_zoom_and_the_spot_in_the_frame_even_past_a_portrait(
     let looked_at = fraction_at(zoomed_rect(&app), middle);
 
     notch(&mut app, -120.0);
-    wait_for_the_full_picture(&mut app);
+    app.wait_for_the_full_picture();
     let portrait = zoomed_rect(&app);
     assert!(portrait[3] > portrait[2]);
     assert_within_a_pixel(point_of(portrait, looked_at), middle);
     notch(&mut app, -120.0);
-    wait_for_the_full_picture(&mut app);
+    app.wait_for_the_full_picture();
 
     assert_eq!(app.state().cursor, 4);
     assert_eq!(zoom_level(&app), Some(2.0));

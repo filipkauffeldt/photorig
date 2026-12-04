@@ -161,41 +161,71 @@ fn show_preview_then_full(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::loader::Loader;
-    use crate::loader::tests::{synthetic_items, wait_until};
+    use crate::loader::tests::wait_until;
+    use crate::synthetic;
 
-    #[test]
-    fn delivers_a_screen_sized_and_a_full_texture() {
-        let loader = Loader::new(synthetic_items(1), false);
+    fn wide_jpeg_in(folder: &Path, width: u32, height: u32) -> Item {
+        let grey = RgbaImage {
+            width,
+            height,
+            pixels: [90, 90, 90, 255].repeat((width * height) as usize),
+        };
+        let path = folder.join("wide.jpg");
+        std::fs::write(&path, cull_preview::encode_jpeg(&grey, 60).unwrap()).unwrap();
+        Item::File {
+            path,
+            companion: None,
+            voice_memo: None,
+        }
+    }
+
+    fn decode_in_full(photo: Item) -> (LoupeTextures, (u32, u32)) {
+        let loader = Loader::new(vec![photo].into(), false);
         let textures = LoupeTextures::default();
-
         loader.want_loupe(&[LoupeRequest {
             index: 0,
             textures: textures.clone(),
             resolution: LoupeResolution::Full,
             is_new: true,
         }]);
-
-        let mut events = Vec::new();
+        let mut decoded_sizes = Vec::new();
         wait_until("full image", || {
-            events.extend(
-                loader
-                    .take_events()
-                    .into_iter()
-                    .filter(|event| matches!(event, LoaderEvent::FullDecoded { .. })),
-            );
-            !events.is_empty()
+            decoded_sizes.extend(loader.take_events().into_iter().filter_map(
+                |event| match event {
+                    LoaderEvent::FullDecoded {
+                        index: 0,
+                        width,
+                        height,
+                    } => Some((width, height)),
+                    _ => None,
+                },
+            ));
+            !decoded_sizes.is_empty()
         });
-        assert!(matches!(
-            events[0],
-            LoaderEvent::FullDecoded {
-                index: 0,
-                width: 6048,
-                height: 4024
-            }
-        ));
-        assert_eq!(textures.screen.size(), (SCREEN_EDGE, 1703));
-        assert_eq!(textures.full.size(), (6048, 4024));
+        (textures, decoded_sizes[0])
+    }
+
+    #[test]
+    fn delivers_a_screen_sized_and_a_full_texture() {
+        let folder = tempfile::tempdir().unwrap();
+
+        let (textures, decoded_size) = decode_in_full(wide_jpeg_in(folder.path(), 3200, 200));
+
+        assert_eq!(decoded_size, (3200, 200));
+        assert_eq!(textures.screen.size(), (SCREEN_EDGE, 160));
+        assert_eq!(textures.full.size(), (3200, 200));
+    }
+
+    #[test]
+    fn replaces_the_preview_of_a_photo_with_its_full_picture() {
+        let (textures, decoded_size) = decode_in_full(Item::Synthetic(0));
+
+        assert_eq!(decoded_size, synthetic::FULL_EDGES);
+        assert_eq!(textures.screen.size(), synthetic::FULL_EDGES);
+        assert_eq!(textures.full.size(), synthetic::FULL_EDGES);
     }
 }

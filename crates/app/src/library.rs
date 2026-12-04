@@ -66,7 +66,7 @@ impl Item {
 
     pub(crate) fn preview(&self) -> Result<Option<RgbaImage>, AppError> {
         match self {
-            Item::Synthetic(index) => Ok(Some(synthetic::landscape(*index, 1620, 1080))),
+            Item::Synthetic(index) => Ok(Some(synthetic_photo(*index, synthetic::PREVIEW_EDGES))),
             Item::File { path, .. } if is_jpeg(path) => Ok(None),
             Item::File { path, .. } => {
                 read_screen_preview(path).map_err(|source| preview_error(path, source))
@@ -76,13 +76,17 @@ impl Item {
 
     pub(crate) fn full(&self) -> Result<RgbaImage, AppError> {
         match self {
-            Item::Synthetic(index) => Ok(synthetic::landscape(*index, 6048, 4024)),
+            Item::Synthetic(index) => Ok(synthetic_photo(*index, synthetic::FULL_EDGES)),
             Item::File { path, .. } if is_jpeg(path) => decode_jpeg_file(path, None),
             Item::File { path, .. } => {
                 read_full_preview(path).map_err(|source| preview_error(path, source))
             }
         }
     }
+}
+
+fn synthetic_photo(index: u32, (long_edge, short_edge): (u32, u32)) -> RgbaImage {
+    synthetic::landscape(index, long_edge, short_edge)
 }
 
 pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
