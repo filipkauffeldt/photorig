@@ -41,6 +41,7 @@ pub(crate) mod uploads;
 mod voice_memo;
 mod watermark_choice;
 mod wheel_travel;
+mod zoom;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -73,7 +74,7 @@ pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
-pub(crate) use loupe::{Loupe, ZoomStep};
+pub(crate) use loupe::Loupe;
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use metadata_commands::CopiedMetadata;
 pub(crate) use order::{Order, compare_in_sort_order};
@@ -99,6 +100,7 @@ pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::Mark;
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
+pub(crate) use zoom::{Zoom, ZoomStep};
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
@@ -404,7 +406,7 @@ impl State {
                     index,
                     width,
                     height,
-                } => view_changed |= self.record_full_size(index, (width, height), transaction),
+                } => view_changed |= self.record_full_size(index, (width, height)),
                 LoaderEvent::Failed { index, reason } => {
                     eprintln!("loupe {}: {reason}", self.image_name(index));
                 }

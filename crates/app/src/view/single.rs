@@ -1,5 +1,5 @@
 use cull_core::ImageRecord;
-use rune::{El, SurfaceFit, Tx, col, el, row, spacer};
+use rune::{Cursor, El, Pixels, SurfaceFit, Tx, col, el, row, spacer};
 
 use super::crop::crop_outline;
 use super::focus::focus_frames;
@@ -10,6 +10,7 @@ use super::resize_handle::resize_handle;
 use crate::settings::PanelEdge;
 use crate::state::State;
 use crate::theme::{self, colors, size, space, type_};
+use crate::zoom_geometry::fitted_area;
 
 pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El {
     col()
@@ -17,49 +18,56 @@ pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(stage(state, zoomed, display_scale).on_wheel(State::wheel_through_photos_at_fit))
+        .child(stage(state, zoomed, display_scale))
         .child(resize_handle(PanelEdge::Filmstrip))
         .child(filmstrip(state))
 }
 
 fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
-    let picture = match zoomed {
-        true => actual_pixels(state, display_scale),
-        false => None,
-    };
-    el().key("stage")
+    let picture = zoomed_picture(state, display_scale).unwrap_or_else(|| fitted_picture(state));
+    let stage = el()
+        .key("stage")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .on_layout(|state: &mut State, rect| state.stage_size = [rect[2], rect[3]])
+        .on_wheel(State::wheel_over_stage)
+        .on_magnify(State::magnify_stage)
         .on_secondary_press(|state: &mut State, press, transaction: &mut Tx| {
             state.open_photo_menu(state.cursor, press, transaction);
         })
-        .child(picture.unwrap_or_else(|| fitted_picture(state)))
+        .child(picture);
+    match zoomed {
+        true => stage
+            .on_drag(State::drag_zoomed_picture)
+            .cursor(pan_cursor(state)),
+        false => stage,
+    }
 }
 
-fn actual_pixels(state: &State, display_scale: f32) -> Option<El> {
-    let image = state.loupe.images.get(&state.cursor)?;
-    let (width, height) = state.zoomed_content_size(display_scale)?;
-    let content = el()
-        .size(width, height)
-        .child(turned_picture(
-            &image.textures.full,
-            state.turns_of(state.cursor),
-            width,
-            height,
-        ))
+fn pan_cursor(state: &State) -> Cursor {
+    match state.loupe.zoom.is_grabbed() {
+        true => Cursor::Grabbing,
+        false => Cursor::Grab,
+    }
+}
+
+fn zoomed_picture(state: &State, display_scale: f32) -> Option<El> {
+    let picture = state.zoomed_picture(display_scale)?;
+    let ([left, top], [width, height]) = (picture.origin, picture.size);
+    let area = el()
+        .key("zoomed-picture")
+        .absolute(left, top)
+        .size(width, height);
+    let layers = layered_picture(state, state.cursor, &picture.texture, area, width, height)
         .children(focus_frames(state, state.cursor, width, height));
-    Some(cover().key("zoom").scroll_xy().child(content))
+    Some(cover().key("zoom").clip_rounded(0.0).child(layers))
 }
 
 fn fitted_picture(state: &State) -> El {
-    let width = state.stage_size[0] - 2.0 * size::SHEET_PAD;
-    let height = state.stage_size[1] - space::XS - space::L;
-    let area = el()
-        .key("fitted")
-        .absolute(size::SHEET_PAD, space::XS)
-        .size(width.max(0.0), height.max(0.0));
+    let fitted = fitted_area(state.stage_size);
+    let ([left, top], [width, height]) = (fitted.origin, fitted.size);
+    let area = el().key("fitted").absolute(left, top).size(width, height);
     let outline = crop_outline(state, state.cursor, width, height, "stage-crop".to_owned());
     photo_layers(state, state.cursor, area, width, height)
         .children(outline)
@@ -67,16 +75,36 @@ fn fitted_picture(state: &State) -> El {
 }
 
 pub(super) fn photo_layers(state: &State, index: usize, area: El, width: f32, height: f32) -> El {
-    let turns = state.turns_of(index);
-    let thumbnail_underlay = state
-        .thumbnails
-        .peek(index)
-        .map(|thumbnail| turned_picture(&thumbnail, turns, width, height));
-    let loaded_picture =
-        state.loupe.images.get(&index).map(|image| {
-            turned_picture(&image.textures.screen, turns, width, height).key("picture")
-        });
-    area.children(thumbnail_underlay.into_iter().chain(loaded_picture))
+    match state.loupe.images.get(&index) {
+        Some(image) => layered_picture(state, index, &image.textures.screen, area, width, height),
+        None => area.children(thumbnail_underlay(state, index, width, height)),
+    }
+}
+
+fn layered_picture(
+    state: &State,
+    index: usize,
+    texture: &Pixels,
+    area: El,
+    width: f32,
+    height: f32,
+) -> El {
+    let picture = turned_picture(texture, state.turns_of(index), width, height).key("picture");
+    area.children(
+        thumbnail_underlay(state, index, width, height)
+            .into_iter()
+            .chain([picture]),
+    )
+}
+
+fn thumbnail_underlay(state: &State, index: usize, width: f32, height: f32) -> Option<El> {
+    let thumbnail = state.thumbnails.peek(index)?;
+    Some(turned_picture(
+        &thumbnail,
+        state.turns_of(index),
+        width,
+        height,
+    ))
 }
 
 // Rune has no horizontal virtual list, so only the frames that fit are built.

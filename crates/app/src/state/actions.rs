@@ -138,14 +138,16 @@ impl State {
                 ViewMode::Single { .. } | ViewMode::Compare,
             ) => self.return_to_grid(transaction),
             (Action::CompareView, ViewMode::Grid | ViewMode::Single { .. }) => self.open_compare(),
-            (Action::ZoomToggle, ViewMode::Single { zoomed }) => {
-                self.toggle_actual_size(zoomed, transaction)
+            (Action::ZoomToggle, ViewMode::Single { .. }) => self.toggle_zoom(transaction.scale()),
+            (Action::ZoomFit, ViewMode::Single { .. }) => self.zoom_to_fit(),
+            (Action::ZoomActualSize, ViewMode::Single { .. }) => {
+                self.zoom_to_actual_size(transaction.scale())
             }
-            (Action::ZoomIn, ViewMode::Single { zoomed }) => {
-                self.step_zoom(zoomed, ZoomStep::In, transaction)
+            (Action::ZoomIn, ViewMode::Single { .. }) => {
+                self.step_zoom(ZoomStep::In, transaction.scale())
             }
-            (Action::ZoomOut, ViewMode::Single { zoomed }) => {
-                self.step_zoom(zoomed, ZoomStep::Out, transaction)
+            (Action::ZoomOut, ViewMode::Single { .. }) => {
+                self.step_zoom(ZoomStep::Out, transaction.scale())
             }
             (Action::ZoomIn, ViewMode::Grid) => self.step_thumbnail_size(ZoomStep::In, transaction),
             (Action::ZoomOut, ViewMode::Grid) => {

@@ -1,0 +1,371 @@
+use rune::{Drag, MagnifyEvent, Phase, Pixels, Tx, WheelEvent};
+
+use super::{State, ViewMode};
+use crate::zoom_geometry::{Spot, fit_level, picture_origin, spot_after_pan, spot_keeping_anchor};
+
+const ZOOM_STEPS: [f32; 8] = [0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 2.0, 3.0, 4.0];
+const MOST_ZOOM: f32 = 4.0;
+const ACTUAL_SIZE: f32 = 1.0;
+const SAME_ZOOM: f32 = 0.001;
+const WHEEL_NOTCH_FACTOR: f32 = 1.2;
+const WHEEL_POINTS_PER_E_FOLD: f32 = 200.0;
+const SMALLEST_PINCH_FACTOR: f32 = 0.1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZoomStep {
+    In,
+    Out,
+}
+
+pub(crate) struct Zoom {
+    level: f32,
+    spot: Spot,
+    drag_travel_applied: Option<[f32; 2]>,
+    latest_full_size: Option<(u32, u32)>,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            level: ACTUAL_SIZE,
+            spot: Spot::MIDDLE,
+            drag_travel_applied: None,
+            latest_full_size: None,
+        }
+    }
+}
+
+impl Zoom {
+    pub(super) fn remember_full_size(&mut self, size: (u32, u32)) {
+        self.latest_full_size = Some(size);
+    }
+
+    pub(crate) fn is_grabbed(&self) -> bool {
+        self.drag_travel_applied.is_some()
+    }
+}
+
+pub(crate) struct ZoomedPicture {
+    pub(crate) origin: [f32; 2],
+    pub(crate) size: [f32; 2],
+    pub(crate) texture: Pixels,
+}
+
+fn next_zoom_step(current: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
+    match step {
+        ZoomStep::In => {
+            let from = current.unwrap_or(fit);
+            ZOOM_STEPS
+                .into_iter()
+                .find(|&level| level > from + SAME_ZOOM)
+                .or(current)
+        }
+        ZoomStep::Out => {
+            let from = current?;
+            ZOOM_STEPS
+                .into_iter()
+                .rev()
+                .find(|&level| level < from - SAME_ZOOM && level > fit + SAME_ZOOM)
+        }
+    }
+}
+
+fn scaled_zoom(current: Option<f32>, fit: f32, factor: f32) -> Option<f32> {
+    let from = current.unwrap_or(fit);
+    let wanted = (from * factor).min(MOST_ZOOM.max(from));
+    let falls_back_to_fit = factor < 1.0 && wanted <= fit * (1.0 + SAME_ZOOM);
+    let never_left_fit = current.is_none() && wanted <= fit;
+    (!falls_back_to_fit && !never_left_fit).then_some(wanted)
+}
+
+fn wheel_zoom_factor(wheel: &WheelEvent) -> f32 {
+    let travel = match wheel.dy == 0.0 {
+        true => wheel.dx,
+        false => wheel.dy,
+    };
+    match wheel.notch && travel != 0.0 {
+        true => WHEEL_NOTCH_FACTOR.powf(travel.signum()),
+        false => (travel / WHEEL_POINTS_PER_E_FOLD).exp(),
+    }
+}
+
+fn full_size_shaped_like((width, height): (u32, u32), reference: (u32, u32)) -> (u32, u32) {
+    let long_edge = reference.0.max(reference.1);
+    let short_edge = |long: u32, short: u32| {
+        (u64::from(long_edge) * u64::from(short) / u64::from(long.max(1))) as u32
+    };
+    match width >= height {
+        true => (long_edge, short_edge(width, height)),
+        false => (short_edge(height, width), long_edge),
+    }
+}
+
+fn is_decoded(texture: &Pixels) -> bool {
+    texture.size().0 > 0
+}
+
+fn long_edge(texture: &Pixels) -> u32 {
+    texture.size().0.max(texture.size().1)
+}
+
+impl State {
+    pub(crate) fn zoomed_level(&self) -> Option<f32> {
+        (self.view_mode == ViewMode::Single { zoomed: true }).then_some(self.loupe.zoom.level)
+    }
+
+    pub(super) fn toggle_zoom(&mut self, display_scale: f32) {
+        match self.zoomed_level() {
+            Some(_) => self.zoom_to_fit(),
+            None => self.zoom_to_actual_size(display_scale),
+        }
+    }
+
+    pub(super) fn zoom_to_fit(&mut self) {
+        self.show_zoom(None);
+    }
+
+    pub(super) fn zoom_to_actual_size(&mut self, display_scale: f32) {
+        self.zoom_by_key(Some(ACTUAL_SIZE), display_scale);
+    }
+
+    pub(super) fn step_zoom(&mut self, step: ZoomStep, display_scale: f32) {
+        let fit = self.fit_zoom(display_scale).unwrap_or_default();
+        let target = next_zoom_step(self.zoomed_level(), fit, step);
+        self.zoom_by_key(target, display_scale);
+    }
+
+    pub(crate) fn wheel_over_stage(&mut self, wheel: WheelEvent, transaction: &mut Tx) -> bool {
+        if !self.is_single_view() {
+            return false;
+        }
+        let zooms = wheel.mods.cmd || wheel.mods.ctrl;
+        let pans = self.zoomed_level().is_some() && !wheel.notch;
+        if !zooms && !pans {
+            return self.wheel_through_photos(wheel, transaction);
+        }
+        transaction.instant();
+        let display_scale = transaction.scale();
+        match zooms {
+            true => {
+                self.zoom_by_factor(wheel_zoom_factor(&wheel), [wheel.x, wheel.y], display_scale)
+            }
+            false => self.pan_zoomed_picture([wheel.dx, wheel.dy], display_scale),
+        }
+        true
+    }
+
+    pub(crate) fn magnify_stage(&mut self, pinch: MagnifyEvent, transaction: &mut Tx) -> bool {
+        if !self.is_single_view() {
+            return false;
+        }
+        transaction.instant();
+        let factor = (1.0 + pinch.delta).max(SMALLEST_PINCH_FACTOR);
+        self.zoom_by_factor(factor, [pinch.x, pinch.y], transaction.scale());
+        true
+    }
+
+    pub(crate) fn drag_zoomed_picture(&mut self, drag: &mut Drag, transaction: &mut Tx) {
+        match drag.phase {
+            Phase::Down => self.loupe.zoom.drag_travel_applied = Some([0.0, 0.0]),
+            Phase::Move => self.pan_by_new_drag_travel([drag.dx, drag.dy], transaction.scale()),
+            Phase::Up => self.loupe.zoom.drag_travel_applied = None,
+        }
+    }
+
+    pub(crate) fn zoomed_picture(&self, display_scale: f32) -> Option<ZoomedPicture> {
+        let level = self.zoomed_level()?;
+        let size = scaled(self.picture_at_actual_size(display_scale)?, level);
+        let on_screen_long_edge = size[0].max(size[1]) * display_scale.max(1.0);
+        Some(ZoomedPicture {
+            origin: picture_origin(self.loupe.zoom.spot, size, self.stage_size),
+            size,
+            texture: self.sharp_enough_texture(on_screen_long_edge)?,
+        })
+    }
+
+    fn sharp_enough_texture(&self, on_screen_long_edge: f32) -> Option<Pixels> {
+        let textures = &self.loupe.images.get(&self.cursor)?.textures;
+        let outgrows_screen = on_screen_long_edge > long_edge(&textures.screen) as f32;
+        match outgrows_screen && is_decoded(&textures.full) {
+            true => Some(textures.full.clone()),
+            false => Some(textures.screen.clone()),
+        }
+    }
+
+    fn zoom_by_key(&mut self, target: Option<f32>, display_scale: f32) {
+        match self.zoomed_level() {
+            Some(_) => self.zoom_about(target, self.stage_middle(), display_scale),
+            None => {
+                self.loupe.zoom.spot = self.focus_spot_or_middle();
+                self.show_zoom(target);
+            }
+        }
+    }
+
+    fn zoom_by_factor(&mut self, factor: f32, anchor: [f32; 2], display_scale: f32) {
+        let Some(fit) = self.fit_zoom(display_scale) else {
+            return;
+        };
+        if self.zoomed_level().is_none() {
+            self.loupe.zoom.spot = Spot::MIDDLE;
+        }
+        let target = scaled_zoom(self.zoomed_level(), fit, factor);
+        self.zoom_about(target, anchor, display_scale);
+    }
+
+    fn zoom_about(&mut self, target: Option<f32>, anchor: [f32; 2], display_scale: f32) {
+        let shown_level = self.zoomed_level().or_else(|| self.fit_zoom(display_scale));
+        if let (Some(from), Some(to), Some(picture)) = (
+            shown_level,
+            target,
+            self.picture_at_actual_size(display_scale),
+        ) {
+            self.loupe.zoom.spot = spot_keeping_anchor(
+                self.loupe.zoom.spot,
+                anchor,
+                scaled(picture, from),
+                scaled(picture, to),
+                self.stage_size,
+            );
+        }
+        self.show_zoom(target);
+    }
+
+    fn show_zoom(&mut self, target: Option<f32>) {
+        match target {
+            Some(level) => self.loupe.zoom.level = level,
+            None => self.loupe.zoom.drag_travel_applied = None,
+        }
+        self.view_mode = ViewMode::Single {
+            zoomed: target.is_some(),
+        };
+    }
+
+    fn pan_by_new_drag_travel(&mut self, travel: [f32; 2], display_scale: f32) {
+        if let Some(applied) = self.loupe.zoom.drag_travel_applied.replace(travel) {
+            let new_travel = [travel[0] - applied[0], travel[1] - applied[1]];
+            self.pan_zoomed_picture(new_travel, display_scale);
+        }
+    }
+
+    fn pan_zoomed_picture(&mut self, travel: [f32; 2], display_scale: f32) {
+        let Some(level) = self.zoomed_level() else {
+            return;
+        };
+        let Some(picture) = self.picture_at_actual_size(display_scale) else {
+            return;
+        };
+        self.loupe.zoom.spot = spot_after_pan(
+            self.loupe.zoom.spot,
+            travel,
+            scaled(picture, level),
+            self.stage_size,
+        );
+    }
+
+    fn fit_zoom(&self, display_scale: f32) -> Option<f32> {
+        let picture = self.picture_at_actual_size(display_scale)?;
+        Some(fit_level(picture, self.stage_size))
+    }
+
+    fn picture_at_actual_size(&self, display_scale: f32) -> Option<[f32; 2]> {
+        let (width, height) = self.full_size_or_expected(self.cursor)?;
+        let points = |pixels: u32| pixels as f32 / display_scale.max(1.0);
+        match self.turns_of(self.cursor).swaps_sides() {
+            true => Some([points(height), points(width)]),
+            false => Some([points(width), points(height)]),
+        }
+    }
+
+    // The next photo of a burst keeps its zoom while its own full decode is still running.
+    fn full_size_or_expected(&self, index: usize) -> Option<(u32, u32)> {
+        let image = self.loupe.images.get(&index)?;
+        image.full_size.or_else(|| {
+            let preview = [
+                Some(image.textures.screen.clone()),
+                self.thumbnails.peek(index),
+            ]
+            .into_iter()
+            .flatten()
+            .find(is_decoded)?;
+            Some(full_size_shaped_like(
+                preview.size(),
+                self.loupe.zoom.latest_full_size?,
+            ))
+        })
+    }
+
+    fn focus_spot_or_middle(&self) -> Spot {
+        self.focus_center_in_picture_of(self.cursor, 1.0, 1.0)
+            .map_or(Spot::MIDDLE, |(across, down)| Spot([across, down]))
+    }
+
+    fn stage_middle(&self) -> [f32; 2] {
+        [self.stage_size[0] / 2.0, self.stage_size[1] / 2.0]
+    }
+}
+
+fn scaled([width, height]: [f32; 2], level: f32) -> [f32; 2] {
+    [width * level, height * level]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIT: f32 = 0.18;
+
+    #[test]
+    fn zoom_steps_climb_from_fit_and_fall_back_to_it() {
+        assert_eq!(next_zoom_step(None, FIT, ZoomStep::In), Some(0.25));
+        assert_eq!(next_zoom_step(Some(1.0), FIT, ZoomStep::In), Some(2.0));
+        assert_eq!(next_zoom_step(Some(4.0), FIT, ZoomStep::In), Some(4.0));
+        assert_eq!(
+            next_zoom_step(Some(0.5), FIT, ZoomStep::Out),
+            Some(1.0 / 3.0)
+        );
+        assert_eq!(next_zoom_step(Some(0.25), FIT, ZoomStep::Out), None);
+        assert_eq!(next_zoom_step(None, FIT, ZoomStep::Out), None);
+    }
+
+    #[test]
+    fn a_step_from_between_two_levels_lands_on_the_nearer_one_in_that_direction() {
+        assert_eq!(next_zoom_step(Some(0.8), FIT, ZoomStep::In), Some(1.0));
+        assert_eq!(
+            next_zoom_step(Some(0.8), FIT, ZoomStep::Out),
+            Some(2.0 / 3.0)
+        );
+    }
+
+    #[test]
+    fn continuous_zoom_stops_at_four_times_and_falls_back_to_fit() {
+        assert_eq!(scaled_zoom(None, FIT, 1.5), Some(FIT * 1.5));
+        assert_eq!(scaled_zoom(Some(3.5), FIT, 1.5), Some(4.0));
+        assert_eq!(scaled_zoom(Some(0.2), FIT, 0.5), None);
+        assert_eq!(scaled_zoom(None, FIT, 0.9), None);
+    }
+
+    #[test]
+    fn a_pinch_too_small_to_see_still_leaves_fit() {
+        assert!(scaled_zoom(None, FIT, 1.0002).is_some());
+    }
+
+    #[test]
+    fn a_photo_smaller_than_the_stage_zooms_out_from_actual_size_to_fit() {
+        assert_eq!(scaled_zoom(Some(1.0), 2.5, 0.9), None);
+        assert_eq!(scaled_zoom(Some(1.0), 2.5, 1.2), Some(1.2));
+        assert_eq!(scaled_zoom(None, 6.0, 1.2), None);
+    }
+
+    #[test]
+    fn a_photo_not_yet_decoded_is_expected_to_be_as_large_as_the_last_one() {
+        assert_eq!(
+            full_size_shaped_like((1620, 1080), (6000, 4000)),
+            (6000, 4000)
+        );
+        assert_eq!(
+            full_size_shaped_like((1080, 1620), (6000, 4000)),
+            (4000, 6000)
+        );
+    }
+}

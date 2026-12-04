@@ -205,15 +205,12 @@ fn the_wheel_stays_inside_the_filter_and_saves_the_open_field() {
 }
 
 #[test]
-fn zoomed_in_the_stage_pans_but_the_filmstrip_still_moves_through_the_photos() {
+fn the_filmstrip_wheel_still_moves_through_the_photos_while_zoomed() {
     let mut app = synthetic(10);
     app.type_text("e");
     app.command_key('=');
     assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: true });
 
-    wheel_over(&mut app, "stage", -120.0, true);
-    assert_eq!(app.state().cursor, 0);
-    app.runtime.wheel_ended();
     wheel_over(&mut app, "filmstrip", -120.0, true);
 
     assert_eq!(app.state().cursor, 1);

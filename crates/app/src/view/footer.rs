@@ -29,6 +29,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .children(keymap_error.map(|error| error.color(colors().text)))
         .child(auto_advance_toggle(state))
         .children(slider)
+        .children(zoom_level(state))
         .child(photo_counts(state))
 }
 
@@ -71,6 +72,17 @@ fn thumbnail_size_slider(state: &State) -> El {
         })
         .build(kit());
     el().child(slider)
+}
+
+fn zoom_level(state: &State) -> Option<El> {
+    let level = state.zoomed_level()?;
+    let percent = format!("{:.0} %", level * 100.0);
+    Some(
+        text(percent)
+            .key("zoom-level")
+            .font(type_::MONO)
+            .color(colors().dim),
+    )
 }
 
 fn photo_counts(state: &State) -> El {

@@ -1,0 +1,494 @@
+use cull_preview::{FocusArea, FocusPoints, RgbaImage, encode_jpeg};
+use rune::{Cursor, GesturePhase, Key, MagnifyEvent, WheelEvent};
+use tempfile::TempDir;
+
+use super::*;
+
+const LONG_EDGE: u32 = 3000;
+const SHORT_EDGE: u32 = 2000;
+const ASPECT: f32 = LONG_EDGE as f32 / SHORT_EDGE as f32;
+const PORTRAIT_PHOTO: usize = 3;
+const PHOTOS: usize = 6;
+const ONE_NOTCH_IN: f32 = 0.2;
+const SCREEN_WIDTH: u32 = 2560;
+
+struct SingleView {
+    app: Harness,
+    _folder: TempDir,
+}
+
+impl std::ops::Deref for SingleView {
+    type Target = Harness;
+
+    fn deref(&self) -> &Harness {
+        &self.app
+    }
+}
+
+impl std::ops::DerefMut for SingleView {
+    fn deref_mut(&mut self) -> &mut Harness {
+        &mut self.app
+    }
+}
+
+fn grey_jpeg(width: u32, height: u32) -> Vec<u8> {
+    let grey = RgbaImage {
+        width,
+        height,
+        pixels: [90, 90, 90, 255].repeat((width * height) as usize),
+    };
+    encode_jpeg(&grey, 60).unwrap()
+}
+
+fn photos_of_known_size() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    let landscape = grey_jpeg(LONG_EDGE, SHORT_EDGE);
+    let portrait = grey_jpeg(SHORT_EDGE, LONG_EDGE);
+    for number in 0..PHOTOS {
+        let jpeg = match number == PORTRAIT_PHOTO {
+            true => &portrait,
+            false => &landscape,
+        };
+        std::fs::write(folder.path().join(format!("photo{number}.jpg")), jpeg).unwrap();
+    }
+    folder
+}
+
+fn single_view_of_decoded_photos() -> SingleView {
+    single_view_with_keymap(None)
+}
+
+fn single_view_with_keymap(keymap: Option<PathBuf>) -> SingleView {
+    let folder = photos_of_known_size();
+    let mut app = launch(Options {
+        folder: Some(folder.path().to_owned()),
+        keymap,
+        ..Options::default()
+    });
+    app.type_text("e");
+    wait_for_the_full_picture(&mut app);
+    SingleView {
+        app,
+        _folder: folder,
+    }
+}
+
+fn wait_for_the_full_picture(app: &mut Harness) {
+    app.wait_until("the full picture", |state| {
+        state
+            .loupe
+            .images
+            .get(&state.cursor)
+            .is_some_and(|image| image.full_size.is_some())
+    });
+    app.runtime.update(|_, transaction| transaction.instant());
+    app.settle();
+}
+
+fn zoom_level(app: &Harness) -> Option<f32> {
+    app.state().zoomed_level()
+}
+
+fn stage_middle(app: &Harness) -> (f32, f32) {
+    let [left, top, width, height] = rect_of(app, "stage");
+    (left + width / 2.0, top + height / 2.0)
+}
+
+fn off_middle(app: &Harness) -> (f32, f32) {
+    let (x, y) = stage_middle(app);
+    (x + 90.0, y - 60.0)
+}
+
+fn zoomed_rect(app: &Harness) -> [f32; 4] {
+    rect_of(app, "zoomed-picture")
+}
+
+fn fitted_picture_rect(app: &Harness) -> [f32; 4] {
+    let [left, top, width, height] = rect_of(app, "fitted");
+    let (picture_width, picture_height) = match width / height > ASPECT {
+        true => (height * ASPECT, height),
+        false => (width, width / ASPECT),
+    };
+    [
+        left + (width - picture_width) / 2.0,
+        top + (height - picture_height) / 2.0,
+        picture_width,
+        picture_height,
+    ]
+}
+
+fn fraction_at([left, top, width, height]: [f32; 4], (x, y): (f32, f32)) -> (f32, f32) {
+    ((x - left) / width, (y - top) / height)
+}
+
+fn point_of([left, top, width, height]: [f32; 4], (across, down): (f32, f32)) -> (f32, f32) {
+    (left + across * width, top + down * height)
+}
+
+fn assert_within_a_pixel((x, y): (f32, f32), (wanted_x, wanted_y): (f32, f32)) {
+    assert!(
+        (x - wanted_x).abs() <= 1.0 && (y - wanted_y).abs() <= 1.0,
+        "({x}, {y}) is not at ({wanted_x}, {wanted_y})"
+    );
+}
+
+fn ctrl_wheel(app: &mut Harness, (x, y): (f32, f32), delta: f32) {
+    app.runtime
+        .magnify_event(MagnifyEvent::new(delta).at(x, y).wheel(true));
+    app.settle();
+}
+
+fn pinch(app: &mut Harness, (x, y): (f32, f32), delta: f32) {
+    for (phase, delta) in [
+        (GesturePhase::Began, 0.0),
+        (GesturePhase::Moved, delta),
+        (GesturePhase::Ended, 0.0),
+    ] {
+        app.runtime
+            .magnify_event(MagnifyEvent::new(delta).at(x, y).phase(phase));
+        app.settle();
+    }
+}
+
+fn notch(app: &mut Harness, dy: f32) {
+    let (x, y) = stage_middle(app);
+    app.runtime
+        .wheel_event(WheelEvent::new(0.0, dy).at(x, y).notch(true));
+    app.settle();
+    app.runtime.wheel_ended();
+}
+
+fn trackpad_scroll(app: &mut Harness, dx: f32, dy: f32) {
+    let (x, y) = stage_middle(app);
+    app.runtime
+        .wheel_event(WheelEvent::new(dx, dy).at(x, y).precise(true));
+    app.settle();
+    app.runtime.wheel_ended();
+    let_the_wheel_run_die_down(app);
+}
+
+fn let_the_wheel_run_die_down(app: &mut Harness) {
+    for _ in 0..60 {
+        app.runtime.frame(1.0 / 60.0);
+    }
+}
+
+fn space() -> KeyEvent {
+    KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    }
+}
+
+fn drag_the_stage(app: &mut Harness, (dx, dy): (f32, f32)) {
+    let (x, y) = stage_middle(app);
+    app.runtime.pointer_move(x, y);
+    app.runtime.pointer_down(x, y);
+    app.settle();
+    app.runtime.pointer_move(x + dx / 2.0, y + dy / 2.0);
+    app.settle();
+    app.runtime.pointer_move(x + dx, y + dy);
+    app.settle();
+    app.runtime.pointer_up(x + dx, y + dy);
+    app.settle();
+}
+
+fn moved_by(before: [f32; 4], after: [f32; 4]) -> (f32, f32) {
+    (after[0] - before[0], after[1] - before[1])
+}
+
+#[test]
+fn ctrl_wheel_from_fit_zooms_in_around_the_pointed_spot() {
+    let mut app = single_view_of_decoded_photos();
+    let pointer = off_middle(&app);
+    let fitted = fitted_picture_rect(&app);
+    let pointed = fraction_at(fitted, pointer);
+
+    ctrl_wheel(&mut app, pointer, 4.0);
+
+    assert!(zoom_level(&app).is_some());
+    assert!(zoomed_rect(&app)[2] > fitted[2] * 4.9);
+    assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), pointer);
+}
+
+#[test]
+fn ctrl_wheel_and_pinch_keep_the_pointed_spot_while_zoomed() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("z");
+    let pointer = off_middle(&app);
+    let pointed = fraction_at(zoomed_rect(&app), pointer);
+
+    ctrl_wheel(&mut app, pointer, ONE_NOTCH_IN);
+    assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), pointer);
+    pinch(&mut app, pointer, 0.35);
+    assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), pointer);
+    pinch(&mut app, pointer, -0.5);
+
+    assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), pointer);
+    assert!((zoom_level(&app).unwrap() - 0.81).abs() < 0.001);
+}
+
+#[test]
+fn command_wheel_zooms_too_where_it_arrives_as_a_wheel() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("z");
+    let (x, y) = off_middle(&app);
+    let pointed = fraction_at(zoomed_rect(&app), (x, y));
+
+    app.runtime.wheel_event(
+        WheelEvent::new(0.0, 120.0)
+            .at(x, y)
+            .notch(true)
+            .mods(command()),
+    );
+    app.settle();
+
+    assert_eq!(app.state().cursor, 0);
+    assert!((zoom_level(&app).unwrap() - 1.2).abs() < 0.001);
+    assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), (x, y));
+}
+
+#[test]
+fn continuous_zoom_stops_at_four_hundred_percent() {
+    let mut app = single_view_of_decoded_photos();
+    let pointer = off_middle(&app);
+
+    for _ in 0..40 {
+        ctrl_wheel(&mut app, pointer, ONE_NOTCH_IN);
+    }
+
+    assert_eq!(zoom_level(&app), Some(4.0));
+    assert!(app.shows_text("400 %"));
+}
+
+#[test]
+fn zooming_out_past_fit_returns_to_fit() {
+    let mut app = single_view_of_decoded_photos();
+    let pointer = off_middle(&app);
+    ctrl_wheel(&mut app, pointer, 2.0);
+
+    pinch(&mut app, pointer, -0.9);
+
+    assert_eq!(zoom_level(&app), None);
+    assert!(app.shows("fitted") && !app.shows("zoomed-picture"));
+    assert!(!app.shows("zoom-level"));
+    pinch(&mut app, pointer, -0.5);
+    assert_eq!(zoom_level(&app), None);
+}
+
+#[test]
+fn zoom_keys_step_through_the_levels_with_and_without_command() {
+    let mut app = single_view_of_decoded_photos();
+
+    app.command_key('=');
+    assert_eq!(zoom_level(&app), Some(1.0 / 3.0));
+    app.type_text("+");
+    assert_eq!(zoom_level(&app), Some(0.5));
+    app.command_key('+');
+    assert_eq!(zoom_level(&app), Some(2.0 / 3.0));
+    app.type_text("-");
+    assert_eq!(zoom_level(&app), Some(0.5));
+    app.command_key('-');
+    assert_eq!(zoom_level(&app), Some(1.0 / 3.0));
+    app.command_key('-');
+
+    assert_eq!(zoom_level(&app), None);
+}
+
+#[test]
+fn a_key_step_keeps_the_middle_of_the_view_where_it_was() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("z");
+    trackpad_scroll(&mut app, 400.0, -250.0);
+    let middle = stage_middle(&app);
+    let looked_at = fraction_at(zoomed_rect(&app), middle);
+
+    app.type_text("+");
+
+    assert_eq!(zoom_level(&app), Some(2.0));
+    assert_within_a_pixel(point_of(zoomed_rect(&app), looked_at), middle);
+}
+
+#[test]
+fn zooming_in_from_fit_by_key_opens_on_the_focus_point() {
+    let mut app = single_view_of_decoded_photos();
+    app.runtime.update(|state, _| {
+        let photo = state.records[0].id;
+        let focus = FocusPoints {
+            primary: Some(FocusArea {
+                center_x: 0.3,
+                center_y: 0.7,
+                width: 0.05,
+                height: 0.05,
+            }),
+            others: Vec::new(),
+        };
+        state.shooting_info.get_mut(&photo).unwrap().focus = focus;
+    });
+
+    app.type_text("z");
+
+    let middle = stage_middle(&app);
+    assert_within_a_pixel(point_of(zoomed_rect(&app), (0.3, 0.7)), middle);
+}
+
+#[test]
+fn fit_and_actual_size_are_bindable_actions() {
+    let keymap = tempfile::tempdir().unwrap();
+    let path = keymap.path().join("keymap.toml");
+    std::fs::write(
+        &path,
+        "[bindings]\n\"f\" = \"zoom_fit\"\n\"a\" = \"zoom_actual_size\"\n",
+    )
+    .unwrap();
+    let mut app = single_view_with_keymap(Some(path));
+
+    app.type_text("a");
+    app.type_text("+");
+    app.type_text("a");
+    assert_eq!(zoom_level(&app), Some(1.0));
+    app.type_text("f");
+
+    assert_eq!(zoom_level(&app), None);
+}
+
+#[test]
+fn a_notched_wheel_changes_photo_at_fit_and_when_zoomed() {
+    let mut app = single_view_of_decoded_photos();
+
+    notch(&mut app, -120.0);
+    assert_eq!(app.state().cursor, 1);
+    app.type_text("z");
+    notch(&mut app, -120.0);
+    assert_eq!(app.state().cursor, 2);
+    notch(&mut app, 120.0);
+
+    assert_eq!(app.state().cursor, 1);
+    assert_eq!(zoom_level(&app), Some(1.0));
+}
+
+#[test]
+fn the_next_photo_keeps_the_zoom_and_the_spot_in_the_frame_even_past_a_portrait() {
+    let mut app = single_view_of_decoded_photos();
+    notch(&mut app, -120.0);
+    notch(&mut app, -120.0);
+    wait_for_the_full_picture(&mut app);
+    app.type_text("z");
+    app.type_text("+");
+    trackpad_scroll(&mut app, 1500.0, -900.0);
+    let middle = stage_middle(&app);
+    let looked_at = fraction_at(zoomed_rect(&app), middle);
+
+    notch(&mut app, -120.0);
+    wait_for_the_full_picture(&mut app);
+    let portrait = zoomed_rect(&app);
+    assert!(portrait[3] > portrait[2]);
+    assert_within_a_pixel(point_of(portrait, looked_at), middle);
+    notch(&mut app, -120.0);
+    wait_for_the_full_picture(&mut app);
+
+    assert_eq!(app.state().cursor, 4);
+    assert_eq!(zoom_level(&app), Some(2.0));
+    assert_within_a_pixel(point_of(zoomed_rect(&app), looked_at), middle);
+}
+
+#[test]
+fn a_trackpad_pans_a_zoomed_photo_on_both_axes_and_keeps_coasting() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("z");
+    let before = zoomed_rect(&app);
+
+    trackpad_scroll(&mut app, -140.0, 90.0);
+    assert_within_a_pixel(moved_by(before, zoomed_rect(&app)), (-140.0, 90.0));
+    let (x, y) = stage_middle(&app);
+    app.runtime.wheel_event(
+        WheelEvent::new(-60.0, 0.0)
+            .at(x, y)
+            .precise(true)
+            .momentum(true),
+    );
+    app.settle();
+
+    assert_within_a_pixel(moved_by(before, zoomed_rect(&app)), (-200.0, 90.0));
+    assert_eq!(app.state().cursor, 0);
+}
+
+#[test]
+fn a_trackpad_moves_through_the_photos_at_fit() {
+    let mut app = single_view_of_decoded_photos();
+
+    trackpad_scroll(&mut app, 0.0, -100.0);
+
+    assert_eq!(app.state().cursor, 1);
+}
+
+#[test]
+fn dragging_pans_a_zoomed_photo_with_or_without_space_held() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("z");
+    let start = zoomed_rect(&app);
+
+    drag_the_stage(&mut app, (120.0, -70.0));
+    let dragged = zoomed_rect(&app);
+    assert_within_a_pixel(moved_by(start, dragged), (120.0, -70.0));
+    app.runtime.key(space());
+    drag_the_stage(&mut app, (-50.0, 30.0));
+    app.runtime.key_up(space());
+    app.settle();
+
+    assert_within_a_pixel(moved_by(dragged, zoomed_rect(&app)), (-50.0, 30.0));
+    assert_eq!(zoom_level(&app), Some(1.0));
+}
+
+#[test]
+fn zooming_in_the_middle_of_a_drag_is_not_undone_by_the_rest_of_it() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("z");
+    let (x, y) = stage_middle(&app);
+    app.runtime.pointer_move(x, y);
+    app.runtime.pointer_down(x, y);
+    app.runtime.pointer_move(x + 40.0, y);
+    app.settle();
+    ctrl_wheel(&mut app, (x + 40.0, y), ONE_NOTCH_IN);
+    let zoomed = zoomed_rect(&app);
+
+    app.runtime.pointer_move(x + 70.0, y);
+    app.settle();
+
+    assert_within_a_pixel(moved_by(zoomed, zoomed_rect(&app)), (30.0, 0.0));
+}
+
+#[test]
+fn a_zoomed_photo_shows_an_open_hand_that_closes_while_dragged() {
+    let mut app = single_view_of_decoded_photos();
+    let (x, y) = stage_middle(&app);
+    app.runtime.pointer_move(x, y);
+    app.settle();
+    assert_eq!(app.runtime.cursor(), Cursor::Default);
+    app.type_text("z");
+    app.runtime.pointer_move(x + 1.0, y);
+    app.settle();
+    assert_eq!(app.runtime.cursor(), Cursor::Grab);
+
+    app.runtime.pointer_down(x + 1.0, y);
+    app.runtime.pointer_move(x + 30.0, y);
+    app.settle();
+    assert_eq!(app.runtime.cursor(), Cursor::Grabbing);
+    app.runtime.pointer_up(x + 30.0, y);
+    app.settle();
+
+    assert_eq!(app.runtime.cursor(), Cursor::Grab);
+}
+
+#[test]
+fn zooming_past_the_screen_preview_draws_the_full_picture() {
+    let mut app = single_view_of_decoded_photos();
+    let drawn_width = |app: &Harness| app.state().zoomed_picture(1.0).unwrap().texture.size().0;
+
+    app.type_text("+");
+    assert_eq!(drawn_width(&app), SCREEN_WIDTH);
+    app.type_text("z");
+    app.type_text("z");
+
+    assert_eq!(drawn_width(&app), LONG_EDGE);
+}

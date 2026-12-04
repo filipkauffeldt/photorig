@@ -1,0 +1,149 @@
+use crate::theme::{size, space};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Spot(pub(crate) [f32; 2]);
+
+impl Spot {
+    pub(crate) const MIDDLE: Self = Self([0.5, 0.5]);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Area {
+    pub(crate) origin: [f32; 2],
+    pub(crate) size: [f32; 2],
+}
+
+pub(crate) fn fitted_area([width, height]: [f32; 2]) -> Area {
+    Area {
+        origin: [size::SHEET_PAD, space::XS],
+        size: [
+            (width - 2.0 * size::SHEET_PAD).max(0.0),
+            (height - space::XS - space::L).max(0.0),
+        ],
+    }
+}
+
+pub(crate) fn fit_level(picture_at_actual_size: [f32; 2], stage: [f32; 2]) -> f32 {
+    let area = fitted_area(stage);
+    (area.size[0] / picture_at_actual_size[0]).min(area.size[1] / picture_at_actual_size[1])
+}
+
+pub(crate) fn picture_origin(spot: Spot, picture: [f32; 2], stage: [f32; 2]) -> [f32; 2] {
+    let area = fitted_area(stage);
+    std::array::from_fn(|axis| {
+        let area_middle = area.origin[axis] + area.size[axis] / 2.0;
+        origin_on_axis(spot.0[axis], picture[axis], stage[axis], area_middle)
+    })
+}
+
+pub(crate) fn spot_after_pan(
+    spot: Spot,
+    travel: [f32; 2],
+    picture: [f32; 2],
+    stage: [f32; 2],
+) -> Spot {
+    let origin = picture_origin(spot, picture, stage);
+    Spot(std::array::from_fn(|axis| {
+        let wanted_origin = origin[axis] + travel[axis];
+        spot_showing_origin_on_axis(wanted_origin, spot.0[axis], picture[axis], stage[axis])
+    }))
+}
+
+pub(crate) fn spot_keeping_anchor(
+    spot: Spot,
+    anchor: [f32; 2],
+    from_picture: [f32; 2],
+    to_picture: [f32; 2],
+    stage: [f32; 2],
+) -> Spot {
+    let origin = picture_origin(spot, from_picture, stage);
+    Spot(std::array::from_fn(|axis| {
+        let anchored_fraction = (anchor[axis] - origin[axis]) / from_picture[axis];
+        let wanted_origin = anchor[axis] - anchored_fraction * to_picture[axis];
+        spot_showing_origin_on_axis(wanted_origin, spot.0[axis], to_picture[axis], stage[axis])
+    }))
+}
+
+fn origin_on_axis(spot: f32, picture: f32, stage: f32, area_middle: f32) -> f32 {
+    let slack = stage - picture;
+    match picture > stage {
+        true => (stage / 2.0 - spot * picture).clamp(slack, 0.0),
+        false => (area_middle - picture / 2.0).clamp(0.0, slack),
+    }
+}
+
+fn spot_showing_origin_on_axis(wanted_origin: f32, spot: f32, picture: f32, stage: f32) -> f32 {
+    if picture <= stage {
+        return spot;
+    }
+    let origin = wanted_origin.clamp(stage - picture, 0.0);
+    (stage / 2.0 - origin) / picture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STAGE: [f32; 2] = [1000.0, 600.0];
+    const LARGE: [f32; 2] = [6000.0, 4000.0];
+
+    fn fraction_under(anchor: [f32; 2], spot: Spot, picture: [f32; 2]) -> [f32; 2] {
+        let origin = picture_origin(spot, picture, STAGE);
+        std::array::from_fn(|axis| (anchor[axis] - origin[axis]) / picture[axis])
+    }
+
+    #[test]
+    fn a_picture_at_fit_sits_in_the_middle_of_the_fitted_area() {
+        let level = fit_level(LARGE, STAGE);
+        let picture = [LARGE[0] * level, LARGE[1] * level];
+        let area = fitted_area(STAGE);
+
+        let origin = picture_origin(Spot([0.9, 0.1]), picture, STAGE);
+
+        assert_eq!(picture[1], area.size[1]);
+        assert_eq!(origin[1], area.origin[1]);
+        assert!((origin[0] + picture[0] / 2.0 - STAGE[0] / 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_spot_near_an_edge_shows_that_edge_and_no_gap() {
+        assert_eq!(
+            picture_origin(Spot([0.0, 1.0]), LARGE, STAGE),
+            [0.0, -3400.0]
+        );
+    }
+
+    #[test]
+    fn panning_moves_the_picture_with_the_pointer_and_stops_at_its_edge() {
+        let panned = spot_after_pan(Spot::MIDDLE, [100.0, -50.0], LARGE, STAGE);
+        let pushed_far = spot_after_pan(panned, [1.0e6, 0.0], LARGE, STAGE);
+        let pulled_back = spot_after_pan(pushed_far, [-10.0, 0.0], LARGE, STAGE);
+
+        assert_eq!(picture_origin(panned, LARGE, STAGE), [-2400.0, -1750.0]);
+        assert_eq!(picture_origin(pushed_far, LARGE, STAGE)[0], 0.0);
+        assert!((picture_origin(pulled_back, LARGE, STAGE)[0] + 10.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn panning_leaves_the_spot_alone_along_a_side_that_already_fits() {
+        let narrow = [400.0, 2000.0];
+
+        let panned = spot_after_pan(Spot([0.8, 0.5]), [100.0, 100.0], narrow, STAGE);
+
+        assert_eq!(panned.0[0], 0.8);
+        assert!(panned.0[1] < 0.5);
+    }
+
+    #[test]
+    fn zooming_keeps_the_anchored_point_of_the_picture_where_it_was() {
+        let anchor = [700.0, 200.0];
+        let larger = [9000.0, 6000.0];
+        let before = fraction_under(anchor, Spot([0.4, 0.6]), LARGE);
+
+        let spot = spot_keeping_anchor(Spot([0.4, 0.6]), anchor, LARGE, larger, STAGE);
+
+        let after = fraction_under(anchor, spot, larger);
+        assert!((before[0] - after[0]).abs() < 1.0e-5);
+        assert!((before[1] - after[1]).abs() < 1.0e-5);
+    }
+}
