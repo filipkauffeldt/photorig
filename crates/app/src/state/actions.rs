@@ -2,7 +2,7 @@ use cull_core::Action;
 use rune::Tx;
 
 use super::marking::Mark;
-use super::{Overlay, SettingsTab, State, Turn, ViewMode, ZoomStep};
+use super::{Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
 use crate::facts::read_capture_facts;
 use crate::{ingest, upload};
 
@@ -26,6 +26,10 @@ impl State {
             Action::Search => self.open_search(),
             Action::OpenFolder => self.choose_folder(transaction),
             Action::CloseFolder => self.close_open_folder(transaction),
+            Action::SwitchFolder => self.open_folder_switcher(SwitcherStep::Forward, transaction),
+            Action::SwitchFolderBack => {
+                self.open_folder_switcher(SwitcherStep::Backward, transaction);
+            }
             Action::ToggleAutoAdvance => self.toggle_auto_advance(),
             Action::ToggleShowCrop => self.toggle_show_crop(),
             Action::ToggleFocusPoint => self.toggle_show_focus_point(),

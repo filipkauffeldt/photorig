@@ -16,12 +16,6 @@ fn start_remembering(recent_folders: &[&std::path::Path]) -> Harness {
     launch_with_config(Options::default(), config)
 }
 
-fn restart(app: Harness) -> Harness {
-    let Harness { runtime, config } = app;
-    drop(runtime);
-    launch_with_config(Options::default(), config)
-}
-
 fn assert_shows_an_empty_library(app: &Harness) {
     assert_eq!(app.state().image_count(), 0);
     assert!(app.state().library_is_empty());

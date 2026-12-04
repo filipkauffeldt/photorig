@@ -1,4 +1,5 @@
 mod facts_scan;
+mod folder_covers;
 mod histograms;
 mod loupe;
 mod previews;
@@ -16,6 +17,7 @@ use crate::facts::CaptureFacts;
 use crate::histogram::Histogram;
 use crate::library::Item;
 
+pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers};
 pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
 pub(crate) use thumbnails::{ThumbnailCache, thumbnail_edge_covering};
 

@@ -6,6 +6,7 @@ mod crop;
 mod export;
 mod file_ops;
 mod focus;
+mod folder_switcher;
 mod footer;
 mod glyphs;
 mod grid;
@@ -88,6 +89,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
         Overlay::Export => export::export_dialog(state),
         Overlay::TemplatePicker => template_picker::template_dialog(state),
+        Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),
     };
     let scrim = el()
         .key("scrim")

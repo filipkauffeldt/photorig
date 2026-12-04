@@ -24,6 +24,7 @@ pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool 
 fn is_shortcut_chord(event: &KeyEvent) -> bool {
     match &event.key {
         Key::Command(_) | Key::Function(_) => true,
+        Key::Tab => event.mods.ctrl,
         Key::Text(text) => text == " " && event.mods.ctrl && !event.mods.alt,
         _ => false,
     }

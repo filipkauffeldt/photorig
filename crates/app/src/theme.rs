@@ -235,6 +235,9 @@ pub(crate) mod size {
     pub(crate) const TEMPLATE_DIALOG: f32 = 440.0;
     pub(crate) const COPY_FIELDS_POPOVER: f32 = 230.0;
     pub(crate) const DIALOG_TABS: f32 = 172.0;
+    pub(crate) const SWITCHER_CARD: f32 = 148.0;
+    pub(crate) const SWITCHER_RING: f32 = 1.5;
+    pub(crate) const SWITCHER_MOSAIC_ASPECT: f32 = 1.5;
     pub(crate) const SETTINGS_ROW: f32 = 34.0;
     pub(crate) const SETTINGS_LABEL: f32 = 120.0;
     pub(crate) const SHORTCUT_COLUMN: f32 = 250.0;

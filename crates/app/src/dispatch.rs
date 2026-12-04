@@ -1,8 +1,8 @@
 use cull_core::Action;
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;
-use crate::state::{Overlay, State, ViewMode};
+use crate::state::{Overlay, State, SwitcherStep, ViewMode};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     let handled = match state.overlay {
@@ -18,6 +18,7 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::UploadDialog | Overlay::Export => {
             dispatch_to_upload_overlay(state, event, transaction)
         }
+        Overlay::FolderSwitcher => dispatch_to_folder_switcher(state, event, transaction),
         Overlay::None if transaction.text_focused() => {
             dispatch_past_text_field(state, event, transaction)
         }
@@ -27,6 +28,50 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         transaction.instant();
     }
     handled
+}
+
+pub(crate) fn dispatch_modifier_key(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> bool {
+    let switches = state.overlay == Overlay::FolderSwitcher && lets_go_of_a_chord_modifier(event);
+    if switches {
+        transaction.instant();
+        state.switch_to_selected_folder(transaction);
+    }
+    switches
+}
+
+fn lets_go_of_a_chord_modifier(event: &KeyEvent) -> bool {
+    let Key::Modifier {
+        modifier,
+        pressed: false,
+    } = event.key
+    else {
+        return false;
+    };
+    match modifier {
+        Modifier::ControlLeft | Modifier::ControlRight => !event.mods.ctrl,
+        Modifier::AltLeft | Modifier::AltRight => !event.mods.alt,
+        Modifier::SuperLeft | Modifier::SuperRight => !event.mods.logo,
+        _ => false,
+    }
+}
+
+fn dispatch_to_folder_switcher(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    match state.keys.action(event, transaction) {
+        Some(Action::SwitchFolder) => state.folder_switcher.step(SwitcherStep::Forward),
+        Some(Action::SwitchFolderBack) => state.folder_switcher.step(SwitcherStep::Backward),
+        _ if event.key == Key::Escape => state.close_overlay(),
+        _ if event.key == Key::Enter => state.switch_to_selected_folder(transaction),
+        _ if event.key == Key::Tab && event.mods.shift => {
+            state.folder_switcher.step(SwitcherStep::Backward);
+        }
+        _ if event.key == Key::Tab => state.folder_switcher.step(SwitcherStep::Forward),
+        _ => {}
+    }
+    true
 }
 
 fn dispatch_to_library(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

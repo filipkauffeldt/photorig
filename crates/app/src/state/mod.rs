@@ -13,6 +13,7 @@ mod file_commands;
 mod filter;
 mod focus_point;
 mod folder;
+mod folder_switcher;
 mod grid;
 mod histograms;
 mod ingest_messages;
@@ -56,7 +57,7 @@ use crate::histogram::Histogram;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
-use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
+use crate::loader::{FolderCovers, Loader, LoaderEvent, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
 use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
@@ -68,13 +69,14 @@ use crate::voice_memo::VoiceMemos;
 pub(crate) use counts::LibraryCounts;
 pub(crate) use filter::Filter;
 pub(crate) use folder::{Folder, FolderRow, canonical};
+pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::{Loupe, ZoomStep};
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use metadata_commands::CopiedMetadata;
-pub(crate) use order::Order;
+pub(crate) use order::{Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
     UploadDialog,
@@ -135,6 +137,8 @@ pub(crate) struct State {
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
     pub(crate) recent_folders: Vec<FolderRow>,
+    pub(crate) folder_switcher: FolderSwitcher,
+    folder_covers: FolderCovers,
     pub(crate) ingest: IngestState,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
@@ -199,6 +203,8 @@ impl State {
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
             recent_folders: Vec::new(),
+            folder_switcher: FolderSwitcher::default(),
+            folder_covers: FolderCovers::default(),
             ingest: IngestState::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,

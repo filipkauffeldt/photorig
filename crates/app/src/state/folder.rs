@@ -122,7 +122,7 @@ impl State {
     }
 
     pub(crate) fn close_folder(&mut self, closed: &Path, transaction: &mut Tx) {
-        let was_open = (self.folder.path.as_deref()).is_some_and(|open| same_folder(open, closed));
+        let was_open = self.is_open_folder(closed);
         let position = self.position_in_recent_folders(closed);
         self.settings.forget_folder(closed);
         self.save_settings();
@@ -130,6 +130,10 @@ impl State {
         if was_open {
             self.open_the_folder_in_place_of(position, transaction);
         }
+    }
+
+    pub(crate) fn is_open_folder(&self, folder: &Path) -> bool {
+        (self.folder.path.as_deref()).is_some_and(|open| same_folder(open, folder))
     }
 
     fn position_in_recent_folders(&self, folder: &Path) -> Option<usize> {

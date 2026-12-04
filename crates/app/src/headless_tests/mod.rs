@@ -4,6 +4,7 @@ mod crop;
 mod culling;
 mod destinations;
 mod filters;
+mod folder_switcher;
 mod folders;
 #[path = "ftp_server.rs"]
 mod ftp_server;
@@ -64,6 +65,12 @@ fn launch_with_config(options: Options, config: TempDir) -> Harness {
     let mut harness = Harness { runtime, config };
     harness.settle();
     harness
+}
+
+fn restart(app: Harness) -> Harness {
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    launch_with_config(Options::default(), config)
 }
 
 fn photo_folder(photos: &[(&str, &str, &str)]) -> TempDir {
