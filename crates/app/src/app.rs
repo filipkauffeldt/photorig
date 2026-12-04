@@ -35,6 +35,7 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
     };
     // Capture: a clicked cell takes focus and would otherwise swallow Return, Tab and arrows.
     Ok(App::new(spec)
+        .maximized(true)
         .init(move || initial_state(&options, &items))
         .on_key_capture(dispatch_key)
         .on_close_request(ask_before_closing)
