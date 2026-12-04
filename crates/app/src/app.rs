@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rune::{App, AppSpec, CloseResponse, Cx, El, QuitReason, QuitResponse, Tx, Waker};
 
 use crate::config_files::{self, ConfigFiles};
-use crate::dispatch::dispatch_key;
+use crate::dispatch::{dispatch_key, dispatch_modifier_key};
 use crate::error::AppError;
 use crate::keys::Keys;
 use crate::library::{self, Item};
@@ -29,6 +29,7 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         setup: Some(connect_waker),
         poll: Some(apply_pending_events),
         scenes: scenes::SCENES,
+        on_key: Some(dispatch_modifier_key),
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         ..AppSpec::new(WINDOW_TITLE, WINDOW, state_is_built_by_init, render)
@@ -38,6 +39,7 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         .maximized(true)
         .init(move || initial_state(&options, &items))
         .on_key_capture(dispatch_key)
+        .modifier_keys()
         .on_close_request(ask_before_closing)
         .on_quit_request_with_reason(ask_before_quitting)
         .on_close(save_before_closing))

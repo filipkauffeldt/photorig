@@ -28,6 +28,7 @@ pub(crate) enum Overlay {
     Export,
     CopyFields,
     TemplatePicker,
+    FolderSwitcher,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

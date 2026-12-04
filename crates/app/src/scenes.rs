@@ -11,8 +11,8 @@ use crate::ingest::{CardOrigin, CardRun, Media};
 use crate::metadata::{Field, FoldedGroup};
 use crate::settings::{IngestFileTypes, PanelEdge};
 use crate::state::{
-    Overlay, Placeholder, SettingsTab, State, TemplateChoice, TemplateSource, UploadJobView,
-    UploadMark, UploadPhase,
+    Overlay, Placeholder, SettingsTab, State, SwitcherStep, TemplateChoice, TemplateSource,
+    UploadJobView, UploadMark, UploadPhase,
 };
 
 type Scene = (&'static str, fn(&mut State));
@@ -44,6 +44,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("ingesting", show_ingest_under_way),
     ("memo", show_voice_memo),
     ("quit", show_quit_question),
+    ("switcher", show_folder_switcher),
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
     ("shift-time", show_shift_capture_time),
@@ -469,6 +470,10 @@ fn show_template_picker(state: &mut State) {
         ),
     ];
     state.overlay = Overlay::TemplatePicker;
+}
+
+fn show_folder_switcher(state: &mut State) {
+    state.open_folder_switcher(SwitcherStep::Forward, &mut Tx::default());
 }
 
 fn show_quit_question(state: &mut State) {

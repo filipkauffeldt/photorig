@@ -1,5 +1,7 @@
 use std::cmp::Ordering;
+use std::path::Path;
 
+use chrono::NaiveDateTime;
 use cull_core::ImageRecord;
 
 use super::{Filter, Placeholders};
@@ -119,14 +121,26 @@ fn positions_of(indices: &[usize], record_count: usize) -> Vec<Option<usize>> {
 }
 
 fn compare(first: &ImageRecord, second: &ImageRecord, sort: SortOrder) -> Ordering {
-    let by_name = || first.path.file_name().cmp(&second.path.file_name());
+    compare_in_sort_order(
+        (&first.path, first.capture_time),
+        (&second.path, second.capture_time),
+        sort,
+    )
+}
+
+pub(crate) fn compare_in_sort_order(
+    (first_path, first_capture_time): (&Path, Option<NaiveDateTime>),
+    (second_path, second_capture_time): (&Path, Option<NaiveDateTime>),
+    sort: SortOrder,
+) -> Ordering {
+    let by_name = || first_path.file_name().cmp(&second_path.file_name());
     match sort {
         SortOrder::Filename => by_name(),
         SortOrder::CaptureTime => {
             let timed_first =
-                |record: &ImageRecord| (record.capture_time.is_none(), record.capture_time);
-            timed_first(first)
-                .cmp(&timed_first(second))
+                |capture_time: Option<NaiveDateTime>| (capture_time.is_none(), capture_time);
+            timed_first(first_capture_time)
+                .cmp(&timed_first(second_capture_time))
                 .then_with(by_name)
         }
     }
