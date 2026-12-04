@@ -2,6 +2,10 @@ use cull_preview::RgbaImage;
 
 type Rgb = [f32; 3];
 
+const SHRINK_IN_TESTS: u32 = if cfg!(test) { 4 } else { 1 };
+pub(crate) const PREVIEW_EDGES: (u32, u32) = (1620 / SHRINK_IN_TESTS, 1080 / SHRINK_IN_TESTS);
+pub(crate) const FULL_EDGES: (u32, u32) = (6048 / SHRINK_IN_TESTS, 4024 / SHRINK_IN_TESTS);
+
 const SKIES: [(Rgb, Rgb); 5] = [
     ([92.0, 120.0, 156.0], [196.0, 204.0, 210.0]),
     ([70.0, 82.0, 122.0], [222.0, 168.0, 132.0]),
