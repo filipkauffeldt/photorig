@@ -229,8 +229,10 @@ fn zooming_to_actual_size_leaves_the_crop_out() {
     }]);
     let mut app = open_with_crops_read(&folder, 1);
     app.type_text("e");
+    app.wait_for_the_full_picture();
     app.type_text("z");
 
+    assert!(app.shows("zoomed-picture"));
     assert!(!app.shows("stage-crop"));
 }
 

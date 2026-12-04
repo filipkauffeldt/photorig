@@ -10,6 +10,7 @@ mod folders;
 mod ftp_server;
 mod ingest;
 mod ingest_amounts;
+mod memory;
 mod metadata;
 mod panels;
 mod scaling;
@@ -55,6 +56,7 @@ fn launch(options: Options) -> Harness {
 }
 
 fn launch_with_config(options: Options, config: TempDir) -> Harness {
+    memory::keep_freed_pictures_out_of_allocator_arenas();
     cull_transfer::keychain::use_in_memory_store();
     let options = Options {
         config_directory: Some(config.path().to_owned()),
@@ -159,6 +161,18 @@ impl Harness {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         panic!("timed out waiting for {awaited}");
+    }
+
+    fn wait_for_the_full_picture(&mut self) {
+        self.wait_until("the full picture", |state| {
+            state
+                .loupe
+                .images
+                .get(&state.cursor)
+                .is_some_and(|image| image.full_size.is_some())
+        });
+        self.runtime.update(|_, transaction| transaction.instant());
+        self.settle();
     }
 
     fn key_with(&mut self, key: Key, mods: Mods) {

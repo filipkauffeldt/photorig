@@ -35,6 +35,9 @@ winresource = "0.1"
 cull-transfer = { workspace = true, features = ["in-memory-keychain"] }
 tempfile = "3"
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+libc = "0.2"
+
 [package.metadata.packager]
 productName = "Cull"
 identifier = "dev.kauffeldt.cull"
