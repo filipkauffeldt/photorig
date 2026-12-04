@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::error::AppError;
+use crate::folder_dialog::FolderDialogBackend;
 
 const SYNTHETIC_COUNT_FOR_SCENES_AND_BENCH: u32 = 10_000;
 
@@ -18,6 +19,7 @@ pub(crate) struct Options {
     pub(crate) bench_scale: f32,
     pub(crate) watches_for_cards: bool,
     pub(crate) card_folders: Vec<PathBuf>,
+    pub(crate) folder_dialog: FolderDialogBackend,
 }
 
 impl Default for Options {
@@ -34,6 +36,7 @@ impl Default for Options {
             bench_scale: 2.0,
             watches_for_cards: false,
             card_folders: Vec::new(),
+            folder_dialog: FolderDialogBackend::default(),
         }
     }
 }
@@ -42,6 +45,7 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Optio
     let mut arguments = arguments.into_iter();
     let mut options = Options {
         watches_for_cards: true,
+        folder_dialog: FolderDialogBackend::Native,
         ..Options::default()
     };
     let mut requested_synthetic_count = None;

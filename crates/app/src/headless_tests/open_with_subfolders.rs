@@ -1,0 +1,405 @@
+use std::path::Path;
+
+use rune::{FileDialogKind, FileDialogOptions};
+
+use super::*;
+use crate::folder_dialog::{FolderChoice, FolderDialogBackend, FolderDialogError};
+use crate::state::{FolderRow, canonical};
+
+const PARENT: &str = "20261129 Degerfors";
+const SHOOT: [&str; 4] = [
+    "20261129 Degerfors/a.jpg",
+    "20261129 Degerfors/Export/b.jpg",
+    "20261129 Degerfors/Export/web/c.jpg",
+    "20261129 Degerfors/edits/selects/d.jpg",
+];
+const SHOOT_WITHOUT_PHOTOS: [&str; 3] = [
+    "20261129 Degerfors/notes/readme.txt",
+    "20261129 Degerfors/.hidden/e.jpg",
+    "20261129 Degerfors/edits/list.txt",
+];
+
+struct Tree {
+    root: TempDir,
+}
+
+impl Tree {
+    fn holding<Name: AsRef<str>>(files: &[Name]) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let photo = jpeg_taken_with("NIKON Z 6", "2026:11:29 10:00:00", 1);
+        for file in files {
+            let path = root.path().join(file.as_ref());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, &photo).unwrap();
+        }
+        Self { root }
+    }
+
+    fn shoot() -> Self {
+        let files: Vec<&str> = SHOOT.into_iter().chain(SHOOT_WITHOUT_PHOTOS).collect();
+        Self::holding(&files)
+    }
+
+    fn with_subfolders(subfolder_count: usize) -> Self {
+        let files: Vec<String> = (0..subfolder_count)
+            .map(|number| format!("{PARENT}/Heat {number:02}/a.jpg"))
+            .collect();
+        Self::holding(&files)
+    }
+
+    fn path(&self, folder: &str) -> PathBuf {
+        canonical(&self.root.path().join(folder))
+    }
+}
+
+fn empty_library() -> Harness {
+    launch(Options::default())
+}
+
+impl Harness {
+    pub(super) fn answer_folder_dialog(
+        &mut self,
+        chosen: Option<&Path>,
+        includes_subfolders: bool,
+    ) {
+        let choice = chosen.map(|folder| FolderChoice {
+            folder: folder.to_owned(),
+            includes_subfolders,
+        });
+        assert!(
+            self.state().folder_opening.answer_as_scripted(Ok(choice)),
+            "no folder dialog is open"
+        );
+        self.settle();
+    }
+
+    fn fail_folder_dialog(&mut self) {
+        let failure = Err(FolderDialogError::ScriptedFailure);
+        assert!(
+            self.state().folder_opening.answer_as_scripted(failure),
+            "no folder dialog is open"
+        );
+        self.settle();
+    }
+
+    fn has_folder_dialog(&self) -> bool {
+        self.state().folder_opening.is_awaiting_the_dialog()
+    }
+
+    fn open_tree(&mut self, folder: &Path, expected_rows: usize) {
+        self.command_key('o');
+        self.answer_folder_dialog(Some(folder), true);
+        self.wait_until("the subfolders", |state| {
+            state.recent_folders.len() == expected_rows
+        });
+    }
+
+    fn listed(&self) -> Vec<(String, usize)> {
+        self.state()
+            .recent_folders
+            .iter()
+            .map(|row| (row.label(), row.depth()))
+            .collect()
+    }
+
+    fn wait_a_moment(&mut self) {
+        for _ in 0..50 {
+            self.settle();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn rune_dialog(&self) -> Option<FileDialogKind> {
+        self.runtime.file_dialog().map(|(kind, _)| kind)
+    }
+
+    fn answer_rune_dialog(&mut self, chosen: Option<&Path>) {
+        self.runtime
+            .resolve_file_dialog(chosen.map(Path::to_owned))
+            .unwrap();
+        self.settle();
+    }
+
+    fn toast_message(&self) -> Option<String> {
+        self.state()
+            .toast
+            .as_ref()
+            .map(|toast| toast.message.clone())
+    }
+}
+
+fn rows(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
+    expected
+        .iter()
+        .map(|(label, depth)| ((*label).to_owned(), *depth))
+        .collect()
+}
+
+fn shoot_rows() -> Vec<(String, usize)> {
+    rows(&[
+        (PARENT, 0),
+        ("edits / selects", 1),
+        ("Export", 1),
+        ("web", 2),
+    ])
+}
+
+#[test]
+fn with_the_box_ticked_every_subfolder_with_photos_is_listed_under_the_chosen_folder() {
+    let tree = Tree::shoot();
+    let mut app = empty_library();
+
+    app.open_tree(&tree.path(PARENT), 4);
+
+    assert_eq!(app.listed(), shoot_rows());
+    assert_eq!(app.state().folder.path, Some(tree.path(PARENT)));
+    assert_eq!(app.visible_names(), ["a.jpg"]);
+    assert!(app.shows("folder-guide1") && app.shows("folder-guide3"));
+    assert!(app.saved_settings().contains("selects"));
+    assert_eq!(app.toast_message(), None);
+}
+
+#[test]
+fn with_the_box_unticked_only_the_chosen_folder_is_listed() {
+    let tree = Tree::shoot();
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&tree.path(PARENT)), false);
+    app.wait_a_moment();
+
+    assert_eq!(app.listed(), rows(&[(PARENT, 0)]));
+    assert_eq!(app.visible_names(), ["a.jpg"]);
+}
+
+#[test]
+fn a_chosen_folder_without_photos_opens_empty_with_its_subfolders_under_it() {
+    let tree = Tree::holding(&["match/cards/one/a.jpg"]);
+    let mut app = empty_library();
+
+    app.open_tree(&tree.path("match"), 2);
+
+    assert_eq!(app.listed(), rows(&[("match", 0), ("cards / one", 1)]));
+    assert_eq!(app.state().image_count(), 0);
+}
+
+#[test]
+fn the_tree_is_listed_above_the_folders_that_were_already_there() {
+    let tree = Tree::shoot();
+    let older = Tree::holding(&["Older/a.jpg"]);
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Older")), false);
+
+    app.open_tree(&tree.path(PARENT), 5);
+
+    let mut expected = shoot_rows();
+    expected.extend(rows(&[("Older", 0)]));
+    assert_eq!(app.listed(), expected);
+}
+
+#[test]
+fn a_subfolder_that_was_already_open_is_listed_once_among_its_siblings() {
+    let tree = Tree::shoot();
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&tree.path("20261129 Degerfors/Export")), false);
+
+    app.open_tree(&tree.path(PARENT), 4);
+
+    assert_eq!(app.listed(), shoot_rows());
+}
+
+#[test]
+fn opening_the_same_tree_again_changes_nothing() {
+    let tree = Tree::shoot();
+    let mut app = empty_library();
+    app.open_tree(&tree.path(PARENT), 4);
+
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&tree.path(PARENT)), true);
+    app.wait_a_moment();
+
+    assert_eq!(app.listed(), shoot_rows());
+}
+
+#[test]
+fn subfolders_found_after_their_folder_was_closed_are_dropped() {
+    let tree = Tree::shoot();
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&tree.path(PARENT)), false);
+    app.command_key('w');
+    let found = FolderRow {
+        path: tree.path("20261129 Degerfors/Export"),
+        name: "Export".into(),
+        photo_count: 1,
+        nesting: None,
+    };
+
+    app.runtime.update(|state, _| {
+        state.list_found_subfolders(&tree.path(PARENT), vec![found]);
+    });
+    app.settle();
+
+    assert_eq!(app.listed(), rows(&[]));
+}
+
+#[test]
+fn a_tree_with_many_subfolders_lists_them_all_and_keeps_them() {
+    let tree = Tree::with_subfolders(30);
+    let other = Tree::holding(&["Other/a.jpg"]);
+    let mut app = empty_library();
+
+    app.open_tree(&tree.path(PARENT), 31);
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&other.path("Other")), false);
+
+    let listed = app.listed();
+    assert_eq!(listed.len(), 31);
+    assert_eq!(listed[0], ("Other".to_owned(), 0));
+    assert_eq!(listed[1], (PARENT.to_owned(), 0));
+    assert_eq!(listed[2], ("Heat 00".to_owned(), 1));
+}
+
+#[test]
+fn a_long_list_of_folders_scrolls_and_leaves_settings_on_screen() {
+    let tree = Tree::with_subfolders(60);
+    let mut app = empty_library();
+    let settings_row = rect_of(&app, "nav-settings");
+
+    app.open_tree(&tree.path(PARENT), 61);
+
+    assert_eq!(rect_of(&app, "nav-settings"), settings_row);
+    let [_, list_top, _, list_height] = rect_of(&app, "folder-list");
+    assert!(list_top + list_height <= settings_row[1]);
+    let (x, y) = app.position("folder2");
+    let [_, before, ..] = rect_of(&app, "folder2");
+    app.runtime.pointer_move(x, y);
+    app.runtime.wheel(x, y, -200.0);
+    app.settle();
+    let [_, after, ..] = rect_of(&app, "folder2");
+    assert_ne!(before, after);
+}
+
+#[test]
+fn the_folder_switcher_offers_only_the_eight_most_recent_of_many_folders() {
+    let tree = Tree::with_subfolders(12);
+    let mut app = empty_library();
+    app.open_tree(&tree.path(PARENT), 13);
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder_switcher(crate::state::SwitcherStep::Forward, transaction);
+    });
+    app.settle();
+
+    assert!(app.shows("switch-folder7") && !app.shows("switch-folder8"));
+}
+
+#[test]
+fn every_way_of_opening_a_folder_asks_with_the_same_dialog() {
+    let tree = Tree::shoot();
+    let ways: [fn(&mut Harness); 3] = [
+        |app| app.click("open-folder"),
+        |app| app.command_key('o'),
+        |app| app.click("open-folder-empty"),
+    ];
+    for open_the_dialog in ways {
+        let mut app = empty_library();
+
+        open_the_dialog(&mut app);
+        assert!(app.has_folder_dialog());
+        assert_eq!(app.rune_dialog(), None);
+        app.answer_folder_dialog(Some(&tree.path(PARENT)), true);
+
+        app.wait_until("the subfolders", |state| state.recent_folders.len() == 4);
+    }
+}
+
+#[test]
+fn asking_again_while_the_dialog_is_open_shows_no_second_one() {
+    let tree = Tree::shoot();
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&tree.path(PARENT)), false);
+
+    assert!(!app.has_folder_dialog());
+    assert_eq!(app.toast_message(), None);
+}
+
+#[test]
+fn cancelling_changes_nothing_and_the_dialog_can_be_opened_again() {
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog(None, true);
+
+    assert!(app.state().library_is_empty());
+    assert!(!app.has_folder_dialog());
+    assert_eq!(app.rune_dialog(), None);
+    app.command_key('o');
+    assert!(app.has_folder_dialog());
+}
+
+#[test]
+fn when_the_dialog_fails_runes_folder_dialog_opens_the_folder_without_subfolders() {
+    let tree = Tree::shoot();
+    let mut app = empty_library();
+    app.command_key('o');
+
+    app.fail_folder_dialog();
+    assert_eq!(app.rune_dialog(), Some(FileDialogKind::Folder));
+    assert_eq!(app.toast_message(), None);
+    app.answer_rune_dialog(Some(&tree.path(PARENT)));
+    app.wait_a_moment();
+
+    assert_eq!(app.listed(), rows(&[(PARENT, 0)]));
+    assert_eq!(app.toast_message(), None);
+}
+
+#[test]
+fn cancelling_the_fallback_dialog_shows_no_error() {
+    let mut app = empty_library();
+    app.command_key('o');
+    app.fail_folder_dialog();
+
+    app.answer_rune_dialog(None);
+
+    assert!(app.state().library_is_empty());
+    assert_eq!(app.toast_message(), None);
+}
+
+#[test]
+fn the_failure_is_shown_only_when_the_fallback_fails_too() {
+    let mut app = empty_library();
+    app.command_key('o');
+    app.runtime.update(|_, transaction| {
+        let options = FileDialogOptions::default();
+        transaction.open_folder(options, |_: &mut State, _, _| {});
+    });
+    app.settle();
+
+    app.fail_folder_dialog();
+
+    assert_eq!(app.toast_message(), Some("Folder dialog failed".to_owned()));
+    let detail = app.state().toast.as_ref().unwrap().detail.clone().unwrap();
+    assert!(detail.contains("already open"), "{detail}");
+    assert!(detail.contains("scripted failure"), "{detail}");
+}
+
+#[test]
+fn without_a_native_window_runes_folder_dialog_is_asked_straight_away() {
+    let tree = Tree::shoot();
+    let mut app = launch(Options {
+        folder_dialog: FolderDialogBackend::Native,
+        ..Options::default()
+    });
+
+    app.command_key('o');
+    assert_eq!(app.rune_dialog(), Some(FileDialogKind::Folder));
+    app.answer_rune_dialog(Some(&tree.path(PARENT)));
+
+    assert_eq!(app.listed(), rows(&[(PARENT, 0)]));
+}

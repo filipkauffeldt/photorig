@@ -15,6 +15,7 @@ mod filter;
 mod focus_point;
 mod folder;
 mod folder_nesting;
+mod folder_opening;
 mod folder_switcher;
 mod grid;
 mod histograms;
@@ -37,6 +38,7 @@ mod search;
 mod selection;
 mod send_option_choices;
 mod send_options_draft;
+mod subfolder_scan;
 mod template_picker;
 mod toast;
 mod upload_commands;
@@ -74,6 +76,7 @@ pub(crate) use counts::LibraryCounts;
 pub(crate) use filter::Filter;
 pub(crate) use folder::{Folder, FolderRow, canonical};
 pub(crate) use folder_nesting::{Crumb, Nesting};
+pub(crate) use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
 pub(crate) use ingest_sheet::IngestPath;
@@ -145,6 +148,7 @@ pub(crate) struct State {
     pub(crate) settings_window: SettingsWindow,
     pub(crate) recent_folders: Vec<FolderRow>,
     pub(crate) folder_switcher: FolderSwitcher,
+    pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
     pub(crate) ingest: IngestState,
     pub(crate) voice_memos: VoiceMemos,
@@ -212,6 +216,7 @@ impl State {
             settings_window: SettingsWindow::default(),
             recent_folders: Vec::new(),
             folder_switcher: FolderSwitcher::default(),
+            folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),
             ingest: IngestState::default(),
             voice_memos: VoiceMemos::default(),

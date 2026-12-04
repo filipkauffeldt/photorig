@@ -129,9 +129,7 @@ fn opening_another_folder_saves_the_field_being_typed_in() {
     app.type_text("unsaved");
 
     app.command_key('o');
-    app.runtime
-        .resolve_file_dialog(Some(other.path().to_owned()))
-        .unwrap();
+    app.answer_folder_dialog(Some(other.path()), false);
     app.wait_until("capture facts", |state| {
         state
             .records

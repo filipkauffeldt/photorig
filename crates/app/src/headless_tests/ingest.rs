@@ -507,10 +507,7 @@ fn another_folder_can_be_opened_while_the_cards_keep_copying() {
     wait_for_photos(&mut app, 1);
 
     app.command_key('o');
-    app.runtime
-        .resolve_file_dialog(Some(elsewhere.path().to_owned()))
-        .unwrap();
-    app.settle();
+    app.answer_folder_dialog(Some(elsewhere.path()), false);
     assert_eq!(app.visible_names(), ["x.jpg"]);
     assert!(app.shows_text("1 / 3"));
     gate.release(&["a2.NEF"]);

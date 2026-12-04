@@ -157,10 +157,17 @@ Remove from list.
 
 ## Folders in the sidebar
 
-A flat list of the folders the user opened (⌘O or the + button), most recent first, each with
-the count of its own photos. There is no subfolder UI: opening a folder shows only the photos
-directly in it, and subfolders are never listed, scanned or counted. After an ingest the app
-opens the destination folder, or the one folder the folder template put the photos in.
+The folders the user opened (⌘O or the + button), most recent first, each with the count of its
+own photos; an open folder inside another open one is nested under it. Opening a folder shows only
+the photos directly in it. After an ingest the app opens the destination folder, or the one folder
+the folder template put the photos in.
+
+- The open-folder dialog has an "Include subfolders" box, unticked each time. Ticked, every
+  subfolder with photos of its own is listed too, nested, siblings by name. Hidden folders and
+  symlinks are skipped. Cull shows this dialog itself on Windows and Linux, through Rune's public
+  API only; where it can't (macOS, no portal) Rune's folder dialog opens, without the box.
+- The list holds 8 folders; listing a tree may exceed that, and the list then stays at its size.
+  The folder switcher shows the 8 opened most recently.
 
 - A folder is stored and compared in one form: canonicalized, with no `\\?\` prefix and no
   trailing separator, and case-insensitive for Windows paths. The recent list is deduplicated

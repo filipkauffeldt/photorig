@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
 use super::folder_nesting::nested_under_open_ancestors;
 use super::{Filter, Nesting, Placeholders, State, ViewMode, unculled_records};
@@ -48,7 +49,7 @@ fn shortened_below_home(path: &Path) -> String {
     }
 }
 
-fn describe_folder(path: &Path) -> Option<FolderRow> {
+pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {
     let path = plain_folder(path);
     let photo_count = library::items_in_folder(&path).ok()?.len();
     Some(FolderRow {
@@ -60,21 +61,6 @@ fn describe_folder(path: &Path) -> Option<FolderRow> {
 }
 
 impl State {
-    pub(crate) fn choose_folder(&mut self, transaction: &mut Tx) {
-        let options = FileDialogOptions {
-            title: "Open folder".into(),
-            ..FileDialogOptions::default()
-        };
-        transaction.open_folder(options, |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(Some(path)) => state.open_folder(&path, transaction),
-                Ok(None) => {}
-                Err(error) => state.report_problem("Folder dialog failed", &error),
-            }
-        });
-    }
-
     pub(crate) fn open_folder(&mut self, path: &Path, transaction: &mut Tx) {
         if let Err(error) = self.try_open_folder(path, transaction) {
             self.report_problem("Cannot open folder", &error);
@@ -95,6 +81,18 @@ impl State {
             .recent_folders
             .iter()
             .filter_map(|path| describe_folder(path))
+            .collect();
+        self.recent_folders = nested_under_open_ancestors(listed);
+    }
+
+    pub(super) fn list_recent_folders_without_recounting(&mut self, newly_counted: Vec<FolderRow>) {
+        let mut counted: HashMap<PathBuf, FolderRow> = std::mem::take(&mut self.recent_folders)
+            .into_iter()
+            .chain(newly_counted)
+            .map(|row| (row.path.clone(), row))
+            .collect();
+        let listed = (self.settings.recent_folders.iter())
+            .filter_map(|path| counted.remove(path))
             .collect();
         self.recent_folders = nested_under_open_ancestors(listed);
     }
@@ -170,7 +168,11 @@ impl State {
         self.show_photos(&no_photos, Folder::default(), transaction);
     }
 
-    fn try_open_folder(&mut self, path: &Path, transaction: &mut Tx) -> Result<(), AppError> {
+    pub(super) fn try_open_folder(
+        &mut self,
+        path: &Path,
+        transaction: &mut Tx,
+    ) -> Result<(), AppError> {
         let items: Arc<[Item]> = library::items_in_folder(path)?.into();
         self.show_photos(&items, Folder::at(path), transaction);
         Ok(())

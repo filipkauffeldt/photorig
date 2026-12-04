@@ -1,0 +1,97 @@
+use std::ffi::{OsString, c_void};
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+
+use rune::raw_window_handle::RawWindowHandle;
+use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+    CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
+use windows::Win32::UI::Shell::{
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileDialogCustomize, IFileOpenDialog,
+    SIGDN_FILESYSPATH,
+};
+use windows::core::{HSTRING, Interface, PWSTR, w};
+
+use super::{FolderChoice, FolderDialogAnswer, FolderDialogError, TITLE};
+
+const SUBFOLDERS_CHECK_BUTTON: u32 = 1;
+
+pub(super) type Parent = Option<isize>;
+
+pub(super) fn parent_of(window: RawWindowHandle) -> Result<Parent, FolderDialogError> {
+    Ok(match window {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+        _ => None,
+    })
+}
+
+pub(super) fn pick_folder(owner: Parent) -> FolderDialogAnswer {
+    let _apartment = ComApartment::enter()?;
+    let dialog = create_folder_dialog_with_an_unticked_subfolders_box()?;
+    if !show_until_closed(&dialog, owner)? {
+        return Ok(None);
+    }
+    read_choice(&dialog).map(Some)
+}
+
+struct ComApartment;
+
+impl ComApartment {
+    fn enter() -> Result<Self, FolderDialogError> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
+fn create_folder_dialog_with_an_unticked_subfolders_box()
+-> Result<IFileOpenDialog, FolderDialogError> {
+    let dialog: IFileOpenDialog =
+        unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }?;
+    unsafe {
+        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        dialog.SetTitle(&HSTRING::from(TITLE))?;
+        dialog.cast::<IFileDialogCustomize>()?.AddCheckButton(
+            SUBFOLDERS_CHECK_BUTTON,
+            w!("Include subfolders"),
+            false,
+        )?;
+    }
+    Ok(dialog)
+}
+
+fn show_until_closed(dialog: &IFileOpenDialog, owner: Parent) -> Result<bool, FolderDialogError> {
+    let owner = owner.map(|handle| HWND(handle as *mut c_void));
+    match unsafe { dialog.Show(owner) } {
+        Ok(()) => Ok(true),
+        Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn read_choice(dialog: &IFileOpenDialog) -> Result<FolderChoice, FolderDialogError> {
+    let chosen = unsafe { dialog.GetResult() }?;
+    let path = take_path(unsafe { chosen.GetDisplayName(SIGDN_FILESYSPATH) }?);
+    let ticked = unsafe {
+        dialog
+            .cast::<IFileDialogCustomize>()?
+            .GetCheckButtonState(SUBFOLDERS_CHECK_BUTTON)
+    }?;
+    Ok(FolderChoice {
+        folder: path,
+        includes_subfolders: ticked.as_bool(),
+    })
+}
+
+fn take_path(allocated_by_the_shell: PWSTR) -> PathBuf {
+    let path = OsString::from_wide(unsafe { allocated_by_the_shell.as_wide() });
+    unsafe { CoTaskMemFree(Some(allocated_by_the_shell.0 as *const c_void)) };
+    PathBuf::from(path)
+}

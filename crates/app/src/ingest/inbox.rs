@@ -1,10 +1,7 @@
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, OnceLock};
 
 use cull_core::{CardId, IngestEvent};
 use cull_ingest::{Card, CardSurvey};
-use rune::Waker;
 
 use super::eject::EjectError;
 use super::media::Media;
@@ -46,51 +43,5 @@ pub(crate) enum IngestMessage {
     },
 }
 
-#[derive(Clone)]
-pub(crate) struct Post {
-    messages: Sender<IngestMessage>,
-    waker: Arc<OnceLock<Waker>>,
-}
-
-impl Post {
-    pub(crate) fn send(&self, message: IngestMessage) {
-        if self.messages.send(message).is_err() {
-            return;
-        }
-        if let Some(wake) = self.waker.get() {
-            wake();
-        }
-    }
-}
-
-pub(crate) struct Inbox {
-    post: Post,
-    messages: Receiver<IngestMessage>,
-}
-
-impl Default for Inbox {
-    fn default() -> Self {
-        let (sender, messages) = mpsc::channel();
-        Self {
-            post: Post {
-                messages: sender,
-                waker: Arc::default(),
-            },
-            messages,
-        }
-    }
-}
-
-impl Inbox {
-    pub(crate) fn post(&self) -> Post {
-        self.post.clone()
-    }
-
-    pub(crate) fn wake_through(&self, waker: Waker) {
-        self.post.waker.set(waker).ok();
-    }
-
-    pub(crate) fn take(&self) -> Vec<IngestMessage> {
-        self.messages.try_iter().collect()
-    }
-}
+pub(crate) type Post = crate::inbox::Post<IngestMessage>;
+pub(crate) type Inbox = crate::inbox::Inbox<IngestMessage>;
