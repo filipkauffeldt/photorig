@@ -9,9 +9,13 @@ mod jpeg;
 mod paste;
 mod paths;
 mod photo;
+mod photomechanic;
+#[cfg(test)]
+mod photomechanic_tests;
 #[cfg(test)]
 mod rating_reading_tests;
 mod template;
+mod template_save;
 mod variables;
 mod xml;
 mod xmp;
@@ -29,7 +33,9 @@ pub use codes::{
 };
 pub use crop::{CAMERA_RAW_NAMESPACE, Crop};
 pub use error::{MetaError, Result};
-pub use expand::{ExpansionOutcome, expand_codes_then_variables, map_caret_through_expansion};
+pub use expand::{
+    ExpansionOutcome, expand_codes_then_variables, map_caret_through_expansion, token_ranges,
+};
 pub use fields::{FieldName, FieldSelection, FieldValue};
 pub use iim::{
     ImageResource, PHOTOSHOP_SIGNATURE, UTF8_MARKER, app13_payload, decode_iim, encode_iim,
@@ -48,10 +54,15 @@ pub use paths::{
 pub use photo::{
     read_photo_metadata, sidecar_of, write_photo_metadata, write_photo_metadata_with_preserved_xmp,
 };
-pub use template::{
-    FieldMode, MetadataTemplate, TemplateApplication, TemplateEntry, TemplateValue, apply_template,
-    import_photomechanic_template, load_template, load_template_file,
+pub use photomechanic::{
+    import_photomechanic_template, photomechanic_template_from_packet,
+    photomechanic_template_packet,
 };
+pub use template::{
+    FieldMode, MetadataTemplate, TemplateApplication, TemplateEntry, TemplateLabel, TemplateValue,
+    apply_template, load_template, load_template_file,
+};
+pub use template_save::{save_template, template_save_path};
 pub use variables::{ExpansionContext, VariableExpansion, expand_variables};
 pub use xml::XmlElement;
 pub use xmp::{

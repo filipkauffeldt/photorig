@@ -22,6 +22,8 @@ pub enum MetaError {
     CodeReplacementInvalid { path: String, message: String },
     #[error("invalid template {path}: {message}")]
     TemplateInvalid { path: String, message: String },
+    #[error("cannot write template {path}: {message}")]
+    TemplateUnwritable { path: String, message: String },
     #[error("unknown metadata field {name}")]
     UnknownField { name: String },
     #[error("metadata file not found: {path}")]

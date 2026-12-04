@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use cull_core::{ColorLabel, MetadataFields, Rating};
 use cull_meta::{
-    FieldMode, FieldName, MetadataTemplate, TemplateValue, import_photomechanic_template,
-    load_template, read_photo_metadata, write_photo_metadata_with_preserved_xmp,
+    FieldMode, FieldName, MetadataTemplate, TemplateLabel, TemplateValue,
+    import_photomechanic_template, load_template, photomechanic_template_packet,
+    read_photo_metadata, write_photo_metadata_with_preserved_xmp,
 };
 
 fn fixture_path() -> PathBuf {
@@ -223,7 +224,7 @@ fn marks_are_applied_when_the_photomechanic_apply_flags_allow_it() {
     let template = imported_template(&path);
 
     assert_eq!(template.rating, Some(4));
-    assert_eq!(template.label, Some(ColorLabel::Red));
+    assert_eq!(template.label, Some(TemplateLabel::Color(ColorLabel::Red)));
     assert_eq!(template.tagged, Some(true));
 }
 
@@ -272,7 +273,7 @@ fn template_marks_reach_the_sidecar_through_an_explicit_set() {
         updated.set_rating(Rating(rating));
     }
     if let Some(label) = template.label {
-        updated.set_label(Some(label));
+        updated.set_label(label.color());
     }
     if let Some(tagged) = template.tagged {
         updated.tagged = tagged;
@@ -312,7 +313,7 @@ fn a_photo_mechanic_template_round_trips_through_toml_without_losing_marks_or_pr
     let template = imported_template(&fixture_path());
     let mut with_marks = template.clone();
     with_marks.rating = Some(5);
-    with_marks.label = Some(ColorLabel::Blue);
+    with_marks.label = Some(TemplateLabel::Color(ColorLabel::Blue));
     with_marks.tagged = Some(false);
 
     let text = with_marks.to_toml().unwrap();
@@ -321,4 +322,18 @@ fn a_photo_mechanic_template_round_trips_through_toml_without_losing_marks_or_pr
     assert_eq!(reloaded, with_marks);
     assert!(text.contains("rating = 5"));
     assert!(text.contains("label = \"Blue\""), "{text}");
+}
+
+#[test]
+fn a_realistic_photomechanic_template_saved_again_imports_the_same() {
+    let original = std::fs::read_to_string(fixture_path()).unwrap();
+    let template = imported_template(&fixture_path());
+    let directory = tempfile::tempdir().unwrap();
+
+    for base in [Some(original.as_str()), None] {
+        let packet = photomechanic_template_packet(&template, base).unwrap();
+        let path = write_photomechanic_packet(&directory, "saved.xmp", &packet);
+
+        assert_eq!(imported_template(&path), template);
+    }
 }

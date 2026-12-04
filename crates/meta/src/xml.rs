@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
 use crate::error::{MetaError, Result};
@@ -160,13 +160,15 @@ pub fn parse_document(text: &str) -> Result<XmlElement> {
                     .map_err(|failure| MetaError::XmpParse(failure.to_string()))?;
                 append_text(&mut stack, &unescaped);
             }
+            Event::GeneralRef(reference) => {
+                append_text(&mut stack, &referenced_text(&reference)?);
+            }
             Event::CData(text) => {
                 let unescaped = String::from_utf8_lossy(text.as_ref()).into_owned();
                 append_text(&mut stack, &unescaped);
             }
             Event::Eof => break,
             Event::Decl(_) | Event::PI(_) | Event::Comment(_) | Event::DocType(_) => {}
-            _ => {}
         }
     }
 
@@ -181,8 +183,26 @@ fn attach_element(stack: &mut [XmlElement], root: &mut Option<XmlElement>, eleme
 }
 
 fn append_text(stack: &mut [XmlElement], text: &str) {
-    if let Some(current) = stack.last_mut() {
-        current.content.push(XmlContent::Text(text.to_owned()));
+    let Some(current) = stack.last_mut() else {
+        return;
+    };
+    match current.content.last_mut() {
+        Some(XmlContent::Text(held)) => held.push_str(text),
+        _ => current.content.push(XmlContent::Text(text.to_owned())),
+    }
+}
+
+fn referenced_text(reference: &BytesRef) -> Result<String> {
+    let name = reference
+        .decode()
+        .map_err(|failure| MetaError::XmpParse(failure.to_string()))?;
+    let character = reference
+        .resolve_char_ref()
+        .map_err(|failure| MetaError::XmpParse(failure.to_string()))?;
+    match character {
+        Some(character) => Ok(character.to_string()),
+        None => Ok(quick_xml::escape::resolve_predefined_entity(&name)
+            .map_or_else(|| format!("&{name};"), str::to_owned)),
     }
 }
 
@@ -372,6 +392,17 @@ mod tests {
         assert_eq!(
             serialized,
             "<a:b x=\"a&quot;b&lt;c&gt;&amp;d\">1 &lt; 2 &amp;&amp; 3 &gt; 2</a:b>"
+        );
+    }
+
+    #[test]
+    fn reads_entity_and_character_references_in_text() {
+        let document =
+            parse_document("<a>1 &lt; 2 &amp;&amp; &#x41;&#66; &quot;c&quot;</a>").unwrap();
+        assert_eq!(document.direct_text(), "1 < 2 && AB \"c\"");
+        assert_eq!(
+            parse_document(&serialize_document(&document)).unwrap(),
+            document
         );
     }
 

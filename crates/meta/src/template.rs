@@ -7,10 +7,9 @@ use crate::codes::CodeReplacementSet;
 use crate::error::{MetaError, Result};
 use crate::expand::expand_codes_then_variables;
 use crate::fields::{self, FieldName, FieldValue};
+use crate::paths::is_xmp_path;
+use crate::photomechanic::import_photomechanic_template;
 use crate::variables::ExpansionContext;
-use crate::xmp::{
-    parse_xmp, photomechanic_marks_to_apply, preserved_creator_contact_info, read_metadata,
-};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -20,12 +19,62 @@ pub enum FieldMode {
     Append,
 }
 
+impl FieldMode {
+    pub const ALL: [FieldMode; 3] = [FieldMode::Replace, FieldMode::FillEmpty, FieldMode::Append];
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            FieldMode::Replace => "replace",
+            FieldMode::FillEmpty => "fill-empty",
+            FieldMode::Append => "append",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_key() == key)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TemplateValue {
     List(Vec<String>),
     Number(u8),
     Text(String),
+}
+
+impl TemplateValue {
+    pub fn blank_for(field: FieldName) -> Self {
+        match field.takes_a_list() {
+            true => TemplateValue::List(Vec::new()),
+            false => TemplateValue::Text(String::new()),
+        }
+    }
+
+    pub fn is_blank(&self) -> bool {
+        match self {
+            TemplateValue::Text(text) => text.trim().is_empty(),
+            TemplateValue::Number(_) => false,
+            TemplateValue::List(items) => items.iter().all(|item| item.trim().is_empty()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TemplateLabel {
+    #[serde(rename = "none")]
+    Cleared,
+    #[serde(untagged)]
+    Color(ColorLabel),
+}
+
+impl TemplateLabel {
+    pub fn color(self) -> Option<ColorLabel> {
+        match self {
+            TemplateLabel::Cleared => None,
+            TemplateLabel::Color(label) => Some(label),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,12 +86,14 @@ pub struct TemplateEntry {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetadataTemplate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(rename = "entry", default)]
     pub entries: Vec<TemplateEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<ColorLabel>,
+    pub label: Option<TemplateLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tagged: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,7 +106,7 @@ pub struct TemplateApplication {
     pub overwritten: MetadataFields,
     pub unresolved: Vec<String>,
     pub rating: Option<u8>,
-    pub label: Option<ColorLabel>,
+    pub label: Option<TemplateLabel>,
     pub tagged: Option<bool>,
     pub preserved_xmp: Option<String>,
 }
@@ -67,7 +118,7 @@ impl MetadataTemplate {
             let Some(value) = template_value_of(fields::value(fields, field)) else {
                 continue;
             };
-            if template_value_is_empty(&value) {
+            if value.is_blank() {
                 continue;
             }
             entries.push(TemplateEntry { field, mode, value });
@@ -108,33 +159,11 @@ pub fn load_template_file(path: &Path) -> Result<MetadataTemplate> {
 }
 
 pub fn load_template(path: &Path, mode: FieldMode) -> Result<MetadataTemplate> {
-    let is_photomechanic = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("xmp"));
-    if is_photomechanic {
+    if is_xmp_path(path) {
         import_photomechanic_template(path, mode)
     } else {
         load_template_file(path)
     }
-}
-
-pub fn import_photomechanic_template(path: &Path, mode: FieldMode) -> Result<MetadataTemplate> {
-    let packet = std::fs::read_to_string(path).map_err(|failure| MetaError::TemplateInvalid {
-        path: path.display().to_string(),
-        message: failure.to_string(),
-    })?;
-    let document = parse_xmp(&packet).map_err(|failure| MetaError::TemplateInvalid {
-        path: path.display().to_string(),
-        message: failure.to_string(),
-    })?;
-    let metadata = read_metadata(&document);
-    let marks = photomechanic_marks_to_apply(&document, &metadata);
-    let mut template = MetadataTemplate::from_fields(&metadata.fields, mode);
-    template.rating = marks.rating;
-    template.label = marks.label;
-    template.tagged = marks.tagged;
-    template.preserved_xmp = preserved_creator_contact_info(&document);
-    Ok(template)
 }
 
 pub fn apply_template(
@@ -149,15 +178,19 @@ pub fn apply_template(
     for entry in &template.entries {
         let expanded = expand_template_value(&entry.value, context, codes);
         extend_unique(&mut unresolved, &expanded.unresolved);
-        let Some(new_value) = combined_value(entry, expanded.field_value, &fields) else {
-            continue;
+        let new_value = match clears_the_field(entry) {
+            true => None,
+            false => match combined_value(entry, expanded.field_value, &fields) {
+                Some(combined) => Some(combined),
+                None => continue,
+            },
         };
         fields::set(
             &mut overwritten,
             entry.field,
             fields::value(&fields, entry.field),
         );
-        fields::set(&mut fields, entry.field, Some(new_value));
+        fields::set(&mut fields, entry.field, new_value);
     }
     TemplateApplication {
         fields,
@@ -168,6 +201,10 @@ pub fn apply_template(
         tagged: template.tagged,
         preserved_xmp: template.preserved_xmp.clone(),
     }
+}
+
+fn clears_the_field(entry: &TemplateEntry) -> bool {
+    entry.mode == FieldMode::Replace && entry.value.is_blank()
 }
 
 fn combined_value(
@@ -279,14 +316,6 @@ fn template_value_of(value: Option<FieldValue>) -> Option<TemplateValue> {
         Some(FieldValue::Number(number)) => Some(TemplateValue::Number(number)),
         Some(FieldValue::List(items)) => Some(TemplateValue::List(items)),
         None => None,
-    }
-}
-
-fn template_value_is_empty(value: &TemplateValue) -> bool {
-    match value {
-        TemplateValue::Text(text) => text.trim().is_empty(),
-        TemplateValue::Number(_) => false,
-        TemplateValue::List(items) => items.is_empty(),
     }
 }
 
@@ -486,36 +515,108 @@ mod tests {
     }
 
     #[test]
-    fn importing_a_photomechanic_xmp_takes_only_the_fields_it_sets() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("PM_Metadata.XMP");
-        let packet = crate::xmp::packet_for(&crate::xmp::PhotoMetadata {
-            fields: MetadataFields {
-                city: Some("Stockholm".to_owned()),
-                keywords: vec!["template".to_owned()],
+    fn a_ticked_empty_field_clears_it_when_replacing() {
+        let template = MetadataTemplate {
+            entries: vec![
+                TemplateEntry {
+                    field: FieldName::City,
+                    mode: FieldMode::Replace,
+                    value: TemplateValue::blank_for(FieldName::City),
+                },
+                TemplateEntry {
+                    field: FieldName::Keywords,
+                    mode: FieldMode::Replace,
+                    value: TemplateValue::blank_for(FieldName::Keywords),
+                },
+            ],
+            ..MetadataTemplate::default()
+        };
+        let target = MetadataFields {
+            city: Some("Göteborg".to_owned()),
+            keywords: vec!["football".to_owned()],
+            headline: Some("Kept".to_owned()),
+            ..MetadataFields::default()
+        };
+
+        let application = apply_template(&template, &target, &ExpansionContext::default(), None);
+
+        assert_eq!(application.fields.city, None);
+        assert!(application.fields.keywords.is_empty());
+        assert_eq!(application.fields.headline.as_deref(), Some("Kept"));
+        assert_eq!(application.overwritten.city.as_deref(), Some("Göteborg"));
+    }
+
+    #[test]
+    fn an_empty_field_changes_nothing_when_filling_or_appending() {
+        for mode in [FieldMode::FillEmpty, FieldMode::Append] {
+            let template = MetadataTemplate {
+                entries: vec![TemplateEntry {
+                    field: FieldName::City,
+                    mode,
+                    value: TemplateValue::blank_for(FieldName::City),
+                }],
+                ..MetadataTemplate::default()
+            };
+            let target = MetadataFields {
+                city: Some("Göteborg".to_owned()),
+                ..MetadataFields::default()
+            };
+
+            let application =
+                apply_template(&template, &target, &ExpansionContext::default(), None);
+
+            assert_eq!(application.fields, target, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_that_expands_to_nothing_leaves_the_field_alone() {
+        let template = MetadataTemplate::from_fields(
+            &MetadataFields {
+                city: Some("{headline}".to_owned()),
                 ..MetadataFields::default()
             },
-            ..crate::xmp::PhotoMetadata::default()
-        });
-        std::fs::write(&path, packet).unwrap();
-        let template = import_photomechanic_template(&path, FieldMode::FillEmpty).unwrap();
-        assert_eq!(
-            template,
-            MetadataTemplate {
-                entries: vec![
-                    TemplateEntry {
-                        field: FieldName::Keywords,
-                        mode: FieldMode::FillEmpty,
-                        value: TemplateValue::List(vec!["template".to_owned()]),
-                    },
-                    TemplateEntry {
-                        field: FieldName::City,
-                        mode: FieldMode::FillEmpty,
-                        value: TemplateValue::Text("Stockholm".to_owned()),
-                    },
-                ],
-                ..MetadataTemplate::default()
-            }
+            FieldMode::Replace,
         );
+        let target = MetadataFields {
+            city: Some("Göteborg".to_owned()),
+            ..MetadataFields::default()
+        };
+        let context = ExpansionContext {
+            fields: Some(target.clone()),
+            ..ExpansionContext::default()
+        };
+
+        let application = apply_template(&template, &target, &context, None);
+
+        assert_eq!(application.fields, target);
+    }
+
+    #[test]
+    fn a_toml_template_keeps_its_name_marks_and_cleared_marks() {
+        let template = MetadataTemplate {
+            name: Some("Match day".to_owned()),
+            entries: vec![TemplateEntry {
+                field: FieldName::Keywords,
+                mode: FieldMode::Append,
+                value: TemplateValue::blank_for(FieldName::Keywords),
+            }],
+            rating: Some(0),
+            label: Some(TemplateLabel::Cleared),
+            tagged: Some(false),
+            ..MetadataTemplate::default()
+        };
+
+        let text = template.to_toml().unwrap();
+
+        assert_eq!(MetadataTemplate::from_toml(&text).unwrap(), template);
+        assert!(text.contains("label = \"none\""));
+    }
+
+    #[test]
+    fn a_toml_template_with_a_colour_label_reads_as_before() {
+        let template = MetadataTemplate::from_toml("label = \"Red\"").unwrap();
+
+        assert_eq!(template.label, Some(TemplateLabel::Color(ColorLabel::Red)));
     }
 }

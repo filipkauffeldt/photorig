@@ -115,6 +115,13 @@ impl FieldName {
         }
     }
 
+    pub fn supports_append(self) -> bool {
+        !matches!(
+            self,
+            FieldName::Urgency | FieldName::DateCreated | FieldName::CountryCode
+        )
+    }
+
     pub fn takes_a_list(self) -> bool {
         matches!(
             self,

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::codes::{
     CodeReplacementSet, ReplacedRange, expand_code_replacements, map_caret_through,
 };
@@ -52,6 +54,36 @@ pub fn expand_codes_then_variables(
     }
 }
 
+pub fn token_ranges(text: &str, code_delimiter: char) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut position = 0;
+    while let Some(character) = text[position..].chars().next() {
+        let token_end = match character {
+            '{' => variable_end(text, position),
+            _ if character == code_delimiter => code_end(text, position, code_delimiter),
+            _ => None,
+        };
+        let next = token_end.unwrap_or(position + character.len_utf8());
+        ranges.extend(token_end.map(|end| position..end));
+        position = next;
+    }
+    ranges
+}
+
+fn variable_end(text: &str, open: usize) -> Option<usize> {
+    let inside = &text[open + 1..];
+    let close = inside.find(['{', '}', '\r', '\n'])?;
+    (close > 0 && inside[close..].starts_with('}')).then_some(open + 1 + close + 1)
+}
+
+fn code_end(text: &str, open: usize, delimiter: char) -> Option<usize> {
+    let inside = &text[open + delimiter.len_utf8()..];
+    let close =
+        inside.find(|character: char| character == delimiter || character.is_whitespace())?;
+    let is_a_code = close > 0 && inside[close..].starts_with(delimiter);
+    is_a_code.then_some(open + delimiter.len_utf8() + close + delimiter.len_utf8())
+}
+
 pub fn map_caret_through_expansion(position: usize, outcome: &ExpansionOutcome) -> usize {
     map_caret_through(position, &[&outcome.code_edits, &outcome.variable_edits])
 }
@@ -92,6 +124,18 @@ mod tests {
         assert_eq!(outcome.unknown_codes, ["nope"]);
         assert_eq!(outcome.unknown_variables, ["nosuch"]);
         assert_eq!(outcome.unresolved, ["=nope=", "{nosuch}"]);
+    }
+
+    #[test]
+    fn marks_variables_and_codes_where_they_stand() {
+        let text = "{date:%Y%m%d} Ö =fce= in {city}, a = b and 2=2 {} {open =no pe=";
+
+        let marked: Vec<&str> = token_ranges(text, '=')
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+
+        assert_eq!(marked, ["{date:%Y%m%d}", "=fce=", "{city}"]);
     }
 
     #[test]

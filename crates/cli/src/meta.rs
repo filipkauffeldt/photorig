@@ -158,7 +158,7 @@ fn apply_template(
             updated.set_rating(Rating(rating));
         }
         if let Some(label) = application.label {
-            updated.set_label(Some(label));
+            updated.set_label(label.color());
         }
         if let Some(tagged) = application.tagged {
             updated.tagged = tagged;
