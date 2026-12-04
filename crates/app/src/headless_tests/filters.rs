@@ -45,6 +45,27 @@ fn clear_is_there_only_while_something_is_filtered_out() {
 }
 
 #[test]
+fn filtering_leaves_the_header_controls_where_they_are() {
+    let mut app = marked_app();
+    let unfiltered = ["filter-tagged", "sort"].map(|key| element_rect(&app, key));
+
+    app.click("filter-star-0");
+
+    assert!(app.shows("filter-clear"));
+    let filtered = ["filter-tagged", "sort"].map(|key| element_rect(&app, key));
+    assert_eq!(filtered, unfiltered);
+}
+
+fn element_rect(app: &Harness, key: &str) -> [f32; 4] {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"))
+        .rect
+}
+
+#[test]
 fn clear_checks_every_box_of_every_group_again() {
     let mut app = marked_app();
     app.click("filter-untagged");
