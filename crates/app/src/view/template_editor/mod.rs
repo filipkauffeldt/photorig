@@ -86,7 +86,7 @@ fn tabs(state: &State) -> El {
     let shown = EditorTab::ALL
         .iter()
         .position(|&tab| tab == state.template_editor.tab);
-    SegmentedControl::new(&titles, shown)
+    let sections = SegmentedControl::new(&titles, shown)
         .label("Section")
         .fit()
         .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
@@ -96,7 +96,8 @@ fn tabs(state: &State) -> El {
             }
         })
         .build(theme::segmented_kit())
-        .key("editor-tabs")
+        .key("editor-tabs");
+    row().w_full().child(sections)
 }
 
 fn tab_page(state: &State, popups: &mut Vec<El>) -> El {

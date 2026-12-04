@@ -167,6 +167,16 @@ pub(crate) fn field_kit() -> &'static Kit {
     &KIT
 }
 
+pub(crate) fn quiet_kit() -> &'static Kit {
+    static KIT: LazyLock<Kit> = LazyLock::new(|| {
+        let mut quiet = kit().clone();
+        quiet.c.text_base = colors().muted;
+        quiet.ty.ui_medium = type_::SECONDARY;
+        quiet
+    });
+    &KIT
+}
+
 pub(crate) mod size {
     pub(crate) const INSET: f32 = 8.0;
     pub(crate) const HANDLE: f32 = 7.0;

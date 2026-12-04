@@ -2,18 +2,24 @@ use std::time::Duration;
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
-use cull_meta::{Crop, FieldName};
+use cull_meta::{
+    CodeReplacementSet, Crop, FieldMode, FieldName, MetadataTemplate, TemplateEntry, TemplateLabel,
+    TemplateValue, parse_code_replacement_file,
+};
 use cull_preview::{FocusArea, FocusPoints};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
 use crate::ingest::{CardOrigin, CardRun, Media};
-use crate::metadata::{CaptionStartRule, CaptionStartRules, Field, FoldedGroup, RuleKind};
+use crate::metadata::{
+    CaptionStartRule, CaptionStartRules, CodeTables, Field, FoldedGroup, RuleKind,
+};
 use crate::settings::{IngestFileTypes, PanelEdge};
 use crate::state::{
-    Overlay, Placeholder, ProblemSource, SettingsTab, State, SwitcherStep, TemplateChoice,
-    TemplateSource, UploadJobView, UploadMark, UploadPhase,
+    EditorStep, Overlay, Placeholder, ProblemSource, SettingsTab, State, SwitcherStep,
+    TemplateChoice, TemplateSource, UploadJobView, UploadMark, UploadPhase,
 };
+use crate::template_draft::EditorTab;
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -59,6 +65,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("uploads", show_uploads_mid_send),
     ("copy-fields", show_copy_field_picker),
     ("template-picker", show_template_picker),
+    ("template-editor", show_template_editor),
+    ("template-marks", show_template_marks),
+    ("template-unsaved", show_unsaved_template_question),
     ("info", show_exposure_and_histogram),
     ("info-clipped", show_clipped_highlights),
     ("focus", show_focus_point),
@@ -501,6 +510,65 @@ fn show_template_picker(state: &mut State) {
         ),
     ];
     state.overlay = Overlay::TemplatePicker;
+}
+
+fn show_template_editor(state: &mut State) {
+    show_single_view(state);
+    state.codes = CodeTables::holding(CodeReplacementSet::merged(
+        &[parse_code_replacement_file("fce\tFC Example")],
+        None,
+        None,
+    ));
+    state.edit_template(EditorStep::New, &mut Tx::default());
+    state.template_editor.show_as_read_from(
+        &match_day_template(),
+        "/home/alex/templates/match-day.xmp".into(),
+    );
+    state.template_editor.choices = [
+        "/home/alex/templates/match-day.xmp",
+        "/home/alex/templates/training.xmp",
+        "/home/alex/templates/portrait-studio.toml",
+    ]
+    .map(|path| TemplateChoice {
+        path: path.into(),
+        source: TemplateSource::Saved,
+    })
+    .into();
+    state.toggle_template_preview();
+}
+
+fn match_day_template() -> MetadataTemplate {
+    let entry = |field, mode, value| TemplateEntry { field, mode, value };
+    let text = |value: &str| TemplateValue::Text(value.to_owned());
+    MetadataTemplate {
+        entries: vec![
+            entry(FieldName::Headline, FieldMode::Replace, text("")),
+            entry(
+                FieldName::Description,
+                FieldMode::Replace,
+                text("{date:%Y%m%d} Supporters of =fce= ahead of the derby in {city}."),
+            ),
+            entry(
+                FieldName::Keywords,
+                FieldMode::Append,
+                TemplateValue::List(vec!["football".into(), "derby".into(), "fans".into()]),
+            ),
+        ],
+        rating: Some(3),
+        label: Some(TemplateLabel::Color(ColorLabel::Green)),
+        ..MetadataTemplate::default()
+    }
+}
+
+fn show_template_marks(state: &mut State) {
+    show_template_editor(state);
+    state.show_editor_tab(EditorTab::Marks);
+}
+
+fn show_unsaved_template_question(state: &mut State) {
+    show_template_editor(state);
+    state.toggle_template_field(FieldName::Headline);
+    state.close_template_editor_asking_about_changes(&mut Tx::default());
 }
 
 fn show_folder_switcher(state: &mut State) {

@@ -24,6 +24,14 @@ impl CodeTables {
         }
     }
 
+    pub(crate) fn holding(set: CodeReplacementSet) -> Self {
+        Self {
+            files: Vec::new(),
+            modified_when_read: Some(Vec::new()),
+            set,
+        }
+    }
+
     pub(crate) fn set(&self) -> &CodeReplacementSet {
         &self.set
     }

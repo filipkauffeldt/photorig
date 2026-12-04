@@ -63,6 +63,14 @@ impl TemplateEditor {
         self.file.as_ref().is_some_and(|file| file.path == path)
     }
 
+    pub(crate) fn show_as_read_from(&mut self, template: &MetadataTemplate, path: PathBuf) {
+        let file = OpenedFile {
+            path,
+            original_xmp: None,
+        };
+        self.show(template, Some(file));
+    }
+
     fn show(&mut self, template: &MetadataTemplate, file: Option<OpenedFile>) {
         self.draft = TemplateDraft::of(template);
         self.saved = self.draft.template();
@@ -150,7 +158,9 @@ impl State {
     fn perform_editor_step(&mut self, step: EditorStep, transaction: &mut Tx) {
         match step {
             EditorStep::Open(path) => self.load_into_editor(&path),
-            EditorStep::New => self.template_editor.show(&MetadataTemplate::default(), None),
+            EditorStep::New => self
+                .template_editor
+                .show(&MetadataTemplate::default(), None),
             EditorStep::Close => self.leave_template_editor(),
             EditorStep::Quit => {
                 self.leave_template_editor();
@@ -256,7 +266,12 @@ impl State {
         .filter("TOML", &["toml"])
     }
 
-    fn write_to_chosen_path(&mut self, chosen: &Path, then: Option<EditorStep>, tx: &mut Tx) {
+    fn write_to_chosen_path(
+        &mut self,
+        chosen: &Path,
+        then: Option<EditorStep>,
+        transaction: &mut Tx,
+    ) {
         let path = template_save_path(chosen);
         if path != chosen && path.exists() {
             let taken = MetaError::TemplateUnwritable {
@@ -266,7 +281,7 @@ impl State {
             self.report_problem("Template not saved", &taken);
             return;
         }
-        self.write_edited_template(&path, then, tx);
+        self.write_edited_template(&path, then, transaction);
     }
 
     fn write_edited_template(

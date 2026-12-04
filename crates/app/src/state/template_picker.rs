@@ -105,11 +105,7 @@ impl State {
         self.make_template_active(path);
     }
 
-    pub(super) fn apply_to_the_selection(
-        &mut self,
-        template: &MetadataTemplate,
-        mode: ApplyMode,
-    ) {
+    pub(super) fn apply_to_the_selection(&mut self, template: &MetadataTemplate, mode: ApplyMode) {
         self.commit_typing();
         let targets: Vec<(usize, ImageId)> = self
             .selected_indices()

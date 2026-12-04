@@ -6,12 +6,16 @@ use crate::theme::{colors, size, space, type_};
 
 pub(super) fn template_list(state: &State) -> El {
     let editor = &state.template_editor;
-    let new_template = entry("editor-new".to_owned(), editor.file.is_none(), EditorStep::New)
-        .child(
-            text("New template")
-                .font(type_::SECONDARY)
-                .color(colors().muted),
-        );
+    let new_template = entry(
+        "editor-new".to_owned(),
+        editor.file.is_none(),
+        EditorStep::New,
+    )
+    .child(
+        text("New template")
+            .font(type_::SECONDARY)
+            .color(colors().muted),
+    );
     let templates = editor
         .choices
         .iter()

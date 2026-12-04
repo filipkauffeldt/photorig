@@ -109,11 +109,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(colors().scrim)
         .center()
-        .child(
-            dialog
-                .child(dialog_corner())
-                .modal_tx(true, dismiss_dialog),
-        );
+        .child(dialog.child(dialog_corner()).modal_tx(true, dismiss_dialog));
     Some(scrim)
 }
 

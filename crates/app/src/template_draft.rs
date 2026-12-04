@@ -285,11 +285,7 @@ mod tests {
                     FieldMode::Replace,
                     TemplateValue::Text("SPO".into()),
                 ),
-                entry(
-                    Field::Urgency,
-                    FieldMode::Replace,
-                    TemplateValue::Number(3),
-                ),
+                entry(Field::Urgency, FieldMode::Replace, TemplateValue::Number(3)),
             ],
             rating: Some(2),
             preserved_xmp: Some("<contact/>".into()),

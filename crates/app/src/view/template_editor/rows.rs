@@ -7,7 +7,7 @@ use super::tokens::token_underlines;
 use crate::metadata::{Field, field_label, field_slug, is_multiline};
 use crate::state::State;
 use crate::template_draft::DraftRow;
-use crate::theme::{colors, field_kit, kit, size, space, type_};
+use crate::theme::{colors, field_kit, kit, quiet_kit, size, space, type_};
 use crate::view::chips::{chip_row, removable_chip};
 
 const NOTHING_TO_SHOW: &str = "—";
@@ -201,7 +201,7 @@ fn mode_select(state: &State, field: Field, row: &DraftRow, popups: &mut Vec<El>
         .into_iter()
         .map(mode_label)
         .collect();
-    Select::new(format!("mode-{}", field_slug(field)), &labels)
+    let select = Select::new(format!("mode-{}", field_slug(field)), &labels)
         .current(Some(mode_label(row.mode)))
         .label(format!("Mode for {}", row_label(field)))
         .open(state.template_editor.open_mode_menu == Some(field))
@@ -222,5 +222,9 @@ fn mode_select(state: &State, field: Field, row: &DraftRow, popups: &mut Vec<El>
                 state.set_template_field_mode(field, mode);
             }
         })
-        .build(kit(), popups)
+        .build(quiet_kit(), popups);
+    match row.included {
+        true => select,
+        false => select.opacity(size::DISABLED),
+    }
 }
