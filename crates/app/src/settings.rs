@@ -23,6 +23,8 @@ pub(crate) struct Settings {
     pub(crate) recent_templates: Vec<PathBuf>,
     pub(crate) apply_mode: ApplyMode,
     pub(crate) recent_folders: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_opened_folder: Option<PathBuf>,
     pub(crate) general: General,
     pub(crate) panels: Panels,
     pub(crate) editor: ExternalEditor,
@@ -145,6 +147,7 @@ impl Settings {
     }
 
     pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
+        self.last_opened_folder = Some(plain_folder(&folder));
         let already_listed = self
             .recent_folders
             .iter()
@@ -159,6 +162,15 @@ impl Settings {
     pub(crate) fn forget_folder(&mut self, folder: &Path) {
         self.recent_folders
             .retain(|known| !same_folder(known, folder));
+        self.last_opened_folder
+            .take_if(|last| same_folder(last, folder));
+    }
+
+    pub(crate) fn folder_to_reopen(&self) -> Option<&Path> {
+        let last_opened = self.last_opened_folder.as_ref();
+        last_opened
+            .or_else(|| self.recent_folders.first())
+            .map(PathBuf::as_path)
     }
 
     fn with_recent_folders_deduplicated(self) -> Self {
@@ -650,6 +662,29 @@ mod tests {
             settings.recent_folders,
             [PathBuf::from("/b"), PathBuf::from("/a")]
         );
+    }
+
+    #[test]
+    fn reopens_the_folder_remembered_last_even_when_it_was_already_listed() {
+        let mut settings = Settings::default();
+
+        for folder in ["/a", "/b", "/a"] {
+            settings.remember_folder(folder.into());
+        }
+
+        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/a")));
+    }
+
+    #[test]
+    fn forgetting_the_folder_remembered_last_falls_back_to_the_newest_listed_one() {
+        let mut settings = Settings::default();
+        for folder in ["/a", "/b", "/c", "/a"] {
+            settings.remember_folder(folder.into());
+        }
+
+        settings.forget_folder(Path::new("/a"));
+
+        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/c")));
     }
 
     #[test]

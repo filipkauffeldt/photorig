@@ -95,6 +95,18 @@ impl State {
             .collect();
     }
 
+    pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) {
+        self.refresh_recent_folders();
+        let still_there = self
+            .settings
+            .folder_to_reopen()
+            .filter(|folder| folder.is_dir())
+            .map(Path::to_owned);
+        if let Some(folder) = still_there {
+            self.open_folder(&folder, transaction);
+        }
+    }
+
     pub(crate) fn library_is_empty(&self) -> bool {
         self.folder.path.is_none() && !self.shows_sample_content
     }

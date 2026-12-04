@@ -13,6 +13,7 @@ mod panels;
 mod scaling;
 mod selection;
 mod settings;
+mod startup;
 mod upload;
 mod views;
 
@@ -34,10 +35,15 @@ struct Harness {
 }
 
 fn synthetic(image_count: u32) -> Harness {
-    launch(Options {
+    synthetic_with_config(image_count, tempfile::tempdir().unwrap())
+}
+
+fn synthetic_with_config(image_count: u32, config: TempDir) -> Harness {
+    let options = Options {
         synthetic_count: image_count,
         ..Options::default()
-    })
+    };
+    launch_with_config(options, config)
 }
 
 fn launch(options: Options) -> Harness {
