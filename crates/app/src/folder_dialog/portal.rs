@@ -30,7 +30,6 @@ pub(super) fn parent_of(window: RawWindowHandle) -> Result<Parent, FolderDialogE
     Ok(match window {
         RawWindowHandle::Xlib(x11) => format!("x11:{:x}", x11.window),
         RawWindowHandle::Xcb(x11) => format!("x11:{:x}", x11.window.get()),
-        // Wayland needs an xdg-foreign export, which Rune keeps to itself.
         _ => String::new(),
     })
 }
@@ -53,7 +52,6 @@ async fn request_a_folder(
     parent: &str,
 ) -> Result<(u32, Results), FolderDialogError> {
     let expected_path = request_path(connection)?;
-    // Subscribed before the call: a portal may answer before the call returns.
     let mut responses = subscribe_to_the_response(connection, &expected_path).await?;
     let chooser = Proxy::new(connection, PORTAL, PORTAL_PATH, FILE_CHOOSER).await?;
     let arguments = (parent, TITLE, open_folder_options(REQUEST_TOKEN));
