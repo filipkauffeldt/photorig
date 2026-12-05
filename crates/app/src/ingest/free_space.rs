@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cull_ingest::available_space_for;
 
@@ -26,13 +27,25 @@ fn fits(needed: u64, available: u64) -> bool {
     needed <= available
 }
 
-pub(crate) fn measure_free_space_in_background(folder: PathBuf, post: Post) {
+pub(crate) type FreeSpaceReading = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+pub(crate) fn free_space_on_disk() -> FreeSpaceReading {
+    Arc::new(|folder| {
+        available_space_for(folder)
+            .inspect_err(|error| eprintln!("free space: {}", describe(error)))
+            .ok()
+    })
+}
+
+pub(crate) fn measure_free_space_in_background(
+    folder: PathBuf,
+    read_free_space: FreeSpaceReading,
+    post: Post,
+) {
     let measuring = std::thread::Builder::new()
         .name("free-space".into())
         .spawn(move || {
-            let available = available_space_for(&folder)
-                .inspect_err(|error| eprintln!("free space: {}", describe(error)))
-                .ok();
+            let available = read_free_space(&folder);
             post.send(IngestMessage::FreeSpaceMeasured { folder, available });
         });
     if let Err(error) = measuring {

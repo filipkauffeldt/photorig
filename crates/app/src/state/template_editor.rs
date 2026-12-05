@@ -9,7 +9,6 @@ use rune::{FileDialogOptions, Key, KeyEvent, Tx};
 
 use super::{Overlay, SettingsTab, State, TemplateChoice, TemplateSource};
 use crate::metadata::{Field, expansion_context, is_multiline};
-use crate::settings::ApplyMode;
 use crate::template_draft::{EditorTab, TemplateDraft};
 
 const UNTITLED: &str = "Untitled";
@@ -354,7 +353,7 @@ impl State {
         self.reload_code_tables();
         let template = self.template_editor.draft.template();
         self.close_overlay();
-        self.apply_to_the_selection(&template, ApplyMode::Replace);
+        self.apply_to_the_selection(&template);
     }
 
     pub(crate) fn show_editor_tab(&mut self, tab: EditorTab) {
@@ -509,7 +508,7 @@ impl State {
 }
 
 fn read_template(path: &Path) -> Result<(MetadataTemplate, Option<String>), MetaError> {
-    let template = load_template(path, FieldMode::Replace)?;
+    let template = load_template(path)?;
     let original_xmp = match cull_meta::is_xmp_path(path) {
         true => Some(std::fs::read_to_string(path)?),
         false => None,

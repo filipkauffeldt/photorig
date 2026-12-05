@@ -555,9 +555,9 @@ fn removing_the_folder_from_its_menu_mid_scan_stops_the_scan_too() {
     let held = gate.lock().unwrap();
     app.open_with_subfolders(&parent);
 
-    app.runtime.update(|state, _| {
+    app.runtime.update(|state, transaction| {
         state.open_folder_menu(0, rune::PointerPress { x: 10.0, y: 10.0 });
-        state.remove_folder_menu_target_from_list();
+        state.remove_folder_menu_target_from_list(transaction);
         state.close_folder_menu();
     });
     app.settle();

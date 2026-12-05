@@ -2,18 +2,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cull_meta::{
-    CodeReplacementSet, ExpansionContext, FieldMode, JpegMetadataEmbed, PhotoMetadata,
-    apply_template, embed_metadata, encode_iim, load_template, packet_for, read_photo_metadata,
+    CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, PhotoMetadata, apply_template,
+    embed_metadata, encode_iim, load_template, packet_for, read_photo_metadata,
 };
 
 use super::error::SendError;
 use crate::metadata::metadata_after_template;
-use crate::state::with_every_entry_in;
 
 #[derive(Debug, Clone)]
 pub(crate) struct TemplateUse {
     pub(crate) path: PathBuf,
-    pub(crate) mode: FieldMode,
     pub(crate) expansion: ExpansionContext,
     pub(crate) codes: Arc<CodeReplacementSet>,
 }
@@ -36,12 +34,10 @@ fn apply_the_template(
     current: PhotoMetadata,
     template: &TemplateUse,
 ) -> Result<PhotoMetadata, SendError> {
-    let loaded = load_template(&template.path, template.mode)
-        .map(|loaded| with_every_entry_in(template.mode, loaded))
-        .map_err(|failure| SendError::TemplateUnusable {
-            path: template.path.clone(),
-            message: failure.to_string(),
-        })?;
+    let loaded = load_template(&template.path).map_err(|failure| SendError::TemplateUnusable {
+        path: template.path.clone(),
+        message: failure.to_string(),
+    })?;
     let context = ExpansionContext {
         fields: Some(current.fields.clone()),
         ..template.expansion.clone()

@@ -3,7 +3,7 @@ use rune::Tx;
 
 use super::grid::PlaceInGrid;
 use super::{Placeholder, State, ViewMode};
-use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, IngestMessage};
+use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, FailedFile, IngestMessage};
 use crate::problem::Problem;
 
 impl State {
@@ -122,8 +122,19 @@ impl State {
             IngestEvent::FileSkipped { card, id, .. } => {
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Withdrawn);
             }
-            IngestEvent::FileFailed { card, id, error } => {
-                self.record_card_failure(card, &error);
+            IngestEvent::FileFailed {
+                card,
+                id,
+                name,
+                error,
+            } => {
+                self.record_card_failure(
+                    card,
+                    FailedFile {
+                        name,
+                        reason: error,
+                    },
+                );
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Failed);
             }
             IngestEvent::FileTimed { card, name, timing } => {
@@ -158,10 +169,10 @@ impl State {
         }
     }
 
-    fn record_card_failure(&mut self, card: CardId, error: &str) {
-        eprintln!("ingest: {error}");
+    fn record_card_failure(&mut self, card: CardId, failure: FailedFile) {
+        eprintln!("ingest: {}", failure.reason);
         if let Some(run) = self.ingest.run_mut(card) {
-            run.record_failure();
+            run.record_failure(failure);
         }
     }
 

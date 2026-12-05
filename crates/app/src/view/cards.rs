@@ -3,7 +3,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::problem::{details_button, problem_line};
-use crate::ingest::{CardProgress, cards_in_progress, rejections_of, summary_of};
+use crate::ingest::{CardProgress, CardRun, cards_in_progress, summary_of};
 use crate::problem::Problem;
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
@@ -26,8 +26,12 @@ pub(super) fn card_section(state: &State, title: El) -> Vec<El> {
 }
 
 fn summary_line(state: &State) -> El {
-    let rejections =
-        rejections_of(&state.ingest.runs).map(|_| details_button(ProblemSource::IngestSummary));
+    let details = state
+        .ingest
+        .runs
+        .iter()
+        .any(CardRun::has_problem_details)
+        .then(|| details_button(ProblemSource::IngestSummary));
     row()
         .key("ingest-summary")
         .w_full()
@@ -44,7 +48,7 @@ fn summary_line(state: &State) -> El {
                 .font(type_::MONO)
                 .color(colors().muted),
         )
-        .children(rejections)
+        .children(details)
         .role("button")
         .label("Clear ingest summary")
         .hover_fill(colors().raised)
@@ -169,11 +173,7 @@ fn media_label(card: &CardProgress) -> El {
 fn copy_status(card: &CardProgress) -> El {
     let trailing = match card.problem.is_empty() {
         true => dim_mono(card.time_left.clone()),
-        false => text(card.problem.clone())
-            .min_w(0.0)
-            .truncate()
-            .font(type_::SMALL)
-            .color(colors().text),
+        false => problem_status(card),
     };
     row()
         .w_full()
@@ -183,6 +183,23 @@ fn copy_status(card: &CardProgress) -> El {
         .child(media_label(card))
         .child(spacer())
         .child(trailing)
+}
+
+fn problem_status(card: &CardProgress) -> El {
+    let problem = text(card.problem.clone())
+        .min_w(0.0)
+        .truncate()
+        .font(type_::SMALL)
+        .color(colors().text);
+    let details = card
+        .lists_failures
+        .then(|| details_button(ProblemSource::Card(card.card)));
+    row()
+        .shrink()
+        .gap(space::S)
+        .center_y()
+        .child(problem)
+        .children(details)
 }
 
 fn dim_mono(content: String) -> El {

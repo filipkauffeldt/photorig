@@ -555,3 +555,184 @@ fn a_sidebar_with_room_shows_the_unopened_folders_right_before_the_name() {
     let between = name[0] - right_edge(prefix);
     assert!((1.0..10.0).contains(&between), "{between}");
 }
+
+const EXPORT: &str = "20261129 Degerfors/Export";
+const WEB: &str = "20261129 Degerfors/Export/web";
+const SELECTS: &str = "20261129 Degerfors/edits/selects";
+const AWAY: &str = "20261122 Away";
+const REMOVE_TREE: &str = "folder-menu-remove-tree";
+
+fn degerfors_tree_above_away() -> (Shoot, Harness) {
+    let shoot = Shoot::with_folders(&[PARENT, EXPORT, WEB, SELECTS, AWAY]);
+    let app = shoot.open_in_turn(&[AWAY, SELECTS, WEB, EXPORT, PARENT]);
+    (shoot, app)
+}
+
+impl Harness {
+    fn open_menu_of(&mut self, key: &str) {
+        let (x, y) = self.position(key);
+        self.runtime.secondary_down(x, y);
+        self.runtime.secondary_up(x, y);
+        self.settle();
+    }
+
+    fn remove_with_subfolders(&mut self, key: &str) {
+        self.open_menu_of(key);
+        self.click(REMOVE_TREE);
+    }
+
+    fn count_offered_for_removal(&self) -> Vec<String> {
+        let mut texts = self.texts_within(REMOVE_TREE);
+        texts.sort_by(|(_, left), (_, right)| left[0].total_cmp(&right[0]));
+        texts.into_iter().map(|(text, _)| text).collect()
+    }
+}
+
+#[test]
+fn a_row_with_folders_nested_under_it_offers_to_remove_them_together_and_counts_them() {
+    let (_shoot, mut app) = degerfors_tree_above_away();
+    assert_eq!(
+        app.folder_labels(),
+        [PARENT, "Export", "web", "edits / selects", AWAY]
+    );
+
+    app.open_menu_of("folder0");
+
+    assert!(app.shows("folder-menu-reveal") && app.shows("folder-menu-remove"));
+    assert_eq!(
+        app.count_offered_for_removal(),
+        ["Remove with subfolders", "4"]
+    );
+    app.press(rune::Key::Escape);
+    app.open_menu_of("folder1");
+    assert_eq!(
+        app.count_offered_for_removal(),
+        ["Remove with subfolders", "2"]
+    );
+}
+
+#[test]
+fn a_row_with_nothing_nested_under_it_offers_only_to_remove_itself() {
+    let (_shoot, mut app) = degerfors_tree_above_away();
+
+    for row in ["folder2", "folder3", "folder4"] {
+        app.open_menu_of(row);
+
+        assert!(app.shows("folder-menu-remove"), "{row}");
+        assert!(!app.shows(REMOVE_TREE), "{row}");
+        app.press(rune::Key::Escape);
+    }
+}
+
+#[test]
+fn removing_with_subfolders_takes_the_whole_tree_out_of_the_list_and_the_settings() {
+    let (shoot, mut app) = degerfors_tree_above_away();
+    app.click("folder4");
+
+    app.remove_with_subfolders("folder0");
+
+    assert_eq!(app.listed_paths(), [shoot.path(AWAY)]);
+    assert_eq!(app.state().settings.recent_folders, [shoot.path(AWAY)]);
+    assert_eq!(app.state().settings.folders_by_recency, [shoot.path(AWAY)]);
+    assert_eq!(app.state().folder.path, Some(shoot.path(AWAY)));
+    assert!(!app.shows(REMOVE_TREE));
+    assert!(!app.saved_settings().contains("Degerfors"));
+}
+
+#[test]
+fn removing_a_nested_row_with_subfolders_keeps_its_parent_and_siblings() {
+    let (shoot, mut app) = degerfors_tree_above_away();
+
+    app.remove_with_subfolders("folder1");
+
+    assert_eq!(
+        app.listed_paths(),
+        [shoot.path(PARENT), shoot.path(SELECTS), shoot.path(AWAY)]
+    );
+    assert_eq!(app.state().folder.path, Some(shoot.path(PARENT)));
+}
+
+#[test]
+fn removing_the_tree_that_holds_the_open_folder_opens_the_next_folder_below_it() {
+    let (shoot, mut app) = degerfors_tree_above_away();
+    app.click("folder2");
+
+    app.remove_with_subfolders("folder0");
+
+    assert_eq!(app.listed_paths(), [shoot.path(AWAY)]);
+    assert_eq!(app.state().folder.path, Some(shoot.path(AWAY)));
+    assert_eq!(app.state().image_count(), 1);
+}
+
+#[test]
+fn removing_the_bottom_tree_with_the_open_folder_opens_the_one_above_it() {
+    let shoot = Shoot::with_folders(&["top", "middle", "match", "match/Export"]);
+    let mut app = shoot.open_in_turn(&["match/Export", "match", "middle", "top"]);
+    assert_eq!(app.folder_labels(), ["top", "middle", "match", "Export"]);
+    app.click("folder3");
+
+    app.remove_with_subfolders("folder2");
+
+    assert_eq!(
+        app.listed_paths(),
+        [shoot.path("top"), shoot.path("middle")]
+    );
+    assert_eq!(app.state().folder.path, Some(shoot.path("middle")));
+}
+
+#[test]
+fn removing_the_only_tree_leaves_the_library_empty() {
+    let (_shoot, mut app) = degerfors_with_export_open();
+
+    app.remove_with_subfolders("folder0");
+
+    assert!(app.listed_paths().is_empty());
+    assert!(app.state().library_is_empty());
+    assert!(app.state().settings.recent_folders.is_empty());
+}
+
+#[test]
+fn remove_from_list_on_a_parent_still_removes_only_that_folder() {
+    let (shoot, mut app) = degerfors_tree_above_away();
+
+    app.open_menu_of("folder0");
+    app.click("folder-menu-remove");
+
+    assert_eq!(
+        app.listed_paths(),
+        [
+            shoot.path(EXPORT),
+            shoot.path(WEB),
+            shoot.path(SELECTS),
+            shoot.path(AWAY),
+        ]
+    );
+}
+
+#[test]
+fn reveal_in_the_folder_menu_shows_the_folder_of_that_row() {
+    let (shoot, mut app) = degerfors_with_export_open();
+
+    app.open_menu_of("folder0");
+    app.click("folder-menu-reveal");
+
+    let revealed: Vec<PathBuf> = app
+        .runtime
+        .take_path_requests()
+        .into_iter()
+        .map(|request| request.path)
+        .collect();
+    assert_eq!(revealed, [shoot.path(PARENT)]);
+    assert!(!app.shows("folder-menu-reveal"));
+}
+
+#[test]
+fn remove_from_list_on_the_open_folder_opens_the_next_one_like_its_close_button() {
+    let (shoot, mut app) = degerfors_with_export_open();
+
+    app.open_menu_of("folder1");
+    app.click("folder-menu-remove");
+
+    assert_eq!(app.listed_paths(), [shoot.path(PARENT)]);
+    assert_eq!(app.state().folder.path, Some(shoot.path(PARENT)));
+}

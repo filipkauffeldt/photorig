@@ -392,32 +392,117 @@ fn applying_a_template_fills_every_selected_photo_from_its_own_name_as_one_undo_
     assert_eq!(expected.unwrap().city.as_deref(), Some("Leipzig"));
 }
 
-#[test]
-fn fill_empty_leaves_what_a_photo_already_has() {
-    let mut app = synthetic(5);
-    saved_template(&app, "match.toml", MATCH_TEMPLATE);
+const MIXED_MODES_TEMPLATE: &str = r#"
+rating = 4
+
+[[entry]]
+field = "city"
+mode = "fill-empty"
+value = "Leipzig"
+
+[[entry]]
+field = "headline"
+mode = "replace"
+value = "Cup final"
+
+[[entry]]
+field = "keywords"
+mode = "append"
+value = ["football"]
+"#;
+
+fn two_photos_one_already_captioned(app: &mut Harness) {
     app.click("c1");
+    set_headline_and_city(app, 1, "Warm-up", "Bonn");
     app.click("c0");
-    for (index, city) in [(0, None), (1, Some("Bonn"))] {
-        let photo = app.state().records[index].id;
-        app.runtime.update(move |state, _| {
-            let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
-            fields.city = city.map(str::to_owned);
-        });
-    }
+    let (blank, captioned) = (app.state().records[0].id, app.state().records[1].id);
+    app.runtime.update(move |state, _| {
+        let fields = state.metadata.unsaved_fields_mut(blank).unwrap();
+        (fields.city, fields.keywords) = (None, Vec::new());
+        let fields = state.metadata.unsaved_fields_mut(captioned).unwrap();
+        fields.keywords = vec!["training".to_owned()];
+    });
     app.click_holding("c1", shift());
+}
 
-    app.command_key('t');
-    app.click_text("Fill empty");
-    app.click("template0");
-
-    assert_eq!(city_in(&app, 0).as_deref(), Some("Leipzig"));
-    assert_eq!(city_in(&app, 1).as_deref(), Some("Bonn"));
-    assert!(app.saved_settings().contains("apply_mode = \"fill_empty\""));
+fn assert_every_field_was_applied_in_its_own_mode(app: &Harness) {
+    let (blank, captioned) = (fields_of(app, 0), fields_of(app, 1));
+    assert_eq!(blank.city.as_deref(), Some("Leipzig"));
+    assert_eq!(captioned.city.as_deref(), Some("Bonn"));
+    assert_eq!(blank.headline.as_deref(), Some("Cup final"));
+    assert_eq!(captioned.headline.as_deref(), Some("Cup final"));
+    assert_eq!(captioned.keywords, ["training", "football"]);
+    assert!((0..2).all(|index| app.state().records[index].rating.0 == 4));
 }
 
 #[test]
-fn a_photo_mechanic_xmp_template_applies_like_a_toml_one() {
+fn the_picker_applies_every_field_in_the_mode_the_template_gives_it() {
+    let mut app = synthetic(5);
+    saved_template(&app, "mixed.toml", MIXED_MODES_TEMPLATE);
+    two_photos_one_already_captioned(&mut app);
+
+    app.command_key('t');
+    app.click("template0");
+
+    assert_every_field_was_applied_in_its_own_mode(&app);
+}
+
+#[test]
+fn apply_the_shortcut_and_the_menu_follow_the_modes_of_the_template() {
+    for apply in [
+        (|app: &mut Harness| app.click("apply-template")) as fn(&mut Harness),
+        |app| app.command_key('t'),
+        |app| {
+            open_menu_on(app, 0);
+            app.click("menu-apply-template");
+        },
+    ] {
+        let mut app = synthetic(5);
+        let template = saved_template(&app, "mixed.toml", MIXED_MODES_TEMPLATE);
+        make_template_active(&mut app, &template);
+        two_photos_one_already_captioned(&mut app);
+
+        apply(&mut app);
+
+        assert_every_field_was_applied_in_its_own_mode(&app);
+    }
+}
+
+#[test]
+fn the_template_picker_offers_no_mode_of_its_own() {
+    let mut app = synthetic(5);
+    saved_template(&app, "match.toml", MATCH_TEMPLATE);
+
+    app.command_key('t');
+
+    assert!(app.shows("template-picker"));
+    assert!(!app.shows("apply-mode"));
+    assert!(!app.shows_text("Fill empty") && !app.shows_text("Replace"));
+}
+
+#[test]
+fn a_mode_left_in_the_settings_file_is_ignored_and_not_written_back() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("settings.toml"),
+        "apply_mode = \"fill_empty\"\n",
+    )
+    .unwrap();
+    let mut app = synthetic_with_config(5, config);
+    assert!(!app.shows("toast"));
+    saved_template(&app, "match.toml", CHEMNITZ_TEMPLATE);
+    set_headline_and_city(&mut app, 0, "Warm-up", "Bonn");
+
+    app.command_key('t');
+    app.click("template0");
+
+    assert_eq!(city_in(&app, 0).as_deref(), Some("Chemnitz"));
+    assert!(!app.saved_settings().is_empty());
+    assert!(!app.saved_settings().contains("apply_mode"));
+}
+
+#[test]
+fn a_photo_mechanic_xmp_template_replaces_every_field_it_sets_and_leaves_the_rest() {
     let mut app = synthetic(5);
     let from_photo_mechanic = cull_meta::packet_for(&PhotoMetadata {
         fields: MetadataFields {
@@ -427,11 +512,13 @@ fn a_photo_mechanic_xmp_template_applies_like_a_toml_one() {
         ..PhotoMetadata::default()
     });
     saved_template(&app, "pm.XMP", &from_photo_mechanic);
+    set_headline_and_city(&mut app, 0, "Warm-up", "Bonn");
 
     app.command_key('t');
     app.click("template0");
 
     assert_eq!(city_in(&app, 0).as_deref(), Some("Dresden"));
+    assert_eq!(fields_of(&app, 0).headline.as_deref(), Some("Warm-up"));
 }
 
 #[test]
@@ -513,31 +600,6 @@ fn apply_and_the_shortcut_apply_the_active_template_at_once_as_one_undo_step_eac
     );
     app.click_text("Undo");
     assert_eq!(untouched_cities(&app), before);
-}
-
-#[test]
-fn apply_uses_the_mode_last_chosen_in_the_picker() {
-    let mut app = synthetic(5);
-    let template = saved_template(&app, "match.toml", CHEMNITZ_TEMPLATE);
-    make_template_active(&mut app, &template);
-    app.click("c1");
-    app.click("c0");
-    for (index, city) in [(0, None), (1, Some("Bonn"))] {
-        let photo = app.state().records[index].id;
-        app.runtime.update(move |state, _| {
-            let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
-            fields.city = city.map(str::to_owned);
-        });
-    }
-    app.click_holding("c1", shift());
-    app.click("template-name");
-    app.click_text("Fill empty");
-    app.press(Key::Escape);
-
-    app.click("apply-template");
-
-    assert_eq!(city_in(&app, 0).as_deref(), Some("Chemnitz"));
-    assert_eq!(city_in(&app, 1).as_deref(), Some("Bonn"));
 }
 
 #[test]

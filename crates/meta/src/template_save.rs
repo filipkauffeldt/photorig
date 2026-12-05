@@ -84,7 +84,7 @@ mod tests {
 
             assert!(written.contains(marker), "{name}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
-            assert_eq!(load_template(&path, FieldMode::Replace).unwrap(), sample());
+            assert_eq!(load_template(&path).unwrap(), sample());
         }
     }
 

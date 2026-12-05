@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use cull_core::{ColorLabel, MetadataFields, Rating};
 use cull_meta::{
-    CodeReplacementSet, ExpansionContext, FieldMode, FieldName, FieldValue, PhotoMetadata,
-    expand_codes_then_variables, fields, read_photo_metadata,
+    CodeReplacementSet, ExpansionContext, FieldMode, FieldName, FieldValue, MetadataTemplate,
+    PhotoMetadata, expand_codes_then_variables, fields, read_photo_metadata,
     write_photo_metadata_with_preserved_xmp,
 };
 
@@ -135,8 +135,7 @@ fn apply_template(
     mode: Option<TemplateMode>,
     codes: &[PathBuf],
 ) -> Result<()> {
-    let field_mode = mode.unwrap_or(TemplateMode::Replace).field_mode();
-    let template = cull_meta::load_template(template_path, field_mode)
+    let template = load_template_importing_in(template_path, mode)
         .with_context(|| format!("loading template {}", template_path.display()))?;
     let code_set = load_codes(codes)?;
     for file in files {
@@ -177,6 +176,16 @@ fn apply_template(
         }
     }
     Ok(())
+}
+
+fn load_template_importing_in(
+    path: &Path,
+    mode: Option<TemplateMode>,
+) -> cull_meta::Result<MetadataTemplate> {
+    match mode.filter(|_| cull_meta::is_xmp_path(path)) {
+        Some(mode) => cull_meta::import_photomechanic_template(path, mode.field_mode()),
+        None => cull_meta::load_template(path),
+    }
 }
 
 fn expand(text: &str, codes: &[PathBuf]) -> Result<()> {

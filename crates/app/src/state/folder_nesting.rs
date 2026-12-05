@@ -84,6 +84,20 @@ impl State {
     }
 }
 
+pub(super) fn folder_with_those_nested_under_it(
+    listed: &[FolderRow],
+    position: usize,
+) -> &[FolderRow] {
+    let Some(folder) = listed.get(position) else {
+        return &[];
+    };
+    let nested = listed[position + 1..]
+        .iter()
+        .take_while(|below| below.depth() > folder.depth())
+        .count();
+    &listed[position..=position + nested]
+}
+
 pub(super) fn nested_under_open_ancestors(listed: Vec<FolderRow>) -> Vec<FolderRow> {
     let open = with_their_names(&listed);
     let mut placed: Vec<(Vec<usize>, FolderRow)> = open

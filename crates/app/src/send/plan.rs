@@ -2,9 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cull_core::{ImageRecord, MetadataFields, Orientation};
-use cull_meta::{
-    CodeReplacementSet, Crop, ExpansionContext, FieldMode, expand_variables, sidecar_path_for,
-};
+use cull_meta::{CodeReplacementSet, Crop, ExpansionContext, expand_variables, sidecar_path_for};
 
 use super::metadata::TemplateUse;
 use super::options::{PairedFiles, SendOptions};
@@ -20,7 +18,6 @@ pub(crate) struct SendRequest<'a> {
     pub(crate) options: &'a SendOptions,
     pub(crate) sequence: u32,
     pub(crate) include_sidecar: bool,
-    pub(crate) template_mode: FieldMode,
     pub(crate) codes: &'a Arc<CodeReplacementSet>,
 }
 
@@ -144,7 +141,6 @@ fn template_use(request: &SendRequest) -> Option<TemplateUse> {
     let path = request.options.metadata_template.clone()?;
     Some(TemplateUse {
         path,
-        mode: request.template_mode,
         expansion: ExpansionContext {
             sequence: Some(u64::from(request.sequence)),
             ..expansion_context(request.record, request.fields)
@@ -236,7 +232,6 @@ mod tests {
             options: &scenario.options,
             sequence: scenario.sequence,
             include_sidecar: scenario.include_sidecar,
-            template_mode: FieldMode::Replace,
             codes: &codes,
         };
         plan_files(&request)
@@ -286,7 +281,6 @@ mod tests {
             options: &scenario.options,
             sequence: scenario.sequence,
             include_sidecar: scenario.include_sidecar,
-            template_mode: FieldMode::Replace,
             codes: &codes,
         };
         plan_files(&request)

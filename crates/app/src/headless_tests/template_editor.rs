@@ -35,7 +35,7 @@ fn saved_template(app: &Harness, name: &str, contents: &str) -> PathBuf {
 }
 
 fn read(path: &Path) -> MetadataTemplate {
-    load_template(path, FieldMode::Replace).unwrap()
+    load_template(path).unwrap()
 }
 
 fn value_of(template: &MetadataTemplate, field: Field) -> Option<TemplateValue> {

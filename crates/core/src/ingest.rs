@@ -62,6 +62,8 @@ pub enum IngestEvent {
     FileFailed {
         card: CardId,
         id: ImageId,
+        #[serde(default)]
+        name: String,
         error: String,
     },
     Progress {

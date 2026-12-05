@@ -1247,3 +1247,140 @@ fn a_rejected_card_among_copying_ones_keeps_its_reason_behind_the_icon_on_its_ro
     gate.release_everything();
     wait_until_idle(&mut app);
 }
+
+fn refusing_files(names: &[&str], gate: &Gate) -> WriterWrapper {
+    let refused: HashSet<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    let held = gate.holding_each_photo();
+    Box::new(move |writer: MetadataWriter| -> MetadataWriter {
+        let refused = refused.clone();
+        let held = held(writer);
+        Box::new(move |file| {
+            let source = &file.record.source.as_ref().unwrap().original_path;
+            let name = source.file_name().unwrap().to_string_lossy().into_owned();
+            match refused.contains(&name) {
+                true => Err(format!("{name} was refused")),
+                false => held(file),
+            }
+        })
+    })
+}
+
+fn ingest_refusing(shoot: &Shoot, cards: &[&Path], refused: &[&str], gate: &Gate) -> Harness {
+    let mut app = ready_to_ingest(shoot, cards, gate);
+    let wrapper = refusing_files(refused, gate);
+    app.runtime
+        .update(|state, _| state.ingest.writer_wrapper_for_tests = Some(wrapper));
+    start_ingest(&mut app);
+    app
+}
+
+#[test]
+fn the_summary_reads_the_count_and_keeps_each_failed_file_and_its_reason_behind_the_icon() {
+    let shoot = Shoot::new();
+    let card = shoot.card("NIKON D5", &[("a1.NEF", 1), ("a2.NEF", 2), ("a3.NEF", 3)]);
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ingest_refusing(&shoot, &[&card], &["a1.NEF", "a3.NEF"], &gate);
+    wait_until_idle(&mut app);
+    app.settle();
+
+    assert!(app.shows_text("1 card · 3 files · 2 failed"));
+    assert_eq!(shown_details(&app), None);
+    app.click("ingest-summary-details");
+
+    assert_eq!(
+        shown_details(&app).as_deref(),
+        Some("a1.NEF\nmetadata: a1.NEF was refused\n\na3.NEF\nmetadata: a3.NEF was refused")
+    );
+    assert!(app.shows("ingest-summary"));
+}
+
+#[test]
+fn a_card_row_with_failures_lists_them_while_other_cards_still_copy() {
+    let shoot = Shoot::new();
+    let failing = shoot.card("A", &[("a1.NEF", 1)]);
+    let copying = shoot.card("B", &[("b1.NEF", 2)]);
+    let gate = Gate::default();
+    let mut app = ingest_refusing(&shoot, &[&failing, &copying], &["a1.NEF"], &gate);
+    app.wait_until("the first card to finish", |state| {
+        state
+            .ingest
+            .runs
+            .iter()
+            .filter(|run| run.is_copying())
+            .count()
+            == 1
+    });
+    app.settle();
+    let failed = app.state().ingest.runs[0].card;
+
+    assert!(app.shows_text("1 failed"));
+    app.click(&format!("card{}-details", failed.0));
+
+    assert_eq!(
+        shown_details(&app).as_deref(),
+        Some("a1.NEF\nmetadata: a1.NEF was refused")
+    );
+    gate.release_everything();
+    wait_until_idle(&mut app);
+}
+
+#[test]
+fn a_long_list_of_failed_files_is_cut_off_and_says_how_many_more_there_are() {
+    let shoot = Shoot::new();
+    let names: Vec<String> = (1..=23).map(|number| format!("a{number:02}.NEF")).collect();
+    let photos: Vec<(&str, u32)> = names.iter().map(String::as_str).zip(1..).collect();
+    let card = shoot.card("NIKON D5", &photos);
+    let refused: Vec<&str> = names.iter().map(String::as_str).collect();
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ingest_refusing(&shoot, &[&card], &refused, &gate);
+    wait_until_idle(&mut app);
+    app.settle();
+
+    app.click("ingest-summary-details");
+
+    let details = shown_details(&app).expect("the details are open");
+    assert!(details.contains("a20.NEF\n"), "{details}");
+    assert!(!details.contains("a21.NEF"), "{details}");
+    assert!(details.ends_with("\n\nand 3 more"), "{details}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_the_card_will_not_give_up_is_listed_with_the_systems_reason() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let shoot = Shoot::new();
+    let card = shoot.card("NIKON D5", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let unreadable = card.join("DCIM/100NCZ_6/a2.NEF");
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.settle();
+    app.click("ingest-summary-details");
+
+    let details = shown_details(&app).expect("the details are open");
+    assert!(details.starts_with("a2.NEF\ncannot read "), "{details}");
+    assert!(details.contains("Permission denied"), "{details}");
+}
+
+#[test]
+fn an_ingest_without_failures_offers_no_details() {
+    let shoot = Shoot::new();
+    let card = shoot.card("NIKON D5", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.settle();
+
+    assert!(app.shows("ingest-summary"));
+    assert!(!app.shows("ingest-summary-details"));
+}

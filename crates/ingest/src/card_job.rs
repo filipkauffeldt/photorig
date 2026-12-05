@@ -175,6 +175,7 @@ fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestE
     IngestEvent::FileFailed {
         card,
         id: memo.id,
+        name: file_name_of(&memo.source),
         error: memo.failure.to_string(),
     }
 }
@@ -196,6 +197,7 @@ fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Opti
         ShotOutcome::Failed(failure) => Some(IngestEvent::FileFailed {
             card,
             id,
+            name: file_name_of(&pending.shot.primary.path),
             error: failure.to_string(),
         }),
     }

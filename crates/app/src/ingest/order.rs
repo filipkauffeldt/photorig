@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use cull_ingest::{IngestFilters, IngestPlan, Layout, TemplateError};
-use cull_meta::{CodeReplacementSet, FieldMode, MetaError, MetadataTemplate, load_template};
+use cull_meta::{CodeReplacementSet, MetaError, MetadataTemplate, load_template};
 
 use crate::error::describe;
 use crate::problem::Problem;
@@ -78,7 +78,7 @@ impl IngestOrder {
     pub(crate) fn load_metadata_template(&self) -> Result<Option<MetadataTemplate>, OrderError> {
         self.template
             .as_deref()
-            .map(|template| load_template(template, FieldMode::Replace))
+            .map(load_template)
             .transpose()
             .map_err(OrderError::UnreadableMetadataTemplate)
     }

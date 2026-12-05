@@ -278,7 +278,6 @@ impl State {
             options: send.options,
             sequence: send.sequence,
             include_sidecar: send.include_sidecar,
-            template_mode: self.settings.apply_mode.field_mode(),
             codes: send.codes,
         };
         let copy_folder = copy_folder_for(send.options, &record.path);

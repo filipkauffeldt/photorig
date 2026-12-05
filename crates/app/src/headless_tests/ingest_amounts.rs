@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::*;
 use crate::state::Overlay;
@@ -20,7 +22,20 @@ fn card_of(root: &Path, card: &str, files: &[(&str, u64)]) -> PathBuf {
 }
 
 fn sheet_with_cards(destination: &Path, cards: &[&Path]) -> Harness {
+    sheet_with_cards_in(synthetic(5), destination, cards)
+}
+
+fn app_whose_disks_have_free(readings: [(PathBuf, u64); 2]) -> Harness {
     let mut app = synthetic(5);
+    let readings = HashMap::from(readings);
+    app.runtime.update(|state, _| {
+        state.ingest.free_space_reading_for_tests =
+            Some(Arc::new(move |folder| readings.get(folder).copied()));
+    });
+    app
+}
+
+fn sheet_with_cards_in(mut app: Harness, destination: &Path, cards: &[&Path]) -> Harness {
     let destination = destination.to_owned();
     app.runtime.update(|state, _| {
         state.settings.ingest.destination = Some(destination);
@@ -124,17 +139,14 @@ fn a_total_larger_than_the_free_space_is_warned_about_and_can_still_be_ingested(
     let card = card_of(root.path(), "A", &[("a1.NEF", 2 * MIB)]);
     let destination = root.path().join("match day");
     let backup = root.path().join("backup");
-    let mut app = sheet_with_cards(&destination, &[&card]);
+    let disks =
+        app_whose_disks_have_free([(destination.clone(), MIB), (backup.clone(), 200 * MIB)]);
+    let mut app = sheet_with_cards_in(disks, &destination, &[&card]);
     app.runtime.update(|state, _| {
         state.set_ingest_path(crate::state::IngestPath::Backup, Some(backup.clone()));
     });
     app.wait_until("the free space of both folders", |state| {
         state.ingest.free_space.len() == 2
-    });
-
-    app.runtime.update(|state, _| {
-        state.ingest.free_space.insert(destination.clone(), MIB);
-        state.ingest.free_space.insert(backup.clone(), 200 * MIB);
     });
     app.settle();
 
