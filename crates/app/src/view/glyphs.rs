@@ -24,6 +24,30 @@ pub(super) static INFO: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor"/><path d="M8 7.4V11" stroke-linecap="round" stroke="currentColor"/><circle cx="8" cy="5.1" r="0.8" fill="currentColor"/>"#,
 };
 
+pub(super) static GRID: Icon = Icon {
+    name: "grid",
+    view: 16.0,
+    body: r#"<path d="M2.5 2.5H6.5V6.5H2.5ZM9.5 2.5H13.5V6.5H9.5ZM2.5 9.5H6.5V13.5H2.5ZM9.5 9.5H13.5V13.5H9.5Z" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static SINGLE: Icon = Icon {
+    name: "single",
+    view: 16.0,
+    body: r#"<path d="M2.5 3H13.5V13H2.5Z" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static COMPARE: Icon = Icon {
+    name: "compare",
+    view: 16.0,
+    body: r#"<path d="M2 3H6.5V13H2ZM9.5 3H14V13H9.5Z" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static SORT: Icon = Icon {
+    name: "sort",
+    view: 16.0,
+    body: r#"<path d="M5 13V3M2.5 5.5L5 3L7.5 5.5M11 3V13M8.5 10.5L11 13L13.5 10.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
 pub(super) static EJECT: Icon = Icon {
     name: "eject",
     view: 16.0,

@@ -208,6 +208,12 @@ pub(crate) mod size {
     pub(crate) const INSPECTOR: f32 = 330.0;
     pub(crate) const HEADER: f32 = 50.0;
     pub(crate) const CRUMB_FOLDER: f32 = 320.0;
+    pub(crate) const CRUMB_FOLDER_MIN: f32 = 120.0;
+    pub(crate) const CAMERA_CHIP_MIN: f32 = 72.0;
+    pub(crate) const LIBRARY_CRUMB_AND_SEPARATOR: f32 = 72.0;
+    pub(crate) const BREADCRUMB_MIN: f32 = LIBRARY_CRUMB_AND_SEPARATOR + CRUMB_FOLDER_MIN;
+    pub(crate) const VIEW_SWITCHER: f32 = 116.0;
+    pub(crate) const HEADER_SIDEBAR_TOGGLE: f32 = 28.0;
     pub(crate) const FOOTER: f32 = 34.0;
     pub(crate) const SHEET_PAD: f32 = 18.0;
     pub(crate) const HAIRLINE: f32 = 1.0;
@@ -258,6 +264,10 @@ pub(crate) mod size {
     pub(crate) const DOT_BUTTON: f32 = 22.0;
     pub(crate) const FILTER_CELL: f32 = 18.0;
     pub(crate) const UNCHECKED: f32 = 0.3;
+    pub(crate) const FILTER_CLEAR: f32 = 32.0;
+    pub(crate) const FILTER_BUTTON: f32 = 72.0;
+    pub(crate) const FILTER_COUNT: f32 = 8.0;
+    pub(crate) const FILTER_POPOVER: f32 = 152.0;
     pub(crate) const MENU_SWATCH: f32 = 18.0;
     pub(crate) const MENU_SWATCH_RADIUS: f32 = 4.0;
     pub(crate) const MENU_DOT: f32 = 7.0;

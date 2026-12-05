@@ -4,6 +4,7 @@ use rune_theme_opencode::icons;
 
 use super::DIALOG_CORNER;
 use super::copy_fields::COPY_FIELDS_CORNER;
+use super::folded_filters::FILTER_POPOVER_CORNER;
 use super::problem::details_button;
 use crate::state::{Overlay, ProblemSource, State};
 use crate::theme::{kit, space};
@@ -22,7 +23,8 @@ pub(super) fn toast(state: &State) -> Option<El> {
     let region = ToastRegion::new().toast(toast.build(kit())).build(kit());
     let placed = match state.overlay {
         Overlay::None => region,
-        Overlay::CopyFields => pressable_beside_the_copy_fields_popover(region),
+        Overlay::CopyFields => pressable_beside_the_popover(region, COPY_FIELDS_CORNER),
+        Overlay::Filters => pressable_beside_the_popover(region, FILTER_POPOVER_CORNER),
         _ => pressable_beside_the_dialog(region),
     };
     Some(placed)
@@ -32,8 +34,8 @@ fn pressable_beside_the_dialog(region: El) -> El {
     region.anchored(DIALOG_CORNER, Side::Bottom, Align::End, space::M)
 }
 
-fn pressable_beside_the_copy_fields_popover(region: El) -> El {
-    region.anchored(COPY_FIELDS_CORNER, Side::Left, Align::End, space::M)
+fn pressable_beside_the_popover(region: El, corner: &'static str) -> El {
+    region.anchored(corner, Side::Left, Align::End, space::M)
 }
 
 fn undo(state: &mut State, transaction: &mut Tx) {

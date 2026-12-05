@@ -7,6 +7,7 @@ mod crop;
 mod export;
 mod file_ops;
 mod focus;
+mod folded_filters;
 mod folder_switcher;
 mod footer;
 mod glyphs;
@@ -104,6 +105,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
     let dialog = match state.overlay {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
+        Overlay::Filters => return Some(folded_filters::filter_popover(state)),
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state),
         Overlay::Ingest => ingest::ingest_dialog(state),

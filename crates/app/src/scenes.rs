@@ -16,7 +16,7 @@ use crate::metadata::{
 };
 use crate::settings::{IngestFileTypes, PanelEdge};
 use crate::state::{
-    EditorStep, Overlay, Placeholder, ProblemSource, SettingsTab, State, SwitcherStep,
+    EditorStep, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab, State, SwitcherStep,
     TemplateChoice, TemplateSource, UploadJobView, UploadMark, UploadPhase,
 };
 use crate::template_draft::EditorTab;
@@ -29,6 +29,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("tab", show_grid_without_panels),
     ("zoom", show_zoomed_single_view),
     ("filtered", show_filtered_grid),
+    ("filter-popover", show_filter_popover),
     ("compare", show_comparison),
     ("keyboard", show_keyboard_settings),
     ("editor", show_editor_settings),
@@ -212,6 +213,15 @@ fn show_filtered_grid(state: &mut State) {
     (0..=2).for_each(|stars| state.filter.marks.stars.toggle(stars));
     state.refresh_order(&mut Tx::default());
     state.select(state.order.first().unwrap_or(0));
+}
+
+fn show_filter_popover(state: &mut State) {
+    show_filtered_grid(state);
+    state.change_mark_filter(
+        |marks| marks.toggle_label(LabelOption::Label(ColorLabel::Red)),
+        &mut Tx::default(),
+    );
+    state.open_filter_popover();
 }
 
 fn show_comparison(state: &mut State) {

@@ -1,11 +1,13 @@
 use cull_core::Action;
 use cull_core::path::display_path;
-use rune::{El, Tx, el, icon, row, spacer, text};
+use rune::{El, Icon, Tx, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,
 };
 use rune_theme_opencode::icons;
 
+use super::folded_filters::filter_button;
+use super::glyphs;
 use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
 use super::sidebar::sidebar_toggle;
@@ -14,8 +16,33 @@ use crate::settings::SortOrder;
 use crate::state::{Crumb, State, ViewMode};
 use crate::theme::{self, colors, kit, size, space, type_};
 
-const VIEW_ACTIONS: [Action; 3] = [Action::GridView, Action::SingleView, Action::CompareView];
+struct ViewSegment {
+    name: &'static str,
+    glyph: &'static Icon,
+    action: Action,
+}
+
+const VIEW_SEGMENTS: [ViewSegment; 3] = [
+    ViewSegment {
+        name: "Grid",
+        glyph: &glyphs::GRID,
+        action: Action::GridView,
+    },
+    ViewSegment {
+        name: "Single",
+        glyph: &glyphs::SINGLE,
+        action: Action::SingleView,
+    },
+    ViewSegment {
+        name: "Compare",
+        glyph: &glyphs::COMPARE,
+        action: Action::CompareView,
+    },
+];
+
 pub(super) fn sheet_header(state: &State) -> El {
+    let [filters, sort] = filters_and_sort(state);
+    let controls = [filters, sort, view_switcher(state), metadata_toggle(state)];
     row()
         .key("header")
         .w_full()
@@ -23,17 +50,27 @@ pub(super) fn sheet_header(state: &State) -> El {
         .px(size::SHEET_PAD)
         .gap(space::M)
         .center_y()
-        .children((!state.settings.panels.sidebar).then(sidebar_toggle))
+        .on_layout_tx(|state: &mut State, rect, transaction: &mut Tx| {
+            transaction.instant();
+            state.resize_header(rect[2]);
+        })
+        .children((!state.settings.panels.sidebar).then(sidebar_toggle_slot))
         .child(title_area(state))
-        .children(
-            [
-                mark_filters(state),
-                sort_button(state),
-                view_switcher(state),
-                metadata_toggle(state),
-            ]
-            .map(|control| greyed_out_without_photos(control, state)),
-        )
+        .children(controls.map(|control| greyed_out_without_photos(control, state)))
+}
+
+fn sidebar_toggle_slot() -> El {
+    row()
+        .w(size::HEADER_SIDEBAR_TOGGLE)
+        .justify_center()
+        .child(sidebar_toggle())
+}
+
+fn filters_and_sort(state: &State) -> [El; 2] {
+    match state.header_folds_its_filters() {
+        true => [filter_button(state), sort_icon_button(state)],
+        false => [mark_filters(state), sort_button(state)],
+    }
 }
 
 fn title_area(state: &State) -> El {
@@ -76,7 +113,7 @@ fn breadcrumb(state: &State) -> El {
     row()
         .key("breadcrumb")
         .shrink()
-        .min_w(0.0)
+        .min_w(size::BREADCRUMB_MIN)
         .clip_rounded(0.0)
         .gap(space::M)
         .center_y()
@@ -186,29 +223,73 @@ pub(super) fn pill(label: &str, count: Option<usize>, active: bool) -> Button {
 
 fn camera_filter(state: &State) -> Option<El> {
     let camera = state.filter.camera.as_ref()?;
-    let chip = pill(&format!("{camera} ✕"), None, true)
+    let chip = removable_pill(camera)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.filter.camera = None;
             state.refresh_order(transaction);
         })
         .build(kit());
-    Some(chip.key("filter-camera"))
+    Some(
+        chip.key("filter-camera")
+            .shrink()
+            .min_w(size::CAMERA_CHIP_MIN),
+    )
+}
+
+fn removable_pill(name: &str) -> Button {
+    let shown = name.to_owned();
+    Button::new(format!("{name} ✕"))
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Regular)
+        .pressed(true)
+        .help(name)
+        .label_with(move |style, _| {
+            row()
+                .shrink()
+                .min_w(0.0)
+                .gap(space::S)
+                .center_y()
+                .child(
+                    text(shown)
+                        .font(style)
+                        .color(colors().text)
+                        .shrink()
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(text("✕").font(style).color(colors().text))
+        })
+}
+
+fn sort_name(sort: SortOrder) -> &'static str {
+    match sort {
+        SortOrder::CaptureTime => "Capture time",
+        SortOrder::Filename => "Filename",
+    }
 }
 
 fn sort_button(state: &State) -> El {
-    let label = match state.settings.general.sort {
-        SortOrder::CaptureTime => "Capture time",
-        SortOrder::Filename => "Filename",
-    };
-    pill(label, None, false)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_sort(transaction);
-        })
+    pill(sort_name(state.settings.general.sort), None, false)
+        .on_press_tx(switch_sort_order)
         .build(kit())
         .key("sort")
         .w(size::SORT_BUTTON)
+}
+
+fn sort_icon_button(state: &State) -> El {
+    IconButton::new(&glyphs::SORT)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Sort")
+        .help(sort_name(state.settings.general.sort))
+        .on_press_tx(switch_sort_order)
+        .build(kit())
+        .key("sort")
+}
+
+fn switch_sort_order(state: &mut State, transaction: &mut Tx) {
+    transaction.instant();
+    state.toggle_sort(transaction);
 }
 
 fn view_switcher(state: &State) -> El {
@@ -217,13 +298,21 @@ fn view_switcher(state: &State) -> El {
         ViewMode::Single { .. } => 1,
         ViewMode::Compare => 2,
     };
-    let switcher = SegmentedControl::new(&["Grid", "Single", "Compare"], Some(selected))
+    let unnamed = SegmentedControl::new(&[""; VIEW_SEGMENTS.len()], Some(selected));
+    let switcher = VIEW_SEGMENTS
+        .iter()
+        .enumerate()
+        .fold(unnamed, |switcher, (position, segment)| {
+            switcher
+                .icon(position, segment.glyph)
+                .help(position, segment.name)
+        })
         .label("View")
-        .fit()
+        .width(Some(size::VIEW_SWITCHER))
         .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
             transaction.instant();
-            if let Some(&action) = VIEW_ACTIONS.get(picked) {
-                state.apply(action, transaction);
+            if let Some(segment) = VIEW_SEGMENTS.get(picked) {
+                state.apply(segment.action, transaction);
             }
         })
         .build(theme::segmented_kit());

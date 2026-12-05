@@ -12,6 +12,7 @@ mod folder_switcher;
 mod folders;
 #[path = "ftp_server.rs"]
 mod ftp_server;
+mod header_fit;
 mod ingest;
 mod ingest_amounts;
 mod memory;
@@ -207,6 +208,21 @@ impl Harness {
         self.runtime
             .find(key)
             .unwrap_or_else(|| panic!("no element {key:?}"))
+    }
+
+    fn labelled(&self, role: &str, label: &str) -> (f32, f32) {
+        let element = self
+            .runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.role == role && element.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("no {role} labelled {label:?}"));
+        let [x, y, width, height] = element.rect;
+        (x + width / 2.0, y + height / 2.0)
+    }
+
+    fn click_view(&mut self, name: &str) {
+        self.click_at(self.labelled("radio", name));
     }
 
     fn click_at(&mut self, (x, y): (f32, f32)) {

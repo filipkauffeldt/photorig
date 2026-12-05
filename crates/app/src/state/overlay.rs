@@ -29,6 +29,7 @@ pub(crate) enum Overlay {
     UploadDialog,
     Export,
     CopyFields,
+    Filters,
     TemplatePicker,
     TemplateEditor,
     FolderSwitcher,
@@ -263,6 +264,11 @@ impl State {
     pub(crate) fn open_copy_fields(&mut self) {
         self.commit_open_field();
         self.overlay = Overlay::CopyFields;
+    }
+
+    pub(crate) fn open_filter_popover(&mut self) {
+        self.commit_open_field();
+        self.overlay = Overlay::Filters;
     }
 
     pub(crate) fn toggle_copy_field(&mut self, field: FieldName) {

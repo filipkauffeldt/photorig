@@ -101,7 +101,7 @@ fn clicking_the_greyed_out_controls_does_nothing() {
         assert_eq!(choices(&app), untouched, "after clicking {key}");
     }
     for view in ["Single", "Compare"] {
-        app.click_text(view);
+        app.click_view(view);
         assert_eq!(choices(&app), untouched, "after clicking {view}");
     }
 }

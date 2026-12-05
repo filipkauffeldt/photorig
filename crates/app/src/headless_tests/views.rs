@@ -18,11 +18,11 @@ fn e_and_g_switch_between_single_view_and_grid() {
 fn the_segmented_control_switches_views() {
     let mut app = synthetic(50);
 
-    app.click_text("Single");
+    app.click_view("Single");
     assert!(app.shows("filmstrip"));
-    app.click_text("Compare");
+    app.click_view("Compare");
     assert!(app.shows("compare"));
-    app.click_text("Grid");
+    app.click_view("Grid");
 
     assert!(app.shows("grid"));
 }

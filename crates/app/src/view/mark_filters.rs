@@ -14,6 +14,13 @@ pub(super) fn mark_filters(state: &State) -> El {
         .child(tag_options(state))
         .child(star_options(state))
         .child(label_options(state))
+        .child(clear_slot(state))
+}
+
+pub(super) fn clear_slot(state: &State) -> El {
+    row()
+        .w(size::FILTER_CLEAR)
+        .justify_end()
         .child(clear_action(state))
 }
 
@@ -35,7 +42,7 @@ fn clear_action(state: &State) -> El {
     }
 }
 
-fn tag_options(state: &State) -> El {
+pub(super) fn tag_options(state: &State) -> El {
     let marks = &state.filter.marks;
     let counts = &state.counts;
     let options = [
@@ -64,7 +71,7 @@ fn tag_options(state: &State) -> El {
     )
 }
 
-fn star_options(state: &State) -> El {
+pub(super) fn star_options(state: &State) -> El {
     let group = &state.filter.marks.stars;
     let options = (0..=MOST_STARS).map(|stars| {
         let content = text(stars.to_string())
@@ -96,7 +103,7 @@ fn star_options(state: &State) -> El {
     )
 }
 
-fn label_options(state: &State) -> El {
+pub(super) fn label_options(state: &State) -> El {
     let group = &state.filter.marks.labels;
     let options = LabelOption::ALL.into_iter().map(|option| {
         let (key, name) = label_key_and_name(option);

@@ -1,9 +1,9 @@
 use cull_core::{ColorLabel, ImageRecord};
 
 pub(crate) const MOST_STARS: usize = 5;
-const STAR_OPTIONS: usize = MOST_STARS + 1;
-const LABEL_OPTIONS: usize = 6;
-const TAG_OPTIONS: usize = 2;
+pub(crate) const STAR_OPTIONS: usize = MOST_STARS + 1;
+pub(crate) const LABEL_OPTIONS: usize = 6;
+pub(crate) const TAG_OPTIONS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LabelOption {
@@ -110,7 +110,18 @@ impl MarkFilter {
     }
 
     pub(crate) fn hides_something(&self) -> bool {
-        self.tags.hides_something() || self.stars.hides_something() || self.labels.hides_something()
+        self.groups_hiding_something() > 0
+    }
+
+    pub(crate) fn groups_hiding_something(&self) -> usize {
+        [
+            self.tags.hides_something(),
+            self.stars.hides_something(),
+            self.labels.hides_something(),
+        ]
+        .into_iter()
+        .filter(|&hides| hides)
+        .count()
     }
 
     pub(crate) fn toggle_tag(&mut self, option: TagOption) {
