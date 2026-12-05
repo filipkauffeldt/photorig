@@ -166,17 +166,3 @@ fn the_footer_controls_stay_put_while_the_counts_grow() {
     assert!(rect_of(&app, "counts")[2] > counts_width);
     assert_eq!(footer_anchors(&app), one_selected);
 }
-
-#[test]
-fn a_long_folder_path_is_cut_short_instead_of_pushing_the_footer_controls() {
-    let mut app = synthetic(5);
-    let controls = footer_anchors(&app);
-
-    app.runtime.update(|state, transaction| {
-        state.folder.display_path = "~/Pictures/2026/".repeat(12);
-        transaction.instant();
-    });
-    app.settle();
-
-    assert_eq!(footer_anchors(&app), controls);
-}

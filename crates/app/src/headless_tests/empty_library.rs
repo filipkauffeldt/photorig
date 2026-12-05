@@ -160,7 +160,6 @@ fn nothing_moves_when_the_first_folder_is_opened() {
         "view-switcher",
         "toggle-metadata",
         "footer",
-        "footer-folder",
         "auto-advance",
         "view-control",
         "nav-ingest",

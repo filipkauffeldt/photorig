@@ -128,7 +128,6 @@ fn show_synthetic_folder(state: &mut State) {
 fn synthetic_folder() -> Folder {
     Folder {
         name: SYNTHETIC_FOLDER.into(),
-        display_path: format!("~/Pictures/2026/{SYNTHETIC_FOLDER}"),
         path: None,
     }
 }
