@@ -126,12 +126,20 @@ impl State {
     }
 
     pub(crate) fn close_folder(&mut self, closed: &Path, transaction: &mut Tx) {
-        let was_open = self.is_open_folder(closed);
-        let successors = self.folders_to_open_after_closing(Some(closed));
-        self.settings.forget_folder(closed);
+        self.close_folders(&[closed.to_owned()], transaction);
+    }
+
+    pub(super) fn close_folders(&mut self, closed: &[PathBuf], transaction: &mut Tx) {
+        let successors = closed
+            .iter()
+            .find(|folder| self.is_open_folder(folder))
+            .map(|open| self.folders_to_open_after_closing(Some(open)));
+        for folder in closed {
+            self.settings.forget_folder(folder);
+        }
         self.save_settings();
         self.refresh_recent_folders();
-        if was_open {
+        if let Some(successors) = successors {
             self.open_the_first_still_listed(&successors, transaction);
         }
     }

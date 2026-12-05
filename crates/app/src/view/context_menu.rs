@@ -130,33 +130,52 @@ pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
         return Vec::new();
     };
     let mut layer = Vec::new();
-    let trigger = Menu::new("folder-menu")
+    let mut folder_menu = Menu::new("folder-menu")
         .label("Folder")
-        .min_width(180.0)
+        .min_width(190.0)
         .at(menu.point.0, menu.point.1)
         .open(true)
         .modal_secondary_repost(true)
         .on_close_tx(|state: &mut State, _: &mut Tx| state.close_folder_menu())
-        .item(
-            MenuItem::new("Reveal")
-                .key("folder-menu-reveal")
-                .on_select_tx(|state: &mut State, transaction: &mut Tx| {
-                    state.close_folder_menu();
-                    state.reveal_folder_menu_target(transaction);
-                }),
-        )
-        .item(
-            MenuItem::new("Remove from list")
-                .key("folder-menu-remove")
-                .on_select_tx(|state: &mut State, transaction: &mut Tx| {
-                    transaction.instant();
-                    state.close_folder_menu();
-                    state.remove_folder_menu_target_from_list();
-                }),
-        )
-        .build(kit(), &mut layer);
+        .item(folder_item(
+            "folder-menu-reveal",
+            "Reveal",
+            |state, transaction| {
+                state.reveal_folder_menu_target(transaction);
+            },
+        ))
+        .separator_keyed("folder-menu-sep")
+        .item(folder_item(
+            "folder-menu-remove",
+            "Remove from list",
+            |state, transaction| {
+                transaction.instant();
+                state.remove_folder_menu_target_from_list();
+            },
+        ));
+    if let Some(removed) = state.folders_removed_with_the_subfolders_of_the_menu_target() {
+        folder_menu = folder_menu.item(remove_with_subfolders_item(removed));
+    }
+    let trigger = folder_menu.build(kit(), &mut layer);
     layer.push(trigger);
     layer
+}
+
+fn remove_with_subfolders_item(removed: usize) -> MenuItem {
+    folder_item(
+        "folder-menu-remove-tree",
+        "Remove with subfolders",
+        |state, transaction| {
+            transaction.instant();
+            state.remove_folder_menu_target_with_subfolders(transaction);
+        },
+    )
+    .shortcut(removed.to_string())
+    .a11y_label(format!("Remove with subfolders, {removed} folders"))
+}
+
+fn folder_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut Tx)) -> MenuItem {
+    MenuItem::new(label).key(key).on_select_tx(run)
 }
 
 pub(super) fn template_menu_layer(state: &State) -> Vec<El> {

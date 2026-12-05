@@ -1,6 +1,9 @@
+use std::path::PathBuf;
+
 use rune::{PointerPress, TextEdit, Tx};
 
 use super::State;
+use super::folder_nesting::folder_with_those_nested_under_it;
 use crate::state::FolderRow;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,13 +85,13 @@ impl State {
         self.template_menu = None;
     }
 
-    pub(crate) fn folder_menu_target(&self) -> Option<FolderRow> {
-        let menu = self.folder_menu.as_ref()?;
+    fn take_folder_menu_target(&mut self) -> Option<FolderRow> {
+        let menu = self.folder_menu.take()?;
         self.recent_folders.get(menu.position).cloned()
     }
 
     pub(crate) fn reveal_folder_menu_target(&mut self, transaction: &mut Tx) {
-        let Some(folder) = self.folder_menu_target() else {
+        let Some(folder) = self.take_folder_menu_target() else {
             return;
         };
         if let Err(error) = transaction.open_path(&folder.path) {
@@ -97,12 +100,30 @@ impl State {
     }
 
     pub(crate) fn remove_folder_menu_target_from_list(&mut self) {
-        let Some(folder) = self.folder_menu_target() else {
+        let Some(folder) = self.take_folder_menu_target() else {
             return;
         };
         self.settings.forget_folder(&folder.path);
         self.save_settings();
         self.refresh_recent_folders();
+    }
+
+    pub(crate) fn folders_removed_with_the_subfolders_of_the_menu_target(&self) -> Option<usize> {
+        let menu = self.folder_menu.as_ref()?;
+        let removed = folder_with_those_nested_under_it(&self.recent_folders, menu.position).len();
+        (removed > 1).then_some(removed)
+    }
+
+    pub(crate) fn remove_folder_menu_target_with_subfolders(&mut self, transaction: &mut Tx) {
+        let Some(menu) = self.folder_menu.take() else {
+            return;
+        };
+        let removed: Vec<PathBuf> =
+            folder_with_those_nested_under_it(&self.recent_folders, menu.position)
+                .iter()
+                .map(|row| row.path.clone())
+                .collect();
+        self.close_folders(&removed, transaction);
     }
 }
 
