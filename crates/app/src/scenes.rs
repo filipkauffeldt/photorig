@@ -10,7 +10,7 @@ use cull_preview::{FocusArea, FocusPoints};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
-use crate::ingest::{CardOrigin, CardRun, Media};
+use crate::ingest::{CardOrigin, CardRun, FailedFile, Media};
 use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeTables, Field, FoldedGroup, RuleKind,
 };
@@ -51,6 +51,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("pasted", show_pasted_toast),
     ("ingest", show_ingest_sheet),
     ("ingesting", show_ingest_under_way),
+    ("ingest-failures", show_ingest_failures),
     ("memo", show_voice_memo),
     ("quit", show_quit_question),
     ("switcher", show_folder_switcher),
@@ -462,6 +463,31 @@ fn show_card_runs(state: &mut State) {
         run.started -= Duration::from_secs(seconds);
         state.ingest.runs.push(run);
     }
+}
+
+fn show_ingest_failures(state: &mut State) {
+    mark_the_first_photos(state);
+    let mut run = CardRun::starting(CardId(1), "NIKON D5", Media::Xqd);
+    run.record_progress(640, 640, 16_000_000_000, 16_000_000_000);
+    let failures = [
+        (
+            "_DSC8361.NEF",
+            "cannot read /media/alex/NIKON D5/DCIM/100NIKON/_DSC8361.NEF: Input/output error (os error 5)",
+        ),
+        (
+            "_DSC8402.NEF",
+            "cannot write /home/alex/Pictures/2026-12-01 Match day/_DSC8402.NEF.part: No space left on device (os error 28)",
+        ),
+    ];
+    for (name, reason) in failures {
+        run.record_failure(FailedFile {
+            name: name.into(),
+            reason: reason.into(),
+        });
+    }
+    run.finish();
+    state.ingest.runs.push(run);
+    state.show_problem_details(ProblemSource::IngestSummary);
 }
 
 fn give_voice_memos(state: &mut State, indices: &[usize]) {
