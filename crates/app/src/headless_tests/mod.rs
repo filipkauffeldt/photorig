@@ -84,7 +84,9 @@ fn launch_in_a_window(options: Options, config: TempDir, window: (f32, f32)) -> 
 fn restart(app: Harness) -> Harness {
     let Harness { runtime, config } = app;
     drop(runtime);
-    launch_with_config(Options::default(), config)
+    let mut reopened = launch_with_config(Options::default(), config);
+    reopened.wait_for_the_capture_facts();
+    reopened
 }
 
 fn photo_folder(photos: &[(&str, &str, &str)]) -> TempDir {
@@ -104,12 +106,7 @@ fn open(folder: &TempDir) -> Harness {
         folder: Some(folder.path().to_owned()),
         ..Options::default()
     });
-    harness.wait_until("capture facts", |state| {
-        state
-            .records
-            .iter()
-            .all(|record| record.capture_time.is_some())
-    });
+    harness.wait_for_the_capture_facts();
     harness
 }
 
@@ -172,6 +169,15 @@ impl Harness {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         panic!("timed out waiting for {awaited}");
+    }
+
+    fn wait_for_the_capture_facts(&mut self) {
+        self.wait_until("capture facts", |state| {
+            state
+                .records
+                .iter()
+                .all(|record| record.capture_time.is_some())
+        });
     }
 
     fn wait_for_the_full_picture(&mut self) {
