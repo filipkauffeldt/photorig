@@ -179,3 +179,38 @@ fn nothing_moves_when_the_first_folder_is_opened() {
     assert_eq!(rects(&app), before);
     assert_eq!(opacities(&app), all_at(1.0));
 }
+
+fn panels(app: &Harness) -> (bool, bool) {
+    let shown = &app.state().settings.panels;
+    (shown.sidebar, shown.metadata)
+}
+
+#[test]
+fn tab_hides_and_shows_only_the_sidebar_without_photos() {
+    let (_folder, empty_folder) = empty_folder();
+    for mut app in [empty_library(), empty_folder] {
+        app.press(rune::Key::Tab);
+        assert_eq!(panels(&app), (false, true));
+        assert!(!app.shows("sidebar"));
+
+        app.press(rune::Key::Tab);
+
+        assert_eq!(panels(&app), (true, true));
+        assert!(app.shows("sidebar"));
+    }
+}
+
+#[test]
+fn tab_brings_the_sidebar_back_without_photos_and_leaves_a_hidden_metadata_panel_hidden() {
+    let mut app = synthetic(5);
+    app.press(rune::Key::Tab);
+    app.runtime
+        .update(|state, transaction| state.close_open_folder(transaction));
+    app.settle();
+    assert!(app.state().library_is_empty());
+
+    app.press(rune::Key::Tab);
+
+    assert_eq!(panels(&app), (true, false));
+    assert!(app.saved_settings().contains("metadata = false"));
+}
