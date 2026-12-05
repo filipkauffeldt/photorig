@@ -6,22 +6,39 @@ use super::FolderRow;
 use super::folder::describe_folder;
 use crate::library;
 
-pub(super) fn folders_with_photos_below(root: &Path) -> Vec<FolderRow> {
-    visible_folders_below(root)
-        .iter()
-        .filter_map(|folder| describe_folder(folder))
-        .filter(|row| row.photo_count > 0)
-        .collect()
+pub(crate) fn folders_with_photos_below(
+    root: &Path,
+    is_cancelled: impl Fn() -> bool,
+) -> Option<Vec<FolderRow>> {
+    let folders = visible_folders_below(root, &is_cancelled)?;
+    describe_those_with_photos(&folders, &is_cancelled)
 }
 
-fn visible_folders_below(root: &Path) -> Vec<PathBuf> {
+fn visible_folders_below(root: &Path, is_cancelled: &impl Fn() -> bool) -> Option<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut unvisited = visible_subfolders_last_name_first(root);
     while let Some(folder) = unvisited.pop() {
+        if is_cancelled() {
+            return None;
+        }
         unvisited.extend(visible_subfolders_last_name_first(&folder));
         found.push(folder);
     }
-    found
+    Some(found)
+}
+
+fn describe_those_with_photos(
+    folders: &[PathBuf],
+    is_cancelled: &impl Fn() -> bool,
+) -> Option<Vec<FolderRow>> {
+    let mut with_photos = Vec::new();
+    for folder in folders {
+        if is_cancelled() {
+            return None;
+        }
+        with_photos.extend(describe_folder(folder).filter(|row| row.photo_count > 0));
+    }
+    Some(with_photos)
 }
 
 fn visible_subfolders_last_name_first(folder: &Path) -> Vec<PathBuf> {
@@ -91,8 +108,12 @@ mod tests {
         below.to_string_lossy().replace('\\', "/")
     }
 
+    fn scanned_below(root: &Path) -> Vec<FolderRow> {
+        folders_with_photos_below(root, || false).expect("nothing cancels the scan")
+    }
+
     fn found_below(root: &Path) -> Vec<String> {
-        folders_with_photos_below(root)
+        scanned_below(root)
             .iter()
             .map(|row| relative_to(root, &row.path))
             .collect()
@@ -134,7 +155,7 @@ mod tests {
             "day/c.txt",
         ]);
 
-        let found = folders_with_photos_below(root.path());
+        let found = scanned_below(root.path());
 
         assert_eq!(found[0].photo_count, 2);
         assert_eq!(found[0].name, "day");
@@ -197,9 +218,6 @@ mod tests {
 
     #[test]
     fn a_folder_that_cannot_be_listed_yields_nothing() {
-        assert_eq!(
-            folders_with_photos_below(&PathBuf::from("/no/such/folder")),
-            []
-        );
+        assert_eq!(scanned_below(&PathBuf::from("/no/such/folder")), []);
     }
 }

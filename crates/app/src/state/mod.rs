@@ -34,6 +34,7 @@ mod preferences;
 mod problem_details;
 mod resize_choice;
 mod rotation;
+mod running_scans;
 mod search;
 mod selection;
 mod send_option_choices;
@@ -97,6 +98,8 @@ pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
+#[cfg(test)]
+pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};
 pub(crate) use template_picker::{
     TemplateChoice, TemplatePickerPurpose, TemplateSource, with_every_entry_in,

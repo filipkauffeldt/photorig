@@ -170,7 +170,11 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
         true => state.photo_count(),
         false => folder.photo_count,
     };
-    let trailing = count_and_close_button(position, folder, count, is_current);
+    let shown_count = match state.is_scanning_subfolders_of(&folder.path) {
+        true => count_hidden_behind_scan_dots(position, count),
+        false => photo_count(count).key(format!("folder{position}-count")),
+    };
+    let trailing = count_and_close_button(position, folder, shown_count, is_current);
     let open_path = folder.path.clone();
     let middle_path = folder.path.clone();
     let entry = labelled_row(&icons::FOLDER, folder_label(folder), Some(trailing))
@@ -249,10 +253,23 @@ fn tree_guide(depth: usize, rows_spanned: usize) -> El {
     .corners([0.0, 0.0, 0.0, size::TREE_RADIUS])
 }
 
+fn count_hidden_behind_scan_dots(position: usize, count: usize) -> El {
+    let hidden_count_keeping_the_width = photo_count(count)
+        .key(format!("folder{position}-count"))
+        .opacity(0.0);
+    let dots = row()
+        .key(format!("folder{position}-scanning"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .justify_end()
+        .center_y()
+        .child(text("…").font(type_::MONO).color(colors().dim));
+    row().child(hidden_count_keeping_the_width).child(dots)
+}
+
 fn count_and_close_button(
     position: usize,
     folder: &FolderRow,
-    count: usize,
+    shown_count: El,
     always_shown: bool,
 ) -> El {
     let path = folder.path.clone();
@@ -269,16 +286,12 @@ fn count_and_close_button(
         true => close,
         false => close.group_opacity(0.0, 1.0),
     };
-    row()
-        .gap(space::S)
-        .center_y()
-        .child(photo_count(count))
-        .child(
-            el().w(size::FOLDER_CLOSE)
-                .h(size::FOLDER_CLOSE)
-                .center()
-                .child(close),
-        )
+    row().gap(space::S).center_y().child(shown_count).child(
+        el().w(size::FOLDER_CLOSE)
+            .h(size::FOLDER_CLOSE)
+            .center()
+            .child(close),
+    )
 }
 
 fn camera_section(state: &State) -> Vec<El> {
