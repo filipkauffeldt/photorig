@@ -1,19 +1,11 @@
-use cull_core::ColorLabel;
 use cull_meta::TemplateLabel;
 use rune::{El, Tx, el, row, text};
 use rune_kit::{Checkbox, SegmentedControl};
 
+use super::super::marks::{LABELS, mark_button};
 use super::editor_row;
 use crate::state::State;
 use crate::theme::{self, colors, kit, size, space, type_};
-
-const LABELS: [ColorLabel; 5] = [
-    ColorLabel::Red,
-    ColorLabel::Yellow,
-    ColorLabel::Green,
-    ColorLabel::Blue,
-    ColorLabel::Purple,
-];
 
 pub(super) fn mark_rows(state: &State) -> [El; 3] {
     let draft = &state.template_editor.draft;
@@ -74,7 +66,7 @@ fn rating_choice(rating: Option<u8>) -> El {
             true => ("★", colors().text),
             false => ("☆", colors().dim),
         };
-        mark_button(
+        choice_button(
             format!("template-rating-{stars}"),
             format!("{stars} stars"),
             move |state| state.set_template_rating(stars),
@@ -93,7 +85,7 @@ fn label_choice(chosen: Option<TemplateLabel>) -> El {
             .size(size::MENU_DOT, size::MENU_DOT)
             .radius(size::MENU_DOT / 2.0)
             .fill(theme::label_color(label));
-        let button = mark_button(
+        let button = choice_button(
             format!("template-label-{label:?}"),
             format!("{label:?} label"),
             move |state| state.choose_template_label(label),
@@ -135,19 +127,8 @@ fn choices() -> El {
     row().gap(space::S).center_y()
 }
 
-fn mark_button(key: String, label: String, choose: impl Fn(&mut State) + 'static) -> El {
-    el().key(key)
-        .min_w(size::MENU_SWATCH)
-        .h(size::MENU_SWATCH)
-        .radius(size::MENU_SWATCH_RADIUS)
-        .center()
-        .role("button")
-        .label(label)
-        .hover_fill(colors().hover)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            choose(state);
-        })
+fn choice_button(key: String, label: String, choose: impl Fn(&mut State) + 'static) -> El {
+    mark_button(key, label, move |state, _| choose(state)).min_w(size::MENU_SWATCH)
 }
 
 fn none_button(key: &'static str, chosen: bool, choose: fn(&mut State)) -> El {
@@ -155,7 +136,7 @@ fn none_button(key: &'static str, chosen: bool, choose: fn(&mut State)) -> El {
         true => colors().text,
         false => colors().dim,
     };
-    let button = mark_button(key.to_owned(), "none".to_owned(), choose)
+    let button = choice_button(key.to_owned(), "none".to_owned(), choose)
         .px(space::S)
         .child(text("none").font(type_::SECONDARY).color(ink));
     match chosen {

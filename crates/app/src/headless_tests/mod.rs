@@ -23,6 +23,7 @@ mod problem_details;
 mod scaling;
 mod selection;
 mod settings;
+mod sidebar_marks;
 mod startup;
 mod template_editor;
 mod upload;

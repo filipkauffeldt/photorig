@@ -271,6 +271,13 @@ pub(crate) mod size {
     pub(crate) const MENU_SWATCH: f32 = 18.0;
     pub(crate) const MENU_SWATCH_RADIUS: f32 = 4.0;
     pub(crate) const MENU_DOT: f32 = 7.0;
+    pub(crate) const STAR_BUTTON: f32 = 14.0;
+    pub(crate) const LABEL_BUTTON: f32 = 15.0;
+    pub(crate) const TAG_BUTTON: f32 = 16.0;
+    pub(crate) const NARROWEST_MARK_BUTTON: f32 = 11.0;
+    pub(crate) const MARK_DOT: f32 = 8.0;
+    pub(crate) const MARK_RING: f32 = 1.3;
+    pub(crate) const MARK_RING_OFFSET: f32 = 2.0;
     pub(crate) const SHIFT_FIELD: f32 = 64.0;
     pub(crate) const SEARCH_FIELD: f32 = 180.0;
     pub(crate) const SORT_BUTTON: f32 = 104.0;
@@ -353,6 +360,7 @@ pub(crate) mod type_ {
     pub(crate) const SECONDARY: TextStyle = sans(12.0);
     pub(crate) const SMALL: TextStyle = sans(11.5);
     pub(crate) const CAPTION_BOX: TextStyle = sans(13.0).lh(20.0);
+    pub(crate) const MARK_STAR: TextStyle = sans(14.0);
     pub(crate) const STARS: TextStyle = sans(10.0).tracking(1.0);
     pub(crate) const CELL_STARS: TextStyle = sans(8.0).tracking(-0.5);
     pub(crate) const SMALL_STARS: TextStyle = sans(7.0).tracking(-1.0);
