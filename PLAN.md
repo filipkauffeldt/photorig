@@ -177,8 +177,8 @@ the folder template put the photos in.
   right-click keeps Reveal and Remove from list. Those remove one folder; Remove with subfolders,
   shown with the number of folders it takes, removes the row and every folder nested under it.
 - Closing only removes the folder from the list; nothing on disk is touched. Closing the open
-  folder opens the next folder in the list, or shows an empty library with an Open folder
-  button when none are left.
+  folder opens the folder that was open before it, the same one the folder switcher
+  (`ctrl+Tab`) goes to, or shows an empty library with an Open folder button when none are left.
 
 ## Resizable panels
 
