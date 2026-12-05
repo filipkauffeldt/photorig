@@ -323,25 +323,14 @@ fn only_the_open_nested_folder_is_highlighted_and_its_close_button_shown() {
 }
 
 #[test]
-fn closing_an_open_folder_opens_the_one_displayed_below_it() {
+fn closing_an_open_folder_opens_the_one_opened_before_it_wherever_it_is_listed() {
     let shoot = Shoot::with_folders(&["match", "match/Export", "other"]);
     let mut app = shoot.open_in_turn(&["match/Export", "other", "match"]);
     assert_eq!(app.folder_labels(), ["match", "Export", "other"]);
 
     app.command_key('w');
 
-    assert_eq!(app.state().folder.path, Some(shoot.path("match/Export")));
-}
-
-#[test]
-fn closing_the_bottom_folder_opens_the_one_displayed_above_it() {
-    let shoot = Shoot::with_folders(&["match", "match/Export", "other"]);
-    let mut app = shoot.open_in_turn(&["match", "other", "match/Export"]);
-    assert_eq!(app.folder_labels(), ["other", "match", "Export"]);
-
-    app.command_key('w');
-
-    assert_eq!(app.state().folder.path, Some(shoot.path("match")));
+    assert_eq!(app.state().folder.path, Some(shoot.path("other")));
 }
 
 #[test]
@@ -653,7 +642,7 @@ fn removing_a_nested_row_with_subfolders_keeps_its_parent_and_siblings() {
 }
 
 #[test]
-fn removing_the_tree_that_holds_the_open_folder_opens_the_next_folder_below_it() {
+fn removing_the_tree_that_holds_the_open_folder_opens_a_folder_left_in_the_list() {
     let (shoot, mut app) = degerfors_tree_above_away();
     app.click("folder2");
 
@@ -665,7 +654,7 @@ fn removing_the_tree_that_holds_the_open_folder_opens_the_next_folder_below_it()
 }
 
 #[test]
-fn removing_the_bottom_tree_with_the_open_folder_opens_the_one_above_it() {
+fn removing_a_tree_with_the_open_folder_opens_the_folder_opened_before_it() {
     let shoot = Shoot::with_folders(&["top", "middle", "match", "match/Export"]);
     let mut app = shoot.open_in_turn(&["match/Export", "match", "middle", "top"]);
     assert_eq!(app.folder_labels(), ["top", "middle", "match", "Export"]);
@@ -677,7 +666,7 @@ fn removing_the_bottom_tree_with_the_open_folder_opens_the_one_above_it() {
         app.listed_paths(),
         [shoot.path("top"), shoot.path("middle")]
     );
-    assert_eq!(app.state().folder.path, Some(shoot.path("middle")));
+    assert_eq!(app.state().folder.path, Some(shoot.path("top")));
 }
 
 #[test]

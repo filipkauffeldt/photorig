@@ -224,25 +224,21 @@ fn a_middle_click_closes_a_folder_without_opening_it() {
 }
 
 #[test]
-fn closing_the_open_folder_opens_the_next_one_in_the_list() {
+fn closing_folders_goes_back_through_them_in_the_order_they_were_opened() {
     let (folders, mut app) = three_recent_folders();
-    app.click("folder1");
-    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[1])));
+    for folder in [&folders[0], &folders[2], &folders[1]] {
+        app.runtime.update(|state, transaction| {
+            state.open_folder(folder.path(), transaction);
+        });
+    }
+    app.settle();
 
-    app.click("close-folder1");
+    app.command_key('w');
+    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[2])));
+    assert_eq!(app.state().image_count(), 2);
+    app.command_key('w');
 
     assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[0])));
-    assert_eq!(app.state().image_count(), 2);
-}
-
-#[test]
-fn closing_the_last_folder_in_the_list_opens_the_one_before_it() {
-    let (folders, mut app) = three_recent_folders();
-    app.click("folder2");
-
-    app.click("close-folder2");
-
-    assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[1])));
 }
 
 #[test]

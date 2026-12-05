@@ -139,16 +139,11 @@ impl State {
     }
 
     fn folders_to_open_after_closing(&self, closed: Option<&Path>) -> Vec<PathBuf> {
-        let rows = &self.recent_folders;
-        let position =
-            closed.and_then(|folder| rows.iter().position(|row| same_folder(&row.path, folder)));
-        let (above, from_the_closed_row_down) = rows.split_at(position.unwrap_or(0));
-        let below = from_the_closed_row_down
-            .iter()
-            .skip(usize::from(position.is_some()));
-        below
-            .chain(above.iter().rev())
-            .map(|row| row.path.clone())
+        let is_closed = |folder: &Path| closed.is_some_and(|closed| same_folder(folder, closed));
+        self.settings
+            .folders_most_recently_opened_first()
+            .into_iter()
+            .filter(|folder| !is_closed(folder))
             .collect()
     }
 
