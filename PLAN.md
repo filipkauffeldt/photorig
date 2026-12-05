@@ -153,7 +153,7 @@ Every file operation moves its companions with it: RAW+JPEG pair, XMP sidecar, W
 Name clashes get a numeric suffix, never overwrite. The library updates in place (no reload,
 selection and scroll kept). Rename and move are undoable (⌘Z); delete relies on the trash.
 Keys: Delete (confirm), F2 rename; both remappable. Right-click on a sidebar folder: Reveal,
-Remove from list.
+Remove from list and, on a folder with others nested under it, Remove with subfolders.
 
 ## Folders in the sidebar
 
@@ -174,7 +174,8 @@ the folder template put the photos in.
   when settings load, so the same folder never appears twice.
 - Folders close like tabs. A ✕ shows on hover of every row and always on the open folder's row;
   a middle click closes a row; `CloseFolder` (`mod+w`, remappable) closes the open folder;
-  right-click keeps Reveal and Remove from list.
+  right-click keeps Reveal and Remove from list. Those remove one folder; Remove with subfolders,
+  shown with the number of folders it takes, removes the row and every folder nested under it.
 - Closing only removes the folder from the list; nothing on disk is touched. Closing the open
   folder opens the next folder in the list, or shows an empty library with an Open folder
   button when none are left.
@@ -247,11 +248,13 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
   `CopyMetadata` stays unbound until then.
 - **Apply template** (⌘T, and an "Apply" button beside the template name in the metadata
   sidebar's IPTC header): applies the active template at once to every selected photo, with
-  codes and variables expanded per photo, in the mode last chosen in the picker (Replace or
-  Fill empty, default Replace). No dialog; one undo step, with the same toast as paste. The
-  right-click menu's "Apply template" does the same. **Clicking the template name** opens the
-  picker (saved and recent templates, Photo Mechanic `.xmp` or TOML, the mode switch, Browse…)
-  only to *choose* the active template: choosing applies nothing. With no active template the
+  codes and variables expanded per photo. The template alone decides, as in Photo Mechanic: the
+  fields it ticks are set, each in its own mode from the template editor (Replace unless set
+  otherwise), and the rest are untouched. No dialog; one undo step, with the same toast as
+  paste. The right-click menu's "Apply template", the editor's Apply, ingest and uploads follow
+  the same rule. **Clicking the template name** opens the picker (saved and recent templates,
+  Photo Mechanic `.xmp` or TOML, Browse…) only to *choose* the active template: choosing
+  applies nothing. With no active template the
   row reads "No template", and Apply, ⌘T and the menu entry (shown as "Apply template…") open
   the picker, and picking one applies it once and makes it active. The active template is the
   one used for `≠ template` marks and is the same template the ingest sheet applies: one
@@ -351,9 +354,9 @@ Port logic into idiomatic Rust; don't copy its architecture.
   (`8BIM` 0x0404) for JPEG APP13.
 - JPEG embedding: rewrite APP1 (XMP) and APP13 (IIM) segments, preferably as a streaming
   transform (`reader -> writer`) so ingest can apply it while copying.
-- Templates: `MetadataFields` values plus a per-field mode (replace / append / leave). Variables
-  such as `{filename}`, `{filenamebase}`, `{camera}`, `{serial}`, `{date:%Y-%m-%d}`, `{seq}`,
-  `{city}`. Templates save/load as TOML.
+- Templates: `MetadataFields` values plus a per-field mode (replace / fill empty / append); a
+  field the template leaves out is untouched. Variables such as `{filename}`, `{filenamebase}`,
+  `{camera}`, `{serial}`, `{date:%Y-%m-%d}`, `{seq}`, `{city}`. Templates save/load as TOML.
 - Code replacement: Photo Mechanic format and semantics, delimiter `=` by default (configurable);
   tab-delimited files with `code<TAB>replacement` per line; several files active at once (later
   ones override). Provide `instant_replacement(text, caret)` for as-you-type replacement and
@@ -361,8 +364,9 @@ Port logic into idiomatic Rust; don't copy its architecture.
   tokens) for blur / Ctrl+Space / templates. Port the rules from editing-experiment's
   `packages/metadata/src/code-replacement-tokens.ts` and `variables.ts` (see "Caption and
   keyword editing").
-- Import Photo Mechanic `.XMP` metadata templates (editing-experiment's `template.ts` shows how),
-  with Replace or Fill-empty mode.
+- Import Photo Mechanic `.XMP` metadata templates (editing-experiment's `template.ts` shows how).
+  Every field replaces unless Cull saved per-field modes in the file (`cull:FieldModes`);
+  `cull meta apply-template --mode` picks another mode for a file without them.
 - Copy/paste: given source fields, a per-field mask and a mode, produce the result for a target.
 - `cull meta read|write|apply-template|expand` subcommands.
 - If `exiftool` is installed, tests use it as an oracle for round trips; skip those tests when

@@ -288,7 +288,13 @@ fn template_marks_reach_the_sidecar_through_an_explicit_set() {
 
 #[test]
 fn load_template_dispatches_on_the_xmp_extension_and_keeps_toml_working() {
-    let template = load_template(&fixture_path(), FieldMode::FillEmpty).unwrap();
+    let template = load_template(&fixture_path()).unwrap();
+    assert!(
+        template
+            .entries
+            .iter()
+            .all(|entry| entry.mode == FieldMode::Replace)
+    );
     assert_eq!(
         entry_text(&template, FieldName::City).as_deref(),
         Some("Degerfors")
@@ -304,7 +310,7 @@ fn load_template_dispatches_on_the_xmp_extension_and_keeps_toml_working() {
         FieldMode::Replace,
     );
     std::fs::write(&toml_path, toml_template.to_toml().unwrap()).unwrap();
-    let loaded = load_template(&toml_path, FieldMode::Replace).unwrap();
+    let loaded = load_template(&toml_path).unwrap();
     assert_eq!(loaded, toml_template);
 }
 

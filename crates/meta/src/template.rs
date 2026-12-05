@@ -158,9 +158,9 @@ pub fn load_template_file(path: &Path) -> Result<MetadataTemplate> {
     })
 }
 
-pub fn load_template(path: &Path, mode: FieldMode) -> Result<MetadataTemplate> {
+pub fn load_template(path: &Path) -> Result<MetadataTemplate> {
     if is_xmp_path(path) {
-        import_photomechanic_template(path, mode)
+        import_photomechanic_template(path, FieldMode::Replace)
     } else {
         load_template_file(path)
     }

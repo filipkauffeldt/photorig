@@ -12,10 +12,14 @@ use super::plan::{Content, PlannedFile};
 use super::prepare::{discard, prepare_file};
 
 fn template_setting_the_creator(folder: &Path) -> TemplateUse {
+    template_setting(folder, FieldMode::Replace)
+}
+
+fn template_setting(folder: &Path, mode: FieldMode) -> TemplateUse {
     let template = MetadataTemplate {
         entries: vec![TemplateEntry {
             field: FieldName::Creator,
-            mode: FieldMode::Replace,
+            mode,
             value: TemplateValue::Text("Jane Doe".into()),
         }],
         ..MetadataTemplate::default()
@@ -24,7 +28,6 @@ fn template_setting_the_creator(folder: &Path) -> TemplateUse {
     std::fs::write(&path, template.to_toml().unwrap()).unwrap();
     TemplateUse {
         path,
-        mode: FieldMode::Replace,
         expansion: ExpansionContext::default(),
         codes: Arc::new(CodeReplacementSet::empty(None)),
     }
@@ -76,6 +79,29 @@ fn the_template_is_applied_to_the_copy_and_the_original_stays_as_it_was() {
     assert_eq!(creator_of(&original), None);
     discard(&prepared);
     assert!(!prepared.local_path.exists());
+}
+
+#[test]
+fn a_sent_copy_keeps_what_a_fill_empty_field_of_the_template_finds_filled() {
+    let folder = tempfile::tempdir().unwrap();
+    let original = jpeg_in(folder.path());
+    let mut existing = PhotoMetadata::default();
+    existing.fields.creator = Some("Alex Example".into());
+    write_photo_metadata(&original, &existing).unwrap();
+    let template = template_setting(folder.path(), FieldMode::FillEmpty);
+
+    let prepared = prepare_file(&planned(
+        original,
+        Content::TemplatedCopy(template),
+        "a.jpg",
+    ))
+    .unwrap();
+
+    assert_eq!(
+        creator_of(&prepared.local_path).as_deref(),
+        Some("Alex Example")
+    );
+    discard(&prepared);
 }
 
 #[test]

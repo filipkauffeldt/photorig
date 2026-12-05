@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use cull_meta::{FieldMode, FieldName, FieldSelection};
+use cull_meta::{FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::folder_identity::{
@@ -25,7 +25,6 @@ pub(crate) struct Settings {
     pub(crate) caption_start: CaptionStartRules,
     pub(crate) copy_fields: CopyFields,
     pub(crate) recent_templates: Vec<PathBuf>,
-    pub(crate) apply_mode: ApplyMode,
     pub(crate) recent_folders: Vec<PathBuf>,
     pub(crate) folders_by_recency: Vec<PathBuf>,
     #[serde(rename = "last_opened_folder", skip_serializing)]
@@ -43,23 +42,6 @@ pub(crate) struct UploadPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) last_destination: Option<String>,
     pub(crate) options: BTreeMap<String, SendOptions>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ApplyMode {
-    #[default]
-    Replace,
-    FillEmpty,
-}
-
-impl ApplyMode {
-    pub(crate) fn field_mode(self) -> FieldMode {
-        match self {
-            ApplyMode::Replace => FieldMode::Replace,
-            ApplyMode::FillEmpty => FieldMode::FillEmpty,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

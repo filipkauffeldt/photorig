@@ -1,10 +1,9 @@
-use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, SegmentedControl};
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant};
 
-use crate::settings::ApplyMode;
 use crate::state::{EditorStep, State, TemplateChoice, TemplatePickerPurpose, TemplateSource};
 use crate::template_name::template_name;
-use crate::theme::{self, colors, kit, size, space, type_};
+use crate::theme::{colors, kit, size, space, type_};
 
 const MOST_ROWS_SHOWN: usize = 8;
 
@@ -24,23 +23,6 @@ pub(super) fn template_dialog(state: &State) -> El {
 }
 
 fn title_row(state: &State) -> El {
-    let selected = match state.settings.apply_mode {
-        ApplyMode::Replace => 0,
-        ApplyMode::FillEmpty => 1,
-    };
-    let mode = SegmentedControl::new(&["Replace", "Fill empty"], Some(selected))
-        .label("Mode")
-        .fit()
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            let mode = match picked {
-                0 => ApplyMode::Replace,
-                _ => ApplyMode::FillEmpty,
-            };
-            state.set_apply_mode(mode);
-        })
-        .build(theme::segmented_kit())
-        .key("apply-mode");
     let title = match state.template_picker_purpose {
         TemplatePickerPurpose::ChooseActive => "Choose template",
         TemplatePickerPurpose::ApplyOnce => "Apply template",
@@ -50,8 +32,6 @@ fn title_row(state: &State) -> El {
         .h(size::SETTINGS_ROW)
         .center_y()
         .child(text(title).font(type_::TITLE).color(colors().text))
-        .child(spacer())
-        .child(mode)
 }
 
 fn choices(state: &State) -> El {

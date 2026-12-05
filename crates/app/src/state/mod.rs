@@ -101,9 +101,7 @@ pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};
-pub(crate) use template_picker::{
-    TemplateChoice, TemplatePickerPurpose, TemplateSource, with_every_entry_in,
-};
+pub(crate) use template_picker::{TemplateChoice, TemplatePickerPurpose, TemplateSource};
 pub(crate) use toast::Toast;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 

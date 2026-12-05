@@ -261,7 +261,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("agency.xmp");
         std::fs::write(&path, packet).unwrap();
-        cull_meta::load_template(&path, FieldMode::Replace).unwrap()
+        cull_meta::load_template(&path).unwrap()
     }
 
     fn read_sidecar(output: &MetadataOutput) -> PhotoMetadata {

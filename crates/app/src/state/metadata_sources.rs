@@ -45,7 +45,7 @@ impl State {
         let Some(template_file) = self.settings.metadata_template.clone() else {
             return self.shows_sample_content.then(sample_template);
         };
-        match load_template(&template_file, FieldMode::Replace) {
+        match load_template(&template_file) {
             Ok(template) => Some(template),
             Err(error) => {
                 self.report_problem("Unreadable template", &error);
