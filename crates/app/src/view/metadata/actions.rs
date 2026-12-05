@@ -1,5 +1,5 @@
 use cull_core::Action;
-use rune::{Color, El, Tx, el, icon, row, text};
+use rune::{Color, El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;
 
@@ -7,7 +7,7 @@ use crate::state::State;
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn template_header(state: &State) -> El {
+fn template_header(state: &State) -> El {
     let name = match &state.settings.metadata_template {
         Some(path) => (template_name(path), colors().muted),
         None => ("No template".to_owned(), colors().dim),
@@ -64,11 +64,8 @@ fn template_name_button(name: String, color: Color) -> El {
 pub(super) fn action_bar(state: &State) -> El {
     let paste =
         action_button("Paste", Action::PasteMetadata).disabled(state.copied_metadata.is_none());
-    row()
-        .key("metadata-actions")
+    let buttons = row()
         .w_full()
-        .px(space::XL)
-        .py(space::L)
         .gap(space::M)
         .center_y()
         .child(split_copy_button())
@@ -77,7 +74,15 @@ pub(super) fn action_bar(state: &State) -> El {
             action_button("Previous", Action::PastePreviousMetadata)
                 .build(kit())
                 .key("previous-metadata"),
-        )
+        );
+    col()
+        .key("metadata-actions")
+        .w_full()
+        .px(space::XL)
+        .py(space::L)
+        .gap(space::M)
+        .child(template_header(state))
+        .child(buttons)
 }
 
 fn action_button(label: &'static str, action: Action) -> Button {

@@ -2,7 +2,7 @@ use rune::{El, Tx, col, icon, row, text};
 use rune_theme_opencode::icons;
 
 use super::Panel;
-use super::fields::{labelled_field, template_mark};
+use super::fields::labelled_field;
 use crate::metadata::{Field, FoldedGroup, Shared};
 use crate::state::State;
 use crate::theme::{colors, size, space, type_};
@@ -29,10 +29,6 @@ fn header(panel: &Panel, group: FoldedGroup, open: bool) -> El {
         true => &icons::CHEVRON_DOWN,
         false => &icons::CHEVRON_RIGHT,
     };
-    let differs = group
-        .fields()
-        .iter()
-        .any(|&field| panel.template_value_where_different(field).is_some());
     let summary = (!open)
         .then(|| set_values(panel, group.fields()))
         .map(|values| {
@@ -57,7 +53,6 @@ fn header(panel: &Panel, group: FoldedGroup, open: bool) -> El {
                 .font(type_::SECONDARY)
                 .color(colors().muted),
         )
-        .children(differs.then(template_mark))
         .children(summary)
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();

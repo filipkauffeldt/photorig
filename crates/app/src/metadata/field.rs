@@ -55,15 +55,6 @@ pub(crate) fn set_field_from_text(field: Field, metadata: &mut MetadataFields, t
     fields::set(metadata, field, value);
 }
 
-pub(crate) fn differs_from_template(
-    field: Field,
-    metadata: &MetadataFields,
-    template: &MetadataFields,
-) -> bool {
-    let expected = field_text(field, template);
-    !expected.is_empty() && field_text(field, metadata) != expected
-}
-
 pub(crate) fn search_text_of(metadata: &MetadataFields) -> String {
     let caption = metadata.description.as_deref().unwrap_or_default();
     let keywords = metadata.keywords.join("\n");
@@ -126,21 +117,5 @@ mod tests {
         };
 
         assert_eq!(search_text_of(&metadata), "away fans\nderby\nteam bus");
-    }
-
-    #[test]
-    fn differs_from_a_template_only_where_the_template_sets_a_value() {
-        let template = MetadataFields {
-            city: Some("Dresden".into()),
-            ..MetadataFields::default()
-        };
-        let metadata = MetadataFields {
-            city: Some("Leipzig".into()),
-            country: Some("Germany".into()),
-            ..MetadataFields::default()
-        };
-
-        assert!(differs_from_template(Field::City, &metadata, &template));
-        assert!(!differs_from_template(Field::Country, &metadata, &template));
     }
 }

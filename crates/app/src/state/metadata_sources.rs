@@ -1,13 +1,12 @@
 use std::path::PathBuf;
 
-use cull_core::{ImageId, MetadataFields};
+use cull_core::ImageId;
 use cull_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::State;
 use crate::metadata::{
-    CodeTables, EditedPhotos, FoldedGroup, MarkScan, Marks, MemoryStore, ScannedPhoto,
-    SidecarStore, template_fields_that_do_not_depend_on_the_ingest,
+    CodeTables, EditedPhotos, FoldedGroup, MarkScan, Marks, MemoryStore, ScannedPhoto, SidecarStore,
 };
 use crate::sample;
 use crate::shooting_info::read_shooting_info;
@@ -38,7 +37,6 @@ impl State {
         self.codes = CodeTables::from_files(self.settings.code_replacement_files.clone());
         self.reload_code_tables();
         self.template = self.configured_template();
-        self.expand_template_for_open_photos();
     }
 
     fn configured_template(&mut self) -> Option<MetadataTemplate> {
@@ -51,16 +49,6 @@ impl State {
                 self.report_problem("Unreadable template", &error);
                 None
             }
-        }
-    }
-
-    fn expand_template_for_open_photos(&mut self) {
-        self.template_values.clear();
-        let open: Vec<usize> = (0..self.records.len())
-            .filter(|&index| self.metadata.is_open(self.records[index].id))
-            .collect();
-        for index in open {
-            self.expand_template_for(index);
         }
     }
 
@@ -138,7 +126,6 @@ impl State {
         if let Some(marks) = self.metadata.marks(photo) {
             self.show_marks_read_from_disk(photo, marks);
         }
-        self.expand_template_for(index);
         Some(photo)
     }
 
@@ -155,16 +142,11 @@ impl State {
         self.metadata.save_marks(record.id, marks);
     }
 
-    pub(crate) fn template_values_of(&self, photo: ImageId) -> Option<&MetadataFields> {
-        self.template_values.get(&photo)
-    }
-
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
         self.save_before_closing();
         self.inspector = Default::default();
         self.toast = None;
         self.mark_scan = None;
-        self.template_values.clear();
         self.shooting_info.clear();
         self.histograms.clear();
     }
@@ -208,22 +190,6 @@ impl State {
             record.tagged = marks.tagged;
             self.counts_stale = true;
         }
-    }
-
-    fn expand_template_for(&mut self, index: usize) {
-        let (Some(template), Some(record)) = (&self.template, self.records.get(index)) else {
-            return;
-        };
-        let Some(fields) = self.metadata.fields(record.id) else {
-            return;
-        };
-        let expected = template_fields_that_do_not_depend_on_the_ingest(
-            template,
-            self.codes.set(),
-            record,
-            fields,
-        );
-        self.template_values.insert(record.id, expected);
     }
 
     fn read_shooting_info_of(&mut self, index: usize) {
