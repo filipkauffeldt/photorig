@@ -150,7 +150,7 @@ pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
             "Remove from list",
             |state, transaction| {
                 transaction.instant();
-                state.remove_folder_menu_target_from_list();
+                state.remove_folder_menu_target_from_list(transaction);
             },
         ));
     if let Some(removed) = state.folders_removed_with_the_subfolders_of_the_menu_target() {

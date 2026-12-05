@@ -725,3 +725,14 @@ fn reveal_in_the_folder_menu_shows_the_folder_of_that_row() {
     assert_eq!(revealed, [shoot.path(PARENT)]);
     assert!(!app.shows("folder-menu-reveal"));
 }
+
+#[test]
+fn remove_from_list_on_the_open_folder_opens_the_next_one_like_its_close_button() {
+    let (shoot, mut app) = degerfors_with_export_open();
+
+    app.open_menu_of("folder1");
+    app.click("folder-menu-remove");
+
+    assert_eq!(app.listed_paths(), [shoot.path(PARENT)]);
+    assert_eq!(app.state().folder.path, Some(shoot.path(PARENT)));
+}

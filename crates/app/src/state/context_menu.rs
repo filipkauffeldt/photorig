@@ -99,13 +99,11 @@ impl State {
         }
     }
 
-    pub(crate) fn remove_folder_menu_target_from_list(&mut self) {
+    pub(crate) fn remove_folder_menu_target_from_list(&mut self, transaction: &mut Tx) {
         let Some(folder) = self.take_folder_menu_target() else {
             return;
         };
-        self.settings.forget_folder(&folder.path);
-        self.save_settings();
-        self.refresh_recent_folders();
+        self.close_folder(&folder.path, transaction);
     }
 
     pub(crate) fn folders_removed_with_the_subfolders_of_the_menu_target(&self) -> Option<usize> {
@@ -148,7 +146,7 @@ mod tests {
         state.refresh_recent_folders();
 
         state.open_folder_menu(1, rune::PointerPress { x: 10.0, y: 10.0 });
-        state.remove_folder_menu_target_from_list();
+        state.remove_folder_menu_target_from_list(&mut rune::Tx::default());
 
         assert_eq!(
             state.settings.recent_folders,
