@@ -1,12 +1,20 @@
 use cull_core::{ColorLabel, ImageId};
-use rune::{El, Icon, TextStyle, el, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, el, icon, row, text};
 use rune_theme_opencode::icons;
 
 use crate::state::{State, UploadMark};
 use crate::theme::{self, colors, size, type_};
 pub(super) use crate::view_text::grouped_thousands;
 
-const MOST_STARS: u8 = 5;
+pub(super) const MOST_STARS: u8 = 5;
+
+pub(super) const LABELS: [ColorLabel; 5] = [
+    ColorLabel::Red,
+    ColorLabel::Yellow,
+    ColorLabel::Green,
+    ColorLabel::Blue,
+    ColorLabel::Purple,
+];
 
 pub(super) static SPEAKER: Icon = Icon {
     name: "speaker",
@@ -20,6 +28,24 @@ pub(super) fn speaker_mark(side: f32) -> El {
 
 pub(super) fn cover() -> El {
     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+}
+
+pub(super) fn mark_button(
+    key: String,
+    label: String,
+    choose: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    el().key(key)
+        .h(size::MENU_SWATCH)
+        .radius(size::MENU_SWATCH_RADIUS)
+        .center()
+        .role("button")
+        .label(label)
+        .hover_fill(colors().hover)
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            choose(state, transaction);
+        })
 }
 
 pub(super) fn label_dot(label: ColorLabel) -> El {

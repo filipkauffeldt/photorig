@@ -109,7 +109,7 @@ pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, U
 pub(crate) use capture_time_shift::CaptureTimeHistory;
 pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
-pub(crate) use marking::Mark;
+pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
 pub(crate) use zoom::{Zoom, ZoomStep};

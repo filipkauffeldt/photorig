@@ -20,6 +20,7 @@ pub(crate) struct Inspector {
     typing: Option<TypingSession>,
     focused: Option<Field>,
     unresolved: BTreeMap<Field, Vec<String>>,
+    hovered_star: Option<u8>,
 }
 
 impl Default for Inspector {
@@ -32,11 +33,24 @@ impl Default for Inspector {
             typing: None,
             focused: None,
             unresolved: BTreeMap::new(),
+            hovered_star: None,
         }
     }
 }
 
 impl Inspector {
+    pub(crate) fn hovered_star(&self) -> Option<u8> {
+        self.hovered_star
+    }
+
+    pub(crate) fn note_star_hover(&mut self, star: u8, inside: bool) {
+        match inside {
+            true => self.hovered_star = Some(star),
+            false if self.hovered_star == Some(star) => self.hovered_star = None,
+            false => {}
+        }
+    }
+
     pub(crate) fn editor(&self, field: Field) -> &FieldEditor {
         self.editors.get(&field).expect("every field has an editor")
     }

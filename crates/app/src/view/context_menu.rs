@@ -2,7 +2,7 @@ use cull_core::{Action, ColorLabel, Rating};
 use rune::{El, Tx, el, row, text};
 use rune_kit::{Menu, MenuItem};
 
-use crate::state::{EditorStep, Mark, State};
+use crate::state::{AutoAdvance, EditorStep, Mark, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
@@ -299,7 +299,11 @@ fn rating_swatch(shared: Option<Rating>, rating: u8) -> El {
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_photo_menu();
-            state.mark(Mark::Rate(Rating(rating)), transaction);
+            state.mark(
+                Mark::Rate(Rating(rating)),
+                AutoAdvance::FollowsSetting,
+                transaction,
+            );
         })
         .child(text(shown).font(type_::MONO).color(ink))
 }
@@ -339,7 +343,11 @@ fn label_swatch(shared: Option<ColorLabel>, label: ColorLabel) -> El {
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_photo_menu();
-            state.mark(Mark::ToggleLabel(label), transaction);
+            state.mark(
+                Mark::ToggleLabel(label),
+                AutoAdvance::FollowsSetting,
+                transaction,
+            );
         })
         .child(dot);
     match shared == Some(label) {
@@ -362,7 +370,7 @@ fn clear_label_swatch(shared: Option<ColorLabel>) -> El {
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_photo_menu();
-            state.mark(Mark::ClearLabel, transaction);
+            state.mark(Mark::ClearLabel, AutoAdvance::FollowsSetting, transaction);
         })
         .child(text("·").font(type_::MONO).color(ink))
 }

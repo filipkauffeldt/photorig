@@ -6,9 +6,17 @@ use super::{State, ViewMode};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
     ToggleTag,
+    Tag,
     Rate(Rating),
     ToggleLabel(ColorLabel),
+    Label(ColorLabel),
     ClearLabel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoAdvance {
+    FollowsSetting,
+    Suppressed,
 }
 
 impl Mark {
@@ -27,6 +35,12 @@ impl Mark {
             Action::LabelBlue => Self::ToggleLabel(ColorLabel::Blue),
             Action::LabelPurple => Self::ToggleLabel(ColorLabel::Purple),
             Action::LabelClear => Self::ClearLabel,
+            Action::SetTag => Self::Tag,
+            Action::SetLabelRed => Self::Label(ColorLabel::Red),
+            Action::SetLabelYellow => Self::Label(ColorLabel::Yellow),
+            Action::SetLabelGreen => Self::Label(ColorLabel::Green),
+            Action::SetLabelBlue => Self::Label(ColorLabel::Blue),
+            Action::SetLabelPurple => Self::Label(ColorLabel::Purple),
             _ => return None,
         };
         Some(mark)
@@ -42,14 +56,16 @@ fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark: Mark) {
     };
     let label = match mark {
         Mark::ToggleLabel(label) => (!all_share_label(label)).then_some(label),
+        Mark::Label(label) => Some(label),
         _ => None,
     };
     for &index in targets {
         let record = &mut records[index];
         match mark {
             Mark::ToggleTag => record.tagged = !all_tagged,
+            Mark::Tag => record.tagged = true,
             Mark::Rate(rating) => record.rating = rating,
-            Mark::ToggleLabel(_) | Mark::ClearLabel => record.label = label,
+            Mark::ToggleLabel(_) | Mark::Label(_) | Mark::ClearLabel => record.label = label,
         }
     }
 }
@@ -64,18 +80,23 @@ impl State {
         }
     }
 
-    pub(crate) fn mark(&mut self, mark: Mark, transaction: &mut Tx) {
+    pub(crate) fn mark(&mut self, mark: Mark, advance: AutoAdvance, transaction: &mut Tx) {
         let targets = self.action_targets();
         for &index in &targets {
             self.open_metadata(index);
         }
-        let advance_to = self.auto_advance_target(&targets);
+        let advance_to = match advance {
+            AutoAdvance::FollowsSetting => self.auto_advance_target(&targets),
+            AutoAdvance::Suppressed => None,
+        };
+        let tags_photos = matches!(mark, Mark::ToggleTag | Mark::Tag)
+            && targets.iter().any(|&index| !self.records[index].tagged);
         apply_to_each(&mut self.records, &targets, mark);
         for &index in &targets {
             self.save_marks_of(index);
         }
         self.refresh_counts();
-        if mark == Mark::ToggleTag {
+        if tags_photos {
             self.auto_send_newly_tagged(&targets);
         }
         if let Some(next) = advance_to {
@@ -123,6 +144,22 @@ mod tests {
         assert!(records[0].tagged && records[1].tagged && !records[2].tagged);
         apply_to_each(&mut records, &[0, 1], Mark::ToggleTag);
         assert!(!records[0].tagged && !records[1].tagged);
+    }
+
+    #[test]
+    fn setting_a_tag_or_label_keeps_it_on_targets_that_already_have_it() {
+        let mut records = three_records();
+        records[0].tagged = true;
+        records[0].label = Some(ColorLabel::Red);
+        let red = Mark::Label(ColorLabel::Red);
+
+        apply_to_each(&mut records, &[0], Mark::Tag);
+        apply_to_each(&mut records, &[0], red);
+
+        assert_eq!(
+            (records[0].tagged, records[0].label),
+            (true, Some(ColorLabel::Red))
+        );
     }
 
     #[test]

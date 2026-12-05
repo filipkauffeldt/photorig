@@ -1,20 +1,29 @@
 use cull_core::Action;
 use rune::Tx;
 
-use super::marking::Mark;
+use super::marking::{AutoAdvance, Mark};
 use super::{Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
 use crate::facts::read_capture_facts;
 use crate::{ingest, upload};
 
 impl State {
     pub(crate) fn apply(&mut self, action: Action, transaction: &mut Tx) -> bool {
+        self.apply_advancing(action, AutoAdvance::FollowsSetting, transaction)
+    }
+
+    pub(crate) fn apply_advancing(
+        &mut self,
+        action: Action,
+        advance: AutoAdvance,
+        transaction: &mut Tx,
+    ) -> bool {
         if !self.has_photos() && needs_photos(action) {
             return false;
         }
         self.leave_the_cursor_to_the_user();
         match self.apply_window_action(action, transaction) {
             Some(handled) => handled,
-            None => self.apply_photo_action(action, transaction),
+            None => self.apply_photo_action(action, advance, transaction),
         }
     }
 
@@ -50,7 +59,12 @@ impl State {
         Some(true)
     }
 
-    fn apply_photo_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
+    fn apply_photo_action(
+        &mut self,
+        action: Action,
+        advance: AutoAdvance,
+        transaction: &mut Tx,
+    ) -> bool {
         if let Some(handled) = self.undo_or_redo_capture_time(action, transaction) {
             return handled;
         }
@@ -71,7 +85,7 @@ impl State {
             return false;
         }
         if let Some(mark) = Mark::from_action(action) {
-            self.mark(mark, transaction);
+            self.mark(mark, advance, transaction);
             return true;
         }
         match action {

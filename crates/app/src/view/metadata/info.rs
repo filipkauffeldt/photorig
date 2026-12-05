@@ -3,8 +3,9 @@ use rune::{El, Icon, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
-use super::super::marks::{grouped_thousands, label_dot, rating_stars, tag_square};
+use super::super::marks::grouped_thousands;
 use super::histogram::histogram_row;
+use super::marks_row::{Marks, marks_row};
 use crate::metadata::{Shared, shared};
 use crate::shooting_info::{ShootingInfo, camera_clock_note, taken_text};
 use crate::state::State;
@@ -58,7 +59,7 @@ pub(super) fn info_rows(state: &State) -> El {
             "Focal",
             shared_value(&infos, |info| info.shooting.focal_length_summary()),
         ))
-        .child(info_row("Rating", marks_value(&selected)))
+        .child(info_row("Rating", marks_value(state, &selected)))
         .children(histogram_row(state))
         .children(voice_memo_row(state))
 }
@@ -174,20 +175,10 @@ fn taken_range(first: &str, last: &str) -> String {
     }
 }
 
-fn marks_value(selected: &[&ImageRecord]) -> El {
-    let marks = shared(
-        selected
-            .iter()
-            .map(|record| Some((record.rating, record.label, record.tagged))),
-    );
+fn marks_value(state: &State, selected: &[&ImageRecord]) -> El {
+    let marks = shared(selected.iter().map(|record| Some(Marks::of(record))));
     match marks {
-        Shared::Same(Some((rating, label, tagged))) => row()
-            .gap(space::M)
-            .center_y()
-            .child(rating_stars(rating.0))
-            .children(label.map(label_dot))
-            .child(tag_square(tagged)),
         Shared::Same(None) => value_text(String::new()),
-        Shared::Differs => differs_text(),
+        marks => marks_row(marks, state.inspector.hovered_star()),
     }
 }

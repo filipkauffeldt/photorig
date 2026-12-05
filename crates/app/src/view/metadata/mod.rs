@@ -4,6 +4,7 @@ mod group;
 mod histogram;
 mod info;
 mod keywords;
+mod marks_row;
 
 use cull_core::{ImageId, MetadataFields};
 use rune::{El, ScrollSpec, col};
