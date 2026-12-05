@@ -18,6 +18,7 @@ mod folder_nesting;
 mod folder_opening;
 mod folder_switcher;
 mod grid;
+mod header;
 mod histograms;
 mod ingest_messages;
 mod ingest_sheet;
@@ -133,6 +134,7 @@ pub(crate) struct State {
     pub(crate) grid: GridViewport,
     pub(crate) loupe: Loupe,
     pub(crate) stage_size: [f32; 2],
+    header_width: f32,
     pub(crate) loader: Arc<Loader>,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
@@ -202,6 +204,7 @@ impl State {
             grid: GridViewport::new(width_beside_panels),
             loupe: Loupe::default(),
             stage_size: [width_beside_panels, 600.0],
+            header_width: window_width - size::SIDEBAR - size::INSET,
             loader,
             thumbnails: ThumbnailCache::default(),
             keymap_problems: keys.problems.clone(),

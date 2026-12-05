@@ -238,7 +238,7 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
     assert_eq!(with_five.len(), typed.len() + 1);
 }
 
-fn set_headline_and_city(app: &mut Harness, index: usize, headline: &str, city: &str) {
+pub(super) fn set_headline_and_city(app: &mut Harness, index: usize, headline: &str, city: &str) {
     let photo = app.state().records[index].id;
     let (headline, city) = (headline.to_owned(), city.to_owned());
     app.runtime.update(move |state, _| {
@@ -249,7 +249,7 @@ fn set_headline_and_city(app: &mut Harness, index: usize, headline: &str, city: 
     app.settle();
 }
 
-fn fields_of(app: &Harness, index: usize) -> cull_core::MetadataFields {
+pub(super) fn fields_of(app: &Harness, index: usize) -> cull_core::MetadataFields {
     let photo = app.state().records[index].id;
     app.state().metadata.fields(photo).unwrap().clone()
 }
