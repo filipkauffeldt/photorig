@@ -44,6 +44,16 @@ impl Run {
             .collect()
     }
 
+    fn failed_files(&self) -> Vec<(String, String)> {
+        self.events
+            .iter()
+            .filter_map(|event| match event {
+                IngestEvent::FileFailed { name, error, .. } => Some((name.clone(), error.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn totals(&self) -> (u32, u32, u32) {
         self.summaries.iter().fold((0, 0, 0), |totals, summary| {
             (
@@ -985,15 +995,10 @@ fn a_photo_is_copied_when_its_voice_memo_cannot_be_read_and_the_memo_is_reported
             .iter()
             .all(|record| record.voice_memo.is_none())
     );
-    let failures: Vec<&String> = run
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            IngestEvent::FileFailed { error, .. } => Some(error),
-            _ => None,
-        })
-        .collect();
-    assert!(failures.len() == 1 && failures[0].contains("_DSC0001.WAV"));
+    let failures = run.failed_files();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].0, "_DSC0001.WAV");
+    assert!(failures[0].1.contains("_DSC0001.WAV"));
 
     fs::set_permissions(&memo, fs::Permissions::from_mode(0o644)).unwrap();
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
@@ -1003,6 +1008,33 @@ fn a_photo_is_copied_when_its_voice_memo_cannot_be_read_and_the_memo_is_reported
         .into_keys()
         .collect();
     assert_eq!(names, ["_DSC0001.NEF", "_DSC0001.WAV", "_DSC0002.NEF"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn every_file_that_fails_is_reported_by_its_name_with_the_reason() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let card = make_card(root.path(), "A", "_DSC", 2, 1000);
+    let clip = card.join("DCIM/100NCZ_6/_DSC0009.MOV");
+    write_file(&clip, b"clip");
+    for unreadable in ["_DSC0002.NEF", "_DSC0009.MOV"] {
+        let path = card.join("DCIM/100NCZ_6").join(unreadable);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+
+    let run = ingest(plan_in(root.path()), vec![open(&card)]);
+
+    let failures = run.failed_files();
+    let names: Vec<&str> = failures.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["_DSC0002.NEF", "_DSC0009.MOV"]);
+    for (name, reason) in &failures {
+        assert!(
+            reason.starts_with("cannot read ") && reason.contains(name.as_str()),
+            "{reason}"
+        );
+    }
 }
 
 #[test]

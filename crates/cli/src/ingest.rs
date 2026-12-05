@@ -251,7 +251,9 @@ fn describe_event(
             let name = names.get(&id).map_or("?", String::as_str);
             (card, format!("skipped   {name}: {reason}"))
         }
-        IngestEvent::FileFailed { card, id, error } => {
+        IngestEvent::FileFailed {
+            card, id, error, ..
+        } => {
             let line = match names.get(&id) {
                 Some(name) => format!("FAILED    {name}: {error}"),
                 None => format!("FAILED    {error}"),

@@ -1,4 +1,5 @@
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,7 @@ pub(crate) struct PhotoBytes {
 
 pub(crate) struct UnreadVoiceMemo {
     pub(crate) id: ImageId,
+    pub(crate) source: PathBuf,
     pub(crate) shot_without_it: PendingShot,
     pub(crate) failure: IngestError,
 }
@@ -81,7 +83,7 @@ fn read_photo_and_its_attachments(pending: &PendingShot) -> Result<PhotoBytes, I
         match attempt {
             Ok(bytes) => per_file.push(bytes),
             Err(failure) if file.kind == FileKind::VoiceMemo && !was_card_removed(&failure) => {
-                let left_out = leave_out_voice_memo(pending, position, failure);
+                let left_out = leave_out_voice_memo(pending, position, &file.path, failure);
                 unread_voice_memo = Some(Box::new(left_out));
             }
             Err(failure) => return Err(failure),
@@ -97,6 +99,7 @@ fn read_photo_and_its_attachments(pending: &PendingShot) -> Result<PhotoBytes, I
 fn leave_out_voice_memo(
     pending: &PendingShot,
     position_among_files: usize,
+    source: &Path,
     failure: IngestError,
 ) -> UnreadVoiceMemo {
     let mut shot_without_it = pending.clone();
@@ -104,6 +107,7 @@ fn leave_out_voice_memo(
     let memo_key = shot_without_it.keys.remove(position_among_files);
     UnreadVoiceMemo {
         id: image_id(&memo_key),
+        source: source.to_owned(),
         shot_without_it,
         failure,
     }

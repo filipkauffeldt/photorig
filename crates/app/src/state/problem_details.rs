@@ -2,7 +2,7 @@ use cull_core::CardId;
 use cull_transfer::JobId;
 
 use super::{ConnectionTest, Overlay, SettingsTab, State, UploadPhase};
-use crate::ingest::rejections_of;
+use crate::ingest::problem_details_of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProblemSource {
@@ -53,8 +53,8 @@ impl State {
 
     fn detail_of(&self, source: ProblemSource) -> Option<String> {
         match source {
-            ProblemSource::Card(card) => self.rejection_detail_in_the_card_rows(card),
-            ProblemSource::IngestSummary => self.rejections_in_the_ingest_summary(),
+            ProblemSource::Card(card) => self.problem_detail_in_the_card_rows(card),
+            ProblemSource::IngestSummary => self.problem_details_in_the_ingest_summary(),
             ProblemSource::IngestSheet => self.ingest_sheet_detail(),
             ProblemSource::UploadJob(job) => self.upload_failure_of(job),
             ProblemSource::ConnectionTest => self.connection_test_detail(),
@@ -63,17 +63,17 @@ impl State {
         }
     }
 
-    fn rejection_detail_in_the_card_rows(&self, card: CardId) -> Option<String> {
+    fn problem_detail_in_the_card_rows(&self, card: CardId) -> Option<String> {
         if self.ingest.is_idle() {
             return None;
         }
         let run = self.ingest.runs.iter().find(|run| run.card == card)?;
-        run.rejection()?.detail.clone()
+        run.problem_details()
     }
 
-    fn rejections_in_the_ingest_summary(&self) -> Option<String> {
+    fn problem_details_in_the_ingest_summary(&self) -> Option<String> {
         match self.ingest.is_idle() {
-            true => rejections_of(&self.ingest.runs),
+            true => problem_details_of(&self.ingest.runs),
             false => None,
         }
     }

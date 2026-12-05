@@ -37,7 +37,9 @@ pub(crate) use inbox::{Inbox, IngestMessage};
 pub(crate) use landing::first_file_landing_line;
 pub(crate) use media::{Media, media_mounted_at};
 pub(crate) use order::{IngestOrder, OrderError};
-pub(crate) use runs::{CardProgress, CardRun, CardStatus, rejections_of, summary_of};
+pub(crate) use runs::{
+    CardProgress, CardRun, CardStatus, FailedFile, problem_details_of, summary_of,
+};
 pub(crate) use timing_log::TimingLog;
 
 pub(crate) struct IngestForm {
