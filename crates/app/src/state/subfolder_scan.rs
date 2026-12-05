@@ -89,6 +89,7 @@ fn attributes_hide_a_folder(attributes: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::PathBuf;
 
     use super::*;
@@ -124,6 +125,20 @@ mod tests {
         let root = tree(&["a/1.jpg", "a/b/2.NEF", "a/b/c/d/e/3.jpeg"]);
 
         assert_eq!(found_below(root.path()), ["a", "a/b", "a/b/c/d/e"]);
+    }
+
+    #[test]
+    fn stops_looking_as_soon_as_it_is_cancelled() {
+        let root = tree(&["a/1.jpg", "b/2.jpg", "c/3.jpg", "d/4.jpg"]);
+        let times_asked = Cell::new(0);
+
+        let found = folders_with_photos_below(root.path(), || {
+            times_asked.set(times_asked.get() + 1);
+            times_asked.get() > 2
+        });
+
+        assert_eq!(found, None);
+        assert_eq!(times_asked.get(), 3);
     }
 
     #[test]

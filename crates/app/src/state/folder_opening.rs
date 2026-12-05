@@ -110,17 +110,27 @@ impl State {
                     parent,
                     scan,
                     subfolders,
-                } => {
-                    self.folder_opening.scans.forget(&scan);
-                    self.list_found_subfolders(&parent, subfolders);
-                }
+                } => self.finish_subfolder_scan(&parent, &scan, subfolders),
             }
         }
         received_any
     }
 
-    pub(crate) fn list_found_subfolders(&mut self, parent: &Path, subfolders: Vec<FolderRow>) {
-        if subfolders.is_empty() || !self.settings.lists_folder(parent) {
+    fn finish_subfolder_scan(
+        &mut self,
+        parent: &Path,
+        scan: &Cancellation,
+        subfolders: Vec<FolderRow>,
+    ) {
+        if scan.is_cancelled() {
+            return;
+        }
+        self.folder_opening.scans.forget(scan);
+        self.list_found_subfolders(parent, subfolders);
+    }
+
+    fn list_found_subfolders(&mut self, parent: &Path, subfolders: Vec<FolderRow>) {
+        if subfolders.is_empty() {
             return;
         }
         let found: Vec<PathBuf> = subfolders.iter().map(|row| row.path.clone()).collect();

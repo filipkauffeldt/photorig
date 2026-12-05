@@ -14,6 +14,10 @@ impl Cancellation {
         self.0.load(Ordering::Relaxed)
     }
 
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
     fn is_the_same_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -54,11 +58,18 @@ struct RunningScan {
     cancellation: Cancellation,
 }
 
+impl Drop for RunningScan {
+    fn drop(&mut self) {
+        self.cancellation.cancel();
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RunningScans(Vec<RunningScan>);
 
 impl RunningScans {
     pub(super) fn start(&mut self, parent: &Path) -> Cancellation {
+        self.keep_only(|scanned| !same_folder(scanned, parent));
         let cancellation = Cancellation::default();
         self.0.push(RunningScan {
             parent: parent.to_owned(),
@@ -72,12 +83,23 @@ impl RunningScans {
             .retain(|scan| !scan.cancellation.is_the_same_as(ended));
     }
 
+    fn keep_only(&mut self, is_still_wanted: impl Fn(&Path) -> bool) {
+        self.0.retain(|scan| is_still_wanted(&scan.parent));
+    }
+
     fn include(&self, folder: &Path) -> bool {
         self.0.iter().any(|scan| same_folder(&scan.parent, folder))
     }
 }
 
 impl State {
+    pub(super) fn cancel_scans_of_unlisted_folders(&mut self) {
+        let settings = &self.settings;
+        self.folder_opening
+            .scans
+            .keep_only(|parent| settings.lists_folder(parent));
+    }
+
     pub(crate) fn is_scanning_subfolders_of(&self, folder: &Path) -> bool {
         self.folder_opening.scans.include(folder)
     }

@@ -83,6 +83,7 @@ impl State {
             .filter_map(|path| describe_folder(path))
             .collect();
         self.recent_folders = nested_under_open_ancestors(listed);
+        self.cancel_scans_of_unlisted_folders();
     }
 
     pub(super) fn list_recent_folders_without_recounting(&mut self, newly_counted: Vec<FolderRow>) {
