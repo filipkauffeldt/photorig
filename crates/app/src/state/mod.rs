@@ -129,6 +129,7 @@ pub(crate) struct State {
     pub(crate) records: Vec<ImageRecord>,
     pub(crate) counts: LibraryCounts,
     pub(crate) cursor: usize,
+    cursor_follows_the_first_photo: bool,
     pub(crate) view_mode: ViewMode,
     pub(crate) grid: GridViewport,
     pub(crate) loupe: Loupe,
@@ -198,6 +199,7 @@ impl State {
             records: unculled_records(items),
             counts: LibraryCounts::default(),
             cursor: 0,
+            cursor_follows_the_first_photo: true,
             view_mode: ViewMode::Grid,
             grid: GridViewport::new(width_beside_panels),
             loupe: Loupe::default(),
@@ -326,7 +328,7 @@ impl State {
         if self.placeholders.contains(index) {
             return;
         }
-        self.ingest.follows_arrivals = false;
+        self.leave_the_cursor_to_the_user();
         if self.view_mode == ViewMode::Compare {
             self.focus(index);
             return;
@@ -338,6 +340,11 @@ impl State {
         } else {
             self.select(index);
         }
+    }
+
+    pub(crate) fn leave_the_cursor_to_the_user(&mut self) {
+        self.cursor_follows_the_first_photo = false;
+        self.ingest.follows_arrivals = false;
     }
 
     pub(crate) fn extend_selection_to(&mut self, index: usize) {
@@ -446,7 +453,9 @@ impl State {
     }
 
     fn record_capture_facts(&mut self, facts: Vec<(usize, CaptureFacts)>, transaction: &mut Tx) {
-        let untouched = self.order.first() == Some(self.cursor) && self.selection.len() <= 1;
+        let untouched = self.cursor_follows_the_first_photo
+            && self.order.first() == Some(self.cursor)
+            && self.selection.len() <= 1;
         for (index, facts) in facts {
             if let Some(record) = self.records.get_mut(index) {
                 facts.apply_to(record);
@@ -469,6 +478,7 @@ impl State {
     }
 
     fn start_at_first_photo(&mut self) {
+        self.cursor_follows_the_first_photo = true;
         self.refresh_counts();
         self.order = self.current_order();
         self.cursor = self.order.first().unwrap_or(0);
@@ -547,8 +557,12 @@ fn unculled_record(index: usize, item: &Item) -> ImageRecord {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use cull_core::Action;
+    use rune::PointerPress;
+
     use super::*;
     use crate::loader::tests::synthetic_items;
+    use crate::metadata::Field;
 
     pub(crate) fn five_column_state(count: u32) -> State {
         let items = synthetic_items(count);
@@ -567,5 +581,48 @@ pub(crate) mod tests {
                 voice_memo: None,
             },
         )
+    }
+
+    fn learn_that_the_first_photo_was_taken_last(state: &mut State) {
+        state.record_capture_facts(vec![(0, synthetic_capture_facts(100))], &mut Tx::default());
+    }
+
+    #[test]
+    fn late_capture_times_take_an_untouched_cursor_to_the_new_first_photo() {
+        let mut state = five_column_state(3);
+
+        learn_that_the_first_photo_was_taken_last(&mut state);
+
+        assert_eq!(state.cursor, 1);
+    }
+
+    #[test]
+    fn late_capture_times_leave_the_cursor_on_a_photo_opened_in_single_view() {
+        let mut state = five_column_state(3);
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+
+        learn_that_the_first_photo_was_taken_last(&mut state);
+
+        assert_eq!(state.cursor, 0);
+    }
+
+    #[test]
+    fn late_capture_times_leave_the_cursor_on_the_photo_whose_field_took_focus() {
+        let mut state = five_column_state(3);
+        state.field_focus_changed(Field::Description, true);
+
+        learn_that_the_first_photo_was_taken_last(&mut state);
+
+        assert_eq!(state.cursor, 0);
+    }
+
+    #[test]
+    fn late_capture_times_leave_the_cursor_on_the_photo_whose_menu_is_open() {
+        let mut state = five_column_state(3);
+        state.open_photo_menu(0, PointerPress { x: 10.0, y: 10.0 }, &mut Tx::default());
+
+        learn_that_the_first_photo_was_taken_last(&mut state);
+
+        assert_eq!(state.cursor, 0);
     }
 }

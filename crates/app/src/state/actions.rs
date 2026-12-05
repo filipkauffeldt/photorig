@@ -11,7 +11,7 @@ impl State {
         if !self.has_photos() && needs_photos(action) {
             return false;
         }
-        self.ingest.follows_arrivals = false;
+        self.leave_the_cursor_to_the_user();
         match self.apply_window_action(action, transaction) {
             Some(handled) => handled,
             None => self.apply_photo_action(action, transaction),
