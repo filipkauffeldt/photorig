@@ -63,6 +63,10 @@ fn launch(options: Options) -> Harness {
 }
 
 fn launch_with_config(options: Options, config: TempDir) -> Harness {
+    launch_in_a_window(options, config, SIZE)
+}
+
+fn launch_in_a_window(options: Options, config: TempDir, window: (f32, f32)) -> Harness {
     memory::keep_freed_pictures_out_of_allocator_arenas();
     cull_transfer::keychain::use_in_memory_store();
     let options = Options {
@@ -71,7 +75,7 @@ fn launch_with_config(options: Options, config: TempDir) -> Harness {
     };
     let runtime = build(&options)
         .unwrap()
-        .headless_runtime(SIZE, Env::new(true, 1.0));
+        .headless_runtime(window, Env::new(true, 1.0));
     let mut harness = Harness { runtime, config };
     harness.settle();
     harness

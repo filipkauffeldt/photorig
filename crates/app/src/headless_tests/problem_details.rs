@@ -98,3 +98,50 @@ fn a_reported_problem_keeps_its_cause_behind_the_toast_icon_for_as_long_as_it_is
     }
     assert!(!app.shows("toast"));
 }
+
+fn report_an_unsaved_setting(app: &mut Harness) {
+    app.runtime.update(|state, transaction| {
+        let cause = std::io::Error::other("the disk that holds the settings was unplugged");
+        state.report_problem("Settings not saved", &cause);
+        transaction.instant();
+    });
+    app.settle();
+}
+
+#[test]
+fn a_notice_raised_over_the_copy_fields_popover_still_opens_its_details() {
+    let mut app = synthetic(5);
+    app.click("copy-fields");
+    report_an_unsaved_setting(&mut app);
+
+    app.click("toast-details");
+
+    assert!(shown_details(&app).is_some());
+    assert_eq!(app.state().overlay, Overlay::CopyFields);
+    app.press(rune::Key::Escape);
+    assert_eq!(shown_details(&app), None);
+    assert!(app.shows("copy-fields-popover"));
+}
+
+#[test]
+fn a_notice_beside_the_copy_fields_popover_covers_neither_it_nor_the_buttons_under_it() {
+    let mut app = synthetic(5);
+    app.click("copy-fields");
+
+    report_an_unsaved_setting(&mut app);
+
+    let notice = rect_of(&app, "toast");
+    for key in ["copy-fields-popover", "copy-metadata", "copy-fields"] {
+        assert!(!overlap(notice, rect_of(&app, key)), "{key}: {notice:?}");
+    }
+    assert!(notice[0] >= 0.0 && notice[1] >= 0.0);
+    assert!(notice[0] + notice[2] <= SIZE.0 && notice[1] + notice[3] <= SIZE.1);
+}
+
+fn overlap([left, top, width, height]: [f32; 4], other: [f32; 4]) -> bool {
+    let [other_left, other_top, other_width, other_height] = other;
+    left < other_left + other_width
+        && other_left < left + width
+        && top < other_top + other_height
+        && other_top < top + height
+}

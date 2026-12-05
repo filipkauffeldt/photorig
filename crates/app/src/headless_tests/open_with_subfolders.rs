@@ -1,10 +1,13 @@
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rune::{FileDialogKind, FileDialogOptions};
 
 use super::*;
 use crate::folder_dialog::{FolderChoice, FolderDialogBackend, FolderDialogError};
-use crate::state::{FolderRow, canonical};
+use crate::state::{canonical, folders_with_photos_below};
 
 const PARENT: &str = "20261129 Degerfors";
 const SHOOT: [&str; 4] = [
@@ -50,6 +53,23 @@ impl Tree {
     fn path(&self, folder: &str) -> PathBuf {
         canonical(&self.root.path().join(folder))
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cancelling {
+    StopsTheWalk,
+    ComesTooLateForTheWalk,
+}
+
+fn next_end(ends: &Receiver<ScanEnd>) -> ScanEnd {
+    ends.recv_timeout(Duration::from_secs(5))
+        .expect("the scan thread ends")
+}
+
+#[derive(Debug, PartialEq)]
+enum ScanEnd {
+    RanToTheEnd,
+    StoppedEarly,
 }
 
 fn empty_library() -> Harness {
@@ -98,7 +118,10 @@ impl Harness {
         self.state()
             .recent_folders
             .iter()
-            .map(|row| (row.label(), row.depth()))
+            .map(|row| {
+                let label = format!("{} {}", row.dim_label_prefix(), row.name);
+                (label.trim_start().to_owned(), row.depth())
+            })
             .collect()
     }
 
@@ -118,6 +141,63 @@ impl Harness {
             .resolve_file_dialog(chosen.map(Path::to_owned))
             .unwrap();
         self.settle();
+    }
+
+    fn scan_behind(&mut self, gate: &Arc<Mutex<()>>) -> Receiver<ScanEnd> {
+        self.scan_behind_a_gate(gate, Cancelling::StopsTheWalk)
+    }
+
+    fn scan_behind_a_gate(
+        &mut self,
+        gate: &Arc<Mutex<()>>,
+        cancelling: Cancelling,
+    ) -> Receiver<ScanEnd> {
+        let gate = gate.clone();
+        let (ended, ends) = mpsc::channel();
+        self.runtime.update(move |state, _| {
+            state
+                .folder_opening
+                .find_subfolders_with(move |parent, cancellation| {
+                    drop(gate.lock());
+                    let found = folders_with_photos_below(parent, || {
+                        cancelling == Cancelling::StopsTheWalk && cancellation.is_cancelled()
+                    });
+                    let end = match found {
+                        Some(_) => ScanEnd::RanToTheEnd,
+                        None => ScanEnd::StoppedEarly,
+                    };
+                    ended.send(end).ok();
+                    found
+                });
+        });
+        ends
+    }
+
+    fn open_with_subfolders(&mut self, folder: &Path) {
+        self.command_key('o');
+        self.answer_folder_dialog(Some(folder), true);
+    }
+
+    fn wait_for_the_scan_of(&mut self, parent: &Path) {
+        self.wait_until("the scan", |state| !state.is_scanning_subfolders_of(parent));
+    }
+
+    fn rects_within_the_row(&self, row: &str, label: &str) -> [[f32; 4]; 4] {
+        let whole = rect_of(self, row);
+        let label = self
+            .runtime
+            .elements()
+            .into_iter()
+            .filter(|element| element.text.as_deref() == Some(label))
+            .map(|element| element.rect)
+            .find(|[_, top, ..]| (whole[1]..whole[1] + whole[3]).contains(top))
+            .unwrap_or_else(|| panic!("no label {label:?} in {row:?}"));
+        [
+            whole,
+            label,
+            rect_of(self, "folder0-count"),
+            rect_of(self, "close-folder0"),
+        ]
     }
 
     fn toast_message(&self) -> Option<String> {
@@ -221,28 +301,6 @@ fn opening_the_same_tree_again_changes_nothing() {
     app.wait_a_moment();
 
     assert_eq!(app.listed(), shoot_rows());
-}
-
-#[test]
-fn subfolders_found_after_their_folder_was_closed_are_dropped() {
-    let tree = Tree::shoot();
-    let mut app = empty_library();
-    app.command_key('o');
-    app.answer_folder_dialog(Some(&tree.path(PARENT)), false);
-    app.command_key('w');
-    let found = FolderRow {
-        path: tree.path("20261129 Degerfors/Export"),
-        name: "Export".into(),
-        photo_count: 1,
-        nesting: None,
-    };
-
-    app.runtime.update(|state, _| {
-        state.list_found_subfolders(&tree.path(PARENT), vec![found]);
-    });
-    app.settle();
-
-    assert_eq!(app.listed(), rows(&[]));
 }
 
 #[test]
@@ -402,4 +460,211 @@ fn without_a_native_window_runes_folder_dialog_is_asked_straight_away() {
     app.answer_rune_dialog(Some(&tree.path(PARENT)));
 
     assert_eq!(app.listed(), rows(&[(PARENT, 0)]));
+}
+
+#[test]
+fn a_folder_being_scanned_shows_dots_where_its_count_goes_and_nothing_moves_when_it_ends() {
+    let tree = Tree::shoot();
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+
+    app.open_with_subfolders(&parent);
+
+    assert!(app.shows("folder0-scanning"));
+    assert_eq!(app.opacity_of("folder0-count"), 0.0);
+    let while_scanning = app.rects_within_the_row("folder0", PARENT);
+    drop(held);
+    app.wait_for_the_scan_of(&parent);
+    assert_eq!(app.listed(), shoot_rows());
+    assert!(!app.shows("folder0-scanning"));
+    assert_eq!(app.opacity_of("folder0-count"), 1.0);
+    assert_eq!(app.rects_within_the_row("folder0", PARENT), while_scanning);
+}
+
+#[test]
+fn only_the_folder_being_scanned_shows_progress_even_after_another_is_opened() {
+    let tree = Tree::shoot();
+    let older = Tree::holding(&["Older/a.jpg"]);
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Older")), false);
+    app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+
+    app.click("folder1");
+
+    assert!(app.shows("folder0-scanning"));
+    assert!(!app.shows("folder1-scanning"));
+    drop(held);
+    app.wait_for_the_scan_of(&parent);
+    assert!(!app.shows("folder0-scanning"));
+}
+
+#[test]
+fn a_scan_that_finds_nothing_brings_the_count_back() {
+    let tree = Tree::holding(&["match/a.jpg"]);
+    let parent = tree.path("match");
+    let gate = Arc::default();
+    let mut app = empty_library();
+    app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+    assert!(app.shows("folder0-scanning"));
+
+    drop(held);
+    app.wait_for_the_scan_of(&parent);
+
+    assert!(!app.shows("folder0-scanning"));
+    assert_eq!(app.opacity_of("folder0-count"), 1.0);
+    assert_eq!(app.listed(), rows(&[("match", 0)]));
+}
+
+#[test]
+fn removing_the_folder_mid_scan_stops_the_scan_and_adds_nothing() {
+    let tree = Tree::shoot();
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    let ends = app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+
+    app.click("close-folder0");
+
+    assert!(!app.state().is_scanning_subfolders_of(&parent));
+    drop(held);
+    assert_eq!(next_end(&ends), ScanEnd::StoppedEarly);
+    app.wait_a_moment();
+    assert_eq!(app.listed(), rows(&[]));
+    assert!(!app.saved_settings().contains("Export"));
+}
+
+#[test]
+fn removing_the_folder_from_its_menu_mid_scan_stops_the_scan_too() {
+    let tree = Tree::shoot();
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    let ends = app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+
+    app.runtime.update(|state, _| {
+        state.open_folder_menu(0, rune::PointerPress { x: 10.0, y: 10.0 });
+        state.remove_folder_menu_target_from_list();
+        state.close_folder_menu();
+    });
+    app.settle();
+
+    drop(held);
+    assert_eq!(next_end(&ends), ScanEnd::StoppedEarly);
+    app.wait_a_moment();
+    assert_eq!(app.listed(), rows(&[]));
+}
+
+#[test]
+fn removing_another_folder_leaves_the_scan_running() {
+    let tree = Tree::shoot();
+    let older = Tree::holding(&["Older/a.jpg"]);
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Older")), false);
+    let ends = app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+
+    app.runtime.update(|state, transaction| {
+        state.close_folder(&older.path("Older"), transaction);
+    });
+    app.settle();
+
+    drop(held);
+    assert_eq!(next_end(&ends), ScanEnd::RanToTheEnd);
+    app.wait_for_the_scan_of(&parent);
+    assert_eq!(app.listed(), shoot_rows());
+}
+
+#[test]
+fn results_of_a_removed_folders_scan_are_not_applied_after_the_folder_is_reopened() {
+    let tree = Tree::shoot();
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    let ends = app.scan_behind_a_gate(&gate, Cancelling::ComesTooLateForTheWalk);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+    app.click("close-folder0");
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&parent), false);
+
+    drop(held);
+
+    assert_eq!(next_end(&ends), ScanEnd::RanToTheEnd);
+    app.wait_a_moment();
+    assert_eq!(app.listed(), rows(&[(PARENT, 0)]));
+}
+
+#[test]
+fn reopening_a_removed_folder_with_subfolders_lists_them_from_the_new_scan_only() {
+    let tree = Tree::shoot();
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    let ends = app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+    app.click("close-folder0");
+
+    app.open_with_subfolders(&parent);
+
+    assert!(app.shows("folder0-scanning"));
+    drop(held);
+    app.wait_for_the_scan_of(&parent);
+    let mut both = [next_end(&ends), next_end(&ends)];
+    both.sort_by_key(|end| *end == ScanEnd::StoppedEarly);
+    assert_eq!(both, [ScanEnd::RanToTheEnd, ScanEnd::StoppedEarly]);
+    assert_eq!(app.listed(), shoot_rows());
+}
+
+#[test]
+fn asking_for_the_subfolders_again_mid_scan_replaces_the_earlier_scan() {
+    let tree = Tree::shoot();
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    let ends = app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&parent);
+
+    app.open_with_subfolders(&parent);
+
+    drop(held);
+    app.wait_for_the_scan_of(&parent);
+    let mut both = [next_end(&ends), next_end(&ends)];
+    both.sort_by_key(|end| *end == ScanEnd::StoppedEarly);
+    assert_eq!(both, [ScanEnd::RanToTheEnd, ScanEnd::StoppedEarly]);
+    assert_eq!(app.listed(), shoot_rows());
+}
+
+#[test]
+fn closing_the_app_mid_scan_stops_the_scan() {
+    let tree = Tree::shoot();
+    let gate = Arc::default();
+    let mut app = empty_library();
+    let ends = app.scan_behind(&gate);
+    let held = gate.lock().unwrap();
+    app.open_with_subfolders(&tree.path(PARENT));
+
+    drop(app);
+
+    drop(held);
+    assert_eq!(next_end(&ends), ScanEnd::StoppedEarly);
 }

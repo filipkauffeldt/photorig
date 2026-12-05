@@ -6,10 +6,10 @@ use rune_kit::{
 };
 use rune_theme_opencode::icons;
 
-use super::greyed_out_without_photos;
 use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
 use super::sidebar::sidebar_toggle;
+use super::{giving_way_first, greyed_out_without_photos};
 use crate::settings::SortOrder;
 use crate::state::{Crumb, State, ViewMode};
 use crate::theme::{self, colors, kit, size, space, type_};
@@ -71,10 +71,8 @@ fn breadcrumb(state: &State) -> El {
         None => folder,
     };
     let ancestors = state.folders_above_the_open_folder();
-    let folder = folder_slot(folder, !ancestors.is_empty());
-    let ancestors = (ancestors.into_iter().enumerate())
-        .flat_map(|(position, crumb)| [separator(), ancestor_crumb(position, crumb)]);
-    let open_folder = (!state.library_is_empty()).then_some([separator(), folder]);
+    let open_folder =
+        (!state.library_is_empty()).then(|| trail_to_the_open_folder(ancestors, folder));
     row()
         .key("breadcrumb")
         .shrink()
@@ -83,16 +81,23 @@ fn breadcrumb(state: &State) -> El {
         .gap(space::M)
         .center_y()
         .child(library)
-        .children(ancestors)
-        .children(open_folder.into_iter().flatten())
+        .children(open_folder)
 }
 
-fn folder_slot(folder_name: El, has_ancestors_to_cut_first: bool) -> El {
-    let slot = row().max_w(size::CRUMB_FOLDER).child(folder_name);
-    match has_ancestors_to_cut_first {
-        true => slot,
-        false => slot.shrink(),
+fn trail_to_the_open_folder(ancestors: Vec<Crumb>, folder_name: El) -> El {
+    let folder_slot = row().max_w(size::CRUMB_FOLDER).shrink().child(folder_name);
+    let tail = row()
+        .shrink()
+        .gap(space::M)
+        .center_y()
+        .child(separator())
+        .child(folder_slot);
+    if ancestors.is_empty() {
+        return tail;
     }
+    let ancestors = (ancestors.into_iter().enumerate())
+        .flat_map(|(position, crumb)| [separator(), ancestor_crumb(position, crumb)]);
+    giving_way_first(ancestors, tail, space::M)
 }
 
 fn separator() -> El {

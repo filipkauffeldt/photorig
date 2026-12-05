@@ -76,6 +76,19 @@ fn greyed_out_without_photos(control: El, state: &State) -> El {
     }
 }
 
+fn giving_way_first(leading: impl IntoIterator<Item = El>, kept: El, gap: f32) -> El {
+    let gap_closing_with_the_leading_parts = el();
+    let leading = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(gap)
+        .center_y()
+        .clip_rounded(0.0)
+        .children(leading)
+        .child(gap_closing_with_the_leading_parts);
+    row().shrink().center_y().child(leading).child(kept)
+}
+
 fn sidebar_handle(state: &State) -> Option<El> {
     let seam = state.panel_length(PanelEdge::Sidebar);
     let handle = resize_handle(PanelEdge::Sidebar).pin(
@@ -125,10 +138,6 @@ const DIALOG_CORNER: &str = "dialog-corner";
 fn dialog_corner() -> El {
     el().key(DIALOG_CORNER)
         .pin(None, None, Some(0.0), Some(0.0))
-}
-
-fn has_modal_dialog(overlay: Overlay) -> bool {
-    !matches!(overlay, Overlay::None | Overlay::CopyFields)
 }
 
 fn sheet(state: &State, display_scale: f32) -> El {

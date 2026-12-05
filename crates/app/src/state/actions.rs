@@ -20,8 +20,8 @@ impl State {
 
     fn apply_window_action(&mut self, action: Action, transaction: &mut Tx) -> Option<bool> {
         match action {
-            Action::TogglePanels => self.toggle_both_panels(transaction),
-            Action::ToggleLeftSidebar => self.toggle_sidebar(transaction),
+            Action::TogglePanels if self.has_photos() => self.toggle_both_panels(transaction),
+            Action::TogglePanels | Action::ToggleLeftSidebar => self.toggle_sidebar(transaction),
             Action::ToggleMetadataSidebar => self.toggle_metadata_panel(transaction),
             Action::ShowShortcuts => self.overlay = Overlay::Shortcuts,
             Action::OpenSettings => self.open_settings(SettingsTab::General),

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use rune::{FileDialogError, FileDialogOptions, Tx, Waker};
 
-use super::subfolder_scan::folders_with_photos_below;
+use super::running_scans::{Cancellation, RunningScans, SubfolderFinder};
 use super::{FolderRow, State};
 use crate::error::describe;
 use crate::folder_dialog::{
@@ -17,6 +17,7 @@ enum FolderMessage {
     DialogClosed(FolderDialogAnswer),
     SubfoldersFound {
         parent: PathBuf,
+        scan: Cancellation,
         subfolders: Vec<FolderRow>,
     },
 }
@@ -34,6 +35,8 @@ pub(crate) struct FolderOpening {
     main_window: MainWindow,
     inbox: Inbox<FolderMessage>,
     awaits_the_dialog: bool,
+    find_subfolders: SubfolderFinder,
+    pub(super) scans: RunningScans,
 }
 
 impl FolderOpening {
@@ -59,6 +62,14 @@ impl FolderOpening {
                 })
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn find_subfolders_with(
+        &mut self,
+        find: impl Fn(&Path, &Cancellation) -> Option<Vec<FolderRow>> + Send + Sync + 'static,
+    ) {
+        self.find_subfolders = SubfolderFinder::new(find);
     }
 
     #[cfg(test)]
@@ -95,16 +106,31 @@ impl State {
                 FolderMessage::DialogClosed(answer) => {
                     self.apply_folder_dialog_answer(answer, transaction);
                 }
-                FolderMessage::SubfoldersFound { parent, subfolders } => {
-                    self.list_found_subfolders(&parent, subfolders);
-                }
+                FolderMessage::SubfoldersFound {
+                    parent,
+                    scan,
+                    subfolders,
+                } => self.finish_subfolder_scan(&parent, &scan, subfolders),
             }
         }
         received_any
     }
 
-    pub(crate) fn list_found_subfolders(&mut self, parent: &Path, subfolders: Vec<FolderRow>) {
-        if subfolders.is_empty() || !self.settings.lists_folder(parent) {
+    fn finish_subfolder_scan(
+        &mut self,
+        parent: &Path,
+        scan: &Cancellation,
+        subfolders: Vec<FolderRow>,
+    ) {
+        if scan.is_cancelled() {
+            return;
+        }
+        self.folder_opening.scans.forget(scan);
+        self.list_found_subfolders(parent, subfolders);
+    }
+
+    fn list_found_subfolders(&mut self, parent: &Path, subfolders: Vec<FolderRow>) {
+        if subfolders.is_empty() {
             return;
         }
         let found: Vec<PathBuf> = subfolders.iter().map(|row| row.path.clone()).collect();
@@ -139,16 +165,31 @@ impl State {
         let Some(parent) = self.folder.path.clone() else {
             return;
         };
-        let post = self.folder_opening.inbox.post();
-        let scan = std::thread::Builder::new()
-            .name("subfolder-scan".into())
-            .spawn(move || {
-                let subfolders = folders_with_photos_below(&parent);
-                post.send(FolderMessage::SubfoldersFound { parent, subfolders });
-            });
-        if let Err(error) = scan {
+        if let Err(error) = self.spawn_subfolder_scan(parent) {
             self.report_problem("Cannot look for subfolders", &error);
         }
+    }
+
+    fn spawn_subfolder_scan(&mut self, parent: PathBuf) -> std::io::Result<()> {
+        let post = self.folder_opening.inbox.post();
+        let finder = self.folder_opening.find_subfolders.clone();
+        let scan = self.folder_opening.scans.start(&parent);
+        let started_scan = scan.clone();
+        let spawned = std::thread::Builder::new()
+            .name("subfolder-scan".into())
+            .spawn(move || {
+                if let Some(subfolders) = finder.find(&parent, &scan) {
+                    post.send(FolderMessage::SubfoldersFound {
+                        parent,
+                        scan,
+                        subfolders,
+                    });
+                }
+            });
+        if spawned.is_err() {
+            self.folder_opening.scans.forget(&started_scan);
+        }
+        spawned.map(drop)
     }
 }
 
