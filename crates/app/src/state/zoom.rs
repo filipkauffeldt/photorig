@@ -129,7 +129,9 @@ impl State {
     }
 
     pub(super) fn step_zoom(&mut self, step: ZoomStep, display_scale: f32) {
-        let fit = self.fit_zoom(display_scale).unwrap_or_default();
+        let Some(fit) = self.fit_zoom(display_scale) else {
+            return;
+        };
         let target = next_zoom_step(self.zoomed_level(), fit, step);
         self.zoom_by_key(target, display_scale);
     }
@@ -310,9 +312,29 @@ fn scaled([width, height]: [f32; 2], level: f32) -> [f32; 2] {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use cull_core::Action;
+
     use super::*;
+    use crate::loader::Loader;
+    use crate::state::tests::five_column_state;
 
     const FIT: f32 = 0.18;
+
+    #[test]
+    fn zoom_steps_do_nothing_while_the_size_of_the_picture_is_unknown() {
+        let mut state = five_column_state(3);
+        state.loader = Arc::new(Loader::new(Vec::new().into(), true));
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+
+        state.apply(Action::ZoomIn, &mut Tx::default());
+        assert_eq!(state.zoomed_level(), None);
+        state.apply(Action::ZoomActualSize, &mut Tx::default());
+        state.apply(Action::ZoomOut, &mut Tx::default());
+
+        assert_eq!(state.zoomed_level(), Some(ACTUAL_SIZE));
+    }
 
     #[test]
     fn zoom_steps_climb_from_fit_and_fall_back_to_it() {
