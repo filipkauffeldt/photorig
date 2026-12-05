@@ -499,23 +499,6 @@ fn an_opened_group_is_remembered() {
 }
 
 #[test]
-fn marks_fields_that_differ_from_the_template() {
-    let mut session = Session::open_with(|folder| {
-        let template = folder.join("template.toml");
-        let entry = "[[entry]]\nfield = \"headline\"\nmode = \"replace\"\nvalue = \"Derby\"\n";
-        std::fs::write(&template, entry).unwrap();
-        let settings = format!("metadata_template = {template:?}\n");
-        std::fs::write(folder.join("settings.toml"), settings).unwrap();
-    });
-    assert!(session.runtime.find("differs-headline").is_some());
-
-    session.click("field-headline");
-    session.type_text("Derby");
-
-    assert!(session.runtime.find("differs-headline").is_none());
-}
-
-#[test]
 fn several_selected_photos_show_what_they_share() {
     let mut session = Session::open_with(|folder| {
         write_sidecar(folder, "a.NEF", captioned("one"));

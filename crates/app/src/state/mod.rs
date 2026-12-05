@@ -54,7 +54,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cull_core::{CameraInfo, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
+use cull_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
 use cull_meta::{Crop, MetadataTemplate};
 use cull_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
@@ -168,7 +168,6 @@ pub(crate) struct State {
     pub(crate) problem_details: Option<ProblemSource>,
     counts_stale: bool,
     template: Option<MetadataTemplate>,
-    template_values: HashMap<ImageId, MetadataFields>,
     mark_scan: Option<MarkScan>,
     pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
     histograms: HashMap<ImageId, Histogram>,
@@ -238,7 +237,6 @@ impl State {
             problem_details: None,
             counts_stale: false,
             template: None,
-            template_values: HashMap::new(),
             mark_scan: None,
             shooting_info: HashMap::new(),
             histograms: HashMap::new(),

@@ -171,7 +171,7 @@ fn code_files_chosen_in_settings_apply_to_typing_at_once() {
 }
 
 #[test]
-fn a_template_chosen_in_settings_marks_differences_until_it_is_removed() {
+fn a_template_chosen_in_settings_is_forgotten_when_it_is_removed() {
     let folder = captioned_folder(&[]);
     let template = folder.path().join("template.toml");
     std::fs::write(
@@ -186,10 +186,9 @@ fn a_template_chosen_in_settings_marks_differences_until_it_is_removed() {
     app.click("template-browse");
     app.runtime.resolve_file_dialog(Some(template)).unwrap();
     app.settle();
-    assert!(app.shows("differs-headline"));
+    assert!(app.saved_settings().contains("metadata_template"));
     app.click("template-clear");
 
-    assert!(!app.shows("differs-headline"));
     assert!(!app.saved_settings().contains("metadata_template"));
 }
 
@@ -388,8 +387,6 @@ fn applying_a_template_fills_every_selected_photo_from_its_own_name_as_one_undo_
     app.click_text("Undo");
     assert!((0..3).all(|index| fields_of(&app, index) == untouched));
     assert_eq!(app.state().settings.metadata_template, Some(template));
-    let expected = app.state().template_values_of(app.state().records[0].id);
-    assert_eq!(expected.unwrap().city.as_deref(), Some("Leipzig"));
 }
 
 const MIXED_MODES_TEMPLATE: &str = r#"

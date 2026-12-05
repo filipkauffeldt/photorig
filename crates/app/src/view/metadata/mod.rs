@@ -8,9 +8,7 @@ mod keywords;
 use cull_core::{ImageId, MetadataFields};
 use rune::{El, ScrollSpec, col};
 
-use crate::metadata::{
-    ALWAYS_SHOWN, Field, FoldedGroup, Shared, differs_from_template, field_text, shared,
-};
+use crate::metadata::{ALWAYS_SHOWN, Field, FoldedGroup, Shared, field_text, shared};
 use crate::settings::PanelEdge;
 use crate::state::State;
 use crate::theme::space;
@@ -31,13 +29,6 @@ impl Panel<'_> {
                 .iter()
                 .map(|(_, fields)| field_text(field, fields)),
         )
-    }
-
-    fn template_value_where_different(&self, field: Field) -> Option<String> {
-        self.photos.iter().find_map(|&(photo, fields)| {
-            let template = self.state.template_values_of(photo)?;
-            differs_from_template(field, fields, template).then(|| field_text(field, template))
-        })
     }
 }
 
@@ -83,7 +74,6 @@ fn scrolling_panel(state: &State) -> El {
     }
     sidebar
         .child(always_shown_fields(&panel))
-        .child(actions::template_header(state))
         .child(folded_groups(&panel))
 }
 

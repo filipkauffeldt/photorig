@@ -16,7 +16,7 @@ pub(super) fn labelled_field(panel: &Panel, field: Field) -> El {
     col()
         .w_full()
         .gap(space::XS)
-        .child(label_line(panel, field))
+        .child(label_line(field))
         .child(control)
         .children(replaced_code_hint(panel, field))
         .children(unresolved_tokens(panel, field))
@@ -48,26 +48,10 @@ fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
     Some(line)
 }
 
-fn label_line(panel: &Panel, field: Field) -> El {
-    let template_mark = panel.template_value_where_different(field).map(|expected| {
-        template_mark()
-            .key(format!("differs-{}", field_slug(field)))
-            .help(format!("Template: {expected}"))
-    });
-    row()
-        .w_full()
-        .gap(space::M)
-        .center_y()
-        .child(
-            text(field_label(field))
-                .font(type_::SMALL)
-                .color(colors().muted),
-        )
-        .children(template_mark)
-}
-
-pub(super) fn template_mark() -> El {
-    text("≠ template").font(type_::SMALL).color(colors().dim)
+fn label_line(field: Field) -> El {
+    text(field_label(field))
+        .font(type_::SMALL)
+        .color(colors().muted)
 }
 
 pub(super) fn input_box(state: &State, field: Field) -> El {

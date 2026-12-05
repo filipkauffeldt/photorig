@@ -878,7 +878,7 @@ fn quitting_from_the_question_closes_the_dialog() {
 }
 
 #[test]
-fn ingested_photos_do_not_differ_from_a_template_that_numbers_them() {
+fn ingested_photos_are_numbered_by_the_template() {
     let shoot = Shoot::new();
     let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);
     let gate = Gate::default();
@@ -898,8 +898,6 @@ fn ingested_photos_do_not_differ_from_a_template_that_numbers_them() {
         app.state().current_fields().unwrap().description.as_deref(),
         Some("NIKON D5 frame 1")
     );
-    assert!(!app.shows("differs-description"));
-    assert!(!app.shows("differs-city"));
 }
 
 #[test]
