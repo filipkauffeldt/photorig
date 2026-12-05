@@ -30,6 +30,8 @@ pub(crate) use eject::{EjectError, eject_card};
 #[cfg(test)]
 pub(crate) use engine::WriterWrapper;
 pub(crate) use estimate::{AmountToCopy, amount_to_copy};
+#[cfg(test)]
+pub(crate) use free_space::FreeSpaceReading;
 pub(crate) use free_space::{free_space_note, measure_free_space_in_background};
 pub(crate) use inbox::{Inbox, IngestMessage};
 pub(crate) use landing::first_file_landing_line;
@@ -73,6 +75,8 @@ pub(crate) struct IngestState {
     watcher: Option<CardWatcher>,
     #[cfg(test)]
     pub(crate) writer_wrapper_for_tests: Option<WriterWrapper>,
+    #[cfg(test)]
+    pub(crate) free_space_reading_for_tests: Option<FreeSpaceReading>,
 }
 
 impl IngestState {
@@ -99,6 +103,14 @@ impl IngestState {
             Some(bytes) => self.free_space.insert(folder, bytes),
             None => self.free_space.remove(&folder),
         };
+    }
+
+    pub(crate) fn free_space_reading(&self) -> free_space::FreeSpaceReading {
+        #[cfg(test)]
+        if let Some(reading) = &self.free_space_reading_for_tests {
+            return reading.clone();
+        }
+        free_space::free_space_on_disk()
     }
 
     pub(crate) fn use_timing_log_folder(&mut self, folder: Option<PathBuf>) {

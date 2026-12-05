@@ -242,7 +242,11 @@ impl State {
     fn measure_free_space_of_chosen_folders(&self) {
         let chosen = &self.settings.ingest;
         for folder in chosen.destination.iter().chain(&chosen.backup) {
-            measure_free_space_in_background(folder.clone(), self.ingest.inbox.post());
+            measure_free_space_in_background(
+                folder.clone(),
+                self.ingest.free_space_reading(),
+                self.ingest.inbox.post(),
+            );
         }
     }
 
