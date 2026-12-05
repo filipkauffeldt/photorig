@@ -1,12 +1,12 @@
 use cull_core::Action;
 use cull_core::path::display_path;
-use rune::{El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text};
+use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
-use super::greyed_out_without_photos;
 use super::marks::grouped_thousands;
 use super::{cards, uploads_list};
+use super::{giving_way_first, greyed_out_without_photos};
 use crate::folder_identity::same_folder;
 use crate::settings::PanelEdge;
 use crate::state::{FolderRow, Overlay, State};
@@ -197,14 +197,17 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
 }
 
 fn folder_label(folder: &FolderRow) -> El {
+    let name = text(folder.name.clone()).truncate();
     let unopened = folder.dim_label_prefix();
-    match unopened.is_empty() {
-        true => text(folder.name.clone()).truncate(),
-        false => {
-            let dimmed = Span::new(0, unopened.len()).color(colors().dim);
-            rich(folder.label(), vec![dimmed]).truncate_head()
-        }
+    if unopened.is_empty() {
+        return name;
     }
+    let unopened = text(unopened)
+        .font(type_::BODY)
+        .color(colors().dim)
+        .truncate_head();
+    let name = name.font(type_::BODY).color(colors().muted);
+    row().child(giving_way_first([unopened], name, space::XS))
 }
 
 fn indented_under_its_parent(entry: El, rows: &[FolderRow], position: usize) -> El {

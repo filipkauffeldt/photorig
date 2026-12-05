@@ -3,6 +3,7 @@ use std::path::Path;
 use rune::PhysicalKeyCode;
 
 use super::*;
+use crate::settings::PanelEdge;
 use crate::state::canonical;
 
 const PARENT: &str = "20261129 Degerfors";
@@ -28,7 +29,12 @@ impl Shoot {
     }
 
     fn open_in_turn(&self, folders: &[&str]) -> Harness {
-        let mut app = launch(Options::default());
+        self.open_in_turn_in_a_window(folders, SIZE)
+    }
+
+    fn open_in_turn_in_a_window(&self, folders: &[&str], window: (f32, f32)) -> Harness {
+        let config = tempfile::tempdir().unwrap();
+        let mut app = launch_in_a_window(Options::default(), config, window);
         for folder in folders {
             app.open_path(&self.path(folder));
         }
@@ -63,8 +69,16 @@ impl Harness {
     }
 
     fn folder_labels(&self) -> Vec<String> {
-        (0..self.state().recent_folders.len())
-            .map(|position| self.texts_within(&format!("folder{position}"))[0].0.clone())
+        (self.state().recent_folders.iter().enumerate())
+            .map(|(position, row)| {
+                let mut texts = self.texts_within(&format!("folder{position}"));
+                texts.sort_by(|(_, left), (_, right)| left[0].total_cmp(&right[0]));
+                let label_parts = 1 + usize::from(!row.dim_label_prefix().is_empty());
+                let parts: Vec<String> = (texts.into_iter().take(label_parts))
+                    .map(|(text, _)| text)
+                    .collect();
+                parts.join(" ")
+            })
             .collect()
     }
 
@@ -447,4 +461,97 @@ fn nesting_is_shown_again_after_a_restart() {
         app.window_title(),
         "20261129 Degerfors / Export — Culling Experiment"
     );
+}
+
+const LONG_NAME: &str = "the final client selection from the second round of the evening";
+
+fn long_nested_folder_in_a_window(width: f32) -> (Shoot, Harness) {
+    let deep = format!("match/edits for the newspaper/{LONG_NAME}");
+    let shoot = Shoot::with_folders(&["match", &deep]);
+    let app = shoot.open_in_turn_in_a_window(&["match", &deep], (width, SIZE.1));
+    (shoot, app)
+}
+
+impl Harness {
+    fn drag_the_sidebar_to_its_narrowest(&mut self) {
+        self.runtime.update(|state, _| {
+            state.settings.panels.set_length(PanelEdge::Sidebar, 0.0);
+        });
+        self.settle();
+    }
+
+    fn text_element_within(&self, key: &str, wanted: &str) -> ([f32; 4], bool) {
+        let [left, top, width, height] = rect_of(self, key);
+        self.runtime
+            .elements()
+            .into_iter()
+            .filter(|element| element.text.as_deref() == Some(wanted))
+            .find(|element| {
+                let [x, y, ..] = element.rect;
+                (left..left + width).contains(&x) && (top..top + height).contains(&y)
+            })
+            .map(|element| (element.rect, element.text_cut))
+            .unwrap_or_else(|| panic!("no text {wanted:?} within {key:?}"))
+    }
+}
+
+fn right_edge([left, _, width, _]: [f32; 4]) -> f32 {
+    left + width
+}
+
+#[test]
+fn in_a_narrow_window_the_breadcrumb_cuts_the_folder_name_itself_once_the_ancestors_are_gone() {
+    let (_shoot, app) = long_nested_folder_in_a_window(1300.0);
+
+    let name = rect_of(&app, "folder-name");
+
+    assert!(rect_of(&app, "crumb0")[2] < 1.0);
+    let lead_in = name[0] - right_edge(rect_of(&app, "library"));
+    assert!(lead_in < 3.0 * crate::theme::space::M, "{lead_in}");
+    assert!(app.is_cut("folder-name"));
+    assert!(name[2] > 20.0, "{name:?}");
+    assert!(right_edge(name) <= right_edge(rect_of(&app, "breadcrumb")));
+}
+
+#[test]
+fn with_room_to_spare_the_breadcrumb_shows_each_folder_whole_and_side_by_side() {
+    let shoot = Shoot::with_folders(&["match", "match/edits/web"]);
+
+    let app = shoot.open_in_turn(&["match", "match/edits/web"]);
+
+    for key in ["crumb0", "crumb1", "folder-name"] {
+        assert!(!app.is_cut(key), "{key}");
+    }
+    let between = rect_of(&app, "folder-name")[0] - right_edge(rect_of(&app, "crumb1"));
+    assert!(between < 30.0, "{between}");
+}
+
+#[test]
+fn a_narrow_sidebar_drops_the_unopened_folders_before_cutting_the_nested_name_at_its_end() {
+    let (_shoot, mut app) = long_nested_folder_in_a_window(SIZE.0);
+
+    app.drag_the_sidebar_to_its_narrowest();
+
+    let (prefix, _) = app.text_element_within("folder1", "edits for the newspaper /");
+    let (name, name_is_cut) = app.text_element_within("folder1", LONG_NAME);
+    assert!(prefix[2] < 1.0, "{prefix:?}");
+    assert!(name_is_cut && name[2] > 20.0, "{name:?}");
+    assert!(right_edge(name) <= right_edge(rect_of(&app, "folder1")));
+    assert_eq!(
+        name[0] - rect_of(&app, "folder1")[0],
+        app.label_indent(0) + crate::theme::size::FOLDER_INDENT
+    );
+}
+
+#[test]
+fn a_sidebar_with_room_shows_the_unopened_folders_right_before_the_name() {
+    let shoot = Shoot::with_folders(&["match", "match/edits/web"]);
+
+    let app = shoot.open_in_turn(&["match", "match/edits/web"]);
+
+    let (prefix, prefix_is_cut) = app.text_element_within("folder1", "edits /");
+    let (name, name_is_cut) = app.text_element_within("folder1", "web");
+    assert!(!prefix_is_cut && !name_is_cut);
+    let between = name[0] - right_edge(prefix);
+    assert!((1.0..10.0).contains(&between), "{between}");
 }

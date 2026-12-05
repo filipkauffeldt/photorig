@@ -51,13 +51,6 @@ impl FolderRow {
         self.nesting.as_ref().map_or(0, |nesting| nesting.depth)
     }
 
-    pub(crate) fn label(&self) -> String {
-        match &self.nesting {
-            Some(nesting) => nesting.label(&self.name),
-            None => self.name.clone(),
-        }
-    }
-
     pub(crate) fn dim_label_prefix(&self) -> String {
         match &self.nesting {
             Some(nesting) if !nesting.unopened_between.is_empty() => {

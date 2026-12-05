@@ -98,7 +98,10 @@ impl Harness {
         self.state()
             .recent_folders
             .iter()
-            .map(|row| (row.label(), row.depth()))
+            .map(|row| {
+                let label = format!("{} {}", row.dim_label_prefix(), row.name);
+                (label.trim_start().to_owned(), row.depth())
+            })
             .collect()
     }
 
