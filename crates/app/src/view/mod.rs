@@ -140,10 +140,6 @@ fn dialog_corner() -> El {
         .pin(None, None, Some(0.0), Some(0.0))
 }
 
-fn has_modal_dialog(overlay: Overlay) -> bool {
-    !matches!(overlay, Overlay::None | Overlay::CopyFields)
-}
-
 fn sheet(state: &State, display_scale: f32) -> El {
     col()
         .grow(1.0)

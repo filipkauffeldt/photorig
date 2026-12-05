@@ -1,4 +1,4 @@
-use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
+use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Placement, popover};
 
 use crate::metadata::{Field, field_label, field_slug};
@@ -7,6 +7,7 @@ use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 
 const MOST_ROWS_SHOWN: usize = 12;
+pub(super) const COPY_FIELDS_CORNER: &str = "copy-fields-corner";
 
 pub(super) fn copy_fields_popover(state: &State) -> El {
     let rows = col()
@@ -27,10 +28,16 @@ pub(super) fn copy_fields_popover(state: &State) -> El {
         .py(space::M)
         .gap(space::S)
         .child(everything_or_nothing())
-        .child(list);
+        .child(list)
+        .child(corner_the_notices_sit_beside());
     let surface = popover::raised(kit(), surface, size::SHEET_RADIUS)
         .modal(true, |state: &mut State| state.close_overlay());
     popover::anchored(kit(), surface, "copy-fields", Placement::TopEnd, space::S)
+}
+
+fn corner_the_notices_sit_beside() -> El {
+    el().key(COPY_FIELDS_CORNER)
+        .pin(Some(0.0), None, None, Some(0.0))
 }
 
 fn everything_or_nothing() -> El {

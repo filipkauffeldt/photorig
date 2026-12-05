@@ -313,6 +313,21 @@ fn paste_waits_for_a_copy_and_previous_fills_from_the_photo_before() {
     assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
 }
 
+#[test]
+fn undo_in_a_notice_works_while_the_copy_fields_popover_is_open() {
+    let mut app = synthetic(5);
+    set_headline_and_city(&mut app, 0, "Before", "Leipzig");
+    app.click("c1");
+    set_headline_and_city(&mut app, 1, "Mine", "Bonn");
+    app.click("previous-metadata");
+    app.click("copy-fields");
+
+    app.click_text("Undo");
+
+    assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
+    assert_eq!(app.state().overlay, Overlay::CopyFields);
+}
+
 const CHEMNITZ_TEMPLATE: &str = r#"
 [[entry]]
 field = "city"
