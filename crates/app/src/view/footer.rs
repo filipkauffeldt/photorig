@@ -1,7 +1,6 @@
 use cull_core::Action;
-use rune::{El, Tx, el, icon, row, spacer, text};
+use rune::{El, Tx, el, row, spacer, text};
 use rune_kit::{ControlSize, Slider};
-use rune_theme_opencode::icons;
 
 use super::greyed_out_without_photos;
 use super::marks::{grouped_thousands, tag_square};
@@ -19,12 +18,6 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .px(size::SHEET_PAD)
         .gap(space::XL)
         .center_y()
-        .child(folder_glyph())
-        .child(
-            footer_text(state.folder.display_path.clone())
-                .shrink()
-                .truncate(),
-        )
         .children(keymap_error.map(|error| error.color(colors().text)))
         .child(spacer())
         .child(photo_counts(state))
@@ -32,12 +25,6 @@ pub(super) fn sheet_footer(state: &State) -> El {
             [auto_advance_toggle(state), view_control(state)]
                 .map(|control| greyed_out_without_photos(control, state)),
         )
-}
-
-fn folder_glyph() -> El {
-    icon(&icons::FOLDER, size::ICON)
-        .key("footer-folder")
-        .color(colors().dim)
 }
 
 fn footer_text(content: String) -> El {

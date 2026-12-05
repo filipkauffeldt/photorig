@@ -14,7 +14,6 @@ use crate::loader::Loader;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Folder {
     pub(crate) name: String,
-    pub(crate) display_path: String,
     pub(crate) path: Option<PathBuf>,
 }
 
@@ -23,7 +22,6 @@ impl Folder {
         let absolute = canonical(path);
         Self {
             name: library::file_name(&absolute),
-            display_path: shortened_below_home(&absolute),
             path: Some(absolute),
         }
     }
@@ -39,14 +37,6 @@ pub(crate) struct FolderRow {
 
 pub(crate) fn canonical(path: &Path) -> PathBuf {
     cull_core::path::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-}
-
-fn shortened_below_home(path: &Path) -> String {
-    let below_home = dirs::home_dir().and_then(|home| path.strip_prefix(home).ok());
-    match below_home {
-        Some(below) => format!("~/{}", below.display()),
-        None => cull_core::path::display_path(path),
-    }
 }
 
 pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {
