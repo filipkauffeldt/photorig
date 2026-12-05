@@ -1,3 +1,4 @@
+use super::zoom::single_view_of_a_decoded_photo_over_four_times_the_stage;
 use super::*;
 
 fn rects(app: &Harness, keys: &[&str]) -> Vec<(String, [f32; 4])> {
@@ -123,8 +124,7 @@ fn footer_anchors(app: &Harness) -> (Vec<(String, [f32; 4])>, f32) {
 
 #[test]
 fn the_zoom_percentage_keeps_its_place_as_its_digits_change() {
-    let mut app = synthetic(20);
-    app.type_text("e");
+    let mut app = single_view_of_a_decoded_photo_over_four_times_the_stage();
     app.type_text("z");
     assert!(app.shows_text("100 %"));
     let at_full_size = rects(&app, &["zoom-level", "auto-advance", "counts"]);

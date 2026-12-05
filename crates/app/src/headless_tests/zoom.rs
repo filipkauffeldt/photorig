@@ -18,7 +18,7 @@ const SCREEN_WIDTH: u32 = 2560;
 static LANDSCAPE_JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| grey_jpeg(LONG_EDGE, SHORT_EDGE));
 static PORTRAIT_JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| grey_jpeg(SHORT_EDGE, LONG_EDGE));
 
-struct SingleView {
+pub(super) struct SingleView {
     app: Harness,
     _folder: TempDir,
     _turn: DecodingTurn,
@@ -65,7 +65,21 @@ fn single_view_of_decoded_photos() -> SingleView {
 
 fn single_view_with_keymap(keymap: Option<PathBuf>) -> SingleView {
     let turn = wait_for_a_decoding_turn();
-    let folder = photos_of_known_size();
+    single_view_once_decoded(photos_of_known_size(), keymap, turn)
+}
+
+pub(super) fn single_view_of_a_decoded_photo_over_four_times_the_stage() -> SingleView {
+    let turn = wait_for_a_decoding_turn();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("large.jpg"), grey_jpeg(4800, 3200)).unwrap();
+    single_view_once_decoded(folder, None, turn)
+}
+
+fn single_view_once_decoded(
+    folder: TempDir,
+    keymap: Option<PathBuf>,
+    turn: DecodingTurn,
+) -> SingleView {
     let mut app = launch(Options {
         folder: Some(folder.path().to_owned()),
         keymap,

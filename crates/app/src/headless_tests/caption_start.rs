@@ -106,7 +106,6 @@ fn editing_a_rules_value_and_kind_applies_at_once_and_survives_a_restart() {
     assert_eq!(preview(&app), parts("A+ ", "Fans"));
 
     let mut reopened = restart(app);
-    reopened.wait_until("the photos", |state| !state.records.is_empty());
     assert_eq!(
         caption_with_a_mark_typed_after_mod_i(&mut reopened),
         "A+ ^Fans"
@@ -123,7 +122,6 @@ fn removing_every_rule_puts_the_caret_at_the_start_and_stays_removed_after_a_res
     assert!(!app.shows("caption-rule-value0"));
     assert!(!app.shows("caption-start-preview"));
     let mut reopened = restart(app);
-    reopened.wait_until("the photos", |state| !state.records.is_empty());
     open_metadata_settings(&mut reopened);
     assert!(!reopened.shows("caption-rule-value0"));
     assert_eq!(

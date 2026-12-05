@@ -130,12 +130,7 @@ fn opening_another_folder_saves_the_field_being_typed_in() {
 
     app.command_key('o');
     app.answer_folder_dialog(Some(other.path()), false);
-    app.wait_until("capture facts", |state| {
-        state
-            .records
-            .iter()
-            .all(|record| record.capture_time.is_some())
-    });
+    app.wait_for_the_capture_facts();
 
     assert_eq!(
         saved(&mut app, &folder, "b.jpg")
