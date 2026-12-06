@@ -1,9 +1,14 @@
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+
 use cull_core::MetadataFields;
 use cull_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::Key;
 use tempfile::TempDir;
 
 use super::*;
+use crate::metadata::{EditedPhotos, MetadataStore, ReadMetadata};
 use crate::state::Overlay;
 
 const PHOTOS: &[(&str, &str, &str)] = &[
@@ -55,6 +60,7 @@ fn select_by_name(app: &mut Harness, names: &[&str]) {
 
 fn open_find(app: &mut Harness) {
     app.command_key('h');
+    app.wait_until("the photos find reads", |state| !state.find_is_reading());
 }
 
 fn find(app: &mut Harness, wanted: &str) {
@@ -434,4 +440,131 @@ fn a_single_replace_can_be_undone_with_the_undo_key() {
         captions_on_disk(&mut app, &folder)[1],
         "Supporters including Jane Doh pose"
     );
+}
+
+fn time_opening_find(
+    app: &mut Harness,
+    wanted: &str,
+) -> (std::time::Duration, std::time::Duration) {
+    let started = std::time::Instant::now();
+    app.runtime.update(|state, transaction| {
+        state.open_find_replace(transaction);
+        state.find_replace.find.text = wanted.to_owned();
+        state.find_inputs_changed(transaction);
+    });
+    let opened = started.elapsed();
+    app.runtime.frame(1.0 / 60.0);
+    (opened, started.elapsed())
+}
+
+#[test]
+#[ignore = "a measurement, run with --nocapture"]
+fn measures_opening_find_on_2000_photos() {
+    let mut synthetic_app = synthetic(2000);
+    let (opened, framed) = time_opening_find(&mut synthetic_app, "example");
+    println!("synthetic 2000: open {opened:?}, first frame done {framed:?}");
+
+    let folder = tempfile::tempdir().unwrap();
+    for number in 0..2000 {
+        let path = folder.path().join(format!("p{number:04}.jpg"));
+        std::fs::write(
+            &path,
+            jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:00", 1),
+        )
+        .unwrap();
+        let metadata = PhotoMetadata {
+            fields: captioned(&format!("Supporters of FC Example, photo {number}")),
+            ..PhotoMetadata::default()
+        };
+        write_photo_metadata(&path, &metadata).unwrap();
+    }
+    let mut disk_app = launch(crate::options::Options {
+        folder: Some(folder.path().to_owned()),
+        ..crate::options::Options::default()
+    });
+    let (opened, framed) = time_opening_find(&mut disk_app, "example");
+    println!("2000 on disk: open {opened:?}, first frame done {framed:?}");
+    let started = std::time::Instant::now();
+    disk_app.wait_until("every match", |state| {
+        state.find_overview().scope_line == "Whole folder · 2000 matches in 2000 photos"
+    });
+    println!("2000 on disk: every count in {:?}", started.elapsed());
+}
+
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl Gate {
+    fn wait_until_open(&self) {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.opened.wait(open).unwrap();
+        }
+    }
+
+    fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+}
+
+struct GatedStore {
+    fields_of_every_photo: MetadataFields,
+    background_gate: Arc<Gate>,
+    reads_on_the_ui_thread: Arc<AtomicUsize>,
+}
+
+impl MetadataStore for GatedStore {
+    fn load(&self, _: &Path) -> cull_meta::Result<PhotoMetadata> {
+        self.reads_on_the_ui_thread.fetch_add(1, Ordering::SeqCst);
+        Ok(PhotoMetadata {
+            fields: self.fields_of_every_photo.clone(),
+            ..PhotoMetadata::default()
+        })
+    }
+
+    fn save(&mut self, _: &Path, _: PhotoMetadata) {}
+
+    fn background_reader(&self) -> ReadMetadata {
+        let gate = self.background_gate.clone();
+        let fields = self.fields_of_every_photo.clone();
+        Box::new(move |_| {
+            gate.wait_until_open();
+            Ok(PhotoMetadata {
+                fields: fields.clone(),
+                ..PhotoMetadata::default()
+            })
+        })
+    }
+}
+
+#[test]
+fn find_opens_on_2000_photos_without_reading_them_on_the_ui_thread_and_the_counts_arrive() {
+    let mut app = synthetic(2000);
+    let background_gate = Arc::new(Gate::default());
+    let reads_on_the_ui_thread = Arc::new(AtomicUsize::new(0));
+    app.runtime.state.metadata = EditedPhotos::new(GatedStore {
+        fields_of_every_photo: captioned("Jane Doh"),
+        background_gate: background_gate.clone(),
+        reads_on_the_ui_thread: reads_on_the_ui_thread.clone(),
+    });
+    if let Some(waker) = app.state().waker.clone() {
+        app.runtime.state.connect_metadata_waker(waker);
+    }
+
+    app.command_key('h');
+    app.type_text("doh");
+    app.settle();
+
+    assert_eq!(app.state().overlay, Overlay::FindReplace);
+    assert!(app.shows("find-sheet"));
+    assert_eq!(reads_on_the_ui_thread.load(Ordering::SeqCst), 0);
+    assert_eq!(scope_line(&app), "Whole folder · No matches · reading");
+    background_gate.open();
+    app.wait_until("every count", |state| {
+        state.find_overview().scope_line == "Whole folder · 2000 matches in 2000 photos"
+    });
 }

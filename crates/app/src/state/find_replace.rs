@@ -91,19 +91,22 @@ impl State {
             self.overlay = Overlay::FindReplace;
         }
         self.find_replace.find.focused = true;
-        self.open_photos_to_search();
+        self.read_unknown_photos_in_background();
         self.settle_on_current_match(transaction);
         true
     }
 
     pub(crate) fn find_inputs_changed(&mut self, transaction: &mut Tx) {
-        self.open_photos_to_search();
+        self.read_unknown_photos_in_background();
         self.settle_on_current_match(transaction);
+    }
+
+    pub(crate) fn find_is_reading(&self) -> bool {
+        self.metadata.is_reading_in_background()
     }
 
     pub(crate) fn find_next_match(&mut self, transaction: &mut Tx) {
         self.commit_typing();
-        self.open_photos_to_search();
         let report = self.find_report();
         let Some(current) = report.current_match() else {
             return;
@@ -117,7 +120,10 @@ impl State {
 
     pub(crate) fn replace_current_match(&mut self, transaction: &mut Tx) {
         self.commit_typing();
-        self.open_photos_to_search();
+        let Some(record) = self.find_report().current_match().map(|found| found.record) else {
+            return;
+        };
+        self.open_fields_of(record);
         let report = self.find_report();
         let Some(current) = report.current_match() else {
             return;
@@ -147,7 +153,7 @@ impl State {
 
     pub(crate) fn replace_every_match(&mut self) {
         self.commit_typing();
-        self.open_photos_to_search();
+        self.open_photos_with_matches();
         let report = self.find_report();
         if report.matches.is_empty() {
             return;
@@ -207,9 +213,25 @@ impl State {
         records
     }
 
-    fn open_photos_to_search(&mut self) {
-        for index in self.find_targets().1 {
-            self.open_fields_of(index);
+    fn read_unknown_photos_in_background(&mut self) {
+        if self.has_scanned_every_sidecar() {
+            return;
+        }
+        let photos = self
+            .find_targets()
+            .1
+            .into_iter()
+            .filter(|&index| !self.placeholders.contains(index))
+            .filter_map(|index| self.records.get(index))
+            .map(|record| (record.id, record.path.clone()))
+            .collect();
+        self.metadata.read_in_background(photos);
+    }
+
+    fn open_photos_with_matches(&mut self) {
+        let report = self.find_report();
+        for record in self.records_with_matches(&report) {
+            self.open_fields_of(record);
         }
     }
 
@@ -235,7 +257,7 @@ impl State {
             let Some(fields) = self
                 .records
                 .get(index)
-                .and_then(|record| self.metadata.fields(record.id))
+                .and_then(|record| self.metadata.searchable_fields(record.id))
             else {
                 continue;
             };
@@ -308,13 +330,16 @@ impl State {
                 counted(report.photos_with_matches, "photo")
             ),
         };
-        format!("{scope} · {found}")
+        match self.find_is_reading() {
+            true => format!("{scope} · {found} · reading"),
+            false => format!("{scope} · {found}"),
+        }
     }
 
     fn preview_of_current_match(&self, report: &FindReport) -> Option<FindPreview> {
         let current = report.current_match()?;
         let record = self.records.get(current.record)?;
-        let fields = self.metadata.fields(record.id)?;
+        let fields = self.metadata.searchable_fields(record.id)?;
         let occurrence = &current.occurrence;
         let text = item_text(fields, occurrence.field, occurrence.item)?;
         let replacement = &self.find_replace.replacement.text;

@@ -126,6 +126,9 @@ impl State {
         if self.inspector.focused == Some(field) {
             self.inspector.focused = None;
         }
+        if self.code_viewer_keeps_the_draft_of(field) {
+            return;
+        }
         self.leave_field(field);
     }
 

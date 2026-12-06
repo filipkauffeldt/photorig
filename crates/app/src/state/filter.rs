@@ -110,7 +110,11 @@ mod tests {
             .description = Some("Away fans arrive".into());
         let mut keyworded = record_named("b.NEF");
         keyworded.id = ImageId(2);
-        metadata.note_scanned_search_text(keyworded.id, "derby\nteam bus".into());
+        let scanned = cull_core::MetadataFields {
+            keywords: vec!["derby".into(), "team bus".into()],
+            ..cull_core::MetadataFields::default()
+        };
+        metadata.note_scanned_fields(keyworded.id, scanned);
         let by_caption = Filter {
             search_text: "AWAY".into(),
             ..Filter::default()

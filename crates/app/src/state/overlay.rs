@@ -284,6 +284,9 @@ impl State {
     }
 
     pub(crate) fn close_overlay(&mut self) {
+        if self.overlay == Overlay::CodeViewer {
+            self.return_focus_from_code_viewer();
+        }
         self.overlay = Overlay::None;
         self.settings_window.capture = Capture::Idle;
     }
