@@ -24,6 +24,23 @@ fn strip_length(app: &mut Harness, length: f32) {
     });
     app.settle();
     app.settle();
+    wait_for_the_strip_pictures(app);
+}
+
+fn wait_for_the_strip_pictures(app: &mut Harness) {
+    for _ in 0..2_000 {
+        app.settle();
+        let shown = frame_indices(app);
+        if shown
+            .iter()
+            .all(|&index| app.state().thumbnails.peek(index).is_some())
+        {
+            app.settle();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("timed out waiting for the strip pictures");
 }
 
 fn frame_indices(app: &Harness) -> Vec<usize> {
@@ -50,6 +67,7 @@ fn single_view_at(window: (f32, f32)) -> Harness {
     };
     let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), window);
     in_single_view_around_the_middle(&mut app);
+    wait_for_the_strip_pictures(&mut app);
     app
 }
 
