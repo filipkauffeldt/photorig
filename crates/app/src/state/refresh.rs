@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rune::Tx;
 
@@ -10,6 +10,7 @@ use crate::facts::{CaptureFacts, read_capture_facts};
 use crate::inbox::{Inbox, Post};
 use crate::library::{self, Item};
 use crate::metadata::{ScannedPhoto, scan_sidecar};
+use crate::theme::size;
 
 const COARSEST_FILE_TIME: Duration = Duration::from_secs(2);
 
@@ -45,6 +46,7 @@ pub(crate) struct Refresh {
     running: Option<u64>,
     started: u64,
     turns: u32,
+    turned_at: Option<Instant>,
 }
 
 impl Refresh {
@@ -55,6 +57,7 @@ impl Refresh {
     fn begin(&mut self) -> (u64, Post<RefreshMessage>) {
         self.started += 1;
         self.turns += 1;
+        self.turned_at = Some(Instant::now());
         self.running = Some(self.started);
         (self.started, self.inbox.post())
     }
@@ -79,6 +82,12 @@ impl State {
 
     pub(crate) fn refresh_turns(&self) -> u32 {
         self.refresh.turns
+    }
+
+    pub(crate) fn refresh_turn_is_playing(&self) -> bool {
+        self.refresh
+            .turned_at
+            .is_some_and(|turned_at| turned_at.elapsed().as_secs_f32() < size::REFRESH_TURN_SECONDS)
     }
 
     pub(crate) fn refresh_folder(&mut self) {

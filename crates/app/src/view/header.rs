@@ -1,6 +1,6 @@
 use cull_core::Action;
 use cull_core::path::display_path;
-use rune::{Curve, El, Icon, Tx, el, icon, row, spacer, text};
+use rune::{Beat, Easing, El, Icon, Sequence, Tx, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,
 };
@@ -139,16 +139,28 @@ fn trail_to_the_open_folder(state: &State, ancestors: Vec<Crumb>, folder_name: E
     giving_way_first(ancestors, tail, space::M)
 }
 
+const REFRESH_TURN: &[Beat] = &[
+    Beat::new(0.0).rotate(0.0),
+    Beat::new(size::REFRESH_TURN_SECONDS as f64)
+        .rotate(std::f32::consts::TAU)
+        .easing(Easing::EASE_IN_OUT),
+];
+
 fn refresh_button(state: &State) -> El {
     let ink = match state.is_refreshing_folder() {
         true => colors().text,
         false => colors().muted,
     };
-    let turns = state.refresh_turns() as f32 * std::f32::consts::TAU;
-    let turning_icon = icon(&icons::REFRESH, size::ICON)
-        .color(ink)
-        .rotate(turns)
-        .rotate_motion(Curve::ease_in_out(size::REFRESH_TURN_SECONDS));
+    let turns = state.refresh_turns();
+    let refresh_icon = icon(&icons::REFRESH, size::ICON).color(ink);
+    let turning_icon = match state.refresh_turn_is_playing() {
+        false => refresh_icon,
+        true => el()
+            .key(format!("refresh-turn{turns}"))
+            .center()
+            .child(refresh_icon)
+            .sequence(Sequence::new(REFRESH_TURN).release()),
+    };
     el().key("refresh-folder")
         .size(size::REFRESH_BUTTON, size::REFRESH_BUTTON)
         .radius(size::CHIP_RADIUS)
