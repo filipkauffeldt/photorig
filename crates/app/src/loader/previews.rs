@@ -30,6 +30,13 @@ impl Previews {
         }
     }
 
+    pub(super) fn forget(&mut self, index: usize) {
+        if let Some(dropped) = self.by_index.remove(&index) {
+            self.bytes -= dropped.jpeg.len();
+            self.oldest_first.retain(|&kept| kept != index);
+        }
+    }
+
     pub(super) fn get(&self, index: usize) -> Option<IngestPreview> {
         self.by_index.get(&index).cloned()
     }

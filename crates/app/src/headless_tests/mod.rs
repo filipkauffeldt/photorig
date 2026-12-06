@@ -9,6 +9,7 @@ mod drag_out;
 mod empty_library;
 mod filters;
 mod folder_nesting;
+mod folder_state;
 mod folder_switcher;
 mod folders;
 #[path = "ftp_server.rs"]
@@ -21,6 +22,7 @@ mod metadata;
 mod open_with_subfolders;
 mod panels;
 mod problem_details;
+mod refresh;
 mod scaling;
 mod selection;
 mod settings;

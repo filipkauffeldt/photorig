@@ -27,9 +27,13 @@ impl State {
             .iter()
             .map(|record| (record.id, record.path.clone()))
             .collect();
+        self.marks_loaded = false;
         match MarkScan::of(photos) {
             Ok(scan) => self.mark_scan = Some(scan),
-            Err(error) => eprintln!("metadata: {error}; marks show as photos are visited"),
+            Err(error) => {
+                eprintln!("metadata: {error}; marks show as photos are visited");
+                self.marks_loaded = true;
+            }
         }
     }
 
@@ -67,6 +71,8 @@ impl State {
 
     pub(crate) fn apply_metadata_events(&mut self, transaction: &mut Tx) -> bool {
         let failures = self.metadata.take_save_failures();
+        let scan_had_finished =
+            (self.mark_scan.as_ref()).is_some_and(MarkScan::has_found_everything);
         let scanned = self
             .mark_scan
             .as_ref()
@@ -89,6 +95,7 @@ impl State {
         if marks_arrived && (self.filter.filters_marks() || self.filter.searches()) {
             self.reorder(transaction);
         }
+        self.marks_loaded |= scan_had_finished;
         changed
     }
 
@@ -147,6 +154,7 @@ impl State {
         self.inspector = Default::default();
         self.toast = None;
         self.mark_scan = None;
+        self.marks_loaded = true;
         self.shooting_info.clear();
         self.histograms.clear();
     }

@@ -1,6 +1,6 @@
 use cull_core::Action;
 use cull_core::path::display_path;
-use rune::{El, Icon, Tx, el, icon, row, spacer, text};
+use rune::{Curve, El, Icon, Tx, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,
 };
@@ -109,7 +109,7 @@ fn breadcrumb(state: &State) -> El {
     };
     let ancestors = state.folders_above_the_open_folder();
     let open_folder =
-        (!state.library_is_empty()).then(|| trail_to_the_open_folder(ancestors, folder));
+        (!state.library_is_empty()).then(|| trail_to_the_open_folder(state, ancestors, folder));
     row()
         .key("breadcrumb")
         .shrink()
@@ -121,20 +121,44 @@ fn breadcrumb(state: &State) -> El {
         .children(open_folder)
 }
 
-fn trail_to_the_open_folder(ancestors: Vec<Crumb>, folder_name: El) -> El {
+fn trail_to_the_open_folder(state: &State, ancestors: Vec<Crumb>, folder_name: El) -> El {
     let folder_slot = row().max_w(size::CRUMB_FOLDER).shrink().child(folder_name);
     let tail = row()
         .shrink()
         .gap(space::M)
         .center_y()
         .child(separator())
-        .child(folder_slot);
+        .child(folder_slot)
+        .child(refresh_button(state));
     if ancestors.is_empty() {
         return tail;
     }
     let ancestors = (ancestors.into_iter().enumerate())
         .flat_map(|(position, crumb)| [separator(), ancestor_crumb(position, crumb)]);
     giving_way_first(ancestors, tail, space::M)
+}
+
+fn refresh_button(state: &State) -> El {
+    let ink = match state.is_refreshing_folder() {
+        true => colors().text,
+        false => colors().muted,
+    };
+    let turns = state.refresh_turns() as f32 * std::f32::consts::TAU;
+    let turning_icon = icon(&icons::REFRESH, size::ICON)
+        .color(ink)
+        .rotate(turns)
+        .rotate_motion(Curve::ease_in_out(size::REFRESH_TURN_SECONDS));
+    el().key("refresh-folder")
+        .size(size::REFRESH_BUTTON, size::REFRESH_BUTTON)
+        .radius(size::CHIP_RADIUS)
+        .center()
+        .child(turning_icon)
+        .role("button")
+        .label("Refresh")
+        .hover_fill(colors().raised)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            state.apply(Action::RefreshFolder, transaction);
+        })
 }
 
 fn separator() -> El {

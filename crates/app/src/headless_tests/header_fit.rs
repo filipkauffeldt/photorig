@@ -118,6 +118,20 @@ fn assert_the_title_is_whole(app: &Harness, library_width: f32, situation: &str)
         right_edge(app, "folder-name") <= breadcrumb_ends,
         "the folder name leaves the breadcrumb {situation}"
     );
+    let refresh = rect_of(app, "refresh-folder");
+    assert!(
+        refresh[0] >= right_edge(app, "folder-name"),
+        "the refresh button overlaps the folder name {situation}"
+    );
+    assert!(
+        right_edge(app, "refresh-folder") <= breadcrumb_ends,
+        "the refresh button leaves the breadcrumb {situation}"
+    );
+    assert_eq!(
+        refresh[2],
+        size::REFRESH_BUTTON,
+        "the refresh button is squeezed {situation}"
+    );
     let folder_width = rect_of(app, "folder-name")[2];
     assert!(
         folder_width >= size::CRUMB_FOLDER_MIN - 1.0,
@@ -147,6 +161,22 @@ fn assert_the_controls_follow_the_breadcrumb_inside_the_header(app: &Harness, si
 
 fn library_width() -> f32 {
     rect_of(&window_of(1920.0), "library")[2]
+}
+
+#[test]
+fn the_refresh_button_is_in_the_header_at_every_width_and_only_with_a_folder() {
+    for width in [NARROW, 1280.0, 1920.0] {
+        let app = window_of(width);
+
+        assert!(app.shows("refresh-folder"), "no refresh button at {width}");
+        assert!(right_edge(&app, "refresh-folder") <= right_edge(&app, "breadcrumb"));
+    }
+    let empty = launch_in_a_window(
+        Options::default(),
+        tempfile::tempdir().unwrap(),
+        (NARROW, 800.0),
+    );
+    assert!(!empty.shows("refresh-folder"));
 }
 
 #[test]

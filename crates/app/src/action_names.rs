@@ -55,6 +55,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::CloseFolder, "Close folder"),
     (Action::SwitchFolder, "Switch folder"),
     (Action::SwitchFolderBack, "Switch folder, backwards"),
+    (Action::RefreshFolder, "Refresh"),
     (Action::Ingest, "Ingest"),
     (Action::OpenInEditor, "Open in editor"),
     (Action::OpenUploadDialog, "Upload dialog"),

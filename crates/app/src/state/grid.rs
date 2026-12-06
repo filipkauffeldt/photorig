@@ -271,8 +271,8 @@ impl State {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PlaceInGrid {
-    index: usize,
-    screen_y: f32,
+    pub(super) index: usize,
+    pub(super) screen_y: f32,
 }
 
 #[derive(Debug, Clone, Copy)]

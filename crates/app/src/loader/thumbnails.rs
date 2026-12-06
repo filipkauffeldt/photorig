@@ -174,6 +174,10 @@ impl ThumbnailCache {
         }
     }
 
+    pub(crate) fn forget(&self, index: usize) {
+        self.held.borrow_mut().remove(&index);
+    }
+
     pub(crate) fn peek(&self, index: usize) -> Option<Pixels> {
         self.held
             .borrow()

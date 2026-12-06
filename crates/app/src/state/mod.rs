@@ -15,6 +15,7 @@ mod file_commands;
 mod filter;
 mod focus_point;
 mod folder;
+mod folder_memory;
 mod folder_nesting;
 mod folder_opening;
 mod folder_switcher;
@@ -34,6 +35,7 @@ mod overlay;
 mod placeholders;
 mod preferences;
 mod problem_details;
+mod refresh;
 mod resize_choice;
 mod rotation;
 mod running_scans;
@@ -79,6 +81,7 @@ use crate::voice_memo::VoiceMemos;
 pub(crate) use counts::LibraryCounts;
 pub(crate) use filter::Filter;
 pub(crate) use folder::{Folder, FolderRow, canonical};
+use folder_memory::{FolderMemory, RememberedView};
 pub(crate) use folder_nesting::{Crumb, Nesting};
 pub(crate) use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
@@ -95,6 +98,7 @@ pub(crate) use overlay::{
 };
 pub(crate) use placeholders::{Placeholder, Placeholders};
 pub(crate) use problem_details::ProblemSource;
+pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
@@ -157,6 +161,11 @@ pub(crate) struct State {
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
+    folder_memory: FolderMemory,
+    pub(crate) refresh: Refresh,
+    pending_view: Option<RememberedView>,
+    facts_awaited: usize,
+    marks_loaded: bool,
     pub(crate) ingest: IngestState,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
@@ -228,6 +237,11 @@ impl State {
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),
+            folder_memory: FolderMemory::default(),
+            refresh: Refresh::default(),
+            pending_view: None,
+            facts_awaited: 0,
+            marks_loaded: true,
             ingest: IngestState::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,
@@ -457,6 +471,7 @@ impl State {
     }
 
     fn record_capture_facts(&mut self, facts: Vec<(usize, CaptureFacts)>, transaction: &mut Tx) {
+        self.facts_awaited = self.facts_awaited.saturating_sub(facts.len());
         let untouched = self.cursor_follows_the_first_photo
             && self.order.first() == Some(self.cursor)
             && self.selection.len() <= 1;

@@ -20,6 +20,20 @@ impl Selection {
         }
     }
 
+    pub(crate) fn of_members_and_anchor(
+        members: impl IntoIterator<Item = usize>,
+        anchor: usize,
+    ) -> Self {
+        Self {
+            selected: members.into_iter().collect(),
+            anchor,
+        }
+    }
+
+    pub(crate) fn anchor(&self) -> usize {
+        self.anchor
+    }
+
     pub(crate) fn contains(&self, index: usize) -> bool {
         self.selected.contains(&index)
     }
