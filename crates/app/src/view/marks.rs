@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use cull_core::ColorLabel;
-use rune::{El, Icon, TextStyle, Tx, el, icon, row, text};
+use rune::{Color, El, Icon, LoopSpec, TextStyle, Tx, el, icon, row, text};
 use rune_theme_opencode::icons;
 
 use crate::state::{State, UploadMark};
@@ -64,20 +64,60 @@ pub(super) fn tag_square(tagged: bool) -> El {
     }
 }
 
-pub(super) fn upload_mark(mark: UploadMark, side: f32) -> El {
-    let ink = match mark {
-        UploadMark::Sent => colors().text,
-        UploadMark::Sending => colors().muted,
-        UploadMark::Failed => colors().dim,
-    };
-    icon(&icons::ARROW_UP, side).color(ink)
+pub(super) static SPINNER_RING: Icon = Icon {
+    name: "upload-spinner-ring",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2" fill="none"/>"#,
+};
+
+pub(super) static SPINNER_ARC: Icon = Icon {
+    name: "upload-spinner-arc",
+    view: 16.0,
+    body: r#"<path d="M8 2A6 6 0 0 1 14 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>"#,
+};
+
+pub(super) fn upload_mark(mark: UploadMark, side: f32, key_prefix: &str, index: usize) -> El {
+    match mark {
+        UploadMark::Sending => {
+            upload_spinner(side).key(format!("{key_prefix}upload-spinner{index}"))
+        }
+        UploadMark::Sent => upload_arrow(side, colors().text, key_prefix, index),
+        UploadMark::Failed => upload_arrow(side, colors().dim, key_prefix, index),
+    }
 }
 
-pub(super) fn upload_mark_of(state: &State, photo: &Path, side: f32) -> Option<El> {
+fn upload_arrow(side: f32, ink: Color, key_prefix: &str, index: usize) -> El {
+    icon(&icons::ARROW_UP, side)
+        .color(ink)
+        .key(format!("{key_prefix}upload-arrow{index}"))
+}
+
+fn upload_spinner(side: f32) -> El {
+    el().size(side, side)
+        .child(
+            icon(&SPINNER_RING, side)
+                .absolute(0.0, 0.0)
+                .color(colors().line_strong),
+        )
+        .child(
+            icon(&SPINNER_ARC, side)
+                .absolute(0.0, 0.0)
+                .color(colors().text)
+                .looping(LoopSpec::rotation(size::UPLOAD_SPINNER_TURN_SECONDS)),
+        )
+}
+
+pub(super) fn upload_mark_of(
+    state: &State,
+    photo: &Path,
+    side: f32,
+    key_prefix: &str,
+    index: usize,
+) -> Option<El> {
     state
         .uploads
         .mark_of(photo)
-        .map(|mark| upload_mark(mark, side))
+        .map(|mark| upload_mark(mark, side, key_prefix, index))
 }
 
 pub(super) fn rating_stars(rating: u8) -> El {
