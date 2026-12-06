@@ -1,3 +1,4 @@
+mod background_read;
 mod caption_start;
 mod code_sheet;
 mod code_tables;
@@ -17,6 +18,8 @@ mod pair_tests;
 mod store;
 mod summary;
 
+#[cfg(test)]
+pub(crate) use background_read::ReadMetadata;
 pub(crate) use caption_start::{CaptionPreview, CaptionStartRule, CaptionStartRules, RuleKind};
 pub(crate) use code_sheet::{CodeRow, CodeSection, code_sections};
 pub(crate) use code_tables::{CodeFile, CodeTables};
@@ -35,5 +38,7 @@ pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
 pub(crate) use history::StepId;
 pub(crate) use keywords::add_keyword;
 pub(crate) use mark_scan::{MarkScan, ScannedPhoto, scan_sidecar};
+#[cfg(test)]
+pub(crate) use store::MetadataStore;
 pub(crate) use store::{MemoryStore, SidecarStore};
 pub(crate) use summary::{Shared, shared, shared_keywords};

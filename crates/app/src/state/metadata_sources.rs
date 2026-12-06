@@ -71,14 +71,14 @@ impl State {
 
     pub(crate) fn apply_metadata_events(&mut self, transaction: &mut Tx) -> bool {
         let failures = self.metadata.take_save_failures();
-        let scan_had_finished =
-            (self.mark_scan.as_ref()).is_some_and(MarkScan::has_found_everything);
+        let scan_had_finished = self.has_scanned_every_sidecar();
         let scanned = self
             .mark_scan
             .as_ref()
             .map(MarkScan::take_found)
             .unwrap_or_default();
-        let changed = !failures.is_empty() || !scanned.is_empty();
+        let fields_read = self.metadata.take_background_reads();
+        let changed = !failures.is_empty() || !scanned.is_empty() || fields_read;
         for failure in failures {
             self.report::<()>(Err(failure));
         }
@@ -95,11 +95,16 @@ impl State {
         }
         let hides_by_marks_or_text = self.filter.filters_marks() || self.filter.searches();
         let moves_by_marks = marks_changed && self.settings.general.sort.orders_by_marks();
-        if (marks_arrived && hides_by_marks_or_text) || moves_by_marks {
+        let text_arrived = fields_read && self.filter.searches();
+        if (marks_arrived && hides_by_marks_or_text) || moves_by_marks || text_arrived {
             self.reorder(transaction);
         }
         self.marks_loaded |= scan_had_finished;
         changed
+    }
+
+    pub(super) fn has_scanned_every_sidecar(&self) -> bool {
+        (self.mark_scan.as_ref()).is_some_and(MarkScan::has_found_everything)
     }
 
     pub(super) fn show_scanned_photo(&mut self, found: ScannedPhoto) {
@@ -110,8 +115,7 @@ impl State {
             return;
         }
         self.show_marks_read_from_disk(found.photo, found.marks);
-        self.metadata
-            .note_scanned_search_text(found.photo, found.search_text);
+        self.metadata.note_scanned_fields(found.photo, found.fields);
     }
 
     pub(crate) fn save_before_closing(&mut self) {

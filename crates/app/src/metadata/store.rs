@@ -7,6 +7,7 @@ use cull_core::MetadataFields;
 use cull_meta::{MetaError, PhotoMetadata, write_photo_metadata};
 use rune::Waker;
 
+use super::background_read::ReadMetadata;
 use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 
 pub(crate) struct SaveFailure {
@@ -16,6 +17,7 @@ pub(crate) struct SaveFailure {
 
 pub(crate) trait MetadataStore {
     fn load(&self, photo: &Path) -> cull_meta::Result<PhotoMetadata>;
+    fn background_reader(&self) -> ReadMetadata;
     fn save(&mut self, photo: &Path, metadata: PhotoMetadata);
     fn take_save_failures(&mut self) -> Vec<SaveFailure> {
         Vec::new()
@@ -46,6 +48,14 @@ impl MetadataStore for MemoryStore {
             ..PhotoMetadata::default()
         };
         Ok(self.saved.get(photo).cloned().unwrap_or_else(unsaved))
+    }
+
+    fn background_reader(&self) -> ReadMetadata {
+        let snapshot = MemoryStore {
+            fields_of_unsaved_photos: self.fields_of_unsaved_photos.clone(),
+            saved: self.saved.clone(),
+        };
+        Box::new(move |photo| snapshot.load(photo))
     }
 
     fn save(&mut self, photo: &Path, metadata: PhotoMetadata) {
@@ -96,6 +106,10 @@ impl SidecarStore {
 impl MetadataStore for SidecarStore {
     fn load(&self, photo: &Path) -> cull_meta::Result<PhotoMetadata> {
         read_photo_metadata_showing_the_in_camera_rating(photo)
+    }
+
+    fn background_reader(&self) -> ReadMetadata {
+        Box::new(read_photo_metadata_showing_the_in_camera_rating)
     }
 
     fn save(&mut self, photo: &Path, metadata: PhotoMetadata) {

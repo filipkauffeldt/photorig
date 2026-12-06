@@ -19,12 +19,17 @@ impl<Message> Clone for Post<Message> {
 
 impl<Message> Post<Message> {
     pub(crate) fn send(&self, message: Message) {
+        self.delivers(message);
+    }
+
+    pub(crate) fn delivers(&self, message: Message) -> bool {
         if self.messages.send(message).is_err() {
-            return;
+            return false;
         }
         if let Some(wake) = self.waker.get() {
             wake();
         }
+        true
     }
 }
 

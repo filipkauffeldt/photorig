@@ -1,14 +1,16 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use cull_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use cull_meta::{MetaError, PhotoMetadata};
 use rune::Waker;
 
+use super::background_read::{FieldsRead, read_fields_in_background};
 use super::field::{changed_fields, search_text_of};
 use super::history::{History, PhotoChange, SideChange, Step, StepId, replace_where_unchanged};
 use super::store::MetadataStore;
+use crate::inbox::Inbox;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MetadataError {
@@ -53,10 +55,17 @@ struct OpenPhoto {
     metadata: PhotoMetadata,
 }
 
+struct ScannedText {
+    search_text: String,
+    fields: MetadataFields,
+}
+
 pub(crate) struct EditedPhotos {
     store: Box<dyn MetadataStore>,
     open: HashMap<ImageId, OpenPhoto>,
-    scanned_search_text: HashMap<ImageId, String>,
+    scanned: HashMap<ImageId, ScannedText>,
+    reading_in_background: HashSet<ImageId>,
+    background_reads: Inbox<FieldsRead>,
     history: History,
 }
 
@@ -65,7 +74,9 @@ impl EditedPhotos {
         Self {
             store: Box::new(store),
             open: HashMap::new(),
-            scanned_search_text: HashMap::new(),
+            scanned: HashMap::new(),
+            reading_in_background: HashSet::new(),
+            background_reads: Inbox::default(),
             history: History::default(),
         }
     }
@@ -101,21 +112,75 @@ impl EditedPhotos {
 
     pub(crate) fn forget_what_was_read_of(&mut self, photo: ImageId) {
         self.open.remove(&photo);
-        self.scanned_search_text.remove(&photo);
+        self.scanned.remove(&photo);
     }
 
-    pub(crate) fn note_scanned_search_text(&mut self, photo: ImageId, search_text: String) {
-        self.scanned_search_text.insert(photo, search_text);
+    pub(crate) fn note_scanned_fields(&mut self, photo: ImageId, fields: MetadataFields) {
+        let search_text = search_text_of(&fields).trim().to_owned();
+        self.scanned.insert(
+            photo,
+            ScannedText {
+                search_text,
+                fields,
+            },
+        );
     }
 
     pub(crate) fn search_text(&self, photo: ImageId) -> Cow<'_, str> {
         match self.open.get(&photo) {
             Some(open) => Cow::Owned(search_text_of(&open.metadata.fields)),
             None => self
-                .scanned_search_text
+                .scanned
                 .get(&photo)
-                .map_or(Cow::Borrowed(""), |text| Cow::Borrowed(text.as_str())),
+                .map_or(Cow::Borrowed(""), |scanned| {
+                    Cow::Borrowed(scanned.search_text.as_str())
+                }),
         }
+    }
+
+    pub(crate) fn searchable_fields(&self, photo: ImageId) -> Option<&MetadataFields> {
+        match self.open.get(&photo) {
+            Some(open) => Some(&open.metadata.fields),
+            None => self.scanned.get(&photo).map(|scanned| &scanned.fields),
+        }
+    }
+
+    pub(crate) fn read_in_background(&mut self, photos: Vec<(ImageId, PathBuf)>) {
+        let unknown: Vec<(ImageId, PathBuf)> = photos
+            .into_iter()
+            .filter(|(photo, _)| self.knows_nothing_of(*photo))
+            .collect();
+        if unknown.is_empty() {
+            return;
+        }
+        let reader = self.store.background_reader();
+        let photos_asked_for: Vec<ImageId> = unknown.iter().map(|(photo, _)| *photo).collect();
+        match read_fields_in_background(unknown, reader, self.background_reads.post()) {
+            Ok(()) => self.reading_in_background.extend(photos_asked_for),
+            Err(error) => eprintln!("metadata: {error}; find searches the photos already read"),
+        }
+    }
+
+    pub(crate) fn is_reading_in_background(&self) -> bool {
+        !self.reading_in_background.is_empty()
+    }
+
+    pub(crate) fn take_background_reads(&mut self) -> bool {
+        let arrived = self.background_reads.take();
+        let any_arrived = !arrived.is_empty();
+        for read in arrived {
+            self.reading_in_background.remove(&read.photo);
+            if !self.open.contains_key(&read.photo) && !self.scanned.contains_key(&read.photo) {
+                self.note_scanned_fields(read.photo, read.fields);
+            }
+        }
+        any_arrived
+    }
+
+    fn knows_nothing_of(&self, photo: ImageId) -> bool {
+        !self.open.contains_key(&photo)
+            && !self.scanned.contains_key(&photo)
+            && !self.reading_in_background.contains(&photo)
     }
 
     pub(crate) fn is_open(&self, photo: ImageId) -> bool {
@@ -253,6 +318,7 @@ impl EditedPhotos {
     }
 
     pub(crate) fn wake_through(&mut self, waker: Waker) {
+        self.background_reads.wake_through(waker.clone());
         self.store.wake_through(waker);
     }
 
@@ -409,6 +475,7 @@ fn count_changed_fields(changes: &[PhotoChange]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metadata::ReadMetadata;
     use crate::metadata::store::MemoryStore;
 
     const FIRST: ImageId = ImageId(1);
@@ -506,6 +573,10 @@ mod tests {
         fn save(&mut self, _: &Path, _: PhotoMetadata) {
             panic!("an unreadable photo must never be overwritten")
         }
+
+        fn background_reader(&self) -> ReadMetadata {
+            Box::new(|_| Err(MetaError::XmpParse("corrupt sidecar".into())))
+        }
     }
 
     #[test]
@@ -524,5 +595,55 @@ mod tests {
 
         assert!(matches!(opened, Err(MetadataError::Load { .. })));
         assert_eq!(written, None);
+    }
+
+    struct PathRecordingStore {
+        read_in_background: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    }
+
+    impl MetadataStore for PathRecordingStore {
+        fn load(&self, _: &Path) -> cull_meta::Result<PhotoMetadata> {
+            Ok(PhotoMetadata::default())
+        }
+
+        fn save(&mut self, _: &Path, _: PhotoMetadata) {}
+
+        fn background_reader(&self) -> ReadMetadata {
+            let read_paths = self.read_in_background.clone();
+            Box::new(move |path| {
+                read_paths.lock().unwrap().push(path.to_owned());
+                Ok(PhotoMetadata {
+                    fields: in_city("Kiel"),
+                    ..PhotoMetadata::default()
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn only_photos_not_yet_in_memory_are_read_in_the_background() {
+        let read_in_background = std::sync::Arc::default();
+        let mut photos = EditedPhotos::new(PathRecordingStore {
+            read_in_background: std::sync::Arc::clone(&read_in_background),
+        });
+        photos.open(FIRST, Path::new("1.NEF"), None).unwrap();
+        photos.note_scanned_fields(SECOND, in_city("Bonn"));
+
+        photos.read_in_background(
+            [FIRST, SECOND, THIRD]
+                .map(|photo| (photo, PathBuf::from(format!("{}.NEF", photo.0))))
+                .to_vec(),
+        );
+        while photos.is_reading_in_background() {
+            photos.take_background_reads();
+        }
+
+        assert_eq!(
+            *read_in_background.lock().unwrap(),
+            [PathBuf::from("3.NEF")]
+        );
+        let city_of = |photo| photos.searchable_fields(photo).unwrap().city.clone();
+        assert_eq!(city_of(SECOND).as_deref(), Some("Bonn"));
+        assert_eq!(city_of(THIRD).as_deref(), Some("Kiel"));
     }
 }

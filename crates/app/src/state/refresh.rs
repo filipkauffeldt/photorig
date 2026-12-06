@@ -225,8 +225,7 @@ impl State {
         if let Some(crop) = scanned.crop {
             self.crops.insert(photo, crop);
         }
-        self.metadata
-            .note_scanned_search_text(photo, scanned.search_text);
+        self.metadata.note_scanned_fields(photo, scanned.fields);
     }
 
     fn sizes_of_listed_photos_by_path(&self) -> HashMap<PathBuf, u64> {
