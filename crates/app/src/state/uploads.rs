@@ -1,10 +1,9 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use cull_core::ImageId;
 use cull_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
@@ -61,7 +60,7 @@ impl UploadJobView {
 }
 
 pub(crate) struct QueuedUpload {
-    pub(crate) photo: usize,
+    pub(crate) photo: PathBuf,
     pub(crate) job: UploadJob,
     pub(crate) display_name: String,
     pub(crate) destination_name: String,
@@ -78,11 +77,11 @@ pub(crate) struct Uploads {
     prepare_requests: Option<mpsc::Sender<PrepareUpload>>,
     prepare_worker: Option<JoinHandle<()>>,
     pub(crate) jobs: Vec<UploadJobView>,
-    job_photos: HashMap<JobId, usize>,
+    job_photos: HashMap<JobId, PathBuf>,
     temporary_files: HashMap<JobId, PathBuf>,
     log_folders: HashMap<JobId, PathBuf>,
     pending_copies: HashMap<JobId, PendingCopy>,
-    marks: HashMap<ImageId, UploadMark>,
+    marks: HashMap<PathBuf, UploadMark>,
     waker: Option<Waker>,
 }
 
@@ -229,12 +228,12 @@ impl Uploads {
         }
     }
 
-    pub(crate) fn mark_of(&self, photo: ImageId) -> Option<UploadMark> {
-        self.marks.get(&photo).copied()
+    pub(crate) fn mark_of(&self, photo: &Path) -> Option<UploadMark> {
+        self.marks.get(photo).copied()
     }
 
-    pub(crate) fn photo_of(&self, job: JobId) -> Option<usize> {
-        self.job_photos.get(&job).copied()
+    pub(crate) fn photo_of(&self, job: JobId) -> Option<PathBuf> {
+        self.job_photos.get(&job).cloned()
     }
 
     #[cfg(test)]
@@ -242,13 +241,13 @@ impl Uploads {
         self.temporary_files.len()
     }
 
-    pub(crate) fn clear_sending_mark(&mut self, photo: ImageId) {
-        if self.marks.get(&photo) == Some(&UploadMark::Sending) {
-            self.marks.remove(&photo);
+    pub(crate) fn clear_sending_mark(&mut self, photo: &Path) {
+        if self.marks.get(photo) == Some(&UploadMark::Sending) {
+            self.marks.remove(photo);
         }
     }
 
-    pub(crate) fn set_mark(&mut self, photo: ImageId, mark: UploadMark) {
+    pub(crate) fn set_mark(&mut self, photo: PathBuf, mark: UploadMark) {
         if self.marks.get(&photo) != Some(&UploadMark::Sent) {
             self.marks.insert(photo, mark);
         }

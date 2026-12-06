@@ -740,7 +740,8 @@ fn show_uploads_mid_send(state: &mut State) {
         (5, UploadMark::Sending),
         (6, UploadMark::Failed),
     ] {
-        state.uploads.set_mark(cull_core::ImageId(image), mark);
+        let photo = state.records[image].path.clone();
+        state.uploads.set_mark(photo, mark);
     }
     state.uploads_panel_open = true;
 }

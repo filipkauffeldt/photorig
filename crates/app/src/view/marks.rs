@@ -1,4 +1,6 @@
-use cull_core::{ColorLabel, ImageId};
+use std::path::Path;
+
+use cull_core::ColorLabel;
 use rune::{El, Icon, TextStyle, Tx, el, icon, row, text};
 use rune_theme_opencode::icons;
 
@@ -75,7 +77,7 @@ pub(super) fn upload_mark(mark: UploadMark, small: bool) -> El {
     icon(&icons::ARROW_UP, side).color(ink)
 }
 
-pub(super) fn upload_mark_of(state: &State, photo: ImageId, small: bool) -> Option<El> {
+pub(super) fn upload_mark_of(state: &State, photo: &Path, small: bool) -> Option<El> {
     state
         .uploads
         .mark_of(photo)

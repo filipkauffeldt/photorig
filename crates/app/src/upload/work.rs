@@ -41,7 +41,7 @@ pub(crate) enum WorkNotice {
     Queue(UploadEvent),
     Prepared(PreparedUpload),
     PrepareFailed {
-        photo: usize,
+        photo: PathBuf,
         file_name: String,
         reason: String,
         target: UploadTarget,
@@ -71,7 +71,7 @@ pub(crate) struct UploadTarget {
 }
 
 pub(crate) struct PreparedUpload {
-    pub(crate) photo: usize,
+    pub(crate) photo: PathBuf,
     pub(crate) target: UploadTarget,
     pub(crate) local_path: PathBuf,
     pub(crate) is_temporary: bool,
@@ -80,7 +80,7 @@ pub(crate) struct PreparedUpload {
 }
 
 pub(crate) struct PrepareUpload {
-    pub(crate) photo: usize,
+    pub(crate) photo: PathBuf,
     pub(crate) planned: PlannedFile,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) target: UploadTarget,

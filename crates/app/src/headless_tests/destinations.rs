@@ -391,7 +391,7 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
         }];
         let destination = state.upload_presets.presets[0].resolve().unwrap();
         let job = state.uploads.enqueue(QueuedUpload {
-            photo: 0,
+            photo: state.records[0].path.clone(),
             job: cull_transfer::UploadJob {
                 local_path: source,
                 destination,

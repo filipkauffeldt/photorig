@@ -43,9 +43,9 @@ impl State {
         match notice {
             WorkNotice::Queue(event) => self.apply_queue_event(&event),
             WorkNotice::Prepared(prepared) => {
-                let photo = prepared.photo;
+                let photo = prepared.photo.clone();
                 self.uploads.enqueue_prepared(prepared);
-                self.mark_upload_state(photo, UploadMark::Sending);
+                self.uploads.set_mark(photo, UploadMark::Sending);
             }
             WorkNotice::PrepareFailed {
                 photo,
@@ -53,7 +53,7 @@ impl State {
                 reason,
                 target,
             } => {
-                self.mark_upload_state(photo, UploadMark::Failed);
+                self.uploads.set_mark(photo, UploadMark::Failed);
                 self.show_failure(upload_failure(&file_name, &reason));
                 self.write_upload_log_line(
                     target.log_folder.as_deref(),
@@ -109,9 +109,8 @@ impl State {
         }
         if let Some(mark) = outcome
             && let Some(photo) = self.uploads.photo_of(job)
-            && let Some(record) = self.records.get(photo)
         {
-            self.uploads.set_mark(record.id, mark);
+            self.uploads.set_mark(photo, mark);
         }
     }
 
@@ -162,18 +161,8 @@ impl State {
     }
 
     fn clear_sending_mark_of(&mut self, job: JobId) {
-        let Some(photo) = self.uploads.photo_of(job) else {
-            return;
-        };
-        if let Some(record) = self.records.get(photo) {
-            self.uploads.clear_sending_mark(record.id);
-        }
-    }
-
-    fn mark_upload_state(&mut self, photo: usize, mark: UploadMark) {
-        if let Some(record) = self.records.get(photo) {
-            let id = record.id;
-            self.uploads.set_mark(id, mark);
+        if let Some(photo) = self.uploads.photo_of(job) {
+            self.uploads.clear_sending_mark(&photo);
         }
     }
 
@@ -282,30 +271,30 @@ impl State {
         };
         let copy_folder = copy_folder_for(send.options, &record.path);
         for planned in plan_files(&request) {
-            self.dispatch_planned(send, planned, copy_folder.clone());
+            self.dispatch_planned(send, &record.path, planned, copy_folder.clone());
         }
     }
 
     fn dispatch_planned(
         &mut self,
         send: &PhotoSend,
+        photo: &Path,
         planned: PlannedFile,
         copy_folder: Option<PathBuf>,
     ) {
-        let photo = send.photo;
         if planned.is_sent_as_it_is() {
-            self.enqueue_as_it_is(send, planned, copy_folder);
+            self.enqueue_as_it_is(send, photo, planned, copy_folder);
             return;
         }
         let file_name = planned.remote_file_name.clone();
         let request = PrepareUpload {
-            photo,
+            photo: photo.to_owned(),
             planned,
             copy_folder,
             target: send.target.clone(),
         };
         if let Err(reason) = self.uploads.prepare(request) {
-            self.mark_upload_state(photo, UploadMark::Failed);
+            self.uploads.set_mark(photo.to_owned(), UploadMark::Failed);
             self.show_failure(upload_failure(&file_name, &reason));
         }
     }
@@ -313,6 +302,7 @@ impl State {
     fn enqueue_as_it_is(
         &mut self,
         send: &PhotoSend,
+        photo: &Path,
         planned: PlannedFile,
         copy_folder: Option<PathBuf>,
     ) {
@@ -323,7 +313,7 @@ impl State {
             if_exists: send.target.if_exists,
         };
         self.uploads.enqueue(QueuedUpload {
-            photo: send.photo,
+            photo: photo.to_owned(),
             job,
             display_name: planned.remote_file_name,
             destination_name: send.target.destination_name.clone(),
@@ -331,7 +321,7 @@ impl State {
             log_folder: send.target.log_folder.clone(),
             copy_folder,
         });
-        self.mark_upload_state(send.photo, UploadMark::Sending);
+        self.uploads.set_mark(photo.to_owned(), UploadMark::Sending);
     }
 
     fn remember_next_sequence(&mut self, destination_name: &str, first: u32, sent: usize) {
@@ -607,7 +597,7 @@ impl State {
     pub(crate) fn retry_upload_job(&mut self, job: cull_transfer::JobId) {
         self.uploads.retry(job);
         if let Some(photo) = self.uploads.photo_of(job) {
-            self.mark_upload_state(photo, UploadMark::Sending);
+            self.uploads.set_mark(photo, UploadMark::Sending);
         }
     }
 }

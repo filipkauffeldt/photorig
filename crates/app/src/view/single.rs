@@ -217,7 +217,7 @@ fn filmstrip_marks(state: &State, index: usize, record: &ImageRecord) -> El {
             .radius(size::STRIP_DOT / 2.0)
             .fill(theme::label_color(label))
     });
-    let upload = upload_mark_of(state, record.id, true);
+    let upload = upload_mark_of(state, &record.path, true);
     let tag = el()
         .key(format!("tag{index}"))
         .size(size::STRIP_TAG, size::STRIP_TAG)
