@@ -120,7 +120,7 @@ impl State {
     }
 
     pub(crate) fn apply_pending_view_once_loaded(&mut self, transaction: &mut Tx) -> bool {
-        if !self.has_loaded_what_filters_depend_on() {
+        if !self.has_read_every_photo() {
             return false;
         }
         let Some(view) = self.pending_view.take() else {
@@ -147,7 +147,7 @@ impl State {
         self.pending_view.is_some()
     }
 
-    fn has_loaded_what_filters_depend_on(&self) -> bool {
+    pub(super) fn has_read_every_photo(&self) -> bool {
         self.facts_awaited == 0 && self.marks_loaded
     }
 

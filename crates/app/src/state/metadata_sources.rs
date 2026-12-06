@@ -21,14 +21,20 @@ impl State {
     }
 
     pub(crate) fn read_metadata_from_files(&mut self) {
-        self.metadata = EditedPhotos::new(SidecarStore::new());
-        let photos = self
-            .records
-            .iter()
+        let every_photo = (self.records.iter())
             .map(|record| (record.id, record.path.clone()))
             .collect();
-        self.marks_loaded = false;
-        match MarkScan::of(photos) {
+        self.read_metadata_from_files_of(every_photo);
+    }
+
+    pub(super) fn read_metadata_from_files_of(&mut self, photos_to_scan: Vec<(ImageId, PathBuf)>) {
+        self.metadata = EditedPhotos::new(SidecarStore::new());
+        self.mark_scan = None;
+        self.marks_loaded = photos_to_scan.is_empty();
+        if self.marks_loaded {
+            return;
+        }
+        match MarkScan::of(photos_to_scan) {
             Ok(scan) => self.mark_scan = Some(scan),
             Err(error) => {
                 eprintln!("metadata: {error}; marks show as photos are visited");
@@ -168,8 +174,6 @@ impl State {
         self.save_before_closing();
         self.inspector = Default::default();
         self.toast = None;
-        self.mark_scan = None;
-        self.marks_loaded = true;
         self.shooting_info.clear();
         self.histograms.clear();
     }

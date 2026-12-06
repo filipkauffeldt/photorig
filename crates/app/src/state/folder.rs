@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use rune::Tx;
 
 use super::folder_nesting::nested_under_open_ancestors;
+use super::session_readings::KnownReadings;
 use super::{Filter, Nesting, Placeholders, State, ViewMode, unculled_records};
 use crate::error::AppError;
 use crate::folder_identity::{plain_folder, same_folder};
@@ -142,6 +143,7 @@ impl State {
         for folder in closed {
             self.settings.forget_folder(folder);
             self.forget_view_of(folder);
+            self.session_readings.forget(folder);
         }
         self.save_the_folder_views();
         self.save_settings();
@@ -193,18 +195,26 @@ impl State {
         self.remember_view_of_the_open_folder();
         self.save_the_folder_views();
         self.forget_metadata_of_the_open_folder();
-        self.replace_photos(items);
+        self.move_the_open_folder_readings_into_the_session();
+        let mut known = self.take_what_was_read_of(folder.path.as_deref(), items);
+        self.replace_photos(items, &mut known);
         self.folder = folder;
         self.remember_current_folder();
-        self.read_metadata_of_the_new_photos();
+        self.read_metadata_of_the_new_photos(&mut known);
+        self.check_what_changed_while_away(items, known);
         self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
     }
 
-    fn read_metadata_of_the_new_photos(&mut self) {
-        self.read_metadata_from_files();
+    fn read_metadata_of_the_new_photos(&mut self, known: &mut KnownReadings) {
+        let photos_to_scan = (self.records.iter().enumerate())
+            .filter(|(index, _)| !known.knows(*index))
+            .map(|(_, record)| (record.id, record.path.clone()))
+            .collect();
+        self.read_metadata_from_files_of(photos_to_scan);
+        self.show_known_fields(known);
         if let Some(waker) = self.waker.clone() {
             self.connect_metadata_waker(waker);
         }
@@ -212,8 +222,10 @@ impl State {
         self.show_current_photo_in_inspector();
     }
 
-    fn replace_photos(&mut self, items: &Arc<[Item]>) {
-        let facts_to_read = indices_of_files(items);
+    fn replace_photos(&mut self, items: &Arc<[Item]>, known: &mut KnownReadings) {
+        let facts_to_read: Vec<usize> = (indices_of_files(items).into_iter())
+            .filter(|&index| !known.knows(index))
+            .collect();
         self.facts_awaited = facts_to_read.len();
         let loader = Loader::reading_facts_of(
             items.clone(),
@@ -227,6 +239,7 @@ impl State {
         self.loader = Arc::new(loader);
         self.pending_view = None;
         self.refresh.cancel();
+        self.away_check.cancel();
         self.records = unculled_records(items);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
@@ -241,6 +254,7 @@ impl State {
         self.search = Default::default();
         self.grid.scroll_offset.set(0.0);
         self.grid.visible_positions = 0..0;
+        self.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }
 }
