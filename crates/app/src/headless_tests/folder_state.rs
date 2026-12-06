@@ -347,3 +347,302 @@ fn a_folder_that_was_left_while_it_was_still_restoring_keeps_its_filters() {
 
     assert_eq!(app.state().filter, filter);
 }
+
+const SAVED_STATE_FILE: &str = "folder-views.toml";
+const CURSOR_ON_D: &str = "cursor = \"d.jpg\"";
+
+impl Harness {
+    fn saved_folder_state(&self) -> String {
+        std::fs::read_to_string(self.config_file(SAVED_STATE_FILE)).unwrap_or_default()
+    }
+
+    fn quit(&mut self) {
+        self.runtime.update(|state, _| state.save_before_closing());
+    }
+
+    fn wait_for_the_state_to_be_saved(&mut self) {
+        self.runtime.frame(1.5);
+        self.runtime.frame(1.5);
+    }
+
+    fn restarted(self) -> Harness {
+        let mut reopened = restart(self);
+        reopened.wait_until_the_folder_is_shown();
+        reopened
+    }
+}
+
+fn what_the_user_sees(app: &Harness) -> (Vec<usize>, usize, Filter, String, bool, Vec<String>) {
+    (
+        app.selected(),
+        app.state().cursor,
+        app.state().filter.clone(),
+        app.state().search.edit.text.clone(),
+        app.state().search.open,
+        app.visible_names(),
+    )
+}
+
+#[test]
+fn a_restart_brings_back_the_selection_cursor_filters_and_search() {
+    let folder = numbered_photo_folder(40);
+    let mut app = open(&folder);
+    app.click("c10");
+    app.click_holding("c14", shift());
+    app.type_text("t");
+    app.click("filter-untagged");
+    app.click("camera0");
+    app.command_key('f');
+    app.type_text("p01");
+    let before = what_the_user_sees(&app);
+    assert!(before.2.filters_marks() && before.2.camera.is_some() && before.2.searches());
+    app.quit();
+
+    let app = app.restarted();
+
+    assert_eq!(what_the_user_sees(&app), before);
+}
+
+#[test]
+fn a_restart_brings_back_the_compare_panes() {
+    let folder = lettered_photo_folder("abcdef");
+    let mut app = open(&folder);
+    click_photo_named(&mut app, "b.jpg");
+    command_click_photo_named(&mut app, "d.jpg");
+    app.type_text("v");
+    let before = app.state().compare_panes.clone();
+    assert_eq!(before.len(), 2);
+    app.quit();
+
+    let app = app.restarted();
+
+    assert_eq!(app.state().compare_panes, before);
+}
+
+#[test]
+fn a_restart_brings_back_the_grid_scroll_with_the_current_photo_where_it_was() {
+    let folder = numbered_photo_folder(200);
+    let mut app = open(&folder);
+    scroll_the_grid(&mut app, -1200.0);
+    scroll_the_grid(&mut app, -1200.0);
+    let visible_cell = a_cell_fully_inside_the_grid(&app);
+    app.click(&format!("c{visible_cell}"));
+    let cursor_top = rect_of(&app, &format!("c{visible_cell}"))[1];
+    app.quit();
+
+    let app = app.restarted();
+
+    assert_eq!(app.state().cursor, visible_cell);
+    let restored_top = rect_of(&app, &format!("c{visible_cell}"))[1];
+    assert!(
+        (restored_top - cursor_top).abs() < 1.0,
+        "{restored_top} {cursor_top}"
+    );
+}
+
+#[test]
+fn a_folder_that_was_not_open_at_quit_gets_its_state_back_when_it_is_opened_after_a_restart() {
+    let first = lettered_photo_folder("abcdef");
+    let second = lettered_photo_folder("uvw");
+    let mut app = open(&first);
+    click_photo_named(&mut app, "c.jpg");
+    command_click_photo_named(&mut app, "e.jpg");
+    open_in_app(&mut app, &second);
+    click_photo_named(&mut app, "v.jpg");
+    app.quit();
+
+    let mut app = app.restarted();
+    assert_eq!(name_of_cursor(&app), "v.jpg");
+    click_folder_row_of(&mut app, &first);
+
+    assert_eq!(selected_names(&app), ["c.jpg", "e.jpg"]);
+    assert_eq!(name_of_cursor(&app), "e.jpg");
+}
+
+#[test]
+fn a_photo_deleted_while_cull_was_closed_is_dropped_after_a_restart() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    click_photo_named(&mut app, "b.jpg");
+    command_click_photo_named(&mut app, "d.jpg");
+    app.quit();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    std::fs::remove_file(folder.path().join("b.jpg")).unwrap();
+
+    let mut reopened = launch_with_config(Options::default(), config);
+    reopened.wait_until_the_folder_is_shown();
+
+    assert_eq!(selected_names(&reopened), ["d.jpg"]);
+    assert_eq!(name_of_cursor(&reopened), "d.jpg");
+}
+
+#[test]
+fn the_cursor_of_a_photo_deleted_while_cull_was_closed_moves_to_its_neighbour() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    click_photo_named(&mut app, "c.jpg");
+    app.quit();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    std::fs::remove_file(folder.path().join("c.jpg")).unwrap();
+
+    let mut reopened = launch_with_config(Options::default(), config);
+    reopened.wait_until_the_folder_is_shown();
+
+    assert_eq!(name_of_cursor(&reopened), "d.jpg");
+}
+
+#[test]
+fn removing_a_folder_from_the_list_deletes_its_saved_state() {
+    let first = lettered_photo_folder("abcde");
+    let second = lettered_photo_folder("uvw");
+    let mut app = open(&first);
+    click_photo_named(&mut app, "d.jpg");
+    open_in_app(&mut app, &second);
+    app.quit();
+    assert!(app.saved_folder_state().contains(CURSOR_ON_D));
+
+    app.runtime.update(|state, transaction| {
+        state.close_folder(first.path(), transaction);
+    });
+    app.settle();
+
+    assert!(!app.saved_folder_state().contains(CURSOR_ON_D));
+    let mut app = app.restarted();
+    open_in_app(&mut app, &first);
+    assert_eq!(name_of_cursor(&app), "a.jpg");
+}
+
+#[test]
+fn folders_that_are_gone_from_the_disk_are_pruned_at_start() {
+    let kept = lettered_photo_folder("abc");
+    let vanished = lettered_photo_folder("xyz");
+    let mut app = open(&vanished);
+    open_in_app(&mut app, &kept);
+    app.quit();
+    let vanished_path = canonical(vanished.path());
+    assert!(
+        app.saved_folder_state()
+            .contains(&*vanished_path.to_string_lossy())
+    );
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    drop(vanished);
+
+    let mut reopened = launch_with_config(Options::default(), config);
+    reopened.wait_until_the_folder_is_shown();
+    reopened.quit();
+
+    assert!(
+        !reopened
+            .saved_folder_state()
+            .contains(&*vanished_path.to_string_lossy())
+    );
+}
+
+#[test]
+fn a_corrupt_state_file_starts_fresh_and_is_kept_as_bad() {
+    let config = tempfile::tempdir().unwrap();
+    let garbage = "this is [[not toml at all";
+    std::fs::write(config.path().join(SAVED_STATE_FILE), garbage).unwrap();
+
+    let app = synthetic_with_config(5, config);
+
+    assert_eq!(app.state().photo_count(), 5);
+    assert_eq!(
+        std::fs::read_to_string(app.config_file("folder-views.toml.bad")).unwrap(),
+        garbage
+    );
+    assert!(!app.config_file(SAVED_STATE_FILE).exists());
+    assert!(!app.shows("toast"));
+}
+
+#[test]
+fn a_state_file_of_the_wrong_shape_starts_fresh_and_is_kept_as_bad() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join(SAVED_STATE_FILE),
+        "version = 1\n[[folder]]\npath = 7\n",
+    )
+    .unwrap();
+
+    let app = synthetic_with_config(5, config);
+
+    assert!(app.config_file("folder-views.toml.bad").exists());
+}
+
+#[test]
+fn only_the_200_most_recently_used_folders_are_kept() {
+    let folders: Vec<TempDir> = (0..205).map(|_| lettered_photo_folder("a")).collect();
+    let mut app = open(&folders[0]);
+    app.runtime.update(|state, _| {
+        state.settings.recent_folders = (folders.iter())
+            .map(|folder| canonical(folder.path()))
+            .collect();
+    });
+    for folder in &folders[1..] {
+        open_in_app(&mut app, folder);
+    }
+    app.quit();
+
+    let saved = app.saved_folder_state();
+
+    assert_eq!(saved.matches("[[folder]]").count(), 200);
+    assert!(!saved.contains(&*canonical(folders[0].path()).to_string_lossy()));
+    assert!(saved.contains(&*canonical(folders[204].path()).to_string_lossy()));
+}
+
+#[test]
+fn the_state_is_written_when_the_user_switches_folder() {
+    let first = lettered_photo_folder("abcde");
+    let second = lettered_photo_folder("uvw");
+    let mut app = open(&first);
+    click_photo_named(&mut app, "d.jpg");
+
+    open_in_app(&mut app, &second);
+
+    assert!(app.saved_folder_state().contains(CURSOR_ON_D));
+}
+
+#[test]
+fn the_state_is_written_at_most_about_once_a_second() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    app.wait_for_the_state_to_be_saved();
+    click_photo_named(&mut app, "b.jpg");
+    app.wait_for_the_state_to_be_saved();
+    click_photo_named(&mut app, "d.jpg");
+    let just_after_the_click = app.saved_folder_state();
+
+    assert!(!just_after_the_click.contains(CURSOR_ON_D));
+    app.wait_for_the_state_to_be_saved();
+    assert!(app.saved_folder_state().contains(CURSOR_ON_D));
+}
+
+#[test]
+fn saving_leaves_no_partial_file_behind() {
+    let folder = lettered_photo_folder("abc");
+    let mut app = open(&folder);
+    click_photo_named(&mut app, "b.jpg");
+    app.quit();
+
+    let leftovers: Vec<_> = std::fs::read_dir(app.config.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains("folder-views"))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(leftovers, [SAVED_STATE_FILE]);
+}
+
+#[test]
+fn saving_the_state_does_not_keep_the_window_awake() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    click_photo_named(&mut app, "c.jpg");
+    app.wait_for_the_state_to_be_saved();
+
+    assert!(!app.runtime.frame(1.5));
+    assert_eq!(app.runtime.wake_deadline(), None);
+}

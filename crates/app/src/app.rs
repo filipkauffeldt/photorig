@@ -82,6 +82,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
     }
+    state.load_the_folder_views();
     open_initial_folder(&mut state, options);
     for folder in &options.card_folders {
         state.add_card_folder(folder);
@@ -105,18 +106,24 @@ fn load_upload_presets(config: &ConfigFiles) -> cull_transfer::PresetFile {
 }
 
 fn open_initial_folder(state: &mut State, options: &Options) {
-    match &options.folder {
+    let reopened_a_folder = match &options.folder {
         Some(folder) => {
             state.folder = Folder::at(folder);
             state.remember_current_folder();
             state.read_metadata_from_files();
+            false
         }
-        None if options.synthetic_count > 0 => show_synthetic_folder(state),
+        None if options.synthetic_count > 0 => {
+            show_synthetic_folder(state);
+            false
+        }
         None => state.reopen_last_folder(&mut Tx::default()),
-    }
+    };
     state.apply_metadata_settings();
     state.refresh_order(&mut Tx::default());
-    state.select(state.order.first().unwrap_or(0));
+    if !reopened_a_folder {
+        state.select(state.order.first().unwrap_or(0));
+    }
     state.show_current_photo_in_inspector();
     state.apply_loader_events(&mut Tx::default());
 }
@@ -231,6 +238,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let refresh_changed = state.apply_refresh_messages(transaction);
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
+    state.save_the_folder_views_when_due(now, transaction);
     name_the_window_after_a_nested_folder(state, transaction);
     let details_vanished = state.forget_vanished_problem_details();
     loader_changed

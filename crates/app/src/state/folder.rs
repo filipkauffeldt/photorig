@@ -101,16 +101,18 @@ impl State {
         self.recent_folders = nested_under_open_ancestors(listed);
     }
 
-    pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) {
+    pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) -> bool {
         self.refresh_recent_folders();
         let still_there = self
             .settings
             .folder_to_reopen()
             .filter(|folder| folder.is_dir())
             .map(Path::to_owned);
-        if let Some(folder) = still_there {
-            self.open_folder(&folder, transaction);
-        }
+        let Some(folder) = still_there else {
+            return false;
+        };
+        self.open_folder(&folder, transaction);
+        true
     }
 
     pub(crate) fn library_is_empty(&self) -> bool {
@@ -141,6 +143,7 @@ impl State {
             self.settings.forget_folder(folder);
             self.forget_view_of(folder);
         }
+        self.save_the_folder_views();
         self.save_settings();
         self.refresh_recent_folders();
         if let Some(successors) = successors {
@@ -188,6 +191,7 @@ impl State {
 
     fn show_photos(&mut self, items: &Arc<[Item]>, folder: Folder, transaction: &mut Tx) {
         self.remember_view_of_the_open_folder();
+        self.save_the_folder_views();
         self.forget_metadata_of_the_open_folder();
         self.replace_photos(items);
         self.folder = folder;

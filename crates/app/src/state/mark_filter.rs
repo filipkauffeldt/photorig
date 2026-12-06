@@ -75,6 +75,17 @@ impl<const OPTIONS: usize> CheckGroup<OPTIONS> {
         self.checked.get(option).copied().unwrap_or(false)
     }
 
+    pub(crate) fn checked_options(&self) -> &[bool] {
+        &self.checked
+    }
+
+    pub(crate) fn restored(enabled: bool, checked: &[bool]) -> Self {
+        match <[bool; OPTIONS]>::try_from(checked) {
+            Ok(checked) => Self { enabled, checked },
+            Err(_) => Self::default(),
+        }
+    }
+
     pub(crate) fn toggle(&mut self, option: usize) {
         if let Some(checked) = self.checked.get_mut(option) {
             *checked = !*checked;

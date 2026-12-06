@@ -117,6 +117,7 @@ impl State {
     pub(crate) fn save_before_closing(&mut self) {
         self.commit_open_field();
         self.metadata.wait_for_saves();
+        self.remember_and_save_the_folder_views();
     }
 
     pub(super) fn open_metadata(&mut self, index: usize) -> Option<ImageId> {
