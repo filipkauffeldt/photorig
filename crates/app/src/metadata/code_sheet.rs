@@ -32,6 +32,7 @@ pub(crate) struct CodeSection {
     pub(crate) delimiter: char,
     pub(crate) total: usize,
     pub(crate) columns: usize,
+    pub(crate) widest_code: String,
     pub(crate) rows: Vec<CodeRow>,
 }
 
@@ -71,6 +72,7 @@ fn section_of(name: &str, delimiter: char, winners: Vec<CodeRow>, search: &str) 
         .map(|row| row.variations.len())
         .max()
         .unwrap_or(0);
+    let widest_code = widest_shown_code(&winners);
     let total = winners.len();
     let rows = winners
         .into_iter()
@@ -81,8 +83,17 @@ fn section_of(name: &str, delimiter: char, winners: Vec<CodeRow>, search: &str) 
         delimiter,
         total,
         columns,
+        widest_code,
         rows,
     }
+}
+
+fn widest_shown_code(rows: &[CodeRow]) -> String {
+    rows.iter()
+        .map(|row| &row.shown_code)
+        .max_by_key(|code| code.chars().count())
+        .cloned()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -114,6 +125,16 @@ mod tests {
         assert_eq!(sections[0].rows[0].shown_code, "=fce=");
         assert_eq!(sections[0].rows[1].cell(2), Some("Doe"));
         assert_eq!(sections[0].rows[0].cell(2), None);
+    }
+
+    #[test]
+    fn a_section_knows_its_widest_code_even_when_the_search_hides_it() {
+        let tables = tables_of(&[("a.txt", "a\tApple\nlong-code\tPear\n")]);
+
+        let sections = code_sections(&tables, "apple");
+
+        assert_eq!(sections[0].rows.len(), 1);
+        assert_eq!(sections[0].widest_code, "=long-code=");
     }
 
     #[test]

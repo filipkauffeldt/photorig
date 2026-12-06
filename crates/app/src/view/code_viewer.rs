@@ -1,4 +1,4 @@
-use rune::{El, ScrollSpec, Span, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Shadow, Span, Tx, col, el, row, text};
 use rune_kit::TextInput;
 
 use crate::metadata::{CodeRow, CodeSection, ranges_ignoring_case};
@@ -65,15 +65,41 @@ fn sections(state: &State) -> El {
 }
 
 fn section_block(state: &State, section: &CodeSection, first_row: usize, search: &str) -> El {
+    let code_width = code_column_width(section);
     let rows = section.rows.iter().enumerate().map(|(position, code_row)| {
-        body_row(state, section, code_row, first_row + position, search)
+        let line = TableLine {
+            code_width,
+            position: first_row + position,
+        };
+        body_row(state, section, code_row, line, search)
     });
-    let table = col().gap(0.0).child(header_row(section)).children(rows);
+    let table = col()
+        .w_full()
+        .gap(0.0)
+        .child(header_row(section, code_width))
+        .children(rows);
+    let sideways = row()
+        .w_full()
+        .scroll_x()
+        .scroll_margin(code_width)
+        .child(table);
     col()
         .w_full()
         .gap(space::S)
         .child(heading(section, search))
-        .child(row().w_full().scroll_x().child(table))
+        .child(sideways)
+}
+
+fn code_column_width(section: &CodeSection) -> f32 {
+    let (widest, _) = rune::text::measure(&section.widest_code, &[], type_::MONO, None);
+    let (narrowest, broadest) = size::CODE_COLUMN;
+    (widest.ceil() + 2.0 * space::L).clamp(narrowest, broadest)
+}
+
+#[derive(Clone, Copy)]
+struct TableLine {
+    code_width: f32,
+    position: usize,
 }
 
 fn heading(section: &CodeSection, search: &str) -> El {
@@ -97,16 +123,21 @@ fn heading(section: &CodeSection, search: &str) -> El {
         )
 }
 
-fn header_row(section: &CodeSection) -> El {
-    let titles = (1..=section.columns).map(|number| format!("#{number}"));
-    let cells = std::iter::once("Code".to_owned())
-        .chain(titles)
-        .enumerate()
-        .map(|(column, title)| {
-            cell_frame(column, text(title).font(type_::SMALL).color(colors().dim))
-        });
-    let titles = row().h(size::CODE_ROW).center_y().children(cells);
-    col().child(titles).child(rule())
+fn header_row(section: &CodeSection, code_width: f32) -> El {
+    let title = |title: String| text(title).font(type_::SMALL).color(colors().dim);
+    let code = pinned(
+        cell_frame(0, code_width, title("Code".to_owned())),
+        colors().sheet,
+    );
+    let variations = (1..=section.columns)
+        .map(|number| cell_frame(number, code_width, title(format!("#{number}"))));
+    let titles = row()
+        .w_full()
+        .h(size::CODE_ROW)
+        .center_y()
+        .child(code)
+        .children(variations);
+    col().w_full().child(titles).child(rule())
 }
 
 fn rule() -> El {
@@ -117,27 +148,42 @@ fn body_row(
     state: &State,
     section: &CodeSection,
     code_row: &CodeRow,
-    position: usize,
+    line: TableLine,
     search: &str,
 ) -> El {
-    let chosen_row = state.code_viewer.row == position;
+    let chosen_row = state.code_viewer.row == line.position;
+    let row_fill = match chosen_row {
+        true => colors().raised,
+        false => colors().sheet,
+    };
     let cells = (0..=section.columns).map(|column| {
         let selected = chosen_row && state.code_viewer.column == column;
-        cell(code_row, column, position, selected, search)
+        let framed = cell(code_row, column, line, selected, search);
+        match column {
+            0 => pinned(framed, row_fill),
+            _ => framed,
+        }
     });
-    let line = row()
-        .key(format!("code-row-{position}"))
+    let shown_line = row()
+        .key(format!("code-row-{}", line.position))
+        .w_full()
         .h(size::CODE_ROW)
         .center_y()
+        .fill(row_fill)
         .children(cells);
-    let line = match chosen_row {
-        true => line.fill(colors().raised),
-        false => line,
-    };
-    col().child(line).child(rule())
+    col().w_full().child(shown_line).child(rule())
 }
 
-fn cell(code_row: &CodeRow, column: usize, position: usize, selected: bool, search: &str) -> El {
+fn pinned(code_cell: El, fill: rune::Color) -> El {
+    code_cell.sticky_left(0.0).fill(fill).stuck_shadow(Shadow {
+        x: size::HAIRLINE,
+        color: colors().line_strong,
+        ..Shadow::default()
+    })
+}
+
+fn cell(code_row: &CodeRow, column: usize, line: TableLine, selected: bool, search: &str) -> El {
+    let position = line.position;
     let shown = match column {
         0 => code_row.shown_code.clone(),
         column => code_row.cell(column).unwrap_or_default().to_owned(),
@@ -157,7 +203,7 @@ fn cell(code_row: &CodeRow, column: usize, position: usize, selected: bool, sear
         })
         .collect();
     let content = content.grow(1.0).min_w(0.0).truncate().spans(highlights);
-    let framed = cell_frame(column, content)
+    let framed = cell_frame(column, line.code_width, content)
         .key(code_cell_key(position, column))
         .radius(size::CODE_CELL_RADIUS)
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
@@ -176,18 +222,22 @@ fn cell(code_row: &CodeRow, column: usize, position: usize, selected: bool, sear
     }
 }
 
-fn cell_frame(column: usize, content: El) -> El {
-    let width = match column {
-        0 => size::CODE_COLUMN,
-        _ => size::CODE_VARIATION,
-    };
-    let divider = el()
-        .w(size::HAIRLINE)
-        .h(size::CODE_ROW - 8.0)
-        .fill(colors().line);
-    let frame = row().w(width).h(size::CODE_ROW).px(space::L).center_y();
+fn cell_frame(column: usize, code_width: f32, content: El) -> El {
+    let frame = row().h(size::CODE_ROW).px(space::L).center_y();
     match column {
-        0 => frame.child(content),
-        _ => frame.child(divider).child(el().w(space::L)).child(content),
+        0 => frame.w(code_width).min_w(code_width).child(content),
+        _ => frame
+            .w(size::CODE_VARIATION)
+            .min_w(size::CODE_VARIATION)
+            .grow(1.0)
+            .child(column_divider())
+            .child(el().w(space::L))
+            .child(content),
     }
+}
+
+fn column_divider() -> El {
+    el().w(size::HAIRLINE)
+        .h(size::CODE_ROW - 8.0)
+        .fill(colors().line)
 }

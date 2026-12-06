@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::metadata::Field;
-use crate::state::Overlay;
+use crate::state::{Overlay, code_cell_key};
 
 const CODES: &str = "fce\tFC Example\tFCE\n\
                      jd\tJane Doe (23)\tDoe\tJane Doe\n\
@@ -342,4 +342,133 @@ fn the_shortcut_sheet_lists_it() {
     app.press(Key::Function(1));
 
     assert!(app.shows_text("Code replacements"));
+}
+
+const FOUR_VARIATIONS: &str = "jan7\tJan Example (7) of Degerfors IF\tExample of Degerfors\tJan Example the goalkeeper\tJ. Example at Stora Valla\n\
+                               fcj\tFC Jankowo\tJankowo\n";
+
+const SIX_VARIATIONS: &str =
+    "jd\tJane Doe (23)\tDoe\tJane Doe\tJ. Doe\tJane D.\tThe sixth variation\n";
+
+fn element(app: &Harness, key: &str) -> rune::ElementInfo {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"))
+}
+
+fn fully_visible(app: &Harness, key: &str) -> bool {
+    let shown = element(app, key);
+    let [x, y, width, height] = shown.rect;
+    let [visible_x, visible_y, visible_width, visible_height] = shown.visible;
+    (x - visible_x).abs() < 0.5
+        && (y - visible_y).abs() < 0.5
+        && (width - visible_width).abs() < 0.5
+        && (height - visible_height).abs() < 0.5
+}
+
+fn right_edge(app: &Harness, key: &str) -> f32 {
+    let [x, _, width, _] = element(app, key).visible;
+    x + width
+}
+
+fn left_edge(app: &Harness, key: &str) -> f32 {
+    element(app, key).visible[0]
+}
+
+#[test]
+fn four_variations_fit_without_sideways_scroll_at_the_default_size() {
+    let mut app = synthetic(5);
+    let _files = load_code_files(&mut app, &[("codes.txt", FOUR_VARIATIONS)]);
+
+    show_codes(&mut app);
+
+    for column in 0..=4 {
+        let key = code_cell_key(0, column);
+        assert!(fully_visible(&app, &key), "{key} is cut off");
+    }
+    assert!(right_edge(&app, &code_cell_key(0, 4)) <= right_edge(&app, "code-list") + 0.5);
+    assert!(app.shows_text("Jan Example (7) of Degerfors IF"));
+}
+
+#[test]
+fn six_variations_scroll_and_right_to_the_sixth_brings_it_into_view() {
+    let mut app = synthetic(5);
+    let _files = load_code_files(&mut app, &[("codes.txt", SIX_VARIATIONS)]);
+    show_codes(&mut app);
+    assert!(!fully_visible(&app, &code_cell_key(0, 6)));
+
+    for _ in 1..6 {
+        app.press(Key::Right);
+    }
+    app.settle();
+
+    assert_eq!(app.state().code_viewer.column, 6);
+    assert!(fully_visible(&app, &code_cell_key(0, 6)));
+    assert!(fully_visible(&app, &code_cell_key(0, 0)));
+    assert!(left_edge(&app, &code_cell_key(0, 6)) >= right_edge(&app, &code_cell_key(0, 0)) - 0.5);
+}
+
+#[test]
+fn the_code_column_stays_pinned_and_left_brings_the_first_variation_back_beside_it() {
+    let mut app = synthetic(5);
+    let _files = load_code_files(&mut app, &[("codes.txt", SIX_VARIATIONS)]);
+    show_codes(&mut app);
+    for _ in 1..6 {
+        app.press(Key::Right);
+    }
+    app.settle();
+
+    for _ in 1..6 {
+        app.press(Key::Left);
+    }
+    app.settle();
+
+    assert_eq!(app.state().code_viewer.column, 1);
+    assert!(fully_visible(&app, &code_cell_key(0, 0)));
+    assert!(left_edge(&app, &code_cell_key(0, 1)) >= right_edge(&app, &code_cell_key(0, 0)) - 0.5);
+    assert!(fully_visible(&app, &code_cell_key(0, 1)));
+}
+
+#[test]
+fn down_scrolls_the_list_to_keep_the_selected_row_in_view() {
+    let mut app = synthetic(5);
+    let many_codes: String = (0..60)
+        .map(|number| format!("c{number}\tName {number}\n"))
+        .collect();
+    let _files = load_code_files(&mut app, &[("codes.txt", &many_codes)]);
+    show_codes(&mut app);
+
+    for _ in 0..59 {
+        app.press(Key::Down);
+    }
+    app.settle();
+
+    assert!(fully_visible(&app, &code_cell_key(59, 1)));
+}
+
+#[test]
+fn the_code_column_fits_a_long_code_and_stays_narrow_for_short_ones() {
+    let mut app = synthetic(5);
+    let _files = load_code_files(
+        &mut app,
+        &[
+            ("short.txt", "a\tApple\n"),
+            ("long.txt", "degerfors-stora-valla\tStora Valla\n"),
+        ],
+    );
+
+    show_codes(&mut app);
+
+    let code_text = app
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("=degerfors-stora-valla="))
+        .expect("the long code is shown");
+    assert!(!code_text.text_cut, "the long code is cut");
+    let short_column = element(&app, &code_cell_key(0, 0)).rect[2];
+    let long_column = element(&app, &code_cell_key(1, 0)).rect[2];
+    assert!(short_column < long_column);
 }

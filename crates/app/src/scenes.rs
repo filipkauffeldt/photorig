@@ -66,6 +66,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shift-time", show_shift_capture_time),
     ("find-replace", show_find_and_replace),
     ("code-viewer", show_code_viewer),
+    ("code-viewer-wide", show_wide_code_viewer),
     ("taken-shifted", show_shifted_taken_row),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
@@ -428,6 +429,20 @@ fn show_code_viewer(state: &mut State) {
     state.code_viewer.search.text = "jan".into();
     state.code_search_changed();
     state.select_code_cell(1, 2);
+}
+
+fn show_wide_code_viewer(state: &mut State) {
+    show_marked_grid(state);
+    state.codes = CodeTables::from_tables(vec![CodeFile {
+        name: "player-variations.txt".to_owned(),
+        table: parse_code_replacement_file(
+            "jd23\tJane Doe (23)\tDoe\tJane Doe\tJ. Doe\tJane D. (23)\tDoe, Jane\n\
+             jan7\tJan Example (7)\tExample\tJan Example\tJ. Example\tJan E. (7)\tExample, Jan\n\
+             fcj\tFC Jankowo\tJankowo\n",
+        ),
+    }]);
+    state.open_code_replacements();
+    state.select_code_cell(1, 1);
 }
 
 fn misspell_the_players_name(state: &mut State, index: usize) {
