@@ -8,7 +8,7 @@ use rune::Tx;
 use super::{DialogPlace, LatestChange, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
-use crate::loader::Loader;
+use crate::loader::{Loader, indices_of_files};
 use crate::metadata::expansion_context;
 use crate::state::{Placeholders, Selection, unculled_records};
 
@@ -332,6 +332,7 @@ impl State {
             loader.set_waker(waker.clone());
         }
         self.loader = Arc::new(loader);
+        self.facts_awaited = indices_of_files(&items).len();
         self.records = unculled_records(&items);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
