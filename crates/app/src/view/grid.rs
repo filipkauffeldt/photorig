@@ -64,7 +64,6 @@ fn scale_on_pinch(state: &mut State, pinch: MagnifyEvent, transaction: &mut Tx) 
     true
 }
 
-// why: Rune hands Ctrl + wheel over as a magnify without a notch flag; a notch is 1.2^n - 1.
 fn whole_wheel_notches(pinch: &MagnifyEvent) -> Option<i32> {
     if !pinch.wheel {
         return None;
