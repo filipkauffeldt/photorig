@@ -38,7 +38,7 @@ fn application_field(state: &State) -> El {
         .min_w(0.0)
         .gap(space::M)
         .center_y()
-        .child(el().key("editor-command").grow(1.0).child(input))
+        .child(el().key("editor-command").grow(1.0).min_w(0.0).child(input))
         .child(browse)
 }
 
