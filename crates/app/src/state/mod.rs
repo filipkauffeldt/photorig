@@ -15,6 +15,7 @@ mod eject;
 mod external;
 mod file_commands;
 mod filter;
+mod find_replace;
 mod focus_point;
 mod folder;
 mod folder_memory;
@@ -85,6 +86,7 @@ pub(crate) use counts::LibraryCounts;
 use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
+pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
 pub(crate) use folder::{Folder, FolderRow, canonical};
 use folder_memory::{FolderMemory, RememberedView};
 pub(crate) use folder_nesting::{Crumb, Nesting};
@@ -204,6 +206,7 @@ pub(crate) struct State {
     pub(crate) sort_menu_open: bool,
     pub(crate) rename_window: RenameWindow,
     pub(crate) shift_window: ShiftWindow,
+    pub(crate) find_replace: FindReplace,
     pub(crate) file_undo: Vec<FileUndoStep>,
     pub(crate) capture_time_history: CaptureTimeHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
@@ -284,6 +287,7 @@ impl State {
             sort_menu_open: false,
             rename_window: RenameWindow::default(),
             shift_window: ShiftWindow::default(),
+            find_replace: FindReplace::default(),
             file_undo: Vec::new(),
             capture_time_history: CaptureTimeHistory::default(),
             trash: crate::file_ops::trash_files,

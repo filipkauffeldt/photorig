@@ -86,6 +86,7 @@ pub enum Action {
     CopySelectionToFolder,
     MoveSelectionToFolder,
     ShiftCaptureTime,
+    FindReplace,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -194,6 +195,7 @@ impl Keymap {
             ("mod+shift+c", CopyMetadataDefault),
             ("mod+shift+v", PasteMetadata),
             ("mod+t", ApplyTemplate),
+            ("mod+h", FindReplace),
             ("mod+alt+v", PastePreviousMetadata),
             ("mod+g", Ingest),
             ("mod+o", OpenFolder),

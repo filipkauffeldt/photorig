@@ -12,6 +12,7 @@ mod durable_uploads;
 mod empty_library;
 mod filmstrip;
 mod filters;
+mod find_replace;
 mod folder_nesting;
 mod folder_state;
 mod folder_switcher;

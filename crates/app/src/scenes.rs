@@ -64,6 +64,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
     ("shift-time", show_shift_capture_time),
+    ("find-replace", show_find_and_replace),
     ("taken-shifted", show_shifted_taken_row),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
@@ -388,6 +389,28 @@ fn show_shift_capture_time(state: &mut State) {
     show_several_selected(state);
     state.open_shift_time();
     state.shift_window.seconds.text = "3".into();
+}
+
+fn show_find_and_replace(state: &mut State) {
+    show_marked_grid(state);
+    state.select_several((0..12).collect());
+    for index in [1, 3, 4, 6, 9] {
+        misspell_the_players_name(state, index);
+    }
+    state.open_find_replace(&mut Tx::default());
+    state.find_replace.find.text = "Jane Doh".into();
+    state.find_replace.replacement.text = "Jane Doe".into();
+    state.find_inputs_changed(&mut Tx::default());
+}
+
+fn misspell_the_players_name(state: &mut State, index: usize) {
+    let Some(photo) = state.open_metadata(index) else {
+        return;
+    };
+    if let Some(fields) = state.metadata.unsaved_fields_mut(photo) {
+        let caption = fields.description.take().unwrap_or_default();
+        fields.description = Some(caption.replace("Jane Doe", "Jane Doh"));
+    }
 }
 
 fn show_shifted_taken_row(state: &mut State) {

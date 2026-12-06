@@ -7,6 +7,7 @@ mod crop;
 mod export;
 mod file_ops;
 mod filmstrip;
+mod find_replace;
 mod focus;
 mod folded_filters;
 mod folder_switcher;
@@ -112,6 +113,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::Filters => return Some(folded_filters::filter_popover(state)),
+        Overlay::FindReplace => return Some(find_replace::find_replace_sheet(state)),
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state),
         Overlay::Ingest => ingest::ingest_dialog(state),
@@ -140,6 +142,8 @@ fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
         _ => state.close_overlay(),
     }
 }
+
+pub(crate) const FIND_SHEET: &str = find_replace::FIND_SHEET;
 
 const DIALOG_CORNER: &str = "dialog-corner";
 

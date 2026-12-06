@@ -5,6 +5,7 @@ mod edited_photos;
 mod editor;
 mod expansion;
 mod field;
+mod find_text;
 mod groups;
 mod history;
 mod in_camera_rating;
@@ -23,6 +24,10 @@ pub(crate) use editor::FieldEditor;
 pub(crate) use field::comma_separated;
 pub(crate) use field::{
     Field, field_label, field_slug, field_text, is_multiline, set_field_from_text,
+};
+pub(crate) use find_text::{
+    Excerpt, FindIn, Needle, Occurrence, excerpt_around, field_rank, item_text, occurrences_in,
+    replacing_every_match, replacing_one,
 };
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
 pub(crate) use history::StepId;

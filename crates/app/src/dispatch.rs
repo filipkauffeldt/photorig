@@ -20,14 +20,12 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::Rename => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
+        Overlay::FindReplace => dispatch_to_find_replace(state, event, transaction),
         Overlay::UploadDialog | Overlay::Export => {
             dispatch_to_upload_overlay(state, event, transaction)
         }
         Overlay::FolderSwitcher => dispatch_to_folder_switcher(state, event, transaction),
-        Overlay::None if transaction.text_focused() => {
-            dispatch_past_text_field(state, event, transaction)
-        }
-        Overlay::None => dispatch_to_library(state, event, transaction),
+        Overlay::None => dispatch_to_library_or_text_field(state, event, transaction),
     };
     if handled {
         transaction.instant();
@@ -86,6 +84,17 @@ fn dispatch_to_folder_switcher(state: &mut State, event: &KeyEvent, transaction:
         _ => {}
     }
     true
+}
+
+fn dispatch_to_library_or_text_field(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> bool {
+    match transaction.text_focused() {
+        true => dispatch_past_text_field(state, event, transaction),
+        false => dispatch_to_library(state, event, transaction),
+    }
 }
 
 fn dispatch_to_library(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
@@ -218,6 +227,26 @@ fn dispatch_to_shift_time(state: &mut State, event: &KeyEvent, transaction: &mut
         _ => return false,
     }
     true
+}
+
+fn dispatch_to_find_replace(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => {
+            transaction.blur();
+            state.close_overlay();
+        }
+        Key::Enter
+            if event.mods == Mods::default() && enter_belongs_to_the_find_dialog(transaction) =>
+        {
+            state.find_next_match(transaction);
+        }
+        _ => return dispatch_to_library_or_text_field(state, event, transaction),
+    }
+    true
+}
+
+fn enter_belongs_to_the_find_dialog(transaction: &Tx) -> bool {
+    !transaction.text_focused() || transaction.focus_within(crate::view::FIND_SHEET)
 }
 
 fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

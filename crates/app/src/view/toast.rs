@@ -25,7 +25,7 @@ pub(super) fn toast(state: &State) -> Option<El> {
     }
     let region = ToastRegion::new().toast(toast.build(kit())).build(kit());
     let placed = match state.overlay {
-        Overlay::None => region,
+        Overlay::None | Overlay::FindReplace => region,
         Overlay::CopyFields => pressable_beside_the_popover(region, COPY_FIELDS_CORNER),
         Overlay::Filters => pressable_beside_the_popover(region, FILTER_POPOVER_CORNER),
         _ => pressable_beside_the_dialog(region),
