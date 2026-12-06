@@ -66,6 +66,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
             state.window_size = [rect[2], rect[3]];
             state.display_scale = transaction.scale();
         })
+        .on_button(State::step_through_photos_by_mouse_button)
         .child(backdrop.child(sheet(state, display_scale)))
         .children(sidebar_handle(state))
         .children(overlay)

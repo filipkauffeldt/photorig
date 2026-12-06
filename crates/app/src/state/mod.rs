@@ -34,6 +34,7 @@ mod mark_filter;
 mod marking;
 mod metadata_commands;
 mod metadata_sources;
+mod mouse_buttons;
 mod order;
 mod overlay;
 mod placeholders;

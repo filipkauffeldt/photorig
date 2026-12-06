@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::memory::{DecodingTurn, wait_for_a_decoding_turn};
 use super::*;
+use crate::state::ViewMode;
 
 const LONG_EDGE: u32 = 3000;
 const SHORT_EDGE: u32 = 2000;
@@ -547,4 +548,105 @@ fn dragging_the_empty_margin_around_a_photo_that_is_not_zoomed_drags_nothing() {
     app.settle();
 
     assert!(drag_outs_started(&app).is_empty());
+}
+
+fn double_click(app: &mut Harness, pointer: (f32, f32)) {
+    app.click_at(pointer);
+    app.click_at(pointer);
+}
+
+#[test]
+fn a_double_click_at_fit_zooms_to_actual_size_around_the_clicked_spot() {
+    let mut app = single_view_of_decoded_photos();
+    let pointer = off_middle(&app);
+    let pointed = fraction_at(fitted_picture_rect(&app), pointer);
+
+    double_click(&mut app, pointer);
+
+    assert_eq!(zoom_level(&app), Some(1.0));
+    assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), pointer);
+}
+
+#[test]
+fn a_double_click_when_zoomed_at_any_level_returns_to_fit() {
+    for zoom_in in ["z", "+", "z+"] {
+        let mut app = single_view_of_decoded_photos();
+        for key in zoom_in.chars() {
+            app.type_text(&key.to_string());
+        }
+        assert!(zoom_level(&app).is_some());
+        let pointer = off_middle(&app);
+
+        double_click(&mut app, pointer);
+
+        assert_eq!(zoom_level(&app), None, "zoomed with {zoom_in:?}");
+        assert!(app.shows("fitted") && !app.shows("zoomed-picture"));
+    }
+}
+
+#[test]
+fn a_double_tap_zooms_in_around_the_pointer_and_back_out_to_fit() {
+    let mut app = single_view_of_decoded_photos();
+    let (x, y) = off_middle(&app);
+    let pointed = fraction_at(fitted_picture_rect(&app), (x, y));
+    app.runtime.pointer_move(x, y);
+
+    app.runtime.smart_magnify(x, y);
+    app.settle();
+    assert_eq!(zoom_level(&app), Some(1.0));
+    assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), (x, y));
+    app.runtime.smart_magnify(x, y);
+    app.settle();
+
+    assert_eq!(zoom_level(&app), None);
+}
+
+#[test]
+fn a_double_click_starts_neither_a_pan_nor_a_drag_out() {
+    let mut app = single_view_of_decoded_photos();
+    let (x, y) = off_middle(&app);
+
+    double_click(&mut app, (x, y));
+    let zoomed = zoomed_rect(&app);
+    app.runtime.pointer_move(x + 40.0, y - 25.0);
+    app.settle();
+
+    assert_eq!(zoomed_rect(&app), zoomed);
+    assert!(!app.state().loupe.zoom.is_grabbed());
+    assert_eq!(app.runtime.cursor(), Cursor::Grab);
+    double_click(&mut app, (x + 40.0, y - 25.0));
+    assert_eq!(zoom_level(&app), None);
+    assert!(drag_outs_started(&app).is_empty());
+}
+
+#[test]
+fn a_single_click_leaves_the_zoom_alone() {
+    let mut app = single_view_of_decoded_photos();
+    let pointer = off_middle(&app);
+
+    app.click_at(pointer);
+    assert_eq!(zoom_level(&app), None);
+    app.type_text("z");
+    let zoomed = zoomed_rect(&app);
+    let_the_double_click_interval_pass(&mut app);
+    app.click_at(pointer);
+
+    assert_eq!(zoom_level(&app), Some(1.0));
+    assert_eq!(zoomed_rect(&app), zoomed);
+}
+
+fn let_the_double_click_interval_pass(app: &mut Harness) {
+    app.runtime.frame(1.0);
+}
+
+#[test]
+fn a_double_click_in_compare_opens_single_view_without_zooming() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("v");
+    let pane = app.position("pane1");
+
+    double_click(&mut app, pane);
+
+    assert_eq!(app.state().cursor, 1);
+    assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: false });
 }

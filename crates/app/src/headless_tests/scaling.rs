@@ -1,4 +1,4 @@
-use rune::{Key, MagnifyEvent, WheelEvent};
+use rune::{GesturePhase, Key, MagnifyEvent, WheelEvent};
 
 use super::*;
 
@@ -122,4 +122,138 @@ fn large_cells_load_larger_thumbnails() {
             .peek(0)
             .is_some_and(|texture| texture.size().0 == 640)
     });
+}
+
+fn per_row(app: &Harness) -> f32 {
+    app.state().settings.general.thumbnails_per_row.count()
+}
+
+fn end_the_wheel_run(app: &mut Harness) {
+    app.runtime.wheel_ended();
+    for _ in 0..60 {
+        app.runtime.frame(1.0 / 60.0);
+    }
+}
+
+fn pointed_cell_after_scrolling(app: &mut Harness) -> (String, (f32, f32)) {
+    app.runtime
+        .wheel_xy(SIZE.0 / 2.0, SIZE.1 / 2.0, 0.0, -1_000.0);
+    app.settle();
+    end_the_wheel_run(app);
+    let pointed = app.state().grid.visible_positions.start + 12;
+    let cell = format!("c{pointed}");
+    let (x, y) = app.position(&cell);
+    (cell, (x, y))
+}
+
+fn assert_on_the_pointed_row(app: &Harness, cell: &str, (_, y): (f32, f32)) {
+    let [_, top, _, height] = rect_of(app, cell);
+    assert!((top..=top + height).contains(&y), "{top} {height} {y}");
+}
+
+fn ctrl_wheel_notch(app: &mut Harness, (x, y): (f32, f32), notches: i32) {
+    let delta = 1.2_f32.powi(notches) - 1.0;
+    app.runtime
+        .magnify_event(MagnifyEvent::new(delta).at(x, y).wheel(true));
+    app.settle();
+}
+
+#[test]
+fn a_notched_ctrl_wheel_steps_the_thumbnail_size_around_the_pointer() {
+    let mut app = synthetic(500);
+    let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
+    assert_eq!(per_row(&app), 5.0);
+
+    ctrl_wheel_notch(&mut app, pointer, 1);
+    assert_eq!(per_row(&app), 4.0);
+    assert_on_the_pointed_row(&app, &cell, pointer);
+    ctrl_wheel_notch(&mut app, pointer, -1);
+    ctrl_wheel_notch(&mut app, pointer, -1);
+
+    assert_eq!(per_row(&app), 6.0);
+    assert_on_the_pointed_row(&app, &cell, pointer);
+}
+
+#[test]
+fn a_pinch_scales_the_thumbnails_smoothly_around_the_pointer() {
+    let mut app = synthetic(500);
+    let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
+
+    for (phase, delta) in [
+        (GesturePhase::Began, 0.0),
+        (GesturePhase::Moved, 0.1),
+        (GesturePhase::Ended, 0.0),
+    ] {
+        app.runtime.magnify_event(
+            MagnifyEvent::new(delta)
+                .at(pointer.0, pointer.1)
+                .phase(phase),
+        );
+        app.settle();
+    }
+
+    assert!(
+        per_row(&app) < 5.0 && per_row(&app) > 4.0,
+        "{}",
+        per_row(&app)
+    );
+    assert_on_the_pointed_row(&app, &cell, pointer);
+}
+
+#[test]
+fn a_trackpad_ctrl_scroll_scales_the_thumbnails_smoothly() {
+    let mut app = synthetic(500);
+    let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
+
+    app.runtime.magnify_event(
+        MagnifyEvent::new(13.0 / 200.0)
+            .at(pointer.0, pointer.1)
+            .wheel(true),
+    );
+    app.settle();
+
+    assert!(
+        per_row(&app) < 5.0 && per_row(&app) > 4.0,
+        "{}",
+        per_row(&app)
+    );
+    assert_on_the_pointed_row(&app, &cell, pointer);
+}
+
+#[test]
+fn a_ctrl_wheel_that_arrives_as_a_wheel_scales_too() {
+    let mut app = synthetic(500);
+    let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+
+    app.runtime.wheel_event(
+        WheelEvent::new(0.0, 120.0)
+            .at(pointer.0, pointer.1)
+            .notch(true)
+            .mods(ctrl),
+    );
+    app.settle();
+
+    assert_eq!(per_row(&app), 4.0);
+    assert_on_the_pointed_row(&app, &cell, pointer);
+}
+
+#[test]
+fn a_plain_wheel_still_scrolls_the_grid() {
+    let mut app = synthetic(500);
+    let offset_before = app.state().grid.scroll_offset.get();
+
+    app.runtime.wheel_event(
+        WheelEvent::new(0.0, -360.0)
+            .at(SIZE.0 / 2.0, SIZE.1 / 2.0)
+            .notch(true),
+    );
+    app.settle();
+    end_the_wheel_run(&mut app);
+
+    assert!(app.state().grid.scroll_offset.get() > offset_before);
+    assert_eq!(per_row(&app), 5.0);
 }
