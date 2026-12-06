@@ -110,6 +110,7 @@ impl State {
     fn leave_menus_and_text_fields(&mut self, transaction: &mut Tx) {
         self.close_photo_menu();
         self.close_folder_menu();
+        self.close_sort_menu();
         transaction.blur();
     }
 }

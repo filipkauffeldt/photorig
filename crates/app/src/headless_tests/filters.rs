@@ -222,6 +222,58 @@ fn search_also_finds_the_caption_and_keywords_saved_beside_the_photos() {
 }
 
 #[test]
+fn search_also_finds_the_city_headline_and_credit_saved_beside_the_photos() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON D5", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON D5", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON D5", "2026:12:01 10:00:02"),
+    ]);
+    let write = |name: &str, fields: cull_core::MetadataFields| {
+        let metadata = cull_meta::PhotoMetadata {
+            fields,
+            ..cull_meta::PhotoMetadata::default()
+        };
+        cull_meta::write_photo_metadata(&folder.path().join(name), &metadata).unwrap();
+    };
+    write(
+        "a.jpg",
+        cull_core::MetadataFields {
+            city: Some("Göteborg".into()),
+            ..cull_core::MetadataFields::default()
+        },
+    );
+    write(
+        "b.jpg",
+        cull_core::MetadataFields {
+            headline: Some("Late winner".into()),
+            ..cull_core::MetadataFields::default()
+        },
+    );
+    write(
+        "c.jpg",
+        cull_core::MetadataFields {
+            credit_line: Some("Reuters".into()),
+            ..cull_core::MetadataFields::default()
+        },
+    );
+    let mut app = open(&folder);
+    app.command_key('f');
+
+    for (searched, found) in [
+        ("GÖTEBORG", "a.jpg"),
+        ("late win", "b.jpg"),
+        ("reuters", "c.jpg"),
+    ] {
+        app.runtime.update(|state, transaction| {
+            state.search.edit.text = searched.into();
+            state.filter_by_search_field(transaction);
+        });
+        app.wait_until("the saved fields on disk", |state| state.order.len() == 1);
+        assert_eq!(app.visible_names(), [found], "{searched}");
+    }
+}
+
+#[test]
 fn plain_keys_type_into_the_search_field_and_return_hands_them_back() {
     let mut app = synthetic(40);
     app.click("nav-search");
@@ -255,7 +307,7 @@ fn clicking_a_camera_shows_only_its_photos_until_clicked_again() {
 }
 
 #[test]
-fn sorts_by_capture_time_first_and_by_name_on_a_click() {
+fn sorts_by_capture_time_first_and_by_name_from_the_sort_menu() {
     let folder = photo_folder(&[
         ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:09"),
         ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
@@ -265,7 +317,7 @@ fn sorts_by_capture_time_first_and_by_name_on_a_click() {
 
     assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "a.jpg"]);
     assert_eq!(app.state().image_name(app.state().cursor), "b.jpg");
-    app.click("sort");
+    app.choose_sort("sort-filename");
 
     assert_eq!(app.visible_names(), ["a.jpg", "b.jpg", "c.jpg"]);
     assert!(app.saved_settings().contains("sort = \"filename\""));

@@ -14,7 +14,7 @@ use crate::ingest::{CardOrigin, CardRun, FailedFile, Media};
 use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeTables, Field, FoldedGroup, RuleKind,
 };
-use crate::settings::{IngestFileTypes, PanelEdge};
+use crate::settings::{IngestFileTypes, PanelEdge, SortOrder};
 use crate::state::{
     EditorStep, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab, State, SwitcherStep,
     TemplateChoice, TemplateSource, UploadJobView, UploadMark, UploadPhase,
@@ -38,6 +38,11 @@ pub(crate) const SCENES: &[Scene] = &[
     ("large", show_large_thumbnails),
     ("rotated", show_rotated_photos),
     ("filmstrip", show_filmstrip_marks),
+    ("strip-default", show_default_filmstrip),
+    ("strip-smallest", show_smallest_filmstrip),
+    ("strip-largest", show_largest_filmstrip),
+    ("sort-menu", show_sort_menu),
+    ("general-settings", show_general_settings),
     ("cropped", show_cropped_grid),
     ("cropped-single", show_cropped_single_view),
     ("metadata-settings", show_metadata_settings),
@@ -122,6 +127,41 @@ fn show_filmstrip_marks(state: &mut State) {
     mark_the_portrait_photos(state);
     state.select(6);
     state.open_single_view();
+}
+
+fn show_default_filmstrip(state: &mut State) {
+    show_filmstrip_of_length(state, PanelEdge::Filmstrip.default_length());
+}
+
+fn show_smallest_filmstrip(state: &mut State) {
+    show_filmstrip_of_length(state, *PanelEdge::Filmstrip.lengths().start());
+}
+
+fn show_largest_filmstrip(state: &mut State) {
+    show_filmstrip_of_length(state, *PanelEdge::Filmstrip.lengths().end());
+}
+
+fn show_filmstrip_of_length(state: &mut State, length: f32) {
+    mark_the_first_photos(state);
+    mark_the_portrait_photos(state);
+    state
+        .settings
+        .panels
+        .set_length(PanelEdge::Filmstrip, length);
+    state.select(10);
+    state.open_single_view();
+}
+
+fn show_sort_menu(state: &mut State) {
+    mark_the_first_photos(state);
+    state.settings.general.sort = SortOrder::Rating;
+    state.refresh_order(&mut Tx::default());
+    state.sort_menu_open = true;
+}
+
+fn show_general_settings(state: &mut State) {
+    state.settings.general.sort = SortOrder::Rating;
+    state.open_settings(SettingsTab::General);
 }
 
 fn show_cropped_grid(state: &mut State) {
@@ -776,10 +816,6 @@ fn show_uploads_after_a_restart(state: &mut State) {
         state.uploads.set_mark(photo, mark);
     }
     state.uploads_panel_open = true;
-}
-
-fn show_general_settings(state: &mut State) {
-    state.open_settings(SettingsTab::General);
 }
 
 fn show_crash_notice(state: &mut State) {

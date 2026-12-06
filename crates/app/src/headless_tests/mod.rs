@@ -10,6 +10,7 @@ mod dialog_places;
 mod drag_out;
 mod durable_uploads;
 mod empty_library;
+mod filmstrip;
 mod filters;
 mod folder_nesting;
 mod folder_state;
@@ -30,6 +31,7 @@ mod scaling;
 mod selection;
 mod settings;
 mod sidebar_marks;
+mod sort;
 mod startup;
 mod template_editor;
 mod upload;
@@ -232,6 +234,11 @@ impl Harness {
             .unwrap_or_else(|| panic!("no {role} labelled {label:?}"));
         let [x, y, width, height] = element.rect;
         (x + width / 2.0, y + height / 2.0)
+    }
+
+    fn choose_sort(&mut self, item: &str) {
+        self.click("sort");
+        self.click(item);
     }
 
     fn click_view(&mut self, name: &str) {

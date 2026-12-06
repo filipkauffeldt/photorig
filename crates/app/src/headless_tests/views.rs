@@ -75,6 +75,12 @@ const TYPICAL_FILE_NAME_WIDTH: f32 = 80.0;
 #[test]
 fn portrait_photos_get_narrow_frames_whose_marks_stay_inside() {
     let mut app = synthetic(20);
+    app.runtime.update(|state, _| {
+        state.resize_panel(
+            crate::settings::PanelEdge::Filmstrip,
+            crate::theme::size::STRIP_BEFORE_DENSER,
+        );
+    });
     app.click("c3");
     app.type_text("t");
     app.type_text("5");

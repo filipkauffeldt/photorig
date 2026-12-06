@@ -56,9 +56,25 @@ pub(crate) fn set_field_from_text(field: Field, metadata: &mut MetadataFields, t
 }
 
 pub(crate) fn search_text_of(metadata: &MetadataFields) -> String {
-    let caption = metadata.description.as_deref().unwrap_or_default();
-    let keywords = metadata.keywords.join("\n");
-    format!("{caption}\n{keywords}").to_lowercase()
+    let lines: Vec<String> = Field::ALL
+        .into_iter()
+        .filter(|&field| is_searchable(field))
+        .filter_map(|field| fields::value(metadata, field))
+        .flat_map(searchable_lines)
+        .collect();
+    lines.join("\n").to_lowercase()
+}
+
+fn is_searchable(field: Field) -> bool {
+    field != Field::Urgency
+}
+
+fn searchable_lines(value: FieldValue) -> Vec<String> {
+    match value {
+        FieldValue::Text(text) => vec![text],
+        FieldValue::List(items) => items,
+        FieldValue::Number(_) => Vec::new(),
+    }
 }
 
 pub(super) fn changed_fields<'metadata>(
@@ -108,14 +124,37 @@ mod tests {
     }
 
     #[test]
-    fn the_search_text_is_the_caption_and_keywords_in_lower_case() {
+    fn the_search_text_holds_every_text_field_in_lower_case_one_item_per_line() {
         let metadata = MetadataFields {
             description: Some("Away FANS".into()),
             keywords: vec!["Derby".into(), "team bus".into()],
-            headline: Some("not searched".into()),
+            headline: Some("Late Winner".into()),
+            city: Some("Göteborg".into()),
+            credit_line: Some("Reuters".into()),
+            persons_shown: vec!["Jane Doe".into()],
+            urgency: Some(3),
             ..MetadataFields::default()
         };
 
-        assert_eq!(search_text_of(&metadata), "away fans\nderby\nteam bus");
+        let text = search_text_of(&metadata);
+
+        let lines: Vec<&str> = text.lines().collect();
+        for wanted in [
+            "away fans",
+            "derby",
+            "team bus",
+            "late winner",
+            "göteborg",
+            "reuters",
+            "jane doe",
+        ] {
+            assert!(lines.contains(&wanted), "{wanted:?} missing from {lines:?}");
+        }
+        assert!(!lines.contains(&"3"));
+    }
+
+    #[test]
+    fn the_search_text_of_a_photo_without_fields_is_empty() {
+        assert_eq!(search_text_of(&MetadataFields::default()), "");
     }
 }

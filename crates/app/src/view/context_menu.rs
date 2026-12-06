@@ -1,9 +1,12 @@
 use cull_core::{Action, ColorLabel, Rating};
 use rune::{El, Tx, el, row, text};
-use rune_kit::{Menu, MenuItem};
+use rune_kit::{Menu, MenuItem, Placement};
 
+use crate::settings::SortOrder;
 use crate::state::{AutoAdvance, EditorStep, Mark, State};
 use crate::theme::{colors, kit, size, space, type_};
+
+const SORTS_BY_PHOTO_DATA: usize = 2;
 
 pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
     let Some((x, y)) = state.photo_menu else {
@@ -176,6 +179,43 @@ fn remove_with_subfolders_item(removed: usize) -> MenuItem {
 
 fn folder_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut Tx)) -> MenuItem {
     MenuItem::new(label).key(key).on_select_tx(run)
+}
+
+pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
+    if !state.sort_menu_open {
+        return Vec::new();
+    }
+    let mut layer = Vec::new();
+    let mut menu = Menu::new("sort-menu")
+        .label("Sort")
+        .min_width(170.0)
+        .placement(Placement::BottomEnd)
+        .open(true)
+        .modal_secondary_repost(true)
+        .on_close_tx(|state: &mut State, _: &mut Tx| state.close_sort_menu());
+    for (position, sort) in SortOrder::ALL.into_iter().enumerate() {
+        if position == SORTS_BY_PHOTO_DATA {
+            menu = menu.separator_keyed("sort-menu-sep");
+        }
+        menu = menu.item(sort_item(state, sort));
+    }
+    menu.build(kit(), &mut layer);
+    layer
+}
+
+fn sort_item(state: &State, sort: SortOrder) -> MenuItem {
+    MenuItem::new(sort.name())
+        .key(sort_item_key(sort))
+        .checked(state.settings.general.sort == sort)
+        .on_select_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_sort_menu();
+            state.sort_by(sort, transaction);
+        })
+}
+
+fn sort_item_key(sort: SortOrder) -> String {
+    format!("sort-{}", sort.name().to_lowercase().replace(' ', "-"))
 }
 
 pub(super) fn template_menu_layer(state: &State) -> Vec<El> {

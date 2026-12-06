@@ -78,6 +78,16 @@ impl State {
         self.folder_menu = None;
     }
 
+    pub(crate) fn open_sort_menu(&mut self, transaction: &mut Tx) {
+        transaction.instant();
+        self.leave_the_cursor_to_the_user();
+        self.sort_menu_open = true;
+    }
+
+    pub(crate) fn close_sort_menu(&mut self) {
+        self.sort_menu_open = false;
+    }
+
     pub(crate) fn open_template_menu(&mut self, press: PointerPress) {
         self.template_menu = Some((press.x, press.y));
     }
