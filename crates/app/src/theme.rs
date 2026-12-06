@@ -305,6 +305,13 @@ pub(crate) mod size {
     pub(crate) const SHIFT_DIALOG: f32 = 520.0;
     pub(crate) const FIND_DIALOG: f32 = 520.0;
     pub(crate) const FIND_LABEL: f32 = 64.0;
+    pub(crate) const CODE_DIALOG: (f32, f32) = (760.0, 560.0);
+    pub(crate) const CODE_CHROME: f32 = 130.0;
+    pub(crate) const CODE_ROW: f32 = 28.0;
+    pub(crate) const CODE_COLUMN: f32 = 124.0;
+    pub(crate) const CODE_VARIATION: f32 = 176.0;
+    pub(crate) const CODE_CELL_RADIUS: f32 = 4.0;
+    pub(crate) const CODE_CELL_RING: f32 = 1.5;
     pub(crate) const TEMPLATE_DIALOG: f32 = 440.0;
     pub(crate) const TEMPLATE_EDITOR: (f32, f32) = (780.0, 560.0);
     pub(crate) const TEMPLATE_CHECKBOX: f32 = 16.0;

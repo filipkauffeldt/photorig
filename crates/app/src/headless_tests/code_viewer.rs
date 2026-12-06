@@ -1,0 +1,345 @@
+use cull_core::Action;
+use rune::{Chord, Key, Mods};
+use tempfile::TempDir;
+
+use super::*;
+use crate::metadata::Field;
+use crate::state::Overlay;
+
+const CODES: &str = "fce\tFC Example\tFCE\n\
+                     jd\tJane Doe (23)\tDoe\tJane Doe\n\
+                     stv\tStora Valla\n";
+
+fn open_chord() -> Mods {
+    Mods {
+        ctrl: true,
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+fn show_codes(app: &mut Harness) {
+    app.key_with(Key::Text(" ".into()), open_chord());
+}
+
+fn load_code_files(app: &mut Harness, files: &[(&str, &str)]) -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    let paths = files
+        .iter()
+        .map(|(name, text)| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        })
+        .collect();
+    app.runtime.state.settings.code_replacement_files = paths;
+    app.runtime.state.apply_metadata_settings();
+    folder
+}
+
+fn app_with_codes() -> (Harness, TempDir) {
+    let mut app = synthetic(5);
+    let folder = load_code_files(&mut app, &[("codes.txt", CODES)]);
+    (app, folder)
+}
+
+fn caption(app: &Harness) -> String {
+    app.state()
+        .inspector
+        .editor(Field::Description)
+        .text
+        .text
+        .clone()
+}
+
+fn start_typing_a_caption(app: &mut Harness, text: &str) {
+    app.command_key('i');
+    app.runtime
+        .state
+        .inspector
+        .editor_mut(Field::Description)
+        .text
+        .replace_text(text);
+    app.type_text("");
+}
+
+fn put_the_caret_at(app: &mut Harness, start: usize, end: usize) {
+    let text = &mut app
+        .runtime
+        .state
+        .inspector
+        .editor_mut(Field::Description)
+        .text;
+    text.set_selection(start, end);
+}
+
+fn clipboard_text(app: &Harness) -> Option<String> {
+    let request = app.runtime.copy_request.as_ref()?;
+    Some(request.content().text().to_owned())
+}
+
+#[test]
+fn the_shortcut_opens_the_window_and_escape_closes_it() {
+    let (mut app, _files) = app_with_codes();
+
+    show_codes(&mut app);
+    assert_eq!(app.state().overlay, Overlay::CodeViewer);
+    assert!(app.shows("code-sheet"));
+    app.press(Key::Escape);
+
+    assert_eq!(app.state().overlay, Overlay::None);
+}
+
+#[test]
+fn nothing_on_screen_is_a_button_for_it() {
+    let (mut app, _files) = app_with_codes();
+    let buttons_about_codes = |app: &Harness| {
+        app.runtime
+            .elements()
+            .into_iter()
+            .filter(|element| element.role == "button")
+            .filter(|element| {
+                let named = element.label.clone().or(element.text.clone());
+                named.is_some_and(|name| name.to_lowercase().contains("code"))
+            })
+            .count()
+    };
+
+    let before = buttons_about_codes(&app);
+    show_codes(&mut app);
+    app.press(Key::Escape);
+    app.command_key(',');
+    let in_settings = buttons_about_codes(&app);
+
+    assert_eq!((before, in_settings), (0, 0));
+}
+
+#[test]
+fn it_has_one_column_per_variation_of_the_widest_row_and_empty_cells_stay_empty() {
+    let (mut app, _files) = app_with_codes();
+
+    show_codes(&mut app);
+
+    assert!(app.shows_text("#3") && !app.shows_text("#4"));
+    assert!(app.shows("code-cell-0-3") && !app.shows("code-cell-0-4"));
+    assert!(app.shows_text("=fce=") && app.shows_text("=jd="));
+    let sections = app.state().code_sections_shown();
+    assert_eq!(sections[0].rows[0].cell(3), None);
+}
+
+#[test]
+fn each_file_has_a_section_with_its_name_count_and_delimiter() {
+    let mut app = synthetic(5);
+    let _files = load_code_files(
+        &mut app,
+        &[("teams.txt", "dif\tDegerfors IF\n"), ("people.txt", CODES)],
+    );
+
+    show_codes(&mut app);
+
+    assert!(app.shows_text("teams.txt"));
+    assert!(app.shows_text("· 1 code · delimiter ="));
+    assert!(app.shows_text("people.txt"));
+    assert!(app.shows_text("· 3 codes · delimiter ="));
+}
+
+#[test]
+fn typing_filters_the_rows_by_code_or_any_cell_ignoring_case() {
+    let (mut app, _files) = app_with_codes();
+    show_codes(&mut app);
+
+    app.type_text("DOE");
+
+    assert!(app.shows("code-row-0") && !app.shows("code-row-1"));
+    assert!(app.shows_text("=jd="));
+    assert!(app.shows_text("· 1 of 3 codes · delimiter ="));
+    app.runtime.state.code_viewer.search.replace_text("");
+    app.type_text("stv");
+    assert!(app.shows_text("=stv=") && !app.shows_text("=fce="));
+}
+
+#[test]
+fn the_selection_starts_on_the_first_rows_first_variation() {
+    let (mut app, _files) = app_with_codes();
+
+    show_codes(&mut app);
+
+    assert_eq!(
+        (app.state().code_viewer.row, app.state().code_viewer.column),
+        (0, 1)
+    );
+}
+
+#[test]
+fn the_arrows_move_the_cell_while_the_search_keeps_the_text_focus() {
+    let (mut app, _files) = app_with_codes();
+    show_codes(&mut app);
+    let selected = |app: &Harness| (app.state().code_viewer.row, app.state().code_viewer.column);
+
+    app.press(Key::Right);
+    assert_eq!(selected(&app), (0, 2));
+    app.press(Key::Down);
+    app.press(Key::Right);
+    assert_eq!(selected(&app), (1, 3));
+    app.press(Key::Down);
+    assert_eq!(selected(&app), (2, 3));
+    app.press(Key::Down);
+    assert_eq!(selected(&app), (2, 3));
+    app.press(Key::Left);
+    app.press(Key::Left);
+    app.press(Key::Left);
+    assert_eq!(selected(&app), (2, 0));
+    app.press(Key::Up);
+    app.press(Key::Up);
+    app.press(Key::Up);
+    assert_eq!(selected(&app), (0, 0));
+    app.type_text("j");
+    assert_eq!(app.state().code_viewer.search.text, "j");
+}
+
+#[test]
+fn enter_pastes_the_selected_cell_into_the_caption_at_the_caret_and_closes() {
+    let (mut app, _files) = app_with_codes();
+    start_typing_a_caption(&mut app, "Hello world");
+    put_the_caret_at(&mut app, 5, 5);
+
+    show_codes(&mut app);
+    app.press(Key::Right);
+    app.press(Key::Enter);
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(caption(&app), "HelloFCE world");
+    let editor = &app.state().inspector.editor(Field::Description).text;
+    assert_eq!(editor.range(), (8, 8));
+    assert_eq!(app.state().focused_field(), Some(Field::Description));
+    assert_eq!(
+        app.state().current_fields().unwrap().description.as_deref(),
+        Some("HelloFCE world")
+    );
+}
+
+#[test]
+fn pasting_replaces_the_selected_text() {
+    let (mut app, _files) = app_with_codes();
+    start_typing_a_caption(&mut app, "Hello world");
+    put_the_caret_at(&mut app, 6, 11);
+
+    show_codes(&mut app);
+    app.press(Key::Enter);
+
+    assert_eq!(caption(&app), "Hello FC Example");
+}
+
+#[test]
+fn a_double_click_on_a_cell_pastes_it_the_same_way() {
+    let (mut app, _files) = app_with_codes();
+    start_typing_a_caption(&mut app, "Hi ");
+    put_the_caret_at(&mut app, 3, 3);
+    show_codes(&mut app);
+
+    app.click("code-cell-1-3");
+    app.click("code-cell-1-3");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(caption(&app), "Hi Jane Doe");
+}
+
+#[test]
+fn the_code_cell_pastes_the_first_variation() {
+    let (mut app, _files) = app_with_codes();
+    start_typing_a_caption(&mut app, "");
+    show_codes(&mut app);
+    app.press(Key::Left);
+
+    app.press(Key::Enter);
+
+    assert_eq!(caption(&app), "FC Example");
+}
+
+#[test]
+fn an_empty_cell_pastes_nothing_and_leaves_the_window_open() {
+    let (mut app, _files) = app_with_codes();
+    start_typing_a_caption(&mut app, "x");
+    show_codes(&mut app);
+    app.press(Key::Right);
+    app.press(Key::Right);
+
+    app.press(Key::Enter);
+    app.press(Key::Right);
+    app.press(Key::Enter);
+
+    assert_eq!(app.state().overlay, Overlay::CodeViewer);
+    assert_eq!(caption(&app), "x");
+}
+
+#[test]
+fn escape_closes_it_without_changing_the_field() {
+    let (mut app, _files) = app_with_codes();
+    start_typing_a_caption(&mut app, "Keep");
+
+    show_codes(&mut app);
+    app.press(Key::Escape);
+
+    assert_eq!(caption(&app), "Keep");
+    assert_eq!(app.state().overlay, Overlay::None);
+}
+
+#[test]
+fn with_no_field_focused_the_cell_is_copied_to_the_clipboard() {
+    let (mut app, _files) = app_with_codes();
+    assert_eq!(app.state().focused_field(), None);
+
+    show_codes(&mut app);
+    app.press(Key::Enter);
+
+    assert_eq!(clipboard_text(&app).as_deref(), Some("FC Example"));
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(app.shows_text("Copied"));
+}
+
+#[test]
+fn a_double_click_copies_too_when_no_field_was_focused() {
+    let (mut app, _files) = app_with_codes();
+    show_codes(&mut app);
+
+    app.click("code-cell-1-2");
+    app.click("code-cell-1-2");
+
+    assert_eq!(clipboard_text(&app).as_deref(), Some("Doe"));
+}
+
+#[test]
+fn the_remapped_chord_opens_it_and_the_old_one_no_longer_does() {
+    let (mut app, _files) = app_with_codes();
+    let chord = Chord::parse("ctrl+shift+k").unwrap();
+    app.runtime.state.keys = app
+        .state()
+        .keys
+        .rebound(Action::ShowCodeReplacements, chord);
+
+    show_codes(&mut app);
+    assert_eq!(app.state().overlay, Overlay::None);
+    app.key_with(Key::Text("k".into()), open_chord());
+
+    assert_eq!(app.state().overlay, Overlay::CodeViewer);
+}
+
+#[test]
+fn without_code_files_it_only_says_so() {
+    let mut app = synthetic(5);
+
+    show_codes(&mut app);
+
+    assert!(app.shows_text("No code replacement files"));
+    assert!(!app.shows("code-search"));
+    assert!(!app.shows("code-list"));
+}
+
+#[test]
+fn the_shortcut_sheet_lists_it() {
+    let mut app = synthetic(5);
+
+    app.press(Key::Function(1));
+
+    assert!(app.shows_text("Code replacements"));
+}

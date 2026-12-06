@@ -2,7 +2,7 @@ use cull_core::Action;
 use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;
-use crate::state::{Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
+use crate::state::{CodeStep, Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.shown_problem_details().is_some() {
@@ -21,6 +21,7 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::Rename => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
         Overlay::FindReplace => dispatch_to_find_replace(state, event, transaction),
+        Overlay::CodeViewer => dispatch_to_code_viewer(state, event, transaction),
         Overlay::UploadDialog | Overlay::Export => {
             dispatch_to_upload_overlay(state, event, transaction)
         }
@@ -247,6 +248,23 @@ fn dispatch_to_find_replace(state: &mut State, event: &KeyEvent, transaction: &m
 
 fn enter_belongs_to_the_find_dialog(transaction: &Tx) -> bool {
     !transaction.text_focused() || transaction.focus_within(crate::view::FIND_SHEET)
+}
+
+fn dispatch_to_code_viewer(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    let plain = event.mods == Mods::default();
+    match event.key {
+        Key::Escape => state.close_code_replacements(),
+        Key::Enter if plain => state.paste_selected_code_cell(transaction),
+        Key::Up if plain => state.move_code_selection(CodeStep::Up, transaction),
+        Key::Down if plain => state.move_code_selection(CodeStep::Down, transaction),
+        Key::Left if plain => state.move_code_selection(CodeStep::Left, transaction),
+        Key::Right if plain => state.move_code_selection(CodeStep::Right, transaction),
+        _ if state.keys.action(event, transaction) == Some(Action::ShowCodeReplacements) => {
+            state.close_code_replacements();
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

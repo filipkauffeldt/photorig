@@ -1,11 +1,17 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use cull_meta::{CodeReplacementSet, MetaError, load_code_replacement_file};
+use cull_meta::{CodeReplacementSet, CodeReplacementTable, MetaError, load_code_replacement_file};
+
+pub(crate) struct CodeFile {
+    pub(crate) name: String,
+    pub(crate) table: CodeReplacementTable,
+}
 
 pub(crate) struct CodeTables {
     files: Vec<PathBuf>,
     modified_when_read: Option<Vec<Option<SystemTime>>>,
+    loaded: Vec<CodeFile>,
     set: CodeReplacementSet,
 }
 
@@ -20,7 +26,19 @@ impl CodeTables {
         Self {
             files,
             modified_when_read: None,
+            loaded: Vec::new(),
             set: CodeReplacementSet::empty(None),
+        }
+    }
+
+    pub(crate) fn from_tables(loaded: Vec<CodeFile>) -> Self {
+        let tables: Vec<CodeReplacementTable> =
+            loaded.iter().map(|file| file.table.clone()).collect();
+        Self {
+            files: Vec::new(),
+            modified_when_read: Some(Vec::new()),
+            loaded,
+            set: CodeReplacementSet::merged(&tables, None, None),
         }
     }
 
@@ -28,8 +46,13 @@ impl CodeTables {
         Self {
             files: Vec::new(),
             modified_when_read: Some(Vec::new()),
+            loaded: Vec::new(),
             set,
         }
+    }
+
+    pub(crate) fn loaded(&self) -> &[CodeFile] {
+        &self.loaded
     }
 
     pub(crate) fn set(&self) -> &CodeReplacementSet {
@@ -42,15 +65,21 @@ impl CodeTables {
             return Vec::new();
         }
         self.modified_when_read = Some(modified);
-        let mut tables = Vec::new();
+        let mut loaded = Vec::new();
         let mut unreadable = Vec::new();
         for file in &self.files {
             match load_code_replacement_file(file) {
-                Ok(table) => tables.push(table),
+                Ok(table) => loaded.push(CodeFile {
+                    name: crate::library::file_name(file),
+                    table,
+                }),
                 Err(error) => unreadable.push(error),
             }
         }
+        let tables: Vec<CodeReplacementTable> =
+            loaded.iter().map(|file| file.table.clone()).collect();
         self.set = CodeReplacementSet::merged(&tables, None, None);
+        self.loaded = loaded;
         unreadable
     }
 }

@@ -3,6 +3,7 @@ mod arriving_photos;
 mod caption_start;
 mod capture_time_shift;
 mod closing;
+mod code_viewer;
 mod compare;
 mod connection_trust;
 mod context_menu;
@@ -82,6 +83,7 @@ use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 
+pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use counts::LibraryCounts;
 use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
@@ -207,6 +209,7 @@ pub(crate) struct State {
     pub(crate) rename_window: RenameWindow,
     pub(crate) shift_window: ShiftWindow,
     pub(crate) find_replace: FindReplace,
+    pub(crate) code_viewer: CodeViewer,
     pub(crate) file_undo: Vec<FileUndoStep>,
     pub(crate) capture_time_history: CaptureTimeHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
@@ -288,6 +291,7 @@ impl State {
             rename_window: RenameWindow::default(),
             shift_window: ShiftWindow::default(),
             find_replace: FindReplace::default(),
+            code_viewer: CodeViewer::default(),
             file_undo: Vec::new(),
             capture_time_history: CaptureTimeHistory::default(),
             trash: crate::file_ops::trash_files,

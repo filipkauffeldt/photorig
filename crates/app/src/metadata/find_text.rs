@@ -91,6 +91,18 @@ pub(crate) fn occurrences_in(
     found
 }
 
+pub(crate) fn ranges_ignoring_case(text: &str, query: &str) -> Vec<Range<usize>> {
+    let needle = Needle {
+        text: query,
+        match_case: false,
+        whole_word: false,
+    };
+    match query.is_empty() {
+        true => Vec::new(),
+        false => ranges_of_matches(text, needle),
+    }
+}
+
 pub(crate) fn item_text(metadata: &MetadataFields, field: Field, item: usize) -> Option<String> {
     items_of(metadata, field).into_iter().nth(item)
 }

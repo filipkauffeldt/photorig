@@ -87,6 +87,7 @@ pub enum Action {
     MoveSelectionToFolder,
     ShiftCaptureTime,
     FindReplace,
+    ShowCodeReplacements,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -190,6 +191,7 @@ impl Keymap {
             ("mod+i", FocusCaption),
             ("mod+k", FocusKeywords),
             ("ctrl+space", ExpandCodes),
+            ("ctrl+shift+space", ShowCodeReplacements),
             ("alt+right", SaveAndNextImage),
             ("alt+left", SaveAndPreviousImage),
             ("mod+shift+c", CopyMetadataDefault),

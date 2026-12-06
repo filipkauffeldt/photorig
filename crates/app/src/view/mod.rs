@@ -1,5 +1,6 @@
 mod cards;
 mod chips;
+mod code_viewer;
 mod compare;
 mod context_menu;
 mod copy_fields;
@@ -121,6 +122,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
         Overlay::Rename => file_ops::rename_dialog(state),
         Overlay::ShiftTime => file_ops::shift_time_dialog(state),
+        Overlay::CodeViewer => code_viewer::code_viewer_dialog(state),
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
         Overlay::Export => export::export_dialog(state),
         Overlay::TemplatePicker => template_picker::template_dialog(state),
