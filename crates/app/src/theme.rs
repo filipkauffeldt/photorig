@@ -20,6 +20,7 @@ pub(crate) struct Colors {
     pub(crate) text: Color,
     pub(crate) muted: Color,
     pub(crate) dim: Color,
+    pub(crate) found: Color,
     pub(crate) scrim: Color,
     pub(crate) crop_line: Color,
     pub(crate) focus_line: Color,
@@ -39,6 +40,7 @@ pub(crate) fn colors() -> &'static Colors {
         text: palette_color("#ededed"),
         muted: palette_color("#a0a0a3"),
         dim: palette_color("#6a6a6e"),
+        found: palette_color("#3a3a3d"),
         scrim: palette_color("#000000").alpha(0.55),
         crop_line: palette_color("#ededed").alpha(0.7),
         focus_line: palette_color("#ffffff").alpha(0.95),
@@ -301,6 +303,15 @@ pub(crate) mod size {
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);
     pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
     pub(crate) const SHIFT_DIALOG: f32 = 520.0;
+    pub(crate) const FIND_DIALOG: f32 = 520.0;
+    pub(crate) const FIND_LABEL: f32 = 64.0;
+    pub(crate) const CODE_DIALOG: (f32, f32) = (760.0, 560.0);
+    pub(crate) const CODE_CHROME: f32 = 130.0;
+    pub(crate) const CODE_ROW: f32 = 28.0;
+    pub(crate) const CODE_COLUMN: f32 = 124.0;
+    pub(crate) const CODE_VARIATION: f32 = 176.0;
+    pub(crate) const CODE_CELL_RADIUS: f32 = 4.0;
+    pub(crate) const CODE_CELL_RING: f32 = 1.5;
     pub(crate) const TEMPLATE_DIALOG: f32 = 440.0;
     pub(crate) const TEMPLATE_EDITOR: (f32, f32) = (780.0, 560.0);
     pub(crate) const TEMPLATE_CHECKBOX: f32 = 16.0;

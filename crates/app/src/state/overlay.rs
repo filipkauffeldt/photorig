@@ -26,6 +26,8 @@ pub(crate) enum Overlay {
     ConfirmDelete,
     Rename,
     ShiftTime,
+    FindReplace,
+    CodeViewer,
     UploadDialog,
     Export,
     CopyFields,

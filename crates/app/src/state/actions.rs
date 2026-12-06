@@ -36,6 +36,8 @@ impl State {
             Action::OpenSettings => self.open_settings(SettingsTab::General),
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
             Action::Search => self.open_search(),
+            Action::FindReplace => return Some(self.open_find_replace(transaction)),
+            Action::ShowCodeReplacements => return Some(self.open_code_replacements()),
             Action::OpenFolder => self.choose_folder(transaction),
             Action::RefreshFolder => self.refresh_folder(),
             Action::CloseFolder => self.close_open_folder(transaction),
@@ -223,6 +225,7 @@ fn needs_photos(action: Action) -> bool {
     matches!(
         action,
         Action::Search
+            | Action::FindReplace
             | Action::OpenLoupe
             | Action::SingleView
             | Action::CompareView

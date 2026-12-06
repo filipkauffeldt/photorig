@@ -76,6 +76,8 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::PasteMetadata, "Paste metadata"),
     (Action::PastePreviousMetadata, "Same as previous"),
     (Action::ApplyTemplate, "Apply template"),
+    (Action::FindReplace, "Find and replace"),
+    (Action::ShowCodeReplacements, "Code replacements"),
     (Action::ShowShortcuts, "Shortcuts"),
     (Action::OpenSettings, "Settings"),
     (Action::OpenKeymapEditor, "Keyboard settings"),

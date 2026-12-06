@@ -119,11 +119,18 @@ impl State {
         self.metadata.wait_for_saves();
     }
 
-    pub(super) fn open_metadata(&mut self, index: usize) -> Option<ImageId> {
+    pub(crate) fn open_metadata(&mut self, index: usize) -> Option<ImageId> {
         if self.placeholders.contains(index) {
             return None;
         }
         self.read_shooting_info_of(index);
+        self.open_fields_of(index)
+    }
+
+    pub(super) fn open_fields_of(&mut self, index: usize) -> Option<ImageId> {
+        if self.placeholders.contains(index) {
+            return None;
+        }
         let record = self.records.get(index)?;
         let photo = record.id;
         if self.metadata.is_open(photo) {

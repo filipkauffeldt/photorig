@@ -12,7 +12,7 @@ use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
 use crate::ingest::{CardOrigin, CardRun, FailedFile, Media};
 use crate::metadata::{
-    CaptionStartRule, CaptionStartRules, CodeTables, Field, FoldedGroup, RuleKind,
+    CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
 };
 use crate::settings::{IngestFileTypes, PanelEdge, SortOrder};
 use crate::state::{
@@ -64,6 +64,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
     ("shift-time", show_shift_capture_time),
+    ("find-replace", show_find_and_replace),
+    ("code-viewer", show_code_viewer),
     ("taken-shifted", show_shifted_taken_row),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
@@ -388,6 +390,54 @@ fn show_shift_capture_time(state: &mut State) {
     show_several_selected(state);
     state.open_shift_time();
     state.shift_window.seconds.text = "3".into();
+}
+
+fn show_find_and_replace(state: &mut State) {
+    show_marked_grid(state);
+    state.select_several((0..12).collect());
+    for index in [1, 3, 4, 6, 9] {
+        misspell_the_players_name(state, index);
+    }
+    state.open_find_replace(&mut Tx::default());
+    state.find_replace.find.text = "Jane Doh".into();
+    state.find_replace.replacement.text = "Jane Doe".into();
+    state.find_inputs_changed(&mut Tx::default());
+}
+
+fn show_code_viewer(state: &mut State) {
+    show_marked_grid(state);
+    let file = |name: &str, text: &str| CodeFile {
+        name: name.to_owned(),
+        table: parse_code_replacement_file(text),
+    };
+    state.codes = CodeTables::from_tables(vec![
+        file(
+            "match-day-codes.txt",
+            "dif\tDegerfors IF\tDegerfors\tDIF\n\
+             jd23\tJane Doe (23)\tDoe\tJane Doe\n\
+             jan7\tJan Example (7)\tExample\tJan Example\tJ. Example\n\
+             fcj\tFC Jankowo\tJankowo\n\
+             stv\tStora Valla\tDegerfors, Sweden\n",
+        ),
+        file(
+            "sweden-venues.txt",
+            "jsa\tJansson Arena\tArena, Sweden\nrsa\tRoyal Stadium\n",
+        ),
+    ]);
+    state.open_code_replacements();
+    state.code_viewer.search.text = "jan".into();
+    state.code_search_changed();
+    state.select_code_cell(1, 2);
+}
+
+fn misspell_the_players_name(state: &mut State, index: usize) {
+    let Some(photo) = state.open_metadata(index) else {
+        return;
+    };
+    if let Some(fields) = state.metadata.unsaved_fields_mut(photo) {
+        let caption = fields.description.take().unwrap_or_default();
+        fields.description = Some(caption.replace("Jane Doe", "Jane Doh"));
+    }
 }
 
 fn show_shifted_taken_row(state: &mut State) {

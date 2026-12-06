@@ -1,10 +1,12 @@
 mod caption_start;
+mod code_sheet;
 mod code_tables;
 mod context;
 mod edited_photos;
 mod editor;
 mod expansion;
 mod field;
+mod find_text;
 mod groups;
 mod history;
 mod in_camera_rating;
@@ -16,13 +18,18 @@ mod store;
 mod summary;
 
 pub(crate) use caption_start::{CaptionPreview, CaptionStartRule, CaptionStartRules, RuleKind};
-pub(crate) use code_tables::CodeTables;
+pub(crate) use code_sheet::{CodeRow, CodeSection, code_sections};
+pub(crate) use code_tables::{CodeFile, CodeTables};
 pub(crate) use context::{expansion_context, metadata_after_template};
 pub(crate) use edited_photos::{EditedPhotos, Marks, MetadataError, TemplatedWrite, Written};
 pub(crate) use editor::FieldEditor;
 pub(crate) use field::comma_separated;
 pub(crate) use field::{
     Field, field_label, field_slug, field_text, is_multiline, set_field_from_text,
+};
+pub(crate) use find_text::{
+    Excerpt, FindIn, Needle, Occurrence, excerpt_around, field_rank, item_text, occurrences_in,
+    ranges_ignoring_case, replacing_every_match, replacing_one,
 };
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
 pub(crate) use history::StepId;

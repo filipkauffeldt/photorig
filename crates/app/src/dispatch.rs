@@ -2,7 +2,7 @@ use cull_core::Action;
 use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;
-use crate::state::{Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
+use crate::state::{CodeStep, Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.shown_problem_details().is_some() {
@@ -20,14 +20,13 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::Rename => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
+        Overlay::FindReplace => dispatch_to_find_replace(state, event, transaction),
+        Overlay::CodeViewer => dispatch_to_code_viewer(state, event, transaction),
         Overlay::UploadDialog | Overlay::Export => {
             dispatch_to_upload_overlay(state, event, transaction)
         }
         Overlay::FolderSwitcher => dispatch_to_folder_switcher(state, event, transaction),
-        Overlay::None if transaction.text_focused() => {
-            dispatch_past_text_field(state, event, transaction)
-        }
-        Overlay::None => dispatch_to_library(state, event, transaction),
+        Overlay::None => dispatch_to_library_or_text_field(state, event, transaction),
     };
     if handled {
         transaction.instant();
@@ -86,6 +85,17 @@ fn dispatch_to_folder_switcher(state: &mut State, event: &KeyEvent, transaction:
         _ => {}
     }
     true
+}
+
+fn dispatch_to_library_or_text_field(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> bool {
+    match transaction.text_focused() {
+        true => dispatch_past_text_field(state, event, transaction),
+        false => dispatch_to_library(state, event, transaction),
+    }
 }
 
 fn dispatch_to_library(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
@@ -214,6 +224,43 @@ fn dispatch_to_shift_time(state: &mut State, event: &KeyEvent, transaction: &mut
         Key::Enter if event.mods == Mods::default() => {
             transaction.blur();
             state.apply_shift_capture_time(transaction);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn dispatch_to_find_replace(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => {
+            transaction.blur();
+            state.close_overlay();
+        }
+        Key::Enter
+            if event.mods == Mods::default() && enter_belongs_to_the_find_dialog(transaction) =>
+        {
+            state.find_next_match(transaction);
+        }
+        _ => return dispatch_to_library_or_text_field(state, event, transaction),
+    }
+    true
+}
+
+fn enter_belongs_to_the_find_dialog(transaction: &Tx) -> bool {
+    !transaction.text_focused() || transaction.focus_within(crate::view::FIND_SHEET)
+}
+
+fn dispatch_to_code_viewer(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    let plain = event.mods == Mods::default();
+    match event.key {
+        Key::Escape => state.close_code_replacements(),
+        Key::Enter if plain => state.paste_selected_code_cell(transaction),
+        Key::Up if plain => state.move_code_selection(CodeStep::Up, transaction),
+        Key::Down if plain => state.move_code_selection(CodeStep::Down, transaction),
+        Key::Left if plain => state.move_code_selection(CodeStep::Left, transaction),
+        Key::Right if plain => state.move_code_selection(CodeStep::Right, transaction),
+        _ if state.keys.action(event, transaction) == Some(Action::ShowCodeReplacements) => {
+            state.close_code_replacements();
         }
         _ => return false,
     }
