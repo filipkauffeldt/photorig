@@ -8,6 +8,7 @@ mod connection_trust;
 mod context_menu;
 mod counts;
 mod default_upload;
+mod drag_out;
 mod eject;
 mod external;
 mod file_commands;

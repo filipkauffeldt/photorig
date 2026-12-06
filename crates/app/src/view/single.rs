@@ -24,7 +24,8 @@ pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El
 }
 
 fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
-    let picture = zoomed_picture(state, display_scale).unwrap_or_else(|| fitted_picture(state));
+    let picture =
+        zoomed_picture(state, display_scale).unwrap_or_else(|| fitted_picture(state, !zoomed));
     let stage = el()
         .key("stage")
         .w_full()
@@ -64,14 +65,21 @@ fn zoomed_picture(state: &State, display_scale: f32) -> Option<El> {
     Some(cover().key("zoom").clip_rounded(0.0).child(layers))
 }
 
-fn fitted_picture(state: &State) -> El {
+fn fitted_picture(state: &State, draggable_out: bool) -> El {
     let fitted = fitted_area(state.stage_size);
     let ([left, top], [width, height]) = (fitted.origin, fitted.size);
     let area = el().key("fitted").absolute(left, top).size(width, height);
     let outline = crop_outline(state, state.cursor, width, height, "stage-crop".to_owned());
-    photo_layers(state, state.cursor, area, width, height)
+    let picture = photo_layers(state, state.cursor, area, width, height)
         .children(outline)
-        .children(focus_frames(state, state.cursor, width, height))
+        .children(focus_frames(state, state.cursor, width, height));
+    match draggable_out {
+        true => {
+            let index = state.cursor;
+            picture.drag_out(move |state: &State| state.drag_out_of_photo(index))
+        }
+        false => picture,
+    }
 }
 
 pub(super) fn photo_layers(state: &State, index: usize, area: El, width: f32, height: f32) -> El {
@@ -179,6 +187,7 @@ fn filmstrip_frame(state: &State, index: usize, record: &ImageRecord) -> El {
                 .opacity(if current { 1.0 } else { size::STRIP_DIMMED }),
         )
         .child(filmstrip_marks(state, index, record))
+        .drag_out(move |state: &State| state.drag_out_from_thumbnail(index))
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
