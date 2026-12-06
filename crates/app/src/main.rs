@@ -40,6 +40,7 @@ mod sidebar_layout;
 #[cfg(test)]
 mod sidebar_tests;
 mod state;
+mod strip_geometry;
 mod synthetic;
 mod template_draft;
 mod template_name;

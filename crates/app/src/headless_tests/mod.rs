@@ -10,6 +10,7 @@ mod dialog_places;
 mod drag_out;
 mod durable_uploads;
 mod empty_library;
+mod filmstrip;
 mod filters;
 mod folder_nesting;
 mod folder_state;

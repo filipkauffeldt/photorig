@@ -4,7 +4,7 @@ use rune::Tx;
 
 use super::State;
 use crate::settings::{PairFile, PanelEdge, SortOrder};
-use crate::theme::size;
+use crate::strip_geometry::StripMetrics;
 
 impl State {
     pub(crate) fn save_settings(&mut self) {
@@ -29,8 +29,8 @@ impl State {
         self.save_settings();
     }
 
-    pub(crate) fn filmstrip_frame_height(&self) -> f32 {
-        self.panel_length(PanelEdge::Filmstrip) - (size::STRIP - size::STRIP_FRAME)
+    pub(crate) fn filmstrip_metrics(&self) -> StripMetrics {
+        StripMetrics::for_length(self.panel_length(PanelEdge::Filmstrip))
     }
 
     pub(crate) fn toggle_both_panels(&mut self, transaction: &mut Tx) {

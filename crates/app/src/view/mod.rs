@@ -6,6 +6,7 @@ mod copy_fields;
 mod crop;
 mod export;
 mod file_ops;
+mod filmstrip;
 mod focus;
 mod folded_filters;
 mod folder_switcher;

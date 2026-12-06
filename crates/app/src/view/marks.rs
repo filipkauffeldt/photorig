@@ -64,11 +64,7 @@ pub(super) fn tag_square(tagged: bool) -> El {
     }
 }
 
-pub(super) fn upload_mark(mark: UploadMark, small: bool) -> El {
-    let side = match small {
-        true => size::STRIP_DOT + 3.0,
-        false => 10.0,
-    };
+pub(super) fn upload_mark(mark: UploadMark, side: f32) -> El {
     let ink = match mark {
         UploadMark::Sent => colors().text,
         UploadMark::Sending => colors().muted,
@@ -77,11 +73,11 @@ pub(super) fn upload_mark(mark: UploadMark, small: bool) -> El {
     icon(&icons::ARROW_UP, side).color(ink)
 }
 
-pub(super) fn upload_mark_of(state: &State, photo: &Path, small: bool) -> Option<El> {
+pub(super) fn upload_mark_of(state: &State, photo: &Path, side: f32) -> Option<El> {
     state
         .uploads
         .mark_of(photo)
-        .map(|mark| upload_mark(mark, small))
+        .map(|mark| upload_mark(mark, side))
 }
 
 pub(super) fn rating_stars(rating: u8) -> El {

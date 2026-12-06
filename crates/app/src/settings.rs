@@ -123,10 +123,19 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
     Ok(settings
         .with_one_recency_order()
         .with_recent_folders_deduplicated()
-        .with_one_active_template())
+        .with_one_active_template()
+        .with_the_filmstrip_off_its_old_default())
 }
 
 impl Settings {
+    fn with_the_filmstrip_off_its_old_default(mut self) -> Self {
+        if self.panels.filmstrip_height == size::STRIP_BEFORE_DENSER {
+            self.panels
+                .set_length(PanelEdge::Filmstrip, PanelEdge::Filmstrip.default_length());
+        }
+        self
+    }
+
     fn with_one_active_template(mut self) -> Self {
         if let Some(ingest_choice) = self.ingest.retired_ingest_template.take() {
             self.metadata_template = Some(ingest_choice);
@@ -1025,6 +1034,54 @@ mod tests {
             hand_edited.length_of(PanelEdge::Metadata),
             PanelEdge::Metadata.default_length()
         );
+    }
+
+    fn panels_after_loading(toml_text: &str) -> Panels {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.toml");
+        std::fs::write(&file, toml_text).unwrap();
+        load(&file).unwrap().panels
+    }
+
+    #[test]
+    fn a_filmstrip_left_at_the_old_default_moves_to_the_new_default_on_loading() {
+        let panels = panels_after_loading("[panels]\nfilmstrip_height = 122.0\n");
+
+        assert_eq!(
+            panels.length_of(PanelEdge::Filmstrip),
+            PanelEdge::Filmstrip.default_length()
+        );
+    }
+
+    #[test]
+    fn a_filmstrip_height_inside_the_new_range_loads_unchanged() {
+        for height in [49.0, 100.0, 150.0, 320.0] {
+            let panels = panels_after_loading(&format!("[panels]\nfilmstrip_height = {height}\n"));
+
+            assert_eq!(panels.length_of(PanelEdge::Filmstrip), height);
+        }
+    }
+
+    #[test]
+    fn a_filmstrip_height_outside_the_new_range_is_clamped_on_loading() {
+        let too_small = panels_after_loading("[panels]\nfilmstrip_height = 10.0\n");
+        let too_large = panels_after_loading("[panels]\nfilmstrip_height = 900.0\n");
+
+        assert_eq!(
+            too_small.length_of(PanelEdge::Filmstrip),
+            *PanelEdge::Filmstrip.lengths().start()
+        );
+        assert_eq!(
+            too_large.length_of(PanelEdge::Filmstrip),
+            *PanelEdge::Filmstrip.lengths().end()
+        );
+    }
+
+    #[test]
+    fn settings_without_a_filmstrip_height_start_at_the_new_default() {
+        let panels = panels_after_loading("[panels]\nsidebar = false\n");
+
+        assert_eq!(panels.length_of(PanelEdge::Filmstrip), size::STRIP);
     }
 
     #[test]

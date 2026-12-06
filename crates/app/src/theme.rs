@@ -202,7 +202,7 @@ pub(crate) mod size {
     pub(crate) const HANDLE: f32 = 7.0;
     pub(crate) const SIDEBAR_LENGTHS: std::ops::RangeInclusive<f32> = 170.0..=420.0;
     pub(crate) const INSPECTOR_LENGTHS: std::ops::RangeInclusive<f32> = 260.0..=560.0;
-    pub(crate) const STRIP_LENGTHS: std::ops::RangeInclusive<f32> = 118.0..=320.0;
+    pub(crate) const STRIP_LENGTHS: std::ops::RangeInclusive<f32> = 49.0..=320.0;
     pub(crate) const SHEET_RADIUS: f32 = 12.0;
     pub(crate) const SIDEBAR: f32 = 232.0;
     pub(crate) const INSPECTOR: f32 = 330.0;
@@ -252,17 +252,30 @@ pub(crate) mod size {
     pub(crate) const PLACEHOLDER: f32 = 20.0;
     pub(crate) const MEMO_MARK: f32 = 12.0;
 
-    pub(crate) const STRIP: f32 = 122.0;
-    pub(crate) const STRIP_GAP: f32 = 10.0;
-    pub(crate) const STRIP_FRAME: f32 = 84.0;
+    pub(crate) const MARKS_GAP: f32 = 4.0;
+    pub(crate) const UPLOAD_MARK: f32 = 10.0;
+    pub(crate) const STRIP: f32 = 70.0;
+    pub(crate) const STRIP_BEFORE_DENSER: f32 = 122.0;
+    pub(crate) const STRIP_ROOMY_FROM: f32 = STRIP_BEFORE_DENSER;
+    pub(crate) const STRIP_SMALLEST_FRAME: f32 = 28.0;
+    pub(crate) const STRIP_ROOMY_FRAME: f32 = 84.0;
+    pub(crate) const STRIP_COMPACT_STARS_BELOW: f32 = 36.0;
     pub(crate) const STRIP_NARROWEST: f32 = 0.66;
     pub(crate) const STRIP_WIDEST: f32 = 2.0;
-    pub(crate) const MARKS_GAP: f32 = 4.0;
-    pub(crate) const STRIP_MARKS: f32 = 12.0;
-    pub(crate) const STRIP_DOT: f32 = 5.0;
-    pub(crate) const STRIP_TAG: f32 = 7.0;
     pub(crate) const STRIP_DIMMED: f32 = 0.42;
-    pub(crate) const STRIP_MEMO_MARK: f32 = 10.0;
+    pub(crate) const STRIP_OVERHEAD: (f32, f32) = (21.0, 38.0);
+    pub(crate) const STRIP_FRAME_GAP: (f32, f32) = (5.0, 10.0);
+    pub(crate) const STRIP_MARKS: (f32, f32) = (10.0, 12.0);
+    pub(crate) const STRIP_MARKS_GAP: (f32, f32) = (3.0, 6.0);
+    pub(crate) const STRIP_MARK_SPACING: (f32, f32) = (2.0, 4.0);
+    pub(crate) const STRIP_OUTLINE_OFFSET: (f32, f32) = (2.0, 3.0);
+    pub(crate) const STRIP_DOT: (f32, f32) = (4.0, 5.0);
+    pub(crate) const STRIP_TAG: (f32, f32) = (6.0, 7.0);
+    pub(crate) const STRIP_MEMO_MARK: (f32, f32) = (8.0, 10.0);
+    pub(crate) const STRIP_UPLOAD_MARK: (f32, f32) = (7.0, 8.0);
+    pub(crate) const STRIP_STARS: (f32, f32) = (6.0, 7.0);
+    pub(crate) const STRIP_STAR_ADVANCE: f32 = 0.9;
+    pub(crate) const STRIP_COMPACT_STARS_ADVANCE: f32 = 1.4;
 
     pub(crate) const DOT_BUTTON: f32 = 22.0;
     pub(crate) const FILTER_CELL: f32 = 18.0;
@@ -366,7 +379,9 @@ pub(crate) mod type_ {
     pub(crate) const MARK_STAR: TextStyle = sans(14.0);
     pub(crate) const STARS: TextStyle = sans(10.0).tracking(1.0);
     pub(crate) const CELL_STARS: TextStyle = sans(8.0).tracking(-0.5);
-    pub(crate) const SMALL_STARS: TextStyle = sans(7.0).tracking(-1.0);
+    pub(crate) const fn strip_stars(size: f32) -> TextStyle {
+        sans(size).tracking(-1.0)
+    }
     pub(crate) const TITLE: TextStyle = TextStyle::new(14.0, 500.0);
     pub(crate) const MONO: TextStyle = sans(11.0).mono();
     pub(crate) const KEYCAP: TextStyle = sans(10.0).mono().lh(11.0);
