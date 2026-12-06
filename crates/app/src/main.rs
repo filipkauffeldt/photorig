@@ -8,6 +8,7 @@ mod config_files;
 mod crop_geometry;
 mod decode;
 mod dispatch;
+mod drag_files;
 mod error;
 mod external_editor;
 mod facts;

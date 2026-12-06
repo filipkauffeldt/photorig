@@ -143,6 +143,7 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
         return cell;
     }
     cell.hover_group()
+        .drag_out(move |state: &State| state.drag_out_from_thumbnail(index))
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();

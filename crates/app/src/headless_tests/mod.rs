@@ -5,6 +5,7 @@ mod chrome_layout;
 mod crop;
 mod culling;
 mod destinations;
+mod drag_out;
 mod empty_library;
 mod filters;
 mod folder_nesting;

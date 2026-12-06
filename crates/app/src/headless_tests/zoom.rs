@@ -501,3 +501,50 @@ fn zooming_past_the_screen_preview_draws_the_full_picture() {
 
     assert_eq!(drawn_width(&app), LONG_EDGE);
 }
+
+fn drag_outs_started(app: &Harness) -> Vec<String> {
+    app.runtime
+        .events
+        .iter()
+        .filter(|event| event.starts_with("drag-out "))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn dragging_a_zoomed_photo_pans_it_instead_of_dragging_it_out() {
+    let mut app = single_view_of_decoded_photos();
+    app.type_text("z");
+    let start = zoomed_rect(&app);
+
+    drag_the_stage(&mut app, (120.0, -70.0));
+
+    assert_within_a_pixel(moved_by(start, zoomed_rect(&app)), (120.0, -70.0));
+    assert!(drag_outs_started(&app).is_empty());
+}
+
+#[test]
+fn dragging_a_photo_that_is_not_zoomed_drags_it_out() {
+    let mut app = single_view_of_decoded_photos();
+
+    drag_the_stage(&mut app, (120.0, -70.0));
+
+    assert_eq!(drag_outs_started(&app).len(), 1);
+    assert_eq!(zoom_level(&app), None);
+}
+
+#[test]
+fn dragging_the_empty_margin_around_a_photo_that_is_not_zoomed_drags_nothing() {
+    let mut app = single_view_of_decoded_photos();
+    let [left, top, _, _] = rect_of(&app, "stage");
+
+    app.runtime.pointer_move(left + 2.0, top + 2.0);
+    app.runtime.pointer_down(left + 2.0, top + 2.0);
+    app.settle();
+    app.runtime.pointer_move(left + 60.0, top + 50.0);
+    app.settle();
+    app.runtime.pointer_up(left + 60.0, top + 50.0);
+    app.settle();
+
+    assert!(drag_outs_started(&app).is_empty());
+}

@@ -51,6 +51,7 @@ fn pane(state: &State, index: usize, record: &ImageRecord, (width, height): (f32
         .gap(size::CAPTION_GAP)
         .child(picture)
         .child(pane_caption(state, index, record, active))
+        .drag_out(move |state: &State| state.drag_out_of_photo(index))
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
