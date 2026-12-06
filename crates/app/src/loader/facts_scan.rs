@@ -7,17 +7,18 @@ use crate::library::Item;
 const FILES_PER_REPORT: usize = 512;
 
 pub(super) fn scan(shared: &Shared) {
+    shared.facts_gate.wait_while_held();
     let mut unreported = Vec::new();
     let items_when_opened = shared
         .items
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    for (index, item) in items_when_opened.iter().enumerate() {
+    for &index in &shared.facts_to_read {
         if shared.closed.load(Ordering::Relaxed) {
             return;
         }
-        let Item::File { path, .. } = item else {
+        let Some(Item::File { path, .. }) = items_when_opened.get(index) else {
             continue;
         };
         unreported.push((index, read_capture_facts(path)));

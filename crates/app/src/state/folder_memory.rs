@@ -115,13 +115,7 @@ impl State {
     }
 
     pub(super) fn restore_view_of_the_open_folder(&mut self, transaction: &mut Tx) {
-        let Some(view) = self.remembered_view_of_the_open_folder() else {
-            return;
-        };
-        self.leave_the_cursor_to_the_user();
-        self.restore_selection_cursor_and_panes(&view);
-        self.show_remembered_place(view.place.as_ref(), transaction);
-        self.pending_view = Some(view);
+        self.pending_view = self.remembered_view_of_the_open_folder();
         self.apply_pending_view_once_loaded(transaction);
     }
 
@@ -133,10 +127,19 @@ impl State {
             return false;
         };
         self.search = search_showing(&view);
-        self.filter = view.filter;
+        self.filter = view.filter.clone();
+        match self.cursor_follows_the_first_photo {
+            true => self.restore_cursor_and_place(&view, transaction),
+            false => self.reorder(transaction),
+        }
+        true
+    }
+
+    fn restore_cursor_and_place(&mut self, view: &RememberedView, transaction: &mut Tx) {
+        self.leave_the_cursor_to_the_user();
+        self.restore_selection_cursor_and_panes(view);
         self.reorder(transaction);
         self.show_remembered_place(view.place.as_ref(), transaction);
-        true
     }
 
     #[cfg(test)]
@@ -154,6 +157,17 @@ impl State {
     }
 
     fn view_of_the_open_folder(&self, folder: PathBuf) -> RememberedView {
+        match self.untouched_pending_view() {
+            Some(pending) => pending.clone(),
+            None => self.view_as_shown(folder),
+        }
+    }
+
+    fn untouched_pending_view(&self) -> Option<&RememberedView> {
+        (self.pending_view.as_ref()).filter(|_| self.cursor_follows_the_first_photo)
+    }
+
+    fn view_as_shown(&self, folder: PathBuf) -> RememberedView {
         let path_of = |index: usize| self.records.get(index).map(|record| record.path.clone());
         let unsettled = self.pending_view.as_ref();
         RememberedView {

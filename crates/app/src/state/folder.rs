@@ -10,7 +10,7 @@ use super::{Filter, Nesting, Placeholders, State, ViewMode, unculled_records};
 use crate::error::AppError;
 use crate::folder_identity::{plain_folder, same_folder};
 use crate::library::{self, Item};
-use crate::loader::Loader;
+use crate::loader::{Loader, indices_of_files};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Folder {
@@ -213,15 +213,18 @@ impl State {
     }
 
     fn replace_photos(&mut self, items: &Arc<[Item]>) {
-        let loader = Loader::new(items.clone(), self.loader.decodes_inline());
+        let facts_to_read = indices_of_files(items);
+        self.facts_awaited = facts_to_read.len();
+        let loader = Loader::reading_facts_of(
+            items.clone(),
+            self.loader.decodes_inline(),
+            facts_to_read,
+            &self.facts_gate,
+        );
         if let Some(waker) = &self.waker {
             loader.set_waker(waker.clone());
         }
         self.loader = Arc::new(loader);
-        self.facts_awaited = items
-            .iter()
-            .filter(|item| is_read_from_a_file(item))
-            .count();
         self.pending_view = None;
         self.refresh.cancel();
         self.records = unculled_records(items);
@@ -240,8 +243,4 @@ impl State {
         self.grid.visible_positions = 0..0;
         self.start_at_first_photo();
     }
-}
-
-fn is_read_from_a_file(item: &Item) -> bool {
-    matches!(item, Item::File { .. })
 }

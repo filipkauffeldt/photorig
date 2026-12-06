@@ -36,6 +36,7 @@ mod settings;
 mod sidebar_marks;
 mod sort;
 mod startup;
+mod steady_order;
 mod template_editor;
 mod upload;
 mod upload_spinner;

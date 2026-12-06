@@ -1,3 +1,4 @@
+mod facts_gate;
 mod facts_scan;
 mod folder_covers;
 mod histograms;
@@ -17,6 +18,7 @@ use crate::facts::CaptureFacts;
 use crate::histogram::Histogram;
 use crate::library::Item;
 
+pub(crate) use facts_gate::FactsGate;
 pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers};
 pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
 pub(crate) use thumbnails::{ThumbnailCache, thumbnail_edge_covering};
@@ -56,6 +58,8 @@ struct Shared {
     loupe: loupe::Queue,
     histograms: histograms::Queue,
     events: Mutex<Vec<LoaderEvent>>,
+    facts_to_read: Vec<usize>,
+    facts_gate: FactsGate,
     waker: OnceLock<Waker>,
     closed: AtomicBool,
     decoded: AtomicUsize,
@@ -102,6 +106,16 @@ pub(crate) struct Loader {
 
 impl Loader {
     pub(crate) fn new(items: Arc<[Item]>, decode_inline: bool) -> Self {
+        let every_file = indices_of_files(&items);
+        Self::reading_facts_of(items, decode_inline, every_file, &FactsGate::default())
+    }
+
+    pub(crate) fn reading_facts_of(
+        items: Arc<[Item]>,
+        decode_inline: bool,
+        facts_to_read: Vec<usize>,
+        facts_gate: &FactsGate,
+    ) -> Self {
         let shared = Arc::new(Shared {
             items: RwLock::new(items.to_vec()),
             previews: Mutex::default(),
@@ -109,6 +123,8 @@ impl Loader {
             loupe: loupe::Queue::default(),
             histograms: histograms::Queue::default(),
             events: Mutex::default(),
+            facts_to_read,
+            facts_gate: facts_gate.clone(),
             waker: OnceLock::new(),
             closed: AtomicBool::new(false),
             decoded: AtomicUsize::new(0),
@@ -202,6 +218,13 @@ impl Drop for Loader {
         self.shared.loupe.close();
         self.shared.histograms.close();
     }
+}
+
+pub(crate) fn indices_of_files(items: &[Item]) -> Vec<usize> {
+    (items.iter().enumerate())
+        .filter(|(_, item)| matches!(item, Item::File { .. }))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 fn started_workers(shared: &Arc<Shared>) -> bool {
