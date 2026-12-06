@@ -264,7 +264,7 @@ fn culling_marks(state: &State, index: usize, record: &ImageRecord) -> impl Iter
         .then(|| speaker_mark(size::MEMO_MARK).key(format!("memo{index}")));
     let stars = earned_stars(record.rating.0, type_::CELL_STARS);
     let dot = record.label.map(label_dot);
-    let upload = upload_mark_of(state, record.id, false);
+    let upload = upload_mark_of(state, &record.path, false);
     [memo, stars, dot, upload, Some(tag_square(record.tagged))]
         .into_iter()
         .flatten()

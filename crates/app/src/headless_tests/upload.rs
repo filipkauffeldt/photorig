@@ -205,7 +205,7 @@ fn the_uploads_panel_follows_queue_events() {
     app.runtime.update(|state, _| {
         for (photo, name) in [(0, "a.jpg"), (1, "b.jpg")] {
             state.uploads.enqueue(QueuedUpload {
-                photo,
+                photo: state.records[photo].path.clone(),
                 job: UploadJob {
                     local_path: folder.path().join(name),
                     destination: password_destination(server.address),
@@ -250,7 +250,7 @@ fn the_uploads_panel_follows_queue_events() {
     );
     app.runtime.update(|state, _| {
         state.uploads.enqueue(QueuedUpload {
-            photo: 0,
+            photo: state.records[0].path.clone(),
             job: UploadJob {
                 local_path: folder.path().join("a.jpg"),
                 destination: password_destination(refusing.address),
@@ -323,7 +323,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
             .uploads
             .sink()
             .deliver(crate::upload::work::WorkNotice::PrepareFailed {
-                photo: 0,
+                photo: state.records[0].path.clone(),
                 file_name: "a.jpg".into(),
                 reason: "cannot read the photo: permission denied".into(),
                 target: crate::upload::work::UploadTarget {
@@ -364,7 +364,7 @@ fn a_running_upload_can_be_canceled() {
     let mut enqueued: Vec<cull_transfer::JobId> = Vec::new();
     app.runtime.update(|state, _| {
         let job_id = state.uploads.enqueue(QueuedUpload {
-            photo: 0,
+            photo: state.records[0].path.clone(),
             job: UploadJob {
                 local_path: big_path.clone(),
                 destination: password_destination(server.address),
@@ -744,19 +744,44 @@ fn queued_photos_carry_a_sending_mark_until_the_upload_is_canceled() {
         state.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
-    let first_photo = app.state().records[0].id;
+    let first_photo = app.state().records[0].path.clone();
 
     app.command_key('u');
 
     assert_eq!(
-        app.state().uploads.mark_of(first_photo),
+        app.state().uploads.mark_of(&first_photo),
         Some(UploadMark::Sending)
     );
     let job = app.state().uploads.jobs()[0].job;
     app.runtime.update(|state, _| state.cancel_upload_job(job));
     app.wait_until("the mark is cleared", |state| {
-        state.uploads.mark_of(first_photo).is_none()
+        state.uploads.mark_of(&first_photo).is_none()
     });
+}
+
+#[test]
+fn an_upload_mark_stays_with_its_photo_when_another_folder_opens() {
+    let sent = two_photo_library();
+    let other = two_photo_library();
+    let mut app = open(&sent);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    let sent_photo = app.state().records[0].path.clone();
+    app.command_key('u');
+
+    app.runtime
+        .update(|state, transaction| state.open_folder(other.path(), transaction));
+    app.settle();
+
+    let other_photo = app.state().records[0].path.clone();
+    assert_ne!(other_photo, sent_photo);
+    assert_eq!(app.state().uploads.mark_of(&other_photo), None);
+    assert_eq!(
+        app.state().uploads.mark_of(&sent_photo),
+        Some(UploadMark::Sending)
+    );
 }
 
 #[test]
