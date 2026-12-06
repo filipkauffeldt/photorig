@@ -32,6 +32,8 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
         .on_layout(|state: &mut State, rect| state.stage_size = [rect[2], rect[3]])
         .on_wheel(State::wheel_over_stage)
         .on_magnify(State::magnify_stage)
+        .on_double_press_tx(State::double_click_stage)
+        .on_smart_magnify(State::double_tap_stage)
         .on_secondary_press(|state: &mut State, press, transaction: &mut Tx| {
             state.open_photo_menu(state.cursor, press, transaction);
         })
@@ -70,7 +72,8 @@ fn fitted_picture(state: &State, draggable_out: bool) -> El {
     let outline = crop_outline(state, state.cursor, width, height, "stage-crop".to_owned());
     let picture = photo_layers(state, state.cursor, area, width, height)
         .children(outline)
-        .children(focus_frames(state, state.cursor, width, height));
+        .children(focus_frames(state, state.cursor, width, height))
+        .on_double_press_tx(State::double_click_fitted_picture);
     match draggable_out {
         true => {
             let index = state.cursor;

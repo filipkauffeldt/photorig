@@ -1,7 +1,9 @@
 use rune::{Drag, MagnifyEvent, Phase, Pixels, Tx, WheelEvent};
 
 use super::{State, ViewMode};
-use crate::zoom_geometry::{Spot, fit_level, picture_origin, spot_after_pan, spot_keeping_anchor};
+use crate::zoom_geometry::{
+    Spot, fit_level, fitted_area, picture_origin, spot_after_pan, spot_keeping_anchor,
+};
 
 const ZOOM_STEPS: [f32; 8] = [0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 2.0, 3.0, 4.0];
 const MOST_ZOOM: f32 = 4.0;
@@ -164,6 +166,40 @@ impl State {
         let factor = (1.0 + pinch.delta).max(SMALLEST_PINCH_FACTOR);
         self.zoom_by_factor(factor, [pinch.x, pinch.y], transaction.scale());
         true
+    }
+
+    pub(crate) fn double_click_stage(&mut self, transaction: &mut Tx) {
+        if let Some(press) = transaction.press_point() {
+            self.toggle_zoom_around([press.x, press.y], transaction);
+        }
+    }
+
+    pub(crate) fn double_click_fitted_picture(&mut self, transaction: &mut Tx) {
+        if let Some(press) = transaction.press_point() {
+            let [left, top] = fitted_area(self.stage_size).origin;
+            self.toggle_zoom_around([left + press.x, top + press.y], transaction);
+        }
+    }
+
+    pub(crate) fn double_tap_stage(&mut self, x: f32, y: f32, transaction: &mut Tx) -> bool {
+        if !self.is_single_view() {
+            return false;
+        }
+        self.toggle_zoom_around([x, y], transaction);
+        true
+    }
+
+    fn toggle_zoom_around(&mut self, anchor: [f32; 2], transaction: &mut Tx) {
+        transaction.instant();
+        match self.zoomed_level() {
+            Some(_) => self.zoom_to_fit(),
+            None => self.zoom_from_fit_to_actual_size_around(anchor, transaction.scale()),
+        }
+    }
+
+    fn zoom_from_fit_to_actual_size_around(&mut self, anchor: [f32; 2], display_scale: f32) {
+        self.loupe.zoom.spot = Spot::MIDDLE;
+        self.zoom_about(Some(ACTUAL_SIZE), anchor, display_scale);
     }
 
     pub(crate) fn drag_zoomed_picture(&mut self, drag: &mut Drag, transaction: &mut Tx) {
