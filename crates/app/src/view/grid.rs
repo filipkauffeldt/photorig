@@ -229,7 +229,7 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
             text(state.image_name(index))
                 .key(format!("name{index}"))
                 .grow(1.0)
-                .truncate_middle()
+                .truncate_head()
                 .font(type_::MONO)
                 .color(ink)
                 .group_color(colors().text),
