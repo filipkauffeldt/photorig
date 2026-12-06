@@ -25,7 +25,9 @@ fn files_that_belong_to(record: &ImageRecord) -> Vec<PathBuf> {
     let photo_files: Vec<&Path> = std::iter::once(record.path.as_path())
         .chain(record.companion.as_deref())
         .collect();
-    let sidecars = photo_files.iter().map(|file| file.with_extension("xmp"));
+    let sidecars = photo_files
+        .iter()
+        .map(|file| cull_meta::sidecar_path_for(file));
     photo_files
         .iter()
         .map(|file| file.to_path_buf())

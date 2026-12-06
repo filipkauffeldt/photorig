@@ -47,7 +47,7 @@ pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
     paths.extend(record.voice_memo.clone());
     let mut sidecars = Vec::new();
     for path in &paths {
-        let sidecar = path.with_extension("xmp");
+        let sidecar = cull_meta::sidecar_path_for(path);
         if !sidecars.contains(&sidecar) && sidecar.exists() {
             sidecars.push(sidecar);
         }
@@ -215,6 +215,23 @@ mod tests {
         assert!(!existing(folder.path(), "a.jpg"));
         assert!(!existing(folder.path(), "a.WAV"));
         assert!(!existing(folder.path(), "a.xmp"));
+    }
+
+    #[test]
+    fn a_rename_carries_an_uppercase_sidecar_and_keeps_its_case() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("ND5_0836.NEF"), b"raw").unwrap();
+        std::fs::write(folder.path().join("ND5_0836.XMP"), b"<x:xmpmeta/>").unwrap();
+        let record = photo_in(folder.path(), "ND5_0836.NEF");
+
+        rename_photo(&record, "final").unwrap();
+
+        let mut names: Vec<String> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["final.NEF", "final.XMP"]);
     }
 
     #[test]
