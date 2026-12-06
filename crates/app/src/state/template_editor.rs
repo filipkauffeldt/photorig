@@ -7,7 +7,7 @@ use cull_meta::{
 };
 use rune::{FileDialogOptions, Key, KeyEvent, Tx};
 
-use super::{Overlay, SettingsTab, State, TemplateChoice, TemplateSource};
+use super::{DialogPlace, Overlay, SettingsTab, State, TemplateChoice, TemplateSource};
 use crate::metadata::{Field, expansion_context, is_multiline};
 use crate::template_draft::{EditorTab, TemplateDraft};
 
@@ -240,7 +240,10 @@ impl State {
         transaction.save_file(options, move |state: &mut State, chosen, transaction| {
             transaction.instant();
             match chosen {
-                Ok(Some(chosen)) => state.write_to_chosen_path(&chosen, then, transaction),
+                Ok(Some(chosen)) => {
+                    state.remember_dialog_place(DialogPlace::SetupFiles, &chosen);
+                    state.write_to_chosen_path(&chosen, then, transaction);
+                }
                 Ok(None) => {}
                 Err(error) => state.report_problem("File dialog failed", &error),
             }
@@ -251,6 +254,7 @@ impl State {
         let opened = self.template_editor.file.as_ref();
         let directory = opened
             .and_then(|file| file.path.parent().map(Path::to_owned))
+            .or_else(|| self.remembered_dialog_folder(DialogPlace::SetupFiles))
             .or_else(|| self.config.templates.clone());
         let stem = opened
             .and_then(|file| file.path.file_stem())

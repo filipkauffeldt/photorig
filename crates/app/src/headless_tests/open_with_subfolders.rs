@@ -93,7 +93,7 @@ impl Harness {
         self.settle();
     }
 
-    fn fail_folder_dialog(&mut self) {
+    pub(super) fn fail_folder_dialog(&mut self) {
         let failure = Err(FolderDialogError::ScriptedFailure);
         assert!(
             self.state().folder_opening.answer_as_scripted(failure),

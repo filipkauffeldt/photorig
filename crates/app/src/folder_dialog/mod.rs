@@ -67,12 +67,13 @@ pub(crate) enum FolderDialogError {
 
 pub(crate) fn show_native_dialog(
     window: &MainWindow,
+    start: Option<PathBuf>,
     deliver: impl FnOnce(FolderDialogAnswer) + Send + 'static,
 ) -> Result<(), FolderDialogError> {
     let parent = window.read_raw_handle(platform::parent_of)??;
     std::thread::Builder::new()
         .name("folder-dialog".into())
-        .spawn(move || deliver(platform::pick_folder(parent)))
+        .spawn(move || deliver(platform::pick_folder(parent, start.as_deref())))
         .map_err(FolderDialogError::StartThread)?;
     Ok(())
 }

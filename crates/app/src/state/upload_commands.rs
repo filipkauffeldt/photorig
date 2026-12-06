@@ -7,10 +7,10 @@ use cull_transfer::{
     AuthMethod, Credential, DestinationPreset, JobId, Protocol, ResolvedDestination, UploadEvent,
     UploadJob,
 };
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 use rune_kit::NumberFieldState;
 
-use super::State;
+use super::{DialogPlace, State};
 use crate::problem::Problem;
 use crate::send::{
     LogLine, PlannedFile, SendOptions, SendRequest, append_to_upload_log, copy_folder_for,
@@ -339,18 +339,14 @@ impl State {
     }
 
     pub(crate) fn choose_export_folder(&mut self, transaction: &mut Tx) {
-        let options = FileDialogOptions {
-            title: "Export".into(),
-            ..FileDialogOptions::default()
-        };
-        transaction.open_folder(options, |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(Some(folder)) => state.export_dialog.folder = Some(folder),
-                Ok(None) => {}
-                Err(error) => state.report_problem("Folder dialog failed", &error),
-            }
-        });
+        self.ask_for_folder(
+            DialogPlace::Folders,
+            "Export",
+            transaction,
+            |state, folder, _| {
+                state.export_dialog.folder = Some(folder);
+            },
+        );
     }
 
     pub(crate) fn run_export(&mut self) {

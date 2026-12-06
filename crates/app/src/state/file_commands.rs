@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use cull_core::ImageRecord;
 use cull_meta::expand_variables;
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
-use super::{LatestChange, RenameWindow, State, ViewMode};
+use super::{DialogPlace, LatestChange, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::Loader;
@@ -177,24 +177,19 @@ impl State {
             true => "Move to folder",
             false => "Copy to folder",
         };
-        let options = FileDialogOptions {
-            title: title.into(),
-            ..FileDialogOptions::default()
-        };
-        transaction.open_folder(options, move |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            let Ok(Some(destination)) = chosen else {
-                return;
-            };
-            match moving {
+        self.ask_for_folder(
+            DialogPlace::Folders,
+            title,
+            transaction,
+            move |state, destination, transaction| match moving {
                 true => {
                     state.move_selection_to(&destination, transaction);
                 }
                 false => {
                     state.copy_selection_to(&destination);
                 }
-            }
-        });
+            },
+        );
     }
 
     pub(crate) fn copy_selection_to(&mut self, destination: &Path) -> bool {
