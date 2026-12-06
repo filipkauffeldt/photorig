@@ -16,7 +16,11 @@ pub(crate) struct ScriptedFtpServer {
 
 impl ScriptedFtpServer {
     pub(crate) fn spawn(root: &Path, behavior: ServerBehavior) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::spawn_on("127.0.0.1:0".parse().unwrap(), root, behavior)
+    }
+
+    pub(crate) fn spawn_on(address: SocketAddr, root: &Path, behavior: ServerBehavior) -> Self {
+        let listener = TcpListener::bind(address).unwrap();
         let address = listener.local_addr().unwrap();
         let server = Self { address };
         let root = root.to_path_buf();

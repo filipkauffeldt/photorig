@@ -50,6 +50,7 @@ mod template_editor;
 mod template_picker;
 mod toast;
 mod upload_commands;
+mod upload_queue;
 pub(crate) mod uploads;
 mod voice_memo;
 mod watermark_choice;

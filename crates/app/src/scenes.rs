@@ -65,6 +65,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("upload-dialog", show_upload_dialog),
     ("upload-watermark", show_upload_watermark),
     ("uploads", show_uploads_mid_send),
+    ("uploads-restored", show_uploads_after_a_restart),
     ("general", show_general_settings),
     ("crash", show_crash_notice),
     ("copy-fields", show_copy_field_picker),
@@ -741,6 +742,35 @@ fn show_uploads_mid_send(state: &mut State) {
         (4, UploadMark::Sending),
         (5, UploadMark::Sending),
         (6, UploadMark::Failed),
+    ] {
+        let photo = state.records[image].path.clone();
+        state.uploads.set_mark(photo, mark);
+    }
+    state.uploads_panel_open = true;
+}
+
+fn show_uploads_after_a_restart(state: &mut State) {
+    mark_the_first_photos(state);
+    state.uploads.jobs = vec![
+        sample_upload_job(
+            0,
+            "DSC_8334-0002.NEF",
+            UploadPhase::Failed,
+            0.0,
+            Some("source file missing"),
+        ),
+        sample_upload_job(1, "DSC_8335.NEF", UploadPhase::Queued, 0.0, None),
+        sample_upload_job(2, "DSC_8336.NEF", UploadPhase::Queued, 0.0, None),
+        sample_upload_job(3, "DSC_8337.NEF", UploadPhase::Queued, 0.0, None),
+    ];
+    for (image, mark) in [
+        (1, UploadMark::Sent),
+        (2, UploadMark::Sent),
+        (3, UploadMark::Sent),
+        (4, UploadMark::Sending),
+        (5, UploadMark::Sending),
+        (6, UploadMark::Sending),
+        (7, UploadMark::Failed),
     ] {
         let photo = state.records[image].path.clone();
         state.uploads.set_mark(photo, mark);

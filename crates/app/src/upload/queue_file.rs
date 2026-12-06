@@ -1,0 +1,334 @@
+use std::path::{Path, PathBuf};
+
+use cull_transfer::{Credential, IfExists, Protocol, ResolvedDestination};
+use serde::{Deserialize, Serialize};
+
+use crate::send::SavedPlannedFile;
+
+pub(crate) const KEPT_SENT_RECORDS: usize = 10_000;
+
+const FORMAT_VERSION: u32 = 1;
+const PART_EXTENSION: &str = "toml.part";
+const BAD_EXTENSION: &str = "toml.bad";
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum QueueFileError {
+    #[error("cannot read {}: {source}", cull_core::path::display_path(path))]
+    Unreadable {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error(
+        "{} is not a readable queue: {message}",
+        cull_core::path::display_path(path)
+    )]
+    Corrupt { path: PathBuf, message: String },
+    #[error(
+        "{} was written by a newer Cull (format {found})",
+        cull_core::path::display_path(path)
+    )]
+    FromANewerVersion { path: PathBuf, found: u32 },
+    #[error("cannot write {}: {source}", cull_core::path::display_path(path))]
+    Unwritable {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("cannot encode the queue: {message}")]
+    Unencodable { message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct QueueFile {
+    #[serde(default = "current_version")]
+    version: u32,
+    #[serde(default, rename = "job")]
+    pub(crate) jobs: Vec<SavedJob>,
+    #[serde(default, rename = "sent")]
+    pub(crate) sent: Vec<SentRecord>,
+}
+
+fn current_version() -> u32 {
+    FORMAT_VERSION
+}
+
+impl QueueFile {
+    pub(crate) fn new(jobs: Vec<SavedJob>, sent: Vec<SentRecord>) -> Self {
+        Self {
+            version: FORMAT_VERSION,
+            jobs,
+            sent,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SavedJob {
+    pub(crate) photo: PathBuf,
+    pub(crate) planned: SavedPlannedFile,
+    pub(crate) destination_name: String,
+    pub(crate) destination: SavedDestination,
+    pub(crate) if_exists: IfExists,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) log_folder: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) copy_folder: Option<PathBuf>,
+    pub(crate) local_path: PathBuf,
+    #[serde(default)]
+    pub(crate) is_temporary: bool,
+    pub(crate) phase: SavedPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) failure: Option<String>,
+    #[serde(default)]
+    pub(crate) attempts: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum SavedPhase {
+    Queued,
+    Sending,
+    Retrying,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SavedDestination {
+    protocol: Protocol,
+    host: String,
+    port: u16,
+    username: String,
+    remote_directory: String,
+    passive_mode: bool,
+    credential: SavedCredential,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinned_certificate: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+enum SavedCredential {
+    Keychain { account: String },
+    KeyFile { path: PathBuf },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SentRecord {
+    pub(crate) destination: String,
+    pub(crate) photo: PathBuf,
+}
+
+impl SavedDestination {
+    pub(crate) fn of(destination: &ResolvedDestination) -> Option<Self> {
+        let credential = match &destination.credential {
+            Credential::Keychain { account } => SavedCredential::Keychain {
+                account: account.clone(),
+            },
+            Credential::KeyFile { path } => SavedCredential::KeyFile { path: path.clone() },
+            Credential::Password(_) => return None,
+        };
+        Some(Self {
+            protocol: destination.protocol,
+            host: destination.host.clone(),
+            port: destination.port,
+            username: destination.username.clone(),
+            remote_directory: destination.remote_directory.clone(),
+            passive_mode: destination.passive_mode,
+            credential,
+            pinned_certificate: destination.pinned_certificate.clone(),
+        })
+    }
+
+    pub(crate) fn resolve(self) -> ResolvedDestination {
+        let credential = match self.credential {
+            SavedCredential::Keychain { account } => Credential::Keychain { account },
+            SavedCredential::KeyFile { path } => Credential::KeyFile { path },
+        };
+        ResolvedDestination {
+            protocol: self.protocol,
+            host: self.host,
+            port: self.port,
+            username: self.username,
+            remote_directory: self.remote_directory,
+            passive_mode: self.passive_mode,
+            credential,
+            pinned_certificate: self.pinned_certificate,
+        }
+    }
+}
+
+pub(crate) fn load(path: &Path) -> Result<Option<QueueFile>, QueueFileError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(QueueFileError::Unreadable {
+                path: path.to_owned(),
+                source,
+            });
+        }
+    };
+    let file: QueueFile = toml::from_str(&text).map_err(|failure| QueueFileError::Corrupt {
+        path: path.to_owned(),
+        message: failure.to_string(),
+    })?;
+    match file.version <= FORMAT_VERSION {
+        true => Ok(Some(file)),
+        false => Err(QueueFileError::FromANewerVersion {
+            path: path.to_owned(),
+            found: file.version,
+        }),
+    }
+}
+
+pub(crate) fn save(path: &Path, file: &QueueFile) -> Result<(), QueueFileError> {
+    let text = toml::to_string(file).map_err(|failure| QueueFileError::Unencodable {
+        message: failure.to_string(),
+    })?;
+    write_through_a_part_file(path, &text).map_err(|source| QueueFileError::Unwritable {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+fn write_through_a_part_file(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let part = path.with_extension(PART_EXTENSION);
+    std::fs::write(&part, text)?;
+    std::fs::rename(&part, path)
+}
+
+pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
+    let bad = path.with_extension(BAD_EXTENSION);
+    std::fs::rename(path, &bad)?;
+    Ok(bad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::send::{PlannedFile, save_planned_file};
+
+    fn a_saved_job(phase: SavedPhase) -> SavedJob {
+        let planned = PlannedFile {
+            source: PathBuf::from("/photos/a.NEF"),
+            content: crate::send::Content::Original,
+            remote_file_name: "a.NEF".into(),
+        };
+        SavedJob {
+            photo: PathBuf::from("/photos/a.NEF"),
+            planned: save_planned_file(&planned),
+            destination_name: "agency".into(),
+            destination: SavedDestination {
+                protocol: Protocol::Ftp,
+                host: "ftp.example".into(),
+                port: 21,
+                username: "photographer".into(),
+                remote_directory: "/incoming".into(),
+                passive_mode: true,
+                credential: SavedCredential::Keychain {
+                    account: "agency-id".into(),
+                },
+                pinned_certificate: None,
+            },
+            if_exists: IfExists::Skip,
+            log_folder: None,
+            copy_folder: Some(PathBuf::from("/photos/sent")),
+            local_path: PathBuf::from("/photos/a.NEF"),
+            is_temporary: false,
+            phase,
+            failure: (phase == SavedPhase::Failed).then(|| "login refused".to_owned()),
+            attempts: 3,
+        }
+    }
+
+    #[test]
+    fn a_saved_queue_reads_back_the_same() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        let file = QueueFile::new(
+            vec![
+                a_saved_job(SavedPhase::Queued),
+                a_saved_job(SavedPhase::Failed),
+            ],
+            vec![SentRecord {
+                destination: "agency".into(),
+                photo: PathBuf::from("/photos/b.NEF"),
+            }],
+        );
+
+        save(&path, &file).unwrap();
+
+        assert_eq!(load(&path).unwrap(), Some(file));
+        assert!(!path.with_extension(PART_EXTENSION).exists());
+    }
+
+    #[test]
+    fn a_saved_queue_holds_no_password() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+
+        save(
+            &path,
+            &QueueFile::new(vec![a_saved_job(SavedPhase::Queued)], Vec::new()),
+        )
+        .unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("account = \"agency-id\""), "{text}");
+        assert!(!text.to_lowercase().contains("password"), "{text}");
+    }
+
+    #[test]
+    fn a_destination_with_a_typed_password_is_not_saved() {
+        let destination = ResolvedDestination {
+            protocol: Protocol::Ftp,
+            host: "h".into(),
+            port: 21,
+            username: "u".into(),
+            remote_directory: String::new(),
+            passive_mode: true,
+            credential: Credential::Password("typed".into()),
+            pinned_certificate: None,
+        };
+
+        assert_eq!(SavedDestination::of(&destination), None);
+    }
+
+    #[test]
+    fn a_missing_file_is_an_empty_queue_and_a_broken_one_is_an_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        assert_eq!(load(&path).unwrap(), None);
+
+        std::fs::write(&path, "job = [ this is not toml").unwrap();
+
+        assert!(matches!(load(&path), Err(QueueFileError::Corrupt { .. })));
+    }
+
+    #[test]
+    fn a_queue_from_a_newer_format_is_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        std::fs::write(&path, "version = 99\n").unwrap();
+
+        assert!(matches!(
+            load(&path),
+            Err(QueueFileError::FromANewerVersion { found: 99, .. })
+        ));
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_beside_the_queue_with_a_bad_suffix() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        std::fs::write(&path, "garbage").unwrap();
+
+        let bad = set_aside_as_bad(&path).unwrap();
+
+        assert_eq!(bad, folder.path().join("upload-queue.toml.bad"));
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(bad).unwrap(), "garbage");
+    }
+}

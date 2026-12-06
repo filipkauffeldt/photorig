@@ -48,6 +48,7 @@ pub struct UploadQueue {
 
 enum Command {
     Enqueue(JobId, UploadJob),
+    RestoreFailed(JobId, UploadJob),
     Cancel(JobId),
     Retry(JobId),
     Shutdown,
@@ -96,9 +97,21 @@ impl UploadQueue {
     }
 
     pub fn enqueue(&self, job: UploadJob) -> JobId {
-        let job_id = JobId(self.next_job_id.fetch_add(1, Ordering::Relaxed));
-        let _ = self.commands.send(Command::Enqueue(job_id, job));
+        let job_id = self.reserve_job_id();
+        self.enqueue_with_id(job_id, job);
         job_id
+    }
+
+    pub fn reserve_job_id(&self) -> JobId {
+        JobId(self.next_job_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub fn enqueue_with_id(&self, job_id: JobId, job: UploadJob) {
+        let _ = self.commands.send(Command::Enqueue(job_id, job));
+    }
+
+    pub fn restore_failed(&self, job_id: JobId, job: UploadJob) {
+        let _ = self.commands.send(Command::RestoreFailed(job_id, job));
     }
 
     pub fn cancel(&self, job_id: JobId) {
@@ -174,6 +187,7 @@ fn dispatch_commands(
         }
         match received {
             Ok(Command::Enqueue(job_id, job)) => dispatcher.enqueue(job_id, job),
+            Ok(Command::RestoreFailed(job_id, job)) => dispatcher.restore_failed(job_id, job),
             Ok(Command::Cancel(job_id)) => dispatcher.cancel(job_id),
             Ok(Command::Retry(job_id)) => dispatcher.retry(job_id),
             Ok(Command::Shutdown) => break,
@@ -187,26 +201,30 @@ fn dispatch_commands(
 
 impl Dispatcher {
     fn enqueue(&mut self, job_id: JobId, job: UploadJob) {
-        let file_name = job
-            .local_path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| job.local_path.display().to_string());
-        let destination_key = job.destination.connection_key();
+        if self.is_running(job_id) {
+            return;
+        }
+        let entry = entry_for(job, JobState::Pending);
         let _ = self.events.send(UploadEvent::Queued {
             job: job_id,
-            file_name: file_name.clone(),
+            file_name: entry.file_name.clone(),
         });
-        self.entries.insert(
-            job_id,
-            JobEntry {
-                job,
-                file_name,
-                destination_key,
-                state: JobState::Pending,
-            },
-        );
+        self.pending.retain(|pending| *pending != job_id);
+        self.entries.insert(job_id, entry);
         self.pending.push_back(job_id);
+    }
+
+    fn restore_failed(&mut self, job_id: JobId, job: UploadJob) {
+        if self.is_running(job_id) {
+            return;
+        }
+        self.pending.retain(|pending| *pending != job_id);
+        self.entries
+            .insert(job_id, entry_for(job, JobState::Failed));
+    }
+
+    fn is_running(&self, job_id: JobId) -> bool {
+        self.cancel_flags.contains_key(&job_id)
     }
 
     fn cancel(&mut self, job_id: JobId) {
@@ -335,6 +353,21 @@ impl Dispatcher {
         for worker_thread in self.worker_threads.drain(..) {
             let _ = worker_thread.join();
         }
+    }
+}
+
+fn entry_for(job: UploadJob, state: JobState) -> JobEntry {
+    let file_name = job
+        .local_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| job.local_path.display().to_string());
+    let destination_key = job.destination.connection_key();
+    JobEntry {
+        job,
+        file_name,
+        destination_key,
+        state,
     }
 }
 

@@ -872,6 +872,59 @@ fn retrying_a_failed_job_runs_it_again() {
 }
 
 #[test]
+fn a_restored_failed_job_waits_until_it_is_retried() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    let source = upload_source_file(temp.path());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.reserve_job_id();
+    queue.restore_failed(
+        job,
+        upload_job(&source, ftp_destination(address, "/incoming")),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        shared.commands.lock().unwrap().is_empty(),
+        "a restored failed job must not contact the server"
+    );
+    queue.retry(job);
+    let events = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&events, job);
+}
+
+#[test]
+fn a_job_enqueued_under_a_reserved_id_replaces_the_failed_one_with_that_id() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let (address, _shared) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    let source = upload_source_file(temp.path());
+    let missing = temp.path().join("gone.jpg");
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.reserve_job_id();
+    queue.restore_failed(
+        job,
+        upload_job(&missing, ftp_destination(address, "/incoming")),
+    );
+    queue.enqueue_with_id(
+        job,
+        upload_job(&source, ftp_destination(address, "/incoming")),
+    );
+    let events = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&events, job);
+}
+
+#[test]
 fn an_empty_remote_directory_uploads_into_the_login_directory() {
     let temp = tempfile::tempdir().unwrap();
     let server_root = temp.path().join("remote");

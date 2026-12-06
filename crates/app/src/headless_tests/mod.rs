@@ -8,6 +8,7 @@ mod destinations;
 mod diagnostics;
 mod dialog_places;
 mod drag_out;
+mod durable_uploads;
 mod empty_library;
 mod filters;
 mod folder_nesting;

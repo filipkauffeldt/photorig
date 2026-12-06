@@ -108,6 +108,7 @@ impl State {
             .presets
             .iter()
             .map(|preset| preset.user.clone())
+            .chain(self.uploads.user_names())
             .collect()
     }
 }
