@@ -8,6 +8,7 @@ mod connection_trust;
 mod context_menu;
 mod counts;
 mod default_upload;
+mod diagnostics;
 mod dialog_places;
 mod drag_out;
 mod eject;
@@ -80,6 +81,7 @@ use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 
 pub(crate) use counts::LibraryCounts;
+use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use folder::{Folder, FolderRow, canonical};
@@ -180,6 +182,9 @@ pub(crate) struct State {
     pub(crate) template_editor: TemplateEditor,
     pub(crate) template_menu: Option<(f32, f32)>,
     pub(crate) toast: Option<Toast>,
+    problem_history: ProblemHistory,
+    pub(crate) window_size: [f32; 2],
+    pub(crate) display_scale: f32,
     pub(crate) problem_details: Option<ProblemSource>,
     counts_stale: bool,
     template: Option<MetadataTemplate>,
@@ -256,6 +261,9 @@ impl State {
             template_editor: TemplateEditor::default(),
             template_menu: None,
             toast: None,
+            problem_history: ProblemHistory::default(),
+            window_size: [window_width, 0.0],
+            display_scale: 1.0,
             problem_details: None,
             counts_stale: false,
             template: None,

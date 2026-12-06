@@ -20,6 +20,9 @@ pub(super) fn toast(state: &State) -> Option<El> {
             .icon(kit(), &icons::CHECK)
             .action(kit(), "Undo", true, undo);
     }
+    if shown.copies_diagnostics {
+        toast = toast.action(kit(), "Copy diagnostics", true, copy_diagnostics);
+    }
     let region = ToastRegion::new().toast(toast.build(kit())).build(kit());
     let placed = match state.overlay {
         Overlay::None => region,
@@ -41,4 +44,9 @@ fn pressable_beside_the_popover(region: El, corner: &'static str) -> El {
 fn undo(state: &mut State, transaction: &mut Tx) {
     transaction.instant();
     state.undo_from_toast(transaction);
+}
+
+fn copy_diagnostics(state: &mut State, transaction: &mut Tx) {
+    transaction.instant();
+    state.copy_diagnostics(transaction);
 }

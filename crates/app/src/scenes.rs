@@ -65,6 +65,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("upload-dialog", show_upload_dialog),
     ("upload-watermark", show_upload_watermark),
     ("uploads", show_uploads_mid_send),
+    ("general", show_general_settings),
+    ("crash", show_crash_notice),
     ("copy-fields", show_copy_field_picker),
     ("template-picker", show_template_picker),
     ("template-editor", show_template_editor),
@@ -744,6 +746,18 @@ fn show_uploads_mid_send(state: &mut State) {
         state.uploads.set_mark(photo, mark);
     }
     state.uploads_panel_open = true;
+}
+
+fn show_general_settings(state: &mut State) {
+    state.open_settings(SettingsTab::General);
+}
+
+fn show_crash_notice(state: &mut State) {
+    mark_the_first_photos(state);
+    state.show_unannounced_crash(
+        "Cull crash log\nMessage: index out of bounds\nLocation: crates/app/src/state/grid.rs:88:9"
+            .to_owned(),
+    );
 }
 
 fn sample_upload_job(

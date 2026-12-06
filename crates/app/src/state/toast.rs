@@ -9,6 +9,7 @@ use crate::metadata::{MetadataError, StepId};
 use crate::problem::Problem;
 
 const SHOWN_FOR: Duration = Duration::from_secs(5);
+const CRASH_NOTICE_SHOWN_FOR: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UndoTarget {
@@ -21,35 +22,43 @@ pub(crate) struct Toast {
     pub(crate) message: String,
     pub(crate) detail: Option<String>,
     pub(crate) undo: Option<UndoTarget>,
+    pub(crate) copies_diagnostics: bool,
+    shown_for: Duration,
     expires_at: Option<f64>,
+}
+
+impl Toast {
+    fn showing(message: String, detail: Option<String>, undo: Option<UndoTarget>) -> Self {
+        Self {
+            message,
+            detail,
+            undo,
+            copies_diagnostics: false,
+            shown_for: SHOWN_FOR,
+            expires_at: None,
+        }
+    }
 }
 
 impl State {
     pub(super) fn show_undo_toast(&mut self, message: String, step: StepId) {
-        self.toast = Some(Toast {
+        self.toast = Some(Toast::showing(
             message,
-            detail: None,
-            undo: Some(UndoTarget::Metadata(step)),
-            expires_at: None,
-        });
+            None,
+            Some(UndoTarget::Metadata(step)),
+        ));
     }
 
     pub(super) fn show_file_undo_toast(&mut self, message: String) {
-        self.toast = Some(Toast {
+        self.toast = Some(Toast::showing(
             message,
-            detail: None,
-            undo: Some(UndoTarget::FileOperation),
-            expires_at: None,
-        });
+            None,
+            Some(UndoTarget::FileOperation),
+        ));
     }
 
     pub(super) fn show_capture_time_undo_toast(&mut self, message: String) {
-        self.toast = Some(Toast {
-            message,
-            detail: None,
-            undo: Some(UndoTarget::CaptureTime),
-            expires_at: None,
-        });
+        self.toast = Some(Toast::showing(message, None, Some(UndoTarget::CaptureTime)));
     }
 
     pub(super) fn dismiss_undo_toast(&mut self) {
@@ -63,12 +72,7 @@ impl State {
     }
 
     pub(crate) fn show_notice(&mut self, message: String) {
-        self.toast = Some(Toast {
-            message,
-            detail: None,
-            undo: None,
-            expires_at: None,
-        });
+        self.toast = Some(Toast::showing(message, None, None));
     }
 
     pub(crate) fn report_problem(&mut self, message: &str, error: &dyn Error) {
@@ -80,21 +84,20 @@ impl State {
             Some(detail) => eprintln!("{}: {detail}", problem.summary),
             None => eprintln!("{}", problem.summary),
         }
+        self.remember_problem(&problem);
+        self.toast = Some(Toast::showing(problem.summary, problem.detail, None));
+    }
+
+    pub(crate) fn show_crash_notice(&mut self, message: String, detail: String) {
         self.toast = Some(Toast {
-            message: problem.summary,
-            detail: problem.detail,
-            undo: None,
-            expires_at: None,
+            copies_diagnostics: true,
+            shown_for: CRASH_NOTICE_SHOWN_FOR,
+            ..Toast::showing(message, Some(detail), None)
         });
     }
 
     pub(crate) fn show_message(&mut self, message: String) {
-        self.toast = Some(Toast {
-            message,
-            detail: None,
-            undo: None,
-            expires_at: None,
-        });
+        self.toast = Some(Toast::showing(message, None, None));
     }
 
     pub(crate) fn expire_toast(&mut self, now: f64, transaction: &mut Tx) -> bool {
@@ -108,8 +111,8 @@ impl State {
         }
         match toast.expires_at {
             None => {
-                toast.expires_at = Some(now + SHOWN_FOR.as_secs_f64());
-                transaction.wake_after(SHOWN_FOR);
+                toast.expires_at = Some(now + toast.shown_for.as_secs_f64());
+                transaction.wake_after(toast.shown_for);
                 false
             }
             Some(expires_at) if now >= expires_at => {

@@ -12,6 +12,7 @@ const INGEST_LEDGER_FILE: &str = "ingest-ledger.sqlite";
 const UPLOAD_PRESETS_FILE: &str = "upload-presets.toml";
 const KNOWN_HOSTS_FILE: &str = "known_hosts";
 const TEMPLATES_FOLDER: &str = "templates";
+const CRASH_LOGS_FOLDER: &str = "crashes";
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConfigFiles {
@@ -22,6 +23,7 @@ pub(crate) struct ConfigFiles {
     pub(crate) upload_presets: Option<PathBuf>,
     pub(crate) known_hosts: Option<PathBuf>,
     pub(crate) templates: Option<PathBuf>,
+    pub(crate) crash_logs: Option<PathBuf>,
     pub(crate) writable: bool,
 }
 
@@ -35,6 +37,7 @@ impl ConfigFiles {
             upload_presets: Some(directory.join(UPLOAD_PRESETS_FILE)),
             known_hosts: Some(directory.join(KNOWN_HOSTS_FILE)),
             templates: Some(directory.join(TEMPLATES_FOLDER)),
+            crash_logs: Some(crash_log_folder(directory)),
             writable,
         }
     }
@@ -96,6 +99,10 @@ impl ConfigFiles {
             source,
         })
     }
+}
+
+pub(crate) fn crash_log_folder(config_directory: &Path) -> PathBuf {
+    config_directory.join(CRASH_LOGS_FOLDER)
 }
 
 pub(crate) fn default_directory() -> Option<PathBuf> {

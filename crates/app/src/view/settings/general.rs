@@ -1,10 +1,11 @@
-use rune::{El, Tx, col};
-use rune_kit::{SegmentedControl, Switch};
+use rune::{El, Tx, col, text};
+use rune_kit::{Button, ButtonVariant, SegmentedControl, Switch};
 
 use super::setting_row;
+use crate::build_info;
 use crate::settings::SortOrder;
 use crate::state::State;
-use crate::theme::{self, space, switch_kit};
+use crate::theme::{self, colors, kit, space, switch_kit, type_};
 
 const SORT_ORDERS: [SortOrder; 2] = [SortOrder::CaptureTime, SortOrder::Filename];
 
@@ -19,6 +20,27 @@ pub(super) fn general_settings(state: &State) -> El {
             show_focus_point_switch(state),
         ))
         .child(setting_row("Sort", sort_choice(state)))
+        .child(setting_row("Version", version_text()))
+        .child(setting_row("Diagnostics", copy_diagnostics_button()))
+}
+
+fn version_text() -> El {
+    text(build_info::version_with_commit())
+        .key("version")
+        .font(type_::MONO)
+        .color(colors().muted)
+        .selectable(true)
+}
+
+fn copy_diagnostics_button() -> El {
+    Button::new("Copy diagnostics")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.copy_diagnostics(transaction);
+        })
+        .build(kit())
+        .key("copy-diagnostics")
 }
 
 fn show_crop_switch(state: &State) -> El {

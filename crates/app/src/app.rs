@@ -89,6 +89,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     if let Some(problem) = settings_problem {
         state.report_problem("Settings error", &problem);
     }
+    state.announce_the_crash_from_the_last_run();
     state
 }
 

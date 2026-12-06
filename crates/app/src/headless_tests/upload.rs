@@ -26,7 +26,7 @@ fn raw_pair_folder() -> TempDir {
     folder
 }
 
-fn ftp_preset(
+pub(super) fn ftp_preset(
     name: &str,
     host: &str,
     port: Option<u16>,

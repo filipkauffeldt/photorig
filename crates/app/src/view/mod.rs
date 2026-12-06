@@ -59,6 +59,10 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
     };
     el().w_full()
         .h_full()
+        .on_layout_tx(|state: &mut State, rect, transaction: &mut Tx| {
+            state.window_size = [rect[2], rect[3]];
+            state.display_scale = transaction.scale();
+        })
         .child(backdrop.child(sheet(state, display_scale)))
         .children(sidebar_handle(state))
         .children(overlay)
