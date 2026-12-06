@@ -19,7 +19,7 @@ struct Rescan {
     photos: Vec<RescannedPhoto>,
 }
 
-struct RescannedPhoto {
+pub(super) struct RescannedPhoto {
     item: Item,
     size: u64,
     reread: Option<Reread>,
@@ -28,6 +28,12 @@ struct RescannedPhoto {
 struct Reread {
     facts: CaptureFacts,
     scanned: Option<ScannedPhoto>,
+}
+
+impl RescannedPhoto {
+    pub(super) fn was_read_again(&self) -> bool {
+        self.reread.is_some()
+    }
 }
 
 struct RefreshMessage {
@@ -148,7 +154,7 @@ impl State {
         self.show_current_photo_in_inspector();
     }
 
-    fn place_to_keep_while_refreshing(&self) -> Option<super::grid::PlaceInGrid> {
+    pub(super) fn place_to_keep_while_refreshing(&self) -> Option<super::grid::PlaceInGrid> {
         match self.view_mode {
             ViewMode::Grid => self.place_to_keep_in_grid(),
             ViewMode::Single { .. } | ViewMode::Compare => None,
@@ -179,7 +185,7 @@ impl State {
         }
     }
 
-    fn update_photo(&mut self, index: usize, photo: RescannedPhoto) {
+    pub(super) fn update_photo(&mut self, index: usize, photo: RescannedPhoto) {
         let Some(record) = self.records.get_mut(index) else {
             return;
         };
@@ -253,15 +259,17 @@ fn rescan_folder(
     let listed_at = SystemTime::now();
     let photos = library::items_in_folder(folder)?
         .into_iter()
-        .map(|item| inspect(item, known_sizes, read_at))
+        .map(|item| {
+            let known_size = known_sizes.get(&item.path()).copied();
+            inspect(item, known_size, read_at)
+        })
         .collect();
     Ok(Rescan { listed_at, photos })
 }
 
-fn inspect(item: Item, known_sizes: &HashMap<PathBuf, u64>, read_at: SystemTime) -> RescannedPhoto {
+pub(super) fn inspect(item: Item, known_size: Option<u64>, read_at: SystemTime) -> RescannedPhoto {
     let path = item.path();
     let stamp = stamp_of(&item);
-    let known_size = known_sizes.get(&path).copied();
     let reread = needs_rereading(known_size, &stamp, read_at).then(|| read_again(&path));
     RescannedPhoto {
         item,

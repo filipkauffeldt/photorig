@@ -18,6 +18,15 @@ pub(crate) struct CaptureFacts {
 }
 
 impl CaptureFacts {
+    pub(crate) fn taken_from(record: ImageRecord) -> Self {
+        Self {
+            capture_time: record.capture_time,
+            camera: record.camera,
+            orientation: record.orientation,
+            shooting: record.shooting,
+        }
+    }
+
     pub(crate) fn apply_to(self, record: &mut ImageRecord) {
         record.capture_time = self.capture_time;
         record.camera = self.camera;

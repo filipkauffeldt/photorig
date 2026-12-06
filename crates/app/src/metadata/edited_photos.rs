@@ -145,6 +145,13 @@ impl EditedPhotos {
         }
     }
 
+    pub(crate) fn take_searchable_fields(&mut self, photo: ImageId) -> Option<MetadataFields> {
+        match self.open.remove(&photo) {
+            Some(open) => Some(open.metadata.fields),
+            None => self.scanned.remove(&photo).map(|scanned| scanned.fields),
+        }
+    }
+
     pub(crate) fn read_in_background(&mut self, photos: Vec<(ImageId, PathBuf)>) {
         let unknown: Vec<(ImageId, PathBuf)> = photos
             .into_iter()

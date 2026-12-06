@@ -2,6 +2,7 @@ mod actions;
 mod arriving_photos;
 mod caption_start;
 mod capture_time_shift;
+mod changed_while_away;
 mod closing;
 mod code_viewer;
 mod compare;
@@ -49,6 +50,7 @@ mod search;
 mod selection;
 mod send_option_choices;
 mod send_options_draft;
+mod session_readings;
 mod subfolder_scan;
 mod template_editor;
 mod template_picker;
@@ -71,12 +73,12 @@ use cull_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
-use crate::facts::{CaptureFacts, synthetic_capture_facts};
+use crate::facts::synthetic_capture_facts;
 use crate::histogram::Histogram;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
-use crate::loader::{FolderCovers, Loader, LoaderEvent, ThumbnailCache};
+use crate::loader::{FactsGate, FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
 use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
@@ -85,6 +87,7 @@ use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 
+use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use counts::LibraryCounts;
 use diagnostics::ProblemHistory;
@@ -116,6 +119,7 @@ use saved_folder_views::SavingSchedule;
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
+use session_readings::SessionReadings;
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};
@@ -154,6 +158,7 @@ pub(crate) struct State {
     pub(crate) stage_size: [f32; 2],
     header_width: f32,
     pub(crate) loader: Arc<Loader>,
+    pub(crate) facts_gate: FactsGate,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
     pub(crate) keymap_problems: Vec<String>,
@@ -176,6 +181,8 @@ pub(crate) struct State {
     folder_memory: FolderMemory,
     saving_folder_views: SavingSchedule,
     pub(crate) refresh: Refresh,
+    pub(crate) away_check: AwayCheck,
+    session_readings: SessionReadings,
     pending_view: Option<RememberedView>,
     facts_awaited: usize,
     marks_loaded: bool,
@@ -237,6 +244,7 @@ impl State {
             stage_size: [width_beside_panels, 600.0],
             header_width: window_width - size::SIDEBAR - size::INSET,
             loader,
+            facts_gate: FactsGate::default(),
             thumbnails: ThumbnailCache::default(),
             keymap_problems: keys.problems.clone(),
             keys,
@@ -259,6 +267,8 @@ impl State {
             folder_memory: FolderMemory::default(),
             saving_folder_views: SavingSchedule::default(),
             refresh: Refresh::default(),
+            away_check: AwayCheck::default(),
+            session_readings: SessionReadings::default(),
             pending_view: None,
             facts_awaited: 0,
             marks_loaded: true,
@@ -496,14 +506,15 @@ impl State {
         view_changed
     }
 
-    fn record_capture_facts(&mut self, facts: Vec<(usize, CaptureFacts)>, transaction: &mut Tx) {
+    fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
         self.facts_awaited = self.facts_awaited.saturating_sub(facts.len());
         let untouched = self.cursor_follows_the_first_photo
             && self.order.first() == Some(self.cursor)
             && self.selection.len() <= 1;
-        for (index, facts) in facts {
-            if let Some(record) = self.records.get_mut(index) {
-                facts.apply_to(record);
+        for read in facts {
+            if let Some(record) = self.records.get_mut(read.index) {
+                read.facts.apply_to(record);
+                record.file_size = read.file_size;
             }
         }
         self.reorder(transaction);
@@ -629,7 +640,12 @@ pub(crate) mod tests {
     }
 
     fn learn_that_the_first_photo_was_taken_last(state: &mut State) {
-        state.record_capture_facts(vec![(0, synthetic_capture_facts(100))], &mut Tx::default());
+        let read = ReadFacts {
+            index: 0,
+            facts: synthetic_capture_facts(100),
+            file_size: 0,
+        };
+        state.record_capture_facts(vec![read], &mut Tx::default());
     }
 
     #[test]
