@@ -145,6 +145,10 @@ impl Loader {
         lock(&self.shared.previews).keep(index, preview);
     }
 
+    pub(crate) fn forget_offered_preview(&self, index: usize) {
+        lock(&self.shared.previews).forget(index);
+    }
+
     pub(crate) fn decodes_inline(&self) -> bool {
         self.decode_inline
     }

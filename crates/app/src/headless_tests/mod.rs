@@ -22,6 +22,7 @@ mod metadata;
 mod open_with_subfolders;
 mod panels;
 mod problem_details;
+mod refresh;
 mod scaling;
 mod selection;
 mod settings;

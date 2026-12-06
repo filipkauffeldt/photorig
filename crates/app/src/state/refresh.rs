@@ -1,0 +1,387 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use rune::Tx;
+
+use super::{Placeholder, State, ViewMode, unculled_record};
+use crate::error::AppError;
+use crate::facts::{CaptureFacts, read_capture_facts};
+use crate::inbox::{Inbox, Post};
+use crate::library::{self, Item};
+use crate::metadata::{ScannedPhoto, scan_sidecar};
+
+const COARSEST_FILE_TIME: Duration = Duration::from_secs(2);
+
+struct Rescan {
+    listed_at: SystemTime,
+    photos: Vec<RescannedPhoto>,
+}
+
+struct RescannedPhoto {
+    item: Item,
+    size: u64,
+    reread: Option<Reread>,
+}
+
+struct Reread {
+    facts: CaptureFacts,
+    scanned: Option<ScannedPhoto>,
+}
+
+struct RefreshMessage {
+    token: u64,
+    result: Result<Rescan, AppError>,
+}
+
+struct FileStamp {
+    size: u64,
+    latest_modification: Option<SystemTime>,
+}
+
+#[derive(Default)]
+pub(crate) struct Refresh {
+    inbox: Inbox<RefreshMessage>,
+    running: Option<u64>,
+    started: u64,
+    turns: u32,
+}
+
+impl Refresh {
+    pub(crate) fn wake_through(&self, waker: rune::Waker) {
+        self.inbox.wake_through(waker);
+    }
+
+    fn begin(&mut self) -> (u64, Post<RefreshMessage>) {
+        self.started += 1;
+        self.turns += 1;
+        self.running = Some(self.started);
+        (self.started, self.inbox.post())
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.running = None;
+    }
+
+    fn finish(&mut self, token: u64) -> bool {
+        let is_the_running_one = self.running == Some(token);
+        if is_the_running_one {
+            self.running = None;
+        }
+        is_the_running_one
+    }
+}
+
+impl State {
+    pub(crate) fn is_refreshing_folder(&self) -> bool {
+        self.refresh.running.is_some()
+    }
+
+    pub(crate) fn refresh_turns(&self) -> u32 {
+        self.refresh.turns
+    }
+
+    pub(crate) fn refresh_folder(&mut self) {
+        let Some(folder) = self.folder.path.clone() else {
+            return;
+        };
+        if self.is_refreshing_folder() {
+            return;
+        }
+        self.save_before_closing();
+        let known_sizes = self.sizes_of_listed_photos_by_path();
+        let read_at = self.folder.read_at;
+        let (token, post) = self.refresh.begin();
+        let spawned = std::thread::Builder::new()
+            .name("folder-refresh".into())
+            .spawn(move || {
+                let result = rescan_folder(&folder, &known_sizes, read_at);
+                post.send(RefreshMessage { token, result });
+            });
+        if let Err(source) = spawned {
+            self.refresh.cancel();
+            self.report_problem(
+                "Cannot refresh folder",
+                &AppError::SpawnWorkerThread { source },
+            );
+        }
+    }
+
+    pub(crate) fn apply_refresh_messages(&mut self, transaction: &mut Tx) -> bool {
+        let messages = self.refresh.inbox.take();
+        let received_any = !messages.is_empty();
+        for message in messages {
+            if self.refresh.finish(message.token) {
+                self.finish_refresh(message.result, transaction);
+            }
+        }
+        received_any
+    }
+
+    fn finish_refresh(&mut self, result: Result<Rescan, AppError>, transaction: &mut Tx) {
+        match result {
+            Ok(rescan) => self.show_rescan(rescan, transaction),
+            Err(error) => self.report_problem("Cannot refresh folder", &error),
+        }
+    }
+
+    fn show_rescan(&mut self, rescan: Rescan, transaction: &mut Tx) {
+        let place = self.place_to_keep_while_refreshing();
+        let unlisted = self.update_listed_photos(rescan.photos);
+        for index in unlisted {
+            self.placeholders.set(index, Placeholder::Withdrawn);
+        }
+        self.folder.read_at = rescan.listed_at;
+        self.reorder(transaction);
+        if let Some(place) = place {
+            self.keep_place_in_grid(place, transaction);
+        }
+        self.show_current_photo_in_inspector();
+    }
+
+    fn place_to_keep_while_refreshing(&self) -> Option<super::grid::PlaceInGrid> {
+        match self.view_mode {
+            ViewMode::Grid => self.place_to_keep_in_grid(),
+            ViewMode::Single { .. } | ViewMode::Compare => None,
+        }
+    }
+
+    fn update_listed_photos(&mut self, photos: Vec<RescannedPhoto>) -> Vec<usize> {
+        let mut unlisted: HashMap<PathBuf, usize> = self
+            .indices_of_listed_photos_by_path()
+            .into_iter()
+            .map(|(path, index)| (path.to_owned(), index))
+            .collect();
+        for photo in photos {
+            match unlisted.remove(&photo.item.path()) {
+                Some(index) => self.update_photo(index, photo),
+                None => self.add_photo(photo),
+            }
+        }
+        unlisted.into_values().collect()
+    }
+
+    fn add_photo(&mut self, photo: RescannedPhoto) {
+        let mut record = unculled_record(self.records.len(), &photo.item);
+        record.file_size = photo.size;
+        let index = self.append_record(record);
+        if let Some(reread) = photo.reread {
+            self.show_reread(index, reread);
+        }
+    }
+
+    fn update_photo(&mut self, index: usize, photo: RescannedPhoto) {
+        let Some(record) = self.records.get_mut(index) else {
+            return;
+        };
+        record.file_size = photo.size;
+        record.companion = photo.item.companion();
+        record.voice_memo = photo.item.voice_memo();
+        self.loader.replace(index, photo.item);
+        if let Some(reread) = photo.reread {
+            self.forget_what_was_shown_of(index);
+            self.show_reread(index, reread);
+        }
+    }
+
+    fn forget_what_was_shown_of(&mut self, index: usize) {
+        let Some(photo) = self.records.get(index).map(|record| record.id) else {
+            return;
+        };
+        self.thumbnails.forget(index);
+        self.loupe.images.remove(&index);
+        self.loader.forget_offered_preview(index);
+        self.shooting_info.remove(&photo);
+        self.histograms.remove(&photo);
+        self.metadata.forget_what_was_read_of(photo);
+        self.orientations.remove(&index);
+        self.crops.remove(&photo);
+    }
+
+    fn show_reread(&mut self, index: usize, reread: Reread) {
+        let Some(record) = self.records.get_mut(index) else {
+            return;
+        };
+        reread.facts.apply_to(record);
+        let marks = reread
+            .scanned
+            .as_ref()
+            .map(|scanned| scanned.marks)
+            .unwrap_or_default();
+        record.rating = marks.rating;
+        record.label = marks.label;
+        record.tagged = marks.tagged;
+        let photo = record.id;
+        self.counts_stale = true;
+        if let Some(orientation) = marks.orientation {
+            self.orientations.insert(index, orientation);
+        }
+        if let Some(scanned) = reread.scanned {
+            self.keep_what_was_scanned(photo, scanned);
+        }
+    }
+
+    fn keep_what_was_scanned(&mut self, photo: cull_core::ImageId, scanned: ScannedPhoto) {
+        if let Some(crop) = scanned.crop {
+            self.crops.insert(photo, crop);
+        }
+        self.metadata
+            .note_scanned_search_text(photo, scanned.search_text);
+    }
+
+    fn sizes_of_listed_photos_by_path(&self) -> HashMap<PathBuf, u64> {
+        self.indices_of_listed_photos_by_path()
+            .into_iter()
+            .filter_map(|(path, index)| Some((path.to_owned(), self.records.get(index)?.file_size)))
+            .collect()
+    }
+}
+
+fn rescan_folder(
+    folder: &Path,
+    known_sizes: &HashMap<PathBuf, u64>,
+    read_at: SystemTime,
+) -> Result<Rescan, AppError> {
+    let listed_at = SystemTime::now();
+    let photos = library::items_in_folder(folder)?
+        .into_iter()
+        .map(|item| inspect(item, known_sizes, read_at))
+        .collect();
+    Ok(Rescan { listed_at, photos })
+}
+
+fn inspect(item: Item, known_sizes: &HashMap<PathBuf, u64>, read_at: SystemTime) -> RescannedPhoto {
+    let path = item.path();
+    let stamp = stamp_of(&item);
+    let known_size = known_sizes.get(&path).copied();
+    let reread = needs_rereading(known_size, &stamp, read_at).then(|| read_again(&path));
+    RescannedPhoto {
+        item,
+        size: stamp.size,
+        reread,
+    }
+}
+
+fn stamp_of(item: &Item) -> FileStamp {
+    let path = item.path();
+    let watched = [
+        Some(path.clone()),
+        item.companion(),
+        Some(cull_meta::sidecar_of(&path)),
+    ];
+    let size = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
+    let latest_modification = watched
+        .into_iter()
+        .flatten()
+        .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
+        .max();
+    FileStamp {
+        size,
+        latest_modification,
+    }
+}
+
+fn needs_rereading(known_size: Option<u64>, stamp: &FileStamp, read_at: SystemTime) -> bool {
+    let Some(known_size) = known_size else {
+        return true;
+    };
+    let size_changed = known_size != 0 && known_size != stamp.size;
+    size_changed || was_modified_since(stamp.latest_modification, read_at)
+}
+
+fn was_modified_since(modification: Option<SystemTime>, read_at: SystemTime) -> bool {
+    modification.is_some_and(|modified| modified + COARSEST_FILE_TIME >= read_at)
+}
+
+fn read_again(path: &Path) -> Reread {
+    Reread {
+        facts: read_capture_facts(path),
+        scanned: scan_sidecar(cull_core::ImageId(0), path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stamp(size: u64, seconds_after_reading: Option<i64>, read_at: SystemTime) -> FileStamp {
+        let modified = seconds_after_reading.map(|seconds| match seconds >= 0 {
+            true => read_at + Duration::from_secs(seconds as u64),
+            false => read_at - Duration::from_secs(seconds.unsigned_abs()),
+        });
+        FileStamp {
+            size,
+            latest_modification: modified,
+        }
+    }
+
+    fn now() -> SystemTime {
+        SystemTime::now()
+    }
+
+    #[test]
+    fn a_file_never_seen_before_is_read() {
+        let read_at = now();
+
+        assert!(needs_rereading(
+            None,
+            &stamp(10, Some(-100), read_at),
+            read_at
+        ));
+    }
+
+    #[test]
+    fn a_file_untouched_since_it_was_read_is_left_alone() {
+        let read_at = now();
+
+        assert!(!needs_rereading(
+            Some(10),
+            &stamp(10, Some(-100), read_at),
+            read_at
+        ));
+    }
+
+    #[test]
+    fn a_file_modified_after_it_was_read_is_read_again() {
+        let read_at = now();
+
+        assert!(needs_rereading(
+            Some(10),
+            &stamp(10, Some(5), read_at),
+            read_at
+        ));
+    }
+
+    #[test]
+    fn a_file_of_another_size_is_read_again_even_with_an_old_modification_time() {
+        let read_at = now();
+
+        assert!(needs_rereading(
+            Some(10),
+            &stamp(12, Some(-100), read_at),
+            read_at
+        ));
+    }
+
+    #[test]
+    fn an_unknown_size_does_not_count_as_a_change() {
+        let read_at = now();
+
+        assert!(!needs_rereading(
+            Some(0),
+            &stamp(12, Some(-100), read_at),
+            read_at
+        ));
+    }
+
+    #[test]
+    fn a_modification_just_before_reading_counts_for_coarse_file_systems() {
+        let read_at = now();
+
+        assert!(needs_rereading(
+            Some(10),
+            &stamp(10, Some(-1), read_at),
+            read_at
+        ));
+    }
+}

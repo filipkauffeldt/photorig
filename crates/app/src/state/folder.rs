@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use rune::Tx;
 
@@ -11,10 +12,21 @@ use crate::folder_identity::{plain_folder, same_folder};
 use crate::library::{self, Item};
 use crate::loader::Loader;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Folder {
     pub(crate) name: String,
     pub(crate) path: Option<PathBuf>,
+    pub(crate) read_at: SystemTime,
+}
+
+impl Default for Folder {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            path: None,
+            read_at: SystemTime::now(),
+        }
+    }
 }
 
 impl Folder {
@@ -23,6 +35,7 @@ impl Folder {
         Self {
             name: library::file_name(&absolute),
             path: Some(absolute),
+            read_at: SystemTime::now(),
         }
     }
 }
@@ -206,6 +219,7 @@ impl State {
             .filter(|item| is_read_from_a_file(item))
             .count();
         self.pending_view = None;
+        self.refresh.cancel();
         self.records = unculled_records(items);
         self.thumbnails = Default::default();
         self.loupe.images.clear();

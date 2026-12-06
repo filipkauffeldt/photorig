@@ -175,7 +175,7 @@ impl State {
         })
     }
 
-    fn indices_of_listed_photos_by_path(&self) -> HashMap<&Path, usize> {
+    pub(super) fn indices_of_listed_photos_by_path(&self) -> HashMap<&Path, usize> {
         (self.records.iter().enumerate())
             .filter(|(index, _)| !self.placeholders.contains(*index))
             .map(|(index, record)| (record.path.as_path(), index))

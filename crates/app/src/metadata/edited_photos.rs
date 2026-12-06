@@ -99,6 +99,11 @@ impl EditedPhotos {
         Ok(())
     }
 
+    pub(crate) fn forget_what_was_read_of(&mut self, photo: ImageId) {
+        self.open.remove(&photo);
+        self.scanned_search_text.remove(&photo);
+    }
+
     pub(crate) fn note_scanned_search_text(&mut self, photo: ImageId, search_text: String) {
         self.scanned_search_text.insert(photo, search_text);
     }

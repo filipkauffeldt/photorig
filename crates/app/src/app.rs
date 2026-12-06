@@ -128,7 +128,7 @@ fn show_synthetic_folder(state: &mut State) {
 fn synthetic_folder() -> Folder {
     Folder {
         name: SYNTHETIC_FOLDER.into(),
-        path: None,
+        ..Folder::default()
     }
 }
 
@@ -192,6 +192,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.voice_memos.wake_through(waker.clone());
     state.uploads.connect_waker(waker.clone());
     state.folder_opening.wake_through(waker.clone());
+    state.refresh.wake_through(waker.clone());
     state.waker = Some(waker);
 }
 
@@ -224,6 +225,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let uploads_changed = state.apply_upload_events(transaction);
     let ingest_changed = state.apply_ingest_messages(transaction);
     let folders_changed = state.apply_folder_messages(transaction);
+    let refresh_changed = state.apply_refresh_messages(transaction);
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
     name_the_window_after_a_nested_folder(state, transaction);
@@ -234,6 +236,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || uploads_changed
         || ingest_changed
         || folders_changed
+        || refresh_changed
         || playback_failed
         || toast_expired
         || details_vanished

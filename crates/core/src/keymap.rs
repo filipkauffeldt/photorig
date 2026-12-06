@@ -68,6 +68,7 @@ pub enum Action {
     CloseFolder,
     SwitchFolder,
     SwitchFolderBack,
+    RefreshFolder,
     UploadSelection,
     ExportSelection,
     OpenKeymapEditor,
@@ -207,6 +208,7 @@ impl Keymap {
             ("p", PlayVoiceMemo),
             ("delete", DeleteSelection),
             ("f2", RenameSelection),
+            ("f5", RefreshFolder),
         ] {
             keymap.bind(chord, action);
         }

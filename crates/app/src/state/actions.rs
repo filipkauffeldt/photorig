@@ -37,6 +37,7 @@ impl State {
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
             Action::Search => self.open_search(),
             Action::OpenFolder => self.choose_folder(transaction),
+            Action::RefreshFolder => self.refresh_folder(),
             Action::CloseFolder => self.close_open_folder(transaction),
             Action::SwitchFolder => self.open_folder_switcher(SwitcherStep::Forward, transaction),
             Action::SwitchFolderBack => {

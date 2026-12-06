@@ -35,6 +35,7 @@ mod overlay;
 mod placeholders;
 mod preferences;
 mod problem_details;
+mod refresh;
 mod resize_choice;
 mod rotation;
 mod running_scans;
@@ -97,6 +98,7 @@ pub(crate) use overlay::{
 };
 pub(crate) use placeholders::{Placeholder, Placeholders};
 pub(crate) use problem_details::ProblemSource;
+pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use search::Search;
@@ -160,6 +162,7 @@ pub(crate) struct State {
     pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
     folder_memory: FolderMemory,
+    pub(crate) refresh: Refresh,
     pending_view: Option<RememberedView>,
     facts_awaited: usize,
     marks_loaded: bool,
@@ -235,6 +238,7 @@ impl State {
             folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),
             folder_memory: FolderMemory::default(),
+            refresh: Refresh::default(),
             pending_view: None,
             facts_awaited: 0,
             marks_loaded: true,
