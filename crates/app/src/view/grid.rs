@@ -10,6 +10,8 @@ use crate::state::{GridLayout, Placeholder, PointerPosition, State, grid_row_key
 use crate::theme::{colors, kit, size, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
+const CTRL_WHEEL_NOTCH_FACTOR: f32 = 1.2;
+const NOTCH_TOLERANCE: f32 = 0.001;
 
 pub(super) fn thumbnail_grid(state: &State) -> El {
     if state.library_is_empty() {
@@ -38,22 +40,46 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
 }
 
 fn scale_on_command_wheel(state: &mut State, wheel: WheelEvent, transaction: &mut Tx) -> bool {
-    if !wheel.mods.cmd {
+    if !wheel.mods.cmd && !wheel.mods.ctrl {
         return false;
     }
-    let fraction = state.settings.general.thumbnails_per_row.size_fraction();
-    let per_row = ThumbnailsPerRow::from_size_fraction(
-        fraction + wheel.dy / WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE,
-    );
+    let current = state.settings.general.thumbnails_per_row;
+    let per_row = match wheel.notch {
+        true => stepped_by_notches(current, wheel.dy.signum() as i32),
+        false => ThumbnailsPerRow::from_size_fraction(
+            current.size_fraction() + wheel.dy / WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE,
+        ),
+    };
     scale_around(state, per_row, (wheel.x, wheel.y), transaction);
     true
 }
 
 fn scale_on_pinch(state: &mut State, pinch: MagnifyEvent, transaction: &mut Tx) -> bool {
-    let per_row = state.settings.general.thumbnails_per_row.count();
-    let per_row = ThumbnailsPerRow::new(per_row / (1.0 + pinch.delta).max(0.1));
+    let current = state.settings.general.thumbnails_per_row;
+    let per_row = match whole_wheel_notches(&pinch) {
+        Some(notches) => stepped_by_notches(current, notches),
+        None => ThumbnailsPerRow::new(current.count() / (1.0 + pinch.delta).max(0.1)),
+    };
     scale_around(state, per_row, (pinch.x, pinch.y), transaction);
     true
+}
+
+// why: Rune hands Ctrl + wheel over as a magnify without a notch flag; a notch is 1.2^n - 1.
+fn whole_wheel_notches(pinch: &MagnifyEvent) -> Option<i32> {
+    if !pinch.wheel {
+        return None;
+    }
+    let notches = (1.0 + pinch.delta).max(f32::MIN_POSITIVE).ln() / CTRL_WHEEL_NOTCH_FACTOR.ln();
+    let whole = notches.round();
+    let is_whole = whole != 0.0 && (notches - whole).abs() < NOTCH_TOLERANCE;
+    is_whole.then_some(whole as i32)
+}
+
+fn stepped_by_notches(current: ThumbnailsPerRow, notches: i32) -> ThumbnailsPerRow {
+    (0..notches.unsigned_abs()).fold(current, |per_row, _| match notches > 0 {
+        true => per_row.one_fewer(),
+        false => per_row.one_more(),
+    })
 }
 
 fn scale_around(
