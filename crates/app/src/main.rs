@@ -19,6 +19,7 @@ mod file_ops;
 mod focus_geometry;
 mod folder_dialog;
 mod folder_identity;
+mod folder_views_file;
 #[cfg(test)]
 mod headless_tests;
 mod histogram;

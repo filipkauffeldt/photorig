@@ -215,6 +215,7 @@ pub(crate) mod size {
     pub(crate) const LIBRARY_CRUMB_AND_SEPARATOR: f32 = 72.0;
     pub(crate) const REFRESH_BUTTON: f32 = 22.0;
     pub(crate) const REFRESH_TURN_SECONDS: f32 = 0.7;
+    pub(crate) const UPLOAD_SPINNER_TURN_SECONDS: f64 = 0.9;
     pub(crate) const BREADCRUMB_MIN: f32 =
         LIBRARY_CRUMB_AND_SEPARATOR + CRUMB_FOLDER_MIN + super::space::M + REFRESH_BUTTON;
     pub(crate) const VIEW_SWITCHER: f32 = 116.0;

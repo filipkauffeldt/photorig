@@ -37,6 +37,7 @@ mod sort;
 mod startup;
 mod template_editor;
 mod upload;
+mod upload_spinner;
 mod views;
 mod zoom;
 

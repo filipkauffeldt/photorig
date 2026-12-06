@@ -43,6 +43,7 @@ mod refresh;
 mod resize_choice;
 mod rotation;
 mod running_scans;
+mod saved_folder_views;
 mod search;
 mod selection;
 mod send_option_choices;
@@ -110,6 +111,7 @@ pub(crate) use problem_details::ProblemSource;
 pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
+use saved_folder_views::SavingSchedule;
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
@@ -171,6 +173,7 @@ pub(crate) struct State {
     pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
     folder_memory: FolderMemory,
+    saving_folder_views: SavingSchedule,
     pub(crate) refresh: Refresh,
     pending_view: Option<RememberedView>,
     facts_awaited: usize,
@@ -253,6 +256,7 @@ impl State {
             folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),
             folder_memory: FolderMemory::default(),
+            saving_folder_views: SavingSchedule::default(),
             refresh: Refresh::default(),
             pending_view: None,
             facts_awaited: 0,

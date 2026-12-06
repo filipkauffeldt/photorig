@@ -154,9 +154,8 @@ fn filmstrip_marks(
     record: &ImageRecord,
     shown: MarksShown,
 ) -> El {
-    let upload = upload_mark_of(state, &record.path, metrics.upload)
-        .filter(|_| shown.upload)
-        .map(|mark| mark.key(format!("strip-upload{index}")));
+    let upload = upload_mark_of(state, &record.path, metrics.upload, "strip-", index)
+        .filter(|_| shown.upload);
     let stars =
         stars_mark(shown.stars, metrics).map(|stars| stars.key(format!("strip-stars{index}")));
     let dot = record
