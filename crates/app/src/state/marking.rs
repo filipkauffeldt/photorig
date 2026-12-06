@@ -2,6 +2,7 @@ use cull_core::{Action, ColorLabel, ImageRecord, Rating};
 use rune::Tx;
 
 use super::{State, ViewMode};
+use crate::settings::SortOrder;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
@@ -20,6 +21,22 @@ pub(crate) enum AutoAdvance {
 }
 
 impl Mark {
+    fn moves_photos_in(self, sort: SortOrder) -> bool {
+        match sort {
+            SortOrder::Rating => matches!(self, Self::Rate(_)),
+            SortOrder::Label => self.changes_the_label(),
+            SortOrder::Tagged => matches!(self, Self::ToggleTag | Self::Tag),
+            SortOrder::CaptureTime | SortOrder::Filename => false,
+        }
+    }
+
+    fn changes_the_label(self) -> bool {
+        matches!(
+            self,
+            Self::ToggleLabel(_) | Self::Label(_) | Self::ClearLabel
+        )
+    }
+
     pub(super) fn from_action(action: Action) -> Option<Self> {
         let mark = match action {
             Action::ToggleTag => Self::ToggleTag,
@@ -102,11 +119,12 @@ impl State {
         if let Some(next) = advance_to {
             self.move_cursor(next, transaction);
         }
-        self.refilter_after_marking(transaction);
+        self.reorder_after_marking(mark, transaction);
     }
 
-    fn refilter_after_marking(&mut self, transaction: &mut Tx) {
-        match self.filter.filters_marks() {
+    fn reorder_after_marking(&mut self, mark: Mark, transaction: &mut Tx) {
+        let moves_photos = mark.moves_photos_in(self.settings.general.sort);
+        match self.filter.filters_marks() || moves_photos {
             true => self.refresh_order(transaction),
             false if self.view_mode == ViewMode::Grid => self.reveal_cursor_in_grid(transaction),
             false => {}

@@ -12,9 +12,10 @@ use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
 use super::sidebar::sidebar_toggle;
 use super::{giving_way_first, greyed_out_without_photos};
-use crate::settings::SortOrder;
 use crate::state::{Crumb, State, ViewMode};
 use crate::theme::{self, colors, kit, size, space, type_};
+
+pub(super) const SORT_MENU_ANCHOR: &str = "sort-menu-trigger";
 
 struct ViewSegment {
     name: &'static str,
@@ -286,34 +287,33 @@ fn removable_pill(name: &str) -> Button {
         })
 }
 
-fn sort_name(sort: SortOrder) -> &'static str {
-    match sort {
-        SortOrder::CaptureTime => "Capture time",
-        SortOrder::Filename => "Filename",
-    }
-}
-
 fn sort_button(state: &State) -> El {
-    pill(sort_name(state.settings.general.sort), None, false)
-        .on_press_tx(switch_sort_order)
+    let button = pill(state.settings.general.sort.name(), None, false)
+        .expanded(state.sort_menu_open)
+        .on_press_tx(open_sort_menu)
         .build(kit())
         .key("sort")
-        .w(size::SORT_BUTTON)
+        .w(size::SORT_BUTTON);
+    sort_menu_anchor(button)
 }
 
 fn sort_icon_button(state: &State) -> El {
-    IconButton::new(&glyphs::SORT)
+    let button = IconButton::new(&glyphs::SORT)
         .variant(IconButtonVariant::GhostMuted)
         .label("Sort")
-        .help(sort_name(state.settings.general.sort))
-        .on_press_tx(switch_sort_order)
+        .help(state.settings.general.sort.name())
+        .on_press_tx(open_sort_menu)
         .build(kit())
-        .key("sort")
+        .key("sort");
+    sort_menu_anchor(button)
 }
 
-fn switch_sort_order(state: &mut State, transaction: &mut Tx) {
-    transaction.instant();
-    state.toggle_sort(transaction);
+fn sort_menu_anchor(button: El) -> El {
+    row().key(SORT_MENU_ANCHOR).child(button)
+}
+
+fn open_sort_menu(state: &mut State, transaction: &mut Tx) {
+    state.open_sort_menu(transaction);
 }
 
 fn view_switcher(state: &State) -> El {

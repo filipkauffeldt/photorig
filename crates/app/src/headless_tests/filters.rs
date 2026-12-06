@@ -307,7 +307,7 @@ fn clicking_a_camera_shows_only_its_photos_until_clicked_again() {
 }
 
 #[test]
-fn sorts_by_capture_time_first_and_by_name_on_a_click() {
+fn sorts_by_capture_time_first_and_by_name_from_the_sort_menu() {
     let folder = photo_folder(&[
         ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:09"),
         ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
@@ -317,7 +317,7 @@ fn sorts_by_capture_time_first_and_by_name_on_a_click() {
 
     assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "a.jpg"]);
     assert_eq!(app.state().image_name(app.state().cursor), "b.jpg");
-    app.click("sort");
+    app.choose_sort("sort-filename");
 
     assert_eq!(app.visible_names(), ["a.jpg", "b.jpg", "c.jpg"]);
     assert!(app.saved_settings().contains("sort = \"filename\""));

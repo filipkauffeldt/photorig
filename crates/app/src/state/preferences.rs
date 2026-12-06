@@ -77,11 +77,7 @@ impl State {
     }
 
     pub(crate) fn toggle_sort(&mut self, transaction: &mut Tx) {
-        let next = match self.settings.general.sort {
-            SortOrder::CaptureTime => SortOrder::Filename,
-            SortOrder::Filename => SortOrder::CaptureTime,
-        };
-        self.sort_by(next, transaction);
+        self.sort_by(self.settings.general.sort.next(), transaction);
     }
 
     pub(crate) fn set_editor_command(&mut self, command: String) {

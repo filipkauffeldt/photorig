@@ -7,8 +7,6 @@ use crate::settings::SortOrder;
 use crate::state::State;
 use crate::theme::{self, colors, kit, space, switch_kit, type_};
 
-const SORT_ORDERS: [SortOrder; 2] = [SortOrder::CaptureTime, SortOrder::Filename];
-
 pub(super) fn general_settings(state: &State) -> El {
     col()
         .w_full()
@@ -80,15 +78,16 @@ fn auto_advance_switch(state: &State) -> El {
 }
 
 fn sort_choice(state: &State) -> El {
-    let selected = SORT_ORDERS
+    let selected = SortOrder::ALL
         .iter()
         .position(|&sort| sort == state.settings.general.sort);
-    SegmentedControl::new(&["Capture time", "Filename"], selected)
+    let names = SortOrder::ALL.map(SortOrder::name);
+    SegmentedControl::new(&names, selected)
         .label("Sort")
         .fit()
         .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
             transaction.instant();
-            if let Some(&sort) = SORT_ORDERS.get(picked) {
+            if let Some(&sort) = SortOrder::ALL.get(picked) {
                 state.sort_by(sort, transaction);
             }
         })

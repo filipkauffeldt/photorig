@@ -89,7 +89,7 @@ fn switching_the_sort_order_moves_nothing_in_the_header() {
     let controls = [&RIGHT_OF_THE_TITLE[..], &["library", "folder-name"]].concat();
     let by_capture_time = rects(&app, &controls);
 
-    app.click("sort");
+    app.choose_sort("sort-filename");
 
     assert_eq!(rects(&app, &controls), by_capture_time);
 }

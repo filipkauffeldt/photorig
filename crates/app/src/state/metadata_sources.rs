@@ -89,10 +89,13 @@ impl State {
         if marks_arrived {
             self.counts_stale = true;
         }
-        if self.counts_stale {
+        let marks_changed = self.counts_stale;
+        if marks_changed {
             self.refresh_counts();
         }
-        if marks_arrived && (self.filter.filters_marks() || self.filter.searches()) {
+        let hides_by_marks_or_text = self.filter.filters_marks() || self.filter.searches();
+        let moves_by_marks = marks_changed && self.settings.general.sort.orders_by_marks();
+        if (marks_arrived && hides_by_marks_or_text) || moves_by_marks {
             self.reorder(transaction);
         }
         self.marks_loaded |= scan_had_finished;

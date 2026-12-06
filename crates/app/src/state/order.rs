@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::path::Path;
 
 use chrono::NaiveDateTime;
-use cull_core::ImageRecord;
+use cull_core::{ColorLabel, ImageRecord};
 
 use super::{Filter, Placeholders};
 use crate::metadata::EditedPhotos;
@@ -121,11 +121,33 @@ fn positions_of(indices: &[usize], record_count: usize) -> Vec<Option<usize>> {
 }
 
 fn compare(first: &ImageRecord, second: &ImageRecord, sort: SortOrder) -> Ordering {
-    compare_in_sort_order(
-        (&first.path, first.capture_time),
-        (&second.path, second.capture_time),
-        sort,
-    )
+    by_marks(first, second, sort).then_with(|| {
+        compare_in_sort_order(
+            (&first.path, first.capture_time),
+            (&second.path, second.capture_time),
+            sort,
+        )
+    })
+}
+
+fn by_marks(first: &ImageRecord, second: &ImageRecord, sort: SortOrder) -> Ordering {
+    match sort {
+        SortOrder::Rating => second.rating.cmp(&first.rating),
+        SortOrder::Label => label_rank(first.label).cmp(&label_rank(second.label)),
+        SortOrder::Tagged => second.tagged.cmp(&first.tagged),
+        SortOrder::CaptureTime | SortOrder::Filename => Ordering::Equal,
+    }
+}
+
+fn label_rank(label: Option<ColorLabel>) -> u8 {
+    match label {
+        Some(ColorLabel::Red) => 0,
+        Some(ColorLabel::Yellow) => 1,
+        Some(ColorLabel::Green) => 2,
+        Some(ColorLabel::Blue) => 3,
+        Some(ColorLabel::Purple) => 4,
+        None => 5,
+    }
 }
 
 pub(crate) fn compare_in_sort_order(
@@ -136,7 +158,7 @@ pub(crate) fn compare_in_sort_order(
     let by_name = || first_path.file_name().cmp(&second_path.file_name());
     match sort {
         SortOrder::Filename => by_name(),
-        SortOrder::CaptureTime => {
+        SortOrder::CaptureTime | SortOrder::Rating | SortOrder::Label | SortOrder::Tagged => {
             let timed_first =
                 |capture_time: Option<NaiveDateTime>| (capture_time.is_none(), capture_time);
             timed_first(first_capture_time)
@@ -149,6 +171,8 @@ pub(crate) fn compare_in_sort_order(
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;
+
+    use cull_core::Rating;
 
     use super::*;
     use crate::metadata::MemoryStore;
@@ -192,6 +216,81 @@ mod tests {
 
         assert_eq!(by_time.visible(), [2, 0, 1]);
         assert_eq!(by_name.visible(), [0, 1, 2]);
+    }
+
+    fn visible_in(records: &[ImageRecord], sort: SortOrder) -> Vec<usize> {
+        Order::of(
+            records,
+            &Placeholders::default(),
+            &Filter::default(),
+            &no_metadata(),
+            sort,
+        )
+        .visible()
+        .to_vec()
+    }
+
+    fn marked(name: &str, second: u32, mark: impl FnOnce(&mut ImageRecord)) -> ImageRecord {
+        let mut record = taken_at(name, Some(second));
+        mark(&mut record);
+        record
+    }
+
+    #[test]
+    fn sorts_by_rating_highest_first_and_ties_by_capture_time() {
+        let records = [
+            marked("a", 5, |record| record.rating = Rating(2)),
+            marked("b", 4, |record| record.rating = Rating(5)),
+            marked("c", 3, |record| record.rating = Rating(2)),
+            marked("d", 2, |_| {}),
+            marked("e", 1, |record| record.rating = Rating(5)),
+        ];
+
+        assert_eq!(visible_in(&records, SortOrder::Rating), [4, 1, 2, 0, 3]);
+    }
+
+    #[test]
+    fn sorts_by_label_in_label_order_then_unlabeled_and_ties_by_capture_time() {
+        let records = [
+            marked("a", 6, |_| {}),
+            marked("b", 5, |record| record.label = Some(ColorLabel::Purple)),
+            marked("c", 4, |record| record.label = Some(ColorLabel::Red)),
+            marked("d", 3, |record| record.label = Some(ColorLabel::Green)),
+            marked("e", 2, |record| record.label = Some(ColorLabel::Red)),
+            marked("f", 1, |record| record.label = Some(ColorLabel::Yellow)),
+            marked("g", 0, |_| {}),
+            marked("h", 7, |record| record.label = Some(ColorLabel::Blue)),
+        ];
+
+        assert_eq!(
+            visible_in(&records, SortOrder::Label),
+            [4, 2, 5, 3, 7, 1, 6, 0]
+        );
+    }
+
+    #[test]
+    fn sorts_tagged_photos_first_and_ties_by_capture_time_then_name() {
+        let records = [
+            marked("a", 3, |_| {}),
+            marked("b", 2, |record| record.tagged = true),
+            marked("c", 1, |_| {}),
+            marked("d", 4, |record| record.tagged = true),
+            taken_at("e", None),
+            marked("f", 2, |_| {}),
+        ];
+
+        assert_eq!(visible_in(&records, SortOrder::Tagged), [1, 3, 2, 5, 0, 4]);
+    }
+
+    #[test]
+    fn photos_without_a_capture_time_come_last_among_equal_marks_and_ties_fall_back_to_name() {
+        let records = [
+            taken_at("b.NEF", None),
+            taken_at("a.NEF", None),
+            marked("c.NEF", 9, |_| {}),
+        ];
+
+        assert_eq!(visible_in(&records, SortOrder::Rating), [2, 1, 0]);
     }
 
     #[test]

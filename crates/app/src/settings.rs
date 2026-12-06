@@ -290,6 +290,46 @@ pub(crate) enum SortOrder {
     #[default]
     CaptureTime,
     Filename,
+    Rating,
+    Label,
+    Tagged,
+}
+
+impl SortOrder {
+    pub(crate) const ALL: [SortOrder; 5] = [
+        SortOrder::CaptureTime,
+        SortOrder::Filename,
+        SortOrder::Rating,
+        SortOrder::Label,
+        SortOrder::Tagged,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SortOrder::CaptureTime => "Capture time",
+            SortOrder::Filename => "Filename",
+            SortOrder::Rating => "Rating",
+            SortOrder::Label => "Label",
+            SortOrder::Tagged => "Tagged",
+        }
+    }
+
+    pub(crate) fn next(self) -> SortOrder {
+        let position = Self::ALL.iter().position(|&sort| sort == self);
+        let following = position.map_or(0, |position| (position + 1) % Self::ALL.len());
+        Self::ALL[following]
+    }
+
+    pub(crate) fn orders_by_marks(self) -> bool {
+        matches!(
+            self,
+            SortOrder::Rating | SortOrder::Label | SortOrder::Tagged
+        )
+    }
+
+    pub(crate) fn needs_capture_times(self) -> bool {
+        self != SortOrder::Filename
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

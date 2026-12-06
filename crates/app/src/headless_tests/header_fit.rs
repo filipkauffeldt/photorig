@@ -489,7 +489,7 @@ fn the_popover_closes_for_good_when_the_filters_return_to_the_header() {
 }
 
 #[test]
-fn the_folded_sort_button_names_the_current_sort_on_hover_and_switches_it() {
+fn the_folded_sort_button_names_the_current_sort_on_hover_and_opens_the_sort_menu() {
     let mut app = window_of(NARROW);
     assert!(!app.shows_text("Capture time"));
     let sort = app.position("sort");
@@ -498,7 +498,7 @@ fn the_folded_sort_button_names_the_current_sort_on_hover_and_switches_it() {
         Some("Capture time")
     );
 
-    app.click("sort");
+    app.choose_sort("sort-filename");
 
     assert_eq!(tooltip_over(&mut app, sort).as_deref(), Some("Filename"));
     assert!(app.saved_settings().contains("sort = \"filename\""));
@@ -509,7 +509,7 @@ fn switching_the_sort_order_moves_nothing_in_the_folded_header() {
     let mut app = window_of(NARROW);
     let by_capture_time = rects(&app, &FOLDED_HEADER);
 
-    app.click("sort");
+    app.choose_sort("sort-filename");
 
     assert_eq!(rects(&app, &FOLDED_HEADER), by_capture_time);
 }

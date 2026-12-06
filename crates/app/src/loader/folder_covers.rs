@@ -77,9 +77,9 @@ fn first_photos_in_sort_order(folder: &Path, sort: SortOrder) -> Result<Vec<Item
         .into_iter()
         .map(|photo| {
             let path = photo.path();
-            let capture_time = match sort {
-                SortOrder::CaptureTime => read_capture_facts(&path).capture_time,
-                SortOrder::Filename => None,
+            let capture_time = match sort.needs_capture_times() {
+                true => read_capture_facts(&path).capture_time,
+                false => None,
             };
             (path, capture_time, photo)
         })
