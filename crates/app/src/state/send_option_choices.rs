@@ -1,40 +1,27 @@
 use std::path::PathBuf;
 
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
-use super::State;
 use super::send_options_draft::{DraftSlot, SendOptionsDraft};
+use super::{DialogPlace, State, titled};
 
 impl State {
     pub(crate) fn choose_send_template(&mut self, slot: DraftSlot, transaction: &mut Tx) {
-        let options = FileDialogOptions {
-            title: "Template".into(),
-            ..FileDialogOptions::default()
-        };
-        transaction.open_file(options, move |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(Some(path)) => state.send_draft_mut(slot).metadata_template = Some(path),
-                Ok(None) => {}
-                Err(error) => state.report_problem("File dialog failed", &error),
-            }
-        });
+        self.ask_for_file(
+            DialogPlace::SetupFiles,
+            titled("Template"),
+            transaction,
+            move |state, path, _| state.send_draft_mut(slot).metadata_template = Some(path),
+        );
     }
 
     pub(crate) fn choose_watermark_logo(&mut self, slot: DraftSlot, transaction: &mut Tx) {
-        let options = FileDialogOptions {
-            title: "Logo".into(),
-            ..FileDialogOptions::default()
-        }
-        .filter("PNG", &["png"]);
-        transaction.open_file(options, move |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(Some(path)) => state.send_draft_mut(slot).watermark.logo = Some(path),
-                Ok(None) => {}
-                Err(error) => state.report_problem("File dialog failed", &error),
-            }
-        });
+        self.ask_for_file(
+            DialogPlace::SetupFiles,
+            titled("Logo").filter("PNG", &["png"]),
+            transaction,
+            move |state, path, _| state.send_draft_mut(slot).watermark.logo = Some(path),
+        );
     }
 
     pub(crate) fn choose_send_copy_folder(&mut self, slot: DraftSlot, transaction: &mut Tx) {
@@ -56,17 +43,11 @@ impl State {
         transaction: &mut Tx,
         apply: fn(&mut SendOptionsDraft, PathBuf),
     ) {
-        let options = FileDialogOptions {
-            title: title.into(),
-            ..FileDialogOptions::default()
-        };
-        transaction.open_folder(options, move |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(Some(folder)) => apply(state.send_draft_mut(slot), folder),
-                Ok(None) => {}
-                Err(error) => state.report_problem("Folder dialog failed", &error),
-            }
-        });
+        self.ask_for_folder(
+            DialogPlace::Folders,
+            title,
+            transaction,
+            move |state, folder, _| apply(state.send_draft_mut(slot), folder),
+        );
     }
 }

@@ -6,9 +6,9 @@ use cull_meta::{
 };
 use rune::Tx;
 
-use super::State;
 use super::metadata_commands::counted;
 use super::overlay::Overlay;
+use super::{DialogPlace, State, titled};
 use crate::metadata::{Marks, TemplatedWrite, expansion_context};
 
 const TEMPLATE_EXTENSIONS: [&str; 2] = ["toml", "xmp"];
@@ -56,18 +56,12 @@ impl State {
     }
 
     pub(crate) fn browse_for_template_file(&mut self, transaction: &mut Tx) {
-        let options = rune::FileDialogOptions {
-            title: "Template".into(),
-            ..rune::FileDialogOptions::default()
-        };
-        transaction.open_file(options, |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(Some(path)) => state.pick_template_file(&path),
-                Ok(None) => {}
-                Err(error) => state.report_problem("File dialog failed", &error),
-            }
-        });
+        self.ask_for_file(
+            DialogPlace::SetupFiles,
+            titled("Template"),
+            transaction,
+            |state, path, _| state.pick_template_file(&path),
+        );
     }
 
     pub(crate) fn pick_template_file(&mut self, path: &Path) {

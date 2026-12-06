@@ -8,6 +8,7 @@ mod connection_trust;
 mod context_menu;
 mod counts;
 mod default_upload;
+mod dialog_places;
 mod drag_out;
 mod eject;
 mod external;
@@ -79,6 +80,7 @@ use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 
 pub(crate) use counts::LibraryCounts;
+pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use folder::{Folder, FolderRow, canonical};
 use folder_memory::{FolderMemory, RememberedView};

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_lite::{FutureExt, StreamExt, future};
@@ -34,27 +34,28 @@ pub(super) fn parent_of(window: RawWindowHandle) -> Result<Parent, FolderDialogE
     })
 }
 
-pub(super) fn pick_folder(parent: Parent) -> FolderDialogAnswer {
-    future::block_on(ask_the_portal(&parent))
+pub(super) fn pick_folder(parent: Parent, start: Option<&Path>) -> FolderDialogAnswer {
+    future::block_on(ask_the_portal(&parent, start))
 }
 
-async fn ask_the_portal(parent: &str) -> FolderDialogAnswer {
+async fn ask_the_portal(parent: &str, start: Option<&Path>) -> FolderDialogAnswer {
     let connection = zbus::connection::Builder::session()?
         .method_timeout(CALL_TIMEOUT)
         .build()
         .await?;
-    let (status, results) = request_a_folder(&connection, parent).await?;
+    let (status, results) = request_a_folder(&connection, parent, start).await?;
     read_response(status, &results)
 }
 
 async fn request_a_folder(
     connection: &Connection,
     parent: &str,
+    start: Option<&Path>,
 ) -> Result<(u32, Results), FolderDialogError> {
     let expected_path = request_path(connection)?;
     let mut responses = subscribe_to_the_response(connection, &expected_path).await?;
     let chooser = Proxy::new(connection, PORTAL, PORTAL_PATH, FILE_CHOOSER).await?;
-    let arguments = (parent, TITLE, open_folder_options(REQUEST_TOKEN));
+    let arguments = (parent, TITLE, open_folder_options(REQUEST_TOKEN, start));
     let actual_path: OwnedObjectPath = chooser.call("OpenFile", &arguments).await?;
     if actual_path.as_str() != expected_path {
         responses = subscribe_to_the_response(connection, actual_path.as_str()).await?;
@@ -90,7 +91,10 @@ async fn subscribe_to_the_response(
     Ok(request.receive_signal("Response").await?)
 }
 
-fn open_folder_options(token: &str) -> HashMap<&'static str, Value<'_>> {
+fn open_folder_options<'a>(
+    token: &'a str,
+    start: Option<&Path>,
+) -> HashMap<&'static str, Value<'a>> {
     let no_alternatives = Vec::<(&str, &str)>::new();
     let include_subfolders = (
         SUBFOLDERS_CHOICE,
@@ -98,12 +102,22 @@ fn open_folder_options(token: &str) -> HashMap<&'static str, Value<'_>> {
         no_alternatives,
         UNTICKED,
     );
-    HashMap::from([
+    let mut options = HashMap::from([
         ("handle_token", Value::from(token)),
         ("modal", Value::from(true)),
         ("directory", Value::from(true)),
         ("choices", Value::from(vec![include_subfolders])),
-    ])
+    ]);
+    if let Some(start) = start {
+        options.insert("current_folder", Value::from(null_terminated(start)));
+    }
+    options
+}
+
+fn null_terminated(path: &Path) -> Vec<u8> {
+    let mut bytes = path.as_os_str().as_bytes().to_vec();
+    bytes.push(0);
+    bytes
 }
 
 fn read_response(status: u32, results: &Results) -> FolderDialogAnswer {
@@ -275,7 +289,7 @@ mod tests {
 
     #[test]
     fn asks_for_a_folder_with_an_unticked_include_subfolders_box() {
-        let options = open_folder_options("token");
+        let options = open_folder_options("token", None);
 
         assert_eq!(options.get("directory"), Some(&Value::from(true)));
         assert_eq!(options.get("handle_token"), Some(&Value::from("token")));
@@ -292,6 +306,21 @@ mod tests {
         assert_eq!(
             options["choices"].value_signature().to_string(),
             "a(ssa(ss)s)"
+        );
+        assert_eq!(options.get("current_folder"), None);
+    }
+
+    #[test]
+    fn starts_in_the_given_folder_as_a_null_terminated_path() {
+        let options = open_folder_options("token", Some(Path::new("/photos/shoots")));
+
+        assert_eq!(
+            options.get("current_folder"),
+            Some(&Value::from(b"/photos/shoots\0".to_vec()))
+        );
+        assert_eq!(
+            options["current_folder"].value_signature().to_string(),
+            "ay"
         );
     }
 }

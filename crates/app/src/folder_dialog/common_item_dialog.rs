@@ -1,16 +1,16 @@
 use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rune::raw_window_handle::RawWindowHandle;
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
-    CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
 };
 use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileDialogCustomize, IFileOpenDialog,
-    SIGDN_FILESYSPATH,
+    IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::core::{HSTRING, Interface, PWSTR, w};
 
@@ -27,9 +27,12 @@ pub(super) fn parent_of(window: RawWindowHandle) -> Result<Parent, FolderDialogE
     })
 }
 
-pub(super) fn pick_folder(owner: Parent) -> FolderDialogAnswer {
+pub(super) fn pick_folder(owner: Parent, start: Option<&Path>) -> FolderDialogAnswer {
     let _apartment = ComApartment::enter()?;
     let dialog = create_folder_dialog_with_an_unticked_subfolders_box()?;
+    if let Some(start) = start {
+        start_in(&dialog, start);
+    }
     if !show_until_closed(&dialog, owner)? {
         return Ok(None);
     }
@@ -65,6 +68,15 @@ fn create_folder_dialog_with_an_unticked_subfolders_box()
         )?;
     }
     Ok(dialog)
+}
+
+fn start_in(dialog: &IFileOpenDialog, folder: &Path) {
+    let path = HSTRING::from(folder.as_os_str());
+    if let Ok(item) =
+        unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&path, None::<&IBindCtx>) }
+    {
+        let _ = unsafe { dialog.SetFolder(&item) };
+    }
 }
 
 fn show_until_closed(dialog: &IFileOpenDialog, owner: Parent) -> Result<bool, FolderDialogError> {

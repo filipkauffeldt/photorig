@@ -1,12 +1,12 @@
 use std::path::Path;
 
-use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, spacer, text};
+use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::caption_start::caption_start_settings;
 use super::{setting_row, unlabelled_row};
-use crate::state::State;
+use crate::state::{DialogPlace, State, titled};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, space, type_};
 
@@ -45,8 +45,8 @@ fn template_choice(state: &State) -> El {
             .key("template-clear")
     });
     let browse = browse_button("Browse")
-        .on_press_tx(|_: &mut State, transaction: &mut Tx| {
-            choose_file(transaction, "Metadata template", |state, file| {
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            choose_file(state, transaction, "Metadata template", |state, file| {
                 state.set_metadata_template(Some(file));
             });
         })
@@ -72,8 +72,8 @@ fn template_choice(state: &State) -> El {
 
 fn add_code_file_button() -> El {
     let add = browse_button("Add")
-        .on_press_tx(|_: &mut State, transaction: &mut Tx| {
-            choose_file(transaction, "Code replacements", |state, file| {
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            choose_file(state, transaction, "Code replacements", |state, file| {
                 state.add_code_replacement_file(file);
             });
         })
@@ -129,17 +129,16 @@ fn remove_button(label: &'static str) -> IconButton {
         .label(label)
 }
 
-fn choose_file(transaction: &mut Tx, title: &str, use_file: fn(&mut State, std::path::PathBuf)) {
-    let options = FileDialogOptions {
-        title: title.into(),
-        ..FileDialogOptions::default()
-    };
-    transaction.open_file(options, move |state: &mut State, chosen, transaction| {
-        transaction.instant();
-        match chosen {
-            Ok(Some(file)) => use_file(state, file),
-            Ok(None) => {}
-            Err(error) => state.report_problem("File dialog failed", &error),
-        }
-    });
+fn choose_file(
+    state: &State,
+    transaction: &mut Tx,
+    title: &str,
+    use_file: fn(&mut State, std::path::PathBuf),
+) {
+    state.ask_for_file(
+        DialogPlace::SetupFiles,
+        titled(title),
+        transaction,
+        move |state, file, _| use_file(state, file),
+    );
 }

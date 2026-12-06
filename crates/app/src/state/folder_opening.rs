@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use rune::{FileDialogError, FileDialogOptions, Tx, Waker};
+use rune::{FileDialogError, Tx, Waker};
 
 use super::running_scans::{Cancellation, RunningScans, SubfolderFinder};
-use super::{FolderRow, State};
+use super::{DialogPlace, FolderRow, State, titled};
 use crate::error::describe;
 use crate::folder_dialog::{
     FolderChoice, FolderDialogAnswer, FolderDialogBackend, FolderDialogError, MainWindow, TITLE,
@@ -35,6 +35,7 @@ pub(crate) struct FolderOpening {
     main_window: MainWindow,
     inbox: Inbox<FolderMessage>,
     awaits_the_dialog: bool,
+    scripted_start: Option<PathBuf>,
     find_subfolders: SubfolderFinder,
     pub(super) scans: RunningScans,
 }
@@ -52,12 +53,18 @@ impl FolderOpening {
         self.inbox.wake_through(waker);
     }
 
-    fn show_the_dialog_with_a_subfolders_box(&self) -> Result<(), FolderDialogError> {
+    fn show_the_dialog_with_a_subfolders_box(
+        &mut self,
+        start: Option<PathBuf>,
+    ) -> Result<(), FolderDialogError> {
         match self.backend {
-            FolderDialogBackend::Scripted => Ok(()),
+            FolderDialogBackend::Scripted => {
+                self.scripted_start = start;
+                Ok(())
+            }
             FolderDialogBackend::Native => {
                 let post = self.inbox.post();
-                show_native_dialog(&self.main_window, move |answer| {
+                show_native_dialog(&self.main_window, start, move |answer| {
                     post.send(FolderMessage::DialogClosed(answer));
                 })
             }
@@ -70,6 +77,11 @@ impl FolderOpening {
         find: impl Fn(&Path, &Cancellation) -> Option<Vec<FolderRow>> + Send + Sync + 'static,
     ) {
         self.find_subfolders = SubfolderFinder::new(find);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scripted_dialog_start(&self) -> Option<&Path> {
+        self.scripted_start.as_deref()
     }
 
     #[cfg(test)]
@@ -92,9 +104,13 @@ impl State {
         if self.folder_opening.awaits_the_dialog {
             return;
         }
-        match self.folder_opening.show_the_dialog_with_a_subfolders_box() {
+        let start = self.remembered_dialog_folder(DialogPlace::Folders);
+        match self
+            .folder_opening
+            .show_the_dialog_with_a_subfolders_box(start)
+        {
             Ok(()) => self.folder_opening.awaits_the_dialog = true,
-            Err(failure) => ask_with_runes_folder_dialog(failure, transaction),
+            Err(failure) => self.ask_with_runes_folder_dialog(failure, transaction),
         }
     }
 
@@ -144,11 +160,14 @@ impl State {
         self.folder_opening.awaits_the_dialog = false;
         transaction.instant();
         match answer {
-            Ok(Some(choice)) => self.open_chosen_folder(&choice, transaction),
+            Ok(Some(choice)) => {
+                self.remember_dialog_place(DialogPlace::Folders, &choice.folder);
+                self.open_chosen_folder(&choice, transaction);
+            }
             Ok(None) => {}
             Err(failure) => {
                 eprintln!("folder dialog: {}", describe(&failure));
-                ask_with_runes_folder_dialog(failure, transaction);
+                self.ask_with_runes_folder_dialog(failure, transaction);
             }
         }
     }
@@ -193,23 +212,25 @@ impl State {
     }
 }
 
-fn ask_with_runes_folder_dialog(first_failure: FolderDialogError, transaction: &mut Tx) {
-    let options = FileDialogOptions {
-        title: TITLE.into(),
-        ..FileDialogOptions::default()
-    };
-    transaction.open_folder(options, move |state: &mut State, chosen, transaction| {
-        transaction.instant();
-        match chosen {
-            Ok(Some(path)) => state.open_folder(&path, transaction),
-            Ok(None) => {}
-            Err(fallback) => {
-                let failure = NoDialogOpened {
-                    fallback,
-                    first_failure: describe(&first_failure),
-                };
-                state.report_problem(DIALOG_FAILED, &failure);
+impl State {
+    fn ask_with_runes_folder_dialog(&self, first_failure: FolderDialogError, transaction: &mut Tx) {
+        let options = self.dialog_options(DialogPlace::Folders, titled(TITLE));
+        transaction.open_folder(options, move |state: &mut State, chosen, transaction| {
+            transaction.instant();
+            match chosen {
+                Ok(Some(path)) => {
+                    state.remember_dialog_place(DialogPlace::Folders, &path);
+                    state.open_folder(&path, transaction);
+                }
+                Ok(None) => {}
+                Err(fallback) => {
+                    let failure = NoDialogOpened {
+                        fallback,
+                        first_failure: describe(&first_failure),
+                    };
+                    state.report_problem(DIALOG_FAILED, &failure);
+                }
             }
-        }
-    });
+        });
+    }
 }

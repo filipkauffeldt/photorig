@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use cull_core::CardId;
 use cull_ingest::{Card, CardSurvey, survey_card};
-use rune::{FileDialogOptions, TextEdit, Tx};
+use rune::{TextEdit, Tx};
 
-use super::{Overlay, State, ViewMode, canonical};
+use super::{DialogPlace, Overlay, State, ViewMode, canonical, titled};
 use crate::ingest::{
     AmountToCopy, CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, Media, OrderError,
     amount_to_copy, measure_free_space_in_background, media_mounted_at,
@@ -108,31 +108,32 @@ impl State {
     }
 
     pub(crate) fn choose_ingest_path(&mut self, which: IngestPath, transaction: &mut Tx) {
-        let chosen = move |state: &mut State, chosen: Option<PathBuf>| {
-            state.set_ingest_path(which, chosen.or_else(|| state.ingest_path(which)));
+        let chosen = move |state: &mut State, chosen: PathBuf, _: &mut Tx| {
+            state.set_ingest_path(which, Some(chosen));
         };
         match which {
-            IngestPath::Destination => ask_for_folder("Destination", transaction, chosen),
-            IngestPath::Backup => ask_for_folder("Backup", transaction, chosen),
-            IngestPath::Template => ask_for_file("Metadata template", transaction, chosen),
-        }
-    }
-
-    fn ingest_path(&self, which: IngestPath) -> Option<PathBuf> {
-        let defaults = &self.settings.ingest;
-        match which {
-            IngestPath::Destination => defaults.destination.clone(),
-            IngestPath::Backup => defaults.backup.clone(),
-            IngestPath::Template => self.settings.metadata_template.clone(),
+            IngestPath::Destination => {
+                self.ask_for_folder(DialogPlace::Folders, "Destination", transaction, chosen)
+            }
+            IngestPath::Backup => {
+                self.ask_for_folder(DialogPlace::Folders, "Backup", transaction, chosen)
+            }
+            IngestPath::Template => self.ask_for_file(
+                DialogPlace::SetupFiles,
+                titled("Metadata template"),
+                transaction,
+                chosen,
+            ),
         }
     }
 
     pub(crate) fn choose_card_folder(&mut self, transaction: &mut Tx) {
-        ask_for_folder("Add folder", transaction, |state, chosen| {
-            if let Some(folder) = chosen {
-                state.add_card_folder(&folder);
-            }
-        });
+        self.ask_for_folder(
+            DialogPlace::Folders,
+            "Add folder",
+            transaction,
+            |state, folder, _| state.add_card_folder(&folder),
+        );
     }
 
     pub(crate) fn add_card_folder(&mut self, folder: &Path) {
@@ -362,45 +363,4 @@ fn resolved_as_far_as_it_exists(folder: &Path) -> PathBuf {
             Some(real.join(folder.strip_prefix(ancestor).ok()?))
         })
         .unwrap_or_else(|| folder.to_owned())
-}
-
-fn ask_for_folder(
-    title: &str,
-    transaction: &mut Tx,
-    use_choice: impl FnOnce(&mut State, Option<PathBuf>) + 'static,
-) {
-    transaction.open_folder(
-        dialog_titled(title),
-        |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(choice) => use_choice(state, choice),
-                Err(error) => state.report_problem("Folder dialog failed", &error),
-            }
-        },
-    );
-}
-
-fn ask_for_file(
-    title: &str,
-    transaction: &mut Tx,
-    use_choice: impl FnOnce(&mut State, Option<PathBuf>) + 'static,
-) {
-    transaction.open_file(
-        dialog_titled(title),
-        |state: &mut State, chosen, transaction| {
-            transaction.instant();
-            match chosen {
-                Ok(choice) => use_choice(state, choice),
-                Err(error) => state.report_problem("File dialog failed", &error),
-            }
-        },
-    );
-}
-
-fn dialog_titled(title: &str) -> FileDialogOptions {
-    FileDialogOptions {
-        title: title.into(),
-        ..FileDialogOptions::default()
-    }
 }

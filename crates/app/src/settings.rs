@@ -34,6 +34,16 @@ pub(crate) struct Settings {
     pub(crate) editor: ExternalEditor,
     pub(crate) ingest: IngestDefaults,
     pub(crate) uploads: UploadPreferences,
+    pub(crate) dialog_folders: DialogFolders,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct DialogFolders {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) folders: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) setup_files: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
