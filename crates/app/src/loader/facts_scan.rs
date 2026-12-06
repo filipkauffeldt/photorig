@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
-use super::{LoaderEvent, Shared};
-use crate::facts::{CaptureFacts, read_capture_facts};
+use super::{LoaderEvent, ReadFacts, Shared};
+use crate::facts::read_capture_facts;
 use crate::library::Item;
 
 const FILES_PER_REPORT: usize = 512;
@@ -21,7 +21,11 @@ pub(super) fn scan(shared: &Shared) {
         let Some(Item::File { path, .. }) = items_when_opened.get(index) else {
             continue;
         };
-        unreported.push((index, read_capture_facts(path)));
+        unreported.push(ReadFacts {
+            index,
+            facts: read_capture_facts(path),
+            file_size: std::fs::metadata(path).map_or(0, |metadata| metadata.len()),
+        });
         if unreported.len() == FILES_PER_REPORT {
             report(shared, std::mem::take(&mut unreported));
         }
@@ -29,7 +33,7 @@ pub(super) fn scan(shared: &Shared) {
     report(shared, unreported);
 }
 
-fn report(shared: &Shared, facts: Vec<(usize, CaptureFacts)>) {
+fn report(shared: &Shared, facts: Vec<ReadFacts>) {
     if !facts.is_empty() {
         shared.publish(LoaderEvent::FactsRead(facts));
     }

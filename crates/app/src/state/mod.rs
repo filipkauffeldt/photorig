@@ -71,12 +71,12 @@ use cull_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
-use crate::facts::{CaptureFacts, synthetic_capture_facts};
+use crate::facts::synthetic_capture_facts;
 use crate::histogram::Histogram;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
-use crate::loader::{FactsGate, FolderCovers, Loader, LoaderEvent, ThumbnailCache};
+use crate::loader::{FactsGate, FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
 use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
@@ -498,14 +498,15 @@ impl State {
         view_changed
     }
 
-    fn record_capture_facts(&mut self, facts: Vec<(usize, CaptureFacts)>, transaction: &mut Tx) {
+    fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
         self.facts_awaited = self.facts_awaited.saturating_sub(facts.len());
         let untouched = self.cursor_follows_the_first_photo
             && self.order.first() == Some(self.cursor)
             && self.selection.len() <= 1;
-        for (index, facts) in facts {
-            if let Some(record) = self.records.get_mut(index) {
-                facts.apply_to(record);
+        for read in facts {
+            if let Some(record) = self.records.get_mut(read.index) {
+                read.facts.apply_to(record);
+                record.file_size = read.file_size;
             }
         }
         self.reorder(transaction);
@@ -631,7 +632,12 @@ pub(crate) mod tests {
     }
 
     fn learn_that_the_first_photo_was_taken_last(state: &mut State) {
-        state.record_capture_facts(vec![(0, synthetic_capture_facts(100))], &mut Tx::default());
+        let read = ReadFacts {
+            index: 0,
+            facts: synthetic_capture_facts(100),
+            file_size: 0,
+        };
+        state.record_capture_facts(vec![read], &mut Tx::default());
     }
 
     #[test]

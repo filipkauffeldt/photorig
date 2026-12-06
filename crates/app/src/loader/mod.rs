@@ -37,12 +37,19 @@ pub(crate) enum LoaderEvent {
         index: usize,
         reason: String,
     },
-    FactsRead(Vec<(usize, CaptureFacts)>),
+    FactsRead(Vec<ReadFacts>),
     PictureShapeChanged,
     HistogramComputed {
         index: usize,
         histogram: Box<Histogram>,
     },
+}
+
+#[derive(Debug)]
+pub(crate) struct ReadFacts {
+    pub(crate) index: usize,
+    pub(crate) facts: CaptureFacts,
+    pub(crate) file_size: u64,
 }
 
 pub(crate) struct ThumbnailStats {
