@@ -319,6 +319,8 @@ fn show_keyboard_settings(state: &mut State) {
 }
 
 fn show_editor_settings(state: &mut State) {
+    state.settings.editor.command =
+        r"C:\Program Files\Adobe\Adobe Photoshop 2027\Photoshop.exe".to_owned();
     state.open_settings(SettingsTab::Editor);
 }
 

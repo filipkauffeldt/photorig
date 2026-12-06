@@ -160,6 +160,24 @@ fn editor_settings_are_typed_saved_and_read_back() {
 }
 
 #[test]
+fn a_long_editor_path_keeps_browse_inside_the_window() {
+    let mut app = synthetic(5);
+    app.command_key(',');
+    app.click("tab-editor");
+
+    app.click("editor-command");
+    app.type_text(r"C:\Program Files\Adobe\Adobe Photoshop 2027\Photoshop.exe");
+    app.settle();
+
+    let window = rect_of(&app, "settings");
+    let browse = rect_of(&app, "editor-browse");
+    assert!(
+        browse[0] + browse[2] <= window[0] + window[2],
+        "browse {browse:?} spills out of {window:?}"
+    );
+}
+
+#[test]
 fn the_keymap_editor_shortcut_opens_the_keyboard_tab() {
     let mut app = synthetic(5);
 
