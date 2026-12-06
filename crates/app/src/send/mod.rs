@@ -7,6 +7,7 @@ mod options;
 mod plan;
 mod prepare;
 mod render;
+mod saved_plan;
 mod scratch;
 mod watermark;
 
@@ -16,8 +17,11 @@ pub(crate) use metadata::embed_in_jpeg;
 pub(crate) use options::{
     DEFAULT_SIZE_LIMIT_MEGABYTES, LOWEST_JPEG_QUALITY, PairedFiles, SendOptions, Transmit,
 };
+#[cfg(test)]
+pub(crate) use plan::Content;
 pub(crate) use plan::{PlannedFile, SendRequest, plan_files};
 pub(crate) use prepare::prepare_file;
+pub(crate) use saved_plan::{SavedPlannedFile, restore_planned_file, save_planned_file};
 pub(crate) use scratch::remove_leftovers_from_a_previous_run;
 pub(crate) use watermark::{
     DEFAULT_OPACITY_PERCENT, DEFAULT_SIZE_PERCENT, GridPosition, Watermark, WatermarkMark,

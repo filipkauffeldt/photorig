@@ -26,7 +26,7 @@ fn raw_pair_folder() -> TempDir {
     folder
 }
 
-fn ftp_preset(
+pub(super) fn ftp_preset(
     name: &str,
     host: &str,
     port: Option<u16>,
@@ -204,20 +204,17 @@ fn the_uploads_panel_follows_queue_events() {
 
     app.runtime.update(|state, _| {
         for (photo, name) in [(0, "a.jpg"), (1, "b.jpg")] {
-            state.uploads.enqueue(QueuedUpload {
-                photo: state.records[photo].path.clone(),
-                job: UploadJob {
+            state.uploads.enqueue(QueuedUpload::an_untouched_file(
+                state.records[photo].path.clone(),
+                UploadJob {
                     local_path: folder.path().join(name),
                     destination: password_destination(server.address),
                     remote_file_name: None,
                     if_exists: Default::default(),
                 },
-                display_name: name.into(),
-                destination_name: "agency".into(),
-                temporary_file: None,
-                log_folder: None,
-                copy_folder: None,
-            });
+                name,
+                "agency",
+            ));
         }
     });
 
@@ -249,20 +246,17 @@ fn the_uploads_panel_follows_queue_events() {
         },
     );
     app.runtime.update(|state, _| {
-        state.uploads.enqueue(QueuedUpload {
-            photo: state.records[0].path.clone(),
-            job: UploadJob {
+        state.uploads.enqueue(QueuedUpload::an_untouched_file(
+            state.records[0].path.clone(),
+            UploadJob {
                 local_path: folder.path().join("a.jpg"),
                 destination: password_destination(refusing.address),
                 remote_file_name: None,
                 if_exists: Default::default(),
             },
-            display_name: "a.jpg".into(),
-            destination_name: "agency".into(),
-            temporary_file: None,
-            log_folder: None,
-            copy_folder: None,
-        });
+            "a.jpg",
+            "agency",
+        ));
     });
 
     app.wait_until("the failed job shows its reason", |state| {
@@ -332,6 +326,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
                     if_exists: IfExists::Skip,
                     log_folder: None,
                 },
+                reuse: None,
             });
     });
     app.wait_until("the notice", |state| state.toast.is_some());
@@ -363,20 +358,17 @@ fn a_running_upload_can_be_canceled() {
 
     let mut enqueued: Vec<cull_transfer::JobId> = Vec::new();
     app.runtime.update(|state, _| {
-        let job_id = state.uploads.enqueue(QueuedUpload {
-            photo: state.records[0].path.clone(),
-            job: UploadJob {
+        let job_id = state.uploads.enqueue(QueuedUpload::an_untouched_file(
+            state.records[0].path.clone(),
+            UploadJob {
                 local_path: big_path.clone(),
                 destination: password_destination(server.address),
                 remote_file_name: Some("big.jpg".into()),
                 if_exists: Default::default(),
             },
-            display_name: "big.jpg".into(),
-            destination_name: "agency".into(),
-            temporary_file: None,
-            log_folder: None,
-            copy_folder: None,
-        });
+            "big.jpg",
+            "agency",
+        ));
         enqueued.push(job_id);
     });
     app.wait_until("the upload is sending", |state| {

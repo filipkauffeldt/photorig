@@ -89,6 +89,8 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     if let Some(problem) = settings_problem {
         state.report_problem("Settings error", &problem);
     }
+    state.announce_the_crash_from_the_last_run();
+    state.restore_the_upload_queue();
     state
 }
 
@@ -207,8 +209,9 @@ fn ask_before_quitting(state: &mut State, reason: QuitReason, _: &mut Tx) -> Qui
     }
 }
 
-fn save_before_closing(state: &mut State, _: &mut Tx) {
+fn save_before_closing(state: &mut State, transaction: &mut Tx) {
     state.save_before_closing();
+    state.apply_upload_events(transaction);
 }
 
 fn name_the_window_after_a_nested_folder(state: &State, transaction: &mut Tx) {

@@ -3,10 +3,13 @@
 mod action_names;
 mod app;
 mod bench;
+mod build_info;
 mod chords;
 mod config_files;
+mod crash_log;
 mod crop_geometry;
 mod decode;
+mod diagnostics;
 mod dispatch;
 mod drag_files;
 mod error;
@@ -25,6 +28,7 @@ mod keys;
 mod library;
 mod loader;
 mod metadata;
+mod operating_system;
 mod options;
 mod problem;
 mod sample;
@@ -65,10 +69,24 @@ fn run() -> Result<(), AppError> {
     if options.bench {
         return bench::run(&options);
     }
+    install_crash_logging(&options);
     send::remove_leftovers_from_a_previous_run();
     use_executable_icon_for_windows();
     app::build(&options)?.run();
     Ok(())
+}
+
+fn install_crash_logging(options: &options::Options) {
+    let directory = options
+        .config_directory
+        .clone()
+        .or_else(config_files::default_directory);
+    if let Some(directory) = directory {
+        crash_log::install_panic_hook(
+            config_files::crash_log_folder(&directory),
+            options.config_directory.is_some(),
+        );
+    }
 }
 
 #[cfg(windows)]

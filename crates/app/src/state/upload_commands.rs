@@ -36,6 +36,7 @@ impl State {
         for notice in notices {
             self.apply_upload_notice(notice, transaction);
         }
+        self.save_the_upload_queue();
         changed
     }
 
@@ -44,7 +45,7 @@ impl State {
             WorkNotice::Queue(event) => self.apply_queue_event(&event),
             WorkNotice::Prepared(prepared) => {
                 let photo = prepared.photo.clone();
-                self.uploads.enqueue_prepared(prepared);
+                self.uploads.enqueue_prepared(*prepared);
                 self.uploads.set_mark(photo, UploadMark::Sending);
             }
             WorkNotice::PrepareFailed {
@@ -52,7 +53,11 @@ impl State {
                 file_name,
                 reason,
                 target,
+                reuse,
             } => {
+                if let Some(job) = reuse {
+                    self.uploads.fail_while_waiting(job, &reason);
+                }
                 self.uploads.set_mark(photo, UploadMark::Failed);
                 self.show_failure(upload_failure(&file_name, &reason));
                 self.write_upload_log_line(
@@ -111,6 +116,9 @@ impl State {
             && let Some(photo) = self.uploads.photo_of(job)
         {
             self.uploads.set_mark(photo, mark);
+            if mark == UploadMark::Sent {
+                self.uploads.record_sent(job);
+            }
         }
     }
 
@@ -248,6 +256,7 @@ impl State {
             self.send_photo(&photo_send);
         }
         self.remember_next_sequence(destination_name, options.next_sequence, photos.len());
+        self.save_the_upload_queue();
     }
 
     fn send_photo(&mut self, send: &PhotoSend) {
@@ -292,6 +301,7 @@ impl State {
             planned,
             copy_folder,
             target: send.target.clone(),
+            reuse: None,
         };
         if let Err(reason) = self.uploads.prepare(request) {
             self.uploads.set_mark(photo.to_owned(), UploadMark::Failed);
@@ -307,7 +317,7 @@ impl State {
         copy_folder: Option<PathBuf>,
     ) {
         let job = UploadJob {
-            local_path: planned.source,
+            local_path: planned.source.clone(),
             destination: send.target.destination.clone(),
             remote_file_name: Some(planned.remote_file_name.clone()),
             if_exists: send.target.if_exists,
@@ -315,7 +325,7 @@ impl State {
         self.uploads.enqueue(QueuedUpload {
             photo: photo.to_owned(),
             job,
-            display_name: planned.remote_file_name,
+            planned,
             destination_name: send.target.destination_name.clone(),
             temporary_file: None,
             log_folder: send.target.log_folder.clone(),
@@ -591,7 +601,11 @@ impl State {
     }
 
     pub(crate) fn retry_upload_job(&mut self, job: cull_transfer::JobId) {
-        self.uploads.retry(job);
+        if let Err(reason) = self.uploads.retry(job) {
+            let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
+            self.show_failure(upload_failure(&name.unwrap_or_default(), &reason));
+            return;
+        }
         if let Some(photo) = self.uploads.photo_of(job) {
             self.uploads.set_mark(photo, UploadMark::Sending);
         }

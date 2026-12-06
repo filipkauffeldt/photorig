@@ -1,14 +1,47 @@
+use std::path::PathBuf;
+use std::process::Command;
+
 const EXECUTABLE_ICON: &str = "../../assets/icon/cull.ico";
 const EXECUTABLE_ICON_RESOURCE_ID: &str = "1";
 const PRODUCT_NAME: &str = "Cull";
+const UNKNOWN_COMMIT: &str = "unknown";
 
 fn main() -> std::io::Result<()> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed={EXECUTABLE_ICON}");
+    embed_the_git_commit();
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("windows") => embed_windows_resources(),
         _ => Ok(()),
     }
+}
+
+fn embed_the_git_commit() {
+    let commit = git_output(&["rev-parse", "--short", "HEAD"]).unwrap_or(UNKNOWN_COMMIT.into());
+    println!("cargo::rustc-env=CULL_GIT_COMMIT={commit}");
+    for watched in files_that_change_with_the_commit() {
+        println!("cargo::rerun-if-changed={}", watched.display());
+    }
+}
+
+fn files_that_change_with_the_commit() -> Vec<PathBuf> {
+    let head = git_output(&["rev-parse", "--git-path", "HEAD"]);
+    let common_directory = git_output(&["rev-parse", "--git-common-dir"]).map(PathBuf::from);
+    let references = common_directory
+        .iter()
+        .flat_map(|directory| [directory.join("refs"), directory.join("packed-refs")]);
+    head.map(PathBuf::from)
+        .into_iter()
+        .chain(references)
+        .filter(|path| path.exists())
+        .collect()
+}
+
+fn git_output(arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(arguments).output().ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let trimmed = text.trim();
+    (output.status.success() && !trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn embed_windows_resources() -> std::io::Result<()> {

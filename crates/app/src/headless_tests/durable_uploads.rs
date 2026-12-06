@@ -1,0 +1,422 @@
+use std::net::{SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
+
+use cull_transfer::{
+    Credential, IfExists, JobId, Protocol, ResolvedDestination, UploadJob, keychain,
+};
+
+use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
+use super::*;
+use crate::problem::Problem;
+use crate::send::{SendOptions, Transmit};
+use crate::state::{QueuedUpload, UploadMark, UploadPhase};
+use crate::upload::queue_file;
+
+const PASSWORD: &str = "correct horse";
+const QUEUE_FILE: &str = "upload-queue.toml";
+
+fn keychain_destination(address: SocketAddr, account: &str) -> ResolvedDestination {
+    ResolvedDestination {
+        protocol: Protocol::Ftp,
+        host: "127.0.0.1".into(),
+        port: address.port(),
+        username: "photographer".into(),
+        remote_directory: "/incoming".into(),
+        passive_mode: true,
+        credential: Credential::Keychain {
+            account: account.into(),
+        },
+        pinned_certificate: None,
+    }
+}
+
+fn address_nobody_listens_on() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+fn server_that_wants_the_password(root: &Path, address: SocketAddr) -> ScriptedFtpServer {
+    std::fs::create_dir_all(root.join("incoming")).unwrap();
+    ScriptedFtpServer::spawn_on(
+        address,
+        root,
+        ServerBehavior {
+            expected_password: Some(PASSWORD.into()),
+            ..ServerBehavior::default()
+        },
+    )
+}
+
+fn photos() -> tempfile::TempDir {
+    photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
+    ])
+}
+
+fn enqueue_as_it_is(
+    app: &mut Harness,
+    folder: &Path,
+    name: &str,
+    (address, account): (SocketAddr, &str),
+) -> JobId {
+    let mut enqueued = None;
+    app.runtime.update(|state, _| {
+        let photo = state
+            .records
+            .iter()
+            .find(|record| record.path.ends_with(name))
+            .unwrap()
+            .path
+            .clone();
+        enqueued = Some(state.uploads.enqueue(QueuedUpload::an_untouched_file(
+            photo,
+            UploadJob {
+                local_path: folder.join(name),
+                destination: keychain_destination(address, account),
+                remote_file_name: Some(name.into()),
+                if_exists: IfExists::Replace,
+            },
+            name,
+            "agency",
+        )));
+        state
+            .uploads
+            .set_mark(folder.join(name), UploadMark::Sending);
+    });
+    app.settle();
+    enqueued.unwrap()
+}
+
+fn queue_file_of(app: &Harness) -> PathBuf {
+    app.config_file(QUEUE_FILE)
+}
+
+fn wait_until_the_queue_file_lists(app: &mut Harness, names: &[&str]) {
+    let path = queue_file_of(app);
+    let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    app.wait_until("the queue file lists the jobs", move |_| {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        names.iter().all(|name| text.contains(name.as_str()))
+    });
+}
+
+fn restart_after(app: Harness, between_runs: impl FnOnce()) -> Harness {
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    between_runs();
+    launch_with_config(Options::default(), config)
+}
+
+fn job_named<'a>(app: &'a Harness, name: &str) -> &'a crate::state::UploadJobView {
+    app.state()
+        .uploads
+        .jobs()
+        .iter()
+        .find(|job| job.file_name == name)
+        .unwrap_or_else(|| panic!("no job for {name}"))
+}
+
+fn listed_names(app: &Harness) -> Vec<String> {
+    app.state()
+        .uploads
+        .jobs()
+        .iter()
+        .map(|job| job.file_name.clone())
+        .collect()
+}
+
+fn wait_until_sent(app: &mut Harness, name: &'static str) {
+    app.wait_until("the job is sent", move |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.file_name == name && job.phase == UploadPhase::Succeeded)
+    });
+}
+
+fn photo_path(app: &Harness, name: &str) -> PathBuf {
+    app.state()
+        .records
+        .iter()
+        .find(|record| record.path.ends_with(name))
+        .unwrap()
+        .path
+        .clone()
+}
+
+#[test]
+fn a_queued_job_survives_a_restart_and_is_sent() {
+    let account = "a-queued-job-survives";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let server_root = tempfile::tempdir().unwrap();
+    let address = address_nobody_listens_on();
+    let mut app = open(&folder);
+    enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
+    wait_until_the_queue_file_lists(&mut app, &["a.jpg", "agency"]);
+
+    let mut reopened = restart_after(app, || {
+        server_that_wants_the_password(server_root.path(), address);
+    });
+
+    assert_eq!(listed_names(&reopened), ["a.jpg"]);
+    wait_until_sent(&mut reopened, "a.jpg");
+    assert_eq!(
+        std::fs::read(server_root.path().join("incoming/a.jpg")).unwrap(),
+        std::fs::read(folder.path().join("a.jpg")).unwrap()
+    );
+    let saved = std::fs::read_to_string(queue_file_of(&reopened)).unwrap();
+    assert!(!saved.contains(PASSWORD), "{saved}");
+}
+
+#[test]
+fn a_failed_job_survives_with_its_reason_and_can_be_retried() {
+    let account = "a-failed-job-survives";
+    let folder = photos();
+    let server_root = tempfile::tempdir().unwrap();
+    let address = {
+        let server =
+            server_that_wants_the_password(server_root.path(), "127.0.0.1:0".parse().unwrap());
+        server.address
+    };
+    keychain::store_password(account, "the wrong one").unwrap();
+    let mut app = open(&folder);
+    enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
+    app.wait_until("the job fails", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.phase == UploadPhase::Failed)
+    });
+
+    let mut reopened = restart_after(app, || {});
+
+    let failed = job_named(&reopened, "a.jpg");
+    assert_eq!(failed.phase, UploadPhase::Failed);
+    assert!(
+        failed
+            .failure
+            .as_deref()
+            .unwrap_or_default()
+            .contains("login refused"),
+        "{:?}",
+        failed.failure
+    );
+    let photo = photo_path(&reopened, "a.jpg");
+    assert_eq!(
+        reopened.state().uploads.mark_of(&photo),
+        Some(UploadMark::Failed)
+    );
+    let job = failed.job;
+    keychain::store_password(account, PASSWORD).unwrap();
+    reopened.click("nav-uploads");
+    reopened.click(&format!("job{}-retry", job.0));
+    wait_until_sent(&mut reopened, "a.jpg");
+    assert!(server_root.path().join("incoming/a.jpg").is_file());
+}
+
+#[test]
+fn a_missing_temporary_file_is_prepared_again_from_the_source_photo() {
+    let account = "a-missing-temporary-file";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let server_root = tempfile::tempdir().unwrap();
+    let address = address_nobody_listens_on();
+    let mut app = open(&folder);
+    app.runtime.update(|state, _| {
+        state.select(0);
+        state.send_selection(
+            keychain_destination(address, account),
+            "agency",
+            SendOptions {
+                transmit: Transmit::SavedAsJpeg,
+                resize_long_edge: Some(24),
+                ..SendOptions::default()
+            },
+            false,
+        );
+    });
+    wait_until_the_queue_file_lists(&mut app, &["is_temporary = true"]);
+    let saved = queue_file::load(&queue_file_of(&app)).unwrap().unwrap();
+    let temporary_file = saved.jobs[0].local_path.clone();
+    assert!(temporary_file.is_file());
+
+    let mut reopened = restart_after(app, || {
+        assert!(!temporary_file.exists(), "the temporary file is gone");
+        server_that_wants_the_password(server_root.path(), address);
+    });
+
+    wait_until_sent(&mut reopened, "a.jpg");
+    let sent = std::fs::read(server_root.path().join("incoming/a.jpg")).unwrap();
+    let picture = cull_preview::decode_jpeg(&sent, None).unwrap();
+    assert_eq!(picture.width.max(picture.height), 24);
+}
+
+#[test]
+fn a_job_whose_source_photo_is_gone_comes_back_failed_with_the_reason() {
+    let account = "a-job-whose-source";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let address = address_nobody_listens_on();
+    let mut app = open(&folder);
+    enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
+    wait_until_the_queue_file_lists(&mut app, &["a.jpg"]);
+
+    let reopened = restart_after(app, || {
+        std::fs::remove_file(folder.path().join("a.jpg")).unwrap();
+    });
+
+    let job = job_named(&reopened, "a.jpg");
+    assert_eq!(job.phase, UploadPhase::Failed);
+    assert_eq!(job.failure.as_deref(), Some("source file missing"));
+}
+
+#[test]
+fn a_corrupt_queue_file_starts_empty_with_a_toast_and_is_kept_as_bad() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join(QUEUE_FILE),
+        "[[job]\nthis is not a queue",
+    )
+    .unwrap();
+
+    let app = synthetic_with_config(5, config);
+
+    assert!(app.state().uploads.jobs().is_empty());
+    assert!(app.shows_text("Upload queue could not be read"));
+    assert!(!app.config_file(QUEUE_FILE).exists());
+    assert_eq!(
+        std::fs::read_to_string(app.config_file("upload-queue.toml.bad")).unwrap(),
+        "[[job]\nthis is not a queue"
+    );
+}
+
+#[test]
+fn marks_come_back_after_a_restart_including_sent() {
+    let account = "marks-come-back-after";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let good_root = tempfile::tempdir().unwrap();
+    let good = server_that_wants_the_password(good_root.path(), "127.0.0.1:0".parse().unwrap());
+    let refusing_root = tempfile::tempdir().unwrap();
+    let refusing = ScriptedFtpServer::spawn(
+        refusing_root.path(),
+        ServerBehavior {
+            refuse_login: true,
+            ..ServerBehavior::default()
+        },
+    );
+    let unreachable = address_nobody_listens_on();
+    let mut app = open(&folder);
+    enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (good.address, account));
+    wait_until_sent(&mut app, "a.jpg");
+    enqueue_as_it_is(&mut app, folder.path(), "b.jpg", (unreachable, account));
+    enqueue_as_it_is(
+        &mut app,
+        folder.path(),
+        "c.jpg",
+        (refusing.address, account),
+    );
+    app.wait_until("c fails", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.file_name == "c.jpg" && job.phase == UploadPhase::Failed)
+    });
+    wait_until_the_queue_file_lists(&mut app, &["b.jpg", "c.jpg", "login refused"]);
+
+    let reopened = restart_after(app, || {});
+
+    let uploads = &reopened.state().uploads;
+    assert_eq!(
+        uploads.mark_of(&photo_path(&reopened, "a.jpg")),
+        Some(UploadMark::Sent)
+    );
+    assert_eq!(
+        uploads.mark_of(&photo_path(&reopened, "b.jpg")),
+        Some(UploadMark::Sending)
+    );
+    assert_eq!(
+        uploads.mark_of(&photo_path(&reopened, "c.jpg")),
+        Some(UploadMark::Failed)
+    );
+    assert_eq!(listed_names(&reopened), ["b.jpg", "c.jpg"]);
+}
+
+#[test]
+fn cancelling_one_job_after_a_restart_leaves_the_others_queued() {
+    let account = "cancelling-one-job-after";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let address = address_nobody_listens_on();
+    let mut app = open(&folder);
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        enqueue_as_it_is(&mut app, folder.path(), name, (address, account));
+    }
+    wait_until_the_queue_file_lists(&mut app, &["a.jpg", "b.jpg", "c.jpg"]);
+    let mut reopened = restart_after(app, || {});
+    assert_eq!(listed_names(&reopened), ["a.jpg", "b.jpg", "c.jpg"]);
+
+    let middle = job_named(&reopened, "b.jpg").job;
+    reopened.click("nav-uploads");
+    reopened.click(&format!("job{}-cancel", middle.0));
+
+    reopened.wait_until("b is canceled", |state| {
+        state
+            .uploads
+            .view_of(middle)
+            .is_some_and(|view| view.phase == UploadPhase::Canceled)
+    });
+    for name in ["a.jpg", "c.jpg"] {
+        assert!(!job_named(&reopened, name).phase.is_finished(), "{name}");
+    }
+    let path = queue_file_of(&reopened);
+    reopened.wait_until("the queue file drops b", move |_| {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        text.contains("a.jpg") && text.contains("c.jpg") && !text.contains("b.jpg")
+    });
+}
+
+#[test]
+fn finished_jobs_are_not_restored_and_sent_marks_stay_capped() {
+    let account = "finished-jobs-are-not";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = server_that_wants_the_password(server_root.path(), "127.0.0.1:0".parse().unwrap());
+    let mut app = open(&folder);
+    enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (server.address, account));
+    wait_until_sent(&mut app, "a.jpg");
+
+    let reopened = restart_after(app, || {});
+
+    assert!(reopened.state().uploads.jobs().is_empty());
+    let saved = queue_file::load(&queue_file_of(&reopened))
+        .unwrap()
+        .unwrap();
+    assert!(saved.jobs.is_empty());
+    assert_eq!(saved.sent.len(), 1);
+    assert_eq!(saved.sent[0].destination, "agency");
+}
+
+#[test]
+fn a_problem_shown_while_uploads_restore_still_reaches_the_diagnostics() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(config.path().join(QUEUE_FILE), "not a queue [").unwrap();
+    let mut app = synthetic_with_config(5, config);
+    app.runtime.update(|state, _| {
+        state.show_failure(Problem::new("Another problem", "with details"));
+    });
+
+    let text = app.state().diagnostics_text();
+
+    assert!(text.contains("Upload queue could not be read"), "{text}");
+    assert!(text.contains("Another problem"));
+}

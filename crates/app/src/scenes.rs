@@ -65,6 +65,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("upload-dialog", show_upload_dialog),
     ("upload-watermark", show_upload_watermark),
     ("uploads", show_uploads_mid_send),
+    ("uploads-restored", show_uploads_after_a_restart),
+    ("general", show_general_settings),
+    ("crash", show_crash_notice),
     ("copy-fields", show_copy_field_picker),
     ("template-picker", show_template_picker),
     ("template-editor", show_template_editor),
@@ -744,6 +747,47 @@ fn show_uploads_mid_send(state: &mut State) {
         state.uploads.set_mark(photo, mark);
     }
     state.uploads_panel_open = true;
+}
+
+fn show_uploads_after_a_restart(state: &mut State) {
+    mark_the_first_photos(state);
+    state.uploads.jobs = vec![
+        sample_upload_job(
+            0,
+            "DSC_8334-0002.NEF",
+            UploadPhase::Failed,
+            0.0,
+            Some("source file missing"),
+        ),
+        sample_upload_job(1, "DSC_8335.NEF", UploadPhase::Queued, 0.0, None),
+        sample_upload_job(2, "DSC_8336.NEF", UploadPhase::Queued, 0.0, None),
+        sample_upload_job(3, "DSC_8337.NEF", UploadPhase::Queued, 0.0, None),
+    ];
+    for (image, mark) in [
+        (1, UploadMark::Sent),
+        (2, UploadMark::Sent),
+        (3, UploadMark::Sent),
+        (4, UploadMark::Sending),
+        (5, UploadMark::Sending),
+        (6, UploadMark::Sending),
+        (7, UploadMark::Failed),
+    ] {
+        let photo = state.records[image].path.clone();
+        state.uploads.set_mark(photo, mark);
+    }
+    state.uploads_panel_open = true;
+}
+
+fn show_general_settings(state: &mut State) {
+    state.open_settings(SettingsTab::General);
+}
+
+fn show_crash_notice(state: &mut State) {
+    mark_the_first_photos(state);
+    state.show_unannounced_crash(
+        "Cull crash log\nMessage: index out of bounds\nLocation: crates/app/src/state/grid.rs:88:9"
+            .to_owned(),
+    );
 }
 
 fn sample_upload_job(

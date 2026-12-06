@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use cull_core::{ImageRecord, MetadataFields, Orientation};
 use cull_meta::{expand_variables, read_photo_metadata};
 use cull_preview::{NefFile, RgbaImage, decode_jpeg, orient};
-use cull_transfer::{IfExists, ResolvedDestination, UploadEvent};
+use cull_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
 use crate::facts::{is_jpeg, jpeg_exif};
@@ -39,12 +39,13 @@ impl NoticeSink {
 
 pub(crate) enum WorkNotice {
     Queue(UploadEvent),
-    Prepared(PreparedUpload),
+    Prepared(Box<PreparedUpload>),
     PrepareFailed {
         photo: PathBuf,
         file_name: String,
         reason: String,
         target: UploadTarget,
+        reuse: Option<JobId>,
     },
     ConnectionTested {
         preset: String,
@@ -73,10 +74,11 @@ pub(crate) struct UploadTarget {
 pub(crate) struct PreparedUpload {
     pub(crate) photo: PathBuf,
     pub(crate) target: UploadTarget,
+    pub(crate) planned: PlannedFile,
     pub(crate) local_path: PathBuf,
     pub(crate) is_temporary: bool,
-    pub(crate) remote_file_name: String,
     pub(crate) copy_folder: Option<PathBuf>,
+    pub(crate) reuse: Option<JobId>,
 }
 
 pub(crate) struct PrepareUpload {
@@ -84,6 +86,7 @@ pub(crate) struct PrepareUpload {
     pub(crate) planned: PlannedFile,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) target: UploadTarget,
+    pub(crate) reuse: Option<JobId>,
 }
 
 pub(crate) struct ExportEntry {
@@ -118,19 +121,21 @@ pub(crate) fn start_prepare_worker(
 fn prepare_each(requests: Receiver<PrepareUpload>, sink: NoticeSink) {
     for request in requests {
         match prepare_file(&request.planned) {
-            Ok(prepared) => sink.deliver(WorkNotice::Prepared(PreparedUpload {
+            Ok(prepared) => sink.deliver(WorkNotice::Prepared(Box::new(PreparedUpload {
                 photo: request.photo,
                 target: request.target,
+                planned: request.planned,
                 local_path: prepared.local_path,
                 is_temporary: prepared.is_temporary,
-                remote_file_name: request.planned.remote_file_name,
                 copy_folder: request.copy_folder,
-            })),
+                reuse: request.reuse,
+            }))),
             Err(failure) => sink.deliver(WorkNotice::PrepareFailed {
                 photo: request.photo,
                 file_name: request.planned.remote_file_name,
                 reason: failure.to_string(),
                 target: request.target,
+                reuse: request.reuse,
             }),
         }
     }
