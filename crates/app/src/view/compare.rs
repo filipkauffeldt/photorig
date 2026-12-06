@@ -74,7 +74,7 @@ fn pane_caption(state: &State, index: usize, record: &ImageRecord, active: bool)
             text(state.image_name(index))
                 .font(type_::MONO)
                 .color(ink)
-                .truncate(),
+                .truncate_head(),
         )
         .child(spacer())
         .children((record.rating.0 > 0).then(|| rating_stars(record.rating.0)))
