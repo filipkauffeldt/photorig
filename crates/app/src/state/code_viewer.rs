@@ -56,6 +56,11 @@ impl State {
         true
     }
 
+    pub(crate) fn code_viewer_keeps_the_draft_of(&self, field: Field) -> bool {
+        let opened_from_it = self.code_viewer.paste_into == Some(field);
+        field == Field::Keywords && self.overlay == Overlay::CodeViewer && opened_from_it
+    }
+
     pub(crate) fn code_sections_shown(&self) -> Vec<CodeSection> {
         code_sections(&self.codes, &self.code_viewer.search.text)
     }
@@ -113,10 +118,8 @@ impl State {
         }
     }
 
-    pub(crate) fn close_code_replacements(&mut self) {
-        let target = self.code_viewer.paste_into;
-        self.close_overlay();
-        if let Some(field) = target {
+    pub(super) fn return_focus_from_code_viewer(&mut self) {
+        if let Some(field) = self.code_viewer.paste_into {
             self.inspector.editor_mut(field).text.focused = true;
         }
     }

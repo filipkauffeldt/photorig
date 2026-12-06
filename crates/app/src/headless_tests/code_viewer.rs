@@ -472,3 +472,102 @@ fn the_code_column_fits_a_long_code_and_stays_narrow_for_short_ones() {
     let long_column = element(&app, &code_cell_key(1, 0)).rect[2];
     assert!(short_column < long_column);
 }
+
+fn keyword_draft(app: &Harness) -> String {
+    app.state()
+        .inspector
+        .editor(Field::Keywords)
+        .text
+        .text
+        .clone()
+}
+
+fn keywords(app: &Harness) -> Vec<String> {
+    app.state().current_fields().unwrap().keywords.clone()
+}
+
+fn start_typing_a_keyword(app: &mut Harness, text: &str, caret: usize) {
+    app.command_key('k');
+    app.type_text(text);
+    app.runtime
+        .state
+        .inspector
+        .editor_mut(Field::Keywords)
+        .text
+        .set_selection(caret, caret);
+}
+
+#[test]
+fn half_typed_keyword_text_survives_opening_the_window_and_the_paste_lands_at_the_caret() {
+    let (mut app, _files) = app_with_codes();
+    let keywords_before = keywords(&app);
+    start_typing_a_keyword(&mut app, "Hello world", 5);
+
+    show_codes(&mut app);
+    assert_eq!(keywords(&app), keywords_before);
+    assert_eq!(keyword_draft(&app), "Hello world");
+    app.press(Key::Right);
+    app.press(Key::Enter);
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(keywords(&app), keywords_before);
+    assert_eq!(keyword_draft(&app), "HelloFCE world");
+    let editor = &app.state().inspector.editor(Field::Keywords).text;
+    assert_eq!(editor.range(), (8, 8));
+    assert_eq!(app.state().focused_field(), Some(Field::Keywords));
+    app.press(Key::Enter);
+    assert_eq!(
+        keywords(&app).last().map(String::as_str),
+        Some("HelloFCE world")
+    );
+}
+
+#[test]
+fn a_double_click_pastes_into_the_keyword_draft_replacing_its_selection() {
+    let (mut app, _files) = app_with_codes();
+    start_typing_a_keyword(&mut app, "Hi you", 3);
+    app.runtime
+        .state
+        .inspector
+        .editor_mut(Field::Keywords)
+        .text
+        .set_selection(3, 6);
+    show_codes(&mut app);
+
+    app.click("code-cell-1-3");
+    app.click("code-cell-1-3");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(keyword_draft(&app), "Hi Jane Doe");
+    assert_eq!(app.state().focused_field(), Some(Field::Keywords));
+}
+
+#[test]
+fn escape_keeps_the_keyword_draft() {
+    let (mut app, _files) = app_with_codes();
+    let keywords_before = keywords(&app);
+    start_typing_a_keyword(&mut app, "half typ", 8);
+
+    show_codes(&mut app);
+    app.press(Key::Escape);
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(keyword_draft(&app), "half typ");
+    assert_eq!(keywords(&app), keywords_before);
+    assert_eq!(app.state().focused_field(), Some(Field::Keywords));
+}
+
+#[test]
+fn closing_with_the_cross_keeps_the_keyword_draft_and_returns_to_it() {
+    let (mut app, _files) = app_with_codes();
+    let keywords_before = keywords(&app);
+    start_typing_a_keyword(&mut app, "half typ", 8);
+    show_codes(&mut app);
+
+    app.click("close-codes");
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert_eq!(keyword_draft(&app), "half typ");
+    assert_eq!(keywords(&app), keywords_before);
+    assert_eq!(app.state().focused_field(), Some(Field::Keywords));
+}

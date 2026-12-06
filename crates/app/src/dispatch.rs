@@ -253,14 +253,14 @@ fn enter_belongs_to_the_find_dialog(transaction: &Tx) -> bool {
 fn dispatch_to_code_viewer(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     let plain = event.mods == Mods::default();
     match event.key {
-        Key::Escape => state.close_code_replacements(),
+        Key::Escape => state.close_overlay(),
         Key::Enter if plain => state.paste_selected_code_cell(transaction),
         Key::Up if plain => state.move_code_selection(CodeStep::Up, transaction),
         Key::Down if plain => state.move_code_selection(CodeStep::Down, transaction),
         Key::Left if plain => state.move_code_selection(CodeStep::Left, transaction),
         Key::Right if plain => state.move_code_selection(CodeStep::Right, transaction),
         _ if state.keys.action(event, transaction) == Some(Action::ShowCodeReplacements) => {
-            state.close_code_replacements();
+            state.close_overlay();
         }
         _ => return false,
     }
