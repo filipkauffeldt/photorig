@@ -363,3 +363,34 @@ fn the_icon_turns_once_for_every_refresh() {
 
     assert_eq!(app.state().refresh_turns(), before + 2);
 }
+
+#[test]
+fn the_icon_turns_on_screen_for_f5_as_it_does_for_a_click() {
+    let folder = photo_folder(PHOTOS);
+    let mut app = open(&folder);
+    app.press(Key::Function(5));
+    let turning_after_f5 = app.runtime.frame(1.0 / 60.0);
+    app.wait_for_the_refresh();
+    for _ in 0..120 {
+        app.runtime.frame(1.0 / 60.0);
+    }
+
+    app.click("refresh-folder");
+    let turning_after_a_click = app.runtime.frame(1.0 / 60.0);
+
+    assert!(turning_after_a_click);
+    assert!(turning_after_f5);
+}
+
+#[test]
+fn the_window_goes_idle_once_the_icon_has_turned() {
+    let folder = photo_folder(PHOTOS);
+    let mut app = open(&folder);
+    app.refresh_with_f5();
+
+    for _ in 0..120 {
+        app.runtime.frame(1.0 / 60.0);
+    }
+
+    assert!(!app.runtime.frame(1.0 / 60.0));
+}
