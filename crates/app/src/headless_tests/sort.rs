@@ -415,3 +415,33 @@ fn the_sort_chosen_in_settings_is_the_one_the_menu_checks() {
 
     assert_eq!(items_with_a_check(&app), ["sort-label"]);
 }
+
+#[test]
+fn the_settings_sort_choice_shows_every_name_whole() {
+    let mut app = synthetic(12);
+    app.command_key(',');
+
+    for sort in SortOrder::ALL {
+        let label = app
+            .runtime
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.role == "radio" && element.label.as_deref() == Some(sort.name())
+            })
+            .unwrap_or_else(|| panic!("no choice {}", sort.name()));
+        let dialog = rect_of(&app, "settings");
+
+        assert!(
+            label.rect[0] + label.rect[2] <= dialog[0] + dialog[2],
+            "{}",
+            sort.name()
+        );
+        let text_cut = app
+            .runtime
+            .elements()
+            .into_iter()
+            .any(|element| element.text.as_deref() == Some(sort.name()) && element.text_cut);
+        assert!(!text_cut, "{}", sort.name());
+    }
+}

@@ -17,7 +17,7 @@ pub(super) fn general_settings(state: &State) -> El {
             "Show focus point",
             show_focus_point_switch(state),
         ))
-        .child(setting_row("Sort", sort_choice(state)))
+        .child(sort_setting(state))
         .child(setting_row("Version", version_text()))
         .child(setting_row("Diagnostics", copy_diagnostics_button()))
 }
@@ -77,6 +77,14 @@ fn auto_advance_switch(state: &State) -> El {
         .key("auto-advance-switch")
 }
 
+fn sort_setting(state: &State) -> El {
+    col()
+        .w_full()
+        .gap(space::M)
+        .child(text("Sort").font(type_::BODY).color(colors().muted))
+        .child(sort_choice(state))
+}
+
 fn sort_choice(state: &State) -> El {
     let selected = SortOrder::ALL
         .iter()
@@ -84,7 +92,7 @@ fn sort_choice(state: &State) -> El {
     let names = SortOrder::ALL.map(SortOrder::name);
     SegmentedControl::new(&names, selected)
         .label("Sort")
-        .fit()
+        .width(None)
         .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
             transaction.instant();
             if let Some(&sort) = SortOrder::ALL.get(picked) {
