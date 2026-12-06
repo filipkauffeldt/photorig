@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, OnceLock};
 
@@ -20,6 +21,7 @@ pub(crate) struct ScannedPhoto {
 pub(crate) struct MarkScan {
     found: Receiver<ScannedPhoto>,
     waker: Arc<OnceLock<Waker>>,
+    finished: Arc<AtomicBool>,
 }
 
 impl MarkScan {
@@ -27,30 +29,56 @@ impl MarkScan {
         let (sender, found) = mpsc::channel();
         let waker = Arc::new(OnceLock::<Waker>::new());
         let wake = waker.clone();
+        let finished = Arc::new(AtomicBool::new(false));
+        let announce_finish = finished.clone();
         std::thread::Builder::new()
             .name("mark-scan".into())
             .spawn(move || {
-                for (photo, path) in photos {
-                    let Some(scanned) = scan_sidecar(photo, &path) else {
-                        continue;
-                    };
-                    if sender.send(scanned).is_err() {
-                        return;
-                    }
-                    if let Some(wake) = wake.get() {
-                        wake();
-                    }
+                send_each_scanned_photo(photos, &sender, &wake);
+                announce_finish.store(true, Ordering::Release);
+                if let Some(wake) = wake.get() {
+                    wake();
                 }
             })?;
-        Ok(Self { found, waker })
+        Ok(Self {
+            found,
+            waker,
+            finished,
+        })
+    }
+
+    pub(crate) fn has_found_everything(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
     }
 
     pub(crate) fn wake_through(&self, waker: Waker) {
-        self.waker.set(waker).ok();
+        let missed_the_end = self.has_found_everything();
+        self.waker.set(waker.clone()).ok();
+        if missed_the_end {
+            waker();
+        }
     }
 
     pub(crate) fn take_found(&self) -> Vec<ScannedPhoto> {
         self.found.try_iter().collect()
+    }
+}
+
+fn send_each_scanned_photo(
+    photos: Vec<(ImageId, PathBuf)>,
+    sender: &mpsc::Sender<ScannedPhoto>,
+    waker: &OnceLock<Waker>,
+) {
+    for (photo, path) in photos {
+        let Some(scanned) = scan_sidecar(photo, &path) else {
+            continue;
+        };
+        if sender.send(scanned).is_err() {
+            return;
+        }
+        if let Some(wake) = waker.get() {
+            wake();
+        }
     }
 }
 

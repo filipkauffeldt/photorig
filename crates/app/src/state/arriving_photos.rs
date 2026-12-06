@@ -117,7 +117,7 @@ impl State {
         }
     }
 
-    fn index_of_path(&self, path: &Path) -> Option<usize> {
+    pub(super) fn index_of_path(&self, path: &Path) -> Option<usize> {
         (0..self.records.len())
             .find(|&index| !self.placeholders.contains(index) && self.records[index].path == path)
     }

@@ -126,6 +126,7 @@ impl State {
             .map(|open| self.folders_to_open_after_closing(Some(open)));
         for folder in closed {
             self.settings.forget_folder(folder);
+            self.forget_view_of(folder);
         }
         self.save_settings();
         self.refresh_recent_folders();
@@ -173,6 +174,7 @@ impl State {
     }
 
     fn show_photos(&mut self, items: &Arc<[Item]>, folder: Folder, transaction: &mut Tx) {
+        self.remember_view_of_the_open_folder();
         self.forget_metadata_of_the_open_folder();
         self.replace_photos(items);
         self.folder = folder;
@@ -181,6 +183,7 @@ impl State {
         self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
+        self.restore_view_of_the_open_folder(transaction);
     }
 
     fn read_metadata_of_the_new_photos(&mut self) {
@@ -198,6 +201,11 @@ impl State {
             loader.set_waker(waker.clone());
         }
         self.loader = Arc::new(loader);
+        self.facts_awaited = items
+            .iter()
+            .filter(|item| is_read_from_a_file(item))
+            .count();
+        self.pending_view = None;
         self.records = unculled_records(items);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
@@ -214,4 +222,8 @@ impl State {
         self.grid.visible_positions = 0..0;
         self.start_at_first_photo();
     }
+}
+
+fn is_read_from_a_file(item: &Item) -> bool {
+    matches!(item, Item::File { .. })
 }

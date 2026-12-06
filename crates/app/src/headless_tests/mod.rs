@@ -9,6 +9,7 @@ mod drag_out;
 mod empty_library;
 mod filters;
 mod folder_nesting;
+mod folder_state;
 mod folder_switcher;
 mod folders;
 #[path = "ftp_server.rs"]
