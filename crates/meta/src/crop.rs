@@ -210,6 +210,94 @@ mod tests {
         assert_eq!(metadata.crop, Some(expected_crop()));
     }
 
+    const PHOTO_MECHANIC_CROPPED_SIDECAR: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 5.6.0">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/"
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+   xmp:Rating="0"
+   photomechanic:Tagged="True"
+   photomechanic:PMVersion="PM6"
+   photomechanic:CropImageWidth="5584"
+   photomechanic:CropImageHeight="3728"
+   crs:HasSettings="False"
+   crs:AlreadyApplied="False"
+   crs:HasCrop="True"
+   crs:CropLeft="0.209979"
+   crs:CropTop="0.157937"
+   crs:CropRight="0.758031"
+   crs:CropBottom="0.870410"
+   crs:CropAngle="0.000000"
+   crs:CropConstrainToWarp="0">
+   <dc:description>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">Cropped in Photo Mechanic</rdf:li>
+    </rdf:Alt>
+   </dc:description>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+    fn sidecar_names(folder: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.to_lowercase().ends_with(".xmp"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_photo_mechanic_crop_in_an_uppercase_sidecar_is_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = folder.path().join("ND5_0836.NEF");
+        std::fs::write(
+            folder.path().join("ND5_0836.XMP"),
+            PHOTO_MECHANIC_CROPPED_SIDECAR,
+        )
+        .unwrap();
+
+        let metadata = crate::read_photo_metadata(&raw).unwrap();
+
+        assert_eq!(
+            metadata.crop,
+            Some(Crop {
+                left: 0.209979,
+                top: 0.157937,
+                right: 0.758031,
+                bottom: 0.870410,
+                angle_degrees: 0.0,
+            })
+        );
+        assert_eq!(
+            metadata.fields.description.as_deref(),
+            Some("Cropped in Photo Mechanic")
+        );
+    }
+
+    #[test]
+    fn editing_writes_into_the_uppercase_sidecar_instead_of_adding_a_second_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = folder.path().join("ND5_0836.NEF");
+        std::fs::write(
+            folder.path().join("ND5_0836.XMP"),
+            PHOTO_MECHANIC_CROPPED_SIDECAR,
+        )
+        .unwrap();
+        let mut metadata = crate::read_photo_metadata(&raw).unwrap();
+        metadata.set_rating(cull_core::Rating(4));
+
+        crate::write_photo_metadata(&raw, &metadata).unwrap();
+
+        assert_eq!(sidecar_names(folder.path()), ["ND5_0836.XMP"]);
+        let reread = crate::read_photo_metadata(&raw).unwrap();
+        assert_eq!(reread.rating, cull_core::Rating(4));
+        assert!(reread.crop.is_some());
+    }
+
     #[test]
     fn a_sidecar_that_switched_the_crop_off_gives_none() {
         let folder = tempfile::tempdir().unwrap();
