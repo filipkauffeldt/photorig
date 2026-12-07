@@ -108,20 +108,8 @@ impl State {
     }
 
     fn remember_the_folder_views_of(&mut self, file: FolderViewsFile) {
-        let views = file
-            .folders
-            .into_iter()
-            .map(restored_view_of)
-            .filter(|view| is_on_disk(&view.folders))
-            .collect();
+        let views = file.folders.into_iter().map(restored_view_of).collect();
         self.folder_memory = FolderMemory::restored(views);
-    }
-}
-
-fn is_on_disk(folders: &ViewedFolders) -> bool {
-    match folders {
-        ViewedFolders::All => true,
-        ViewedFolders::These(set) => set.folders().iter().all(|folder| folder.is_dir()),
     }
 }
 

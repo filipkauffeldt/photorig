@@ -545,7 +545,7 @@ fn removing_a_folder_from_the_list_keeps_its_saved_state_across_a_restart() {
 }
 
 #[test]
-fn folders_that_are_gone_from_the_disk_are_pruned_at_start() {
+fn folders_that_are_gone_from_the_disk_keep_their_saved_state_at_start() {
     let kept = lettered_photo_folder("abc");
     let vanished = lettered_photo_folder("xyz");
     let mut app = open(&vanished);
@@ -565,7 +565,7 @@ fn folders_that_are_gone_from_the_disk_are_pruned_at_start() {
     reopened.quit();
 
     assert!(
-        !reopened
+        reopened
             .saved_folder_state()
             .contains(&*vanished_path.to_string_lossy())
     );
