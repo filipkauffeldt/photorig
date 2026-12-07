@@ -5,7 +5,7 @@ use rune_theme_opencode::icons;
 use super::{setting_row, unlabelled_row};
 use crate::metadata::{CaptionPreview, CaptionStartRule, RuleKind};
 use crate::state::{ProblemSource, State};
-use crate::theme::{self, colors, kit, size, space, type_};
+use crate::theme::{self, colors, kit, size, type_};
 use crate::view::problem::problem_line;
 
 const KINDS: [RuleKind; 2] = [RuleKind::Text, RuleKind::Pattern];
@@ -102,7 +102,6 @@ fn preview_row(preview: CaptionPreview) -> El {
     let caret = el()
         .w(size::PREVIEW_CARET.0)
         .h(size::PREVIEW_CARET.1)
-        .mx(space::XXS)
         .fill(colors().text);
     let rest = preview_text(preview.rest, "caption-start-rest")
         .grow(1.0)
