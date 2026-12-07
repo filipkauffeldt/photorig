@@ -18,12 +18,14 @@ the goal is a build the owner can test with real cards, not polish.
 
 Cameras that must work: **Nikon D5, Nikon Z6, Nikon D750**.
 
-Raw formats that open like NEF: **NEF, NRW, CR2, ARW, DNG, ORF, PEF, RW2 and SRW**. All of them
-are TIFF-based and carry an embedded JPEG preview; one raw reader in `cull-preview` handles them,
-with per-format code only where a format stores its preview or header differently (CR2 and DNG
-JPEG strips, DNG SubIFDs, the Olympus and Pentax maker notes, Panasonic's own TIFF magic and
-`JpgFromRaw` tag). Nikon-only extras (focus point, in-camera rating, the lens table) stay
-Nikon-only. Canon CR3 comes next; Fujifilm RAF is not planned.
+Raw formats that open like NEF: **NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RW2 and SRW**. All
+but CR3 are TIFF-based and carry an embedded JPEG preview; one raw reader in `cull-preview` handles
+them, with per-format code only where a format stores its preview or header differently (CR2 and
+DNG JPEG strips, DNG SubIFDs, the Olympus and Pentax maker notes, Panasonic's own TIFF magic and
+`JpgFromRaw` tag). CR3 is an ISO base media file: the same reader walks its boxes, reads the
+CMT1 and CMT2 TIFF blocks with the TIFF code, and takes the THMB thumbnail, the PRVW preview and
+the full-size JPEG of the first track. Nikon-only extras (focus point, in-camera rating, the lens
+table) stay Nikon-only. Fujifilm RAF is not planned.
 
 ## Decisions
 
@@ -317,7 +319,7 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 | Crate | Path | Owns |
 |---|---|---|
 | `cull-core` | `crates/core` | Shared types: `ImageRecord`, `IngestEvent`, `MetadataFields`, `Action`, `Keymap`. **Coordinator-owned.** |
-| `cull-preview` | `crates/preview` | Raw parsing (NEF, NRW, CR2, ARW, DNG, ORF, PEF, RW2, SRW), embedded JPEG extraction, scaled decode, thumbnail cache |
+| `cull-preview` | `crates/preview` | Raw parsing (NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RW2, SRW), embedded JPEG extraction, scaled decode, thumbnail cache |
 | `cull-meta` | `crates/meta` | XMP sidecars, IPTC-IIM, JPEG embedding, templates, variables, code replacement |
 | `cull-ingest` | `crates/ingest` | Card detection, per-card copy pipeline, backup, verify, ledger, rename |
 | `cull-transfer` | `crates/transfer` | FTP / FTPS / SFTP upload queue |
