@@ -82,6 +82,7 @@ fn dispatch_to_folder_switcher(state: &mut State, event: &KeyEvent, transaction:
         Some(Action::SwitchFolderBack) => {
             state.step_through_the_folder_switcher(SwitcherStep::Backward, transaction)
         }
+        Some(Action::CloseFolder) => state.close_the_selected_switcher_view(transaction),
         _ if event.key == Key::Escape => state.close_overlay(),
         _ if event.key == Key::Enter => state.switch_to_selected_folder(transaction),
         _ if event.key == Key::Delete => state.remove_selected_switcher_card(transaction),
