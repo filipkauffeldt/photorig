@@ -126,7 +126,7 @@ pub(super) fn decode_into(
 pub(super) fn screen_picture(item: &Item) -> Result<RgbaImage, AppError> {
     match item.preview()? {
         Some(preview) => Ok(preview),
-        None => decode::scaled_copy(&item.full()?, SCREEN_EDGE),
+        None => item.thumbnail(SCREEN_EDGE),
     }
 }
 
