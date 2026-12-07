@@ -44,6 +44,8 @@ pub(crate) enum AppError {
     UnknownMemoryScenario { name: String },
     #[error("the ingest scenario needs --card and --ingest-to")]
     NoIngestToMeasure,
+    #[error("the folder-switch scenario needs CULL_BENCH_SECOND_FOLDER")]
+    NoSecondFolderToMeasure,
     #[error("the wheel did not move the grid")]
     GridDidNotScroll,
     #[error("the GPU did not finish a frame: {reason}")]

@@ -223,7 +223,7 @@ fn switch_folders(harness: &mut Harness) -> Result<String, AppError> {
     show_the_grid(harness)?;
     harness.run_paced(180, |_, _| {})?;
     let Some(second) = std::env::var_os("CULL_BENCH_SECOND_FOLDER") else {
-        return Err(AppError::NoIngestToMeasure);
+        return Err(AppError::NoSecondFolderToMeasure);
     };
     let heap_in_the_first = rust_heap_usage();
     let second = std::path::PathBuf::from(second);
