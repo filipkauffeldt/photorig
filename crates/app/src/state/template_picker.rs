@@ -160,7 +160,10 @@ impl State {
             .templates
             .as_deref()
             .map(saved_templates_in)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|path| !self.settings.has_forgotten_template(path))
+            .collect::<Vec<_>>();
         let recent = self
             .settings
             .recent_templates

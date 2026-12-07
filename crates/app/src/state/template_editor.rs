@@ -130,6 +130,15 @@ impl State {
         self.template_editor.choices = choices;
     }
 
+    pub(crate) fn forget_template(&mut self, path: &Path) {
+        if self.template_editor.edits(path) {
+            return;
+        }
+        self.settings.forget_template(path);
+        self.save_settings();
+        self.list_templates_in_the_editor();
+    }
+
     pub(crate) fn switch_to_template(&mut self, step: EditorStep, transaction: &mut Tx) {
         let is_already_shown = matches!(&step, EditorStep::Open(path)
             if self.template_editor.edits(path));

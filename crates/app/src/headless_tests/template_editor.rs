@@ -532,3 +532,138 @@ fn a_template_that_cannot_be_read_does_not_open_the_editor() {
     assert_eq!(app.state().overlay, Overlay::TemplatePicker);
     assert!(app.shows_text("Unreadable template"));
 }
+
+fn forget_buttons(app: &Harness) -> Vec<String> {
+    app.runtime
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.key)
+        .filter(|key| key.starts_with("editor-forget"))
+        .collect()
+}
+
+fn listed_in_the_editor(app: &Harness) -> Vec<PathBuf> {
+    let choices = &app.state().template_editor.choices;
+    choices.iter().map(|choice| choice.path.clone()).collect()
+}
+
+fn listed_in_the_picker(app: &mut Harness) -> Vec<PathBuf> {
+    app.click("template-name");
+    let listed = app
+        .state()
+        .template_choices
+        .iter()
+        .map(|choice| choice.path.clone())
+        .collect();
+    app.press(Key::Escape);
+    listed
+}
+
+fn restart_with_photos(app: Harness) -> Harness {
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    synthetic_with_config(3, config)
+}
+
+fn new_template_from_the_picker(app: &mut Harness) {
+    app.click("template-name");
+    app.click("template-new");
+}
+
+fn browse_in_the_picker(app: &mut Harness, chosen: &Path) {
+    app.click("template-name");
+    app.click("template-browse-file");
+    app.runtime
+        .resolve_file_dialog(Some(chosen.to_owned()))
+        .unwrap();
+    app.settle();
+}
+
+#[test]
+fn the_cross_forgets_a_template_from_the_list_and_the_picker_until_a_restart_and_beyond() {
+    let mut app = synthetic(3);
+    let harbour = saved_template(&app, "harbour.toml", HARBOUR_TEMPLATE);
+    let caption = saved_template(&app, "caption.toml", CAPTION_TEMPLATE);
+    new_template_from_the_picker(&mut app);
+
+    app.click("editor-forget1");
+
+    assert_eq!(listed_in_the_editor(&app), std::slice::from_ref(&caption));
+    app.click("editor-close");
+    assert_eq!(
+        listed_in_the_picker(&mut app),
+        std::slice::from_ref(&caption)
+    );
+    let mut app = restart_with_photos(app);
+    assert_eq!(listed_in_the_picker(&mut app), [caption]);
+    assert!(harbour.is_file());
+}
+
+#[test]
+fn the_cross_does_not_open_the_template_it_forgets() {
+    let mut app = synthetic(3);
+    saved_template(&app, "harbour.toml", HARBOUR_TEMPLATE);
+    saved_template(&app, "caption.toml", CAPTION_TEMPLATE);
+    edit_from_picker(&mut app, 0);
+    let opened = app
+        .state()
+        .template_editor
+        .file
+        .as_ref()
+        .unwrap()
+        .path
+        .clone();
+
+    app.click("editor-forget1");
+
+    assert_eq!(app.state().overlay, Overlay::TemplateEditor);
+    assert!(app.state().template_editor.edits(&opened));
+    assert_eq!(listed_in_the_editor(&app), [opened]);
+}
+
+#[test]
+fn the_open_template_and_new_template_have_no_cross() {
+    let mut app = synthetic(3);
+    saved_template(&app, "harbour.toml", HARBOUR_TEMPLATE);
+    saved_template(&app, "caption.toml", CAPTION_TEMPLATE);
+
+    new_template_from_the_picker(&mut app);
+    assert_eq!(forget_buttons(&app), ["editor-forget0", "editor-forget1"]);
+    app.click("editor-template1");
+    assert_eq!(forget_buttons(&app), ["editor-forget0"]);
+}
+
+#[test]
+fn browsing_to_a_forgotten_template_brings_it_back() {
+    let mut app = synthetic(3);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let browsed = elsewhere.path().join("away.toml");
+    std::fs::write(&browsed, HARBOUR_TEMPLATE).unwrap();
+    let harbour = saved_template(&app, "harbour.toml", HARBOUR_TEMPLATE);
+    browse_in_the_picker(&mut app, &browsed);
+    new_template_from_the_picker(&mut app);
+
+    app.click("editor-forget0");
+    app.click("editor-forget0");
+    app.click("editor-close");
+    assert!(listed_in_the_picker(&mut app).is_empty());
+
+    browse_in_the_picker(&mut app, &harbour);
+    browse_in_the_picker(&mut app, &browsed);
+    assert_eq!(listed_in_the_picker(&mut app), [harbour, browsed]);
+}
+
+#[test]
+fn forgetting_the_active_template_leaves_it_active() {
+    let mut app = synthetic(3);
+    let harbour = saved_template(&app, "harbour.toml", HARBOUR_TEMPLATE);
+    let active = harbour.clone();
+    app.runtime
+        .update(move |state, _| state.set_metadata_template(Some(active)));
+    new_template_from_the_picker(&mut app);
+
+    app.click("editor-forget0");
+
+    assert!(listed_in_the_editor(&app).is_empty());
+    assert_eq!(app.state().settings.metadata_template, Some(harbour));
+}
