@@ -87,6 +87,7 @@ use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{FactsGate, FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
+use crate::memory_choices::HistogramSource;
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
 use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
@@ -222,6 +223,7 @@ pub(crate) struct State {
     mark_scan: Option<MarkScan>,
     pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
     histograms: HashMap<ImageId, Histogram>,
+    pub(crate) histogram_source: HistogramSource,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_panel_open: bool,
     pub(crate) upload_presets: PresetFile,
@@ -311,6 +313,7 @@ impl State {
             mark_scan: None,
             shooting_info: HashMap::new(),
             histograms: HashMap::new(),
+            histogram_source: HistogramSource::ShownPicture,
             uploads: Uploads::new(),
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),

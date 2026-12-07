@@ -89,6 +89,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     state.folder_opening = folder_opening;
     state.upload_presets = load_upload_presets(&state.config);
     state.loupe.prefetch = options.loupe_prefetch;
+    state.histogram_source = options.memory.histogram_source;
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
     }

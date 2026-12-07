@@ -200,10 +200,10 @@ impl Loader {
         self.shared.loupe.replace(requests);
     }
 
-    pub(crate) fn want_histogram(&self, index: usize) {
+    pub(crate) fn want_histogram(&self, index: usize, shown: Option<rune::Pixels>) {
         match self.decode_inline {
-            true => histograms::compute_into(&self.shared, index),
-            false => self.shared.histograms.want(index),
+            true => histograms::compute_into(&self.shared, index, shown.as_ref()),
+            false => self.shared.histograms.want(index, shown),
         }
     }
 
