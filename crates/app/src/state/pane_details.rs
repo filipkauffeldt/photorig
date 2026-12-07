@@ -66,7 +66,7 @@ impl State {
                     .get(&index)
                     .and_then(|image| image.detail)
                     .is_some_and(|held| held.contains(&region)),
-                LoupeResolution::Screen | LoupeResolution::Full => false,
+                LoupeResolution::Screen | LoupeResolution::Stage | LoupeResolution::Full => false,
             })
     }
 }

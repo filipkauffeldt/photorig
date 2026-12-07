@@ -163,7 +163,7 @@ fn single_view_replaces_a_histogram_taken_from_a_grid_thumbnail_with_one_from_it
     assert_eq!(from_the_grid.pixel_count(), thumbnail_pixels);
 
     app.type_text("e");
-    app.wait_for_the_full_picture();
+    app.wait_for_the_shown_picture();
     app.wait_until("the histogram from the screen picture", |state| {
         kept_histogram_of_cursor(state) != Some(from_the_grid.clone())
     });

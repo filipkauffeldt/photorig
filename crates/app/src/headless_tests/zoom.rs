@@ -87,7 +87,7 @@ fn single_view_once_decoded(
         ..Options::default()
     });
     app.type_text("e");
-    app.wait_for_the_full_picture();
+    app.wait_for_the_shown_picture();
     SingleView {
         app,
         _folder: folder,
@@ -385,7 +385,7 @@ fn the_next_photo_keeps_the_zoom_and_the_spot_in_the_frame_even_past_a_portrait(
     let mut app = single_view_of_decoded_photos();
     notch(&mut app, -120.0);
     notch(&mut app, -120.0);
-    app.wait_for_the_full_picture();
+    app.wait_for_the_shown_picture();
     app.type_text("z");
     app.type_text("+");
     trackpad_scroll(&mut app, 1500.0, -900.0);
@@ -393,12 +393,12 @@ fn the_next_photo_keeps_the_zoom_and_the_spot_in_the_frame_even_past_a_portrait(
     let looked_at = fraction_at(zoomed_rect(&app), middle);
 
     notch(&mut app, -120.0);
-    app.wait_for_the_full_picture();
+    app.wait_for_the_shown_picture();
     let portrait = zoomed_rect(&app);
     assert!(portrait[3] > portrait[2]);
     assert_within_a_pixel(point_of(portrait, looked_at), middle);
     notch(&mut app, -120.0);
-    app.wait_for_the_full_picture();
+    app.wait_for_the_shown_picture();
 
     assert_eq!(app.state().cursor, 4);
     assert_eq!(zoom_level(&app), Some(2.0));
@@ -499,9 +499,11 @@ fn zooming_past_the_screen_preview_draws_the_full_picture() {
     let drawn_width = |app: &Harness| app.state().zoomed_picture(1.0).unwrap().texture.size().0;
 
     app.type_text("+");
+    app.wait_for_the_shown_picture();
     assert_eq!(drawn_width(&app), SCREEN_WIDTH);
     app.type_text("z");
     app.type_text("z");
+    app.wait_for_the_shown_picture();
 
     assert_eq!(drawn_width(&app), LONG_EDGE);
 }

@@ -25,7 +25,17 @@ impl LoupeImage {
     pub(super) fn detail_requested(&self) -> Option<Region> {
         match self.resolution {
             LoupeResolution::Detail(region) => Some(region),
-            LoupeResolution::Screen | LoupeResolution::Full => None,
+            LoupeResolution::Screen | LoupeResolution::Stage | LoupeResolution::Full => None,
+        }
+    }
+
+    fn holds_what_it_asked_for(&self) -> bool {
+        match self.resolution {
+            LoupeResolution::Screen | LoupeResolution::Stage => self.textures.screen.size().0 > 0,
+            LoupeResolution::Full => self.textures.full.size().0 > 0,
+            LoupeResolution::Detail(region) => {
+                self.detail.is_some_and(|held| held.contains(&region))
+            }
         }
     }
 
@@ -44,6 +54,12 @@ fn must_release_full_pixels(held: LoupeResolution, wanted: LoupeResolution) -> b
         (LoupeResolution::Detail(_), LoupeResolution::Detail(_))
     );
     held != wanted && held != LoupeResolution::Screen && !keeps_showing_the_old_detail
+}
+
+fn must_decode(held: LoupeResolution, wanted: LoupeResolution) -> bool {
+    let keeps_the_screen_picture_of_the_full_one =
+        held == LoupeResolution::Full && wanted == LoupeResolution::Stage;
+    held != wanted && wanted != LoupeResolution::Screen && !keeps_the_screen_picture_of_the_full_one
 }
 
 pub(crate) struct Loupe {
@@ -94,6 +110,7 @@ impl Loupe {
 
 impl State {
     pub(super) fn load_loupe_window(&mut self) {
+        self.read_shooting_info_of(self.cursor);
         let wanted = self.photos_wanted_by_the_loupe();
         self.loupe
             .images
@@ -117,8 +134,30 @@ impl State {
             .window(position, self.order.len())
             .into_iter()
             .filter_map(|position| self.order.get(position))
-            .map(|index| (index, LoupeResolution::Full))
+            .map(|index| (index, self.single_view_resolution_of(index)))
             .collect()
+    }
+
+    fn single_view_resolution_of(&self, index: usize) -> LoupeResolution {
+        let is_zoomed_in_on = index == self.cursor && self.zoomed_level().is_some();
+        match is_zoomed_in_on {
+            true => LoupeResolution::Full,
+            false => LoupeResolution::Stage,
+        }
+    }
+
+    pub(crate) fn every_loupe_image_holds_what_it_asked_for(&self) -> bool {
+        self.loupe
+            .images
+            .values()
+            .all(LoupeImage::holds_what_it_asked_for)
+    }
+
+    pub(crate) fn current_photo_holds_what_it_asked_for(&self) -> bool {
+        self.loupe
+            .images
+            .get(&self.cursor)
+            .is_some_and(LoupeImage::holds_what_it_asked_for)
     }
 
     fn request_loupe_image(&mut self, index: usize, wanted: LoupeResolution) -> LoupeRequest {
@@ -133,7 +172,7 @@ impl State {
                 detail: None,
                 resolution: wanted,
             });
-        let needs_decoding = image.resolution != wanted && wanted != LoupeResolution::Screen;
+        let needs_decoding = must_decode(image.resolution, wanted);
         image.change_resolution(wanted);
         LoupeRequest {
             index,
@@ -191,7 +230,29 @@ mod tests {
     use rune::Tx;
 
     use crate::loader::Loader;
+    use crate::loader::tests::synthetic_items;
+    use crate::state::State;
     use crate::state::tests::five_column_state;
+
+    fn decoding_inline_on_photo(cursor: usize) -> State {
+        let mut state = five_column_state(10);
+        state.loader = Arc::new(Loader::new(synthetic_items(10), true));
+        state.select(cursor);
+        state
+    }
+
+    fn held_in_full(state: &State) -> Vec<usize> {
+        let mut held: Vec<usize> = (state.loupe.images.iter())
+            .filter(|(_, image)| image.textures.full.size().0 > 0)
+            .map(|(&index, _)| index)
+            .collect();
+        held.sort_unstable();
+        held
+    }
+
+    fn every_held_photo_shows_a_picture(state: &State) -> bool {
+        (state.loupe.images.values()).all(|image| image.textures.screen.size().0 > 0)
+    }
 
     #[test]
     fn holds_the_neighbours_with_the_travel_direction_first() {
@@ -227,5 +288,37 @@ mod tests {
         state.apply(Action::CloseLoupe, &mut Tx::default());
 
         assert!(state.loupe.images.is_empty());
+    }
+
+    #[test]
+    fn at_fit_no_photo_is_held_at_full_resolution() {
+        let mut state = decoding_inline_on_photo(5);
+
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+
+        assert_eq!(held_in_full(&state), Vec::<usize>::new());
+        assert!(every_held_photo_shows_a_picture(&state));
+    }
+
+    #[test]
+    fn zooming_in_decodes_only_the_current_photo_in_full() {
+        let mut state = decoding_inline_on_photo(5);
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+
+        state.apply(Action::ZoomToggle, &mut Tx::default());
+
+        assert_eq!(held_in_full(&state), [5]);
+    }
+
+    #[test]
+    fn zooming_back_to_fit_releases_the_full_picture() {
+        let mut state = decoding_inline_on_photo(5);
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+        state.apply(Action::ZoomToggle, &mut Tx::default());
+
+        state.apply(Action::ZoomToggle, &mut Tx::default());
+
+        assert_eq!(held_in_full(&state), Vec::<usize>::new());
+        assert!(every_held_photo_shows_a_picture(&state));
     }
 }

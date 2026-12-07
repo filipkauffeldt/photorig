@@ -35,11 +35,17 @@ fn report_single_view_zoomed(harness: &mut Harness) -> Result<(), AppError> {
     harness.jump_to(PHOTO_WITH_NEIGHBOURS_ON_BOTH_SIDES);
     harness.press(Key::Text("e".into()));
     harness.render_frame()?;
-    harness.wait_until("the single view's neighbours", every_loupe_image_is_full)?;
+    harness.wait_until(
+        "the single view's neighbours",
+        State::every_loupe_image_holds_what_it_asked_for,
+    )?;
     let peak_from_the_grid = start_measuring_the_zoom();
     harness.press(Key::Text("z".into()));
     harness.render_frame()?;
-    harness.wait_until("the single view's neighbours", every_loupe_image_is_full)?;
+    harness.wait_until(
+        "the single view's neighbours",
+        State::every_loupe_image_holds_what_it_asked_for,
+    )?;
     print_row(harness, "single view", &before, peak_from_the_grid);
     Ok(())
 }
@@ -86,14 +92,6 @@ fn every_loupe_image_has_a_preview(state: &State) -> bool {
         .images
         .values()
         .all(|image| image.textures.screen.size().0 > 0)
-}
-
-fn every_loupe_image_is_full(state: &State) -> bool {
-    state
-        .loupe
-        .images
-        .values()
-        .all(|image| image.full_size.is_some())
 }
 
 fn print_row(harness: &Harness, view: &str, before: &str, peak_before_zooming: u64) {

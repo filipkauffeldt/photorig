@@ -205,14 +205,11 @@ impl Harness {
         });
     }
 
-    fn wait_for_the_full_picture(&mut self) {
-        self.wait_until("the full picture", |state| {
-            state
-                .loupe
-                .images
-                .get(&state.cursor)
-                .is_some_and(|image| image.full_size.is_some())
-        });
+    fn wait_for_the_shown_picture(&mut self) {
+        self.wait_until(
+            "the shown picture",
+            State::current_photo_holds_what_it_asked_for,
+        );
         self.runtime.update(|_, transaction| transaction.instant());
         self.settle();
     }
