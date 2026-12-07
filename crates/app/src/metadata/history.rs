@@ -4,6 +4,8 @@ use cull_meta::fields;
 use super::edited_photos::Marks;
 use super::field::changed_fields;
 
+pub(crate) const KEPT_UNDO_STEPS: usize = 128;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StepId(u64);
 
@@ -49,19 +51,6 @@ pub(crate) struct Step {
     pub(crate) changes: Vec<PhotoChange>,
 }
 
-impl Step {
-    fn touches(&self, photo: ImageId) -> bool {
-        self.changes.iter().any(|change| change.photo == photo)
-    }
-
-    fn shares_a_photo_with(&self, other: &Step) -> bool {
-        other
-            .changes
-            .iter()
-            .any(|change| self.touches(change.photo))
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct History {
     done: Vec<Step>,
@@ -77,14 +66,16 @@ impl History {
             changes,
         };
         let id = step.id;
-        self.undone
-            .retain(|undone| !undone.shares_a_photo_with(&step));
+        self.undone.clear();
         self.done.push(step);
+        if self.done.len() > KEPT_UNDO_STEPS {
+            self.done.remove(0);
+        }
         id
     }
 
-    pub(crate) fn undo_latest_on(&mut self, photo: ImageId) -> Option<Step> {
-        let position = self.done.iter().rposition(|step| step.touches(photo))?;
+    pub(crate) fn undo_latest(&mut self) -> Option<Step> {
+        let position = self.done.len().checked_sub(1)?;
         Some(move_step(&mut self.done, position, &mut self.undone))
     }
 
@@ -93,8 +84,8 @@ impl History {
         Some(move_step(&mut self.done, position, &mut self.undone))
     }
 
-    pub(crate) fn redo_latest_on(&mut self, photo: ImageId) -> Option<Step> {
-        let position = self.undone.iter().rposition(|step| step.touches(photo))?;
+    pub(crate) fn redo_latest(&mut self) -> Option<Step> {
+        let position = self.undone.len().checked_sub(1)?;
         Some(move_step(&mut self.undone, position, &mut self.done))
     }
 }

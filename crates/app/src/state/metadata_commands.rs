@@ -114,19 +114,13 @@ impl State {
 
     fn undo_metadata(&mut self) -> bool {
         self.commit_typing();
-        let Some(photo) = self.current_photo() else {
-            return false;
-        };
-        let undone = self.metadata.undo_latest_on(photo);
+        let undone = self.metadata.undo_latest().is_some();
         self.refresh_after_history_change(undone)
     }
 
     fn redo_metadata(&mut self) -> bool {
         self.commit_typing();
-        let Some(photo) = self.current_photo() else {
-            return false;
-        };
-        let redone = self.metadata.redo_latest_on(photo);
+        let redone = self.metadata.redo_latest().is_some();
         self.refresh_after_history_change(redone)
     }
 
@@ -137,7 +131,7 @@ impl State {
         self.commit_typing();
         match target {
             UndoTarget::Metadata(step) => {
-                let undone = self.metadata.undo_step(step);
+                let undone = self.metadata.undo_step(step).is_some();
                 self.refresh_after_history_change(undone);
             }
             UndoTarget::FileOperation => {

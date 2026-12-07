@@ -182,15 +182,15 @@ fn undo_and_redo_restore_the_jpeg_along_with_the_raw() {
     pair.photos.write(vec![(PHOTO, in_city("Bonn"))]);
     pair.photos.write(vec![(PHOTO, in_city("Kiel"))]);
 
-    pair.photos.undo_latest_on(PHOTO);
+    pair.photos.undo_latest();
     assert_eq!(pair.companion_fields().city.as_deref(), Some("Bonn"));
     assert_eq!(pair.companion_iptc().city.as_deref(), Some("Bonn"));
 
-    pair.photos.undo_latest_on(PHOTO);
+    pair.photos.undo_latest();
     assert_eq!(pair.companion_fields().city, None);
     assert_eq!(pair.companion_iptc().city, None);
 
-    pair.photos.redo_latest_on(PHOTO);
+    pair.photos.redo_latest();
     assert_eq!(pair.companion_fields().city.as_deref(), Some("Bonn"));
 }
 

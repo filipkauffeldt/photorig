@@ -292,25 +292,22 @@ impl EditedPhotos {
         })
     }
 
-    pub(crate) fn undo_latest_on(&mut self, photo: ImageId) -> bool {
-        let step = self.history.undo_latest_on(photo);
-        self.revert(step)
+    pub(crate) fn undo_latest(&mut self) -> Option<Step> {
+        let step = self.history.undo_latest()?;
+        self.replay(&step, Direction::Backward);
+        Some(step)
     }
 
-    pub(crate) fn undo_step(&mut self, id: StepId) -> bool {
-        let step = self.history.undo_step(id);
-        self.revert(step)
+    pub(crate) fn undo_step(&mut self, id: StepId) -> Option<Step> {
+        let step = self.history.undo_step(id)?;
+        self.replay(&step, Direction::Backward);
+        Some(step)
     }
 
-    pub(crate) fn redo_latest_on(&mut self, photo: ImageId) -> bool {
-        let Some(step) = self.history.redo_latest_on(photo) else {
-            return false;
-        };
-        for change in &step.changes {
-            self.restore_side(change, Direction::Forward);
-            self.replace_and_save(change.photo, &change.before, &change.after);
-        }
-        true
+    pub(crate) fn redo_latest(&mut self) -> Option<Step> {
+        let step = self.history.redo_latest()?;
+        self.replay(&step, Direction::Forward);
+        Some(step)
     }
 
     pub(crate) fn take_save_failures(&mut self) -> Vec<MetadataError> {
@@ -333,15 +330,15 @@ impl EditedPhotos {
         self.store.wait_for_saves();
     }
 
-    fn revert(&mut self, step: Option<Step>) -> bool {
-        let Some(step) = step else {
-            return false;
-        };
+    fn replay(&mut self, step: &Step, direction: Direction) {
         for change in &step.changes {
-            self.restore_side(change, Direction::Backward);
-            self.replace_and_save(change.photo, &change.after, &change.before);
+            self.restore_side(change, direction);
+            let (expected, replacement) = direction.pick(&change.after, &change.before);
+            if let Some(current) = self.unsaved_fields_mut(change.photo) {
+                replace_where_unchanged(current, expected, replacement);
+            }
+            self.save(change.photo);
         }
-        true
     }
 
     fn restore_side(&mut self, change: &PhotoChange, direction: Direction) {
@@ -385,18 +382,6 @@ impl EditedPhotos {
             after: write.fields,
             side,
         })
-    }
-
-    fn replace_and_save(
-        &mut self,
-        photo: ImageId,
-        expected: &MetadataFields,
-        replacement: &MetadataFields,
-    ) {
-        if let Some(current) = self.unsaved_fields_mut(photo) {
-            replace_where_unchanged(current, expected, replacement);
-        }
-        self.save(photo);
     }
 
     fn apply_writes(&mut self, writes: Vec<(ImageId, MetadataFields)>) -> Vec<PhotoChange> {
@@ -483,6 +468,7 @@ fn count_changed_fields(changes: &[PhotoChange]) -> usize {
 mod tests {
     use super::*;
     use crate::metadata::ReadMetadata;
+    use crate::metadata::history::KEPT_UNDO_STEPS;
     use crate::metadata::store::MemoryStore;
 
     const FIRST: ImageId = ImageId(1);
@@ -524,27 +510,44 @@ mod tests {
 
         let pasted = [FIRST, SECOND, THIRD].map(|photo| (photo, in_city("Leipzig")));
         let written = photos.write(pasted.to_vec()).unwrap();
-        photos.undo_latest_on(SECOND);
+        photos.undo_latest();
 
         assert_eq!(written.photo_count, 3);
         assert_eq!(
             [FIRST, SECOND, THIRD].map(|photo| photos.fields(photo).cloned()),
             originals
         );
-        photos.redo_latest_on(FIRST);
+        photos.redo_latest();
         assert_eq!(city_of(&photos, THIRD), Some("Leipzig"));
     }
 
     #[test]
-    fn undo_follows_the_photo_not_the_order_of_all_edits() {
+    fn undo_takes_back_edits_in_the_reverse_order_they_were_made() {
         let mut photos = three_photos();
         photos.write(vec![(FIRST, in_city("Bonn"))]);
         photos.write(vec![(SECOND, in_city("Kiel"))]);
 
-        photos.undo_latest_on(FIRST);
+        photos.undo_latest();
 
+        assert_eq!(city_of(&photos, FIRST), Some("Bonn"));
+        assert_eq!(city_of(&photos, SECOND), None);
+        photos.undo_latest();
         assert_eq!(city_of(&photos, FIRST), None);
-        assert_eq!(city_of(&photos, SECOND), Some("Kiel"));
+    }
+
+    #[test]
+    fn only_the_latest_steps_are_kept() {
+        let mut photos = three_photos();
+        for step in 0..=KEPT_UNDO_STEPS {
+            photos.write(vec![(FIRST, in_city(&format!("City {step}")))]);
+        }
+
+        let mut undone = 0;
+        while photos.undo_latest().is_some() {
+            undone += 1;
+        }
+
+        assert_eq!(undone, KEPT_UNDO_STEPS);
     }
 
     #[test]
@@ -561,13 +564,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_edit_forgets_what_could_be_redone_on_that_photo() {
+    fn a_new_edit_forgets_what_could_be_redone() {
         let mut photos = three_photos();
         photos.write(vec![(FIRST, in_city("Bonn"))]);
-        photos.undo_latest_on(FIRST);
-        photos.write(vec![(FIRST, in_city("Kiel"))]);
+        photos.undo_latest();
+        photos.write(vec![(SECOND, in_city("Kiel"))]);
 
-        assert!(!photos.redo_latest_on(FIRST));
+        assert!(photos.redo_latest().is_none());
     }
 
     struct UnreadableStore;
