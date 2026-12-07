@@ -4,29 +4,60 @@ use std::time::Duration;
 use rune::Tx;
 
 use super::State;
-use crate::folder_identity::{FolderSet, ViewedFolders};
+use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
+use crate::inbox::Inbox;
 
 const SECONDS_BETWEEN_CHECKS: f64 = 3.0;
 
+struct FolderPresence {
+    folder: PathBuf,
+    is_there: bool,
+}
+
 #[derive(Default)]
-pub(crate) struct MissingFolderChecks {
+pub(crate) struct FolderPresenceChecks {
     next_at: Option<f64>,
     wake_is_pending: bool,
+    is_checking: bool,
     checks_made: usize,
+    inbox: Inbox<Vec<FolderPresence>>,
+}
+
+impl FolderPresenceChecks {
+    pub(crate) fn wake_through(&self, waker: rune::Waker) {
+        self.inbox.wake_through(waker);
+    }
 }
 
 impl State {
-    pub(crate) fn check_missing_folders_when_due(&mut self, now: f64, transaction: &mut Tx) {
-        if !self.lists_a_missing_folder() {
-            self.missing_folder_checks.next_at = None;
+    pub(crate) fn check_folder_presence_when_due(&mut self, now: f64, transaction: &mut Tx) {
+        let watched = self.folders_to_watch();
+        if watched.is_empty() {
+            self.folder_presence.next_at = None;
             return;
         }
-        let due_at =
-            *(self.missing_folder_checks.next_at).get_or_insert(now + SECONDS_BETWEEN_CHECKS);
-        match now >= due_at {
-            true => self.check_the_missing_folders(now, transaction),
-            false => self.wake_when_a_check_is_due(due_at - now, transaction),
+        let due_at = *(self.folder_presence.next_at).get_or_insert(now + SECONDS_BETWEEN_CHECKS);
+        if now < due_at {
+            self.wake_when_a_check_is_due(due_at - now, transaction);
+            return;
         }
+        self.folder_presence.next_at = Some(now + SECONDS_BETWEEN_CHECKS);
+        self.folder_presence.wake_is_pending = false;
+        self.start_checking_off_the_ui_thread(watched);
+        self.wake_when_a_check_is_due(SECONDS_BETWEEN_CHECKS, transaction);
+    }
+
+    pub(crate) fn apply_folder_presence_reports(&mut self, transaction: &mut Tx) -> bool {
+        let reports = self.folder_presence.inbox.take();
+        let mut came_or_went = false;
+        for report in reports {
+            self.folder_presence.is_checking = false;
+            came_or_went |= self.differs_from_the_list(&report);
+        }
+        if came_or_went {
+            self.follow_the_folders_that_came_or_went(transaction);
+        }
+        came_or_went
     }
 
     pub(crate) fn check_the_listed_folders(&mut self, transaction: &mut Tx) {
@@ -38,8 +69,8 @@ impl State {
     }
 
     #[cfg(test)]
-    pub(crate) fn missing_folder_checks(&self) -> usize {
-        self.missing_folder_checks.checks_made
+    pub(crate) fn folder_presence_checks(&self) -> usize {
+        self.folder_presence.checks_made
     }
 
     pub(super) fn fall_back_to_the_most_recent_available_view(
@@ -57,29 +88,43 @@ impl State {
         true
     }
 
-    fn lists_a_missing_folder(&self) -> bool {
-        self.recent_folders.iter().any(|row| row.is_missing)
+    fn folders_to_watch(&self) -> Vec<PathBuf> {
+        let missing = (self.recent_folders.iter())
+            .filter(|row| row.is_missing)
+            .map(|row| row.path.clone());
+        self.folder.members.iter().cloned().chain(missing).collect()
     }
 
-    fn check_the_missing_folders(&mut self, now: f64, transaction: &mut Tx) {
-        self.missing_folder_checks = MissingFolderChecks {
-            next_at: Some(now + SECONDS_BETWEEN_CHECKS),
-            wake_is_pending: false,
-            checks_made: self.missing_folder_checks.checks_made + 1,
-        };
-        let one_came_back =
-            (self.recent_folders.iter()).any(|row| row.is_missing && row.path.is_dir());
-        if one_came_back {
-            self.follow_the_folders_that_came_or_went(transaction);
+    fn start_checking_off_the_ui_thread(&mut self, watched: Vec<PathBuf>) {
+        if self.folder_presence.is_checking {
+            return;
         }
-        self.wake_when_a_check_is_due(SECONDS_BETWEEN_CHECKS, transaction);
+        let post = self.folder_presence.inbox.post();
+        let spawned = std::thread::Builder::new()
+            .name("folder-presence".into())
+            .spawn(move || post.send(presence_of(watched)));
+        match spawned {
+            Ok(_) => {
+                self.folder_presence.is_checking = true;
+                self.folder_presence.checks_made += 1;
+            }
+            Err(failure) => eprintln!("folder presence: {failure}"),
+        }
+    }
+
+    fn differs_from_the_list(&self, report: &[FolderPresence]) -> bool {
+        report.iter().any(|presence| {
+            let listed_as_missing = (self.recent_folders.iter())
+                .any(|row| row.is_missing && same_folder(&row.path, &presence.folder));
+            listed_as_missing == presence.is_there
+        })
     }
 
     fn wake_when_a_check_is_due(&mut self, wait: f64, transaction: &mut Tx) {
-        if self.missing_folder_checks.wake_is_pending || !self.lists_a_missing_folder() {
+        if self.folder_presence.wake_is_pending {
             return;
         }
-        self.missing_folder_checks.wake_is_pending = true;
+        self.folder_presence.wake_is_pending = true;
         transaction.wake_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 
@@ -135,4 +180,13 @@ impl State {
         self.settings.views_by_recency = views_by_recency;
         self.save_settings();
     }
+}
+
+fn presence_of(folders: Vec<PathBuf>) -> Vec<FolderPresence> {
+    (folders.into_iter())
+        .map(|folder| FolderPresence {
+            is_there: std::fs::metadata(&folder).is_ok_and(|found| found.is_dir()),
+            folder,
+        })
+        .collect()
 }

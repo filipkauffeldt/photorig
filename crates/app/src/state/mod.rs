@@ -113,7 +113,7 @@ pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use metadata_commands::CopiedMetadata;
-use missing_folders::MissingFolderChecks;
+use missing_folders::FolderPresenceChecks;
 pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
@@ -187,7 +187,7 @@ pub(crate) struct State {
     pub(crate) recent_folders: Vec<FolderRow>,
     folder_anchor: Option<PathBuf>,
     view_waiting_for_its_drive: Option<ViewedFolders>,
-    missing_folder_checks: MissingFolderChecks,
+    pub(crate) folder_presence: FolderPresenceChecks,
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
@@ -276,7 +276,7 @@ impl State {
             recent_folders: Vec::new(),
             folder_anchor: None,
             view_waiting_for_its_drive: None,
-            missing_folder_checks: MissingFolderChecks::default(),
+            folder_presence: FolderPresenceChecks::default(),
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),

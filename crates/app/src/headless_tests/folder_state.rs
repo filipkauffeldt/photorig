@@ -667,12 +667,13 @@ fn saving_leaves_no_partial_file_behind() {
 }
 
 #[test]
-fn saving_the_state_does_not_keep_the_window_awake() {
+fn saving_the_state_does_not_keep_the_window_drawing() {
     let folder = lettered_photo_folder("abcde");
     let mut app = open(&folder);
     click_photo_named(&mut app, "c.jpg");
     app.wait_for_the_state_to_be_saved();
 
-    assert!(!app.runtime.frame(1.5));
-    assert_eq!(app.runtime.wake_deadline(), None);
+    for _ in 0..4 {
+        assert!(!app.runtime.frame(1.5));
+    }
 }

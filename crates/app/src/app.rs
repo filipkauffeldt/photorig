@@ -212,6 +212,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.folder_opening.wake_through(waker.clone());
     state.refresh.wake_through(waker.clone());
     state.away_check.wake_through(waker.clone());
+    state.folder_presence.wake_through(waker.clone());
     state.waker = Some(waker);
 }
 
@@ -251,11 +252,12 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let ingest_changed = state.apply_ingest_messages(transaction);
     let folders_changed = state.apply_folder_messages(transaction);
     let refresh_changed = state.apply_refresh_messages(transaction);
+    let folders_came_or_went = state.apply_folder_presence_reports(transaction);
     let changes_found_while_away = state.apply_changes_found_while_away(transaction);
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
     state.save_the_folder_views_when_due(now, transaction);
-    state.check_missing_folders_when_due(now, transaction);
+    state.check_folder_presence_when_due(now, transaction);
     name_the_window_after_a_nested_folder(state, transaction);
     let details_vanished = state.forget_vanished_problem_details();
     loader_changed
@@ -265,6 +267,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || ingest_changed
         || folders_changed
         || refresh_changed
+        || folders_came_or_went
         || changes_found_while_away
         || playback_failed
         || toast_expired

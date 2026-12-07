@@ -331,11 +331,32 @@ fn a_folder_missing_at_one_start_gets_its_saved_place_back_at_the_next_start() {
 }
 
 #[test]
-fn nothing_is_checked_while_every_listed_folder_is_there() {
-    let (_drive, mut app) = the_shoots();
+fn a_plain_drive_unplugged_while_its_folder_is_open_is_noticed_without_a_refresh_or_a_photo_load() {
+    let (drive, mut app) = the_shoots();
+    app.wait_until("every thumbnail", |state| {
+        state.loader.thumbnails_outstanding() == 0
+    });
+    let aik = drive.folder("aik");
+    let checks_before = app.state().folder_presence_checks();
+    let refreshes_before = app.state().refresh_turns();
+
+    drive.unplug("aik");
+    app.wait_until("aik dims", |state| {
+        (state.recent_folders.iter()).any(|row| row.path == aik && row.is_missing)
+    });
+    app.wait_until_shown();
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+    assert!(app.state().folder_presence_checks() > checks_before);
+    assert_eq!(app.state().refresh_turns(), refreshes_before);
+}
+
+#[test]
+fn nothing_is_checked_with_no_folder_open_and_none_missing() {
+    let mut app = launch(Options::default());
 
     app.runtime.frame(30.0);
     app.settle();
 
-    assert_eq!(app.state().missing_folder_checks(), 0);
+    assert_eq!(app.state().folder_presence_checks(), 0);
 }
