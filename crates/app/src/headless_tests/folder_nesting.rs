@@ -208,7 +208,7 @@ fn a_nested_row_keeps_its_photo_count_and_close_button() {
 }
 
 #[test]
-fn the_guide_runs_from_under_the_parent_icon_to_an_elbow_at_the_child_row() {
+fn the_guide_runs_from_below_the_parent_row_to_an_elbow_at_the_child_row() {
     let (_shoot, app) = degerfors_with_export_open();
 
     let [parent_left, parent_top, _, parent_height] = rect_of(&app, "folder0");
@@ -216,7 +216,7 @@ fn the_guide_runs_from_under_the_parent_icon_to_an_elbow_at_the_child_row() {
     let [left, top, width, height] = rect_of(&app, "folder-guide1");
 
     assert_eq!(left - parent_left, 18.0);
-    assert!(top > parent_top + parent_height / 2.0 + 8.0 && top < child_top);
+    assert!(top >= parent_top + parent_height && top < child_top);
     assert_eq!(top + height, child_top + child_height / 2.0);
     assert_eq!(width, 10.0);
 }
