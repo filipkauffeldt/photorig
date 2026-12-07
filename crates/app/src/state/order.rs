@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::ops::Range;
 use std::path::Path;
 
 use chrono::NaiveDateTime;
@@ -14,6 +15,13 @@ pub(crate) struct Order {
     positions: Vec<Option<usize>>,
     grid: Vec<usize>,
     grid_positions: Vec<Option<usize>>,
+    sections: Vec<GridSection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GridSection {
+    pub(crate) folder: usize,
+    pub(crate) positions: Range<usize>,
 }
 
 impl Order {
@@ -40,11 +48,16 @@ impl Order {
             grid_positions: positions_of(&grid, records.len()),
             visible,
             grid,
+            sections: Vec::new(),
         }
     }
 
     pub(crate) fn grid(&self) -> &[usize] {
         &self.grid
+    }
+
+    pub(crate) fn sections(&self) -> &[GridSection] {
+        &self.sections
     }
 
     pub(crate) fn grid_position_of(&self, index: usize) -> Option<usize> {

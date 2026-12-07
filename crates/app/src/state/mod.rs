@@ -26,6 +26,7 @@ mod folder_opening;
 mod folder_switcher;
 mod full_screen;
 mod grid;
+mod grid_lines;
 mod header;
 mod histograms;
 mod ingest_messages;
@@ -103,13 +104,14 @@ use folder_memory::{FolderMemory, RememberedView};
 pub(crate) use folder_nesting::{Crumb, Nesting};
 pub(crate) use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
-pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
+pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_line_key};
+pub(crate) use grid_lines::{GridLine, GridLines};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use metadata_commands::CopiedMetadata;
-pub(crate) use order::{Order, compare_in_sort_order};
+pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
     UploadDialog,
