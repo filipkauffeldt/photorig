@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use cull_core::{ImageId, Rating};
 
+use chrono::NaiveDate;
+
 use super::*;
 use crate::encode_jpeg;
 use crate::tiff::ByteOrder::{self, Big, Little};
@@ -19,6 +21,12 @@ enum TagValue {
     Undefined(Vec<u8>),
     Rational(Vec<(u32, u32)>),
     SignedRational(Vec<(i32, i32)>),
+    IfdPointer(u32),
+    Stored {
+        value_type: u16,
+        count: u32,
+        offset: u32,
+    },
 }
 
 struct TiffWriter {
@@ -28,18 +36,28 @@ struct TiffWriter {
 
 impl TiffWriter {
     fn new(byte_order: ByteOrder) -> Self {
-        let mut writer = Self {
+        Self::with_magic(byte_order, 42)
+    }
+
+    fn with_magic(byte_order: ByteOrder, magic: u16) -> Self {
+        let mut writer = Self::with_prefix(
             byte_order,
-            bytes: Vec::new(),
-        };
-        writer.bytes.extend_from_slice(match byte_order {
-            Little => b"II",
-            Big => b"MM",
-        });
-        let magic = writer.u16_bytes(42);
+            match byte_order {
+                Little => b"II",
+                Big => b"MM",
+            },
+        );
+        let magic = writer.u16_bytes(magic);
         writer.bytes.extend_from_slice(&magic);
         writer.bytes.extend_from_slice(&[0; 4]);
         writer
+    }
+
+    fn with_prefix(byte_order: ByteOrder, prefix: &[u8]) -> Self {
+        Self {
+            byte_order,
+            bytes: prefix.to_vec(),
+        }
     }
 
     fn u16_bytes(&self, value: u16) -> [u8; 2] {
@@ -60,6 +78,28 @@ impl TiffWriter {
         let offset = self.bytes.len() as u32;
         self.bytes.extend_from_slice(appended);
         offset
+    }
+
+    fn reserve_inline_ifd(&mut self, tag_count: usize) -> u32 {
+        self.append(&vec![0; 2 + tag_count * 12 + 4])
+    }
+
+    fn fill_inline_ifd(&mut self, ifd_offset: u32, tags: Vec<(u16, TagValue)>) {
+        let reserved_length = 2 + tags.len() * 12 + 4;
+        let ifd_bytes = Self::inline_ifd_bytes(self.byte_order, tags);
+        assert_eq!(
+            ifd_bytes.len(),
+            reserved_length,
+            "only inline values fit a reserved IFD"
+        );
+        let start = ifd_offset as usize;
+        self.bytes[start..start + reserved_length].copy_from_slice(&ifd_bytes);
+    }
+
+    fn inline_ifd_bytes(byte_order: ByteOrder, tags: Vec<(u16, TagValue)>) -> Vec<u8> {
+        let mut scratch = Self::with_prefix(byte_order, &[]);
+        scratch.append_ifd(tags, 0);
+        scratch.bytes
     }
 
     fn append_ifd(&mut self, mut tags: Vec<(u16, TagValue)>, next_ifd_offset: u32) -> u32 {
@@ -107,6 +147,16 @@ impl TiffWriter {
                     .collect(),
             ),
             TagValue::Ascii(text) => (2, text.len() + 1, [text.as_bytes(), &[0]].concat()),
+            TagValue::IfdPointer(offset) => (13, 1, self.u32_bytes(*offset).to_vec()),
+            TagValue::Stored {
+                value_type,
+                count,
+                offset,
+            } => (
+                *value_type,
+                *count as usize,
+                self.u32_bytes(*offset).to_vec(),
+            ),
             TagValue::Undefined(raw) => (7, raw.len(), raw.clone()),
             TagValue::Rational(pairs) => (
                 5,
@@ -133,6 +183,10 @@ impl TiffWriter {
                     .collect(),
             ),
         }
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.bytes
     }
 
     fn finish(mut self, first_ifd_offset: u32) -> Vec<u8> {
@@ -240,6 +294,7 @@ impl SyntheticNef {
         let full_ifd = writer.append_ifd(jpeg_tags(full_offset, &full_jpeg), 0);
 
         let mut main_tags = vec![
+            (tag::MAKE, TagValue::Ascii("NIKON CORPORATION")),
             (tag::MODEL, TagValue::Ascii("NIKON D750")),
             (tag::ORIENTATION, TagValue::Short(vec![self.orientation])),
             (tag::IMAGE_WIDTH, TagValue::Long(vec![16])),
@@ -385,25 +440,6 @@ fn takes_the_serial_from_the_maker_note_when_exif_lacks_it() {
     .build();
     let info = RawInfo::from_bytes(&file_bytes).unwrap();
     assert_eq!(info.camera.serial.as_deref(), Some("NO= 3009999"));
-}
-
-#[test]
-fn keeps_subseconds_and_ignores_unset_camera_clocks() {
-    let date_time = "2026:10:03 18:13:16";
-    let at_milliseconds = |millisecond| Some(capture_time_on_fixture_day(18, 13, 16, millisecond));
-    assert_eq!(parse_capture_time(date_time, None), at_milliseconds(0));
-    assert_eq!(parse_capture_time(date_time, Some("")), at_milliseconds(0));
-    assert_eq!(
-        parse_capture_time(date_time, Some("05")),
-        at_milliseconds(50)
-    );
-    assert_eq!(
-        parse_capture_time(date_time, Some("7 ")),
-        at_milliseconds(700)
-    );
-    assert_eq!(parse_capture_time("    :  :     :  :  ", Some("31")), None);
-    assert_eq!(parse_capture_time("0000:00:00 00:00:00", None), None);
-    assert_eq!(parse_capture_time("", None), None);
 }
 
 #[test]
@@ -739,3 +775,4 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
 }
 
 mod camera_data;
+mod formats;

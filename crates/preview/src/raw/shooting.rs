@@ -1,16 +1,16 @@
 use cull_core::ShootingData;
 
-use super::tag;
+use super::{Directories, tag};
 use crate::Result;
 use crate::tiff::{Ifd, Source, Tiff};
 
 pub(super) fn read_shooting_data(
     source: &mut impl Source,
-    tiff: Tiff,
-    exif_ifd: Option<&Ifd>,
+    directories: &Directories,
     lens: Option<String>,
 ) -> Result<ShootingData> {
-    let Some(exif_ifd) = exif_ifd else {
+    let tiff = directories.tiff;
+    let Some(exif_ifd) = &directories.exif_ifd else {
         return Ok(ShootingData {
             lens,
             ..ShootingData::default()

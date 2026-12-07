@@ -1,0 +1,128 @@
+use super::maker_note::VendorNote;
+use super::{Directories, Preview, PreviewFormat, olympus, panasonic, tag};
+use crate::Result;
+use crate::tiff::{Ifd, Magic, Source, Tiff, none_if_damaged};
+
+const FULL_RESOLUTION_IMAGE: u32 = 0;
+
+pub(super) fn read_pixel_size(
+    source: &mut impl Source,
+    directories: &Directories,
+    previews: &[Preview],
+) -> Result<Option<(u32, u32)>> {
+    if let Some(stated) = read_exif_pixel_dimensions(source, directories)? {
+        return Ok(Some(stated));
+    }
+    if let Some(cropped) = read_vendor_crop_size(source, directories)? {
+        return Ok(Some(cropped));
+    }
+    if let Some(cropped) = read_dng_default_crop_size(source, directories)? {
+        return Ok(Some(cropped));
+    }
+    Ok(largest_jpeg_size(previews))
+}
+
+fn read_exif_pixel_dimensions(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<Option<(u32, u32)>> {
+    let Some(exif_ifd) = &directories.exif_ifd else {
+        return Ok(None);
+    };
+    let tiff = directories.tiff;
+    let width = tiff.first_unsigned_value(source, exif_ifd, tag::PIXEL_X_DIMENSION)?;
+    let height = tiff.first_unsigned_value(source, exif_ifd, tag::PIXEL_Y_DIMENSION)?;
+    Ok(plausible(width.zip(height)))
+}
+
+fn read_vendor_crop_size(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<Option<(u32, u32)>> {
+    let cropped = match (&directories.vendor_note, directories.magic) {
+        (_, Magic::PanasonicRw2) => {
+            panasonic::read_sensor_crop_size(source, directories.tiff, &directories.main_ifd)?
+        }
+        (Some(VendorNote::Olympus(note)), _) => olympus::read_crop_size(source, note)?,
+        _ => None,
+    };
+    Ok(plausible(cropped))
+}
+
+fn read_dng_default_crop_size(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<Option<(u32, u32)>> {
+    let tiff = directories.tiff;
+    if let Some(cropped) = read_full_resolution_crop_size(source, tiff, &directories.main_ifd)? {
+        return Ok(Some(cropped));
+    }
+    for offset in sub_ifd_offsets(source, tiff, &directories.main_ifd)? {
+        let Some(sub_ifd) = none_if_damaged(tiff.read_ifd(source, offset))? else {
+            continue;
+        };
+        if let Some(cropped) = read_full_resolution_crop_size(source, tiff, &sub_ifd)? {
+            return Ok(Some(cropped));
+        }
+    }
+    Ok(None)
+}
+
+fn sub_ifd_offsets(source: &mut impl Source, tiff: Tiff, ifd: &Ifd) -> Result<Vec<u32>> {
+    let Some(entry) = ifd.entry(tag::SUB_IFDS) else {
+        return Ok(Vec::new());
+    };
+    let offsets = none_if_damaged(tiff.read_unsigned_values(source, entry))?;
+    Ok(offsets.unwrap_or_default())
+}
+
+fn read_full_resolution_crop_size(
+    source: &mut impl Source,
+    tiff: Tiff,
+    ifd: &Ifd,
+) -> Result<Option<(u32, u32)>> {
+    match is_full_resolution_image(source, tiff, ifd)? {
+        true => Ok(plausible(read_default_crop_size(source, tiff, ifd)?)),
+        false => Ok(None),
+    }
+}
+
+fn is_full_resolution_image(source: &mut impl Source, tiff: Tiff, ifd: &Ifd) -> Result<bool> {
+    let subfile_type = tiff.first_unsigned_value(source, ifd, tag::NEW_SUBFILE_TYPE)?;
+    Ok(subfile_type.unwrap_or(FULL_RESOLUTION_IMAGE) == FULL_RESOLUTION_IMAGE)
+}
+
+fn read_default_crop_size(
+    source: &mut impl Source,
+    tiff: Tiff,
+    ifd: &Ifd,
+) -> Result<Option<(u32, u32)>> {
+    let Some(entry) = ifd.entry(tag::DEFAULT_CROP_SIZE) else {
+        return Ok(None);
+    };
+    let whole_numbers = none_if_damaged(tiff.read_unsigned_values(source, entry))?;
+    let values = match whole_numbers {
+        Some(values) => values,
+        None => tiff
+            .read_rationals(source, ifd, tag::DEFAULT_CROP_SIZE)?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|ratio| ratio.round() as u32)
+            .collect(),
+    };
+    Ok(match values[..] {
+        [width, height] => Some((width, height)),
+        _ => None,
+    })
+}
+
+fn largest_jpeg_size(previews: &[Preview]) -> Option<(u32, u32)> {
+    previews
+        .iter()
+        .rfind(|preview| preview.format == PreviewFormat::Jpeg)
+        .map(|preview| (preview.width, preview.height))
+}
+
+fn plausible(size: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    size.filter(|&(width, height)| width > 0 && height > 0)
+}
