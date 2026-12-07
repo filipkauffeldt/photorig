@@ -56,7 +56,6 @@ impl State {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn every_pane_holds_the_detail_it_shows(&self) -> bool {
         self.pane_resolutions()
             .into_iter()

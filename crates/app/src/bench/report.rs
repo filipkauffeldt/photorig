@@ -127,12 +127,23 @@ pub(super) fn megabytes(bytes: usize) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }
 
+pub(super) fn reset_peak_memory() {
+    const RESET_PEAK_RSS: &str = "5";
+    std::fs::write("/proc/self/clear_refs", RESET_PEAK_RSS).ok();
+}
+
 pub(super) fn resident_memory(field: &str) -> String {
+    match kilobytes_resident(field) {
+        0 => "n/a".into(),
+        kilobytes => format!("{} MB", kilobytes / 1024),
+    }
+}
+
+pub(super) fn kilobytes_resident(field: &str) -> u64 {
     let reading = || {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
         let line = status.lines().find_map(|line| line.strip_prefix(field))?;
-        let kilobytes: usize = line.split_whitespace().next()?.parse().ok()?;
-        Some(format!("{} MB", kilobytes / 1024))
+        line.split_whitespace().next()?.parse().ok()
     };
-    reading().unwrap_or_else(|| "n/a".into())
+    reading().unwrap_or(0)
 }
