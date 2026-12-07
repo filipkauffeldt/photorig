@@ -39,6 +39,7 @@ mod problem_details;
 mod refresh;
 mod scaling;
 mod selection;
+mod sent_details;
 mod settings;
 mod settings_keys;
 mod sidebar_marks;

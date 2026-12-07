@@ -1,3 +1,5 @@
+use chrono::{DateTime, Local, Utc};
+
 pub(crate) fn grouped_thousands(number: usize) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
@@ -25,6 +27,12 @@ pub(crate) fn byte_size_text(bytes: u64) -> String {
     }
     let decimals = usize::from((amount * 10.0).round() < 1000.0);
     format!("{amount:.decimals$} {}", SIZE_UNITS[unit])
+}
+
+pub(crate) fn local_minute(at: DateTime<Utc>) -> String {
+    at.with_timezone(&Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
 }
 
 #[cfg(test)]
