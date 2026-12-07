@@ -299,10 +299,10 @@ fn rows_up_to_the_sibling_or_parent_above(rows: &[FolderRow], position: usize) -
 
 fn tree_guide(depth: usize, rows_spanned: usize) -> El {
     let row_pitch = size::NAV_ROW + space::XXS;
-    let rise = size::TREE_RISE + (rows_spanned - 1) as f32 * row_pitch;
     let under_the_parent_icon =
         space::L + (depth - 1) as f32 * size::FOLDER_INDENT + size::ICON / 2.0;
     let elbow_height = size::NAV_ROW / 2.0;
+    let rise = elbow_height + space::XXS + (rows_spanned - 1) as f32 * row_pitch;
     el().pin(
         Some(under_the_parent_icon),
         Some(elbow_height - rise),

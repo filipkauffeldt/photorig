@@ -232,7 +232,6 @@ pub(crate) mod size {
     pub(crate) const NAV_ROW: f32 = 32.0;
     pub(crate) const FOLDER_CLOSE: f32 = 20.0;
     pub(crate) const FOLDER_INDENT: f32 = 24.0;
-    pub(crate) const TREE_RISE: f32 = 22.0;
     pub(crate) const TREE_ELBOW: f32 = 10.0;
     pub(crate) const TREE_RADIUS: f32 = 4.0;
     pub(crate) const NAV_RADIUS: f32 = 7.0;
