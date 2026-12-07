@@ -332,7 +332,7 @@ fn view_switcher(state: &State) -> El {
     let selected = match state.view_mode {
         ViewMode::Grid => 0,
         ViewMode::Single { .. } => 1,
-        ViewMode::Compare => 2,
+        ViewMode::Compare { .. } => 2,
     };
     let unnamed = SegmentedControl::new(&[""; VIEW_SEGMENTS.len()], Some(selected));
     let switcher = VIEW_SEGMENTS

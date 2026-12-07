@@ -27,7 +27,7 @@ impl State {
         };
         let selected = self.selection.in_order(&self.order);
         self.compare_panes = panes_to_compare(&selected, position, self.order.visible());
-        self.view_mode = ViewMode::Compare;
+        self.view_mode = ViewMode::Compare { zoomed: false };
         if !self.compare_panes.contains(&self.cursor) {
             self.focus(self.compare_panes[0]);
         }

@@ -90,7 +90,7 @@ fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark: Mark) {
 impl State {
     pub(crate) fn action_targets(&self) -> Vec<usize> {
         let selected = self.selection.in_order(&self.order);
-        let acts_on_cursor = self.view_mode == ViewMode::Compare || selected.is_empty();
+        let acts_on_cursor = self.is_compare() || selected.is_empty();
         match acts_on_cursor {
             true => self.focused_index().into_iter().collect(),
             false => selected,
@@ -131,9 +131,7 @@ impl State {
 
     fn auto_advance_target(&self, targets: &[usize]) -> Option<usize> {
         let marks_one_photo = targets == [self.cursor];
-        let advances = self.settings.general.auto_advance
-            && marks_one_photo
-            && self.view_mode != ViewMode::Compare;
+        let advances = self.settings.general.auto_advance && marks_one_photo && !self.is_compare();
         if !advances {
             return None;
         }

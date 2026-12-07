@@ -145,7 +145,7 @@ const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INS
 pub(crate) enum ViewMode {
     Grid,
     Single { zoomed: bool },
-    Compare,
+    Compare { zoomed: bool },
 }
 
 pub(crate) struct State {
@@ -343,6 +343,10 @@ impl State {
         matches!(self.view_mode, ViewMode::Single { .. })
     }
 
+    pub(crate) fn is_compare(&self) -> bool {
+        matches!(self.view_mode, ViewMode::Compare { .. })
+    }
+
     pub(crate) fn focused_index(&self) -> Option<usize> {
         self.order.contains(self.cursor).then_some(self.cursor)
     }
@@ -387,7 +391,7 @@ impl State {
             return;
         }
         self.leave_the_cursor_to_the_user();
-        if self.view_mode == ViewMode::Compare {
+        if self.is_compare() {
             self.focus(index);
             return;
         }
@@ -425,7 +429,7 @@ impl State {
 
     pub(crate) fn move_cursor(&mut self, target: usize, transaction: &mut Tx) {
         match self.view_mode {
-            ViewMode::Compare => self.focus(target),
+            ViewMode::Compare { .. } => self.focus(target),
             ViewMode::Single { .. } => self.select(target),
             ViewMode::Grid => {
                 self.select(target);
@@ -480,7 +484,7 @@ impl State {
         match self.view_mode {
             ViewMode::Grid => {}
             ViewMode::Single { .. } => self.reload_or_leave_single_view(transaction),
-            ViewMode::Compare => self.reload_or_leave_compare(transaction),
+            ViewMode::Compare { .. } => self.reload_or_leave_compare(transaction),
         }
     }
 

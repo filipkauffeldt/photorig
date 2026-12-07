@@ -2,7 +2,7 @@ use cull_core::Action;
 use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;
-use crate::state::{CodeStep, CursorMove, Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
+use crate::state::{CodeStep, CursorMove, Overlay, State, SwitcherStep, UnsavedAnswer};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.shown_problem_details().is_some() {
@@ -113,7 +113,7 @@ fn leave_full_screen_on_escape(state: &mut State, event: &KeyEvent, transaction:
 }
 
 fn extend_selection(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
-    if !event.mods.shift || state.view_mode == ViewMode::Compare {
+    if !event.mods.shift || state.is_compare() {
         return false;
     }
     let without_shift = KeyEvent {

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{State, ViewMode, Zoom};
+use super::{State, Zoom};
 use crate::loader::{LoupeRequest, LoupeResolution, LoupeTextures};
 
 const FILMSTRIP_RETAINED_THUMBNAILS: usize = 200;
@@ -77,7 +77,7 @@ impl State {
     }
 
     fn photos_wanted_by_the_loupe(&self) -> Vec<(usize, LoupeResolution)> {
-        if self.view_mode == ViewMode::Compare {
+        if self.is_compare() {
             return self
                 .compare_panes
                 .iter()

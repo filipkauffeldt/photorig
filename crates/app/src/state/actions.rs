@@ -128,7 +128,7 @@ impl State {
     }
 
     pub(crate) fn navigation_target(&self, action: Action) -> Option<usize> {
-        if self.view_mode == ViewMode::Compare {
+        if self.is_compare() {
             return match action {
                 Action::NextImage | Action::NextPage | Action::SaveAndNextImage => {
                     self.neighbouring_pane(1)
@@ -168,12 +168,12 @@ impl State {
 
     fn switch_view(&mut self, action: Action, transaction: &mut Tx) -> bool {
         match (action, self.view_mode) {
-            (Action::OpenLoupe | Action::SingleView, ViewMode::Grid | ViewMode::Compare) => {
+            (Action::OpenLoupe | Action::SingleView, ViewMode::Grid | ViewMode::Compare { .. }) => {
                 self.open_single_view()
             }
             (
                 Action::CloseLoupe | Action::GridView,
-                ViewMode::Single { .. } | ViewMode::Compare,
+                ViewMode::Single { .. } | ViewMode::Compare { .. },
             ) => self.return_to_grid(transaction),
             (Action::CompareView, ViewMode::Grid | ViewMode::Single { .. }) => self.open_compare(),
             (Action::ZoomToggle, ViewMode::Single { .. }) => self.toggle_zoom(transaction.scale()),
