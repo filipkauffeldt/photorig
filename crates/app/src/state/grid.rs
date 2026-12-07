@@ -318,7 +318,6 @@ struct Anchor {
     depth_in_row: f32,
 }
 
-// The height is part of the key: Rune remembers a measured height per virtual row key.
 pub(crate) fn grid_line_key(lines: &GridLines, line: usize) -> String {
     match lines.line(line) {
         Some(GridLine::Heading { folder, .. }) => format!("g{line}-{folder}"),
