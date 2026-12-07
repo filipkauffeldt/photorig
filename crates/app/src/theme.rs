@@ -332,6 +332,9 @@ pub(crate) mod size {
     pub(crate) const SWITCHER_CARD: f32 = 148.0;
     pub(crate) const SWITCHER_RING: f32 = 1.5;
     pub(crate) const SWITCHER_MOSAIC_ASPECT: f32 = 1.5;
+    pub(crate) const SWITCHER_REMOVE: f32 = 20.0;
+    pub(crate) const SWITCHER_REMOVE_INSET: f32 = 1.0;
+    pub(crate) const SWITCHER_SET_ICON: f32 = 13.0;
     pub(crate) const SETTINGS_ROW: f32 = 34.0;
     pub(crate) const KEYS_RING: f32 = 1.5;
     pub(crate) const KEYS_RING_OFFSET: f32 = 2.0;

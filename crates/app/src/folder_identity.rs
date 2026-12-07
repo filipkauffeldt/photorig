@@ -81,6 +81,13 @@ impl ViewedFolders {
         }
     }
 
+    pub(crate) fn is_a_set_of_folders(&self) -> bool {
+        match self {
+            ViewedFolders::These(set) => set.single().is_none(),
+            ViewedFolders::All => false,
+        }
+    }
+
     pub(crate) fn involves(&self, folder: &Path) -> bool {
         match self {
             ViewedFolders::These(set) => set.contains(folder),

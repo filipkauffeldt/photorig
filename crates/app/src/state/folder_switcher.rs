@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use cull_core::path::display_path;
 use rune::Tx;
 
@@ -13,6 +15,10 @@ pub(crate) const FOLDER_SWITCHER: &str = "folder-switcher";
 
 pub(crate) fn switcher_card_key(position: usize) -> String {
     format!("switch-folder{position}")
+}
+
+pub(crate) fn switcher_card_removal_key(position: usize) -> String {
+    format!("remove-switch-folder{position}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +50,12 @@ impl FolderSwitcher {
             SwitcherStep::Backward => count - 1,
         };
         self.selected = (self.selected + places_ahead) % count;
+    }
+
+    fn take_card(&mut self, position: usize) -> SwitcherCard {
+        let taken = self.cards.remove(position);
+        self.selected = selection_after_taking(self.selected, position, self.cards.len());
+        taken
     }
 
     fn is_near_the_selection(&self, position: usize) -> bool {
@@ -98,6 +110,29 @@ impl State {
         }
     }
 
+    pub(crate) fn remove_selected_switcher_card(&mut self, transaction: &mut Tx) {
+        self.remove_switcher_card(self.folder_switcher.selected, transaction);
+    }
+
+    pub(crate) fn remove_switcher_card(&mut self, position: usize, transaction: &mut Tx) {
+        let removable = (self.folder_switcher.cards.get(position))
+            .is_some_and(|card| !self.is_the_open_view(card));
+        if !removable {
+            return;
+        }
+        let removed = self.folder_switcher.take_card(position);
+        self.settings.remove_from_the_switcher(&removed.folders);
+        self.save_settings();
+        match self.folder_switcher.cards.is_empty() {
+            true => self.close_overlay(),
+            false => self.show_the_selected_card(transaction),
+        }
+    }
+
+    pub(crate) fn is_the_open_view(&self, card: &SwitcherCard) -> bool {
+        self.views(&card.folders)
+    }
+
     pub(crate) fn switch_to_selected_folder(&mut self, transaction: &mut Tx) {
         self.switch_to_folder_card(self.folder_switcher.selected, transaction);
     }
@@ -120,6 +155,7 @@ impl State {
     fn views_to_switch_between(&self) -> Vec<ViewedFolders> {
         (self.settings.views_most_recently_opened_first().into_iter())
             .filter(|viewed| self.can_open(viewed))
+            .filter(|viewed| !self.settings.hides_from_the_switcher(viewed))
             .collect()
     }
 
@@ -147,6 +183,14 @@ impl State {
         self.close_folder_menu();
         self.close_sort_menu();
         transaction.blur();
+    }
+}
+
+fn selection_after_taking(selected: usize, taken: usize, cards_left: usize) -> usize {
+    match selected.cmp(&taken) {
+        Ordering::Less => selected,
+        Ordering::Greater => selected - 1,
+        Ordering::Equal => selected.min(cards_left.saturating_sub(1)),
     }
 }
 

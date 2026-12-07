@@ -1,6 +1,7 @@
 use rune::PhysicalKeyCode;
 
 use super::*;
+use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::state::{Overlay, canonical};
 
 const PHOTOS: &[(&str, &str, &str)] = &[
@@ -90,6 +91,29 @@ impl Harness {
 
     fn switcher_is_open(&self) -> bool {
         self.state().overlay == Overlay::FolderSwitcher
+    }
+
+    fn view_together(&mut self, folders: &[&TempDir]) {
+        let together = ViewedFolders::These(FolderSet::of(canonical_paths(folders)));
+        self.runtime.update(|state, transaction| {
+            state.open_view(&together, transaction);
+        });
+        self.settle();
+    }
+
+    fn switcher_cards(&self) -> Vec<ViewedFolders> {
+        (self.state().folder_switcher.cards.iter())
+            .map(|card| card.folders.clone())
+            .collect()
+    }
+
+    fn selected_card(&self) -> ViewedFolders {
+        let switcher = &self.state().folder_switcher;
+        switcher.cards[switcher.selected].folders.clone()
+    }
+
+    fn remove_card(&mut self, position: usize) {
+        self.click(&format!("remove-switch-folder{position}"));
     }
 
     fn switcher_folders(&self) -> Vec<PathBuf> {
@@ -337,4 +361,152 @@ fn control_tab_reaches_every_folder_and_scrolls_to_the_selected_card() {
     assert!(card_left >= panel_left && card_left + card_width <= panel_left + panel_width);
     app.release_control();
     assert!(app.shows_open(&folders[0]));
+}
+
+fn one(folder: &TempDir) -> ViewedFolders {
+    ViewedFolders::one(&canonical(folder.path()))
+}
+
+fn together(folders: &[&TempDir]) -> ViewedFolders {
+    ViewedFolders::These(FolderSet::of(canonical_paths(folders)))
+}
+
+fn viewed_a_and_b_together_then_opened_c() -> (Folders, Harness) {
+    let (folders, mut app) = opened_a_then_b_then_c();
+    app.view_together(&[&folders.a, &folders.b]);
+    app.open_in_turn(&[&folders.c]);
+    (folders, app)
+}
+
+#[test]
+fn the_cross_removes_a_set_then_a_folder_and_the_selection_moves_on() {
+    let (folders, mut app) = viewed_a_and_b_together_then_opened_c();
+    app.hold_control();
+    app.control_tab();
+    assert_eq!(
+        app.switcher_cards(),
+        [
+            one(&folders.c),
+            together(&[&folders.a, &folders.b]),
+            one(&folders.b),
+            one(&folders.a)
+        ]
+    );
+
+    app.remove_card(1);
+
+    assert!(app.switcher_is_open());
+    assert_eq!(
+        app.switcher_cards(),
+        [one(&folders.c), one(&folders.b), one(&folders.a)]
+    );
+    assert_eq!(app.selected_card(), one(&folders.b));
+
+    app.control_tab();
+    app.remove_card(2);
+
+    assert!(app.switcher_is_open());
+    assert_eq!(app.switcher_cards(), [one(&folders.c), one(&folders.b)]);
+    assert_eq!(app.selected_card(), one(&folders.b));
+}
+
+#[test]
+fn clicking_the_cross_does_not_switch_folders() {
+    let (folders, mut app) = opened_a_then_b_then_c();
+    app.control_tab();
+
+    app.remove_card(1);
+
+    assert!(app.switcher_is_open());
+    assert!(app.shows_open(&folders.c));
+    assert!(
+        app.state()
+            .settings
+            .lists_folder(&canonical(folders.b.path()))
+    );
+}
+
+#[test]
+fn a_removed_set_comes_back_when_the_same_folders_are_viewed_together() {
+    let (folders, mut app) = viewed_a_and_b_together_then_opened_c();
+    app.control_tab();
+    app.remove_card(1);
+    app.press(Key::Escape);
+
+    app.view_together(&[&folders.b, &folders.a]);
+    app.open_in_turn(&[&folders.c]);
+    app.control_tab();
+
+    assert!(
+        app.switcher_cards()
+            .contains(&together(&[&folders.a, &folders.b]))
+    );
+}
+
+#[test]
+fn a_removed_folder_comes_back_when_it_is_opened() {
+    let (folders, mut app) = opened_a_then_b_then_c();
+    app.control_tab();
+    app.remove_card(1);
+    app.press(Key::Escape);
+    app.control_tab();
+    assert_eq!(app.switcher_cards(), [one(&folders.c), one(&folders.a)]);
+    app.press(Key::Escape);
+
+    app.open_in_turn(&[&folders.b]);
+    app.control_tab();
+
+    assert_eq!(
+        app.switcher_cards(),
+        [one(&folders.b), one(&folders.c), one(&folders.a)]
+    );
+}
+
+#[test]
+fn delete_removes_the_selected_card_like_the_cross() {
+    let (folders, mut app) = viewed_a_and_b_together_then_opened_c();
+    app.hold_control();
+    app.control_tab();
+
+    app.key_with(Key::Delete, control());
+
+    assert!(app.switcher_is_open());
+    assert_eq!(
+        app.switcher_cards(),
+        [one(&folders.c), one(&folders.b), one(&folders.a)]
+    );
+    assert_eq!(app.selected_card(), one(&folders.b));
+    assert!(app.shows_open(&folders.c));
+}
+
+#[test]
+fn the_open_folders_card_has_no_cross_and_delete_leaves_it() {
+    let (folders, mut app) = opened_a_then_b_then_c();
+    app.control_tab();
+    assert!(!app.shows("remove-switch-folder0"));
+    assert!(app.shows("remove-switch-folder1"));
+
+    app.control_shift_tab();
+    app.press(Key::Delete);
+
+    assert_eq!(
+        app.switcher_cards(),
+        [one(&folders.c), one(&folders.b), one(&folders.a)]
+    );
+}
+
+#[test]
+fn removals_survive_a_restart() {
+    let (folders, mut app) = viewed_a_and_b_together_then_opened_c();
+    app.control_tab();
+    app.remove_card(1);
+    app.remove_card(1);
+
+    let mut restarted = restart(app);
+    restarted.control_tab();
+
+    assert_eq!(
+        restarted.switcher_cards(),
+        [one(&folders.c), one(&folders.a)]
+    );
 }
