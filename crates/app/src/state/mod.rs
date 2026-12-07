@@ -182,6 +182,7 @@ pub(crate) struct State {
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
     pub(crate) recent_folders: Vec<FolderRow>,
+    folder_anchor: Option<PathBuf>,
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
@@ -268,6 +269,7 @@ impl State {
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
             recent_folders: Vec::new(),
+            folder_anchor: None,
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),
@@ -546,6 +548,7 @@ impl State {
             &self.filter,
             &self.metadata,
             self.settings.general.sort,
+            &self.folder_ranks(),
         )
     }
 

@@ -97,6 +97,14 @@ pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
     ))
 }
 
+pub(crate) fn items_in_folders(folders: &[PathBuf]) -> Result<Vec<Item>, AppError> {
+    let mut items = Vec::new();
+    for folder in folders {
+        items.extend(items_in_folder(folder)?);
+    }
+    Ok(items)
+}
+
 pub(crate) fn lists(folder: &Path, file: &Path) -> bool {
     file.parent() == Some(folder)
 }

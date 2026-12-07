@@ -192,12 +192,14 @@ impl Harness {
             .map(|element| element.rect)
             .find(|[_, top, ..]| (whole[1]..whole[1] + whole[3]).contains(top))
             .unwrap_or_else(|| panic!("no label {label:?} in {row:?}"));
+        let within_the_row = |[x, y, width, height]: [f32; 4]| [x, y - whole[1], width, height];
         [
             whole,
             label,
             rect_of(self, "folder0-count"),
             rect_of(self, "close-folder0"),
         ]
+        .map(within_the_row)
     }
 
     fn toast_message(&self) -> Option<String> {

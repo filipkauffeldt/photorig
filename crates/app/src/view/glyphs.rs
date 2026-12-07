@@ -53,3 +53,9 @@ pub(super) static EJECT: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M8 3.2L13 9.2H3L8 3.2Z" stroke-linejoin="round" stroke="currentColor"/><path d="M3 12.5H13" stroke-linecap="round" stroke="currentColor"/>"#,
 };
+
+pub(super) static STACKED_FOLDERS: Icon = Icon {
+    name: "stacked-folders",
+    view: 16.0,
+    body: r#"<path d="M1.5 13.5V5.5H5L7 7.5H12.5V13.5H1.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/><path d="M3.5 5.5V2.5H6.5L8.5 4.5H14.5V11.5H12.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};

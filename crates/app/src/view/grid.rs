@@ -3,11 +3,12 @@ use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col,
 use rune_kit::{Button, ButtonVariant};
 
 use super::crop::crop_outline;
+use super::marks::grouped_thousands;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::picture::turned_picture;
 use crate::settings::ThumbnailsPerRow;
 use crate::state::{GridLayout, GridLine, Placeholder, PointerPosition, State, grid_line_key};
-use crate::theme::{colors, kit, size, type_};
+use crate::theme::{colors, kit, size, space, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 const CTRL_WHEEL_NOTCH_FACTOR: f32 = 1.2;
@@ -146,9 +147,43 @@ fn virtual_rows_of_cells(state: &State) -> El {
 
 fn line_of_the_grid(state: &State, line: usize) -> El {
     match state.grid_lines().line(line) {
+        Some(GridLine::Heading {
+            folder,
+            photo_count,
+        }) => section_heading(state, folder, photo_count),
         Some(GridLine::Photos { positions }) => row_of_cells(state, positions),
-        Some(GridLine::Heading { .. }) | None => el(),
+        None => el(),
     }
+}
+
+fn section_heading(state: &State, folder: usize, photo_count: usize) -> El {
+    let layout = state.grid_layout();
+    let name = (state.folder.members.get(folder))
+        .map(|path| crate::library::file_name(path))
+        .unwrap_or_default();
+    row()
+        .w_full()
+        .h(size::GROUP_HEADING)
+        .pl(layout.side_margin)
+        .pr(layout.side_margin)
+        .pt(space::L)
+        .gap(space::M)
+        .center_y()
+        .child(
+            text(name)
+                .key(format!("section{folder}-name"))
+                .shrink()
+                .truncate()
+                .font(type_::SECONDARY)
+                .color(colors().muted),
+        )
+        .child(
+            text(grouped_thousands(photo_count))
+                .key(format!("section{folder}-count"))
+                .font(type_::MONO)
+                .color(colors().dim),
+        )
+        .child(el().grow(1.0).h(size::HAIRLINE).fill(colors().line))
 }
 
 fn row_of_cells(state: &State, positions: std::ops::Range<usize>) -> El {

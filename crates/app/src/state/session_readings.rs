@@ -23,10 +23,12 @@ pub(super) struct PhotoReading {
     pub(super) crop: Option<Crop>,
 }
 
+type PhotosByFileName = HashMap<OsString, Box<PhotoReading>>;
+
 pub(super) struct FolderReadings {
     folder: PathBuf,
     read_at: SystemTime,
-    photos_by_file_name: HashMap<OsString, Box<PhotoReading>>,
+    photos_by_file_name: PhotosByFileName,
 }
 
 #[derive(Default)]
@@ -101,29 +103,32 @@ impl KnownReadings {
 
 impl State {
     pub(super) fn move_the_open_folder_readings_into_the_session(&mut self) {
-        let Some(folder) = self.listed_open_folder() else {
-            return;
-        };
-        if !self.has_read_every_photo() {
+        if self.listed_open_folders().is_none() || !self.has_read_every_photo() {
             return;
         }
-        let photos_by_file_name = self.move_readings_out_of_the_records();
-        self.session_readings.keep(FolderReadings {
-            folder,
-            read_at: self.folder.read_at,
-            photos_by_file_name,
-        });
+        let read_at = self.folder.read_at;
+        let mut photos_by_folder = self.move_readings_out_of_the_records();
+        for folder in self.folder.members.clone() {
+            let photos_by_file_name = photos_by_folder.remove(&folder).unwrap_or_default();
+            self.session_readings.keep(FolderReadings {
+                folder,
+                read_at,
+                photos_by_file_name,
+            });
+        }
     }
 
     pub(super) fn take_what_was_read_of(
         &mut self,
-        folder: Option<&Path>,
+        folders: &[PathBuf],
         items: &[Item],
     ) -> KnownReadings {
-        let readings = folder.and_then(|folder| self.session_readings.take(folder));
-        match readings {
-            Some(readings) => readings_by_index(readings, items),
-            None => KnownReadings::nothing(),
+        let readings: HashMap<PathBuf, FolderReadings> = (folders.iter())
+            .filter_map(|folder| Some((folder.clone(), self.session_readings.take(folder)?)))
+            .collect();
+        match readings.is_empty() {
+            true => KnownReadings::nothing(),
+            false => readings_by_index(readings, items),
         }
     }
 
@@ -156,16 +161,18 @@ impl State {
         }
     }
 
-    fn move_readings_out_of_the_records(&mut self) -> HashMap<OsString, Box<PhotoReading>> {
+    fn move_readings_out_of_the_records(&mut self) -> HashMap<PathBuf, PhotosByFileName> {
         let records = std::mem::take(&mut self.records);
-        let mut photos_by_file_name = HashMap::with_capacity(records.len());
+        let mut photos_by_folder: HashMap<PathBuf, PhotosByFileName> = HashMap::new();
         for (index, record) in records.into_iter().enumerate() {
             if self.placeholders.contains(index) {
                 continue;
             }
-            let Some(file_name) = record.path.file_name().map(OsString::from) else {
+            let (Some(folder), Some(file_name)) = (record.path.parent(), record.path.file_name())
+            else {
                 continue;
             };
+            let (folder, file_name) = (folder.to_owned(), OsString::from(file_name));
             let reading = PhotoReading {
                 file_size: record.file_size,
                 marks: Marks {
@@ -178,23 +185,30 @@ impl State {
                 crop: self.crops.get(&record.id).copied(),
                 facts: CaptureFacts::taken_from(record),
             };
-            photos_by_file_name.insert(file_name, Box::new(reading));
+            (photos_by_folder.entry(folder).or_default()).insert(file_name, Box::new(reading));
         }
-        photos_by_file_name
+        photos_by_folder
     }
 }
 
-fn readings_by_index(mut readings: FolderReadings, items: &[Item]) -> KnownReadings {
+fn readings_by_index(
+    mut readings: HashMap<PathBuf, FolderReadings>,
+    items: &[Item],
+) -> KnownReadings {
+    let read_at = (readings.values().map(|folder| folder.read_at))
+        .min()
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut reading_of = |path: &Path| {
+        let folder = readings.get_mut(path.parent()?)?;
+        folder.photos_by_file_name.remove(path.file_name()?)
+    };
     let by_index = (items.iter())
         .map(|item| match item {
-            Item::File { path, .. } => readings.photos_by_file_name.remove(path.file_name()?),
+            Item::File { path, .. } => reading_of(path),
             Item::Synthetic(_) => None,
         })
         .collect();
-    KnownReadings {
-        read_at: readings.read_at,
-        by_index,
-    }
+    KnownReadings { read_at, by_index }
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 use cull_core::ImageRecord;
 
@@ -14,6 +15,7 @@ pub(crate) struct LibraryCounts {
     pub(crate) by_label: [usize; LabelOption::ALL.len()],
     pub(crate) tagged: usize,
     pub(crate) by_camera: BTreeMap<String, usize>,
+    pub(crate) by_folder: HashMap<PathBuf, usize>,
 }
 
 impl LibraryCounts {
@@ -41,6 +43,28 @@ impl LibraryCounts {
 }
 
 impl LibraryCounts {
+    pub(crate) fn photos_in_folder(&self, folder: &Path) -> usize {
+        self.by_folder.get(folder).copied().unwrap_or_default()
+    }
+
+    fn count_by_folder(mut self, records: &[ImageRecord], placeholders: &Placeholders) -> Self {
+        for (index, record) in records.iter().enumerate() {
+            let Some(folder) = record.path.parent() else {
+                continue;
+            };
+            if placeholders.contains(index) {
+                continue;
+            }
+            match self.by_folder.get_mut(folder) {
+                Some(count) => *count += 1,
+                None => {
+                    self.by_folder.insert(folder.to_owned(), 1);
+                }
+            }
+        }
+        self
+    }
+
     pub(crate) fn untagged_in_scope(&self) -> usize {
         self.in_scope - self.tagged_in_scope
     }
@@ -57,12 +81,16 @@ impl LibraryCounts {
 
 impl State {
     pub(crate) fn refresh_counts(&mut self) {
-        self.counts = LibraryCounts::of(
+        let counts = LibraryCounts::of(
             &self.records,
             &self.placeholders,
             &self.filter,
             &self.metadata,
         );
+        self.counts = match self.folder.is_several() {
+            true => counts.count_by_folder(&self.records, &self.placeholders),
+            false => counts,
+        };
         self.counts_stale = false;
     }
 }

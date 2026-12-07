@@ -210,8 +210,7 @@ impl State {
             }
         }
         if copied > 0 {
-            let arrives_in_this_folder = Some(destination) == self.folder.path.as_deref();
-            if arrives_in_this_folder {
+            if self.folder.holds(destination) {
                 self.reload_folder_keeping_view(&mut Tx::default());
             }
             self.show_notice(format!("Copied {}", counted(copied)));
@@ -223,19 +222,20 @@ impl State {
     }
 
     pub(crate) fn move_selection_to(&mut self, destination: &Path, transaction: &mut Tx) -> bool {
-        if Some(destination) == self.folder.path.as_deref() {
-            self.show_notice("Already in this folder".into());
-            return false;
-        }
         if self.selected_indices().is_empty() {
             return false;
         }
-        self.save_open_field_and_wait_for_metadata();
         let targets: Vec<ImageRecord> = self
             .selected_indices()
             .into_iter()
             .filter_map(|index| self.records.get(index).cloned())
+            .filter(|record| !is_in_folder(record, destination))
             .collect();
+        if targets.is_empty() {
+            self.show_notice("Already in this folder".into());
+            return false;
+        }
+        self.save_open_field_and_wait_for_metadata();
         let mut moves = Vec::new();
         let mut moved = 0;
         let mut failures = Vec::new();
@@ -306,9 +306,9 @@ impl State {
     }
 
     fn reload_folder_keeping_view(&mut self, transaction: &mut Tx) {
-        let Some(folder) = self.folder.path.clone() else {
+        if self.folder.members.is_empty() {
             return;
-        };
+        }
         let scroll = self.grid.scroll_offset.get();
         let selected_paths: Vec<PathBuf> = self
             .selected_indices()
@@ -320,7 +320,7 @@ impl State {
             .records
             .get(self.cursor)
             .map(|record| record.path.clone());
-        let items: Arc<[Item]> = match library::items_in_folder(&folder) {
+        let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
             Ok(items) => items.into(),
             Err(error) => {
                 self.report_problem("Cannot re-read folder", &error);
@@ -383,6 +383,10 @@ impl State {
             .position(|record| record.path == path)
             .filter(|&index| !self.placeholders.contains(index))
     }
+}
+
+fn is_in_folder(record: &ImageRecord, folder: &Path) -> bool {
+    (record.path.parent()).is_some_and(|parent| crate::folder_identity::same_folder(parent, folder))
 }
 
 fn renamed_path(moves: &[MovedFile], from: &Path) -> Option<PathBuf> {

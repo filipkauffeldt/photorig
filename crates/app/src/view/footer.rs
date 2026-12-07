@@ -94,8 +94,12 @@ fn photo_counts(state: &State) -> El {
             grouped_thousands(total)
         ),
     };
+    let folders = match state.folder.members.len() {
+        several @ 2.. => format!(" · {} folders", grouped_thousands(several)),
+        _ => String::new(),
+    };
     let counts = format!(
-        "{photos} photos · {} tagged · {} selected",
+        "{photos} photos{folders} · {} tagged · {} selected",
         grouped_thousands(state.counts.tagged),
         grouped_thousands(state.selection.len())
     );

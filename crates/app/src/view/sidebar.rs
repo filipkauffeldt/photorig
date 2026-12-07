@@ -4,10 +4,10 @@ use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
+use super::glyphs;
 use super::marks::grouped_thousands;
 use super::{cards, uploads_list};
 use super::{giving_way_first, greyed_out_without_photos};
-use crate::folder_identity::same_folder;
 use crate::settings::PanelEdge;
 use crate::state::{FolderRow, Overlay, State};
 use crate::theme::{colors, kit, size, space, type_};
@@ -147,6 +147,7 @@ fn folder_section(state: &State) -> Vec<El> {
 }
 
 fn recent_folder_list(state: &State) -> Option<El> {
+    let all = state.lists_the_all_row().then(|| all_folders_row(state));
     let rows = (state.recent_folders.iter())
         .enumerate()
         .map(|(position, folder)| recent_folder_row(state, position, folder));
@@ -159,17 +160,34 @@ fn recent_folder_list(state: &State) -> Option<El> {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .children(all)
         .children(rows);
     (!state.recent_folders.is_empty()).then_some(list)
 }
 
+fn all_folders_row(state: &State) -> El {
+    let count = photo_count(state.photo_count_of_every_folder()).key("folder-all-count");
+    let trailing = row()
+        .gap(space::S)
+        .center_y()
+        .child(count)
+        .child(el().w(size::FOLDER_CLOSE).h(size::FOLDER_CLOSE));
+    let entry = labelled_row(
+        &glyphs::STACKED_FOLDERS,
+        text("All").truncate(),
+        Some(trailing),
+    )
+    .key("folder-all")
+    .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.view_all_folders(transaction);
+    });
+    highlighted(entry, state.folder.shows_all)
+}
+
 fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
-    let is_current =
-        (state.folder.path.as_deref()).is_some_and(|open| same_folder(open, &folder.path));
-    let count = match is_current {
-        true => state.photo_count(),
-        false => folder.photo_count,
-    };
+    let is_current = !state.folder.shows_all && state.folder.holds(&folder.path);
+    let count = state.photo_count_of_row(folder);
     let shown_count = match state.is_scanning_subfolders_of(&folder.path) {
         true => count_hidden_behind_scan_dots(position, count),
         false => photo_count(count).key(format!("folder{position}-count")),
@@ -183,7 +201,8 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
         .hover_group()
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.open_folder(&open_path, transaction);
+            let mods = transaction.mods();
+            state.click_folder_row(&open_path, mods, transaction);
         })
         .on_middle_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();

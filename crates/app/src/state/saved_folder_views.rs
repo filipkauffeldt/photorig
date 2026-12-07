@@ -6,6 +6,7 @@ use rune::Tx;
 use super::folder_memory::{FolderMemory, RememberedPlace, RememberedView};
 use super::mark_filter::{CheckGroup, MarkFilter};
 use super::{Filter, State};
+use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::folder_views_file::{self, FolderViewsFile, SavedChecks, SavedFolderView, SavedPlace};
 
 const SECONDS_BETWEEN_SAVES: f64 = 1.0;
@@ -50,7 +51,7 @@ impl State {
     }
 
     pub(crate) fn save_the_folder_views_when_due(&mut self, now: f64, transaction: &mut Tx) {
-        if self.folder_views_path().is_none() || self.listed_open_folder().is_none() {
+        if self.folder_views_path().is_none() || self.listed_open_folders().is_none() {
             return;
         }
         match self.saving_folder_views.turn_at(now) {
@@ -112,16 +113,34 @@ impl State {
             .folders
             .into_iter()
             .map(restored_view_of)
-            .filter(|view| view.folder.is_dir() && settings.lists_folder(&view.folder))
+            .filter(|view| is_on_disk(&view.folders) && settings.can_show(&view.folders))
             .collect();
         self.folder_memory = FolderMemory::restored(views);
     }
 }
 
+fn is_on_disk(folders: &ViewedFolders) -> bool {
+    match folders {
+        ViewedFolders::All => true,
+        ViewedFolders::These(set) => set.folders().iter().all(|folder| folder.is_dir()),
+    }
+}
+
 fn saved_view_of(view: &RememberedView) -> SavedFolderView {
-    let name_of = |photo: &PathBuf| name_in_folder(&view.folder, photo);
+    let single = view.folders.single();
+    let name_of = |photo: &PathBuf| match single {
+        Some(folder) => name_in_folder(folder, photo),
+        None => photo.to_str().map(str::to_owned),
+    };
+    let (all, several) = match &view.folders {
+        ViewedFolders::All => (true, Vec::new()),
+        ViewedFolders::These(_) if single.is_some() => (false, Vec::new()),
+        ViewedFolders::These(set) => (false, set.folders().to_vec()),
+    };
     SavedFolderView {
-        path: view.folder.clone(),
+        path: single.map(Path::to_owned).unwrap_or_default(),
+        folders: several,
+        all,
         selected: view.selected.iter().filter_map(name_of).collect(),
         anchor: view.anchor.as_ref().and_then(name_of),
         cursor: view.cursor.as_ref().and_then(name_of),
@@ -169,7 +188,15 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
             photo: photo_named(&place.photo),
             screen_y: place.screen_y,
         }),
-        folder: saved.path,
+        folders: viewed_folders_of(saved.path, saved.folders, saved.all),
+    }
+}
+
+fn viewed_folders_of(path: PathBuf, several: Vec<PathBuf>, all: bool) -> ViewedFolders {
+    match (all, several.is_empty()) {
+        (true, _) => ViewedFolders::All,
+        (false, false) => ViewedFolders::These(FolderSet::of(several)),
+        (false, true) => ViewedFolders::These(FolderSet::one(&path)),
     }
 }
 

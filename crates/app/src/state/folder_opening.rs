@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rune::{FileDialogError, Tx, Waker};
 
 use super::running_scans::{Cancellation, RunningScans, SubfolderFinder};
-use super::{DialogPlace, FolderRow, State, titled};
+use super::{DialogPlace, FolderRow, State, canonical, titled};
 use crate::error::describe;
 use crate::folder_dialog::{
     FolderChoice, FolderDialogAnswer, FolderDialogBackend, FolderDialogError, MainWindow, TITLE,
@@ -126,7 +126,7 @@ impl State {
                     parent,
                     scan,
                     subfolders,
-                } => self.finish_subfolder_scan(&parent, &scan, subfolders),
+                } => self.finish_subfolder_scan(&parent, &scan, subfolders, transaction),
             }
         }
         received_any
@@ -137,12 +137,17 @@ impl State {
         parent: &Path,
         scan: &Cancellation,
         subfolders: Vec<FolderRow>,
+        transaction: &mut Tx,
     ) {
         if scan.is_cancelled() {
             return;
         }
         self.folder_opening.scans.forget(scan);
+        let found_any = !subfolders.is_empty();
         self.list_found_subfolders(parent, subfolders);
+        if found_any && self.folder.shows_all {
+            self.view_all_folders(transaction);
+        }
     }
 
     fn list_found_subfolders(&mut self, parent: &Path, subfolders: Vec<FolderRow>) {
@@ -173,17 +178,23 @@ impl State {
     }
 
     fn open_chosen_folder(&mut self, choice: &FolderChoice, transaction: &mut Tx) {
-        match self.try_open_folder(&choice.folder, transaction) {
+        let opened = match self.folder.shows_all {
+            true => {
+                self.open_folder(&choice.folder, transaction);
+                Ok(())
+            }
+            false => self.try_open_folder(&choice.folder, transaction),
+        };
+        match opened {
             Err(error) => self.report_problem("Cannot open folder", &error),
-            Ok(()) if choice.includes_subfolders => self.scan_subfolders_of_the_open_folder(),
+            Ok(()) if choice.includes_subfolders => {
+                self.scan_subfolders_of(canonical(&choice.folder));
+            }
             Ok(()) => {}
         }
     }
 
-    fn scan_subfolders_of_the_open_folder(&mut self) {
-        let Some(parent) = self.folder.path.clone() else {
-            return;
-        };
+    fn scan_subfolders_of(&mut self, parent: PathBuf) {
         if let Err(error) = self.spawn_subfolder_scan(parent) {
             self.report_problem("Cannot look for subfolders", &error);
         }

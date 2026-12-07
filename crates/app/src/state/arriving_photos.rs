@@ -13,7 +13,7 @@ impl State {
         let Some(destination) = self.ingest.destination_of_card.get(&card).cloned() else {
             return;
         };
-        let shows_destination = self.folder.path.as_ref() == Some(&destination);
+        let shows_destination = self.folder.holds(&destination);
         for (photo, source) in files {
             let key = ArrivalKey { card, photo };
             self.ingest.arrivals.list(Arrival {
@@ -45,8 +45,8 @@ impl State {
             return;
         }
         let bound = self.ingest.record_of_arrival.get(&key).copied();
-        let belongs_here = (self.folder.path.as_deref())
-            .is_some_and(|folder| library::lists(folder, &record.path));
+        let belongs_here =
+            (self.folder.members.iter()).any(|folder| library::lists(folder, &record.path));
         if let (Some(placeholder), false) = (bound, belongs_here) {
             self.placeholders.set(placeholder, Placeholder::Withdrawn);
             return;
@@ -69,7 +69,7 @@ impl State {
         destination: &Path,
         record: &ImageRecord,
     ) -> bool {
-        let shows_destination = self.folder.path.as_deref() == Some(destination);
+        let shows_destination = self.folder.holds(destination);
         let received_below_it = record
             .path
             .parent()
@@ -166,10 +166,10 @@ impl State {
     }
 
     pub(super) fn show_arrivals_of_the_open_folder(&mut self, transaction: &mut Tx) {
-        let Some(folder) = self.folder.path.clone() else {
-            return;
-        };
-        let arrivals: Vec<Arrival> = self.ingest.arrivals.shown_in(&folder).cloned().collect();
+        let arrivals: Vec<Arrival> = (self.folder.members.iter())
+            .flat_map(|folder| self.ingest.arrivals.shown_in(folder))
+            .cloned()
+            .collect();
         if arrivals.is_empty() {
             return;
         }

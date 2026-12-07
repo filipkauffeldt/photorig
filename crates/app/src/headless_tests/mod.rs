@@ -28,6 +28,7 @@ mod ingest_amounts;
 mod memory;
 mod metadata;
 mod mouse_buttons;
+mod multiple_folders;
 mod open_with_subfolders;
 mod paging;
 mod panels;

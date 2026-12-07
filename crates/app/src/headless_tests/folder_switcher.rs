@@ -97,7 +97,7 @@ impl Harness {
             .folder_switcher
             .cards
             .iter()
-            .map(|card| card.folder.path.clone())
+            .filter_map(|card| Some(card.folders.single()?.to_owned()))
             .collect()
     }
 }

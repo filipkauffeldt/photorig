@@ -313,7 +313,7 @@ impl State {
     }
 
     fn show_ingest_destination(&mut self, destination: &Path, transaction: &mut Tx) {
-        if self.folder.path.as_deref() != Some(destination) {
+        if !self.folder.holds(destination) {
             self.open_folder(destination, transaction);
         }
         if self.view_mode != ViewMode::Grid {
