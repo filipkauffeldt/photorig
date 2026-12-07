@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::State;
 use crate::error::describe;
 use crate::problem::Problem;
+use crate::upload::marks_file::{self, MarksFileError, MarksJournal, ReplayedMarks};
 use crate::upload::queue_file;
 
 const UNREADABLE_QUEUE: &str = "Upload queue could not be read";
@@ -40,9 +41,35 @@ impl State {
         }
     }
 
+    pub(crate) fn restore_the_upload_marks(&mut self) {
+        let Some(path) = (self.config.upload_marks.clone()).filter(|_| self.config.writable) else {
+            return;
+        };
+        let saved = saved_marks_or_a_fresh_start(&path);
+        match MarksJournal::start(path) {
+            Ok(journal) => self.uploads.keep_marks_in(journal, saved),
+            Err(failure) => eprintln!("upload marks: {failure}"),
+        }
+    }
+
     pub(crate) fn save_the_upload_queue(&mut self) {
         if let Err(failure) = self.uploads.save_the_queue_if_changed() {
             self.show_failure(Problem::new(UNSAVED_QUEUE, describe(&failure)));
+        }
+    }
+}
+
+fn saved_marks_or_a_fresh_start(path: &std::path::Path) -> Option<ReplayedMarks> {
+    match marks_file::load(path) {
+        Ok(saved) => saved,
+        Err(failure @ MarksFileError::NotAMarksFile { .. }) => {
+            eprintln!("upload marks: {failure}");
+            marks_file::set_aside_as_bad(path).ok();
+            None
+        }
+        Err(failure) => {
+            eprintln!("upload marks: {failure}");
+            None
         }
     }
 }

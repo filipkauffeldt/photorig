@@ -8,7 +8,9 @@ use cull_meta::CodeReplacementSet;
 use cull_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
+use crate::file_ops::MovedFile;
 use crate::send::{PlannedFile, restore_planned_file, save_planned_file};
+use crate::upload::marks_file::{KeptMark, MarkChange, MarksJournal, ReplayedMarks};
 use crate::upload::queue_file::{
     self, KEPT_SENT_RECORDS, QueueFile, QueueFileError, SavedDestination, SavedJob, SavedPhase,
     SentRecord,
@@ -141,6 +143,8 @@ pub(crate) struct Uploads {
     temporary_files: HashMap<JobId, PathBuf>,
     pending_copies: HashMap<JobId, PendingCopy>,
     marks: HashMap<PathBuf, UploadMark>,
+    marks_journal: Option<MarksJournal>,
+    marks_came_from_a_file: bool,
     sent: VecDeque<SentRecord>,
     queue_file: Option<PathBuf>,
     unsaved_changes: bool,
@@ -163,6 +167,8 @@ impl Uploads {
             temporary_files: HashMap::new(),
             pending_copies: HashMap::new(),
             marks: HashMap::new(),
+            marks_journal: None,
+            marks_came_from_a_file: false,
             sent: VecDeque::new(),
             queue_file: None,
             unsaved_changes: false,
@@ -399,13 +405,81 @@ impl Uploads {
 
     pub(crate) fn clear_sending_mark(&mut self, photo: &Path) {
         if self.marks.get(photo) == Some(&UploadMark::Sending) {
-            self.marks.remove(photo);
+            self.take_mark(photo);
         }
     }
 
     pub(crate) fn set_mark(&mut self, photo: PathBuf, mark: UploadMark) {
         if self.marks.get(&photo) != Some(&UploadMark::Sent) {
-            self.marks.insert(photo, mark);
+            self.put_mark(photo, mark);
+        }
+    }
+
+    pub(crate) fn keep_marks_in(&mut self, journal: MarksJournal, saved: Option<ReplayedMarks>) {
+        if let Some(saved) = saved {
+            self.marks_came_from_a_file = true;
+            for (photo, mark) in &saved.oldest_first {
+                self.marks.insert(photo.clone(), upload_mark_of(*mark));
+            }
+            if saved.needs_compacting {
+                journal.rewrite(saved.oldest_first);
+            }
+        }
+        self.marks_journal = Some(journal);
+    }
+
+    pub(crate) fn carry_marks_along(&mut self, moves: &[MovedFile]) {
+        for moved in moves {
+            if let Some(mark) = self.take_mark(&moved.from) {
+                self.put_mark(moved.to.clone(), mark);
+            }
+        }
+    }
+
+    pub(crate) fn forget_marks_of_photos_gone_from(
+        &mut self,
+        folder: &Path,
+        is_listed: impl Fn(&Path) -> bool,
+    ) {
+        let gone: Vec<PathBuf> = (self.marks.iter())
+            .filter(|(photo, mark)| {
+                kept_mark_of(**mark).is_some() && photo.parent() == Some(folder)
+            })
+            .map(|(photo, _)| photo)
+            .filter(|photo| !is_listed(photo) && !photo.exists())
+            .cloned()
+            .collect();
+        for photo in gone {
+            self.take_mark(&photo);
+        }
+    }
+
+    fn put_mark(&mut self, photo: PathBuf, mark: UploadMark) {
+        let before = self.marks.insert(photo.clone(), mark);
+        self.journal_if_kept_mark_changed(photo, before, Some(mark));
+    }
+
+    fn take_mark(&mut self, photo: &Path) -> Option<UploadMark> {
+        let before = self.marks.remove(photo);
+        self.journal_if_kept_mark_changed(photo.to_owned(), before, None);
+        before
+    }
+
+    fn journal_if_kept_mark_changed(
+        &self,
+        photo: PathBuf,
+        before: Option<UploadMark>,
+        after: Option<UploadMark>,
+    ) {
+        let kept_after = after.and_then(kept_mark_of);
+        if before.and_then(kept_mark_of) == kept_after {
+            return;
+        }
+        if let Some(journal) = &self.marks_journal {
+            journal.record(MarkChange {
+                photo,
+                mark: kept_after,
+            });
         }
     }
 
@@ -541,8 +615,15 @@ impl Uploads {
         while self.sent.len() > KEPT_SENT_RECORDS {
             self.sent.pop_front();
         }
-        for record in &self.sent {
-            self.marks.insert(record.photo.clone(), UploadMark::Sent);
+        if !self.marks_came_from_a_file {
+            let sent_photos: Vec<PathBuf> = self
+                .sent
+                .iter()
+                .map(|record| record.photo.clone())
+                .collect();
+            for photo in sent_photos {
+                self.put_mark(photo, UploadMark::Sent);
+            }
         }
     }
 
@@ -578,7 +659,7 @@ impl Uploads {
         failure: Option<String>,
         attempts: u32,
     ) {
-        self.marks.insert(upload.photo.clone(), UploadMark::Failed);
+        self.put_mark(upload.photo.clone(), UploadMark::Failed);
         self.queue.restore_failed(job_id, upload.job.clone());
         self.register(job_id, upload, UploadPhase::Failed, failure, attempts);
     }
@@ -617,6 +698,21 @@ impl Uploads {
             view.failure = Some(reason.to_owned());
         }
         self.unsaved_changes = true;
+    }
+}
+
+fn kept_mark_of(mark: UploadMark) -> Option<KeptMark> {
+    match mark {
+        UploadMark::Sent => Some(KeptMark::Sent),
+        UploadMark::Failed => Some(KeptMark::Failed),
+        UploadMark::Sending => None,
+    }
+}
+
+fn upload_mark_of(mark: KeptMark) -> UploadMark {
+    match mark {
+        KeptMark::Sent => UploadMark::Sent,
+        KeptMark::Failed => UploadMark::Failed,
     }
 }
 

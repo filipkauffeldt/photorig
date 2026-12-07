@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -457,6 +457,7 @@ impl State {
         let mut known = self.take_what_was_read_of(&folder.members, items);
         self.replace_photos(items, &mut known);
         self.folder = folder;
+        self.forget_upload_marks_of_photos_gone_from_the_open_folders();
         self.remember_current_folder();
         self.read_metadata_of_the_new_photos(&mut known);
         self.check_what_changed_while_away(items, known);
@@ -465,6 +466,15 @@ impl State {
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
     }
+    fn forget_upload_marks_of_photos_gone_from_the_open_folders(&mut self) {
+        let listed: HashSet<&Path> = (self.records.iter())
+            .map(|record| record.path.as_path())
+            .collect();
+        for folder in &self.folder.members {
+            (self.uploads).forget_marks_of_photos_gone_from(folder, |photo| listed.contains(photo));
+        }
+    }
+
     fn read_metadata_of_the_new_photos(&mut self, known: &mut KnownReadings) {
         let photos_to_scan = (self.records.iter().enumerate())
             .filter(|(index, _)| !known.knows(*index))

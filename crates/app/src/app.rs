@@ -93,6 +93,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
         state.voice_memos.speaker = Speaker::Silent;
     }
     state.load_the_folder_views();
+    state.restore_the_upload_marks();
     open_initial_folder(&mut state, options);
     for folder in &options.card_folders {
         state.add_card_folder(folder);

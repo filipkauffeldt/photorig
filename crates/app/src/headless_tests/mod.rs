@@ -45,6 +45,7 @@ mod template_editor;
 mod undo_marks;
 mod undo_shows_photos;
 mod upload;
+mod upload_marks;
 mod upload_spinner;
 mod views;
 mod zoom;
