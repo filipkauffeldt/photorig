@@ -99,7 +99,6 @@ fn first_segment_after_start_of_image(source: &mut impl Source, jpeg_start: u64)
 }
 
 fn is_viewable_frame_marker(marker: u8) -> bool {
-    // Baseline, extended and progressive only: lossless JPEG in a RAW file is sensor data.
     matches!(marker, 0xC0..=0xC2)
 }
 
