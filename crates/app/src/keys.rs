@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn keeps_the_defaults_and_reports_bad_input() {
         let broken = Keys::new(Some("not toml"));
-        let bad_chord = Keys::new(Some("[bindings]\n\"hyper+q\" = \"toggle_tag\"\n"));
+        let bad_chord = Keys::new(Some("[bindings]\n\"nonsense+q\" = \"toggle_tag\"\n"));
 
         assert_eq!(broken.problems.len(), 1);
         assert_eq!(type_text(&broken, "t"), Some(Action::ToggleTag));
