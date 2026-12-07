@@ -17,6 +17,8 @@ pub(crate) struct Options {
     pub(crate) loupe_prefetch: usize,
     pub(crate) bench: bool,
     pub(crate) bench_scale: f32,
+    pub(crate) memory_scenario: Option<String>,
+    pub(crate) ingest_destination: Option<PathBuf>,
     pub(crate) watches_for_cards: bool,
     pub(crate) card_folders: Vec<PathBuf>,
     pub(crate) folder_dialog: FolderDialogBackend,
@@ -34,6 +36,8 @@ impl Default for Options {
             loupe_prefetch: 1,
             bench: false,
             bench_scale: 2.0,
+            memory_scenario: None,
+            ingest_destination: None,
             watches_for_cards: false,
             card_folders: Vec::new(),
             folder_dialog: FolderDialogBackend::default(),
@@ -67,11 +71,15 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Optio
             "--prefetch" => options.loupe_prefetch = number(&flag, value()?)?,
             "--bench-scale" => options.bench_scale = number(&flag, value()?)?,
             "--bench" => options.bench = true,
+            "--bench-memory" => options.memory_scenario = Some(value()?),
+            "--ingest-to" => options.ingest_destination = Some(PathBuf::from(value()?)),
             "--scene" => starts_from_a_scene = true,
             _ => {}
         }
     }
-    let needs_sample_photos = (starts_from_a_scene || options.bench) && options.folder.is_none();
+    let needs_sample_photos = (starts_from_a_scene || options.bench)
+        && options.folder.is_none()
+        && options.memory_scenario.is_none();
     options.synthetic_count = requested_synthetic_count.unwrap_or(match needs_sample_photos {
         true => SYNTHETIC_COUNT_FOR_SCENES_AND_BENCH,
         false => 0,

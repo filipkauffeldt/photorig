@@ -31,7 +31,7 @@ pub(super) fn print_startup(startup: &Startup, harness: &Harness) {
     );
     println!("\n## Startup\n");
     println!(
-        "RSS with only the GPU set up: {}",
+        "RSS before the GPU and the app: {}",
         startup.memory_before_app
     );
     println!(

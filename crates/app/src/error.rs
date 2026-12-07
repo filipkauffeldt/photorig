@@ -40,6 +40,10 @@ pub(crate) enum AppError {
     NothingToBenchmark,
     #[error("timed out waiting for {awaited}")]
     BenchmarkTimedOut { awaited: &'static str },
+    #[error("no memory scenario called {name}")]
+    UnknownMemoryScenario { name: String },
+    #[error("the ingest scenario needs --card and --ingest-to")]
+    NoIngestToMeasure,
     #[error("the wheel did not move the grid")]
     GridDidNotScroll,
     #[error("the GPU did not finish a frame: {reason}")]
