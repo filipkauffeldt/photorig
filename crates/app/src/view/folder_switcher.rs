@@ -1,6 +1,7 @@
 use rune::{Color, El, Pixels, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons;
 
+use super::glyphs;
 use super::marks::{cover, grouped_thousands};
 use super::name_cut::cut_name;
 use crate::loader::CoverTiles;
@@ -107,11 +108,20 @@ fn removal_cross(position: usize, always_shown: bool) -> El {
 }
 
 fn card_name(state: &State, card: &SwitcherCard) -> El {
-    cut_name(text(card.name.clone()), NameKind::Folder, state)
-        .w_full()
+    let set_icon = (card.folders.single().is_none())
+        .then(|| icon(&glyphs::STACKED_FOLDERS, size::SWITCHER_SET_ICON).color(colors().muted));
+    let name = cut_name(text(card.name.clone()), NameKind::Folder, state)
+        .grow(1.0)
         .min_w(0.0)
         .font(type_::BODY)
-        .color(colors().text)
+        .color(colors().text);
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(space::S)
+        .center_y()
+        .children(set_icon)
+        .child(name)
 }
 
 fn mosaic(tiles: &CoverTiles) -> El {
