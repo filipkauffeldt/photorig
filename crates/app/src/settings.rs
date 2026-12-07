@@ -14,7 +14,7 @@ use crate::metadata::CaptionStartRules;
 use crate::send::SendOptions;
 use crate::theme::size;
 
-const MOST_RECENT_FOLDERS: usize = 8;
+const VIEWS_KEPT_BEYOND_THE_LISTED_FOLDERS: usize = 8;
 pub(crate) const FEWEST_FOLDERS_FOR_ALL: usize = 2;
 const MOST_RECENT_TEMPLATES: usize = 8;
 
@@ -159,13 +159,10 @@ impl Settings {
 
     pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
         let folder = plain_folder(&folder);
-        let by_recency = self.recency_with_folder_first(&folder);
+        self.folders_by_recency = self.recency_with_folder_first(&folder);
         if !lists(&self.recent_folders, &folder) {
             self.recent_folders.insert(0, folder.clone());
         }
-        self.recent_folders
-            .retain(|listed| lists(&by_recency, listed));
-        self.folders_by_recency = by_recency;
         self.remember_view(ViewedFolders::one(&folder));
     }
 
@@ -199,7 +196,7 @@ impl Settings {
     }
 
     fn room_for_views(&self) -> usize {
-        self.recent_folders.len() + MOST_RECENT_FOLDERS
+        self.recent_folders.len() + VIEWS_KEPT_BEYOND_THE_LISTED_FOLDERS
     }
 
     fn insert_view_after(&mut self, earlier: &ViewedFolders, viewed: ViewedFolders) {
@@ -255,9 +252,7 @@ impl Settings {
     fn recency_with_folder_first(&self, folder: &Path) -> Vec<PathBuf> {
         let mut by_recency = self.folders_most_recently_opened_first();
         by_recency.retain(|known| !same_folder(known, folder));
-        let room_for = MOST_RECENT_FOLDERS.max(self.recent_folders.len());
         by_recency.insert(0, folder.to_owned());
-        by_recency.truncate(room_for);
         by_recency
     }
 
@@ -1075,18 +1070,20 @@ mod tests {
     }
 
     #[test]
-    fn a_full_list_drops_the_folder_opened_longest_ago() {
+    fn no_folder_drops_off_however_many_are_opened() {
         let mut settings = Settings::default();
-        for number in 0..MOST_RECENT_FOLDERS {
+
+        for number in 0..30 {
             settings.remember_folder(format!("/{number}").into());
         }
-        settings.remember_folder("/0".into());
 
-        settings.remember_folder("/new".into());
-
-        assert_eq!(settings.recent_folders.len(), MOST_RECENT_FOLDERS);
-        assert!(lists(&settings.recent_folders, Path::new("/0")));
-        assert!(!lists(&settings.recent_folders, Path::new("/1")));
+        assert_eq!(settings.recent_folders.len(), 30);
+        assert_eq!(settings.folders_most_recently_opened_first().len(), 30);
+        assert!(settings.lists_folder(Path::new("/0")));
+        assert_eq!(
+            settings.view_to_reopen(),
+            Some(ViewedFolders::one(Path::new("/29")))
+        );
     }
 
     fn remembering_subfolders(opened: &[&str], parent: &str, subfolders: &[&str]) -> Settings {
@@ -1127,20 +1124,16 @@ mod tests {
     }
 
     #[test]
-    fn subfolders_beyond_the_usual_room_are_all_kept_and_the_list_does_not_grow_further() {
-        let subfolders: Vec<String> = (0..MOST_RECENT_FOLDERS + 4)
-            .map(|number| format!("/p/{number:02}"))
-            .collect();
+    fn a_large_tree_is_listed_whole_and_later_folders_join_it() {
+        let subfolders: Vec<String> = (0..40).map(|number| format!("/p/{number:02}")).collect();
         let subfolders: Vec<&str> = subfolders.iter().map(String::as_str).collect();
         let mut settings = remembering_subfolders(&["/old", "/p"], "/p", &subfolders);
-        let listed_with_the_tree = settings.recent_folders.len();
 
         settings.remember_folder("/new".into());
 
-        assert_eq!(listed_with_the_tree, subfolders.len() + 2);
-        assert_eq!(settings.recent_folders.len(), listed_with_the_tree);
-        assert!(!settings.lists_folder(Path::new("/old")));
-        assert!(settings.lists_folder(Path::new("/p/00")));
+        assert_eq!(settings.recent_folders.len(), subfolders.len() + 3);
+        assert!(settings.lists_folder(Path::new("/old")));
+        assert!(settings.lists_folder(Path::new("/p/39")));
     }
 
     #[test]

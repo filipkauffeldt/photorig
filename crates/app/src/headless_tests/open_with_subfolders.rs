@@ -316,7 +316,7 @@ fn a_tree_with_many_subfolders_lists_them_all_and_keeps_them() {
     app.answer_folder_dialog(Some(&other.path("Other")), false);
 
     let listed = app.listed();
-    assert_eq!(listed.len(), 31);
+    assert_eq!(listed.len(), 32);
     assert_eq!(listed[0], ("Other".to_owned(), 0));
     assert_eq!(listed[1], (PARENT.to_owned(), 0));
     assert_eq!(listed[2], ("Heat 00".to_owned(), 1));

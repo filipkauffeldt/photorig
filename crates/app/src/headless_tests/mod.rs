@@ -25,6 +25,7 @@ mod full_screen;
 mod header_fit;
 mod ingest;
 mod ingest_amounts;
+mod long_folder_list;
 mod memory;
 mod metadata;
 mod mouse_buttons;
