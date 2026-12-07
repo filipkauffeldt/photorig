@@ -6,9 +6,10 @@ use rune_theme_opencode::icons;
 
 use super::glyphs;
 use super::marks::grouped_thousands;
+use super::name_cut::cut_name;
 use super::{cards, uploads_list};
 use super::{giving_way_first, greyed_out_without_photos};
-use crate::settings::PanelEdge;
+use crate::settings::{NameKind, PanelEdge};
 use crate::state::{FolderRow, Overlay, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::{finished_over_total, sending_fraction};
@@ -216,7 +217,7 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     let ink = ink_of(folder);
     let entry = inked_row(
         &icons::FOLDER,
-        folder_label(folder, ink),
+        folder_label(state, position, folder, ink),
         Some(trailing),
         ink,
     )
@@ -262,8 +263,9 @@ fn ink_of(folder: &FolderRow) -> Color {
     }
 }
 
-fn folder_label(folder: &FolderRow, ink: Color) -> El {
-    let name = text(folder.name.clone()).truncate().color(ink);
+fn folder_label(state: &State, position: usize, folder: &FolderRow, ink: Color) -> El {
+    let name = text(folder.name.clone()).key(format!("folder{position}-name"));
+    let name = cut_name(name, NameKind::Folder, state).color(ink);
     let unopened = folder.dim_label_prefix();
     if unopened.is_empty() {
         return name;

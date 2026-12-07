@@ -6,8 +6,9 @@ use rune_kit::{
 };
 use rune_theme_opencode::icons;
 
+use super::super::name_cut::cut_name;
 use crate::ingest::{first_file_landing_line, free_space_note};
-use crate::settings::{IngestFileTypes, IngestLocks};
+use crate::settings::{IngestFileTypes, IngestLocks, NameKind};
 use crate::state::{IngestPath, State};
 use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
@@ -28,6 +29,7 @@ pub(crate) fn ingest_fields(state: &State) -> El {
         .child(field_row(
             "Destination",
             path_choice(
+                state,
                 defaults.destination.as_deref(),
                 IngestPath::Destination,
                 None,
@@ -42,6 +44,7 @@ pub(crate) fn ingest_fields(state: &State) -> El {
         .child(field_row(
             "Backup",
             path_choice(
+                state,
                 defaults.backup.as_deref(),
                 IngestPath::Backup,
                 defaults.backup.as_ref().map(|_| "Remove backup"),
@@ -96,6 +99,7 @@ fn field_row(name: &'static str, control: El) -> El {
 }
 
 fn path_choice(
+    state: &State,
     path: Option<&Path>,
     which: IngestPath,
     remove_label: Option<&'static str>,
@@ -138,13 +142,13 @@ fn path_choice(
         .gap(space::M)
         .center_y()
         .child(
-            text(shown)
-                .key(format!("{key}-path"))
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate()
-                .font(font)
-                .color(ink),
+            cut_shown_path(
+                text(shown).key(format!("{key}-path")).grow(1.0).min_w(0.0),
+                which,
+                state,
+            )
+            .font(font)
+            .color(ink),
         )
         .children(remove)
         .children(free_space)
@@ -164,6 +168,13 @@ fn free_space_label(state: &State, which: IngestPath, folder: Option<&Path>) -> 
         .font(type_::MONO)
         .color(ink);
     Some(label)
+}
+
+fn cut_shown_path(shown: El, which: IngestPath, state: &State) -> El {
+    match which {
+        IngestPath::Template => shown.truncate(),
+        IngestPath::Destination | IngestPath::Backup => cut_name(shown, NameKind::Folder, state),
+    }
 }
 
 fn shown_path(path: &Path, which: IngestPath) -> String {
@@ -314,6 +325,7 @@ fn template_choice(state: &State, locked: bool) -> El {
         .child(switch)
         .child(
             path_choice(
+                state,
                 chosen.map(|path| path.as_path()),
                 IngestPath::Template,
                 remove_label,

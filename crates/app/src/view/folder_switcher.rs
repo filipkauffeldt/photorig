@@ -1,7 +1,9 @@
 use rune::{Color, El, Pixels, SurfaceFit, Tx, col, el, row, text};
 
 use super::marks::{cover, grouped_thousands};
+use super::name_cut::cut_name;
 use crate::loader::CoverTiles;
+use crate::settings::NameKind;
 use crate::state::{State, SwitcherCard};
 use crate::theme::{colors, size, space, type_};
 
@@ -9,11 +11,10 @@ const TILES_PER_ROW: usize = 2;
 
 pub(super) fn switcher_panel(state: &State) -> El {
     let switcher = &state.folder_switcher;
-    let cards = switcher
-        .cards
-        .iter()
-        .enumerate()
-        .map(|(position, card)| folder_card(position, card, position == switcher.selected));
+    let cards =
+        switcher.cards.iter().enumerate().map(|(position, card)| {
+            folder_card(state, position, card, position == switcher.selected)
+        });
     row()
         .key("folder-switcher")
         .shrink()
@@ -28,7 +29,7 @@ pub(super) fn switcher_panel(state: &State) -> El {
         .children(cards)
 }
 
-fn folder_card(position: usize, card: &SwitcherCard, selected: bool) -> El {
+fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bool) -> El {
     let (fill, ring) = match selected {
         true => (colors().raised, colors().text),
         false => (Color::TRANSPARENT, Color::TRANSPARENT),
@@ -46,7 +47,7 @@ fn folder_card(position: usize, card: &SwitcherCard, selected: bool) -> El {
         .radius(size::NAV_RADIUS)
         .child(mosaic(&card.tiles).key(format!("mosaic{position}")))
         .child(
-            card_name(card)
+            card_name(state, card)
                 .mt(space::XS)
                 .w_full()
                 .min_w(0.0)
@@ -67,12 +68,8 @@ fn folder_card(position: usize, card: &SwitcherCard, selected: bool) -> El {
         })
 }
 
-fn card_name(card: &SwitcherCard) -> El {
-    let name = text(card.name.clone());
-    match card.is_nested {
-        true => name.truncate_middle(),
-        false => name.truncate(),
-    }
+fn card_name(state: &State, card: &SwitcherCard) -> El {
+    cut_name(text(card.name.clone()), NameKind::Folder, state)
 }
 
 fn mosaic(tiles: &CoverTiles) -> El {

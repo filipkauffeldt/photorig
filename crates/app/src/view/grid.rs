@@ -5,8 +5,9 @@ use rune_kit::{Button, ButtonVariant};
 use super::crop::crop_outline;
 use super::marks::grouped_thousands;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
+use super::name_cut::cut_name;
 use super::picture::turned_picture;
-use crate::settings::ThumbnailsPerRow;
+use crate::settings::{NameKind, ThumbnailsPerRow};
 use crate::state::{GridLayout, GridLine, Placeholder, PointerPosition, State, grid_line_key};
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -170,12 +171,13 @@ fn section_heading(state: &State, folder: usize, photo_count: usize) -> El {
         .gap(space::M)
         .center_y()
         .child(
-            text(name)
-                .key(format!("section{folder}-name"))
-                .shrink()
-                .truncate()
-                .font(type_::SECONDARY)
-                .color(colors().muted),
+            cut_name(
+                text(name).key(format!("section{folder}-name")).shrink(),
+                NameKind::Folder,
+                state,
+            )
+            .font(type_::SECONDARY)
+            .color(colors().muted),
         )
         .child(
             text(grouped_thousands(photo_count))
@@ -295,13 +297,16 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
         .gap(size::MARKS_GAP)
         .center_y()
         .child(
-            text(state.image_name(index))
-                .key(format!("name{index}"))
-                .grow(1.0)
-                .truncate_head()
-                .font(type_::MONO)
-                .color(ink)
-                .group_color(colors().text),
+            cut_name(
+                text(state.image_name(index))
+                    .key(format!("name{index}"))
+                    .grow(1.0),
+                NameKind::File,
+                state,
+            )
+            .font(type_::MONO)
+            .color(ink)
+            .group_color(colors().text),
         );
     match state.placeholders.get(index) {
         Some(placeholder) => caption.child(

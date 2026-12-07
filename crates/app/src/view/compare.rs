@@ -2,8 +2,10 @@ use cull_core::ImageRecord;
 use rune::{Color, El, Tx, col, el, row, spacer, text};
 
 use super::marks::{label_dot, rating_stars, tag_square};
+use super::name_cut::cut_name;
 use super::picture::{fitted_size, shown_aspect, turned_picture};
 use super::single::{layered_picture, pan_cursor, photo_layers};
+use crate::settings::NameKind;
 use crate::state::{State, ZoomedDetail, ZoomedPicture};
 use crate::theme::{colors, size, space, type_};
 
@@ -135,12 +137,14 @@ fn pane_caption(state: &State, index: usize, record: &ImageRecord, active: bool)
         .h(size::CAPTION)
         .gap(space::S)
         .center_y()
-        .child(
+        .child(cut_name(
             text(state.image_name(index))
+                .key(format!("pane-name{index}"))
                 .font(type_::MONO)
-                .color(ink)
-                .truncate_head(),
-        )
+                .color(ink),
+            NameKind::File,
+            state,
+        ))
         .child(spacer())
         .children((record.rating.0 > 0).then(|| rating_stars(record.rating.0)))
         .children(record.label.map(label_dot))

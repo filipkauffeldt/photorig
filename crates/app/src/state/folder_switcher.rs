@@ -18,7 +18,6 @@ pub(crate) enum SwitcherStep {
 pub(crate) struct SwitcherCard {
     pub(crate) folders: ViewedFolders,
     pub(crate) name: String,
-    pub(crate) is_nested: bool,
     pub(crate) paths: String,
     pub(crate) photo_count: usize,
     pub(crate) tiles: CoverTiles,
@@ -125,7 +124,6 @@ fn card_of(folders: ViewedFolders, rows: &[FolderRow], tiles: CoverTiles) -> Swi
         (ViewedFolders::These(_), several) => names_of(several),
     };
     SwitcherCard {
-        is_nested: matches!(rows, [only] if only.nesting.is_some()),
         name,
         paths: (rows.iter().map(|row| display_path(&row.path)))
             .collect::<Vec<_>>()
