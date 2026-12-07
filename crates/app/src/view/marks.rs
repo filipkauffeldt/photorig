@@ -6,7 +6,9 @@ use rune_theme_opencode::icons;
 
 use crate::state::{State, UploadMark};
 use crate::theme::{self, colors, size, type_};
+use crate::upload::marks_file::{KeptMark, SendAttempt};
 pub(super) use crate::view_text::grouped_thousands;
+use crate::view_text::local_minute;
 
 pub(super) const MOST_STARS: u8 = 5;
 
@@ -76,13 +78,39 @@ pub(super) static SPINNER_ARC: Icon = Icon {
     body: r#"<path d="M8 2A6 6 0 0 1 14 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>"#,
 };
 
-pub(super) fn upload_mark(mark: UploadMark, side: f32, key_prefix: &str, index: usize) -> El {
+fn upload_mark<'a>(
+    mark: UploadMark,
+    sends_newest_first: impl Iterator<Item = &'a SendAttempt>,
+    side: f32,
+    key_prefix: &str,
+    index: usize,
+) -> El {
+    let arrow = |ink| {
+        let arrow = upload_arrow(side, ink, key_prefix, index);
+        sends_newest_first.fold(arrow, with_send_in_its_card)
+    };
     match mark {
         UploadMark::Sending => {
             upload_spinner(side).key(format!("{key_prefix}upload-spinner{index}"))
         }
-        UploadMark::Sent => upload_arrow(side, colors().text, key_prefix, index),
-        UploadMark::Failed => upload_arrow(side, colors().dim, key_prefix, index),
+        UploadMark::Sent => arrow(colors().text),
+        UploadMark::Failed => arrow(colors().dim),
+    }
+}
+
+fn with_send_in_its_card(arrow: El, attempt: &SendAttempt) -> El {
+    let outcome = match attempt.outcome {
+        KeptMark::Sent => "Sent",
+        KeptMark::Failed => "Failed",
+    };
+    let arrow = arrow.help_row(outcome);
+    let Some(details) = &attempt.details else {
+        return arrow;
+    };
+    let arrow = arrow.help_keys([local_minute(details.finished_at)]);
+    match details.destination.is_empty() {
+        true => arrow,
+        false => arrow.help_row(details.destination.as_ref()),
     }
 }
 
@@ -114,10 +142,15 @@ pub(super) fn upload_mark_of(
     key_prefix: &str,
     index: usize,
 ) -> Option<El> {
-    state
-        .uploads
-        .mark_of(photo)
-        .map(|mark| upload_mark(mark, side, key_prefix, index))
+    let mark = state.uploads.mark_of(photo)?;
+    let sends_newest_first = state.uploads.sends_newest_first(photo);
+    Some(upload_mark(
+        mark,
+        sends_newest_first,
+        side,
+        key_prefix,
+        index,
+    ))
 }
 
 pub(super) fn rating_stars(rating: u8) -> El {

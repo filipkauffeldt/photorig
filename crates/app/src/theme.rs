@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use cull_core::ColorLabel;
 use rune::color::hex;
-use rune::{Color, TextStyle};
+use rune::{Color, HelpLook, TextStyle};
 use rune_kit::{
     BySize, CheckboxColors, FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, SwitchLook,
     SwitchMetrics, TextAreaMetrics,
@@ -118,6 +118,12 @@ fn shape_segmented_control(kit: &mut Kit) {
         inset: size::SEGMENT_INSET,
         gap: size::SEGMENT_INSET,
     });
+}
+
+pub(crate) fn help_look() -> HelpLook {
+    HelpLook::system(true)
+        .keycaps(Color::TRANSPARENT, colors().muted, type_::HELP_TIME, false)
+        .keycap_shape(size::HELP_TIME_HEIGHT, 0.0, 0.0, 0.0, space::M)
 }
 
 pub(crate) fn segmented_kit() -> &'static Kit {
@@ -266,6 +272,7 @@ pub(crate) mod size {
 
     pub(crate) const MARKS_GAP: f32 = 4.0;
     pub(crate) const UPLOAD_MARK: f32 = 10.0;
+    pub(crate) const HELP_TIME_HEIGHT: f32 = 16.0;
     pub(crate) const STRIP: f32 = 70.0;
     pub(crate) const STRIP_BEFORE_DENSER: f32 = 122.0;
     pub(crate) const STRIP_ROOMY_FROM: f32 = STRIP_BEFORE_DENSER;
@@ -413,6 +420,7 @@ pub(crate) mod type_ {
     pub(crate) const TITLE: TextStyle = TextStyle::new(14.0, 500.0);
     pub(crate) const MONO: TextStyle = sans(11.0).mono();
     pub(crate) const KEYCAP: TextStyle = sans(10.0).mono().lh(11.0);
+    pub(crate) const HELP_TIME: TextStyle = sans(11.5).mono().lh(11.5);
 }
 
 pub(crate) fn label_color(label: ColorLabel) -> Color {
