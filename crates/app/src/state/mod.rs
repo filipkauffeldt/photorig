@@ -104,7 +104,7 @@ pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
 pub(crate) use folder::{
-    ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, canonical, folder_row_key,
+    ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, Reach, canonical, folder_row_key, reach_of,
 };
 pub(crate) use folder_counts::FolderCounts;
 use folder_memory::{FolderMemory, RememberedView};

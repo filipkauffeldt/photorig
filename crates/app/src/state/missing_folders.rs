@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use rune::Tx;
 
-use super::State;
+use super::{Reach, State, reach_of};
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
 use crate::inbox::Inbox;
 
@@ -11,7 +11,7 @@ const SECONDS_BETWEEN_CHECKS: f64 = 3.0;
 
 struct FolderPresence {
     folder: PathBuf,
-    is_there: bool,
+    reach: Reach,
 }
 
 #[derive(Default)]
@@ -61,8 +61,7 @@ impl State {
     }
 
     pub(crate) fn check_the_listed_folders(&mut self, transaction: &mut Tx) {
-        let came_or_went =
-            (self.recent_folders.iter()).any(|row| row.is_missing == row.path.is_dir());
+        let came_or_went = (self.recent_folders.iter()).any(|row| row.reach != reach_of(&row.path));
         if came_or_went {
             self.follow_the_folders_that_came_or_went(transaction);
         }
@@ -90,7 +89,7 @@ impl State {
 
     fn folders_to_watch(&self) -> Vec<PathBuf> {
         let missing = (self.recent_folders.iter())
-            .filter(|row| row.is_missing)
+            .filter(|row| row.is_out_of_reach())
             .map(|row| row.path.clone());
         self.folder.members.iter().cloned().chain(missing).collect()
     }
@@ -114,9 +113,10 @@ impl State {
 
     fn differs_from_the_list(&self, report: &[FolderPresence]) -> bool {
         report.iter().any(|presence| {
-            let listed_as_missing = (self.recent_folders.iter())
-                .any(|row| row.is_missing && same_folder(&row.path, &presence.folder));
-            listed_as_missing == presence.is_there
+            let listed_reach = (self.recent_folders.iter())
+                .find(|row| same_folder(&row.path, &presence.folder))
+                .map_or(Reach::Readable, |row| row.reach);
+            listed_reach != presence.reach
         })
     }
 
@@ -162,7 +162,7 @@ impl State {
 
     fn available_folders_of(&self, viewed: &ViewedFolders) -> FolderSet {
         let available: Vec<PathBuf> = (self.rows_in(viewed).into_iter())
-            .filter(|row| !row.is_missing)
+            .filter(|row| !row.is_out_of_reach())
             .map(|row| row.path)
             .collect();
         FolderSet::of(available)
@@ -185,7 +185,7 @@ impl State {
 fn presence_of(folders: Vec<PathBuf>) -> Vec<FolderPresence> {
     (folders.into_iter())
         .map(|folder| FolderPresence {
-            is_there: std::fs::metadata(&folder).is_ok_and(|found| found.is_dir()),
+            reach: reach_of(&folder),
             folder,
         })
         .collect()

@@ -261,7 +261,7 @@ fn shown_count_of(state: &State, position: usize, folder: &FolderRow) -> El {
         return el();
     };
     match (
-        folder.is_missing,
+        folder.is_out_of_reach(),
         state.is_scanning_subfolders_of(&folder.path),
     ) {
         (true, _) => el(),
@@ -271,7 +271,7 @@ fn shown_count_of(state: &State, position: usize, folder: &FolderRow) -> El {
 }
 
 fn ink_of(folder: &FolderRow) -> Color {
-    match folder.is_missing {
+    match folder.is_out_of_reach() {
         true => colors().dim,
         false => colors().muted,
     }

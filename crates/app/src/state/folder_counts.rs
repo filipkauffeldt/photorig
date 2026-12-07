@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use rune::Waker;
 
-use super::{FolderRow, State};
+use super::{FolderRow, Reach, State, reach_of};
 use crate::error::{AppError, describe};
 use crate::folder_identity::plain_folder;
 use crate::inbox::{Inbox, Post};
@@ -52,17 +52,17 @@ impl CountedFolder {
     }
 }
 
-enum Presence {
-    Missing,
-    There { modified: Option<SystemTime> },
+struct CountReport {
+    folder: PathBuf,
+    counted: Option<CountedFolder>,
 }
 
-fn presence_of(folder: &Path) -> Presence {
-    match std::fs::metadata(folder) {
-        Ok(metadata) if metadata.is_dir() => Presence::There {
-            modified: metadata.modified().ok(),
-        },
-        _ => Presence::Missing,
+impl CountReport {
+    fn of(folder: &Path) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            counted: CountedFolder::of(folder),
+        }
     }
 }
 
@@ -75,7 +75,7 @@ pub(crate) struct FolderCounts {
     known: HashMap<PathBuf, CountedFolder>,
     awaited: HashSet<PathBuf>,
     worker: Option<Sender<PathBuf>>,
-    inbox: Inbox<Option<CountedFolder>>,
+    inbox: Inbox<CountReport>,
     gate: WorkGate,
 }
 
@@ -96,10 +96,12 @@ impl FolderCounts {
 
     fn row_of(&mut self, listed: &Path, counts_inline: bool) -> FolderRow {
         let folder = plain_folder(listed);
-        let modified = match presence_of(&folder) {
-            Presence::Missing => return missing_row(folder),
-            Presence::There { modified } => modified,
-        };
+        let reach = reach_of(&folder);
+        if reach != Reach::Readable {
+            self.known.remove(&folder);
+            return out_of_reach_row(folder, reach);
+        }
+        let modified = last_modified(&folder);
         let is_current = (self.known.get(&folder))
             .zip(modified)
             .is_some_and(|(known, modified)| known.is_current_for(modified));
@@ -111,13 +113,13 @@ impl FolderCounts {
             photo_count: self.known.get(&folder).map(|known| known.photo_count),
             path: folder,
             nesting: None,
-            is_missing: false,
+            reach,
         }
     }
 
     fn recount(&mut self, folder: &Path, counts_inline: bool) {
         if counts_inline {
-            self.learn(CountedFolder::of(folder));
+            self.learn(CountReport::of(folder));
             return;
         }
         if self.awaited.contains(folder) {
@@ -141,11 +143,12 @@ impl FolderCounts {
         Ok(())
     }
 
-    fn learn(&mut self, counted: Option<CountedFolder>) {
-        if let Some(counted) = counted {
-            self.awaited.remove(&counted.folder);
-            self.known.insert(counted.folder.clone(), counted);
-        }
+    fn learn(&mut self, report: CountReport) {
+        self.awaited.remove(&report.folder);
+        match report.counted {
+            Some(counted) => self.known.insert(report.folder, counted),
+            None => self.known.remove(&report.folder),
+        };
     }
 
     fn remember_counted_rows(&mut self, rows: &[FolderRow]) {
@@ -157,29 +160,32 @@ impl FolderCounts {
         }
     }
 
-    fn take_arrived_counts(&mut self) -> Vec<CountedFolder> {
-        let arrived: Vec<CountedFolder> = self.inbox.take().into_iter().flatten().collect();
-        for counted in &arrived {
-            self.learn(Some(counted.clone()));
+    fn take_arrived_counts(&mut self) -> Vec<(PathBuf, Option<usize>)> {
+        let reports = self.inbox.take();
+        let arrived = (reports.iter())
+            .map(|report| {
+                let photo_count = report.counted.as_ref().map(|counted| counted.photo_count);
+                (report.folder.clone(), photo_count)
+            })
+            .collect();
+        for report in reports {
+            self.learn(report);
         }
         arrived
     }
 }
 
-fn missing_row(folder: PathBuf) -> FolderRow {
+fn out_of_reach_row(folder: PathBuf, reach: Reach) -> FolderRow {
     FolderRow {
         name: library::file_name(&folder),
         path: folder,
         photo_count: Some(0),
         nesting: None,
-        is_missing: true,
+        reach,
     }
 }
 
-fn start_the_worker(
-    post: Post<Option<CountedFolder>>,
-    gate: WorkGate,
-) -> Result<Sender<PathBuf>, AppError> {
+fn start_the_worker(post: Post<CountReport>, gate: WorkGate) -> Result<Sender<PathBuf>, AppError> {
     let (sender, folders) = mpsc::channel();
     std::thread::Builder::new()
         .name("folder-counts".into())
@@ -188,14 +194,10 @@ fn start_the_worker(
     Ok(sender)
 }
 
-fn count_each_folder_sent(
-    folders: &Receiver<PathBuf>,
-    post: &Post<Option<CountedFolder>>,
-    gate: &WorkGate,
-) {
+fn count_each_folder_sent(folders: &Receiver<PathBuf>, post: &Post<CountReport>, gate: &WorkGate) {
     while let Ok(folder) = folders.recv() {
         gate.wait_while_held();
-        if !post.delivers(CountedFolder::of(&folder)) {
+        if !post.delivers(CountReport::of(&folder)) {
             return;
         }
     }
@@ -215,13 +217,23 @@ impl State {
 
     pub(crate) fn apply_arrived_folder_counts(&mut self) -> bool {
         let arrived = self.folder_counts.take_arrived_counts();
-        for counted in &arrived {
-            let listed = (self.recent_folders.iter_mut()).filter(|row| row.path == counted.folder);
+        for (folder, photo_count) in &arrived {
+            let listed = (self.recent_folders.iter_mut()).filter(|row| row.path == *folder);
             for row in listed {
-                row.photo_count = Some(counted.photo_count);
+                show_the_count_or_that_it_cannot_be_read(row, *photo_count);
             }
         }
         !arrived.is_empty()
+    }
+}
+
+fn show_the_count_or_that_it_cannot_be_read(row: &mut FolderRow, photo_count: Option<usize>) {
+    match photo_count {
+        Some(count) => row.photo_count = Some(count),
+        None => {
+            row.photo_count = Some(0);
+            row.reach = Reach::Unreadable;
+        }
     }
 }
 

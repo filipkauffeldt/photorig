@@ -348,7 +348,7 @@ fn refreshing_a_folder_that_is_gone_says_so_and_dims_its_row() {
     app.wait_for_the_refresh();
 
     assert!(app.state().toast.is_some());
-    assert!(app.state().recent_folders[0].is_missing);
+    assert!(app.state().recent_folders[0].is_out_of_reach());
     assert!(app.state().library_is_empty());
     std::fs::rename(&moved, &path).unwrap();
 }
