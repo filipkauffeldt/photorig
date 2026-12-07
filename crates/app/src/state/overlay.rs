@@ -7,6 +7,7 @@ use super::State;
 use super::caption_start::caption_start_inputs;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
+use super::settings_keys::SettingsKeys;
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::problem::Problem;
@@ -50,6 +51,50 @@ pub(crate) enum SettingsTab {
     Editor,
 }
 
+impl SettingsTab {
+    const IN_ORDER: [SettingsTab; 7] = [
+        SettingsTab::General,
+        SettingsTab::Display,
+        SettingsTab::Ingest,
+        SettingsTab::Metadata,
+        SettingsTab::Keyboard,
+        SettingsTab::Upload,
+        SettingsTab::Editor,
+    ];
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            SettingsTab::General => "tab-general",
+            SettingsTab::Display => "tab-display",
+            SettingsTab::Ingest => "tab-ingest",
+            SettingsTab::Metadata => "tab-metadata",
+            SettingsTab::Keyboard => "tab-keyboard",
+            SettingsTab::Upload => "tab-upload",
+            SettingsTab::Editor => "tab-editor",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        let position = self.position();
+        Self::IN_ORDER.get(position + 1).copied().unwrap_or(self)
+    }
+
+    pub(crate) fn previous(self) -> Self {
+        let position = self.position();
+        position
+            .checked_sub(1)
+            .and_then(|earlier| Self::IN_ORDER.get(earlier).copied())
+            .unwrap_or(self)
+    }
+
+    fn position(self) -> usize {
+        Self::IN_ORDER
+            .iter()
+            .position(|&tab| tab == self)
+            .expect("every tab is in the tab order")
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) enum Capture {
     #[default]
@@ -72,6 +117,13 @@ pub(crate) struct SettingsWindow {
     pub(crate) upload: UploadSettingsWindow,
     pub(crate) multiple_folders_open: bool,
     pub(crate) truncation_menu: Option<NameKind>,
+    pub(crate) keys: SettingsKeys,
+}
+
+impl SettingsWindow {
+    pub(crate) fn has_an_open_menu(&self) -> bool {
+        self.multiple_folders_open || self.truncation_menu.is_some()
+    }
 }
 
 impl Default for SettingsWindow {
@@ -86,6 +138,7 @@ impl Default for SettingsWindow {
             upload: UploadSettingsWindow::default(),
             multiple_folders_open: false,
             truncation_menu: None,
+            keys: SettingsKeys::InTheTabs,
         }
     }
 }

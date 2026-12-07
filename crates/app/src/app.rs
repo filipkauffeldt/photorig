@@ -13,7 +13,7 @@ use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::options::Options;
 use crate::settings::{Settings, SettingsError};
-use crate::state::{Folder, FolderOpening, State};
+use crate::state::{Folder, FolderOpening, Overlay, State};
 use crate::voice_memo::Speaker;
 use crate::{scenes, theme, view};
 
@@ -200,6 +200,9 @@ fn state_is_built_by_init() -> State {
 }
 
 fn render(state: &State, context: &mut Cx<State>) -> El {
+    if state.overlay == Overlay::Settings {
+        context.press_on_return();
+    }
     view::window(state, context.env().scale)
 }
 
