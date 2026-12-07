@@ -1,4 +1,5 @@
 mod caption_start;
+mod display;
 mod editor;
 mod general;
 mod ingest;
@@ -14,12 +15,18 @@ use super::sidebar::navigation_row;
 use crate::state::{SettingsTab, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-const TABS: [(SettingsTab, &str, &str, &Icon); 6] = [
+const TABS: [(SettingsTab, &str, &str, &Icon); 7] = [
     (
         SettingsTab::General,
         "General",
         "tab-general",
         &icons::SLIDERS,
+    ),
+    (
+        SettingsTab::Display,
+        "Display",
+        "tab-display",
+        &icons::MONITOR,
     ),
     (
         SettingsTab::Ingest,
@@ -97,7 +104,8 @@ fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
         .gap(space::L)
         .child(page_header(state.settings_window.tab));
     match state.settings_window.tab {
-        SettingsTab::General => page.child(general::general_settings(state, popups)),
+        SettingsTab::General => page.child(general::general_settings(state)),
+        SettingsTab::Display => page.child(display::display_settings(state, popups)),
         SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(state)),
         SettingsTab::Editor => page.child(editor::editor_settings(state)),
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state)),
@@ -130,7 +138,12 @@ fn page_header(shown: SettingsTab) -> El {
 }
 
 fn setting_row(name: &'static str, control: El) -> El {
-    labelled_row(el().child(text(name).font(type_::BODY).color(colors().muted))).child(control)
+    setting_row_with_label_width(name, size::SETTINGS_LABEL, control)
+}
+
+fn setting_row_with_label_width(name: &'static str, label_width: f32, control: El) -> El {
+    let label = el().child(text(name).font(type_::BODY).color(colors().muted));
+    labelled_row_with_label_width(label, label_width).child(control)
 }
 
 fn unlabelled_row() -> El {
@@ -138,10 +151,14 @@ fn unlabelled_row() -> El {
 }
 
 fn labelled_row(label: El) -> El {
+    labelled_row_with_label_width(label, size::SETTINGS_LABEL)
+}
+
+fn labelled_row_with_label_width(label: El, label_width: f32) -> El {
     row()
         .w_full()
         .h(size::SETTINGS_ROW)
         .gap(space::L)
         .center_y()
-        .child(label.w(size::SETTINGS_LABEL))
+        .child(label.w(label_width))
 }

@@ -10,8 +10,10 @@ use super::folded_filters::filter_button;
 use super::glyphs;
 use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
+use super::name_cut::cut_name;
 use super::sidebar::sidebar_toggle;
 use super::{giving_way_first, greyed_out_without_photos};
+use crate::settings::NameKind;
 use crate::state::{Crumb, State, ViewMode};
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -100,8 +102,8 @@ fn breadcrumb(state: &State) -> El {
         .key("library");
     let folder = text(state.folder.name.clone())
         .font(type_::CRUMB)
-        .color(colors().text)
-        .truncate()
+        .color(colors().text);
+    let folder = cut_name(folder, NameKind::Folder, state)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
     let folder = match state.folder.members.as_slice() {
@@ -139,7 +141,7 @@ fn trail_to_the_open_folder(state: &State, ancestors: Vec<Crumb>, folder_name: E
         return tail;
     }
     let ancestors = (ancestors.into_iter().enumerate())
-        .flat_map(|(position, crumb)| [separator(), ancestor_crumb(position, crumb)]);
+        .flat_map(|(position, crumb)| [separator(), ancestor_crumb(state, position, crumb)]);
     giving_way_first(ancestors, tail, space::M)
 }
 
@@ -182,12 +184,11 @@ fn separator() -> El {
     text("/").font(type_::CRUMB).color(colors().dim)
 }
 
-fn ancestor_crumb(position: usize, crumb: Crumb) -> El {
+fn ancestor_crumb(state: &State, position: usize, crumb: Crumb) -> El {
     let path = crumb.path;
     let full_path = display_path(&path);
-    crumb_button(crumb.name, colors().muted)
-        .min_w(0.0)
-        .truncate()
+    let name = crumb_button(crumb.name, colors().muted).min_w(0.0);
+    cut_name(name, NameKind::Folder, state)
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_folder(&path, transaction);

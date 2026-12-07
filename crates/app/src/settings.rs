@@ -346,6 +346,8 @@ pub(crate) struct General {
     pub(crate) sort: SortOrder,
     pub(crate) thumbnails_per_row: ThumbnailsPerRow,
     pub(crate) multiple_folders: MultipleFolders,
+    pub(crate) file_name_truncation: NameTruncation,
+    pub(crate) folder_name_truncation: NameTruncation,
 }
 
 impl Default for General {
@@ -357,6 +359,58 @@ impl Default for General {
             sort: SortOrder::default(),
             thumbnails_per_row: ThumbnailsPerRow::default(),
             multiple_folders: MultipleFolders::default(),
+            file_name_truncation: NameTruncation::End,
+            folder_name_truncation: NameTruncation::Start,
+        }
+    }
+}
+
+impl General {
+    pub(crate) fn truncation_of(&self, names: NameKind) -> NameTruncation {
+        match names {
+            NameKind::File => self.file_name_truncation,
+            NameKind::Folder => self.folder_name_truncation,
+        }
+    }
+
+    fn truncation_of_mut(&mut self, names: NameKind) -> &mut NameTruncation {
+        match names {
+            NameKind::File => &mut self.file_name_truncation,
+            NameKind::Folder => &mut self.folder_name_truncation,
+        }
+    }
+
+    pub(crate) fn truncate_names(&mut self, names: NameKind, truncation: NameTruncation) {
+        *self.truncation_of_mut(names) = truncation;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NameKind {
+    File,
+    Folder,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NameTruncation {
+    End,
+    Start,
+    Middle,
+}
+
+impl NameTruncation {
+    pub(crate) const ALL: [NameTruncation; 3] = [
+        NameTruncation::End,
+        NameTruncation::Start,
+        NameTruncation::Middle,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            NameTruncation::End => "End",
+            NameTruncation::Start => "Start",
+            NameTruncation::Middle => "Middle",
         }
     }
 }
@@ -775,12 +829,40 @@ mod tests {
     }
 
     #[test]
+    fn file_names_keep_their_end_and_folder_names_their_start_by_default() {
+        let older: Settings = toml::from_str("[general]\nmultiple_folders = \"mixed\"\n").unwrap();
+
+        assert_eq!(older.general.file_name_truncation, NameTruncation::End);
+        assert_eq!(older.general.folder_name_truncation, NameTruncation::Start);
+    }
+
+    #[test]
+    fn name_truncation_is_stored_by_the_kept_part() {
+        let mut settings = Settings::default();
+        settings.general.file_name_truncation = NameTruncation::Middle;
+        settings.general.folder_name_truncation = NameTruncation::End;
+
+        let saved = settings.to_toml();
+
+        assert!(
+            saved.contains("file_name_truncation = \"middle\""),
+            "{saved}"
+        );
+        assert!(
+            saved.contains("folder_name_truncation = \"end\""),
+            "{saved}"
+        );
+    }
+
+    #[test]
     fn settings_round_trip_through_toml() {
         let mut settings = Settings::default();
         settings.general.auto_advance = true;
         settings.general.sort = SortOrder::Filename;
         settings.general.thumbnails_per_row = ThumbnailsPerRow::new(3.5);
         settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
+        settings.general.file_name_truncation = NameTruncation::Start;
+        settings.general.folder_name_truncation = NameTruncation::Middle;
         settings.panels.sidebar = false;
         settings.editor.command = "/usr/bin/darktable".into();
         settings.editor.send = PairFile::Jpeg;

@@ -2,6 +2,8 @@ use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, SegmentedControl, TextInput};
 use rune_theme_opencode::icons;
 
+use super::name_cut::cut_name;
+use crate::settings::NameKind;
 use crate::state::State;
 use crate::theme::{colors, field_kit, kit, size, space, type_};
 
@@ -119,18 +121,12 @@ fn rename_preview(state: &State) -> El {
                 .gap(space::M)
                 .center_y()
                 .child(
-                    text(old)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate()
+                    cut_name(text(old).grow(1.0).min_w(0.0), NameKind::File, state)
                         .font(type_::MONO)
                         .color(colors().dim),
                 )
                 .child(
-                    text(new)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate()
+                    cut_name(text(new).grow(1.0).min_w(0.0), NameKind::File, state)
                         .font(type_::MONO)
                         .color(colors().text),
                 )

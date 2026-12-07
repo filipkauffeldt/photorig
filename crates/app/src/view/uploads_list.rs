@@ -2,7 +2,9 @@ use cull_transfer::JobId;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
+use super::name_cut::cut_to;
 use super::problem::details_button;
+use crate::settings::{NameKind, NameTruncation};
 use crate::state::{ProblemSource, State, UploadJobView, UploadPhase};
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -19,6 +21,7 @@ pub(super) fn uploads_list(state: &State) -> Option<El> {
 
 fn job_rows(state: &State) -> El {
     let jobs = state.uploads.jobs();
+    let file_names = state.settings.general.truncation_of(NameKind::File);
     match jobs.is_empty() {
         true => text("Nothing sent yet")
             .font(type_::SECONDARY)
@@ -31,11 +34,11 @@ fn job_rows(state: &State) -> El {
                 stick_bottom: false,
             })
             .gap(space::S)
-            .children(jobs.iter().rev().map(job_row)),
+            .children((jobs.iter().rev()).map(|job| job_row(job, file_names))),
     }
 }
 
-fn job_row(job: &UploadJobView) -> El {
+fn job_row(job: &UploadJobView, file_names: NameTruncation) -> El {
     col()
         .key(format!("job{}", job.job.0))
         .w_full()
@@ -46,10 +49,7 @@ fn job_row(job: &UploadJobView) -> El {
                 .gap(space::S)
                 .center_y()
                 .child(
-                    text(job.file_name.clone())
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate()
+                    cut_to(text(job.file_name.clone()).grow(1.0).min_w(0.0), file_names)
                         .font(type_::SMALL)
                         .color(colors().text),
                 )

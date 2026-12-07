@@ -4,9 +4,11 @@ use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::super::marks::grouped_thousands;
+use super::super::name_cut::cut_name;
 use super::histogram::histogram_row;
 use super::marks_row::{Marks, marks_row};
 use crate::metadata::{Shared, shared};
+use crate::settings::NameKind;
 use crate::shooting_info::{ShootingInfo, camera_clock_note, taken_text};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
@@ -106,6 +108,10 @@ fn info_row(name: &'static str, value: El) -> El {
 }
 
 fn value_text(value: String) -> El {
+    value_line(value).truncate()
+}
+
+fn value_line(value: String) -> El {
     let shown = match value.is_empty() {
         true => "—".to_owned(),
         false => value,
@@ -115,7 +121,6 @@ fn value_text(value: String) -> El {
         .color(colors().text)
         .grow(1.0)
         .min_w(0.0)
-        .truncate()
 }
 
 fn differs_text() -> El {
@@ -131,7 +136,11 @@ fn shared_value(infos: &[ShootingInfo], value_of: impl Fn(&ShootingInfo) -> Stri
 
 fn file_value(state: &State, selected: &[&ImageRecord]) -> El {
     match selected.len() {
-        1 => value_text(state.image_name(state.cursor)),
+        1 => cut_name(
+            value_line(state.image_name(state.cursor)).key("inspector-file-name"),
+            NameKind::File,
+            state,
+        ),
         count => value_text(format!("{count} selected")),
     }
 }

@@ -21,6 +21,7 @@ mod ingest;
 mod mark_filters;
 mod marks;
 mod metadata;
+mod name_cut;
 mod picture;
 mod problem;
 mod quit;
