@@ -24,18 +24,18 @@ clap = { version = "4", features = ["derive"] }
 
 # Rune is pre-release: pin one `dev` rev and keep every Rune line below on the same URL + rev.
 # When bumping, copy the current [patch.crates-io] list from Rune's own Cargo.toml.
-rune = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
 
 [profile.dev.package."*"]
 # Decoding/hashing code is unusably slow unoptimized; optimize dependencies even in dev builds.

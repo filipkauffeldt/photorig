@@ -13,8 +13,8 @@ cull-meta.workspace = true
 cull-preview.workspace = true
 cull-transfer.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608", default-features = false }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "502c90e114b24169758089b31e6cfccba8ded608" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4", default-features = false }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
 
 chrono.workspace = true
 serde.workspace = true
