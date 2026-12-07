@@ -37,6 +37,7 @@ mod mark_filter;
 mod marking;
 mod metadata_commands;
 mod metadata_sources;
+mod missing_folders;
 mod mouse_buttons;
 mod order;
 mod overlay;
@@ -79,6 +80,7 @@ use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
 use crate::facts::synthetic_capture_facts;
+use crate::folder_identity::ViewedFolders;
 use crate::histogram::Histogram;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
@@ -111,6 +113,7 @@ pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use metadata_commands::CopiedMetadata;
+use missing_folders::MissingFolderChecks;
 pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
@@ -183,6 +186,8 @@ pub(crate) struct State {
     pub(crate) settings_window: SettingsWindow,
     pub(crate) recent_folders: Vec<FolderRow>,
     folder_anchor: Option<PathBuf>,
+    view_waiting_for_its_drive: Option<ViewedFolders>,
+    missing_folder_checks: MissingFolderChecks,
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
@@ -270,6 +275,8 @@ impl State {
             settings_window: SettingsWindow::default(),
             recent_folders: Vec::new(),
             folder_anchor: None,
+            view_waiting_for_its_drive: None,
+            missing_folder_checks: MissingFolderChecks::default(),
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),
@@ -495,6 +502,7 @@ impl State {
 
     pub(crate) fn apply_loader_events(&mut self, transaction: &mut Tx) -> bool {
         let mut view_changed = false;
+        let mut a_photo_could_not_be_read = false;
         for event in self.loader.take_events() {
             match event {
                 LoaderEvent::FullDecoded {
@@ -509,6 +517,7 @@ impl State {
                 } => view_changed |= self.record_detail(index, full_size, bounds),
                 LoaderEvent::Failed { index, reason } => {
                     eprintln!("loupe {}: {reason}", self.image_name(index));
+                    a_photo_could_not_be_read = true;
                 }
                 LoaderEvent::FactsRead(facts) => {
                     self.record_capture_facts(facts, transaction);
@@ -520,6 +529,9 @@ impl State {
                     view_changed = true;
                 }
             }
+        }
+        if a_photo_could_not_be_read {
+            self.check_the_listed_folders(transaction);
         }
         view_changed
     }

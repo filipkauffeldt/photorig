@@ -1,0 +1,341 @@
+use std::path::{Path, PathBuf};
+
+use rune::Mods;
+
+use super::*;
+use crate::folder_identity::{FolderSet, ViewedFolders};
+use crate::state::canonical;
+
+const UNPLUGGED: &str = "unplugged";
+
+struct Drive {
+    root: TempDir,
+}
+
+impl Drive {
+    fn with_folders(folders: &[(&str, &str)]) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        for (name, letters) in folders {
+            let folder = root.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            for (position, letter) in letters.chars().enumerate() {
+                let taken = format!("2026:12:01 10:00:{position:02}");
+                std::fs::write(
+                    folder.join(format!("{letter}.jpg")),
+                    jpeg_taken_with("NIKON Z 6", &taken, 1),
+                )
+                .unwrap();
+            }
+        }
+        Self { root }
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        canonical(self.root.path()).join(name)
+    }
+
+    fn unplug(&self, name: &str) {
+        std::fs::rename(self.folder(name), self.set_aside(name)).unwrap();
+    }
+
+    fn plug_in(&self, name: &str) {
+        std::fs::rename(self.set_aside(name), self.folder(name)).unwrap();
+    }
+
+    fn set_aside(&self, name: &str) -> PathBuf {
+        self.root.path().join(format!("{name}.{UNPLUGGED}"))
+    }
+}
+
+impl Harness {
+    fn open_folder_at(&mut self, folder: &Path) {
+        self.runtime.update(|state, transaction| {
+            state.open_folder(folder, transaction);
+        });
+        self.wait_until_shown();
+    }
+
+    fn wait_until_shown(&mut self) {
+        self.wait_for_the_capture_facts();
+        self.wait_until("the restored view", |state| {
+            !state.is_waiting_to_restore_a_view()
+        });
+    }
+
+    fn listed_row_of(&self, folder: &Path) -> usize {
+        (self.state().recent_folders.iter())
+            .position(|row| row.path == folder)
+            .unwrap_or_else(|| panic!("{} is not listed", folder.display()))
+    }
+
+    fn row_is_missing(&self, folder: &Path) -> bool {
+        self.state().recent_folders[self.listed_row_of(folder)].is_missing
+    }
+
+    fn click_row_of(&mut self, folder: &Path, mods: Mods) {
+        let row = self.listed_row_of(folder);
+        self.click_holding(&format!("folder{row}"), mods);
+        self.settle();
+    }
+
+    fn shown_folder(&self) -> Option<PathBuf> {
+        self.state().folder.path.clone()
+    }
+
+    fn put_cursor_on_photo(&mut self, name: &str) {
+        let index = (0..self.state().image_count())
+            .find(|&index| self.state().image_name(index) == name)
+            .unwrap_or_else(|| panic!("no photo {name}"));
+        self.click(&format!("c{index}"));
+    }
+
+    fn name_of_cursor(&self) -> String {
+        self.state().image_name(self.state().cursor)
+    }
+
+    fn quit_and_start_again(mut self) -> Harness {
+        self.runtime.update(|state, _| state.save_before_closing());
+        let Harness { runtime, config } = self;
+        drop(runtime);
+        launch_with_config(Options::default(), config)
+    }
+
+    fn notice_drive_changes(&mut self) {
+        self.runtime.update(|state, transaction| {
+            state.check_the_listed_folders(transaction);
+        });
+        self.settle();
+    }
+}
+
+fn the_shoots() -> (Drive, Harness) {
+    let drive = Drive::with_folders(&[("aik", "abcde"), ("hammarby", "uvw"), ("mjallby", "xy")]);
+    let mut app = open_at(&drive.folder("mjallby"));
+    app.open_folder_at(&drive.folder("hammarby"));
+    app.open_folder_at(&drive.folder("aik"));
+    (drive, app)
+}
+
+fn open_at(folder: &Path) -> Harness {
+    let mut harness = launch(Options {
+        folder: Some(folder.to_owned()),
+        ..Options::default()
+    });
+    harness.wait_until_shown();
+    harness
+}
+
+#[test]
+fn a_folder_on_an_unplugged_drive_stays_listed_dimmed_and_without_a_count() {
+    let (drive, app) = the_shoots();
+    drive.unplug("hammarby");
+
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+
+    let hammarby = drive.folder("hammarby");
+    let row = app.listed_row_of(&hammarby);
+    assert_eq!(app.state().recent_folders.len(), 3);
+    assert!(app.row_is_missing(&hammarby));
+    assert!(app.shows(&format!("folder{row}")));
+    assert!(!app.shows(&format!("folder{row}-count")));
+    assert!(!app.row_is_missing(&drive.folder("aik")));
+}
+
+#[test]
+fn clicking_a_missing_folder_says_it_is_not_connected_and_changes_nothing() {
+    let (drive, app) = the_shoots();
+    drive.unplug("hammarby");
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    let shown = app.shown_folder();
+
+    app.click_row_of(&drive.folder("hammarby"), Mods::default());
+
+    assert!(app.shows_text("Not connected"));
+    assert_eq!(app.shown_folder(), shown);
+}
+
+#[test]
+fn a_start_whose_last_folder_is_missing_opens_the_most_recent_available_one() {
+    let (drive, app) = the_shoots();
+    drive.unplug("aik");
+
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+    assert_eq!(app.visible_names(), ["u.jpg", "v.jpg", "w.jpg"]);
+    assert!(app.row_is_missing(&drive.folder("aik")));
+}
+
+#[test]
+fn a_start_with_every_folder_missing_shows_the_empty_library() {
+    let (drive, app) = the_shoots();
+    for name in ["aik", "hammarby", "mjallby"] {
+        drive.unplug(name);
+    }
+
+    let app = app.quit_and_start_again();
+
+    assert!(app.state().library_is_empty());
+    assert!(app.shows("open-folder-empty"));
+    assert_eq!(app.state().recent_folders.len(), 3);
+}
+
+#[test]
+fn plugging_the_drive_back_in_brings_the_row_back_and_switches_to_its_saved_place() {
+    let (drive, mut app) = the_shoots();
+    app.put_cursor_on_photo("d.jpg");
+    drive.unplug("aik");
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+
+    drive.plug_in("aik");
+    let aik = drive.folder("aik");
+    app.wait_until("aik is back", |state| {
+        state.folder.path.as_deref() == Some(aik.as_path())
+    });
+    app.wait_until_shown();
+
+    assert!(!app.row_is_missing(&aik));
+    assert!(app.shows(&format!("folder{}-count", app.listed_row_of(&aik))));
+    assert_eq!(app.name_of_cursor(), "d.jpg");
+}
+
+#[test]
+fn plugging_the_drive_back_in_after_switching_folders_does_not_switch() {
+    let (drive, app) = the_shoots();
+    drive.unplug("aik");
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    app.click_row_of(&drive.folder("mjallby"), Mods::default());
+    app.wait_until_shown();
+
+    drive.plug_in("aik");
+    let aik = drive.folder("aik");
+    app.wait_until("aik is back", |state| {
+        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_missing)
+    });
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("mjallby")));
+}
+
+#[test]
+fn ctrl_and_shift_clicks_skip_a_missing_folder() {
+    let (drive, app) = the_shoots();
+    drive.unplug("hammarby");
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    let control = Mods {
+        cmd: true,
+        ctrl: !cfg!(target_os = "macos"),
+        logo: cfg!(target_os = "macos"),
+        ..Mods::default()
+    };
+
+    app.click_row_of(&drive.folder("aik"), Mods::default());
+    app.wait_until_shown();
+    app.click_row_of(&drive.folder("hammarby"), control);
+    assert_eq!(app.shown_folder(), Some(drive.folder("aik")));
+    app.click_row_of(&drive.folder("mjallby"), shift());
+    app.wait_until_shown();
+
+    let shown = FolderSet::of([drive.folder("aik"), drive.folder("mjallby")]);
+    assert_eq!(
+        app.state().folder.viewed(),
+        Some(ViewedFolders::These(shown))
+    );
+}
+
+#[test]
+fn a_missing_folder_leaves_all_and_its_count_and_rejoins_when_it_returns() {
+    let (drive, mut app) = the_shoots();
+    app.click("folder-all");
+    app.wait_until_shown();
+    assert_eq!(app.state().photo_count(), 10);
+    drive.unplug("aik");
+
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    assert!(app.state().folder.shows_all);
+    assert_eq!(app.state().photo_count(), 5);
+    assert_eq!(app.state().photo_count_of_every_folder(), 5);
+
+    drive.plug_in("aik");
+    app.wait_until("aik rejoins All", |state| state.photo_count() == 10);
+    assert!(app.state().folder.shows_all);
+    assert_eq!(app.state().photo_count_of_every_folder(), 10);
+}
+
+#[test]
+fn a_missing_folder_leaves_a_set_and_rejoins_it_when_it_returns() {
+    let (drive, mut app) = the_shoots();
+    app.click_row_of(
+        &drive.folder("hammarby"),
+        Mods {
+            cmd: true,
+            ctrl: !cfg!(target_os = "macos"),
+            logo: cfg!(target_os = "macos"),
+            ..Mods::default()
+        },
+    );
+    app.wait_until_shown();
+    let set = app.state().folder.viewed();
+    drive.unplug("aik");
+
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    assert_eq!(app.state().folder.viewed(), set);
+    assert_eq!(app.visible_names(), ["u.jpg", "v.jpg", "w.jpg"]);
+
+    drive.plug_in("aik");
+    app.wait_until("aik rejoins the set", |state| state.photo_count() == 8);
+    assert_eq!(app.state().folder.viewed(), set);
+}
+
+#[test]
+fn a_folder_unplugged_while_open_dims_and_the_view_falls_back_without_switching_back() {
+    let (drive, mut app) = the_shoots();
+    let aik = drive.folder("aik");
+
+    drive.unplug("aik");
+    app.notice_drive_changes();
+    app.wait_until_shown();
+
+    assert!(app.row_is_missing(&aik));
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+    drive.plug_in("aik");
+    app.wait_until("aik is back", |state| {
+        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_missing)
+    });
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+}
+
+#[test]
+fn a_folder_missing_at_one_start_gets_its_saved_place_back_at_the_next_start() {
+    let (drive, mut app) = the_shoots();
+    app.put_cursor_on_photo("d.jpg");
+    drive.unplug("aik");
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+
+    drive.plug_in("aik");
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("aik")));
+    assert_eq!(app.name_of_cursor(), "d.jpg");
+}
+
+#[test]
+fn nothing_is_checked_while_every_listed_folder_is_there() {
+    let (_drive, mut app) = the_shoots();
+
+    app.runtime.frame(30.0);
+    app.settle();
+
+    assert_eq!(app.state().missing_folder_checks(), 0);
+}

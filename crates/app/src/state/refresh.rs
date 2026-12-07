@@ -134,7 +134,10 @@ impl State {
     fn finish_refresh(&mut self, result: Result<Rescan, AppError>, transaction: &mut Tx) {
         match result {
             Ok(rescan) => self.show_rescan(rescan, transaction),
-            Err(error) => self.report_problem("Cannot refresh folder", &error),
+            Err(error) => {
+                self.check_the_listed_folders(transaction);
+                self.report_problem("Cannot refresh folder", &error);
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 use cull_core::Action;
 use cull_core::path::display_path;
-use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
+use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
@@ -209,31 +209,33 @@ fn close_all_button(always_shown: bool) -> El {
 
 fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     let is_current = !state.folder.shows_all && state.folder.holds(&folder.path);
-    let count = state.photo_count_of_row(folder);
-    let shown_count = match state.is_scanning_subfolders_of(&folder.path) {
-        true => count_hidden_behind_scan_dots(position, count),
-        false => photo_count(count).key(format!("folder{position}-count")),
-    };
+    let shown_count = shown_count_of(state, position, folder);
     let trailing = count_and_close_button(position, folder, shown_count, is_current);
     let open_path = folder.path.clone();
     let middle_path = folder.path.clone();
-    let entry = labelled_row(&icons::FOLDER, folder_label(folder), Some(trailing))
-        .key(format!("folder{position}"))
-        .help(display_path(&folder.path))
-        .hover_group()
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            let mods = transaction.mods();
-            state.click_folder_row(&open_path, mods, transaction);
-        })
-        .on_middle_press(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.close_folder(&middle_path, transaction);
-        })
-        .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
-            transaction.instant();
-            state.open_folder_menu(position, press);
-        });
+    let ink = ink_of(folder);
+    let entry = inked_row(
+        &icons::FOLDER,
+        folder_label(folder, ink),
+        Some(trailing),
+        ink,
+    )
+    .key(format!("folder{position}"))
+    .help(display_path(&folder.path))
+    .hover_group()
+    .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        let mods = transaction.mods();
+        state.click_folder_row(&open_path, mods, transaction);
+    })
+    .on_middle_press(move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.close_folder(&middle_path, transaction);
+    })
+    .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
+        transaction.instant();
+        state.open_folder_menu(position, press);
+    });
     indented_under_its_parent(
         highlighted(entry, is_current),
         &state.recent_folders,
@@ -241,8 +243,27 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     )
 }
 
-fn folder_label(folder: &FolderRow) -> El {
-    let name = text(folder.name.clone()).truncate();
+fn shown_count_of(state: &State, position: usize, folder: &FolderRow) -> El {
+    let count = state.photo_count_of_row(folder);
+    match (
+        folder.is_missing,
+        state.is_scanning_subfolders_of(&folder.path),
+    ) {
+        (true, _) => el(),
+        (false, true) => count_hidden_behind_scan_dots(position, count),
+        (false, false) => photo_count(count).key(format!("folder{position}-count")),
+    }
+}
+
+fn ink_of(folder: &FolderRow) -> Color {
+    match folder.is_missing {
+        true => colors().dim,
+        false => colors().muted,
+    }
+}
+
+fn folder_label(folder: &FolderRow, ink: Color) -> El {
+    let name = text(folder.name.clone()).truncate().color(ink);
     let unopened = folder.dim_label_prefix();
     if unopened.is_empty() {
         return name;
@@ -251,7 +272,7 @@ fn folder_label(folder: &FolderRow) -> El {
         .font(type_::BODY)
         .color(colors().dim)
         .truncate_head();
-    let name = name.font(type_::BODY).color(colors().muted);
+    let name = name.font(type_::BODY).color(ink);
     row().child(giving_way_first([unopened], name, space::XS))
 }
 
@@ -378,6 +399,10 @@ pub(super) fn navigation_row(glyph: &'static Icon, label: &str, trailing: Option
 }
 
 fn labelled_row(glyph: &'static Icon, label: El, trailing: Option<El>) -> El {
+    inked_row(glyph, label, trailing, colors().muted)
+}
+
+fn inked_row(glyph: &'static Icon, label: El, trailing: Option<El>, ink: Color) -> El {
     row()
         .w_full()
         .h(size::NAV_ROW)
@@ -386,14 +411,8 @@ fn labelled_row(glyph: &'static Icon, label: El, trailing: Option<El>) -> El {
         .gap(space::L)
         .radius(size::NAV_RADIUS)
         .center_y()
-        .child(icon(glyph, size::ICON).color(colors().muted))
-        .child(
-            label
-                .grow(1.0)
-                .min_w(0.0)
-                .font(type_::BODY)
-                .color(colors().muted),
-        )
+        .child(icon(glyph, size::ICON).color(ink))
+        .child(label.grow(1.0).min_w(0.0).font(type_::BODY).color(ink))
         .children(trailing)
         .role("button")
         .hover_fill(colors().raised)

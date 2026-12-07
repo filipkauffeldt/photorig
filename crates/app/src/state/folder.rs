@@ -16,6 +16,7 @@ use crate::loader::{Loader, indices_of_files};
 use crate::settings::{FEWEST_FOLDERS_FOR_ALL, MultipleFolders};
 
 pub(super) const ALL_FOLDERS: &str = "All";
+const NOT_CONNECTED: &str = "Not connected";
 const FOLDER_NAME_SEPARATOR: &str = ", ";
 
 #[derive(Debug, Clone)]
@@ -23,6 +24,7 @@ pub(crate) struct Folder {
     pub(crate) name: String,
     pub(crate) path: Option<PathBuf>,
     pub(crate) members: Vec<PathBuf>,
+    pub(crate) missing: Vec<PathBuf>,
     pub(crate) shows_all: bool,
     pub(crate) read_at: SystemTime,
 }
@@ -33,6 +35,7 @@ impl Default for Folder {
             name: String::new(),
             path: None,
             members: Vec::new(),
+            missing: Vec::new(),
             shows_all: false,
             read_at: SystemTime::now(),
         }
@@ -63,14 +66,16 @@ impl Folder {
         }
     }
 
+    fn missing_from_it(self, missing: Vec<PathBuf>) -> Self {
+        Self { missing, ..self }
+    }
+
     pub(crate) fn viewed(&self) -> Option<ViewedFolders> {
-        match (self.shows_all, self.members.is_empty()) {
-            (true, _) => Some(ViewedFolders::All),
-            (false, true) => None,
-            (false, false) => Some(ViewedFolders::These(FolderSet::of(
-                self.members.iter().cloned(),
-            ))),
+        if self.shows_all {
+            return Some(ViewedFolders::All);
         }
+        let folders = FolderSet::of(self.members.iter().chain(&self.missing).cloned());
+        (!folders.is_empty()).then_some(ViewedFolders::These(folders))
     }
 
     pub(crate) fn holds(&self, folder: &Path) -> bool {
@@ -104,6 +109,7 @@ pub(crate) struct FolderRow {
     pub(crate) name: String,
     pub(crate) photo_count: usize,
     pub(crate) nesting: Option<Nesting>,
+    pub(crate) is_missing: bool,
 }
 
 pub(super) fn names_of(rows: &[FolderRow]) -> String {
@@ -124,11 +130,26 @@ pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {
         path,
         photo_count,
         nesting: None,
+        is_missing: false,
+    })
+}
+
+fn describe_listed_folder(path: &Path) -> FolderRow {
+    describe_folder(path).unwrap_or_else(|| {
+        let path = plain_folder(path);
+        FolderRow {
+            name: library::file_name(&path),
+            path,
+            photo_count: 0,
+            nesting: None,
+            is_missing: true,
+        }
     })
 }
 
 impl State {
     pub(crate) fn open_folder(&mut self, path: &Path, transaction: &mut Tx) {
+        self.view_waiting_for_its_drive = None;
         match self.folder.shows_all && path.is_dir() {
             true => self.join_all(path, transaction),
             false => self.view_only(path, transaction),
@@ -136,12 +157,18 @@ impl State {
     }
 
     pub(crate) fn view_only(&mut self, path: &Path, transaction: &mut Tx) {
+        self.view_waiting_for_its_drive = None;
         if let Err(error) = self.try_open_folder(path, transaction) {
             self.report_problem("Cannot open folder", &error);
         }
     }
 
     pub(crate) fn open_view(&mut self, viewed: &ViewedFolders, transaction: &mut Tx) {
+        self.view_waiting_for_its_drive = None;
+        self.show_view(viewed, transaction);
+    }
+
+    pub(super) fn show_view(&mut self, viewed: &ViewedFolders, transaction: &mut Tx) {
         if let Err(error) = self.try_open_view(viewed, transaction) {
             self.report_problem("Cannot open folder", &error);
         }
@@ -152,8 +179,12 @@ impl State {
             return;
         };
         let clicked = self.recent_folders[position].path.clone();
+        let is_missing = self.recent_folders[position].is_missing;
         match FolderClick::with(mods) {
             FolderClick::Range => self.view_the_rows_from_the_anchor_to(position, transaction),
+            FolderClick::Toggle | FolderClick::Plain if is_missing => {
+                self.show_notice(NOT_CONNECTED.to_owned());
+            }
             FolderClick::Toggle => {
                 self.folder_anchor = Some(clicked.clone());
                 self.add_or_remove_from_view(&clicked, transaction);
@@ -221,7 +252,11 @@ impl State {
             .and_then(|anchor| self.position_in_sidebar(anchor))
             .unwrap_or(position);
         let rows = &self.recent_folders[anchor.min(position)..=anchor.max(position)];
-        let picked = FolderSet::of(rows.iter().map(|row| row.path.clone()));
+        let available = rows.iter().filter(|row| !row.is_missing);
+        let picked = FolderSet::of(available.map(|row| row.path.clone()));
+        if picked.is_empty() {
+            return;
+        }
         self.open_view(&ViewedFolders::These(picked), transaction);
     }
 
@@ -244,14 +279,22 @@ impl State {
         if let Some(only) = viewed.single() {
             return self.try_open_folder(only, transaction);
         }
-        let rows = self.rows_in(viewed);
-        match rows.as_slice() {
+        let (missing_rows, available): (Vec<FolderRow>, Vec<FolderRow>) = self
+            .rows_in(viewed)
+            .into_iter()
+            .partition(|row| row.is_missing);
+        let missing: Vec<PathBuf> = match viewed {
+            ViewedFolders::All => Vec::new(),
+            ViewedFolders::These(_) => missing_rows.into_iter().map(|row| row.path).collect(),
+        };
+        match available.as_slice() {
             [] => self.show_empty_library(transaction),
-            [only] => self.try_open_folder(&only.path.clone(), transaction)?,
+            [only] => self.try_open_folder_missing(&only.path.clone(), missing, transaction)?,
             several => {
                 let members: Vec<PathBuf> = several.iter().map(|row| row.path.clone()).collect();
                 let items: Arc<[Item]> = library::items_in_folders(&members)?.into();
-                let folder = Folder::of_several(several, *viewed == ViewedFolders::All);
+                let folder = Folder::of_several(several, *viewed == ViewedFolders::All)
+                    .missing_from_it(missing);
                 self.show_photos(&items, folder, transaction);
             }
         }
@@ -269,18 +312,11 @@ impl State {
     }
 
     pub(crate) fn remember_current_folder(&mut self) {
-        let remembered = match (self.folder.path.clone(), self.folder.viewed()) {
-            (Some(path), _) => {
-                self.settings.remember_folder(path);
-                true
+        if let Some(viewed) = self.folder.viewed() {
+            match viewed.single() {
+                Some(folder) => self.settings.remember_folder(folder.to_owned()),
+                None => self.settings.remember_view(viewed),
             }
-            (None, Some(viewed)) => {
-                self.settings.remember_view(viewed);
-                true
-            }
-            (None, None) => false,
-        };
-        if remembered {
             self.save_settings();
         }
         self.refresh_recent_folders();
@@ -291,7 +327,7 @@ impl State {
             .settings
             .recent_folders
             .iter()
-            .filter_map(|path| describe_folder(path))
+            .map(|path| describe_listed_folder(path))
             .collect();
         self.recent_folders = nested_under_open_ancestors(listed);
         self.cancel_scans_of_unlisted_folders();
@@ -311,19 +347,16 @@ impl State {
 
     pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) -> bool {
         self.refresh_recent_folders();
-        let last_viewed = self.settings.view_to_reopen();
-        let Some(viewed) = last_viewed.filter(|viewed| self.is_still_there(viewed)) else {
+        let Some(wanted) = self.settings.view_to_reopen() else {
             return false;
         };
-        self.open_view(&viewed, transaction);
-        true
-    }
-
-    fn is_still_there(&self, viewed: &ViewedFolders) -> bool {
-        match viewed {
-            ViewedFolders::All => self.lists_the_all_row(),
-            ViewedFolders::These(set) => set.folders().iter().all(|folder| folder.is_dir()),
+        if self.can_open(&wanted) {
+            self.open_view(&wanted, transaction);
+            return true;
         }
+        let opened_a_stand_in = self.fall_back_to_the_most_recent_available_view(transaction);
+        self.view_waiting_for_its_drive = Some(wanted);
+        opened_a_stand_in
     }
 
     pub(crate) fn library_is_empty(&self) -> bool {
@@ -355,6 +388,7 @@ impl State {
     }
 
     pub(crate) fn close_all_folders(&mut self, transaction: &mut Tx) {
+        self.view_waiting_for_its_drive = None;
         self.close_overlay();
         self.remember_and_save_the_folder_views();
         self.take_every_folder_off_the_list();
@@ -378,6 +412,7 @@ impl State {
     }
 
     pub(super) fn close_folders(&mut self, closed: &[PathBuf], transaction: &mut Tx) {
+        self.view_waiting_for_its_drive = None;
         let is_closed = |folder: &Path| closed.iter().any(|gone| same_folder(gone, folder));
         let remaining: Vec<PathBuf> = (self.folder.members.iter())
             .filter(|member| !is_closed(member))
@@ -416,25 +451,32 @@ impl State {
     }
 
     fn open_the_first_still_listed(&mut self, candidates: &[ViewedFolders], transaction: &mut Tx) {
-        let still_listed = candidates
-            .iter()
-            .find(|viewed| self.lists_every_folder_of(viewed));
+        let still_listed = candidates.iter().find(|viewed| self.can_open(viewed));
         match still_listed.cloned() {
             Some(viewed) => self.open_view(&viewed, transaction),
             None => self.show_empty_library(transaction),
         }
     }
 
-    pub(super) fn lists_every_folder_of(&self, viewed: &ViewedFolders) -> bool {
-        match viewed {
-            ViewedFolders::All => self.lists_the_all_row(),
+    pub(super) fn can_open(&self, viewed: &ViewedFolders) -> bool {
+        let listed: Vec<&FolderRow> = match viewed {
+            ViewedFolders::All if !self.lists_the_all_row() => return false,
+            ViewedFolders::All => self.recent_folders.iter().collect(),
             ViewedFolders::These(set) => {
-                (set.folders().iter()).all(|folder| self.position_in_sidebar(folder).is_some())
+                let rows: Vec<&FolderRow> = (set.folders().iter())
+                    .filter_map(|folder| self.position_in_sidebar(folder))
+                    .map(|position| &self.recent_folders[position])
+                    .collect();
+                if rows.len() < set.folders().len() || set.is_empty() {
+                    return false;
+                }
+                rows
             }
-        }
+        };
+        listed.iter().any(|row| !row.is_missing)
     }
 
-    fn show_empty_library(&mut self, transaction: &mut Tx) {
+    pub(super) fn show_empty_library(&mut self, transaction: &mut Tx) {
         let no_photos: Arc<[Item]> = Vec::new().into();
         self.show_photos(&no_photos, Folder::default(), transaction);
     }
@@ -444,8 +486,21 @@ impl State {
         path: &Path,
         transaction: &mut Tx,
     ) -> Result<(), AppError> {
+        self.try_open_folder_missing(path, Vec::new(), transaction)
+    }
+
+    fn try_open_folder_missing(
+        &mut self,
+        path: &Path,
+        missing: Vec<PathBuf>,
+        transaction: &mut Tx,
+    ) -> Result<(), AppError> {
         let items: Arc<[Item]> = library::items_in_folder(path)?.into();
-        self.show_photos(&items, Folder::at(path), transaction);
+        self.show_photos(
+            &items,
+            Folder::at(path).missing_from_it(missing),
+            transaction,
+        );
         Ok(())
     }
 
