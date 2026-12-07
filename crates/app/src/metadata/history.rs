@@ -73,6 +73,12 @@ pub(crate) struct Step {
 }
 
 impl Step {
+    pub(crate) fn changes_marks(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|change| change.side.marks.is_some())
+    }
+
     pub(crate) fn photos(&self) -> impl Iterator<Item = ImageId> + '_ {
         self.changes.iter().map(|change| change.photo)
     }
