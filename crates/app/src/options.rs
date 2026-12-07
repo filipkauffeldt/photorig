@@ -3,6 +3,7 @@ use std::str::FromStr;
 
 use crate::error::AppError;
 use crate::folder_dialog::FolderDialogBackend;
+use crate::memory_choices::MemoryChoices;
 
 const SYNTHETIC_COUNT_FOR_SCENES_AND_BENCH: u32 = 10_000;
 
@@ -20,6 +21,7 @@ pub(crate) struct Options {
     pub(crate) watches_for_cards: bool,
     pub(crate) card_folders: Vec<PathBuf>,
     pub(crate) folder_dialog: FolderDialogBackend,
+    pub(crate) memory: MemoryChoices,
 }
 
 impl Default for Options {
@@ -37,6 +39,7 @@ impl Default for Options {
             watches_for_cards: false,
             card_folders: Vec::new(),
             folder_dialog: FolderDialogBackend::default(),
+            memory: MemoryChoices::default(),
         }
     }
 }

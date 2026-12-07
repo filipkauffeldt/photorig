@@ -45,7 +45,7 @@ zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"
 
 [package.metadata.packager]

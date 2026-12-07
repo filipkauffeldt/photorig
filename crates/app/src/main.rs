@@ -21,6 +21,7 @@ mod focus_geometry;
 mod folder_dialog;
 mod folder_identity;
 mod folder_views_file;
+mod freed_pictures;
 #[cfg(test)]
 mod headless_tests;
 mod histogram;
@@ -29,6 +30,7 @@ mod ingest;
 mod keys;
 mod library;
 mod loader;
+mod memory_choices;
 mod metadata;
 mod operating_system;
 mod options;
@@ -68,7 +70,13 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), AppError> {
-    let options = options::parse(std::env::args().skip(1))?;
+    let options = options::Options {
+        memory: memory_choices::MemoryChoices::from_environment(),
+        ..options::parse(std::env::args().skip(1))?
+    };
+    if options.memory.caps_the_mmap_threshold {
+        freed_pictures::return_freed_pictures_to_the_system();
+    }
     if options.bench {
         return bench::run(&options);
     }
