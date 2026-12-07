@@ -4,13 +4,13 @@ const FIRST_ENCRYPTED_BYTE: usize = 4;
 const KEY_SEED: u8 = 0x60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct DecryptionKey {
+pub(in crate::raw) struct DecryptionKey {
     serial_number: u32,
     shutter_count: u32,
 }
 
 impl DecryptionKey {
-    pub(super) fn new(serial_number: u32, shutter_count: u32) -> Self {
+    pub(in crate::raw) fn new(serial_number: u32, shutter_count: u32) -> Self {
         Self {
             serial_number,
             shutter_count,
@@ -31,7 +31,7 @@ impl DecryptionKey {
     }
 }
 
-pub(super) fn serial_number_key(serial_text: &str, camera_model: Option<&str>) -> u32 {
+pub(in crate::raw) fn serial_number_key(serial_text: &str, camera_model: Option<&str>) -> u32 {
     match serial_text.trim().parse::<u32>() {
         Ok(serial_number) => serial_number,
         Err(_) if is_nikon_d50(camera_model) => 0x22,
@@ -43,7 +43,7 @@ fn is_nikon_d50(camera_model: Option<&str>) -> bool {
     camera_model.is_some_and(|model| model.trim_end().ends_with("D50"))
 }
 
-pub(super) fn decrypt_after_the_version(encrypted: &[u8], key: DecryptionKey) -> Vec<u8> {
+pub(in crate::raw) fn decrypt_after_the_version(encrypted: &[u8], key: DecryptionKey) -> Vec<u8> {
     let multiplier = key.serial_byte();
     let mut running_sum = key.count_byte();
     let mut counter = KEY_SEED;

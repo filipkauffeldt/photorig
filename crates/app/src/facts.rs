@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use cull_core::{CameraInfo, ImageRecord, Orientation, ShootingData};
-use cull_preview::NefInfo;
+use cull_preview::RawInfo;
 
 const JPEG_HEADER_BYTES: u64 = 256 * 1024;
 const SYNTHETIC_CAMERAS: [&str; 3] = ["NIKON Z 6", "NIKON D5", "NIKON D750"];
@@ -69,11 +69,11 @@ pub(crate) fn is_jpeg(path: &Path) -> bool {
     })
 }
 
-pub(crate) fn jpeg_exif(jpeg: &[u8]) -> Option<NefInfo> {
-    NefInfo::from_bytes(exif_tiff_block(jpeg)?).ok()
+pub(crate) fn jpeg_exif(jpeg: &[u8]) -> Option<RawInfo> {
+    RawInfo::from_bytes(exif_tiff_block(jpeg)?).ok()
 }
 
-fn facts_from(info: NefInfo) -> CaptureFacts {
+fn facts_from(info: RawInfo) -> CaptureFacts {
     CaptureFacts {
         capture_time: info.capture_time,
         camera: info.camera,
@@ -82,12 +82,12 @@ fn facts_from(info: NefInfo) -> CaptureFacts {
     }
 }
 
-fn read_raw_header(path: &Path) -> Option<NefInfo> {
+fn read_raw_header(path: &Path) -> Option<RawInfo> {
     let mut file = BufReader::new(File::open(path).ok()?);
-    NefInfo::from_reader(&mut file).ok()
+    RawInfo::from_reader(&mut file).ok()
 }
 
-fn read_jpeg_exif(path: &Path) -> Option<NefInfo> {
+fn read_jpeg_exif(path: &Path) -> Option<RawInfo> {
     jpeg_exif(&read_jpeg_header(path)?)
 }
 

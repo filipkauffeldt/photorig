@@ -1,5 +1,5 @@
 use super::*;
-use crate::nef::decryption::{DecryptionKey, decrypt_after_the_version};
+use crate::raw::nikon::decryption::{DecryptionKey, decrypt_after_the_version};
 
 const SHUTTER_COUNT: u32 = 41_876;
 const DECRYPTION_SERIAL: u32 = 2_001_234;
@@ -50,7 +50,7 @@ fn reads_shutter_aperture_iso_compensation_and_focal_length_from_exif() {
     }
     .build();
 
-    let shooting = NefInfo::from_bytes(&file_bytes).unwrap().shooting;
+    let shooting = RawInfo::from_bytes(&file_bytes).unwrap().shooting;
 
     assert_eq!(
         shooting.exposure_summary(),
@@ -68,7 +68,7 @@ fn reads_exposure_from_big_endian_files_too() {
     }
     .build();
 
-    let shooting = NefInfo::from_bytes(&file_bytes).unwrap().shooting;
+    let shooting = RawInfo::from_bytes(&file_bytes).unwrap().shooting;
 
     assert_eq!(
         shooting.exposure_summary(),
@@ -78,7 +78,7 @@ fn reads_exposure_from_big_endian_files_too() {
 
 #[test]
 fn a_file_without_exposure_tags_has_no_shooting_values() {
-    let shooting = NefInfo::from_bytes(&SyntheticNef::default().build())
+    let shooting = RawInfo::from_bytes(&SyntheticNef::default().build())
         .unwrap()
         .shooting;
 
@@ -97,7 +97,7 @@ fn a_zero_denominator_or_zero_iso_reads_as_missing() {
     }
     .build();
 
-    let shooting = NefInfo::from_bytes(&file_bytes).unwrap().shooting;
+    let shooting = RawInfo::from_bytes(&file_bytes).unwrap().shooting;
 
     assert_eq!(shooting.shutter_seconds, None);
     assert_eq!(shooting.iso, None);
@@ -111,7 +111,7 @@ fn the_record_receives_the_shooting_values_with_the_lens() {
         ..Default::default()
     }
     .build();
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
     let mut record = ImageRecord {
         id: ImageId(1),
         path: PathBuf::from("DSC_0001.NEF"),
@@ -142,7 +142,7 @@ fn names_the_lens_from_the_encrypted_lens_data_of_a_d750() {
     let plain = d750_lens_data([0x93, 0x48, 0x37, 0x5C, 0x24, 0x24, 0x95]);
     let file_bytes = nef_with_encrypted_lens_data(&plain, 0x06);
 
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
 
     assert_eq!(
         info.lens.as_deref(),
@@ -159,7 +159,7 @@ fn names_a_native_z_lens_from_the_encrypted_lens_data() {
     plain[0x32] = 1;
     let file_bytes = nef_with_encrypted_lens_data(&plain, 0x00);
 
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
 
     assert_eq!(info.lens.as_deref(), Some("Nikkor Z 24-70mm f/2.8 S"));
 }
@@ -182,7 +182,7 @@ fn the_exif_lens_model_beats_the_lens_id_table() {
     }
     .build();
 
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
 
     assert_eq!(
         info.lens.as_deref(),
@@ -204,7 +204,7 @@ fn without_a_shutter_count_the_lens_data_stays_locked_and_the_range_is_shown() {
     }
     .build();
 
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
 
     assert_eq!(info.lens.as_deref(), Some("24-70mm f/2.8"));
 }
@@ -227,7 +227,7 @@ fn a_lens_id_the_table_does_not_know_falls_back_to_the_range() {
     }
     .build();
 
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
 
     assert_eq!(info.lens.as_deref(), Some("24-70mm f/2.8"));
 }
@@ -254,7 +254,7 @@ fn reads_the_af_rectangle_of_a_z_6_from_the_maker_note() {
     }
     .build();
 
-    let focus = NefInfo::from_bytes(&file_bytes).unwrap().focus;
+    let focus = RawInfo::from_bytes(&file_bytes).unwrap().focus;
 
     let area = focus.primary.unwrap();
     assert!((area.center_x - 0.25).abs() < 0.001);
@@ -275,7 +275,7 @@ fn reads_the_af_points_of_a_d5_from_a_big_endian_maker_note() {
     }
     .build();
 
-    let focus = NefInfo::from_bytes(&file_bytes).unwrap().focus;
+    let focus = RawInfo::from_bytes(&file_bytes).unwrap().focus;
 
     assert!(focus.is_known());
     assert_eq!(focus.others.len(), 1);
@@ -283,7 +283,7 @@ fn reads_the_af_points_of_a_d5_from_a_big_endian_maker_note() {
 
 #[test]
 fn a_file_without_af_info_has_no_focus_point() {
-    let focus = NefInfo::from_bytes(&SyntheticNef::default().build())
+    let focus = RawInfo::from_bytes(&SyntheticNef::default().build())
         .unwrap()
         .focus;
 

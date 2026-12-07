@@ -1,7 +1,7 @@
 use super::decryption::{DecryptionKey, decrypt_after_the_version, serial_number_key};
 use super::lens_table::{F_MOUNT_LENSES, Z_MOUNT_LENSES};
-use super::{MakerNote, tag};
 use crate::Result;
+use crate::raw::{MakerNote, tag};
 use crate::tiff::{Ifd, Source, Tiff};
 
 const LONGEST_LENS_DATA: u64 = 1024;
@@ -18,7 +18,7 @@ enum LensDataLayout {
     ZMount,
 }
 
-pub(super) fn read_lens(
+pub(in crate::raw) fn read_lens(
     source: &mut impl Source,
     tiff: Tiff,
     exif_ifd: Option<&Ifd>,

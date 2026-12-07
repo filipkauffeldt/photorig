@@ -12,20 +12,12 @@ use crate::tiff::{Ifd, PagedSource, SliceSource, Source, Tiff, none_if_damaged};
 use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 
 use cull_core::ShootingData;
-use focus::read_focus_points;
-use in_camera_rating::read_in_camera_rating;
-use lens::read_lens;
+use nikon::{read_focus_points, read_in_camera_rating, read_lens};
 use shooting::read_shooting_data;
 
-pub use focus::{FocusArea, FocusPoints};
+pub use nikon::{FocusArea, FocusPoints};
 
-mod decryption;
-mod decryption_table;
-mod focus;
-mod focus_labels;
-mod in_camera_rating;
-mod lens;
-mod lens_table;
+mod nikon;
 mod shooting;
 
 const MAX_VISITED_IFDS: usize = 32;
@@ -158,7 +150,7 @@ impl Preview {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct NefInfo {
+pub struct RawInfo {
     pub capture_time: Option<NaiveDateTime>,
     pub camera: CameraInfo,
     pub orientation: Orientation,
@@ -169,7 +161,7 @@ pub struct NefInfo {
     pub previews: Vec<Preview>,
 }
 
-impl NefInfo {
+impl RawInfo {
     pub fn from_bytes(file_bytes: &[u8]) -> Result<Self> {
         parse_header(&mut SliceSource(file_bytes))
     }
@@ -205,15 +197,15 @@ impl NefInfo {
 }
 
 #[derive(Debug)]
-pub struct NefFile {
+pub struct RawFile {
     file: File,
-    pub info: NefInfo,
+    pub info: RawInfo,
 }
 
-impl NefFile {
+impl RawFile {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut file = File::open(path)?;
-        let info = NefInfo::from_reader(&mut file)?;
+        let info = RawInfo::from_reader(&mut file)?;
         Ok(Self { file, info })
     }
 
@@ -235,7 +227,7 @@ pub fn jpeg_frame_size(jpeg_bytes: &[u8]) -> Option<(u32, u32)> {
     read_jpeg_frame_size(&mut SliceSource(jpeg_bytes), 0, jpeg_bytes.len() as u64).ok()
 }
 
-pub fn render_from_bytes(info: &NefInfo, file_bytes: &[u8], long_edge: u32) -> Result<RgbaImage> {
+pub fn render_from_bytes(info: &RawInfo, file_bytes: &[u8], long_edge: u32) -> Result<RgbaImage> {
     let stored_image = decode_best_available_preview(info, long_edge, |preview| {
         preview.decode(preview.slice(file_bytes)?, Some(long_edge))
     })?;
@@ -243,7 +235,7 @@ pub fn render_from_bytes(info: &NefInfo, file_bytes: &[u8], long_edge: u32) -> R
 }
 
 fn decode_best_available_preview(
-    info: &NefInfo,
+    info: &RawInfo,
     long_edge: u32,
     mut decode: impl FnMut(&Preview) -> Result<RgbaImage>,
 ) -> Result<RgbaImage> {
@@ -267,7 +259,7 @@ fn read_at_most(reader: &mut impl Read, byte_length: u64) -> Result<Vec<u8>> {
     Ok(read_bytes)
 }
 
-fn parse_header(source: &mut impl Source) -> Result<NefInfo> {
+fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
     let (tiff, main_ifd_offset) = Tiff::open(source, 0)?;
     let main_ifd = tiff.read_ifd(source, main_ifd_offset)?;
     let exif_ifd = read_exif_ifd(source, tiff, &main_ifd)?;
@@ -301,7 +293,7 @@ fn parse_header(source: &mut impl Source) -> Result<NefInfo> {
     )?);
     sort_smallest_first_without_duplicates(&mut previews);
 
-    Ok(NefInfo {
+    Ok(RawInfo {
         capture_time,
         camera,
         orientation,

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use cull_core::Rating;
-use cull_preview::{NefFile, NefInfo, PreviewFormat, SCREEN_EDGE, THUMBNAIL_EDGE};
+use cull_preview::{PreviewFormat, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
 
 fn sample_directory() -> Option<PathBuf> {
     std::env::var_os("CULL_SAMPLES")
@@ -36,7 +36,7 @@ fn sample_nef_paths() -> Vec<PathBuf> {
 fn reads_header_facts_and_previews_from_every_sample() {
     for path in sample_nef_paths() {
         let file_bytes = std::fs::read(&path).unwrap();
-        let info = NefInfo::from_bytes(&file_bytes).unwrap();
+        let info = RawInfo::from_bytes(&file_bytes).unwrap();
         let name = path.display();
         assert!(info.capture_time.is_some(), "{name}");
         assert!(info.camera.model.is_some(), "{name}");
@@ -55,7 +55,7 @@ fn reads_header_facts_and_previews_from_every_sample() {
             }
         }
 
-        let mut nef_file = NefFile::open(&path).unwrap();
+        let mut nef_file = RawFile::open(&path).unwrap();
         assert_eq!(nef_file.info, info, "{name}");
         for long_edge in [THUMBNAIL_EDGE, SCREEN_EDGE] {
             let rendered = nef_file.render(long_edge).unwrap();
@@ -82,7 +82,7 @@ fn with_the_camera_rating_patched_to_three_stars(mut file_bytes: Vec<u8>) -> Vec
 #[test]
 fn samples_straight_from_the_camera_are_unrated() {
     for path in sample_nef_paths() {
-        let info = NefInfo::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
+        let info = RawInfo::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
 
         assert_eq!(info.in_camera_rating, None, "{}", path.display());
     }
@@ -93,8 +93,8 @@ fn a_sample_patched_to_carry_three_stars_reads_as_rated() {
     for path in sample_nef_paths() {
         let patched = with_the_camera_rating_patched_to_three_stars(std::fs::read(&path).unwrap());
 
-        let from_bytes = NefInfo::from_bytes(&patched).unwrap();
-        let from_reader = NefInfo::from_reader(&mut std::io::Cursor::new(&patched)).unwrap();
+        let from_bytes = RawInfo::from_bytes(&patched).unwrap();
+        let from_reader = RawInfo::from_reader(&mut std::io::Cursor::new(&patched)).unwrap();
 
         assert_eq!(
             from_bytes.in_camera_rating,
@@ -109,7 +109,7 @@ fn a_sample_patched_to_carry_three_stars_reads_as_rated() {
 #[test]
 fn every_sample_reports_its_exposure_a_named_lens_and_a_focal_length() {
     for path in sample_nef_paths() {
-        let info = NefInfo::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
+        let info = RawInfo::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
         let name = path.display();
 
         assert!(info.shooting.shutter_text().is_some(), "{name}");
@@ -130,7 +130,7 @@ fn at_least_three_in_four_samples_say_where_the_camera_focused() {
     let paths = sample_nef_paths();
     let focused = paths
         .iter()
-        .filter_map(|path| NefInfo::from_bytes(&std::fs::read(path).unwrap()).ok())
+        .filter_map(|path| RawInfo::from_bytes(&std::fs::read(path).unwrap()).ok())
         .filter_map(|info| info.focus.primary)
         .inspect(|area| {
             assert!((0.0..=1.0).contains(&area.center_x) && (0.0..=1.0).contains(&area.center_y));

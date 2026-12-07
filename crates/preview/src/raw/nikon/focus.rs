@@ -1,6 +1,6 @@
 use super::focus_labels::{AF_POINT_LABELS_51, AF_POINT_LABELS_153};
-use super::{MakerNote, tag};
 use crate::Result;
+use crate::raw::{MakerNote, tag};
 use crate::tiff::{ByteOrder, Source};
 
 const LONGEST_AF_INFO: u64 = 512;
@@ -123,7 +123,7 @@ const GRID_153: PointGrid = PointGrid {
     used_bytes: 20,
 };
 
-pub(super) fn read_focus_points(
+pub(in crate::raw) fn read_focus_points(
     source: &mut impl Source,
     maker_note: Option<&MakerNote>,
 ) -> Result<FocusPoints> {
@@ -138,7 +138,7 @@ pub(super) fn read_focus_points(
     }))
 }
 
-pub(super) fn focus_points_in_af_info(af_info: &[u8], byte_order: ByteOrder) -> FocusPoints {
+fn focus_points_in_af_info(af_info: &[u8], byte_order: ByteOrder) -> FocusPoints {
     match af_info.get(..VERSION_LENGTH) {
         Some(b"0300" | b"0301") => expeed_6_focus(af_info, byte_order),
         Some(b"0100") => viewfinder_focus(af_info, byte_order, AF_INFO_0100),
