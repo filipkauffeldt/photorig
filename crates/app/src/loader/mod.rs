@@ -16,11 +16,12 @@ use rune::Waker;
 use crate::detail_region::PixelBounds;
 use crate::error::{AppError, describe};
 use crate::facts::CaptureFacts;
-use crate::histogram::Histogram;
+use crate::histogram::{Histogram, PictureKind};
 use crate::library::Item;
 
 pub(crate) use facts_gate::FactsGate;
 pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers};
+pub(crate) use histograms::HistogramRequest;
 pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
 pub(crate) use thumbnails::{ThumbnailCache, thumbnail_edge_covering};
 
@@ -48,6 +49,7 @@ pub(crate) enum LoaderEvent {
     HistogramComputed {
         index: usize,
         histogram: Box<Histogram>,
+        kind: PictureKind,
     },
 }
 
@@ -200,10 +202,10 @@ impl Loader {
         self.shared.loupe.replace(requests);
     }
 
-    pub(crate) fn want_histogram(&self, index: usize, shown: Option<rune::Pixels>) {
+    pub(crate) fn want_histogram(&self, request: HistogramRequest) {
         match self.decode_inline {
-            true => histograms::compute_into(&self.shared, index, shown.as_ref()),
-            false => self.shared.histograms.want(index, shown),
+            true => histograms::compute_into(&self.shared, &request),
+            false => self.shared.histograms.want(request),
         }
     }
 

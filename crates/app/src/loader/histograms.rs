@@ -5,13 +5,30 @@ use rune::Pixels;
 
 use super::{LoaderEvent, Shared, lock, loupe};
 use crate::error::describe;
-use crate::histogram::Histogram;
+use crate::histogram::{Histogram, PictureKind};
 
 const MOST_WAITING: usize = 8;
 
+#[derive(Clone)]
+pub(crate) struct HistogramRequest {
+    pub(crate) index: usize,
+    pub(crate) shown: Option<Pixels>,
+    pub(crate) kind: PictureKind,
+}
+
+impl HistogramRequest {
+    pub(crate) fn from_the_file(index: usize) -> Self {
+        Self {
+            index,
+            shown: None,
+            kind: PictureKind::File,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Pending {
-    newest_first: Vec<(usize, Option<Pixels>)>,
+    newest_first: Vec<HistogramRequest>,
     closed: bool,
 }
 
@@ -22,18 +39,18 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub(super) fn want(&self, index: usize, shown: Option<Pixels>) {
+    pub(super) fn want(&self, request: HistogramRequest) {
         let mut pending = lock(&self.pending);
         pending
             .newest_first
-            .retain(|(waiting, _)| *waiting != index);
-        pending.newest_first.insert(0, (index, shown));
+            .retain(|waiting| waiting.index != request.index);
+        pending.newest_first.insert(0, request);
         pending.newest_first.truncate(MOST_WAITING);
         drop(pending);
         self.ready.notify_one();
     }
 
-    fn take_newest(&self) -> Option<(usize, Option<Pixels>)> {
+    fn take_newest(&self) -> Option<HistogramRequest> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
@@ -56,13 +73,14 @@ impl Queue {
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some((index, shown)) = shared.histograms.take_newest() {
-        compute_into(shared, index, shown.as_ref());
+    while let Some(request) = shared.histograms.take_newest() {
+        compute_into(shared, &request);
     }
 }
 
-pub(super) fn compute_into(shared: &Shared, index: usize, shown: Option<&Pixels>) {
-    let histogram = match shown.and_then(histogram_of_the_picture) {
+pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
+    let index = request.index;
+    let histogram = match request.shown.as_ref().and_then(histogram_of_the_picture) {
         Some(histogram) => Ok(histogram),
         None => {
             let Some(item) = shared.item(index) else {
@@ -75,6 +93,7 @@ pub(super) fn compute_into(shared: &Shared, index: usize, shown: Option<&Pixels>
         Ok(histogram) => shared.publish(LoaderEvent::HistogramComputed {
             index,
             histogram: Box::new(histogram),
+            kind: request.kind,
         }),
         Err(error) => shared.publish(LoaderEvent::Failed {
             index,
@@ -98,7 +117,7 @@ mod tests {
     fn computes_the_histogram_of_a_photo_off_the_calling_thread() {
         let loader = Loader::new(synthetic_items(2), false);
 
-        loader.want_histogram(1, None);
+        loader.want_histogram(HistogramRequest::from_the_file(1));
 
         let mut computed = Vec::new();
         wait_until("histogram", || {
@@ -107,9 +126,9 @@ mod tests {
                     .take_events()
                     .into_iter()
                     .filter_map(|event| match event {
-                        LoaderEvent::HistogramComputed { index, histogram } => {
-                            Some((index, histogram))
-                        }
+                        LoaderEvent::HistogramComputed {
+                            index, histogram, ..
+                        } => Some((index, histogram)),
                         _ => None,
                     }),
             );
@@ -130,7 +149,11 @@ mod tests {
         let shown = Pixels::new();
         shown.set(2, 1, vec![0, 0, 0, 255, 255, 255, 255, 255]);
 
-        loader.want_histogram(0, Some(shown));
+        loader.want_histogram(HistogramRequest {
+            index: 0,
+            shown: Some(shown),
+            kind: PictureKind::LoupeScreen,
+        });
 
         let events = loader.take_events();
         assert!(
@@ -148,7 +171,7 @@ mod tests {
         };
         let loader = Loader::new(vec![missing_photo].into(), true);
 
-        loader.want_histogram(0, None);
+        loader.want_histogram(HistogramRequest::from_the_file(0));
 
         let events = loader.take_events();
         assert!((events.iter()).any(|event| matches!(event, LoaderEvent::Failed { index: 0, .. })));
@@ -159,10 +182,10 @@ mod tests {
         let queue = Queue::default();
 
         for index in [3, 4, 5, 4] {
-            queue.want(index, None);
+            queue.want(HistogramRequest::from_the_file(index));
         }
 
-        let newest = || queue.take_newest().map(|(index, _)| index);
+        let newest = || queue.take_newest().map(|request| request.index);
         assert_eq!(newest(), Some(4));
         assert_eq!(newest(), Some(5));
         assert_eq!(newest(), Some(3));
@@ -171,7 +194,7 @@ mod tests {
     #[test]
     fn a_closed_queue_hands_out_nothing() {
         let queue = Queue::default();
-        queue.want(1, None);
+        queue.want(HistogramRequest::from_the_file(1));
 
         queue.close();
 

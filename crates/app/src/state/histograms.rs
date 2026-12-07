@@ -3,39 +3,178 @@ use cull_core::ImageId;
 use rune::Pixels;
 
 use super::State;
-use crate::histogram::Histogram;
+use crate::histogram::{Histogram, PictureKind};
+use crate::loader::HistogramRequest;
 use crate::memory_choices::HistogramSource;
+
+const READ_FROM_THE_FILE: u64 = u64::MAX;
+
+pub(super) struct KeptHistogram {
+    histogram: Histogram,
+    kind: PictureKind,
+}
+
+impl KeptHistogram {
+    fn fineness(&self) -> Fineness {
+        Fineness {
+            kind: self.kind,
+            pixel_count: self.histogram.pixel_count(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Fineness {
+    kind: PictureKind,
+    pixel_count: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AwaitedHistogram {
+    photo: ImageId,
+    fineness: Fineness,
+}
 
 impl State {
     pub(super) fn want_histogram_of_cursor(&mut self) {
         let Some(photo) = self.current_photo() else {
             return;
         };
-        let already_known = self.histograms.contains_key(&photo);
-        if already_known || self.placeholders.contains(self.cursor) {
+        if self.placeholders.contains(self.cursor) {
             return;
         }
+        let request = self.histogram_request_of_cursor();
+        let wanted = AwaitedHistogram {
+            photo,
+            fineness: fineness_of(&request),
+        };
+        if !self.would_be_finer(&wanted) {
+            return;
+        }
+        self.histogram_awaited = Some(wanted);
+        self.loader.want_histogram(request);
+    }
+
+    fn histogram_request_of_cursor(&self) -> HistogramRequest {
         let shown = match self.histogram_source {
             HistogramSource::ShownPicture => self.picture_shown_of_cursor(),
             HistogramSource::File => None,
         };
-        self.loader.want_histogram(self.cursor, shown);
+        match shown {
+            Some((picture, kind)) => HistogramRequest {
+                index: self.cursor,
+                shown: Some(picture),
+                kind,
+            },
+            None => HistogramRequest::from_the_file(self.cursor),
+        }
     }
 
-    fn picture_shown_of_cursor(&self) -> Option<Pixels> {
+    fn picture_shown_of_cursor(&self) -> Option<(Pixels, PictureKind)> {
         let loupe_picture = (self.loupe.images.get(&self.cursor))
             .map(|image| image.textures.screen.clone())
-            .filter(|picture| picture.size().0 > 0);
-        loupe_picture.or_else(|| self.thumbnails.peek(self.cursor))
+            .filter(|picture| picture.size().0 > 0)
+            .map(|picture| (picture, PictureKind::LoupeScreen));
+        let grid_thumbnail = || {
+            (self.thumbnails.peek(self.cursor))
+                .filter(|picture| picture.size().0 > 0)
+                .map(|picture| (picture, PictureKind::GridThumbnail))
+        };
+        loupe_picture.or_else(grid_thumbnail)
     }
 
-    pub(crate) fn keep_histogram(&mut self, index: usize, histogram: Box<Histogram>) {
-        if let Some(record) = self.records.get(index) {
-            self.histograms.insert(record.id, *histogram);
+    fn would_be_finer(&self, wanted: &AwaitedHistogram) -> bool {
+        let awaited = self
+            .histogram_awaited
+            .filter(|awaited| awaited.photo == wanted.photo)
+            .map(|awaited| awaited.fineness);
+        let kept = self
+            .histograms
+            .get(&wanted.photo)
+            .map(KeptHistogram::fineness);
+        match awaited.max(kept) {
+            Some(finest_so_far) => wanted.fineness > finest_so_far,
+            None => true,
+        }
+    }
+
+    pub(crate) fn keep_histogram(
+        &mut self,
+        index: usize,
+        histogram: Box<Histogram>,
+        kind: PictureKind,
+    ) {
+        let Some(photo) = self.records.get(index).map(|record| record.id) else {
+            return;
+        };
+        let arrived = KeptHistogram {
+            histogram: *histogram,
+            kind,
+        };
+        if self
+            .histogram_awaited
+            .is_some_and(|awaited| awaited.photo == photo && awaited.fineness.kind <= arrived.kind)
+        {
+            self.histogram_awaited = None;
+        }
+        let keeps_a_finer_one =
+            (self.histograms.get(&photo)).is_some_and(|kept| kept.fineness() > arrived.fineness());
+        if !keeps_a_finer_one {
+            self.histograms.insert(photo, arrived);
         }
     }
 
     pub(crate) fn histogram_of(&self, photo: ImageId) -> Option<&Histogram> {
-        self.histograms.get(&photo)
+        self.histograms.get(&photo).map(|kept| &kept.histogram)
+    }
+}
+
+fn fineness_of(request: &HistogramRequest) -> Fineness {
+    let pixel_count = request
+        .shown
+        .as_ref()
+        .map_or(READ_FROM_THE_FILE, |picture| {
+            let (width, height) = picture.size();
+            u64::from(width) * u64::from(height)
+        });
+    Fineness {
+        kind: request.kind,
+        pixel_count,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::five_column_state;
+
+    fn grey_histogram(pixel_count: usize, level: u8) -> Box<Histogram> {
+        Box::new(Histogram::of_rgba_luminance(
+            &[level, level, level, 255].repeat(pixel_count),
+        ))
+    }
+
+    #[test]
+    fn a_histogram_from_a_coarser_picture_never_replaces_a_finer_one() {
+        let mut state = five_column_state(3);
+        let from_the_screen = grey_histogram(400, 200);
+        state.keep_histogram(0, from_the_screen.clone(), PictureKind::LoupeScreen);
+
+        state.keep_histogram(0, grey_histogram(16, 20), PictureKind::GridThumbnail);
+
+        let photo = state.records[0].id;
+        assert_eq!(state.histogram_of(photo), Some(&*from_the_screen));
+    }
+
+    #[test]
+    fn the_screen_picture_replaces_a_file_histogram_of_the_same_size() {
+        let mut state = five_column_state(3);
+        state.keep_histogram(0, grey_histogram(400, 20), PictureKind::File);
+        let from_the_screen = grey_histogram(400, 200);
+
+        state.keep_histogram(0, from_the_screen.clone(), PictureKind::LoupeScreen);
+
+        let photo = state.records[0].id;
+        assert_eq!(state.histogram_of(photo), Some(&*from_the_screen));
     }
 }

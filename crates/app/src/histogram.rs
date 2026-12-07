@@ -8,6 +8,13 @@ const GREEN_WEIGHT: u32 = 183;
 const BLUE_WEIGHT: u32 = 19;
 const WEIGHT_SHIFT: u32 = 8;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PictureKind {
+    GridThumbnail,
+    File,
+    LoupeScreen,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Histogram {
     bins: [u32; BIN_COUNT],
@@ -29,6 +36,10 @@ impl Histogram {
         }
         let pixel_count = bins.iter().map(|&count| u64::from(count)).sum();
         Self { bins, pixel_count }
+    }
+
+    pub(crate) fn pixel_count(&self) -> u64 {
+        self.pixel_count
     }
 
     pub(crate) fn clips_shadows(&self) -> bool {
