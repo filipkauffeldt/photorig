@@ -440,6 +440,37 @@ fn a_restart_brings_back_the_grid_scroll_with_the_current_photo_where_it_was() {
 }
 
 #[test]
+fn a_folder_given_on_the_command_line_comes_back_with_its_cursor_and_scroll() {
+    let folder = numbered_photo_folder(200);
+    let mut app = open(&folder);
+    scroll_the_grid(&mut app, -1200.0);
+    scroll_the_grid(&mut app, -1200.0);
+    let visible_cell = a_cell_fully_inside_the_grid(&app);
+    app.click(&format!("c{visible_cell}"));
+    let cursor_top = rect_of(&app, &format!("c{visible_cell}"))[1];
+    app.quit();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+
+    let mut reopened = launch_with_config(
+        Options {
+            folder: Some(folder.path().to_owned()),
+            ..Options::default()
+        },
+        config,
+    );
+    reopened.wait_until_the_folder_is_shown();
+
+    assert_eq!(reopened.state().cursor, visible_cell);
+    assert!(reopened.state().grid.scroll_offset.get() > 0.0);
+    let restored_top = rect_of(&reopened, &format!("c{visible_cell}"))[1];
+    assert!(
+        (restored_top - cursor_top).abs() < 1.0,
+        "{restored_top} {cursor_top}"
+    );
+}
+
+#[test]
 fn a_folder_that_was_not_open_at_quit_gets_its_state_back_when_it_is_opened_after_a_restart() {
     let first = lettered_photo_folder("abcdef");
     let second = lettered_photo_folder("uvw");

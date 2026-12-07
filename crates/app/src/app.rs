@@ -26,7 +26,7 @@ const WINDOW_TITLE: &str = if cfg!(debug_assertions) {
 const SYNTHETIC_FOLDER: &str = "2026-12-01 Match day";
 
 pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
-    let items = load_items(options)?;
+    let items = items_before_any_folder_opens(options);
     let options = options.clone();
     let spec = AppSpec {
         setup: Some(connect_waker),
@@ -53,6 +53,13 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         .on_close_request(ask_before_closing)
         .on_quit_request_with_reason(ask_before_quitting)
         .on_close(save_before_closing))
+}
+
+fn items_before_any_folder_opens(options: &Options) -> Arc<[Item]> {
+    match &options.folder {
+        Some(_) => Vec::new().into(),
+        None => (0..options.synthetic_count).map(Item::Synthetic).collect(),
+    }
 }
 
 pub(crate) fn load_items(options: &Options) -> Result<Arc<[Item]>, AppError> {
@@ -111,10 +118,8 @@ fn load_upload_presets(config: &ConfigFiles) -> cull_transfer::PresetFile {
 fn open_initial_folder(state: &mut State, options: &Options) {
     let reopened_a_folder = match &options.folder {
         Some(folder) => {
-            state.folder = Folder::at(folder);
-            state.remember_current_folder();
-            state.read_metadata_from_files();
-            false
+            state.view_only(&crate::state::canonical(folder), &mut Tx::default());
+            true
         }
         None if options.synthetic_count > 0 => {
             show_synthetic_folder(state);
