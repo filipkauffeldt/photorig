@@ -139,7 +139,7 @@ pub(super) fn screen_picture(item: &Item) -> Result<RgbaImage, AppError> {
 }
 
 fn screen_size_picture(item: &Item) -> Result<RgbaImage, AppError> {
-    decode::scaled_copy(&item.full()?, SCREEN_EDGE)
+    item.thumbnail(SCREEN_EDGE)
 }
 
 fn show_stage_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
@@ -188,7 +188,6 @@ mod tests {
     use super::*;
     use crate::loader::Loader;
     use crate::loader::tests::wait_until;
-    use crate::synthetic;
 
     fn wide_jpeg_in(folder: &Path, width: u32, height: u32) -> Item {
         let grey = RgbaImage {
@@ -274,7 +273,7 @@ mod tests {
     fn at_fit_decodes_a_photo_whose_preview_is_smaller_than_the_screen() {
         let (textures, _) = decode(Item::Synthetic(0), LoupeResolution::Stage);
 
-        assert_eq!(textures.screen.size(), synthetic::FULL_EDGES);
+        assert_eq!(textures.screen.size(), (SCREEN_EDGE, SCREEN_EDGE * 2 / 3));
         assert_eq!(textures.full.size(), (0, 0));
     }
 }
