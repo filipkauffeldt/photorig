@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use rune::{App, AppSpec, CloseResponse, Cx, El, QuitReason, QuitResponse, Tx, Waker};
+use rune::{
+    App, AppSpec, CloseResponse, Cx, El, QuitReason, QuitResponse, Tx, Waker, WindowPlacement,
+};
 
 use crate::config_files::{self, ConfigFiles};
 use crate::dispatch::{dispatch_key, dispatch_modifier_key};
@@ -45,6 +47,7 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
             initial_state(&options, &items, folder_opening)
         })
         .on_window(move |window| remembered_window.remember(window))
+        .on_placement(note_full_screen)
         .on_key_capture(dispatch_key)
         .modifier_keys()
         .on_close_request(ask_before_closing)
@@ -204,6 +207,11 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.refresh.wake_through(waker.clone());
     state.away_check.wake_through(waker.clone());
     state.waker = Some(waker);
+}
+
+fn note_full_screen(state: &mut State, placement: WindowPlacement, _: &mut Tx) -> bool {
+    state.note_window_placement(placement);
+    false
 }
 
 fn ask_before_closing(state: &mut State, _: &mut Tx) -> CloseResponse {

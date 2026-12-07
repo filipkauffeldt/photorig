@@ -99,10 +99,17 @@ fn dispatch_to_library_or_text_field(
 }
 
 fn dispatch_to_library(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
-    match state.keys.action(event, transaction) {
+    let handled = match state.keys.action(event, transaction) {
         Some(action) => state.apply(action, transaction),
         None => extend_selection(state, event, transaction),
-    }
+    };
+    handled || leave_full_screen_on_escape(state, event, transaction)
+}
+
+fn leave_full_screen_on_escape(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    event.key == Key::Escape
+        && event.mods == Mods::default()
+        && state.leave_full_screen(transaction)
 }
 
 fn extend_selection(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

@@ -1,0 +1,96 @@
+use rune::Key;
+
+use super::*;
+use crate::state::{Overlay, ViewMode};
+
+fn full_screen_app() -> Harness {
+    let mut app = synthetic(40);
+    app.press(Key::Function(11));
+    assert!(app.state().full_screen);
+    app
+}
+
+#[test]
+fn f11_goes_full_screen_and_back() {
+    let mut app = synthetic(40);
+    assert!(!app.state().full_screen);
+
+    app.press(Key::Function(11));
+    assert!(app.state().full_screen);
+    app.press(Key::Function(11));
+
+    assert!(!app.state().full_screen);
+}
+
+#[test]
+fn escape_leaves_full_screen_when_the_grid_has_nothing_else_open() {
+    let mut app = full_screen_app();
+
+    app.press(Key::Escape);
+
+    assert!(!app.state().full_screen);
+}
+
+#[test]
+fn escape_leaves_the_single_view_before_full_screen() {
+    let mut app = full_screen_app();
+    app.type_text("e");
+
+    app.press(Key::Escape);
+    assert_eq!(app.state().view_mode, ViewMode::Grid);
+    assert!(app.state().full_screen);
+    app.press(Key::Escape);
+
+    assert!(!app.state().full_screen);
+}
+
+#[test]
+fn escape_closes_a_dialog_before_full_screen() {
+    let mut app = full_screen_app();
+    app.press(Key::Function(1));
+    assert_eq!(app.state().overlay, Overlay::Shortcuts);
+
+    app.press(Key::Escape);
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(app.state().full_screen);
+    app.press(Key::Escape);
+
+    assert!(!app.state().full_screen);
+}
+
+#[test]
+fn escape_closes_a_menu_before_full_screen() {
+    let mut app = full_screen_app();
+    app.click("sort");
+    assert!(app.state().sort_menu_open);
+
+    app.press(Key::Escape);
+    assert!(!app.state().sort_menu_open);
+    assert!(app.state().full_screen);
+    app.press(Key::Escape);
+
+    assert!(!app.state().full_screen);
+}
+
+#[test]
+fn escape_closes_the_search_before_full_screen() {
+    let mut app = full_screen_app();
+    app.command_key('f');
+    assert!(app.state().search.open);
+
+    app.press(Key::Escape);
+    assert!(!app.state().search.open);
+    assert!(app.state().full_screen);
+    app.press(Key::Escape);
+
+    assert!(!app.state().full_screen);
+}
+
+#[test]
+fn full_screen_is_not_remembered_after_a_restart() {
+    let app = full_screen_app();
+
+    let reopened = restart(app);
+
+    assert!(!reopened.state().full_screen);
+}

@@ -20,6 +20,7 @@ mod folder_switcher;
 mod folders;
 #[path = "ftp_server.rs"]
 mod ftp_server;
+mod full_screen;
 mod header_fit;
 mod ingest;
 mod ingest_amounts;

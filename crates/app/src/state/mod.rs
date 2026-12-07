@@ -24,6 +24,7 @@ mod folder_memory;
 mod folder_nesting;
 mod folder_opening;
 mod folder_switcher;
+mod full_screen;
 mod grid;
 mod header;
 mod histograms;
@@ -201,6 +202,7 @@ pub(crate) struct State {
     pub(crate) toast: Option<Toast>,
     problem_history: ProblemHistory,
     pub(crate) window_size: [f32; 2],
+    pub(crate) full_screen: bool,
     pub(crate) display_scale: f32,
     pub(crate) problem_details: Option<ProblemSource>,
     counts_stale: bool,
@@ -286,6 +288,7 @@ impl State {
             toast: None,
             problem_history: ProblemHistory::default(),
             window_size: [window_width, 0.0],
+            full_screen: false,
             display_scale: 1.0,
             problem_details: None,
             counts_stale: false,
