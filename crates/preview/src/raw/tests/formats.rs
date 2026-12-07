@@ -421,11 +421,11 @@ fn reads_the_in_camera_rating_only_from_nikon_files() {
 #[test]
 fn recognizes_the_raw_formats_it_can_read_by_extension() {
     for readable in [
-        "a.NEF", "a.nrw", "a.CR2", "a.ARW", "a.dng", "a.ORF", "a.PEF", "a.RW2", "a.srw",
+        "a.NEF", "a.nrw", "a.CR2", "a.CR3", "a.ARW", "a.dng", "a.ORF", "a.PEF", "a.RW2", "a.srw",
     ] {
         assert!(is_readable_raw(Path::new(readable)), "{readable}");
     }
-    for unreadable in ["a.CR3", "a.RAF", "a.jpg", "a.xmp", "NEF"] {
+    for unreadable in ["a.RAF", "a.jpg", "a.xmp", "NEF"] {
         assert!(!is_readable_raw(Path::new(unreadable)), "{unreadable}");
     }
 }

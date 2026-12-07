@@ -775,4 +775,5 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
 }
 
 mod camera_data;
+mod canon_cr3;
 mod formats;

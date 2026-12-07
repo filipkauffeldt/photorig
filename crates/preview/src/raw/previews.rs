@@ -164,7 +164,7 @@ fn linked_ifds(
     Ok(linked)
 }
 
-fn sort_smallest_first_without_duplicates(previews: &mut Vec<Preview>) {
+pub(super) fn sort_smallest_first_without_duplicates(previews: &mut Vec<Preview>) {
     previews.sort_by_key(|preview| (preview.long_edge(), preview.byte_length));
     previews.dedup_by_key(|preview| preview.file_offset);
 }

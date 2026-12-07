@@ -1,4 +1,4 @@
-use super::tag;
+use super::{ExifDirectory, tag};
 use crate::Result;
 use crate::tiff::{ByteOrder, Ifd, Source, Tiff, none_if_damaged};
 
@@ -109,13 +109,15 @@ struct Layout {
 
 pub(super) fn read_vendor_note(
     source: &mut impl Source,
-    outer: Tiff,
-    exif_ifd: Option<&Ifd>,
+    exif: Option<&ExifDirectory>,
 ) -> Result<Option<VendorNote>> {
-    let Some(entry) = exif_ifd.and_then(|exif_ifd| exif_ifd.entry(tag::MAKER_NOTE)) else {
+    let Some(exif) = exif else {
         return Ok(None);
     };
-    let parsed = none_if_damaged(parse_vendor_note(source, outer, entry.value_position))?;
+    let Some(entry) = exif.ifd.entry(tag::MAKER_NOTE) else {
+        return Ok(None);
+    };
+    let parsed = none_if_damaged(parse_vendor_note(source, exif.tiff, entry.value_position))?;
     Ok(parsed.flatten())
 }
 

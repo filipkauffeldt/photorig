@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use cull_preview::{PreviewFormat, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
+use cull_preview::{PreviewFormat, PreviewKind, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
 
 struct KnownSample {
     path: &'static str,
@@ -23,7 +23,7 @@ const fn sample(
     }
 }
 
-const KNOWN_SAMPLES: [KnownSample; 17] = [
+const KNOWN_SAMPLES: [KnownSample; 24] = [
     sample(
         "arw/ILCE-7M4_DSC06677_FullFrame-Raw-Compressed.ARW",
         "ILCE-7M4",
@@ -47,6 +47,48 @@ const KNOWN_SAMPLES: [KnownSample; 17] = [
         "Canon EOS 5D Mark III",
         "2017-01-05 13:53:29.750",
         (3960, 2640),
+    ),
+    sample(
+        "cr3/Canon_EOS_R5_CRAW_ISO_100_nocrop_nodual.CR3",
+        "Canon EOS R5",
+        "2021-05-15 13:04:45.240",
+        (8192, 5464),
+    ),
+    sample(
+        "cr3/Canon_EOS_R5_RAW_ISO_100_nocrop_nodual.CR3",
+        "Canon EOS R5",
+        "2021-05-15 13:02:02.010",
+        (8192, 5464),
+    ),
+    sample(
+        "cr3/Canon_EOS_R6_CRAW_ISO_100_crop_nodual.CR3",
+        "Canon EOS R6",
+        "2021-05-12 12:21:21.920",
+        (3408, 2272),
+    ),
+    sample(
+        "cr3/Canon_EOS_R6_RAW_ISO_100_nocrop_nodual.CR3",
+        "Canon EOS R6",
+        "2021-05-12 12:16:33.060",
+        (5472, 3648),
+    ),
+    sample(
+        "cr3/Canon_EOS_R7_443A0157.CR3",
+        "Canon EOS R7",
+        "2022-06-26 10:44:44.070",
+        (6960, 4640),
+    ),
+    sample(
+        "cr3/Canon_EOS_R_CRAW_ISO_100.CR3",
+        "Canon EOS R",
+        "2021-05-10 16:02:58.490",
+        (6720, 4480),
+    ),
+    sample(
+        "cr3/Canon_EOS_R_RAW_ISO_100.CR3",
+        "Canon EOS R",
+        "2021-05-10 15:58:48.050",
+        (6720, 4480),
     ),
     sample(
         "dng/iPhone_12_Pro_IMG_1361.DNG",
@@ -225,5 +267,34 @@ fn decodes_an_upright_preview_from_every_raw_sample() {
                 known.path
             );
         }
+    }
+}
+
+#[test]
+fn finds_the_thumbnail_the_preview_and_a_full_size_jpeg_in_every_cr3_sample() {
+    let cr3_samples = present_samples()
+        .into_iter()
+        .filter(|(_, known)| known.path.starts_with("cr3/"));
+    for (path, known) in cr3_samples {
+        let info = RawFile::open(&path).unwrap().info;
+
+        let kinds: Vec<PreviewKind> = info.previews.iter().map(|preview| preview.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                PreviewKind::ThumbnailBox,
+                PreviewKind::PreviewBox,
+                PreviewKind::FirstTrack
+            ],
+            "{}",
+            known.path
+        );
+        assert!(
+            full_jpeg_long_edge(&info) >= known.pixel_size.0.min(5000),
+            "{}",
+            known.path
+        );
+        assert!(info.lens.is_some(), "{}", known.path);
+        assert!(info.shooting.iso.is_some(), "{}", known.path);
     }
 }

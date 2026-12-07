@@ -11,11 +11,11 @@ pub(super) fn read_capture_time(
     let Directories {
         tiff,
         main_ifd,
-        exif_ifd,
+        exif,
         ..
     } = directories;
-    let exif_capture_time = match exif_ifd {
-        Some(exif_ifd) => read_exif_capture_time(source, *tiff, exif_ifd)?,
+    let exif_capture_time = match exif {
+        Some(exif) => read_exif_capture_time(source, exif.tiff, &exif.ifd)?,
         None => None,
     };
     match exif_capture_time {

@@ -1,6 +1,6 @@
 use cull_core::ShootingData;
 
-use super::{Directories, tag};
+use super::{Directories, ExifDirectory, tag};
 use crate::Result;
 use crate::tiff::{Ifd, Source, Tiff};
 
@@ -9,19 +9,22 @@ pub(super) fn read_shooting_data(
     directories: &Directories,
     lens: Option<String>,
 ) -> Result<ShootingData> {
-    let tiff = directories.tiff;
-    let Some(exif_ifd) = &directories.exif_ifd else {
+    let Some(ExifDirectory {
+        tiff,
+        ifd: exif_ifd,
+    }) = &directories.exif
+    else {
         return Ok(ShootingData {
             lens,
             ..ShootingData::default()
         });
     };
     Ok(ShootingData {
-        shutter_seconds: first_positive_ratio(source, tiff, exif_ifd, tag::EXPOSURE_TIME)?,
-        f_number: first_positive_ratio(source, tiff, exif_ifd, tag::F_NUMBER)?,
-        iso: read_iso(source, tiff, exif_ifd)?,
-        exposure_compensation_stops: read_exposure_compensation(source, tiff, exif_ifd)?,
-        focal_length_millimetres: first_positive_ratio(source, tiff, exif_ifd, tag::FOCAL_LENGTH)?,
+        shutter_seconds: first_positive_ratio(source, *tiff, exif_ifd, tag::EXPOSURE_TIME)?,
+        f_number: first_positive_ratio(source, *tiff, exif_ifd, tag::F_NUMBER)?,
+        iso: read_iso(source, *tiff, exif_ifd)?,
+        exposure_compensation_stops: read_exposure_compensation(source, *tiff, exif_ifd)?,
+        focal_length_millimetres: first_positive_ratio(source, *tiff, exif_ifd, tag::FOCAL_LENGTH)?,
         lens,
     })
 }
