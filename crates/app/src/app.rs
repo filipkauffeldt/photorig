@@ -90,6 +90,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     state.upload_presets = load_upload_presets(&state.config);
     state.loupe.prefetch = options.loupe_prefetch;
     state.histogram_source = options.memory.histogram_source;
+    state.loupe.full_resolution = options.memory.loupe_full_resolution;
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
     }

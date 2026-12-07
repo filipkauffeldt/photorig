@@ -21,6 +21,7 @@ pub(crate) struct LoupeTextures {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum LoupeResolution {
     Screen,
+    Stage,
     Full,
     Detail(Region),
 }
@@ -120,6 +121,9 @@ pub(super) fn decode_into(
             let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
             show_screen_size(&item, &request.textures).map(|()| Shown::Preview)
         }
+        LoupeResolution::Stage => {
+            show_stage_size(&item, &request.textures).map(|()| Shown::Preview)
+        }
         LoupeResolution::Full => show_preview_then_full(&item, &request.textures, still_wanted)
             .map(|full_size| full_size.map_or(Shown::Preview, Shown::Full)),
         LoupeResolution::Detail(region) => {
@@ -149,8 +153,25 @@ pub(super) fn decode_into(
 pub(super) fn screen_picture(item: &Item) -> Result<RgbaImage, AppError> {
     match item.preview()? {
         Some(preview) => Ok(preview),
-        None => decode::scaled_copy(&item.full()?, SCREEN_EDGE),
+        None => screen_size_picture(item),
     }
+}
+
+fn screen_size_picture(item: &Item) -> Result<RgbaImage, AppError> {
+    decode::scaled_copy(&item.full()?, SCREEN_EDGE)
+}
+
+fn show_stage_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
+    let stage = match item.preview()? {
+        Some(preview) if covers_the_screen(&preview) => preview,
+        _ => screen_size_picture(item)?,
+    };
+    textures.screen.set(stage.width, stage.height, stage.pixels);
+    Ok(())
+}
+
+fn covers_the_screen(picture: &RgbaImage) -> bool {
+    picture.width.max(picture.height) >= SCREEN_EDGE
 }
 
 fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
@@ -166,7 +187,8 @@ fn show_preview_then_full(
     textures: &LoupeTextures,
     still_wanted: impl Fn() -> bool,
 ) -> Result<Option<(u32, u32)>, AppError> {
-    if let Some(preview) = item.preview()? {
+    let shows_a_picture_already = textures.screen.size().0 > 0;
+    if !shows_a_picture_already && let Some(preview) = item.preview()? {
         textures
             .screen
             .set(preview.width, preview.height, preview.pixels);

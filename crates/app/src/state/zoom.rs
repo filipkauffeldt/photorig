@@ -357,7 +357,10 @@ impl State {
         let zoomed = target.is_some();
         match self.view_mode {
             ViewMode::Grid => {}
-            ViewMode::Single { .. } => self.view_mode = ViewMode::Single { zoomed },
+            ViewMode::Single { .. } => {
+                self.view_mode = ViewMode::Single { zoomed };
+                self.load_loupe_window();
+            }
             ViewMode::Compare { .. } => {
                 self.view_mode = ViewMode::Compare { zoomed };
                 self.load_loupe_window();
