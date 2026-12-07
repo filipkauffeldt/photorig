@@ -27,7 +27,7 @@ impl CountedFolder {
     fn of(folder: &Path) -> Option<Self> {
         let counted_at = SystemTime::now();
         let modified = last_modified(folder);
-        let photo_count = library::items_in_folder(folder).ok()?.len();
+        let photo_count = library::photo_count_in_folder(folder).ok()?;
         Some(Self {
             folder: folder.to_owned(),
             photo_count,

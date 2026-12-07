@@ -162,7 +162,7 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
 
 pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {
     let path = plain_folder(path);
-    let photo_count = library::items_in_folder(&path).ok()?.len();
+    let photo_count = library::photo_count_in_folder(&path).ok()?;
     Some(FolderRow {
         name: library::file_name(&path),
         path,

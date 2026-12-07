@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
 use cull_core::Orientation;
@@ -97,6 +98,25 @@ pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
     ))
 }
 
+pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
+    let mut raw_count = 0;
+    let mut raw_stems = HashSet::new();
+    let mut jpeg_stems = HashSet::new();
+    let file_names = (read_folder(folder)?.flatten())
+        .filter(is_not_a_folder)
+        .map(|entry| entry.file_name());
+    for file_name in file_names {
+        let file = Path::new(&file_name);
+        if is_raw(file) {
+            raw_count += 1;
+            raw_stems.insert(lowercase_stem(file));
+        } else if is_jpeg(file) {
+            jpeg_stems.insert(lowercase_stem(file));
+        }
+    }
+    Ok(raw_count + jpeg_stems.difference(&raw_stems).count())
+}
+
 pub(crate) fn items_in_folders(folders: &[PathBuf]) -> Result<Vec<Item>, AppError> {
     let mut items = Vec::new();
     for folder in folders {
@@ -117,17 +137,23 @@ pub(crate) fn file_name(path: &Path) -> String {
 }
 
 fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
-    let entries = std::fs::read_dir(folder).map_err(|source| AppError::ListFolder {
-        path: folder.to_owned(),
-        source,
-    })?;
-    let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+    let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = (read_folder(folder)?.flatten())
+        .filter(is_not_a_folder)
         .map(|entry| entry.path())
         .partition(|path| is_jpeg(path) || is_raw(path));
     let voice_memos = others.into_iter().filter(|path| is_wav(path)).collect();
     Ok((images, voice_memos))
+}
+
+fn read_folder(folder: &Path) -> Result<ReadDir, AppError> {
+    std::fs::read_dir(folder).map_err(|source| AppError::ListFolder {
+        path: folder.to_owned(),
+        source,
+    })
+}
+
+fn is_not_a_folder(entry: &DirEntry) -> bool {
+    entry.file_type().is_ok_and(|kind| !kind.is_dir())
 }
 
 fn is_wav(path: &Path) -> bool {
@@ -169,11 +195,14 @@ struct PairingKey {
 fn pairing_key(path: &Path) -> PairingKey {
     PairingKey {
         folder: path.parent().map(Path::to_owned),
-        lowercase_stem: path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_lowercase())
-            .unwrap_or_default(),
+        lowercase_stem: lowercase_stem(path),
     }
+}
+
+fn lowercase_stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
 }
 
 fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
@@ -360,5 +389,44 @@ mod tests {
         .thumbnail(320);
 
         assert!(matches!(result, Err(AppError::Preview { .. })));
+    }
+
+    #[test]
+    fn counts_as_many_photos_as_it_lists() {
+        let folder = tempfile::tempdir().unwrap();
+        let names = [
+            "a.NEF",
+            "a.jpg",
+            "b.jpg",
+            "b.JPEG",
+            "c.nef",
+            "C.NEF",
+            "d.JPG",
+            "D.jpg",
+            "e.NEF",
+            "f.jpeg",
+            "memo.WAV",
+            "a.wav",
+            "notes.txt",
+            "noextension",
+        ];
+        for name in names {
+            std::fs::write(folder.path().join(name), b"").unwrap();
+        }
+        std::fs::create_dir(folder.path().join("g.jpg")).unwrap();
+
+        let listed = items_in_folder(folder.path()).unwrap().len();
+
+        assert_eq!(photo_count_in_folder(folder.path()).unwrap(), listed);
+    }
+
+    #[test]
+    fn counting_a_folder_that_cannot_be_listed_fails() {
+        let gone = tempfile::tempdir().unwrap().path().to_owned();
+
+        assert!(matches!(
+            photo_count_in_folder(&gone),
+            Err(AppError::ListFolder { .. })
+        ));
     }
 }
