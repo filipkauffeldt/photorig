@@ -29,6 +29,7 @@ mod memory;
 mod metadata;
 mod mouse_buttons;
 mod multiple_folders;
+mod name_truncation;
 mod open_with_subfolders;
 mod paging;
 mod panels;
