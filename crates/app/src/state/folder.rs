@@ -385,9 +385,9 @@ impl State {
             .collect();
         let touches_the_view = remaining.len() < self.folder.members.len();
         let successors = self.views_to_open_after_closing(closed);
+        self.remember_view_of_the_open_folder();
         for folder in closed {
             self.settings.forget_folder(folder);
-            self.forget_views_involving(folder);
             self.session_readings.forget(folder);
         }
         self.save_the_folder_views();

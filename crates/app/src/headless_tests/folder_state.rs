@@ -290,27 +290,26 @@ fn the_cursor_at_the_end_of_a_folder_moves_back_when_its_photo_was_deleted() {
 }
 
 #[test]
-fn removing_a_folder_from_the_list_forgets_its_state() {
+fn a_folder_closed_with_its_cross_and_opened_again_gets_its_place_back() {
     let first = lettered_photo_folder("abcde");
     let second = lettered_photo_folder("uvw");
     let mut app = open(&first);
     click_photo_named(&mut app, "d.jpg");
     app.click("filter-untagged");
+    let filter = app.state().filter.clone();
     open_in_app(&mut app, &second);
 
-    app.runtime.update(|state, transaction| {
-        state.close_folder(first.path(), transaction);
-    });
-    app.settle();
+    app.click("close-folder1");
+    app.wait_until_the_folder_is_shown();
+    assert_eq!(app.state().recent_folders.len(), 1);
     open_in_app(&mut app, &first);
 
-    assert_eq!(name_of_cursor(&app), "a.jpg");
-    assert_eq!(app.state().filter, Filter::default());
-    assert_eq!(app.visible_names().len(), 5);
+    assert_eq!(name_of_cursor(&app), "d.jpg");
+    assert_eq!(app.state().filter, filter);
 }
 
 #[test]
-fn closing_the_open_folder_forgets_its_state() {
+fn closing_the_open_folder_keeps_its_place_for_when_it_is_opened_again() {
     let first = lettered_photo_folder("abcde");
     let second = lettered_photo_folder("uvw");
     let mut app = open(&first);
@@ -323,7 +322,7 @@ fn closing_the_open_folder_forgets_its_state() {
     assert_eq!(state_path(&app), Some(canonical(second.path())));
     open_in_app(&mut app, &first);
 
-    assert_eq!(name_of_cursor(&app), "a.jpg");
+    assert_eq!(name_of_cursor(&app), "d.jpg");
 }
 
 #[test]
@@ -494,7 +493,7 @@ fn the_cursor_of_a_photo_deleted_while_cull_was_closed_moves_to_its_neighbour() 
 }
 
 #[test]
-fn removing_a_folder_from_the_list_deletes_its_saved_state() {
+fn removing_a_folder_from_the_list_keeps_its_saved_state_across_a_restart() {
     let first = lettered_photo_folder("abcde");
     let second = lettered_photo_folder("uvw");
     let mut app = open(&first);
@@ -508,10 +507,10 @@ fn removing_a_folder_from_the_list_deletes_its_saved_state() {
     });
     app.settle();
 
-    assert!(!app.saved_folder_state().contains(CURSOR_ON_D));
+    assert!(app.saved_folder_state().contains(CURSOR_ON_D));
     let mut app = app.restarted();
     open_in_app(&mut app, &first);
-    assert_eq!(name_of_cursor(&app), "a.jpg");
+    assert_eq!(name_of_cursor(&app), "d.jpg");
 }
 
 #[test]
