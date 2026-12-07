@@ -25,14 +25,13 @@ impl LoupeImage {
     pub(super) fn detail_requested(&self) -> Option<Region> {
         match self.resolution {
             LoupeResolution::Detail(region) => Some(region),
-            LoupeResolution::Screen | LoupeResolution::Stage | LoupeResolution::Full => None,
+            LoupeResolution::Screen | LoupeResolution::Stage => None,
         }
     }
 
     fn holds_what_it_asked_for(&self) -> bool {
         match self.resolution {
             LoupeResolution::Screen | LoupeResolution::Stage => self.textures.screen.size().0 > 0,
-            LoupeResolution::Full => self.textures.full.size().0 > 0,
             LoupeResolution::Detail(region) => {
                 self.detail.is_some_and(|held| held.contains(&region))
             }
@@ -57,9 +56,9 @@ fn must_release_full_pixels(held: LoupeResolution, wanted: LoupeResolution) -> b
 }
 
 fn must_decode(held: LoupeResolution, wanted: LoupeResolution) -> bool {
-    let keeps_the_screen_picture_of_the_full_one =
-        held == LoupeResolution::Full && wanted == LoupeResolution::Stage;
-    held != wanted && wanted != LoupeResolution::Screen && !keeps_the_screen_picture_of_the_full_one
+    let keeps_the_screen_picture_already_decoded =
+        wanted == LoupeResolution::Stage && matches!(held, LoupeResolution::Detail(_));
+    held != wanted && wanted != LoupeResolution::Screen && !keeps_the_screen_picture_already_decoded
 }
 
 pub(crate) struct Loupe {
@@ -141,7 +140,9 @@ impl State {
     fn single_view_resolution_of(&self, index: usize) -> LoupeResolution {
         let is_zoomed_in_on = index == self.cursor && self.zoomed_level().is_some();
         match is_zoomed_in_on {
-            true => LoupeResolution::Full,
+            true => self
+                .detail_of_the_single_view()
+                .map_or(LoupeResolution::Stage, LoupeResolution::Detail),
             false => LoupeResolution::Stage,
         }
     }
@@ -187,19 +188,6 @@ impl State {
         self.loader.want_loupe(&[]);
     }
 
-    pub(super) fn record_full_size(&mut self, index: usize, size: (u32, u32)) -> bool {
-        let Some(image) = self.loupe.images.get_mut(&index) else {
-            return false;
-        };
-        let decoded_for_dropped_textures = image.textures.full.size() != size;
-        if decoded_for_dropped_textures {
-            return false;
-        }
-        image.full_size = Some(size);
-        self.loupe.zoom.remember_full_size(size);
-        true
-    }
-
     pub(super) fn record_detail(
         &mut self,
         index: usize,
@@ -229,16 +217,29 @@ mod tests {
     use cull_core::Action;
     use rune::Tx;
 
+    use super::*;
     use crate::loader::Loader;
     use crate::loader::tests::synthetic_items;
     use crate::state::State;
     use crate::state::tests::five_column_state;
+    use crate::synthetic;
 
     fn decoding_inline_on_photo(cursor: usize) -> State {
         let mut state = five_column_state(10);
         state.loader = Arc::new(Loader::new(synthetic_items(10), true));
         state.select(cursor);
         state
+    }
+
+    fn zoom_past_the_screen_picture(state: &mut State) {
+        state.apply(Action::ZoomToggle, &mut Tx::default());
+        record_what_the_loader_decoded(state);
+        state.apply(Action::ZoomIn, &mut Tx::default());
+        record_what_the_loader_decoded(state);
+    }
+
+    fn record_what_the_loader_decoded(state: &mut State) {
+        while state.apply_loader_events(&mut Tx::default()) {}
     }
 
     fn held_in_full(state: &State) -> Vec<usize> {
@@ -274,7 +275,14 @@ mod tests {
         state.loader = Arc::new(Loader::new(Vec::new().into(), true));
         state.apply(Action::OpenLoupe, &mut Tx::default());
 
-        let changed = state.record_full_size(0, (6048, 4024));
+        let bounds = PixelBounds {
+            left: 0,
+            top: 0,
+            width: 600,
+            height: 400,
+        };
+
+        let changed = state.record_detail(0, (6048, 4024), bounds);
 
         assert!(!changed);
         assert_eq!(state.loupe.images[&0].full_size, None);
@@ -301,20 +309,41 @@ mod tests {
     }
 
     #[test]
-    fn zooming_in_decodes_only_the_current_photo_in_full() {
+    fn zoomed_past_the_screen_picture_only_the_shown_crop_is_held() {
         let mut state = decoding_inline_on_photo(5);
         state.apply(Action::OpenLoupe, &mut Tx::default());
 
-        state.apply(Action::ZoomToggle, &mut Tx::default());
+        zoom_past_the_screen_picture(&mut state);
 
+        let (crop_width, crop_height) = state.loupe.images[&5].textures.full.size();
+        let (full_width, full_height) = synthetic::FULL_EDGES;
         assert_eq!(held_in_full(&state), [5]);
+        assert!(crop_width < full_width && crop_height < full_height);
+        assert!(state.current_photo_holds_what_it_asked_for());
     }
 
     #[test]
-    fn zooming_back_to_fit_releases_the_full_picture() {
+    fn panning_a_crop_to_the_edge_decodes_a_crop_there() {
         let mut state = decoding_inline_on_photo(5);
         state.apply(Action::OpenLoupe, &mut Tx::default());
-        state.apply(Action::ZoomToggle, &mut Tx::default());
+        zoom_past_the_screen_picture(&mut state);
+        let first = state.loupe.images[&5]
+            .detail
+            .expect("a crop after zooming in");
+
+        state.pan_zoomed_picture([-10_000.0, -10_000.0], 1.0);
+        record_what_the_loader_decoded(&mut state);
+
+        let panned = state.loupe.images[&5].detail.expect("a crop after panning");
+        assert_ne!(panned, first);
+        assert_eq!((panned.right, panned.bottom), (1.0, 1.0));
+    }
+
+    #[test]
+    fn zooming_back_to_fit_releases_the_crop() {
+        let mut state = decoding_inline_on_photo(5);
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+        zoom_past_the_screen_picture(&mut state);
 
         state.apply(Action::ZoomToggle, &mut Tx::default());
 

@@ -30,11 +30,6 @@ const MOST_THUMBNAIL_WORKERS: usize = 6;
 
 #[derive(Debug)]
 pub(crate) enum LoaderEvent {
-    FullDecoded {
-        index: usize,
-        width: u32,
-        height: u32,
-    },
     DetailDecoded {
         index: usize,
         full_size: (u32, u32),
@@ -195,7 +190,7 @@ impl Loader {
     pub(crate) fn want_loupe(&self, requests: &[LoupeRequest]) {
         if self.decode_inline {
             for request in requests.iter().filter(|request| request.is_new) {
-                loupe::decode_into(&self.shared, request, || true);
+                loupe::decode_into(&self.shared, request);
             }
             return;
         }

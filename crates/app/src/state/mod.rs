@@ -509,14 +509,6 @@ impl State {
         let mut a_picture_arrived = false;
         for event in self.loader.take_events() {
             match event {
-                LoaderEvent::FullDecoded {
-                    index,
-                    width,
-                    height,
-                } => {
-                    view_changed |= self.record_full_size(index, (width, height));
-                    a_picture_arrived = true;
-                }
                 LoaderEvent::DetailDecoded {
                     index,
                     full_size,

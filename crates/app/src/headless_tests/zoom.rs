@@ -15,6 +15,7 @@ const PORTRAIT_PHOTO: usize = 3;
 const PHOTOS: usize = 6;
 const ONE_NOTCH_IN: f32 = 0.2;
 const SCREEN_WIDTH: u32 = 2560;
+const WIDER_THAN_THE_LARGEST_TEXTURE: u32 = 8256;
 
 static LANDSCAPE_JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| grey_jpeg(LONG_EDGE, SHORT_EDGE));
 static PORTRAIT_JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| grey_jpeg(SHORT_EDGE, LONG_EDGE));
@@ -493,19 +494,47 @@ fn a_zoomed_photo_shows_an_open_hand_that_closes_while_dragged() {
     assert_eq!(app.runtime.cursor(), Cursor::Grab);
 }
 
+fn pixels_drawn_across_the_photo(app: &Harness) -> f32 {
+    let zoomed = app.state().zoomed_picture(1.0).unwrap();
+    match zoomed.detail {
+        Some(detail) => detail.texture.size().0 as f32 / detail.shown.width(),
+        None => zoomed.texture.size().0 as f32,
+    }
+}
+
+fn assert_draws_every_pixel_across(app: &Harness, width: u32) {
+    let drawn = pixels_drawn_across_the_photo(app);
+    assert!((drawn - width as f32).abs() < 1.0, "{drawn} of {width}");
+}
+
 #[test]
 fn zooming_past_the_screen_preview_draws_the_full_picture() {
     let mut app = single_view_of_decoded_photos();
-    let drawn_width = |app: &Harness| app.state().zoomed_picture(1.0).unwrap().texture.size().0;
 
     app.type_text("+");
     app.wait_for_the_shown_picture();
-    assert_eq!(drawn_width(&app), SCREEN_WIDTH);
+    assert_draws_every_pixel_across(&app, SCREEN_WIDTH);
     app.type_text("z");
     app.type_text("z");
     app.wait_for_the_shown_picture();
 
-    assert_eq!(drawn_width(&app), LONG_EDGE);
+    assert_draws_every_pixel_across(&app, LONG_EDGE);
+}
+
+#[test]
+fn a_photo_wider_than_the_largest_texture_draws_its_own_pixels_at_actual_size() {
+    let turn = wait_for_a_decoding_turn();
+    let folder = tempfile::tempdir().unwrap();
+    let wide = grey_jpeg(WIDER_THAN_THE_LARGEST_TEXTURE, SHORT_EDGE);
+    std::fs::write(folder.path().join("wide.jpg"), wide).unwrap();
+    let mut app = single_view_once_decoded(folder, None, turn);
+
+    app.type_text("z");
+    app.wait_for_the_shown_picture();
+
+    let detail = app.state().zoomed_picture(1.0).unwrap().detail.unwrap();
+    assert_draws_every_pixel_across(&app, WIDER_THAN_THE_LARGEST_TEXTURE);
+    assert!(app.runtime.images.has_slot(&detail.texture, 0));
 }
 
 pub(super) fn drag_outs_started(app: &Harness) -> Vec<String> {
