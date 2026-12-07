@@ -53,10 +53,6 @@ impl FolderMemory {
         self.views.drain(..excess);
     }
 
-    pub(super) fn forget_views_involving(&mut self, folder: &Path) {
-        self.views.retain(|view| !view.folders.involves(folder));
-    }
-
     pub(super) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
         self.views.iter().find(|view| view.folders == *folders)
     }
@@ -99,10 +95,6 @@ impl State {
 
     fn keep_in_memory(&mut self, view: RememberedView) {
         self.folder_memory.keep(view);
-    }
-
-    pub(super) fn forget_views_involving(&mut self, folder: &Path) {
-        self.folder_memory.forget_views_involving(folder);
     }
 
     pub(super) fn carry_the_view_over_to(&mut self, folders: &ViewedFolders) {

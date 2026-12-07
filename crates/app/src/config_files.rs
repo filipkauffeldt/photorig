@@ -14,6 +14,7 @@ const KNOWN_HOSTS_FILE: &str = "known_hosts";
 const TEMPLATES_FOLDER: &str = "templates";
 const CRASH_LOGS_FOLDER: &str = "crashes";
 const UPLOAD_QUEUE_FILE: &str = "upload-queue.toml";
+const UPLOAD_MARKS_FILE: &str = "upload-marks.txt";
 const FOLDER_VIEWS_FILE: &str = "folder-views.toml";
 
 #[derive(Debug, Clone, Default)]
@@ -27,6 +28,7 @@ pub(crate) struct ConfigFiles {
     pub(crate) templates: Option<PathBuf>,
     pub(crate) crash_logs: Option<PathBuf>,
     pub(crate) upload_queue: Option<PathBuf>,
+    pub(crate) upload_marks: Option<PathBuf>,
     pub(crate) folder_views: Option<PathBuf>,
     pub(crate) writable: bool,
 }
@@ -43,6 +45,7 @@ impl ConfigFiles {
             templates: Some(directory.join(TEMPLATES_FOLDER)),
             crash_logs: Some(crash_log_folder(directory)),
             upload_queue: Some(directory.join(UPLOAD_QUEUE_FILE)),
+            upload_marks: Some(directory.join(UPLOAD_MARKS_FILE)),
             folder_views: Some(directory.join(FOLDER_VIEWS_FILE)),
             writable,
         }

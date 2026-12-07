@@ -290,27 +290,26 @@ fn the_cursor_at_the_end_of_a_folder_moves_back_when_its_photo_was_deleted() {
 }
 
 #[test]
-fn removing_a_folder_from_the_list_forgets_its_state() {
+fn a_folder_closed_with_its_cross_and_opened_again_gets_its_place_back() {
     let first = lettered_photo_folder("abcde");
     let second = lettered_photo_folder("uvw");
     let mut app = open(&first);
     click_photo_named(&mut app, "d.jpg");
     app.click("filter-untagged");
+    let filter = app.state().filter.clone();
     open_in_app(&mut app, &second);
 
-    app.runtime.update(|state, transaction| {
-        state.close_folder(first.path(), transaction);
-    });
-    app.settle();
+    app.click("close-folder1");
+    app.wait_until_the_folder_is_shown();
+    assert_eq!(app.state().recent_folders.len(), 1);
     open_in_app(&mut app, &first);
 
-    assert_eq!(name_of_cursor(&app), "a.jpg");
-    assert_eq!(app.state().filter, Filter::default());
-    assert_eq!(app.visible_names().len(), 5);
+    assert_eq!(name_of_cursor(&app), "d.jpg");
+    assert_eq!(app.state().filter, filter);
 }
 
 #[test]
-fn closing_the_open_folder_forgets_its_state() {
+fn closing_the_open_folder_keeps_its_place_for_when_it_is_opened_again() {
     let first = lettered_photo_folder("abcde");
     let second = lettered_photo_folder("uvw");
     let mut app = open(&first);
@@ -323,7 +322,7 @@ fn closing_the_open_folder_forgets_its_state() {
     assert_eq!(state_path(&app), Some(canonical(second.path())));
     open_in_app(&mut app, &first);
 
-    assert_eq!(name_of_cursor(&app), "a.jpg");
+    assert_eq!(name_of_cursor(&app), "d.jpg");
 }
 
 #[test]
@@ -441,6 +440,37 @@ fn a_restart_brings_back_the_grid_scroll_with_the_current_photo_where_it_was() {
 }
 
 #[test]
+fn a_folder_given_on_the_command_line_comes_back_with_its_cursor_and_scroll() {
+    let folder = numbered_photo_folder(200);
+    let mut app = open(&folder);
+    scroll_the_grid(&mut app, -1200.0);
+    scroll_the_grid(&mut app, -1200.0);
+    let visible_cell = a_cell_fully_inside_the_grid(&app);
+    app.click(&format!("c{visible_cell}"));
+    let cursor_top = rect_of(&app, &format!("c{visible_cell}"))[1];
+    app.quit();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+
+    let mut reopened = launch_with_config(
+        Options {
+            folder: Some(folder.path().to_owned()),
+            ..Options::default()
+        },
+        config,
+    );
+    reopened.wait_until_the_folder_is_shown();
+
+    assert_eq!(reopened.state().cursor, visible_cell);
+    assert!(reopened.state().grid.scroll_offset.get() > 0.0);
+    let restored_top = rect_of(&reopened, &format!("c{visible_cell}"))[1];
+    assert!(
+        (restored_top - cursor_top).abs() < 1.0,
+        "{restored_top} {cursor_top}"
+    );
+}
+
+#[test]
 fn a_folder_that_was_not_open_at_quit_gets_its_state_back_when_it_is_opened_after_a_restart() {
     let first = lettered_photo_folder("abcdef");
     let second = lettered_photo_folder("uvw");
@@ -494,7 +524,7 @@ fn the_cursor_of_a_photo_deleted_while_cull_was_closed_moves_to_its_neighbour() 
 }
 
 #[test]
-fn removing_a_folder_from_the_list_deletes_its_saved_state() {
+fn removing_a_folder_from_the_list_keeps_its_saved_state_across_a_restart() {
     let first = lettered_photo_folder("abcde");
     let second = lettered_photo_folder("uvw");
     let mut app = open(&first);
@@ -508,14 +538,14 @@ fn removing_a_folder_from_the_list_deletes_its_saved_state() {
     });
     app.settle();
 
-    assert!(!app.saved_folder_state().contains(CURSOR_ON_D));
+    assert!(app.saved_folder_state().contains(CURSOR_ON_D));
     let mut app = app.restarted();
     open_in_app(&mut app, &first);
-    assert_eq!(name_of_cursor(&app), "a.jpg");
+    assert_eq!(name_of_cursor(&app), "d.jpg");
 }
 
 #[test]
-fn folders_that_are_gone_from_the_disk_are_pruned_at_start() {
+fn folders_that_are_gone_from_the_disk_keep_their_saved_state_at_start() {
     let kept = lettered_photo_folder("abc");
     let vanished = lettered_photo_folder("xyz");
     let mut app = open(&vanished);
@@ -535,7 +565,7 @@ fn folders_that_are_gone_from_the_disk_are_pruned_at_start() {
     reopened.quit();
 
     assert!(
-        !reopened
+        reopened
             .saved_folder_state()
             .contains(&*vanished_path.to_string_lossy())
     );
@@ -637,12 +667,13 @@ fn saving_leaves_no_partial_file_behind() {
 }
 
 #[test]
-fn saving_the_state_does_not_keep_the_window_awake() {
+fn saving_the_state_does_not_keep_the_window_drawing() {
     let folder = lettered_photo_folder("abcde");
     let mut app = open(&folder);
     click_photo_named(&mut app, "c.jpg");
     app.wait_for_the_state_to_be_saved();
 
-    assert!(!app.runtime.frame(1.5));
-    assert_eq!(app.runtime.wake_deadline(), None);
+    for _ in 0..4 {
+        assert!(!app.runtime.frame(1.5));
+    }
 }

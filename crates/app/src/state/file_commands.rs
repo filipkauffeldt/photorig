@@ -118,6 +118,7 @@ impl State {
             match file_ops::rename_photo(&record, &base) {
                 Ok(renamed_files) => {
                     self.adopt_renamed_paths(index, &renamed_files);
+                    self.uploads.carry_marks_along(&renamed_files);
                     moves.extend(renamed_files);
                     renamed += 1;
                 }
@@ -242,6 +243,7 @@ impl State {
         for record in &targets {
             match file_ops::move_photo(record, destination) {
                 Ok(moved_files) => {
+                    self.uploads.carry_marks_along(&moved_files);
                     moves.extend(moved_files);
                     moved += 1;
                 }
@@ -268,6 +270,7 @@ impl State {
         };
         match file_ops::rename_back(&step.moves) {
             Ok(()) => {
+                self.uploads.carry_marks_along(&reversed_moves(&step.moves));
                 self.metadata
                     .forget_latest_outside(OutsideStep::FileOperation);
                 match step.left_the_folder {

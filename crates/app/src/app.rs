@@ -26,7 +26,7 @@ const WINDOW_TITLE: &str = if cfg!(debug_assertions) {
 const SYNTHETIC_FOLDER: &str = "2026-12-01 Match day";
 
 pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
-    let items = load_items(options)?;
+    let items = items_before_any_folder_opens(options);
     let options = options.clone();
     let spec = AppSpec {
         setup: Some(connect_waker),
@@ -53,6 +53,13 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         .on_close_request(ask_before_closing)
         .on_quit_request_with_reason(ask_before_quitting)
         .on_close(save_before_closing))
+}
+
+fn items_before_any_folder_opens(options: &Options) -> Arc<[Item]> {
+    match &options.folder {
+        Some(_) => Vec::new().into(),
+        None => (0..options.synthetic_count).map(Item::Synthetic).collect(),
+    }
 }
 
 pub(crate) fn load_items(options: &Options) -> Result<Arc<[Item]>, AppError> {
@@ -86,6 +93,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
         state.voice_memos.speaker = Speaker::Silent;
     }
     state.load_the_folder_views();
+    state.restore_the_upload_marks();
     open_initial_folder(&mut state, options);
     for folder in &options.card_folders {
         state.add_card_folder(folder);
@@ -111,10 +119,8 @@ fn load_upload_presets(config: &ConfigFiles) -> cull_transfer::PresetFile {
 fn open_initial_folder(state: &mut State, options: &Options) {
     let reopened_a_folder = match &options.folder {
         Some(folder) => {
-            state.folder = Folder::at(folder);
-            state.remember_current_folder();
-            state.read_metadata_from_files();
-            false
+            state.view_only(&crate::state::canonical(folder), &mut Tx::default());
+            true
         }
         None if options.synthetic_count > 0 => {
             show_synthetic_folder(state);
@@ -206,6 +212,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.folder_opening.wake_through(waker.clone());
     state.refresh.wake_through(waker.clone());
     state.away_check.wake_through(waker.clone());
+    state.folder_presence.wake_through(waker.clone());
     state.waker = Some(waker);
 }
 
@@ -245,10 +252,12 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let ingest_changed = state.apply_ingest_messages(transaction);
     let folders_changed = state.apply_folder_messages(transaction);
     let refresh_changed = state.apply_refresh_messages(transaction);
+    let folders_came_or_went = state.apply_folder_presence_reports(transaction);
     let changes_found_while_away = state.apply_changes_found_while_away(transaction);
     let playback_failed = state.report_playback_failures();
     let toast_expired = state.expire_toast(now, transaction);
     state.save_the_folder_views_when_due(now, transaction);
+    state.check_folder_presence_when_due(now, transaction);
     name_the_window_after_a_nested_folder(state, transaction);
     let details_vanished = state.forget_vanished_problem_details();
     loader_changed
@@ -258,6 +267,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || ingest_changed
         || folders_changed
         || refresh_changed
+        || folders_came_or_went
         || changes_found_while_away
         || playback_failed
         || toast_expired

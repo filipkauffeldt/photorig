@@ -337,7 +337,7 @@ fn refreshing_the_sample_photos_changes_nothing() {
 }
 
 #[test]
-fn refreshing_a_folder_that_is_gone_says_so_and_keeps_what_is_shown() {
+fn refreshing_a_folder_that_is_gone_says_so_and_dims_its_row() {
     let folder = photo_folder(PHOTOS);
     let mut app = open(&folder);
     let path = folder.path().to_owned();
@@ -348,7 +348,8 @@ fn refreshing_a_folder_that_is_gone_says_so_and_keeps_what_is_shown() {
     app.wait_for_the_refresh();
 
     assert!(app.state().toast.is_some());
-    assert_eq!(app.state().photo_count(), 4);
+    assert!(app.state().recent_folders[0].is_missing);
+    assert!(app.state().library_is_empty());
     std::fs::rename(&moved, &path).unwrap();
 }
 

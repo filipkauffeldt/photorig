@@ -71,9 +71,13 @@ impl State {
                 self.show_failure(Problem::new(summary, reason));
             }
             IngestMessage::VolumeAppeared { card, media } => {
-                self.offer_card(card, media, CardOrigin::MountedVolume)
+                self.offer_card(card, media, CardOrigin::MountedVolume);
+                self.check_the_listed_folders(transaction);
             }
-            IngestMessage::VolumeDisappeared(card) => self.ingest.available.remove_volume(card),
+            IngestMessage::VolumeDisappeared(card) => {
+                self.ingest.available.remove_volume(card);
+                self.check_the_listed_folders(transaction);
+            }
             IngestMessage::CardEjected {
                 card,
                 label,

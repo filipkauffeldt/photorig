@@ -79,7 +79,7 @@ fn a_start_with_only_a_recent_list_reopens_its_newest_folder() {
 }
 
 #[test]
-fn a_start_whose_last_folder_is_gone_shows_an_empty_library() {
+fn a_start_whose_last_folder_is_gone_opens_the_one_still_there_and_keeps_both_listed() {
     let kept = photo_folder(TWO_PHOTOS);
     let gone = photo_folder(TWO_PHOTOS);
     let gone_path = gone.path().to_owned();
@@ -87,9 +87,24 @@ fn a_start_whose_last_folder_is_gone_shows_an_empty_library() {
 
     let app = start_remembering(&[kept.path(), &gone_path]);
 
+    assert_eq!(
+        app.state().folder.path,
+        Some(crate::state::canonical(kept.path()))
+    );
+    assert!(app.state().toast.is_none());
+    assert_eq!(app.state().recent_folders.len(), 2);
+}
+
+#[test]
+fn a_start_whose_only_folder_is_gone_shows_an_empty_library() {
+    let gone = photo_folder(TWO_PHOTOS);
+    let gone_path = gone.path().to_owned();
+    drop(gone);
+
+    let app = start_remembering(&[&gone_path]);
+
     assert_shows_an_empty_library(&app);
     assert!(app.state().toast.is_none());
-    assert_eq!(app.state().recent_folders.len(), 1);
 }
 
 #[test]

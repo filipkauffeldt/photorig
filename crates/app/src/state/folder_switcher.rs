@@ -76,7 +76,7 @@ impl State {
 
     fn views_to_switch_between(&self) -> Vec<ViewedFolders> {
         (self.settings.views_most_recently_opened_first().into_iter())
-            .filter(|viewed| self.lists_every_folder_of(viewed))
+            .filter(|viewed| self.can_open(viewed))
             .take(MOST_FOLDERS_TO_SWITCH_BETWEEN)
             .collect()
     }
