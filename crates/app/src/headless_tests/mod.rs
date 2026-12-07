@@ -40,6 +40,7 @@ mod refresh;
 mod scaling;
 mod selection;
 mod settings;
+mod settings_keys;
 mod sidebar_marks;
 mod sort;
 mod startup;
