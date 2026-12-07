@@ -26,6 +26,7 @@ mod freed_pictures;
 mod headless_tests;
 mod histogram;
 mod inbox;
+mod info_rows;
 mod ingest;
 mod keys;
 mod library;
