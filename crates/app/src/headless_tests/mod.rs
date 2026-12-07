@@ -12,6 +12,7 @@ mod drag_out;
 mod durable_uploads;
 mod empty_library;
 mod filmstrip;
+mod filter_keys;
 mod filters;
 mod find_replace;
 mod folder_nesting;

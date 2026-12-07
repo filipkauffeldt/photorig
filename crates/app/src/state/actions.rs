@@ -2,7 +2,7 @@ use cull_core::Action;
 use rune::Tx;
 
 use super::marking::{AutoAdvance, Mark};
-use super::{Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
+use super::{MarkFilter, Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
 use crate::facts::read_capture_facts;
 use crate::{ingest, upload};
 
@@ -33,6 +33,15 @@ impl State {
             Action::TogglePanels | Action::ToggleLeftSidebar => self.toggle_sidebar(transaction),
             Action::ToggleMetadataSidebar => self.toggle_metadata_panel(transaction),
             Action::ToggleFullScreen => self.toggle_full_screen(transaction),
+            Action::ShowTaggedOnly => {
+                self.change_mark_filter(MarkFilter::toggle_tagged_only, transaction);
+            }
+            Action::ShowRatedOnly => {
+                self.change_mark_filter(MarkFilter::toggle_rated_only, transaction);
+            }
+            Action::ClearFilters => {
+                self.change_mark_filter(MarkFilter::switch_every_group_off, transaction);
+            }
             Action::ShowShortcuts => self.overlay = Overlay::Shortcuts,
             Action::OpenSettings => self.open_settings(SettingsTab::General),
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
