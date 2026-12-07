@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rune::Tx;
 
-use super::{GridLine, GridLines, State, ZoomStep};
+use super::{GridLine, GridLines, Order, State, ZoomStep};
 use crate::loader::thumbnail_edge_covering;
 use crate::settings::ThumbnailsPerRow;
 use crate::theme::size;
@@ -101,6 +101,18 @@ impl State {
         self.grid.visible_positions = self.grid_lines().positions_on(lines);
         let margin = self.grid.visible_positions.len().max(columns * 4) * RETAINED_VIEWPORTS;
         self.retain_grid_thumbnails_around(self.grid.visible_positions.clone(), margin);
+    }
+
+    pub(super) fn same_span_from_the_top(&self, photo_count: usize) -> Range<usize> {
+        0..self.grid.visible_positions.len().min(photo_count)
+    }
+
+    pub(super) fn forget_thumbnails_moved_out_of_view(&self, previous: &Order) {
+        let visible = self.grid.visible_positions.clone();
+        if visible.is_empty() || self.order.grid() == previous.grid() {
+            return;
+        }
+        self.retain_grid_thumbnails_around(visible, 0);
     }
 
     fn retain_grid_thumbnails_around(&self, positions: Range<usize>, margin: usize) {

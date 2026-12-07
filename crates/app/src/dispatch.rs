@@ -75,14 +75,20 @@ fn dispatch_to_problem_details(state: &mut State, event: &KeyEvent, transaction:
 
 fn dispatch_to_folder_switcher(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     match state.keys.action(event, transaction) {
-        Some(Action::SwitchFolder) => state.folder_switcher.step(SwitcherStep::Forward),
-        Some(Action::SwitchFolderBack) => state.folder_switcher.step(SwitcherStep::Backward),
+        Some(Action::SwitchFolder) => {
+            state.step_through_the_folder_switcher(SwitcherStep::Forward, transaction)
+        }
+        Some(Action::SwitchFolderBack) => {
+            state.step_through_the_folder_switcher(SwitcherStep::Backward, transaction)
+        }
         _ if event.key == Key::Escape => state.close_overlay(),
         _ if event.key == Key::Enter => state.switch_to_selected_folder(transaction),
         _ if event.key == Key::Tab && event.mods.shift => {
-            state.folder_switcher.step(SwitcherStep::Backward);
+            state.step_through_the_folder_switcher(SwitcherStep::Backward, transaction);
         }
-        _ if event.key == Key::Tab => state.folder_switcher.step(SwitcherStep::Forward),
+        _ if event.key == Key::Tab => {
+            state.step_through_the_folder_switcher(SwitcherStep::Forward, transaction)
+        }
         _ => {}
     }
     true

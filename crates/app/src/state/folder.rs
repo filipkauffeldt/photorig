@@ -17,7 +17,14 @@ use crate::settings::{FEWEST_FOLDERS_FOR_ALL, MultipleFolders};
 
 pub(super) const ALL_FOLDERS: &str = "All";
 const NOT_CONNECTED: &str = "Not connected";
+const CANNOT_BE_READ: &str = "Can't be read";
 const FOLDER_NAME_SEPARATOR: &str = ", ";
+pub(crate) const FOLDER_LIST: &str = "folder-list";
+pub(crate) const ALL_FOLDERS_ROW: &str = "folder-all";
+
+pub(crate) fn folder_row_key(position: usize) -> String {
+    format!("folder{position}")
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Folder {
@@ -107,9 +114,40 @@ impl FolderClick {
 pub(crate) struct FolderRow {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
-    pub(crate) photo_count: usize,
+    pub(crate) photo_count: Option<usize>,
     pub(crate) nesting: Option<Nesting>,
-    pub(crate) is_missing: bool,
+    pub(crate) reach: Reach,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    Readable,
+    NotConnected,
+    Unreadable,
+}
+
+impl Reach {
+    fn notice(self) -> Option<&'static str> {
+        match self {
+            Reach::Readable => None,
+            Reach::NotConnected => Some(NOT_CONNECTED),
+            Reach::Unreadable => Some(CANNOT_BE_READ),
+        }
+    }
+}
+
+impl FolderRow {
+    pub(crate) fn is_out_of_reach(&self) -> bool {
+        self.reach != Reach::Readable
+    }
+}
+
+pub(crate) fn reach_of(folder: &Path) -> Reach {
+    match (folder.is_dir(), std::fs::read_dir(folder).is_ok()) {
+        (false, _) => Reach::NotConnected,
+        (true, true) => Reach::Readable,
+        (true, false) => Reach::Unreadable,
+    }
 }
 
 pub(super) fn names_of(rows: &[FolderRow]) -> String {
@@ -124,26 +162,13 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
 
 pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {
     let path = plain_folder(path);
-    let photo_count = library::items_in_folder(&path).ok()?.len();
+    let photo_count = library::photo_count_in_folder(&path).ok()?;
     Some(FolderRow {
         name: library::file_name(&path),
         path,
-        photo_count,
+        photo_count: Some(photo_count),
         nesting: None,
-        is_missing: false,
-    })
-}
-
-fn describe_listed_folder(path: &Path) -> FolderRow {
-    describe_folder(path).unwrap_or_else(|| {
-        let path = plain_folder(path);
-        FolderRow {
-            name: library::file_name(&path),
-            path,
-            photo_count: 0,
-            nesting: None,
-            is_missing: true,
-        }
+        reach: Reach::Readable,
     })
 }
 
@@ -179,17 +204,17 @@ impl State {
             return;
         };
         let clicked = self.recent_folders[position].path.clone();
-        let is_missing = self.recent_folders[position].is_missing;
-        match FolderClick::with(mods) {
-            FolderClick::Range => self.view_the_rows_from_the_anchor_to(position, transaction),
-            FolderClick::Toggle | FolderClick::Plain if is_missing => {
-                self.show_notice(NOT_CONNECTED.to_owned());
+        let out_of_reach = self.recent_folders[position].reach.notice();
+        match (FolderClick::with(mods), out_of_reach) {
+            (FolderClick::Range, _) => self.view_the_rows_from_the_anchor_to(position, transaction),
+            (FolderClick::Toggle | FolderClick::Plain, Some(notice)) => {
+                self.show_notice(notice.to_owned());
             }
-            FolderClick::Toggle => {
+            (FolderClick::Toggle, None) => {
                 self.folder_anchor = Some(clicked.clone());
                 self.add_or_remove_from_view(&clicked, transaction);
             }
-            FolderClick::Plain => {
+            (FolderClick::Plain, None) => {
                 self.folder_anchor = Some(clicked.clone());
                 self.view_only(&clicked, transaction);
             }
@@ -204,20 +229,20 @@ impl State {
         self.recent_folders.len() >= FEWEST_FOLDERS_FOR_ALL
     }
 
-    pub(crate) fn photo_count_of_every_folder(&self) -> usize {
+    pub(crate) fn photo_count_of_every_folder(&self) -> Option<usize> {
         match self.folder.shows_all {
-            true => self.photo_count(),
+            true => Some(self.photo_count()),
             false => (self.recent_folders.iter())
                 .map(|row| self.photo_count_of_row(row))
                 .sum(),
         }
     }
 
-    pub(crate) fn photo_count_of_row(&self, row: &FolderRow) -> usize {
+    pub(crate) fn photo_count_of_row(&self, row: &FolderRow) -> Option<usize> {
         match (self.folder.is_several(), self.folder.holds(&row.path)) {
             (_, false) => row.photo_count,
-            (false, true) => self.photo_count(),
-            (true, true) => self.counts.photos_in_folder(&row.path),
+            (false, true) => Some(self.photo_count()),
+            (true, true) => Some(self.counts.photos_in_folder(&row.path)),
         }
     }
 
@@ -252,7 +277,7 @@ impl State {
             .and_then(|anchor| self.position_in_sidebar(anchor))
             .unwrap_or(position);
         let rows = &self.recent_folders[anchor.min(position)..=anchor.max(position)];
-        let available = rows.iter().filter(|row| !row.is_missing);
+        let available = rows.iter().filter(|row| !row.is_out_of_reach());
         let picked = FolderSet::of(available.map(|row| row.path.clone()));
         if picked.is_empty() {
             return;
@@ -282,7 +307,7 @@ impl State {
         let (missing_rows, available): (Vec<FolderRow>, Vec<FolderRow>) = self
             .rows_in(viewed)
             .into_iter()
-            .partition(|row| row.is_missing);
+            .partition(|row| row.is_out_of_reach());
         let missing: Vec<PathBuf> = match viewed {
             ViewedFolders::All => Vec::new(),
             ViewedFolders::These(_) => missing_rows.into_iter().map(|row| row.path).collect(),
@@ -323,17 +348,13 @@ impl State {
     }
 
     pub(crate) fn refresh_recent_folders(&mut self) {
-        let listed = self
-            .settings
-            .recent_folders
-            .iter()
-            .map(|path| describe_listed_folder(path))
-            .collect();
+        let listed = self.rows_of_the_listed_folders();
         self.recent_folders = nested_under_open_ancestors(listed);
         self.cancel_scans_of_unlisted_folders();
     }
 
     pub(super) fn list_recent_folders_without_recounting(&mut self, newly_counted: Vec<FolderRow>) {
+        self.remember_counts_of(&newly_counted);
         let mut counted: HashMap<PathBuf, FolderRow> = std::mem::take(&mut self.recent_folders)
             .into_iter()
             .chain(newly_counted)
@@ -473,7 +494,7 @@ impl State {
                 rows
             }
         };
-        listed.iter().any(|row| !row.is_missing)
+        listed.iter().any(|row| !row.is_out_of_reach())
     }
 
     pub(super) fn show_empty_library(&mut self, transaction: &mut Tx) {
@@ -520,7 +541,26 @@ impl State {
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
+        self.open_folder_row_awaits_reveal = true;
     }
+
+    pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
+        if !std::mem::take(&mut self.open_folder_row_awaits_reveal) {
+            return;
+        }
+        if let Some(row) = self.sidebar_row_of_the_open_folder() {
+            transaction.scroll_into_view_in(FOLDER_LIST, row);
+        }
+    }
+
+    fn sidebar_row_of_the_open_folder(&self) -> Option<String> {
+        if self.folder.shows_all {
+            return Some(ALL_FOLDERS_ROW.to_owned());
+        }
+        let position = (self.recent_folders.iter()).position(|row| self.folder.holds(&row.path))?;
+        Some(folder_row_key(position))
+    }
+
     fn forget_upload_marks_of_photos_gone_from_the_open_folders(&mut self) {
         let listed: HashSet<&Path> = (self.records.iter())
             .map(|record| record.path.as_path())
@@ -575,7 +615,7 @@ impl State {
         self.filter = Filter::default();
         self.search = Default::default();
         self.grid.scroll_offset.set(0.0);
-        self.grid.visible_positions = 0..0;
+        self.grid.visible_positions = self.same_span_from_the_top(self.records.len());
         self.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }

@@ -69,7 +69,7 @@ impl Harness {
     }
 
     fn row_is_missing(&self, folder: &Path) -> bool {
-        self.state().recent_folders[self.listed_row_of(folder)].is_missing
+        self.state().recent_folders[self.listed_row_of(folder)].is_out_of_reach()
     }
 
     fn click_row_of(&mut self, folder: &Path, mods: Mods) {
@@ -140,6 +140,59 @@ fn a_folder_on_an_unplugged_drive_stays_listed_dimmed_and_without_a_count() {
     assert!(app.shows(&format!("folder{row}")));
     assert!(!app.shows(&format!("folder{row}-count")));
     assert!(!app.row_is_missing(&drive.folder("aik")));
+}
+
+#[test]
+fn the_all_row_counts_the_photos_still_connected_while_a_folder_is_missing() {
+    let (drive, app) = the_shoots();
+    drive.unplug("hammarby");
+
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    app.wait_until("every count", |state| {
+        state.photo_count_of_every_folder() == Some(7)
+    });
+
+    assert!(app.shows("folder-all-count"));
+}
+
+#[cfg(unix)]
+struct UnreadableFolder(PathBuf);
+
+#[cfg(unix)]
+impl UnreadableFolder {
+    fn make(folder: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        Self(folder)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for UnreadableFolder {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_dimmed_without_a_count_and_says_so_when_clicked() {
+    let (drive, mut app) = the_shoots();
+    let hammarby = drive.folder("hammarby");
+    let _unreadable = UnreadableFolder::make(hammarby.clone());
+
+    app.notice_drive_changes();
+
+    let row = app.listed_row_of(&hammarby);
+    assert!(app.row_is_missing(&hammarby));
+    assert!(!app.shows(&format!("folder{row}-count")));
+    let shown = app.shown_folder();
+    app.click_row_of(&hammarby, Mods::default());
+    assert!(app.shows_text("Can't be read"));
+    assert!(!app.shows_text("Not connected"));
+    assert_eq!(app.shown_folder(), shown);
 }
 
 #[test]
@@ -216,7 +269,7 @@ fn plugging_the_drive_back_in_after_switching_folders_does_not_switch() {
     drive.plug_in("aik");
     let aik = drive.folder("aik");
     app.wait_until("aik is back", |state| {
-        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_missing)
+        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_out_of_reach())
     });
 
     assert_eq!(app.shown_folder(), Some(drive.folder("mjallby")));
@@ -261,12 +314,12 @@ fn a_missing_folder_leaves_all_and_its_count_and_rejoins_when_it_returns() {
     app.wait_until_shown();
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().photo_count(), 5);
-    assert_eq!(app.state().photo_count_of_every_folder(), 5);
+    assert_eq!(app.state().photo_count_of_every_folder(), Some(5));
 
     drive.plug_in("aik");
     app.wait_until("aik rejoins All", |state| state.photo_count() == 10);
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().photo_count_of_every_folder(), 10);
+    assert_eq!(app.state().photo_count_of_every_folder(), Some(10));
 }
 
 #[test]
@@ -308,7 +361,7 @@ fn a_folder_unplugged_while_open_dims_and_the_view_falls_back_without_switching_
     assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
     drive.plug_in("aik");
     app.wait_until("aik is back", |state| {
-        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_missing)
+        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_out_of_reach())
     });
     assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
 }
@@ -342,7 +395,7 @@ fn a_plain_drive_unplugged_while_its_folder_is_open_is_noticed_without_a_refresh
 
     drive.unplug("aik");
     app.wait_until("aik dims", |state| {
-        (state.recent_folders.iter()).any(|row| row.path == aik && row.is_missing)
+        (state.recent_folders.iter()).any(|row| row.path == aik && row.is_out_of_reach())
     });
     app.wait_until_shown();
 

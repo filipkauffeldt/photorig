@@ -20,6 +20,7 @@ mod filter;
 mod find_replace;
 mod focus_point;
 mod folder;
+mod folder_counts;
 mod folder_memory;
 mod folder_nesting;
 mod folder_opening;
@@ -85,7 +86,7 @@ use crate::folder_identity::ViewedFolders;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
-use crate::loader::{FactsGate, FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
+use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
 use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
@@ -93,6 +94,7 @@ use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
+use crate::work_gate::WorkGate;
 
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
@@ -101,11 +103,16 @@ use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
-pub(crate) use folder::{Folder, FolderRow, canonical};
+pub(crate) use folder::{
+    ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, Reach, canonical, folder_row_key, reach_of,
+};
+pub(crate) use folder_counts::FolderCounts;
 use folder_memory::{FolderMemory, RememberedView};
 pub(crate) use folder_nesting::{Crumb, Nesting};
 pub(crate) use folder_opening::FolderOpening;
-pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
+pub(crate) use folder_switcher::{
+    FOLDER_SWITCHER, FolderSwitcher, SwitcherCard, SwitcherStep, switcher_card_key,
+};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
 use histograms::{AwaitedHistogram, KeptHistogram};
@@ -169,7 +176,7 @@ pub(crate) struct State {
     pub(crate) stage_size: [f32; 2],
     header_width: f32,
     pub(crate) loader: Arc<Loader>,
-    pub(crate) facts_gate: FactsGate,
+    pub(crate) facts_gate: WorkGate,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
     pub(crate) keymap_problems: Vec<String>,
@@ -191,6 +198,8 @@ pub(crate) struct State {
     pub(crate) folder_presence: FolderPresenceChecks,
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
+    pub(crate) folder_counts: FolderCounts,
+    open_folder_row_awaits_reveal: bool,
     folder_covers: FolderCovers,
     folder_memory: FolderMemory,
     saving_folder_views: SavingSchedule,
@@ -259,7 +268,7 @@ impl State {
             stage_size: [width_beside_panels, 600.0],
             header_width: window_width - size::SIDEBAR - size::INSET,
             loader,
-            facts_gate: FactsGate::default(),
+            facts_gate: WorkGate::default(),
             thumbnails: ThumbnailCache::default(),
             keymap_problems: keys.problems.clone(),
             keys,
@@ -281,6 +290,8 @@ impl State {
             folder_presence: FolderPresenceChecks::default(),
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
+            folder_counts: FolderCounts::default(),
+            open_folder_row_awaits_reveal: false,
             folder_covers: FolderCovers::default(),
             folder_memory: FolderMemory::default(),
             saving_folder_views: SavingSchedule::default(),
@@ -497,7 +508,7 @@ impl State {
         self.order = self.current_order();
         self.keep_cursor_visible(&previous);
         match self.view_mode {
-            ViewMode::Grid => {}
+            ViewMode::Grid => self.forget_thumbnails_moved_out_of_view(&previous),
             ViewMode::Single { .. } => self.reload_or_leave_single_view(transaction),
             ViewMode::Compare { .. } => self.reload_or_leave_compare(transaction),
         }

@@ -36,7 +36,9 @@ fn describe_those_with_photos(
         if is_cancelled() {
             return None;
         }
-        with_photos.extend(describe_folder(folder).filter(|row| row.photo_count > 0));
+        with_photos.extend(
+            describe_folder(folder).filter(|row| row.photo_count.is_some_and(|count| count > 0)),
+        );
     }
     Some(with_photos)
 }
@@ -172,7 +174,7 @@ mod tests {
 
         let found = scanned_below(root.path());
 
-        assert_eq!(found[0].photo_count, 2);
+        assert_eq!(found[0].photo_count, Some(2));
         assert_eq!(found[0].name, "day");
     }
 

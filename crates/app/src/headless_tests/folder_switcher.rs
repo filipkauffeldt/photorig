@@ -316,3 +316,25 @@ fn eight_cards_with_their_mosaics_fit_inside_the_window() {
     assert!(left > 0.0 && last_left + last_width < SIZE.0);
     assert!(mosaic_height > mosaic_width / 2.0);
 }
+
+#[test]
+fn control_tab_reaches_every_folder_and_scrolls_to_the_selected_card() {
+    let folders: Vec<TempDir> = (0..30).map(|_| photo_folder(PHOTOS)).collect();
+    let mut app = open(&folders[0]);
+    app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
+    app.hold_control();
+    app.control_tab();
+
+    for _ in 2..30 {
+        app.control_tab();
+    }
+
+    let most_recent_first: Vec<&TempDir> = folders.iter().rev().collect();
+    assert_eq!(app.switcher_folders(), canonical_paths(&most_recent_first));
+    assert_eq!(app.state().folder_switcher.selected, 29);
+    let [panel_left, _, panel_width, _] = rect_of(&app, "folder-switcher");
+    let [card_left, _, card_width, _] = rect_of(&app, "switch-folder29");
+    assert!(card_left >= panel_left && card_left + card_width <= panel_left + panel_width);
+    app.release_control();
+    assert!(app.shows_open(&folders[0]));
+}

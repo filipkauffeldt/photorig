@@ -4,7 +4,7 @@ use super::marks::{cover, grouped_thousands};
 use super::name_cut::cut_name;
 use crate::loader::CoverTiles;
 use crate::settings::NameKind;
-use crate::state::{State, SwitcherCard};
+use crate::state::{FOLDER_SWITCHER, State, SwitcherCard, switcher_card_key};
 use crate::theme::{colors, size, space, type_};
 
 const TILES_PER_ROW: usize = 2;
@@ -16,7 +16,8 @@ pub(super) fn switcher_panel(state: &State) -> El {
             folder_card(state, position, card, position == switcher.selected)
         });
     row()
-        .key("folder-switcher")
+        .key(FOLDER_SWITCHER)
+        .scroll_x()
         .shrink()
         .min_w(0.0)
         .mx(space::XL)
@@ -35,7 +36,7 @@ fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bo
         false => (Color::TRANSPARENT, Color::TRANSPARENT),
     };
     col()
-        .key(format!("switch-folder{position}"))
+        .key(switcher_card_key(position))
         .w(size::SWITCHER_CARD)
         .shrink()
         .min_w(0.0)
@@ -45,7 +46,7 @@ fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bo
         .fill(fill)
         .border(size::SWITCHER_RING, ring)
         .radius(size::NAV_RADIUS)
-        .child(mosaic(&card.tiles).key(format!("mosaic{position}")))
+        .child(mosaic(&card.tiles.clone().unwrap_or_default()).key(format!("mosaic{position}")))
         .child(
             card_name(state, card)
                 .mt(space::XS)
@@ -54,11 +55,11 @@ fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bo
                 .font(type_::BODY)
                 .color(colors().text),
         )
-        .child(
-            text(grouped_thousands(card.photo_count))
+        .children(card.photo_count.map(|count| {
+            text(grouped_thousands(count))
                 .font(type_::MONO)
-                .color(colors().dim),
-        )
+                .color(colors().dim)
+        }))
         .role("button")
         .label(card.name.clone())
         .help(card.paths.clone())

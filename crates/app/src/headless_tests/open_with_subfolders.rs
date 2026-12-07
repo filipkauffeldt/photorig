@@ -316,7 +316,7 @@ fn a_tree_with_many_subfolders_lists_them_all_and_keeps_them() {
     app.answer_folder_dialog(Some(&other.path("Other")), false);
 
     let listed = app.listed();
-    assert_eq!(listed.len(), 31);
+    assert_eq!(listed.len(), 32);
     assert_eq!(listed[0], ("Other".to_owned(), 0));
     assert_eq!(listed[1], (PARENT.to_owned(), 0));
     assert_eq!(listed[2], ("Heat 00".to_owned(), 1));
@@ -343,7 +343,7 @@ fn a_long_list_of_folders_scrolls_and_leaves_settings_on_screen() {
 }
 
 #[test]
-fn the_folder_switcher_offers_only_the_eight_most_recent_of_many_folders() {
+fn the_folder_switcher_offers_every_folder_of_a_large_tree() {
     let tree = Tree::with_subfolders(12);
     let mut app = empty_library();
     app.open_tree(&tree.path(PARENT), 13);
@@ -353,7 +353,7 @@ fn the_folder_switcher_offers_only_the_eight_most_recent_of_many_folders() {
     });
     app.settle();
 
-    assert!(app.shows("switch-folder7") && !app.shows("switch-folder8"));
+    assert!(app.shows("switch-folder12") && !app.shows("switch-folder13"));
 }
 
 #[test]
