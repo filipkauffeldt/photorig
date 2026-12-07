@@ -109,9 +109,7 @@ impl State {
         let tags_photos = matches!(mark, Mark::ToggleTag | Mark::Tag)
             && targets.iter().any(|&index| !self.records[index].tagged);
         apply_to_each(&mut self.records, &targets, mark);
-        for &index in &targets {
-            self.save_marks_of(index);
-        }
+        self.save_marks_of(&targets);
         self.refresh_counts();
         if tags_photos {
             self.auto_send_newly_tagged(&targets);

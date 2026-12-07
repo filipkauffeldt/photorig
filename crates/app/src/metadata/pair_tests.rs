@@ -120,7 +120,7 @@ fn an_edit_committed_while_typing_reaches_the_jpeg() {
 fn rating_label_and_tag_reach_the_jpeg() {
     let mut pair = a_pair_open_for_editing();
 
-    pair.photos.save_marks(
+    pair.photos.save_marks(vec![(
         PHOTO,
         Marks {
             rating: Rating(4),
@@ -128,7 +128,7 @@ fn rating_label_and_tag_reach_the_jpeg() {
             tagged: true,
             orientation: None,
         },
-    );
+    )]);
     pair.settle();
 
     let companion = read_photo_metadata(&pair.jpeg()).unwrap();
@@ -141,13 +141,13 @@ fn rating_label_and_tag_reach_the_jpeg() {
 fn a_rotation_leaves_the_jpegs_own_orientation_alone() {
     let mut pair = a_pair_open_for_editing();
 
-    pair.photos.save_marks(
+    pair.photos.save_marks(vec![(
         PHOTO,
         Marks {
             orientation: Some(Orientation::Rotate90),
             ..Marks::default()
         },
-    );
+    )]);
     pair.settle();
 
     assert_eq!(
@@ -182,15 +182,15 @@ fn undo_and_redo_restore_the_jpeg_along_with_the_raw() {
     pair.photos.write(vec![(PHOTO, in_city("Bonn"))]);
     pair.photos.write(vec![(PHOTO, in_city("Kiel"))]);
 
-    pair.photos.undo_latest_on(PHOTO);
+    pair.photos.undo_latest();
     assert_eq!(pair.companion_fields().city.as_deref(), Some("Bonn"));
     assert_eq!(pair.companion_iptc().city.as_deref(), Some("Bonn"));
 
-    pair.photos.undo_latest_on(PHOTO);
+    pair.photos.undo_latest();
     assert_eq!(pair.companion_fields().city, None);
     assert_eq!(pair.companion_iptc().city, None);
 
-    pair.photos.redo_latest_on(PHOTO);
+    pair.photos.redo_latest();
     assert_eq!(pair.companion_fields().city.as_deref(), Some("Bonn"));
 }
 

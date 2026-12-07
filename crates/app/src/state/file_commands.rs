@@ -5,11 +5,11 @@ use cull_core::ImageRecord;
 use cull_meta::expand_variables;
 use rune::Tx;
 
-use super::{DialogPlace, LatestChange, RenameWindow, State, ViewMode};
+use super::{DialogPlace, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::{Loader, indices_of_files};
-use crate::metadata::expansion_context;
+use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep, expansion_context};
 use crate::state::{Placeholders, Selection, unculled_records};
 
 #[derive(Debug, Clone)]
@@ -268,11 +268,12 @@ impl State {
         };
         match file_ops::rename_back(&step.moves) {
             Ok(()) => {
+                self.metadata
+                    .forget_latest_outside(OutsideStep::FileOperation);
                 match step.left_the_folder {
                     true => self.reload_folder_keeping_view(transaction),
                     false => self.adopt_reversed_renames(&step.moves, transaction),
                 }
-                self.latest_change = LatestChange::Metadata;
                 self.dismiss_undo_toast();
             }
             Err(failure) => {
@@ -284,13 +285,12 @@ impl State {
         true
     }
 
-    pub(crate) fn undo_reaches_files(&self) -> bool {
-        self.latest_change == LatestChange::Files && !self.file_undo.is_empty()
-    }
-
     fn remember_file_undo(&mut self, step: FileUndoStep) {
         self.file_undo.push(step);
-        self.latest_change = LatestChange::Files;
+        if self.file_undo.len() > KEPT_UNDO_STEPS {
+            self.file_undo.remove(0);
+        }
+        self.metadata.record_outside(OutsideStep::FileOperation);
     }
 
     fn adopt_reversed_renames(&mut self, moves: &[MovedFile], transaction: &mut Tx) {

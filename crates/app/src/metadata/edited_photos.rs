@@ -8,7 +8,9 @@ use rune::Waker;
 
 use super::background_read::{FieldsRead, read_fields_in_background};
 use super::field::{changed_fields, search_text_of};
-use super::history::{History, PhotoChange, SideChange, Step, StepId, replace_where_unchanged};
+use super::history::{
+    History, NextStep, OutsideStep, PhotoChange, SideChange, Step, StepId, replace_where_unchanged,
+};
 use super::store::MetadataStore;
 use crate::inbox::Inbox;
 
@@ -208,17 +210,18 @@ impl EditedPhotos {
         })
     }
 
-    pub(crate) fn save_marks(&mut self, photo: ImageId, marks: Marks) {
-        if self.marks(photo).is_none_or(|current| current == marks) {
-            return;
+    pub(crate) fn save_marks(&mut self, marked: Vec<(ImageId, Marks)>) -> Option<StepId> {
+        let changes: Vec<PhotoChange> = marked
+            .into_iter()
+            .filter_map(|(photo, marks)| self.apply_marks(photo, marks))
+            .collect();
+        if changes.is_empty() {
+            return None;
         }
-        if let Some(open) = self.open.get_mut(&photo) {
-            open.metadata.rating = marks.rating;
-            open.metadata.label = marks.label;
-            open.metadata.tagged = marks.tagged;
-            open.metadata.orientation = marks.orientation;
+        for change in &changes {
+            self.save(change.photo);
         }
-        self.save(photo);
+        Some(self.history.record(changes))
     }
 
     pub(crate) fn adopt_date_created(&mut self, photo: ImageId, date_created: Option<String>) {
@@ -292,25 +295,50 @@ impl EditedPhotos {
         })
     }
 
-    pub(crate) fn undo_latest_on(&mut self, photo: ImageId) -> bool {
-        let step = self.history.undo_latest_on(photo);
-        self.revert(step)
+    pub(crate) fn next_to_undo(&self) -> Option<NextStep> {
+        self.history.next_to_undo()
     }
 
-    pub(crate) fn undo_step(&mut self, id: StepId) -> bool {
-        let step = self.history.undo_step(id);
-        self.revert(step)
+    pub(crate) fn next_to_redo(&self) -> Option<NextStep> {
+        self.history.next_to_redo()
     }
 
-    pub(crate) fn redo_latest_on(&mut self, photo: ImageId) -> bool {
-        let Some(step) = self.history.redo_latest_on(photo) else {
-            return false;
-        };
-        for change in &step.changes {
-            self.restore_side(change, Direction::Forward);
-            self.replace_and_save(change.photo, &change.before, &change.after);
-        }
-        true
+    pub(crate) fn undo_latest(&mut self) -> Option<Step> {
+        let step = self.history.undo_latest_metadata_step()?;
+        self.replay(&step, Direction::Backward);
+        Some(step)
+    }
+
+    pub(crate) fn undo_step(&mut self, id: StepId) -> Option<Step> {
+        let step = self.history.undo_step(id)?;
+        self.replay(&step, Direction::Backward);
+        Some(step)
+    }
+
+    pub(crate) fn redo_latest(&mut self) -> Option<Step> {
+        let step = self.history.redo_latest_metadata_step()?;
+        self.replay(&step, Direction::Forward);
+        Some(step)
+    }
+
+    pub(crate) fn record_outside(&mut self, step: OutsideStep) {
+        self.history.record_outside(step);
+    }
+
+    pub(crate) fn note_outside_undone(&mut self, step: OutsideStep) {
+        self.history.note_outside_undone(step);
+    }
+
+    pub(crate) fn note_outside_redone(&mut self, step: OutsideStep) {
+        self.history.note_outside_redone(step);
+    }
+
+    pub(crate) fn forget_latest_outside(&mut self, step: OutsideStep) {
+        self.history.forget_latest_outside(step);
+    }
+
+    pub(crate) fn continue_outside_history_of(&mut self, previous: &mut EditedPhotos) {
+        self.history = std::mem::take(&mut previous.history).without_metadata_steps();
     }
 
     pub(crate) fn take_save_failures(&mut self) -> Vec<MetadataError> {
@@ -333,15 +361,17 @@ impl EditedPhotos {
         self.store.wait_for_saves();
     }
 
-    fn revert(&mut self, step: Option<Step>) -> bool {
-        let Some(step) = step else {
-            return false;
-        };
+    fn replay(&mut self, step: &Step, direction: Direction) {
         for change in &step.changes {
-            self.restore_side(change, Direction::Backward);
-            self.replace_and_save(change.photo, &change.after, &change.before);
+            self.restore_side(change, direction);
+            if let Some((before, after)) = &change.fields {
+                let (expected, replacement) = direction.pick(after, before);
+                if let Some(current) = self.unsaved_fields_mut(change.photo) {
+                    replace_where_unchanged(current, expected, replacement);
+                }
+            }
+            self.save(change.photo);
         }
-        true
     }
 
     fn restore_side(&mut self, change: &PhotoChange, direction: Direction) {
@@ -350,9 +380,9 @@ impl EditedPhotos {
         };
         if let Some((before, after)) = &change.side.marks {
             let (expected, replacement) = direction.pick(after, before);
-            if marks_of(&open.metadata) == *expected {
-                set_rating_label_and_tag(&mut open.metadata, replacement);
-            }
+            let mut marks = marks_of(&open.metadata);
+            replace_marks_where_unchanged(&mut marks, expected, replacement);
+            set_marks(&mut open.metadata, &marks);
         }
         if let Some((before, after)) = &change.side.contact_info {
             let (expected, replacement) = direction.pick(after, before);
@@ -371,7 +401,7 @@ impl EditedPhotos {
             orientation: marks_before.orientation,
             ..write.marks
         };
-        set_rating_label_and_tag(&mut open.metadata, &marks_after);
+        set_marks(&mut open.metadata, &marks_after);
         open.metadata.creator_contact_info = write.contact_info.clone();
         let side = SideChange {
             marks: (marks_before != marks_after).then_some((marks_before, marks_after)),
@@ -381,22 +411,19 @@ impl EditedPhotos {
         let unchanged = fields_before == write.fields && side.changed_values() == 0;
         (!unchanged).then_some(PhotoChange {
             photo: write.photo,
-            before: fields_before,
-            after: write.fields,
+            fields: Some((fields_before, write.fields)),
             side,
         })
     }
 
-    fn replace_and_save(
-        &mut self,
-        photo: ImageId,
-        expected: &MetadataFields,
-        replacement: &MetadataFields,
-    ) {
-        if let Some(current) = self.unsaved_fields_mut(photo) {
-            replace_where_unchanged(current, expected, replacement);
+    fn apply_marks(&mut self, photo: ImageId, marks: Marks) -> Option<PhotoChange> {
+        let open = self.open.get_mut(&photo)?;
+        let before = marks_of(&open.metadata);
+        if before == marks {
+            return None;
         }
-        self.save(photo);
+        set_marks(&mut open.metadata, &marks);
+        Some(PhotoChange::of_marks(photo, before, marks))
     }
 
     fn apply_writes(&mut self, writes: Vec<(ImageId, MetadataFields)>) -> Vec<PhotoChange> {
@@ -458,10 +485,26 @@ fn marks_of(metadata: &PhotoMetadata) -> Marks {
     }
 }
 
-fn set_rating_label_and_tag(metadata: &mut PhotoMetadata, marks: &Marks) {
+fn set_marks(metadata: &mut PhotoMetadata, marks: &Marks) {
     metadata.rating = marks.rating;
     metadata.label = marks.label;
     metadata.tagged = marks.tagged;
+    metadata.orientation = marks.orientation;
+}
+
+fn replace_marks_where_unchanged(current: &mut Marks, expected: &Marks, replacement: &Marks) {
+    if current.rating == expected.rating {
+        current.rating = replacement.rating;
+    }
+    if current.label == expected.label {
+        current.label = replacement.label;
+    }
+    if current.tagged == expected.tagged {
+        current.tagged = replacement.tagged;
+    }
+    if current.orientation == expected.orientation {
+        current.orientation = replacement.orientation;
+    }
 }
 
 pub(crate) struct TemplatedWrite {
@@ -474,7 +517,8 @@ pub(crate) struct TemplatedWrite {
 fn count_changed_fields(changes: &[PhotoChange]) -> usize {
     changes
         .iter()
-        .flat_map(|change| changed_fields(&change.before, &change.after))
+        .filter_map(|change| change.fields.as_ref())
+        .flat_map(|(before, after)| changed_fields(before, after))
         .collect::<BTreeSet<_>>()
         .len()
 }
@@ -483,6 +527,7 @@ fn count_changed_fields(changes: &[PhotoChange]) -> usize {
 mod tests {
     use super::*;
     use crate::metadata::ReadMetadata;
+    use crate::metadata::history::KEPT_UNDO_STEPS;
     use crate::metadata::store::MemoryStore;
 
     const FIRST: ImageId = ImageId(1);
@@ -524,27 +569,122 @@ mod tests {
 
         let pasted = [FIRST, SECOND, THIRD].map(|photo| (photo, in_city("Leipzig")));
         let written = photos.write(pasted.to_vec()).unwrap();
-        photos.undo_latest_on(SECOND);
+        photos.undo_latest();
 
         assert_eq!(written.photo_count, 3);
         assert_eq!(
             [FIRST, SECOND, THIRD].map(|photo| photos.fields(photo).cloned()),
             originals
         );
-        photos.redo_latest_on(FIRST);
+        photos.redo_latest();
         assert_eq!(city_of(&photos, THIRD), Some("Leipzig"));
     }
 
     #[test]
-    fn undo_follows_the_photo_not_the_order_of_all_edits() {
+    fn undo_takes_back_edits_in_the_reverse_order_they_were_made() {
         let mut photos = three_photos();
         photos.write(vec![(FIRST, in_city("Bonn"))]);
         photos.write(vec![(SECOND, in_city("Kiel"))]);
 
-        photos.undo_latest_on(FIRST);
+        photos.undo_latest();
 
+        assert_eq!(city_of(&photos, FIRST), Some("Bonn"));
+        assert_eq!(city_of(&photos, SECOND), None);
+        photos.undo_latest();
         assert_eq!(city_of(&photos, FIRST), None);
-        assert_eq!(city_of(&photos, SECOND), Some("Kiel"));
+    }
+
+    fn rated(rating: u8) -> Marks {
+        Marks {
+            rating: Rating(rating),
+            ..Marks::default()
+        }
+    }
+
+    #[test]
+    fn marks_given_to_several_photos_are_one_undo_step() {
+        let mut photos = three_photos();
+        photos.write(vec![(FIRST, in_city("Bonn"))]);
+
+        photos.save_marks(vec![(FIRST, rated(3)), (SECOND, rated(3))]);
+        photos.undo_latest();
+
+        let ratings = [FIRST, SECOND].map(|photo| photos.marks(photo).unwrap().rating);
+        assert_eq!(ratings, [Rating(0), Rating(0)]);
+        assert_eq!(city_of(&photos, FIRST), Some("Bonn"));
+        photos.redo_latest();
+        assert_eq!(photos.marks(SECOND).unwrap().rating, Rating(3));
+    }
+
+    #[test]
+    fn undoing_older_marks_leaves_marks_set_since_alone() {
+        let mut photos = three_photos();
+        let rated_first = photos.save_marks(vec![(FIRST, rated(3))]).unwrap();
+        let tagged = Marks {
+            tagged: true,
+            ..rated(3)
+        };
+        photos.save_marks(vec![(FIRST, tagged)]);
+
+        photos.undo_step(rated_first);
+
+        let marks = photos.marks(FIRST).unwrap();
+        assert_eq!((marks.rating, marks.tagged), (Rating(0), true));
+    }
+
+    #[test]
+    fn marks_already_set_are_no_undo_step() {
+        let mut photos = three_photos();
+
+        let step = photos.save_marks(vec![(FIRST, Marks::default())]);
+
+        assert_eq!(step, None);
+        assert!(photos.next_to_undo().is_none());
+    }
+
+    #[test]
+    fn undo_reaches_a_file_operation_only_after_the_marks_set_since() {
+        let mut photos = three_photos();
+        photos.record_outside(OutsideStep::FileOperation);
+        photos.save_marks(vec![(FIRST, rated(2))]);
+
+        assert_eq!(photos.next_to_undo(), Some(NextStep::Metadata));
+        photos.undo_latest();
+        assert_eq!(
+            photos.next_to_undo(),
+            Some(NextStep::Outside(OutsideStep::FileOperation))
+        );
+    }
+
+    #[test]
+    fn reading_the_photos_again_keeps_file_operations_but_not_edits() {
+        let mut photos = three_photos();
+        photos.record_outside(OutsideStep::FileOperation);
+        photos.save_marks(vec![(FIRST, rated(2))]);
+
+        let mut reread = three_photos();
+        reread.continue_outside_history_of(&mut photos);
+
+        assert_eq!(
+            reread.next_to_undo(),
+            Some(NextStep::Outside(OutsideStep::FileOperation))
+        );
+        assert!(reread.undo_latest().is_none());
+    }
+
+    #[test]
+    fn only_the_latest_steps_are_kept() {
+        let mut photos = three_photos();
+        for rating in 0..=KEPT_UNDO_STEPS {
+            photos.save_marks(vec![(FIRST, rated(rating as u8 % 5 + 1))]);
+        }
+
+        let mut undone = 0;
+        while photos.undo_latest().is_some() {
+            undone += 1;
+        }
+
+        assert_eq!(undone, KEPT_UNDO_STEPS);
     }
 
     #[test]
@@ -561,13 +701,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_edit_forgets_what_could_be_redone_on_that_photo() {
+    fn a_new_edit_forgets_what_could_be_redone() {
         let mut photos = three_photos();
         photos.write(vec![(FIRST, in_city("Bonn"))]);
-        photos.undo_latest_on(FIRST);
-        photos.write(vec![(FIRST, in_city("Kiel"))]);
+        photos.undo_latest();
+        photos.write(vec![(SECOND, in_city("Kiel"))]);
 
-        assert!(!photos.redo_latest_on(FIRST));
+        assert!(photos.redo_latest().is_none());
     }
 
     struct UnreadableStore;
@@ -592,13 +732,13 @@ mod tests {
 
         let opened = photos.open(FIRST, Path::new("a.NEF"), None);
         let written = photos.write(vec![(FIRST, in_city("Bonn"))]);
-        photos.save_marks(
+        photos.save_marks(vec![(
             FIRST,
             Marks {
                 tagged: true,
                 ..Marks::default()
             },
-        );
+        )]);
 
         assert!(matches!(opened, Err(MetadataError::Load { .. })));
         assert_eq!(written, None);

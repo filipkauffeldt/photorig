@@ -2,7 +2,7 @@ use cull_core::MetadataFields;
 use rune::{TextEdit, Tx};
 
 use super::metadata_commands::counted;
-use super::{LatestChange, Overlay, State};
+use super::{Overlay, State};
 use crate::metadata::{
     Excerpt, FindIn, Needle, Occurrence, excerpt_around, field_rank, item_text, occurrences_in,
     replacing_every_match, replacing_one,
@@ -202,7 +202,6 @@ impl State {
         writes: Vec<(cull_core::ImageId, MetadataFields)>,
     ) -> Option<crate::metadata::StepId> {
         let written = self.metadata.write(writes)?;
-        self.latest_change = LatestChange::Metadata;
         self.refresh_inspector();
         Some(written.step)
     }

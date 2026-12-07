@@ -68,11 +68,8 @@ impl State {
         advance: AutoAdvance,
         transaction: &mut Tx,
     ) -> bool {
-        if let Some(handled) = self.undo_or_redo_capture_time(action, transaction) {
+        if let Some(handled) = self.undo_or_redo(action, transaction) {
             return handled;
-        }
-        if self.undo_reaches_files() && action == Action::Undo {
-            return self.undo_latest_file_operation(transaction);
         }
         if !self.records.is_empty() && self.apply_metadata_action(action, transaction) {
             return true;
@@ -216,8 +213,8 @@ impl State {
             self.read_camera_orientation_if_unknown(index);
             let turned = super::rotation::turned(self.orientation_of(index), turn);
             self.orientations.insert(index, turned);
-            self.save_marks_of(index);
         }
+        self.save_marks_of(&targets);
     }
 }
 

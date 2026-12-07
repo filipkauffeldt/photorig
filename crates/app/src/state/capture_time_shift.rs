@@ -9,7 +9,8 @@ use cull_meta::{
 use rune::Tx;
 
 use super::metadata_commands::counted;
-use super::{LatestChange, ShiftWindow, State};
+use super::{ShiftWindow, State};
+use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShiftedFile {
@@ -118,9 +119,7 @@ impl State {
             let step = CaptureTimeStep { photos };
             self.adopt_capture_times(&step, Direction::Forward, transaction);
             self.show_capture_time_toast(step.photos.len());
-            self.capture_time_history.done.push(step);
-            self.capture_time_history.undone.clear();
-            self.latest_change = LatestChange::CaptureTime;
+            self.remember_capture_time_step(step);
         }
         for failure in failures {
             self.report_problem("Cannot shift capture time", &failure);
@@ -128,24 +127,14 @@ impl State {
         shifted
     }
 
-    pub(super) fn undo_or_redo_capture_time(
-        &mut self,
-        action: cull_core::Action,
-        transaction: &mut Tx,
-    ) -> Option<bool> {
-        match (action, self.latest_change) {
-            (cull_core::Action::Undo, LatestChange::CaptureTime) => {
-                Some(self.undo_capture_time_shift(transaction))
-            }
-            (cull_core::Action::Undo, LatestChange::UndoneCaptureTime) => {
-                self.latest_change = LatestChange::Metadata;
-                None
-            }
-            (cull_core::Action::Redo, LatestChange::UndoneCaptureTime) => {
-                Some(self.redo_capture_time_shift(transaction))
-            }
-            _ => None,
+    fn remember_capture_time_step(&mut self, step: CaptureTimeStep) {
+        let history = &mut self.capture_time_history;
+        history.done.push(step);
+        history.undone.clear();
+        if history.done.len() > KEPT_UNDO_STEPS {
+            history.done.remove(0);
         }
+        self.metadata.record_outside(OutsideStep::CaptureTimeShift);
     }
 
     pub(crate) fn undo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
@@ -156,13 +145,14 @@ impl State {
         let failures = self.rewrite_files_of(&step, Direction::Backward);
         self.adopt_capture_times(&step, Direction::Backward, transaction);
         self.capture_time_history.undone.push(step);
-        self.latest_change = LatestChange::UndoneCaptureTime;
+        self.metadata
+            .note_outside_undone(OutsideStep::CaptureTimeShift);
         self.dismiss_undo_toast();
         self.report_shift_failures(failures);
         true
     }
 
-    fn redo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
+    pub(super) fn redo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
         let Some(step) = self.capture_time_history.undone.pop() else {
             return false;
         };
@@ -170,7 +160,8 @@ impl State {
         let failures = self.rewrite_files_of(&step, Direction::Forward);
         self.adopt_capture_times(&step, Direction::Forward, transaction);
         self.capture_time_history.done.push(step);
-        self.latest_change = LatestChange::CaptureTime;
+        self.metadata
+            .note_outside_redone(OutsideStep::CaptureTimeShift);
         self.report_shift_failures(failures);
         true
     }

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use cull_core::{ImageId, MetadataFields};
 use rune::{Key, KeyEvent};
 
-use super::{LatestChange, State};
+use super::State;
 use crate::metadata::{
     Field, FieldEditor, add_keyword, expansion_context, field_text, is_multiline,
     set_field_from_text,
@@ -156,12 +156,8 @@ impl State {
         let Some(session) = self.inspector.typing.take() else {
             return;
         };
-        let recorded = self
-            .metadata
+        self.metadata
             .commit_edits_since(session.photo, session.fields_before);
-        if recorded {
-            self.latest_change = LatestChange::Metadata;
-        }
         if self.inspector.focused != Some(session.field) {
             self.refresh_inspector();
         }

@@ -2,8 +2,7 @@ use cull_core::{Action, ImageId, MetadataFields};
 use cull_meta::{FieldSelection, copy_metadata, paste_metadata};
 use rune::Tx;
 
-use super::toast::UndoTarget;
-use super::{LatestChange, State};
+use super::State;
 use crate::metadata::Written;
 
 #[derive(Debug, Clone)]
@@ -25,8 +24,6 @@ impl State {
             Action::PasteMetadata => self.paste_copied_metadata(),
             Action::PastePreviousMetadata => self.paste_previous_metadata(),
             Action::ApplyTemplate => self.apply_active_template(),
-            Action::Undo => self.undo_metadata(),
-            Action::Redo => self.redo_metadata(),
             _ => false,
         }
     }
@@ -107,55 +104,8 @@ impl State {
         let Some(written) = written else {
             return false;
         };
-        self.latest_change = LatestChange::Metadata;
         self.show_undo_toast(pasted_message(written), written.step);
         true
-    }
-
-    fn undo_metadata(&mut self) -> bool {
-        self.commit_typing();
-        let Some(photo) = self.current_photo() else {
-            return false;
-        };
-        let undone = self.metadata.undo_latest_on(photo);
-        self.refresh_after_history_change(undone)
-    }
-
-    fn redo_metadata(&mut self) -> bool {
-        self.commit_typing();
-        let Some(photo) = self.current_photo() else {
-            return false;
-        };
-        let redone = self.metadata.redo_latest_on(photo);
-        self.refresh_after_history_change(redone)
-    }
-
-    pub(crate) fn undo_from_toast(&mut self, transaction: &mut Tx) {
-        let Some(target) = self.toast.take().and_then(|toast| toast.undo) else {
-            return;
-        };
-        self.commit_typing();
-        match target {
-            UndoTarget::Metadata(step) => {
-                let undone = self.metadata.undo_step(step);
-                self.refresh_after_history_change(undone);
-            }
-            UndoTarget::FileOperation => {
-                self.undo_latest_file_operation(transaction);
-            }
-            UndoTarget::CaptureTime => {
-                self.undo_capture_time_shift(transaction);
-            }
-        }
-    }
-
-    fn refresh_after_history_change(&mut self, changed: bool) -> bool {
-        self.adopt_marks_of_open_photos();
-        self.refresh_inspector();
-        if changed {
-            self.dismiss_undo_toast();
-        }
-        changed
     }
 }
 

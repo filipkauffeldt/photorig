@@ -36,15 +36,6 @@ impl Default for ShiftWindow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum LatestChange {
-    #[default]
-    Metadata,
-    Files,
-    CaptureTime,
-    UndoneCaptureTime,
-}
-
 impl State {
     pub(crate) fn open_photo_menu(
         &mut self,
