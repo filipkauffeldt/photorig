@@ -31,6 +31,8 @@ pub(crate) struct Settings {
     pub(crate) recent_folders: Vec<PathBuf>,
     pub(crate) folders_by_recency: Vec<PathBuf>,
     pub(crate) views_by_recency: Vec<ViewedFolders>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    views_hidden_from_the_switcher: Vec<ViewedFolders>,
     #[serde(rename = "last_opened_folder", skip_serializing)]
     retired_last_opened_folder: Option<PathBuf>,
     pub(crate) general: General,
@@ -168,6 +170,8 @@ impl Settings {
     }
 
     pub(crate) fn remember_view(&mut self, viewed: ViewedFolders) {
+        self.views_hidden_from_the_switcher
+            .retain(|hidden| *hidden != viewed);
         self.views_by_recency.retain(|known| *known != viewed);
         self.views_by_recency.insert(0, viewed);
         self.views_by_recency.truncate(self.room_for_views());
@@ -185,6 +189,23 @@ impl Settings {
             }
         }
         views
+    }
+
+    pub(crate) fn remove_from_the_switcher(&mut self, viewed: &ViewedFolders) {
+        match viewed.is_a_set_of_folders() {
+            true => self.views_by_recency.retain(|known| known != viewed),
+            false => self.hide_from_the_switcher(viewed),
+        }
+    }
+
+    fn hide_from_the_switcher(&mut self, viewed: &ViewedFolders) {
+        if !self.hides_from_the_switcher(viewed) {
+            self.views_hidden_from_the_switcher.push(viewed.clone());
+        }
+    }
+
+    pub(crate) fn hides_from_the_switcher(&self, viewed: &ViewedFolders) -> bool {
+        self.views_hidden_from_the_switcher.contains(viewed)
     }
 
     pub(crate) fn can_show(&self, viewed: &ViewedFolders) -> bool {
@@ -236,6 +257,8 @@ impl Settings {
             .retain(|known| !same_folder(known, folder));
         self.views_by_recency
             .retain(|known| !known.involves(folder));
+        self.views_hidden_from_the_switcher
+            .retain(|hidden| !hidden.involves(folder));
     }
 
     pub(crate) fn folders_most_recently_opened_first(&self) -> Vec<PathBuf> {
@@ -1156,6 +1179,52 @@ mod tests {
             ["/a", "/b"].map(PathBuf::from)
         );
         assert!(!settings.to_toml().contains("last_opened_folder"));
+    }
+
+    #[test]
+    fn a_folder_removed_from_the_switcher_stays_hidden_until_it_is_viewed_again() {
+        let mut settings = Settings::default();
+        settings.remember_folder("/a".into());
+        settings.remember_folder("/b".into());
+        let first = ViewedFolders::one(Path::new("/a"));
+
+        settings.remove_from_the_switcher(&first);
+        let hidden_before_viewing = settings.hides_from_the_switcher(&first);
+        settings.remember_folder("/a".into());
+
+        assert!(hidden_before_viewing);
+        assert!(!settings.hides_from_the_switcher(&first));
+        assert!(settings.lists_folder(Path::new("/a")));
+    }
+
+    #[test]
+    fn all_removed_from_the_switcher_stays_hidden_until_it_is_viewed_again() {
+        let mut settings = Settings::default();
+        settings.remember_folder("/a".into());
+        settings.remember_folder("/b".into());
+        settings.remember_view(ViewedFolders::All);
+
+        settings.remove_from_the_switcher(&ViewedFolders::All);
+        let hidden_before_viewing = settings.hides_from_the_switcher(&ViewedFolders::All);
+        settings.remember_view(ViewedFolders::All);
+
+        assert!(hidden_before_viewing);
+        assert!(!settings.hides_from_the_switcher(&ViewedFolders::All));
+    }
+
+    #[test]
+    fn a_set_removed_from_the_switcher_leaves_the_history_but_not_the_folders() {
+        let mut settings = Settings::default();
+        settings.remember_folder("/a".into());
+        settings.remember_folder("/b".into());
+        let both = ViewedFolders::These(FolderSet::of(["/a", "/b"].map(PathBuf::from)));
+        settings.remember_view(both.clone());
+
+        settings.remove_from_the_switcher(&both);
+
+        assert!(!settings.views_most_recently_opened_first().contains(&both));
+        assert!(!settings.hides_from_the_switcher(&both));
+        assert_eq!(settings.recent_folders.len(), 2);
     }
 
     #[test]
