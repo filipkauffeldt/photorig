@@ -19,7 +19,7 @@ pub(crate) struct SwitcherCard {
     pub(crate) folders: ViewedFolders,
     pub(crate) name: String,
     pub(crate) paths: String,
-    pub(crate) photo_count: usize,
+    pub(crate) photo_count: Option<usize>,
     pub(crate) tiles: CoverTiles,
 }
 
@@ -96,7 +96,7 @@ impl State {
             .filter_map(|rows| {
                 Some(CoverRequest {
                     folder: rows.first()?.path.clone(),
-                    photo_count: rows.first()?.photo_count,
+                    photo_count: rows.first()?.photo_count.unwrap_or_default(),
                     sort,
                 })
             })

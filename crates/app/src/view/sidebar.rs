@@ -178,11 +178,12 @@ fn height_of_rows(row_count: usize) -> f32 {
 }
 
 fn all_folders_row(state: &State) -> El {
-    let count = photo_count(state.photo_count_of_every_folder()).key("folder-all-count");
+    let count = (state.photo_count_of_every_folder())
+        .map(|count| photo_count(count).key("folder-all-count"));
     let trailing = row()
         .gap(space::S)
         .center_y()
-        .child(count)
+        .children(count)
         .child(close_all_button(state.folder.shows_all));
     let entry = labelled_row(
         &glyphs::STACKED_FOLDERS,
@@ -256,7 +257,9 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
 }
 
 fn shown_count_of(state: &State, position: usize, folder: &FolderRow) -> El {
-    let count = state.photo_count_of_row(folder);
+    let Some(count) = state.photo_count_of_row(folder) else {
+        return el();
+    };
     match (
         folder.is_missing,
         state.is_scanning_subfolders_of(&folder.path),

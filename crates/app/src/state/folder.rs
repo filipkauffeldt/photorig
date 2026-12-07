@@ -113,7 +113,7 @@ impl FolderClick {
 pub(crate) struct FolderRow {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
-    pub(crate) photo_count: usize,
+    pub(crate) photo_count: Option<usize>,
     pub(crate) nesting: Option<Nesting>,
     pub(crate) is_missing: bool,
 }
@@ -134,22 +134,9 @@ pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {
     Some(FolderRow {
         name: library::file_name(&path),
         path,
-        photo_count,
+        photo_count: Some(photo_count),
         nesting: None,
         is_missing: false,
-    })
-}
-
-fn describe_listed_folder(path: &Path) -> FolderRow {
-    describe_folder(path).unwrap_or_else(|| {
-        let path = plain_folder(path);
-        FolderRow {
-            name: library::file_name(&path),
-            path,
-            photo_count: 0,
-            nesting: None,
-            is_missing: true,
-        }
     })
 }
 
@@ -210,20 +197,20 @@ impl State {
         self.recent_folders.len() >= FEWEST_FOLDERS_FOR_ALL
     }
 
-    pub(crate) fn photo_count_of_every_folder(&self) -> usize {
+    pub(crate) fn photo_count_of_every_folder(&self) -> Option<usize> {
         match self.folder.shows_all {
-            true => self.photo_count(),
+            true => Some(self.photo_count()),
             false => (self.recent_folders.iter())
                 .map(|row| self.photo_count_of_row(row))
                 .sum(),
         }
     }
 
-    pub(crate) fn photo_count_of_row(&self, row: &FolderRow) -> usize {
+    pub(crate) fn photo_count_of_row(&self, row: &FolderRow) -> Option<usize> {
         match (self.folder.is_several(), self.folder.holds(&row.path)) {
             (_, false) => row.photo_count,
-            (false, true) => self.photo_count(),
-            (true, true) => self.counts.photos_in_folder(&row.path),
+            (false, true) => Some(self.photo_count()),
+            (true, true) => Some(self.counts.photos_in_folder(&row.path)),
         }
     }
 
@@ -329,17 +316,13 @@ impl State {
     }
 
     pub(crate) fn refresh_recent_folders(&mut self) {
-        let listed = self
-            .settings
-            .recent_folders
-            .iter()
-            .map(|path| describe_listed_folder(path))
-            .collect();
+        let listed = self.rows_of_the_listed_folders();
         self.recent_folders = nested_under_open_ancestors(listed);
         self.cancel_scans_of_unlisted_folders();
     }
 
     pub(super) fn list_recent_folders_without_recounting(&mut self, newly_counted: Vec<FolderRow>) {
+        self.remember_counts_of(&newly_counted);
         let mut counted: HashMap<PathBuf, FolderRow> = std::mem::take(&mut self.recent_folders)
             .into_iter()
             .chain(newly_counted)

@@ -36,6 +36,8 @@ pub(crate) enum AppError {
     Resize { reason: String },
     #[error("cannot start a worker thread")]
     SpawnWorkerThread { source: std::io::Error },
+    #[error("the folder counting thread stopped")]
+    FolderCountingStopped,
     #[error("no images to benchmark")]
     NothingToBenchmark,
     #[error("timed out waiting for {awaited}")]

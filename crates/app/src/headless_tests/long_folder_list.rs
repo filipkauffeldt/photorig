@@ -173,3 +173,44 @@ fn opening_a_folder_far_down_the_list_scrolls_its_row_into_view() {
 
     assert!(app.shows_whole_in_the_folder_list("folder0"));
 }
+
+impl Harness {
+    fn count_shown_for(&self, row: &str) -> Option<String> {
+        let count = format!("{row}-count");
+        self.runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(count.as_str()))
+            .and_then(|element| element.text)
+    }
+
+    fn wait_for_every_folder_count(&mut self) {
+        self.wait_until("every folder count", |state| {
+            (state.recent_folders.iter()).all(|row| row.photo_count.is_some())
+        });
+    }
+}
+
+#[test]
+fn rows_show_at_once_and_a_changed_folder_count_fills_in_when_it_arrives() {
+    let folders = photo_folders(6);
+    let mut app = listing(&folders, SIZE);
+    app.wait_for_every_folder_count();
+    let changed = app.sidebar_row_of(&folders[4]);
+    app.runtime.update(|state, _| state.folder_counts.hold());
+    std::fs::write(
+        folders[4].path().join("b.jpg"),
+        jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:01", 1),
+    )
+    .unwrap();
+
+    app.open_each(&folders[1..2]);
+
+    assert!((0..6).all(|position| app.shows(&format!("folder{position}"))));
+    assert_eq!(app.count_shown_for(&changed).as_deref(), Some("1"));
+    app.runtime.update(|state, _| state.folder_counts.release());
+    app.wait_until("the new count", |state| {
+        (state.recent_folders.iter()).any(|row| row.photo_count == Some(2))
+    });
+    assert_eq!(app.count_shown_for(&changed).as_deref(), Some("2"));
+}

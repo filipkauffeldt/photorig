@@ -143,6 +143,20 @@ fn a_folder_on_an_unplugged_drive_stays_listed_dimmed_and_without_a_count() {
 }
 
 #[test]
+fn the_all_row_counts_the_photos_still_connected_while_a_folder_is_missing() {
+    let (drive, app) = the_shoots();
+    drive.unplug("hammarby");
+
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    app.wait_until("every count", |state| {
+        state.photo_count_of_every_folder() == Some(7)
+    });
+
+    assert!(app.shows("folder-all-count"));
+}
+
+#[test]
 fn clicking_a_missing_folder_says_it_is_not_connected_and_changes_nothing() {
     let (drive, app) = the_shoots();
     drive.unplug("hammarby");
@@ -261,12 +275,12 @@ fn a_missing_folder_leaves_all_and_its_count_and_rejoins_when_it_returns() {
     app.wait_until_shown();
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().photo_count(), 5);
-    assert_eq!(app.state().photo_count_of_every_folder(), 5);
+    assert_eq!(app.state().photo_count_of_every_folder(), Some(5));
 
     drive.plug_in("aik");
     app.wait_until("aik rejoins All", |state| state.photo_count() == 10);
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().photo_count_of_every_folder(), 10);
+    assert_eq!(app.state().photo_count_of_every_folder(), Some(10));
 }
 
 #[test]

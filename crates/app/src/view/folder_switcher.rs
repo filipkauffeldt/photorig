@@ -54,11 +54,11 @@ fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bo
                 .font(type_::BODY)
                 .color(colors().text),
         )
-        .child(
-            text(grouped_thousands(card.photo_count))
+        .children(card.photo_count.map(|count| {
+            text(grouped_thousands(count))
                 .font(type_::MONO)
-                .color(colors().dim),
-        )
+                .color(colors().dim)
+        }))
         .role("button")
         .label(card.name.clone())
         .help(card.paths.clone())
