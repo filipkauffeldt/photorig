@@ -199,6 +199,10 @@ the folder template put the photos in.
 - Closing only removes the folder from the list; nothing on disk is touched. Closing the open
   folder opens the folder that was open before it, the same one the folder switcher
   (`ctrl+Tab`) goes to, or shows an empty library with an Open folder button when none are left.
+- While the folder switcher is open, `CloseFolder` closes the highlighted card's view exactly as
+  it would with that view open (a set closes all its folders, All asks first). The switcher stays
+  open without that card, the selection moves to the next card (the previous one at the end), and
+  it closes once no cards are left.
 
 ## Resizable panels
 

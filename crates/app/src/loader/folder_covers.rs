@@ -32,33 +32,35 @@ impl FolderCovers {
         requests: &[CoverRequest],
         decode_inline: bool,
     ) -> Vec<CoverTiles> {
-        let mut still_wanted = HashMap::new();
-        let mut tiles_in_request_order = Vec::new();
+        let mut still_wanted: HashMap<CoverRequest, CoverTiles> = HashMap::new();
         for request in requests {
-            let tiles = self.held.remove(request).unwrap_or_else(|| {
-                let empty = CoverTiles::default();
-                start_decoding(request.clone(), empty.clone(), decode_inline);
-                empty
+            still_wanted.entry(request.clone()).or_insert_with(|| {
+                (self.held.remove(request))
+                    .unwrap_or_else(|| start_decoding(request.clone(), decode_inline))
             });
-            still_wanted.insert(request.clone(), tiles.clone());
-            tiles_in_request_order.push(tiles);
         }
+        let tiles_in_request_order = (requests.iter())
+            .map(|request| still_wanted[request].clone())
+            .collect();
         self.held = still_wanted;
         tiles_in_request_order
     }
 }
 
-fn start_decoding(request: CoverRequest, tiles: CoverTiles, decode_inline: bool) {
+fn start_decoding(request: CoverRequest, decode_inline: bool) -> CoverTiles {
+    let tiles = CoverTiles::default();
     if decode_inline {
         decode_into(&request, &tiles);
-        return;
+        return tiles;
     }
+    let filled_by_the_thread = tiles.clone();
     let spawned = std::thread::Builder::new()
         .name("folder-cover".into())
-        .spawn(move || decode_into(&request, &tiles));
+        .spawn(move || decode_into(&request, &filled_by_the_thread));
     if let Err(source) = spawned {
         eprintln!("{}", describe(&AppError::SpawnWorkerThread { source }));
     }
+    tiles
 }
 
 fn decode_into(request: &CoverRequest, tiles: &CoverTiles) {
@@ -156,5 +158,25 @@ mod tests {
 
         let sizes = tiles[0].each_ref().map(Pixels::size);
         assert_eq!(sizes, [(48, 32), (0, 0), (0, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn requests_for_the_same_folder_share_one_cover() {
+        let folder = folder_of(&[("a.jpg", 1)]);
+        let request = CoverRequest {
+            folder: folder.path().to_owned(),
+            photo_count: 1,
+            sort: SortOrder::CaptureTime,
+        };
+        let mut covers = FolderCovers::default();
+        covers.tiles_for(&[request.clone(), request.clone()], true);
+
+        let [first, second] = covers
+            .tiles_for(&[request.clone(), request], true)
+            .try_into()
+            .unwrap_or_else(|_| panic!("two covers"));
+        first[1].set(1, 1, vec![0; 4]);
+
+        assert_eq!(second[1].size(), (1, 1));
     }
 }

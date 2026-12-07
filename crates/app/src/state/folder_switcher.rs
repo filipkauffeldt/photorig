@@ -129,6 +129,40 @@ impl State {
         }
     }
 
+    pub(crate) fn close_the_selected_switcher_view(&mut self, transaction: &mut Tx) {
+        let switcher = &self.folder_switcher;
+        let Some(card) = switcher.cards.get(switcher.selected) else {
+            return;
+        };
+        match &card.folders {
+            ViewedFolders::All => self.ask_to_close_all(),
+            ViewedFolders::These(set) => {
+                let closed = set.folders().to_vec();
+                self.close_folders(&closed, transaction);
+                self.drop_the_cards_that_can_no_longer_open(transaction);
+            }
+        }
+    }
+
+    fn drop_the_cards_that_can_no_longer_open(&mut self, transaction: &mut Tx) {
+        let still_open = self.views_to_switch_between();
+        let shown: Vec<ViewedFolders> = (self.folder_switcher.cards.iter())
+            .map(|card| card.folders.clone())
+            .collect();
+        let kept: Vec<ViewedFolders> = (shown.iter())
+            .filter(|viewed| still_open.contains(viewed))
+            .cloned()
+            .collect();
+        if kept.is_empty() {
+            self.close_overlay();
+            return;
+        }
+        let selected = selection_after_closing(&shown, self.folder_switcher.selected, &kept);
+        let cards = self.switcher_cards(kept);
+        self.folder_switcher = FolderSwitcher { cards, selected };
+        self.show_the_selected_card(transaction);
+    }
+
     pub(crate) fn is_the_open_view(&self, card: &SwitcherCard) -> bool {
         self.views(&card.folders)
     }
@@ -192,6 +226,17 @@ fn selection_after_taking(selected: usize, taken: usize, cards_left: usize) -> u
         Ordering::Greater => selected - 1,
         Ordering::Equal => selected.min(cards_left.saturating_sub(1)),
     }
+}
+
+fn selection_after_closing(
+    shown: &[ViewedFolders],
+    closed: usize,
+    kept: &[ViewedFolders],
+) -> usize {
+    let after_the_closed_card = shown.get(closed + 1..).unwrap_or_default();
+    (kept.iter())
+        .position(|viewed| after_the_closed_card.contains(viewed))
+        .unwrap_or(kept.len().saturating_sub(1))
 }
 
 fn card_of(folders: ViewedFolders, rows: &[FolderRow], sort: SortOrder) -> SwitcherCard {
