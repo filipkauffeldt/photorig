@@ -49,16 +49,20 @@ fn curve_and_marks(
     let mut outline = vec![[0.0, baseline]];
     outline.extend(&curve);
     outline.push([width, baseline]);
-    Shape::new()
+    let shape = Shape::new()
         .fill(outline, colors().histogram_fill)
         .stroke(curve, size::HISTOGRAM_BASELINE, colors().histogram_edge)
         .stroke(
             [[0.0, baseline], [width, baseline]],
             size::HISTOGRAM_BASELINE,
             colors().line_strong,
-        )
-        .fill(corner_mark(0.0, 1.0), mark_color(shadows_clip))
-        .fill(corner_mark(width, -1.0), mark_color(highlights_clip))
+        );
+    [(shadows_clip, 0.0, 1.0), (highlights_clip, width, -1.0)]
+        .into_iter()
+        .filter(|&(clips, _, _)| clips)
+        .fold(shape, |shape, (_, corner_x, inward)| {
+            shape.fill(corner_mark(corner_x, inward), colors().text)
+        })
 }
 
 fn corner_mark(corner_x: f32, inward: f32) -> Vec<[f32; 2]> {
@@ -68,11 +72,4 @@ fn corner_mark(corner_x: f32, inward: f32) -> Vec<[f32; 2]> {
         [corner_x + inward * side, 0.0],
         [corner_x, side],
     ]
-}
-
-fn mark_color(lit: bool) -> rune::Color {
-    match lit {
-        true => colors().text,
-        false => colors().line_strong,
-    }
 }
