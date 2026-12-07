@@ -258,6 +258,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let toast_expired = state.expire_toast(now, transaction);
     state.save_the_folder_views_when_due(now, transaction);
     state.check_folder_presence_when_due(now, transaction);
+    state.reveal_the_open_folder_in_the_sidebar_once(transaction);
     name_the_window_after_a_nested_folder(state, transaction);
     let details_vanished = state.forget_vanished_problem_details();
     loader_changed

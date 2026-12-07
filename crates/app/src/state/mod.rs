@@ -102,7 +102,7 @@ use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
-pub(crate) use folder::{Folder, FolderRow, canonical};
+pub(crate) use folder::{ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, canonical, folder_row_key};
 use folder_memory::{FolderMemory, RememberedView};
 pub(crate) use folder_nesting::{Crumb, Nesting};
 pub(crate) use folder_opening::FolderOpening;
@@ -192,6 +192,7 @@ pub(crate) struct State {
     pub(crate) folder_presence: FolderPresenceChecks,
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
+    open_folder_row_awaits_reveal: bool,
     folder_covers: FolderCovers,
     folder_memory: FolderMemory,
     saving_folder_views: SavingSchedule,
@@ -282,6 +283,7 @@ impl State {
             folder_presence: FolderPresenceChecks::default(),
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
+            open_folder_row_awaits_reveal: false,
             folder_covers: FolderCovers::default(),
             folder_memory: FolderMemory::default(),
             saving_folder_views: SavingSchedule::default(),

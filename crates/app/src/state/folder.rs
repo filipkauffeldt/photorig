@@ -18,6 +18,12 @@ use crate::settings::{FEWEST_FOLDERS_FOR_ALL, MultipleFolders};
 pub(super) const ALL_FOLDERS: &str = "All";
 const NOT_CONNECTED: &str = "Not connected";
 const FOLDER_NAME_SEPARATOR: &str = ", ";
+pub(crate) const FOLDER_LIST: &str = "folder-list";
+pub(crate) const ALL_FOLDERS_ROW: &str = "folder-all";
+
+pub(crate) fn folder_row_key(position: usize) -> String {
+    format!("folder{position}")
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Folder {
@@ -520,7 +526,26 @@ impl State {
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
+        self.open_folder_row_awaits_reveal = true;
     }
+
+    pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
+        if !std::mem::take(&mut self.open_folder_row_awaits_reveal) {
+            return;
+        }
+        if let Some(row) = self.sidebar_row_of_the_open_folder() {
+            transaction.scroll_into_view_in(FOLDER_LIST, row);
+        }
+    }
+
+    fn sidebar_row_of_the_open_folder(&self) -> Option<String> {
+        if self.folder.shows_all {
+            return Some(ALL_FOLDERS_ROW.to_owned());
+        }
+        let position = (self.recent_folders.iter()).position(|row| self.folder.holds(&row.path))?;
+        Some(folder_row_key(position))
+    }
+
     fn forget_upload_marks_of_photos_gone_from_the_open_folders(&mut self) {
         let listed: HashSet<&Path> = (self.records.iter())
             .map(|record| record.path.as_path())

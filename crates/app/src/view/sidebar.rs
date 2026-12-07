@@ -10,15 +10,20 @@ use super::name_cut::cut_name;
 use super::{cards, uploads_list};
 use super::{giving_way_first, greyed_out_without_photos};
 use crate::settings::{NameKind, PanelEdge};
-use crate::state::{FolderRow, Overlay, State};
+use crate::state::{ALL_FOLDERS_ROW, FOLDER_LIST, FolderRow, Overlay, State, folder_row_key};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::{finished_over_total, sending_fraction};
+
+const FOLDER_ROWS_ALWAYS_SHOWN: usize = 3;
 
 pub(super) fn sidebar(state: &State) -> El {
     col()
         .key("sidebar")
         .w(state.panel_length(PanelEdge::Sidebar))
         .h_full()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .px(space::L)
         .pt(space::S)
         .pb(space::XS)
@@ -149,21 +154,27 @@ fn folder_section(state: &State) -> Vec<El> {
 
 fn recent_folder_list(state: &State) -> Option<El> {
     let all = state.lists_the_all_row().then(|| all_folders_row(state));
+    let row_count = state.recent_folders.len() + usize::from(all.is_some());
     let rows = (state.recent_folders.iter())
         .enumerate()
         .map(|(position, folder)| recent_folder_row(state, position, folder));
     let list = col()
-        .key("folder-list")
+        .key(FOLDER_LIST)
         .w_full()
         .gap(space::XXS)
         .shrink()
-        .min_h(0.0)
+        .min_h(height_of_rows(row_count.min(FOLDER_ROWS_ALWAYS_SHOWN)))
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .children(all)
         .children(rows);
     (!state.recent_folders.is_empty()).then_some(list)
+}
+
+fn height_of_rows(row_count: usize) -> f32 {
+    let gaps_between = row_count.saturating_sub(1) as f32 * space::XXS;
+    row_count as f32 * size::NAV_ROW + gaps_between
 }
 
 fn all_folders_row(state: &State) -> El {
@@ -178,7 +189,7 @@ fn all_folders_row(state: &State) -> El {
         text("All").truncate(),
         Some(trailing),
     )
-    .key("folder-all")
+    .key(ALL_FOLDERS_ROW)
     .hover_group()
     .on_press_tx(|state: &mut State, transaction: &mut Tx| {
         transaction.instant();
@@ -221,7 +232,7 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
         Some(trailing),
         ink,
     )
-    .key(format!("folder{position}"))
+    .key(folder_row_key(position))
     .help(display_path(&folder.path))
     .hover_group()
     .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
