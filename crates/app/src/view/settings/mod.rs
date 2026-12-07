@@ -12,52 +12,18 @@ use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::sidebar::navigation_row;
-use crate::state::{SettingsTab, State};
+use super::stops::ringed;
+use crate::state::{CLOSE_SETTINGS, SETTINGS_PAGE, SettingsTab, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-const TABS: [(SettingsTab, &str, &str, &Icon); 7] = [
-    (
-        SettingsTab::General,
-        "General",
-        "tab-general",
-        &icons::SLIDERS,
-    ),
-    (
-        SettingsTab::Display,
-        "Display",
-        "tab-display",
-        &icons::MONITOR,
-    ),
-    (
-        SettingsTab::Ingest,
-        "Ingest",
-        "tab-ingest",
-        &icons::DOWNLOAD,
-    ),
-    (
-        SettingsTab::Metadata,
-        "Metadata",
-        "tab-metadata",
-        &icons::EDIT,
-    ),
-    (
-        SettingsTab::Keyboard,
-        "Keyboard",
-        "tab-keyboard",
-        &icons::KEYBOARD,
-    ),
-    (
-        SettingsTab::Upload,
-        "Upload",
-        "tab-upload",
-        &icons::ARROW_UP,
-    ),
-    (
-        SettingsTab::Editor,
-        "Editor",
-        "tab-editor",
-        &icons::OPEN_FILE,
-    ),
+const TABS: [(SettingsTab, &str, &Icon); 7] = [
+    (SettingsTab::General, "General", &icons::SLIDERS),
+    (SettingsTab::Display, "Display", &icons::MONITOR),
+    (SettingsTab::Ingest, "Ingest", &icons::DOWNLOAD),
+    (SettingsTab::Metadata, "Metadata", &icons::EDIT),
+    (SettingsTab::Keyboard, "Keyboard", &icons::KEYBOARD),
+    (SettingsTab::Upload, "Upload", &icons::ARROW_UP),
+    (SettingsTab::Editor, "Editor", &icons::OPEN_FILE),
 ];
 
 pub(super) fn settings_dialog(state: &State, popups: &mut Vec<El>) -> El {
@@ -80,13 +46,15 @@ fn tab_list(state: &State) -> El {
         .px(space::L)
         .py(space::L)
         .gap(space::XXS)
-        .children(TABS.map(|(tab, name, key, glyph)| {
-            let entry = navigation_row(glyph, name, None).key(key).on_press_tx(
-                move |state: &mut State, transaction: &mut Tx| {
+        .children(TABS.map(|(tab, name, glyph)| {
+            let entry = ringed(navigation_row(glyph, name, None))
+                .key(tab.key())
+                .focusable(true)
+                .keyboard_focus_only()
+                .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
                     state.show_settings_tab(tab);
-                },
-            );
+                });
             match state.settings_window.tab == tab {
                 true => entry.fill(colors().raised),
                 false => entry,
@@ -96,6 +64,7 @@ fn tab_list(state: &State) -> El {
 
 fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
     let page = col()
+        .key(SETTINGS_PAGE)
         .grow(1.0)
         .min_w(0.0)
         .h_full()
@@ -118,7 +87,7 @@ fn page_header(shown: SettingsTab) -> El {
     let title = TABS
         .iter()
         .find(|(tab, ..)| *tab == shown)
-        .map_or("", |(_, name, ..)| name);
+        .map_or("", |(_, name, _)| name);
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close settings")
@@ -126,8 +95,8 @@ fn page_header(shown: SettingsTab) -> El {
             transaction.instant();
             state.close_overlay();
         })
-        .build(kit())
-        .key("close-settings");
+        .build(kit());
+    let close = ringed(close).key(CLOSE_SETTINGS);
     row()
         .w_full()
         .h(size::SETTINGS_ROW)

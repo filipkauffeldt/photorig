@@ -32,6 +32,7 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod single;
+pub(crate) mod stops;
 mod template_editor;
 mod template_picker;
 mod toast;

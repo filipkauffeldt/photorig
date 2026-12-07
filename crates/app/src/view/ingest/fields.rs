@@ -12,6 +12,7 @@ use crate::settings::{IngestFileTypes, IngestLocks, NameKind};
 use crate::state::{IngestPath, State};
 use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
+use crate::view::stops::{ringed, segment_stops, switch_stop, typing_stop};
 
 const FILE_TYPES: [IngestFileTypes; 3] = [
     IngestFileTypes::Raw,
@@ -116,7 +117,7 @@ fn path_choice(
         IngestPath::Destination | IngestPath::Backup => type_::MONO,
     };
     let remove = remove_label.map(|label| {
-        IconButton::new(&icons::CLOSE_SMALL)
+        let remove = IconButton::new(&icons::CLOSE_SMALL)
             .variant(IconButtonVariant::Ghost)
             .label(label)
             .disabled(locked)
@@ -124,8 +125,8 @@ fn path_choice(
                 transaction.instant();
                 state.set_ingest_path(which, None);
             })
-            .build(kit())
-            .key(format!("{key}-clear"))
+            .build(kit());
+        ringed(remove).key(format!("{key}-clear"))
     });
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
@@ -134,8 +135,8 @@ fn path_choice(
             transaction.instant();
             state.choose_ingest_path(which, transaction);
         })
-        .build(kit())
-        .key(format!("{key}-browse"));
+        .build(kit());
+    let browse = ringed(browse).key(format!("{key}-browse"));
     row()
         .grow(1.0)
         .min_w(0.0)
@@ -194,27 +195,28 @@ fn key_of(which: IngestPath) -> &'static str {
 
 fn folder_template(state: &State, locked: bool) -> El {
     template_input(
+        "folder-template",
         &state.ingest.form.folder_template,
         "Subfolder",
         "None",
         locked,
         |state| &mut state.ingest.form.folder_template,
     )
-    .key("folder-template")
 }
 
 fn file_name_template(state: &State, locked: bool) -> El {
     template_input(
+        "rename-template",
         &state.ingest.form.file_name_template,
         "Rename",
         "{filename}",
         locked,
         |state| &mut state.ingest.form.file_name_template,
     )
-    .key("rename-template")
 }
 
 fn template_input(
+    key: &str,
     edit: &TextEdit,
     label: &'static str,
     placeholder: &'static str,
@@ -229,20 +231,18 @@ fn template_input(
         .on_edit(edited)
         .on_change(|state: &mut State, _: &mut Tx| state.save_typed_ingest_templates())
         .build(kit());
-    el().grow(1.0).min_w(0.0).child(input)
+    typing_stop(key, input).grow(1.0).min_w(0.0)
 }
 
 fn rename_row(state: &State, locked: bool) -> El {
     let switch = Switch::new(state.settings.ingest.rename)
         .label("Rename")
-        .disabled(locked)
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_ingest_rename();
-        })
-        .build(switch_kit())
-        .key("rename-toggle");
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_ingest_rename();
+    };
+    let switch = lockable_switch("rename-toggle", switch, toggle, locked);
     let template = match state.settings.ingest.rename {
         true => file_name_template(state, locked),
         false => el().grow(1.0).min_w(0.0),
@@ -260,15 +260,17 @@ fn file_types_choice(state: &State) -> El {
     let selected = FILE_TYPES
         .iter()
         .position(|&file_types| file_types == state.settings.ingest.file_types);
-    SegmentedControl::new(&["RAW", "JPEG", "All"], selected)
+    let labels = ["RAW", "JPEG", "All"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("File types")
-        .fit()
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&file_types) = FILE_TYPES.get(picked) {
-                state.set_ingest_file_types(file_types);
-            }
-        })
+        .fit();
+    let pick = |state: &mut State, picked: usize, transaction: &mut Tx| {
+        transaction.instant();
+        if let Some(&file_types) = FILE_TYPES.get(picked) {
+            state.set_ingest_file_types(file_types);
+        }
+    };
+    segment_stops(control, "ingest-file-types", &labels, pick)
         .build(theme::segmented_kit())
         .key("ingest-file-types")
 }
@@ -277,44 +279,40 @@ fn locks_choice(state: &State) -> El {
     let selected = LOCKS
         .iter()
         .position(|&locks| locks == state.settings.ingest.locks);
-    SegmentedControl::new(&["Locked", "Unlocked", "All"], selected)
+    let labels = ["Locked", "Unlocked", "All"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("Lock state")
-        .fit()
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&locks) = LOCKS.get(picked) {
-                state.set_ingest_locks(locks);
-            }
-        })
+        .fit();
+    let pick = |state: &mut State, picked: usize, transaction: &mut Tx| {
+        transaction.instant();
+        if let Some(&locks) = LOCKS.get(picked) {
+            state.set_ingest_locks(locks);
+        }
+    };
+    segment_stops(control, "ingest-locks", &labels, pick)
         .build(theme::segmented_kit())
         .key("ingest-locks")
 }
 
 fn skip_ingested_switch(state: &State, locked: bool) -> El {
-    Switch::new(state.settings.ingest.skip_ingested)
+    let switch = Switch::new(state.settings.ingest.skip_ingested)
         .label("Skip ingested")
-        .disabled(locked)
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_ingest_skip();
-        })
-        .build(switch_kit())
-        .key("skip-ingested")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_ingest_skip();
+    };
+    lockable_switch("skip-ingested", switch, toggle, locked)
 }
 
 fn template_choice(state: &State, locked: bool) -> El {
     let applies = state.settings.ingest.apply_template;
-    let switch = Switch::new(applies)
-        .label("Apply template")
-        .disabled(locked)
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_ingest_template();
-        })
-        .build(switch_kit())
-        .key("apply-template");
+    let switch = Switch::new(applies).label("Apply template").hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_ingest_template();
+    };
+    let switch = lockable_switch("apply-template", switch, toggle, locked);
     let chosen = state.settings.metadata_template.as_ref();
     let remove_label = chosen.map(|_| "Clear template");
     row()
@@ -337,26 +335,33 @@ fn template_choice(state: &State, locked: bool) -> El {
 }
 
 fn verify_switch(state: &State, locked: bool) -> El {
-    Switch::new(state.settings.ingest.verify)
+    let switch = Switch::new(state.settings.ingest.verify)
         .label("Verify")
-        .disabled(locked)
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_ingest_verify();
-        })
-        .build(switch_kit())
-        .key("verify")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_ingest_verify();
+    };
+    lockable_switch("verify", switch, toggle, locked)
 }
 
 fn eject_when_done_switch(state: &State) -> El {
-    Switch::new(state.settings.ingest.eject_when_done)
+    let switch = Switch::new(state.settings.ingest.eject_when_done)
         .label("Eject when done")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_eject_when_done();
-        })
-        .build(switch_kit())
-        .key("eject-when-done")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_eject_when_done();
+    };
+    switch_stop("eject-when-done", switch, toggle)
+}
+
+fn lockable_switch<Toggle>(key: &str, switch: Switch, toggle: Toggle, locked: bool) -> El
+where
+    Toggle: Fn(&mut State, &mut Tx) + Clone + 'static,
+{
+    match locked {
+        true => switch.disabled(true).build(switch_kit()).key(key),
+        false => switch_stop(key, switch, toggle),
+    }
 }

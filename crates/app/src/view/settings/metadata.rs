@@ -9,6 +9,7 @@ use super::{setting_row, unlabelled_row};
 use crate::state::{DialogPlace, State, titled};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, space, type_};
+use crate::view::stops::ringed;
 
 pub(super) fn metadata_settings(state: &State) -> El {
     col()
@@ -36,13 +37,13 @@ pub(super) fn metadata_settings(state: &State) -> El {
 fn template_choice(state: &State) -> El {
     let template = state.settings.metadata_template.as_deref();
     let clear = template.map(|_| {
-        remove_button("Remove template")
+        let clear = remove_button("Remove template")
             .on_press_tx(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.set_metadata_template(None);
             })
-            .build(kit())
-            .key("template-clear")
+            .build(kit());
+        ringed(clear).key("template-clear")
     });
     let browse = browse_button("Browse")
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
@@ -50,15 +51,15 @@ fn template_choice(state: &State) -> El {
                 state.set_metadata_template(Some(file));
             });
         })
-        .build(kit())
-        .key("template-browse");
+        .build(kit());
+    let browse = ringed(browse).key("template-browse");
     let edit = browse_button("Edit")
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.edit_active_template(transaction);
         })
-        .build(kit())
-        .key("template-edit");
+        .build(kit());
+    let edit = ringed(edit).key("template-edit");
     row()
         .grow(1.0)
         .min_w(0.0)
@@ -77,8 +78,8 @@ fn add_code_file_button() -> El {
                 state.add_code_replacement_file(file);
             });
         })
-        .build(kit())
-        .key("code-file-add");
+        .build(kit());
+    let add = ringed(add).key("code-file-add");
     row().grow(1.0).center_y().child(spacer()).child(add)
 }
 
@@ -88,8 +89,8 @@ fn code_file_row(position: usize, file: &Path) -> El {
             transaction.instant();
             state.remove_code_replacement_file(position);
         })
-        .build(kit())
-        .key(format!("code-file-remove{position}"));
+        .build(kit());
+    let remove = ringed(remove).key(format!("code-file-remove{position}"));
     unlabelled_row().child(path_text(Some(file))).child(remove)
 }
 

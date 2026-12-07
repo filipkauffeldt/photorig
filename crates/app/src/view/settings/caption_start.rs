@@ -7,6 +7,7 @@ use crate::metadata::{CaptionPreview, CaptionStartRule, RuleKind};
 use crate::state::{ProblemSource, State};
 use crate::theme::{self, colors, kit, size, type_};
 use crate::view::problem::problem_line;
+use crate::view::stops::{ringed, segment_stops, typing_stop};
 
 const KINDS: [RuleKind; 2] = [RuleKind::Text, RuleKind::Pattern];
 
@@ -29,8 +30,8 @@ fn add_rule_button() -> El {
             transaction.instant();
             state.add_caption_start_rule();
         })
-        .build(kit())
-        .key("caption-start-add");
+        .build(kit());
+    let add = ringed(add).key("caption-start-add");
     row().grow(1.0).center_y().child(spacer()).child(add)
 }
 
@@ -42,8 +43,8 @@ fn rule_row(position: usize, kind: RuleKind, input: &TextEdit) -> El {
             transaction.instant();
             state.remove_caption_start_rule(position);
         })
-        .build(kit())
-        .key(format!("caption-rule-remove{position}"));
+        .build(kit());
+    let remove = ringed(remove).key(format!("caption-rule-remove{position}"));
     unlabelled_row()
         .child(kind_choice(position, kind))
         .child(value_field(position, input))
@@ -52,20 +53,19 @@ fn rule_row(position: usize, kind: RuleKind, input: &TextEdit) -> El {
 
 fn kind_choice(position: usize, kind: RuleKind) -> El {
     let selected = KINDS.iter().position(|&candidate| candidate == kind);
-    let control = SegmentedControl::new(&["Text", "Pattern"], selected)
+    let labels = ["Text", "Pattern"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("Rule kind")
-        .fit()
-        .on_pick(
-            move |state: &mut State, picked: usize, transaction: &mut Tx| {
-                transaction.instant();
-                if let Some(&kind) = KINDS.get(picked) {
-                    state.choose_caption_start_kind(position, kind);
-                }
-            },
-        )
-        .build(theme::segmented_kit());
-    el().key(format!("caption-rule-kind{position}"))
-        .child(control)
+        .fit();
+    let key = format!("caption-rule-kind{position}");
+    let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
+        transaction.instant();
+        if let Some(&kind) = KINDS.get(picked) {
+            state.choose_caption_start_kind(position, kind);
+        }
+    };
+    let control = segment_stops(control, &key, &labels, pick).build(theme::segmented_kit());
+    el().key(key).child(control)
 }
 
 fn value_field(position: usize, input: &TextEdit) -> El {
@@ -78,10 +78,9 @@ fn value_field(position: usize, input: &TextEdit) -> El {
             state.adopt_typed_caption_start_value(position);
         })
         .build(kit());
-    el().key(format!("caption-rule-value{position}"))
+    typing_stop(&format!("caption-rule-value{position}"), field)
         .grow(1.0)
         .min_w(0.0)
-        .child(field)
 }
 
 fn problem_row(position: usize, rule: &CaptionStartRule) -> Option<El> {

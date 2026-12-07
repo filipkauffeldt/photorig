@@ -7,6 +7,7 @@ use super::setting_row_with_label_width;
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::stops::ringed;
 
 const SAMPLE_SHARE: f32 = 0.6;
 
@@ -44,7 +45,7 @@ fn display_row(name: &'static str, control: El) -> El {
 
 fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
     let names = MultipleFolders::ALL.map(MultipleFolders::name);
-    Select::new("multiple-folders", &names)
+    let choice = Select::new("multiple-folders", &names)
         .appearance(SelectAppearance::Field)
         .width(size::SETTINGS_SELECT)
         .menu_width(size::SETTINGS_SELECT)
@@ -66,7 +67,15 @@ fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
                 state.show_multiple_folders(mode, transaction);
             }
         })
-        .build(kit(), popups)
+        .build(kit(), popups);
+    ringed_while_closed(choice, state.settings_window.multiple_folders_open)
+}
+
+fn ringed_while_closed(trigger: El, open: bool) -> El {
+    match open {
+        true => trigger,
+        false => ringed(trigger),
+    }
 }
 
 fn truncation_choice(state: &State, names: NameKind, popups: &mut Vec<El>) -> El {
@@ -92,7 +101,7 @@ fn truncation_choice(state: &State, names: NameKind, popups: &mut Vec<El>) -> El
 
 fn truncation_trigger(names: NameKind, current: NameTruncation, open: bool) -> El {
     let options = NameTruncation::ALL.map(NameTruncation::name);
-    Select::new(truncation_key(names), &options)
+    let trigger = Select::new(truncation_key(names), &options)
         .appearance(SelectAppearance::Field)
         .width(size::SETTINGS_SELECT)
         .current(Some(current.name()))
@@ -102,7 +111,8 @@ fn truncation_trigger(names: NameKind, current: NameTruncation, open: bool) -> E
             transaction.instant();
             state.toggle_truncation_menu(names);
         })
-        .trigger(kit())
+        .trigger(kit());
+    ringed_while_closed(trigger, open)
 }
 
 fn truncation_option(

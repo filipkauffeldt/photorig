@@ -1,8 +1,9 @@
-use rune::{El, Tx, el, row};
+use rune::{El, Tx, row};
 use rune_kit::{NumberField, Switch};
 
+use super::stops::{switch_stop, typing_stop};
 use crate::state::{DraftSlot, ResizeChoice, State};
-use crate::theme::{kit, space, switch_kit};
+use crate::theme::{kit, space};
 
 #[derive(Clone, Copy)]
 pub(super) enum ResizeTarget {
@@ -28,13 +29,12 @@ pub(super) fn resize_control(control: ResizeControl) -> El {
     let edit = control.edit;
     let switch = Switch::new(control.choice.enabled)
         .label("Resize")
-        .hide_label()
-        .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            choice_of(state, edit).toggle();
-        })
-        .build(switch_kit())
-        .key(control.toggle_key);
+        .hide_label();
+    let toggle = move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        choice_of(state, edit).toggle();
+    };
+    let switch = switch_stop(control.toggle_key, switch, toggle);
     let field = control.choice.enabled.then(|| long_edge_field(&control));
     row()
         .grow(1.0)
@@ -55,8 +55,5 @@ fn long_edge_field(control: &ResizeControl) -> El {
         .width(None)
         .on_edit(move |state: &mut State| &mut choice_of(state, edit).long_edge)
         .build(kit());
-    el().key(control.field_key)
-        .grow(1.0)
-        .min_w(0.0)
-        .child(input)
+    typing_stop(control.field_key, input).grow(1.0).min_w(0.0)
 }

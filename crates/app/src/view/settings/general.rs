@@ -5,7 +5,8 @@ use super::setting_row;
 use crate::build_info;
 use crate::settings::SortOrder;
 use crate::state::State;
-use crate::theme::{self, colors, kit, space, switch_kit, type_};
+use crate::theme::{self, colors, kit, space, type_};
+use crate::view::stops::{ringed, segment_stops, switch_stop};
 
 pub(super) fn general_settings(state: &State) -> El {
     col()
@@ -31,50 +32,47 @@ fn version_text() -> El {
 }
 
 fn copy_diagnostics_button() -> El {
-    Button::new("Copy diagnostics")
+    let button = Button::new("Copy diagnostics")
         .variant(ButtonVariant::Neutral)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.copy_diagnostics(transaction);
         })
-        .build(kit())
-        .key("copy-diagnostics")
+        .build(kit());
+    ringed(button).key("copy-diagnostics")
 }
 
 fn show_crop_switch(state: &State) -> El {
-    Switch::new(state.settings.general.show_crop)
+    let switch = Switch::new(state.settings.general.show_crop)
         .label("Show crop")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_show_crop();
-        })
-        .build(switch_kit())
-        .key("show-crop-switch")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_show_crop();
+    };
+    switch_stop("show-crop-switch", switch, toggle)
 }
 
 fn show_focus_point_switch(state: &State) -> El {
-    Switch::new(state.settings.general.show_focus_point)
+    let switch = Switch::new(state.settings.general.show_focus_point)
         .label("Show focus point")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_show_focus_point();
-        })
-        .build(switch_kit())
-        .key("show-focus-point-switch")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_show_focus_point();
+    };
+    switch_stop("show-focus-point-switch", switch, toggle)
 }
 
 fn auto_advance_switch(state: &State) -> El {
-    Switch::new(state.settings.general.auto_advance)
+    let switch = Switch::new(state.settings.general.auto_advance)
         .label("Auto-advance")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_auto_advance();
-        })
-        .build(switch_kit())
-        .key("auto-advance-switch")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_auto_advance();
+    };
+    switch_stop("auto-advance-switch", switch, toggle)
 }
 
 fn sort_setting(state: &State) -> El {
@@ -90,14 +88,15 @@ fn sort_choice(state: &State) -> El {
         .iter()
         .position(|&sort| sort == state.settings.general.sort);
     let names = SortOrder::ALL.map(SortOrder::name);
-    SegmentedControl::new(&names, selected)
+    let control = SegmentedControl::new(&names, selected)
         .label("Sort")
-        .width(None)
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&sort) = SortOrder::ALL.get(picked) {
-                state.sort_by(sort, transaction);
-            }
-        })
-        .build(theme::segmented_kit())
+        .width(None);
+    segment_stops(control, "sort-choice", &names, pick_sort).build(theme::segmented_kit())
+}
+
+fn pick_sort(state: &mut State, picked: usize, transaction: &mut Tx) {
+    transaction.instant();
+    if let Some(&sort) = SortOrder::ALL.get(picked) {
+        state.sort_by(sort, transaction);
+    }
 }
