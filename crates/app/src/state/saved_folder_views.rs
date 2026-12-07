@@ -108,12 +108,11 @@ impl State {
     }
 
     fn remember_the_folder_views_of(&mut self, file: FolderViewsFile) {
-        let settings = &self.settings;
         let views = file
             .folders
             .into_iter()
             .map(restored_view_of)
-            .filter(|view| is_on_disk(&view.folders) && settings.can_show(&view.folders))
+            .filter(|view| is_on_disk(&view.folders))
             .collect();
         self.folder_memory = FolderMemory::restored(views);
     }

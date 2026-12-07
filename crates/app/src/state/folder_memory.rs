@@ -60,10 +60,6 @@ impl FolderMemory {
     pub(super) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
         self.views.iter().find(|view| view.folders == *folders)
     }
-
-    pub(super) fn retain_listed(&mut self, can_show: impl Fn(&ViewedFolders) -> bool) {
-        self.views.retain(|view| can_show(&view.folders));
-    }
 }
 
 struct RestoredIndices {
@@ -103,9 +99,6 @@ impl State {
 
     fn keep_in_memory(&mut self, view: RememberedView) {
         self.folder_memory.keep(view);
-        let settings = &self.settings;
-        self.folder_memory
-            .retain_listed(|folders| settings.can_show(folders));
     }
 
     pub(super) fn forget_views_involving(&mut self, folder: &Path) {
