@@ -343,7 +343,7 @@ fn a_long_list_of_folders_scrolls_and_leaves_settings_on_screen() {
 }
 
 #[test]
-fn the_folder_switcher_offers_only_the_eight_most_recent_of_many_folders() {
+fn the_folder_switcher_offers_every_folder_of_a_large_tree() {
     let tree = Tree::with_subfolders(12);
     let mut app = empty_library();
     app.open_tree(&tree.path(PARENT), 13);
@@ -353,7 +353,7 @@ fn the_folder_switcher_offers_only_the_eight_most_recent_of_many_folders() {
     });
     app.settle();
 
-    assert!(app.shows("switch-folder7") && !app.shows("switch-folder8"));
+    assert!(app.shows("switch-folder12") && !app.shows("switch-folder13"));
 }
 
 #[test]
