@@ -154,9 +154,10 @@ fn in_folder(folder: &TempDir, name: &str) -> PathBuf {
 }
 
 #[test]
-fn the_multiple_folders_setting_is_chosen_in_general_settings_and_survives_a_restart() {
+fn the_multiple_folders_setting_is_chosen_in_display_settings_and_survives_a_restart() {
     let mut app = synthetic(5);
     app.command_key(',');
+    app.click("tab-display");
 
     app.click("multiple-folders-trigger");
     app.click_text("Grouped by folder");

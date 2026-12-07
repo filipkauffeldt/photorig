@@ -1,4 +1,5 @@
 mod caption_start;
+mod display;
 mod editor;
 mod general;
 mod ingest;
@@ -14,12 +15,18 @@ use super::sidebar::navigation_row;
 use crate::state::{SettingsTab, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-const TABS: [(SettingsTab, &str, &str, &Icon); 6] = [
+const TABS: [(SettingsTab, &str, &str, &Icon); 7] = [
     (
         SettingsTab::General,
         "General",
         "tab-general",
         &icons::SLIDERS,
+    ),
+    (
+        SettingsTab::Display,
+        "Display",
+        "tab-display",
+        &icons::MONITOR,
     ),
     (
         SettingsTab::Ingest,
@@ -97,7 +104,8 @@ fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
         .gap(space::L)
         .child(page_header(state.settings_window.tab));
     match state.settings_window.tab {
-        SettingsTab::General => page.child(general::general_settings(state, popups)),
+        SettingsTab::General => page.child(general::general_settings(state)),
+        SettingsTab::Display => page.child(display::display_settings(state, popups)),
         SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(state)),
         SettingsTab::Editor => page.child(editor::editor_settings(state)),
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state)),

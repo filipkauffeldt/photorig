@@ -39,6 +39,7 @@ mod metadata_commands;
 mod metadata_sources;
 mod missing_folders;
 mod mouse_buttons;
+mod name_samples;
 mod order;
 mod overlay;
 mod paging;

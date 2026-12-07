@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use rune::Tx;
 
 use super::State;
-use crate::settings::{MultipleFolders, PairFile, PanelEdge, SortOrder};
+use crate::settings::{MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, SortOrder};
 use crate::strip_geometry::StripMetrics;
 
 impl State {
@@ -90,6 +90,24 @@ impl State {
 
     pub(crate) fn close_multiple_folders_menu(&mut self) {
         self.settings_window.multiple_folders_open = false;
+    }
+
+    pub(crate) fn truncate_names(&mut self, names: NameKind, truncation: NameTruncation) {
+        self.settings_window.truncation_menu = None;
+        self.settings.general.truncate_names(names, truncation);
+        self.save_settings();
+    }
+
+    pub(crate) fn toggle_truncation_menu(&mut self, names: NameKind) {
+        let menu = &mut self.settings_window.truncation_menu;
+        *menu = match *menu {
+            Some(open) if open == names => None,
+            _ => Some(names),
+        };
+    }
+
+    pub(crate) fn close_truncation_menu(&mut self) {
+        self.settings_window.truncation_menu = None;
     }
 
     pub(crate) fn toggle_sort(&mut self, transaction: &mut Tx) {

@@ -11,7 +11,7 @@ use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::problem::Problem;
 use crate::send::SendOptions;
-use crate::settings::CopyFields;
+use crate::settings::{CopyFields, NameKind};
 use crate::upload::connection_test::TrustPrompt;
 use cull_meta::FieldName;
 
@@ -42,6 +42,7 @@ pub(crate) enum Overlay {
 pub(crate) enum SettingsTab {
     #[default]
     General,
+    Display,
     Ingest,
     Metadata,
     Keyboard,
@@ -70,6 +71,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) caption_start_inputs: Vec<TextEdit>,
     pub(crate) upload: UploadSettingsWindow,
     pub(crate) multiple_folders_open: bool,
+    pub(crate) truncation_menu: Option<NameKind>,
 }
 
 impl Default for SettingsWindow {
@@ -83,6 +85,7 @@ impl Default for SettingsWindow {
             caption_start_inputs: Vec::new(),
             upload: UploadSettingsWindow::default(),
             multiple_folders_open: false,
+            truncation_menu: None,
         }
     }
 }
