@@ -8,7 +8,9 @@ use rune::Waker;
 
 use super::background_read::{FieldsRead, read_fields_in_background};
 use super::field::{changed_fields, search_text_of};
-use super::history::{History, PhotoChange, SideChange, Step, StepId, replace_where_unchanged};
+use super::history::{
+    History, NextStep, OutsideStep, PhotoChange, SideChange, Step, StepId, replace_where_unchanged,
+};
 use super::store::MetadataStore;
 use crate::inbox::Inbox;
 
@@ -292,8 +294,16 @@ impl EditedPhotos {
         })
     }
 
+    pub(crate) fn next_to_undo(&self) -> Option<NextStep> {
+        self.history.next_to_undo()
+    }
+
+    pub(crate) fn next_to_redo(&self) -> Option<NextStep> {
+        self.history.next_to_redo()
+    }
+
     pub(crate) fn undo_latest(&mut self) -> Option<Step> {
-        let step = self.history.undo_latest()?;
+        let step = self.history.undo_latest_metadata_step()?;
         self.replay(&step, Direction::Backward);
         Some(step)
     }
@@ -305,9 +315,29 @@ impl EditedPhotos {
     }
 
     pub(crate) fn redo_latest(&mut self) -> Option<Step> {
-        let step = self.history.redo_latest()?;
+        let step = self.history.redo_latest_metadata_step()?;
         self.replay(&step, Direction::Forward);
         Some(step)
+    }
+
+    pub(crate) fn record_outside(&mut self, step: OutsideStep) {
+        self.history.record_outside(step);
+    }
+
+    pub(crate) fn note_outside_undone(&mut self, step: OutsideStep) {
+        self.history.note_outside_undone(step);
+    }
+
+    pub(crate) fn note_outside_redone(&mut self, step: OutsideStep) {
+        self.history.note_outside_redone(step);
+    }
+
+    pub(crate) fn forget_latest_outside(&mut self, step: OutsideStep) {
+        self.history.forget_latest_outside(step);
+    }
+
+    pub(crate) fn continue_outside_history_of(&mut self, previous: &mut EditedPhotos) {
+        self.history = std::mem::take(&mut previous.history).without_metadata_steps();
     }
 
     pub(crate) fn take_save_failures(&mut self) -> Vec<MetadataError> {
@@ -533,6 +563,36 @@ mod tests {
         assert_eq!(city_of(&photos, SECOND), None);
         photos.undo_latest();
         assert_eq!(city_of(&photos, FIRST), None);
+    }
+
+    #[test]
+    fn undo_reaches_a_file_operation_only_after_the_edits_made_since() {
+        let mut photos = three_photos();
+        photos.record_outside(OutsideStep::FileOperation);
+        photos.write(vec![(FIRST, in_city("Bonn"))]);
+
+        assert_eq!(photos.next_to_undo(), Some(NextStep::Metadata));
+        photos.undo_latest();
+        assert_eq!(
+            photos.next_to_undo(),
+            Some(NextStep::Outside(OutsideStep::FileOperation))
+        );
+    }
+
+    #[test]
+    fn reading_the_photos_again_keeps_file_operations_but_not_edits() {
+        let mut photos = three_photos();
+        photos.record_outside(OutsideStep::FileOperation);
+        photos.write(vec![(FIRST, in_city("Bonn"))]);
+
+        let mut reread = three_photos();
+        reread.continue_outside_history_of(&mut photos);
+
+        assert_eq!(
+            reread.next_to_undo(),
+            Some(NextStep::Outside(OutsideStep::FileOperation))
+        );
+        assert!(reread.undo_latest().is_none());
     }
 
     #[test]

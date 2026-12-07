@@ -55,6 +55,7 @@ mod subfolder_scan;
 mod template_editor;
 mod template_picker;
 mod toast;
+mod undo;
 mod upload_commands;
 mod upload_queue;
 pub(crate) mod uploads;
@@ -128,7 +129,7 @@ pub(crate) use toast::Toast;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use capture_time_shift::CaptureTimeHistory;
-pub(crate) use context_menu::{FolderMenu, LatestChange, RenameWindow, ShiftWindow};
+pub(crate) use context_menu::{FolderMenu, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
@@ -224,7 +225,6 @@ pub(crate) struct State {
     pub(crate) file_undo: Vec<FileUndoStep>,
     pub(crate) capture_time_history: CaptureTimeHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
-    pub(crate) latest_change: LatestChange,
 }
 
 impl State {
@@ -310,7 +310,6 @@ impl State {
             file_undo: Vec::new(),
             capture_time_history: CaptureTimeHistory::default(),
             trash: crate::file_ops::trash_files,
-            latest_change: LatestChange::default(),
         };
         state.start_at_first_photo();
         state

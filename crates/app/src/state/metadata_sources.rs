@@ -28,7 +28,9 @@ impl State {
     }
 
     pub(super) fn read_metadata_from_files_of(&mut self, photos_to_scan: Vec<(ImageId, PathBuf)>) {
-        self.metadata = EditedPhotos::new(SidecarStore::new());
+        let mut reread = EditedPhotos::new(SidecarStore::new());
+        reread.continue_outside_history_of(&mut self.metadata);
+        self.metadata = reread;
         self.mark_scan = None;
         self.marks_loaded = photos_to_scan.is_empty();
         if self.marks_loaded {

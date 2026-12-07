@@ -35,7 +35,7 @@ pub(crate) use find_text::{
     ranges_ignoring_case, replacing_every_match, replacing_one,
 };
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
-pub(crate) use history::StepId;
+pub(crate) use history::{KEPT_UNDO_STEPS, NextStep, OutsideStep, Step, StepId};
 pub(crate) use keywords::add_keyword;
 pub(crate) use mark_scan::{MarkScan, ScannedPhoto, scan_sidecar};
 #[cfg(test)]
