@@ -19,14 +19,6 @@ pub(super) fn report(harness: &mut Harness) -> Result<(), AppError> {
     Ok(())
 }
 
-fn current_is_full(state: &State) -> bool {
-    state
-        .loupe
-        .images
-        .get(&state.cursor)
-        .is_some_and(|image| image.full_size.is_some())
-}
-
 fn current_has_a_picture(state: &State) -> bool {
     state
         .loupe
@@ -35,16 +27,11 @@ fn current_has_a_picture(state: &State) -> bool {
         .is_some_and(|image| image.textures.screen.size() != (0, 0))
 }
 
-fn neighbours_are_full(state: &State) -> bool {
-    state
-        .loupe
-        .images
-        .values()
-        .all(|image| image.full_size.is_some())
-}
-
 fn wait_for_neighbours(harness: &mut Harness) -> Result<f64, AppError> {
-    harness.wait_until("prefetched neighbours", neighbours_are_full)
+    harness.wait_until(
+        "prefetched neighbours",
+        State::every_loupe_image_holds_what_it_asked_for,
+    )
 }
 
 fn report_first_open(harness: &mut Harness) -> Result<(), AppError> {
@@ -55,8 +42,11 @@ fn report_first_open(harness: &mut Harness) -> Result<(), AppError> {
     })?;
     harness.press(Key::Enter);
     harness.render_frame()?;
-    let open = harness.wait_until("the first full image", current_is_full)?;
-    println!("first open, nothing cached, until full resolution: {open:.0}");
+    let open = harness.wait_until(
+        "the first picture it asked for",
+        State::current_photo_holds_what_it_asked_for,
+    )?;
+    println!("first open, nothing cached, until the picture it asked for: {open:.0}");
     wait_for_neighbours(harness)?;
     println!(
         "redrawing the unchanged single view: {:.0} (the adapter's floor)",
@@ -67,24 +57,26 @@ fn report_first_open(harness: &mut Harness) -> Result<(), AppError> {
 
 fn report_prefetched_steps(harness: &mut Harness) -> Result<(), AppError> {
     let mut steps = Vec::new();
-    let mut full_in_first_frame = 0;
+    let mut asked_for_in_first_frame = 0;
     for _ in 0..8 {
         wait_for_neighbours(harness)?;
         let started = Instant::now();
         harness.press(Key::Right);
         harness.render_frame()?;
         steps.push(milliseconds(started.elapsed()));
-        full_in_first_frame += usize::from(current_is_full(harness.state()));
+        asked_for_in_first_frame += usize::from(State::current_photo_holds_what_it_asked_for(
+            harness.state(),
+        ));
     }
     println!(
-        "next image, prefetched: {} ({full_in_first_frame}/8 showed full resolution in that first frame)",
+        "next image, prefetched: {} ({asked_for_in_first_frame}/8 showed the picture it asked for in that first frame)",
         median_and_worst(&steps)
     );
     Ok(())
 }
 
 fn report_cold_jumps(harness: &mut Harness) -> Result<(), AppError> {
-    let (mut first_frames, mut previews, mut fulls) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut first_frames, mut previews, mut asked_for) = (Vec::new(), Vec::new(), Vec::new());
     let image_count = harness.state().image_count();
     for jump in 1..=5 {
         wait_for_neighbours(harness)?;
@@ -98,8 +90,11 @@ fn report_cold_jumps(harness: &mut Harness) -> Result<(), AppError> {
         first_frames.push(milliseconds(started.elapsed()));
         harness.wait_until("a preview", current_has_a_picture)?;
         previews.push(milliseconds(started.elapsed()));
-        harness.wait_until("a full image", current_is_full)?;
-        fulls.push(milliseconds(started.elapsed()));
+        harness.wait_until(
+            "the picture it asked for",
+            State::current_photo_holds_what_it_asked_for,
+        )?;
+        asked_for.push(milliseconds(started.elapsed()));
     }
     println!(
         "jump, cold: first frame (preview if ready, else empty): {}",
@@ -110,8 +105,8 @@ fn report_cold_jumps(harness: &mut Harness) -> Result<(), AppError> {
         median_and_worst(&previews)
     );
     println!(
-        "jump, cold: full resolution on screen: {}",
-        median_and_worst(&fulls)
+        "jump, cold: the picture it asked for on screen: {}",
+        median_and_worst(&asked_for)
     );
     Ok(())
 }

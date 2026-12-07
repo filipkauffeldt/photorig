@@ -276,7 +276,7 @@ impl State {
         let size = scaled(frame.picture_at_actual_size?, level);
         let outgrows_screen = self.outgrows_the_screen_preview(frame.index, size, display_scale);
         let image = self.loupe.images.get(&frame.index)?;
-        let (texture, detail) = match self.is_compare() {
+        let (texture, detail) = match self.zoom_draws_details() {
             true => (
                 image.textures.screen.clone(),
                 self.zoomed_detail_of(frame.index),
@@ -375,16 +375,20 @@ impl State {
         }
     }
 
-    fn pan_zoomed_picture(&mut self, travel: [f32; 2], display_scale: f32) {
+    pub(super) fn pan_zoomed_picture(&mut self, travel: [f32; 2], display_scale: f32) {
         let Some(level) = self.zoomed_level() else {
             return;
         };
         self.move_each_spot(display_scale, |spot, picture, viewport| {
             spot_after_pan(spot, travel, scaled(picture, level), viewport)
         });
-        if self.is_compare() {
+        if self.zoom_draws_details() {
             self.load_loupe_window();
         }
+    }
+
+    fn zoom_draws_details(&self) -> bool {
+        self.is_compare() || self.loupe.crops
     }
 
     fn move_each_spot(

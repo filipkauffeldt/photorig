@@ -29,6 +29,11 @@ impl State {
             .collect()
     }
 
+    pub(super) fn detail_of_the_single_view(&self) -> Option<Region> {
+        let frame = self.zoom_frames(self.display_scale).into_iter().next()?;
+        self.detail_to_hold(0, &frame)
+    }
+
     fn detail_to_hold(&self, position: usize, frame: &ZoomFrame) -> Option<Region> {
         let level = self.zoomed_level()?;
         let spot = self.frame_spots().get(position).copied()?;

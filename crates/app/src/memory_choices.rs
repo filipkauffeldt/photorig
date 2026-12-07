@@ -16,6 +16,7 @@ pub(crate) struct MemoryChoices {
     pub(crate) caps_the_mmap_threshold: bool,
     pub(crate) histogram_source: HistogramSource,
     pub(crate) loupe_full_resolution: LoupeFullResolution,
+    pub(crate) loupe_crops: bool,
 }
 
 impl Default for MemoryChoices {
@@ -24,6 +25,7 @@ impl Default for MemoryChoices {
             caps_the_mmap_threshold: true,
             histogram_source: HistogramSource::ShownPicture,
             loupe_full_resolution: LoupeFullResolution::WhileZoomed,
+            loupe_crops: true,
         }
     }
 }
@@ -46,6 +48,7 @@ impl MemoryChoices {
                 Some("current") => LoupeFullResolution::CurrentPhoto,
                 _ => defaults.loupe_full_resolution,
             },
+            loupe_crops: variable("CULL_LOUPE_CROPS").as_deref() != Some("0"),
         }
     }
 }
@@ -67,6 +70,7 @@ mod tests {
     fn every_saving_is_on_when_nothing_is_set() {
         assert_eq!(choices(&[]), MemoryChoices::default());
         assert!(MemoryChoices::default().caps_the_mmap_threshold);
+        assert!(MemoryChoices::default().loupe_crops);
     }
 
     #[test]
@@ -75,9 +79,11 @@ mod tests {
             ("CULL_MEMORY_THRESHOLD", "0"),
             ("CULL_HISTOGRAM_FROM_FILE", "1"),
             ("CULL_LOUPE_FULL", "always"),
+            ("CULL_LOUPE_CROPS", "0"),
         ]);
 
         assert!(!off.caps_the_mmap_threshold);
+        assert!(!off.loupe_crops);
         assert_eq!(off.histogram_source, HistogramSource::File);
         assert_eq!(off.loupe_full_resolution, LoupeFullResolution::Always);
     }
@@ -98,6 +104,7 @@ mod tests {
             ("CULL_MEMORY_THRESHOLD", "yes"),
             ("CULL_HISTOGRAM_FROM_FILE", "0"),
             ("CULL_LOUPE_FULL", "sometimes"),
+            ("CULL_LOUPE_CROPS", "no"),
         ]);
 
         assert_eq!(unknown, MemoryChoices::default());
