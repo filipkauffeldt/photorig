@@ -12,7 +12,6 @@ use crate::inbox::{Inbox, Post};
 use crate::library;
 use crate::work_gate::WorkGate;
 
-// FAT stamps folders to the nearest 2 s, so a change that soon after a count can keep the stamp.
 const COARSEST_FOLDER_CLOCK: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq)]
