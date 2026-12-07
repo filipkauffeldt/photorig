@@ -175,7 +175,6 @@ fn is_a_stop(element: &ElementInfo) -> bool {
         && !is_a_kit_segment(element)
 }
 
-// A kit segment's key repeats in every segmented control, so `segment_stops` lays a keyed stop over it.
 fn is_a_kit_segment(element: &ElementInfo) -> bool {
     element
         .key
