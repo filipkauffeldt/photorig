@@ -28,6 +28,8 @@ pub(crate) struct Settings {
     pub(crate) caption_start: CaptionStartRules,
     pub(crate) copy_fields: CopyFields,
     pub(crate) recent_templates: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    forgotten_templates: Vec<PathBuf>,
     pub(crate) recent_folders: Vec<PathBuf>,
     pub(crate) folders_by_recency: Vec<PathBuf>,
     pub(crate) views_by_recency: Vec<ViewedFolders>,
@@ -156,8 +158,22 @@ impl Settings {
 
     pub(crate) fn remember_template(&mut self, template: PathBuf) {
         self.recent_templates.retain(|known| *known != template);
+        self.forgotten_templates.retain(|known| *known != template);
         self.recent_templates.insert(0, template);
         self.recent_templates.truncate(MOST_RECENT_TEMPLATES);
+    }
+
+    pub(crate) fn forget_template(&mut self, template: &Path) {
+        self.recent_templates.retain(|known| known != template);
+        if !self.has_forgotten_template(template) {
+            self.forgotten_templates.push(template.to_owned());
+        }
+    }
+
+    pub(crate) fn has_forgotten_template(&self, template: &Path) -> bool {
+        self.forgotten_templates
+            .iter()
+            .any(|known| known == template)
     }
 
     pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
@@ -1396,5 +1412,20 @@ mod tests {
         assert_eq!(settings.recent_templates.len(), 8);
         assert_eq!(settings.recent_templates[0], PathBuf::from("/t/5.toml"));
         assert_eq!(settings.recent_templates[1], PathBuf::from("/t/9.toml"));
+    }
+
+    #[test]
+    fn a_forgotten_template_leaves_the_recent_ones_until_it_is_remembered_again() {
+        let mut settings = Settings::default();
+        settings.remember_template("/t/a.toml".into());
+        settings.remember_template("/t/b.toml".into());
+
+        settings.forget_template(Path::new("/t/a.toml"));
+        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+
+        assert_eq!(read_back.recent_templates, [PathBuf::from("/t/b.toml")]);
+        assert!(read_back.has_forgotten_template(Path::new("/t/a.toml")));
+        settings.remember_template("/t/a.toml".into());
+        assert!(!settings.has_forgotten_template(Path::new("/t/a.toml")));
     }
 }

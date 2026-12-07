@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 
 use crate::state::{EditorStep, State, TemplateChoice};
@@ -73,23 +75,61 @@ fn template_entry(state: &State, position: usize, choice: &TemplateChoice) -> El
         true => colors().text,
         false => colors().muted,
     };
+    let file_type = text(cull_meta::extension_of(&choice.path))
+        .font(type_::MONO)
+        .color(colors().dim);
+    let trailing = match selected {
+        true => file_type,
+        false => file_type_or_forget(position, &choice.path, file_type),
+    };
     entry(
         format!("editor-template{position}"),
         selected,
         EditorStep::Open(choice.path.clone()),
     )
+    .hover_group()
     .child(
         text(template_name(&choice.path))
+            .grow(1.0)
             .min_w(0.0)
             .truncate()
             .font(type_::SECONDARY)
             .color(ink),
     )
-    .child(
-        text(cull_meta::extension_of(&choice.path))
-            .font(type_::MONO)
-            .color(colors().dim),
-    )
+    .child(trailing)
+}
+
+fn file_type_or_forget(position: usize, path: &Path, file_type: El) -> El {
+    let path = path.to_owned();
+    let forget = row()
+        .key(format!("editor-forget{position}"))
+        .w_full()
+        .h_full()
+        .justify_end()
+        .center_y()
+        .role("button")
+        .label("Forget template")
+        .hover_group()
+        .child(
+            text("✕")
+                .font(type_::SECONDARY)
+                .color(colors().muted)
+                .group_color(colors().text),
+        )
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.forget_template(&path);
+        });
+    row()
+        .h_full()
+        .center_y()
+        .child(file_type.group_opacity(1.0, 0.0))
+        .child(
+            row()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .group_opacity(0.0, 1.0)
+                .child(forget),
+        )
 }
 
 fn entry(key: String, selected: bool, step: EditorStep) -> El {
