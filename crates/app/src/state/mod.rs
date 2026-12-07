@@ -85,7 +85,7 @@ use crate::folder_identity::ViewedFolders;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
-use crate::loader::{FactsGate, FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
+use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
 use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
@@ -93,6 +93,7 @@ use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
+use crate::work_gate::WorkGate;
 
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
@@ -169,7 +170,7 @@ pub(crate) struct State {
     pub(crate) stage_size: [f32; 2],
     header_width: f32,
     pub(crate) loader: Arc<Loader>,
-    pub(crate) facts_gate: FactsGate,
+    pub(crate) facts_gate: WorkGate,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
     pub(crate) keymap_problems: Vec<String>,
@@ -259,7 +260,7 @@ impl State {
             stage_size: [width_beside_panels, 600.0],
             header_width: window_width - size::SIDEBAR - size::INSET,
             loader,
-            facts_gate: FactsGate::default(),
+            facts_gate: WorkGate::default(),
             thumbnails: ThumbnailCache::default(),
             keymap_problems: keys.problems.clone(),
             keys,

@@ -1,4 +1,3 @@
-mod facts_gate;
 mod facts_scan;
 mod folder_covers;
 mod histograms;
@@ -18,8 +17,8 @@ use crate::error::{AppError, describe};
 use crate::facts::CaptureFacts;
 use crate::histogram::{Histogram, PictureKind};
 use crate::library::Item;
+use crate::work_gate::WorkGate;
 
-pub(crate) use facts_gate::FactsGate;
 pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers};
 pub(crate) use histograms::HistogramRequest;
 pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
@@ -69,7 +68,7 @@ struct Shared {
     histograms: histograms::Queue,
     events: Mutex<Vec<LoaderEvent>>,
     facts_to_read: Vec<usize>,
-    facts_gate: FactsGate,
+    facts_gate: WorkGate,
     waker: OnceLock<Waker>,
     closed: AtomicBool,
     decoded: AtomicUsize,
@@ -117,14 +116,14 @@ pub(crate) struct Loader {
 impl Loader {
     pub(crate) fn new(items: Arc<[Item]>, decode_inline: bool) -> Self {
         let every_file = indices_of_files(&items);
-        Self::reading_facts_of(items, decode_inline, every_file, &FactsGate::default())
+        Self::reading_facts_of(items, decode_inline, every_file, &WorkGate::default())
     }
 
     pub(crate) fn reading_facts_of(
         items: Arc<[Item]>,
         decode_inline: bool,
         facts_to_read: Vec<usize>,
-        facts_gate: &FactsGate,
+        facts_gate: &WorkGate,
     ) -> Self {
         let shared = Arc::new(Shared {
             items: RwLock::new(items.to_vec()),
