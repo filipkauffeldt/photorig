@@ -38,6 +38,7 @@ mod sort;
 mod startup;
 mod steady_order;
 mod template_editor;
+mod undo_marks;
 mod upload;
 mod upload_spinner;
 mod views;

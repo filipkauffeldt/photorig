@@ -41,8 +41,7 @@ impl SideChange {
 #[derive(Debug, Clone)]
 pub(crate) struct PhotoChange {
     pub(crate) photo: ImageId,
-    pub(crate) before: MetadataFields,
-    pub(crate) after: MetadataFields,
+    pub(crate) fields: Option<(MetadataFields, MetadataFields)>,
     pub(crate) side: SideChange,
 }
 
@@ -50,9 +49,19 @@ impl PhotoChange {
     pub(crate) fn of_fields(photo: ImageId, before: MetadataFields, after: MetadataFields) -> Self {
         Self {
             photo,
-            before,
-            after,
+            fields: Some((before, after)),
             side: SideChange::default(),
+        }
+    }
+
+    pub(crate) fn of_marks(photo: ImageId, before: Marks, after: Marks) -> Self {
+        Self {
+            photo,
+            fields: None,
+            side: SideChange {
+                marks: Some((before, after)),
+                contact_info: None,
+            },
         }
     }
 }
@@ -61,6 +70,12 @@ impl PhotoChange {
 pub(crate) struct Step {
     id: StepId,
     pub(crate) changes: Vec<PhotoChange>,
+}
+
+impl Step {
+    pub(crate) fn photos(&self) -> impl Iterator<Item = ImageId> + '_ {
+        self.changes.iter().map(|change| change.photo)
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -1,4 +1,4 @@
-use cull_core::Action;
+use cull_core::{Action, ImageId};
 use rune::Tx;
 
 use super::State;
@@ -66,11 +66,36 @@ impl State {
 
     fn show_history_change(&mut self, step: Option<Step>) -> bool {
         self.adopt_marks_of_open_photos();
+        let Some(step) = step else {
+            self.refresh_inspector();
+            return false;
+        };
+        self.dismiss_undo_toast();
+        let touched = self.indices_of(step.photos());
+        self.adopt_orientations_of(&touched);
         self.refresh_inspector();
-        let changed = step.is_some();
-        if changed {
-            self.dismiss_undo_toast();
+        true
+    }
+
+    fn indices_of(&self, photos: impl Iterator<Item = ImageId>) -> Vec<usize> {
+        photos
+            .filter_map(|photo| {
+                let index = usize::try_from(photo.0).ok()?;
+                let record = self.records.get(index)?;
+                (record.id == photo).then_some(index)
+            })
+            .collect()
+    }
+
+    fn adopt_orientations_of(&mut self, indices: &[usize]) {
+        for &index in indices {
+            let Some(marks) = self.metadata.marks(self.records[index].id) else {
+                continue;
+            };
+            match marks.orientation {
+                Some(orientation) => self.orientations.insert(index, orientation),
+                None => self.orientations.remove(&index),
+            };
         }
-        changed
     }
 }

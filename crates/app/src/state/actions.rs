@@ -213,8 +213,8 @@ impl State {
             self.read_camera_orientation_if_unknown(index);
             let turned = super::rotation::turned(self.orientation_of(index), turn);
             self.orientations.insert(index, turned);
-            self.save_marks_of(index);
         }
+        self.save_marks_of(&targets);
     }
 }
 

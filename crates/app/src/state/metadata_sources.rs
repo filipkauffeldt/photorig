@@ -159,17 +159,21 @@ impl State {
         Some(photo)
     }
 
-    pub(super) fn save_marks_of(&mut self, index: usize) {
-        let Some(record) = self.records.get(index) else {
-            return;
-        };
-        let marks = Marks {
-            rating: record.rating,
-            label: record.label,
-            tagged: record.tagged,
-            orientation: self.orientations.get(&index).copied(),
-        };
-        self.metadata.save_marks(record.id, marks);
+    pub(super) fn save_marks_of(&mut self, indices: &[usize]) {
+        let marked = indices
+            .iter()
+            .filter_map(|&index| {
+                let record = self.records.get(index)?;
+                let marks = Marks {
+                    rating: record.rating,
+                    label: record.label,
+                    tagged: record.tagged,
+                    orientation: self.orientations.get(&index).copied(),
+                };
+                Some((record.id, marks))
+            })
+            .collect();
+        self.metadata.save_marks(marked);
     }
 
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
