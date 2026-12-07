@@ -1,4 +1,7 @@
+use std::sync::Arc;
 use std::time::Duration;
+
+use chrono::{DateTime, Local, TimeZone, Utc};
 
 use cull_core::{Action, CardId, ColorLabel, Rating};
 use cull_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
@@ -21,6 +24,7 @@ use crate::state::{
     TemplateChoice, TemplateSource, UploadJobView, UploadMark, UploadPhase,
 };
 use crate::template_draft::EditorTab;
+use crate::upload::marks_file::{KeptMark, SendAttempt, SendDetails};
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -75,6 +79,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("upload-watermark", show_upload_watermark),
     ("uploads", show_uploads_mid_send),
     ("uploads-restored", show_uploads_after_a_restart),
+    ("sent-details", show_photos_sent_twice_and_failed),
     ("general", show_general_settings),
     ("crash", show_crash_notice),
     ("copy-fields", show_copy_field_picker),
@@ -886,6 +891,34 @@ fn show_uploads_after_a_restart(state: &mut State) {
         state.uploads.set_mark(photo, mark);
     }
     state.uploads_panel_open = true;
+}
+
+fn show_photos_sent_twice_and_failed(state: &mut State) {
+    mark_the_first_photos(state);
+    let sends = [
+        (2, KeptMark::Sent, 5, "Club Dropbox"),
+        (2, KeptMark::Sent, 32, "TT Bild FTP"),
+        (6, KeptMark::Failed, 33, "TT Bild FTP"),
+    ];
+    for (image, outcome, minute, destination) in sends {
+        let photo = state.records[image].path.clone();
+        let attempt = SendAttempt {
+            outcome,
+            details: Some(SendDetails {
+                finished_at: afternoon_of_the_seventh(minute),
+                destination: Arc::from(destination),
+            }),
+        };
+        state.uploads.add_send(photo, attempt);
+    }
+}
+
+fn afternoon_of_the_seventh(minute: u32) -> DateTime<Utc> {
+    (Local
+        .with_ymd_and_hms(2026, 12, 7, 14, minute, 0)
+        .earliest())
+    .expect("2 pm on 7 December is a real local time")
+    .with_timezone(&Utc)
 }
 
 fn show_crash_notice(state: &mut State) {
