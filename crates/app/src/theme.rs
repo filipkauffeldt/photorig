@@ -228,6 +228,11 @@ pub(crate) mod size {
     pub(crate) const HISTOGRAM: f32 = 64.0;
     pub(crate) const HISTOGRAM_MARK: f32 = 7.0;
     pub(crate) const HISTOGRAM_BASELINE: f32 = 1.0;
+    pub(crate) const INFO_PREVIEW: f32 = DISPLAY_SETTINGS_LABEL + super::space::L + SETTINGS_SELECT;
+    pub(crate) const INFO_PREVIEW_RADIUS: f32 = 10.0;
+    pub(crate) const INFO_PREVIEW_ROW: f32 = 26.0;
+    pub(crate) const INFO_PREVIEW_HISTOGRAM_ROW: f32 = 46.0;
+    pub(crate) const INFO_PREVIEW_HISTOGRAM: f32 = 36.0;
 
     pub(crate) const NAV_ROW: f32 = 32.0;
     pub(crate) const FOLDER_CLOSE: f32 = 20.0;
