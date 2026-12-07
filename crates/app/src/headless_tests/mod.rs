@@ -36,6 +36,7 @@ mod open_with_subfolders;
 mod paging;
 mod panels;
 mod problem_details;
+mod raw_formats;
 mod refresh;
 mod scaling;
 mod selection;

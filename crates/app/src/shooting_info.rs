@@ -82,8 +82,7 @@ pub(crate) fn camera_clock_note(
 }
 
 fn raw_picture_size(info: &RawInfo) -> Option<(u32, u32)> {
-    info.full_jpeg()
-        .map(|full| upright((full.width, full.height), info))
+    info.pixel_size.map(|stored| upright(stored, info))
 }
 
 fn upright((width, height): (u32, u32), info: &RawInfo) -> (u32, u32) {
@@ -108,6 +107,8 @@ pub(crate) mod tests {
     const LENS_MODEL: u16 = 0xA434;
     const EXIF_IFD: u16 = 0x8769;
     const ORIENTATION: u16 = 0x0112;
+    const JPEG_OFFSET: u16 = 0x0201;
+    const JPEG_LENGTH: u16 = 0x0202;
 
     fn exif_tiff_with_exposure(orientation: u16) -> Vec<u8> {
         let lens = b"NIKKOR Z 24-70mm f/2.8 S\0";
@@ -265,6 +266,43 @@ pub(crate) mod tests {
     #[test]
     fn a_portrait_jpeg_reports_its_upright_size() {
         let (_folder, mut record) = record_of_jpeg(&jpeg_with_exposure(6));
+
+        let info = read_shooting_info(&mut record);
+
+        assert_eq!(info.size, Some((32, 48)));
+    }
+
+    fn raw_with_a_jpeg_preview(orientation: u16) -> Vec<u8> {
+        let grey = RgbaImage {
+            width: 48,
+            height: 32,
+            pixels: [90, 90, 90, 255].repeat(48 * 32),
+        };
+        let jpeg = cull_preview::encode_jpeg(&grey, 80).unwrap();
+        let jpeg_start: u32 = 8 + 2 + 3 * 12 + 4;
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend(3u16.to_le_bytes());
+        for (tag, kind, value) in [
+            (ORIENTATION, 3u16, u32::from(orientation)),
+            (JPEG_OFFSET, 4, jpeg_start),
+            (JPEG_LENGTH, 4, jpeg.len() as u32),
+        ] {
+            tiff.extend(tag.to_le_bytes());
+            tiff.extend(kind.to_le_bytes());
+            tiff.extend(1u32.to_le_bytes());
+            tiff.extend(value.to_le_bytes());
+        }
+        tiff.extend([0; 4]);
+        tiff.extend(jpeg);
+        tiff
+    }
+
+    #[test]
+    fn a_portrait_sony_raw_reports_the_upright_size_of_its_preview() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut record = record_named("a");
+        record.path = folder.path().join("a.ARW");
+        std::fs::write(&record.path, raw_with_a_jpeg_preview(6)).unwrap();
 
         let info = read_shooting_info(&mut record);
 

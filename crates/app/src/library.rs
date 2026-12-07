@@ -3,7 +3,7 @@ use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
 use cull_core::Orientation;
-use cull_preview::{Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, orient};
+use cull_preview::{Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient};
 
 use crate::error::AppError;
 use crate::facts::{is_jpeg, jpeg_exif};
@@ -107,7 +107,7 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
         .map(|entry| entry.file_name());
     for file_name in file_names {
         let file = Path::new(&file_name);
-        if is_raw(file) {
+        if is_readable_raw(file) {
             raw_count += 1;
             raw_stems.insert(lowercase_stem(file));
         } else if is_jpeg(file) {
@@ -140,7 +140,7 @@ fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathB
     let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = (read_folder(folder)?.flatten())
         .filter(is_not_a_folder)
         .map(|entry| entry.path())
-        .partition(|path| is_jpeg(path) || is_raw(path));
+        .partition(|path| is_jpeg(path) || is_readable_raw(path));
     let voice_memos = others.into_iter().filter(|path| is_wav(path)).collect();
     Ok((images, voice_memos))
 }
@@ -179,11 +179,6 @@ fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> 
             synthetic => synthetic,
         })
         .collect()
-}
-
-fn is_raw(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("nef"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
