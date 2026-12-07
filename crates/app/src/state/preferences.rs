@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use rune::Tx;
 
 use super::State;
+use crate::info_rows::InfoRow;
 use crate::settings::{MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, SortOrder};
 use crate::strip_geometry::StripMetrics;
 
@@ -68,6 +69,16 @@ impl State {
     pub(crate) fn toggle_show_focus_point(&mut self) {
         self.settings.general.show_focus_point = !self.settings.general.show_focus_point;
         self.save_settings();
+    }
+
+    pub(crate) fn toggle_info_row(&mut self, row: InfoRow) {
+        self.settings.general.hidden_info_rows.toggle(row);
+        self.save_settings();
+        self.want_histogram_of_cursor();
+    }
+
+    pub(crate) fn shows_info_row(&self, row: InfoRow) -> bool {
+        self.settings.general.hidden_info_rows.shows(row)
     }
 
     pub(crate) fn sort_by(&mut self, sort: SortOrder, transaction: &mut Tx) {
