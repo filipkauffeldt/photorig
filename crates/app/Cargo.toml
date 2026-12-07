@@ -29,6 +29,10 @@ trash = "5"
 # `--bench` waits for the GPU; the version must be Rune's.
 wgpu = { version = "~30.0.1", default-features = false }
 
+[features]
+default = ["turbojpeg"]
+turbojpeg = ["cull-preview/turbojpeg"]
+
 [build-dependencies]
 winresource = "0.1"
 

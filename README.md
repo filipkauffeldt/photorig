@@ -3,9 +3,51 @@
 Experimental photo ingest and culling tool (Photo Mechanic-style) built on
 [Rune](https://github.com/anomalyco/rune). See [PLAN.md](PLAN.md).
 
+## Building
+
+The app decodes JPEGs with libjpeg-turbo by default. Building it needs CMake and NASM next to
+Rust.
+
+On Ubuntu:
+
+```sh
+sudo apt install build-essential cmake nasm
+```
+
+On Windows, with Rust's MSVC toolchain and the Visual Studio C++ build tools already installed:
+
+```powershell
+winget install Kitware.CMake NASM.NASM
+```
+
+winget puts NASM in `%LOCALAPPDATA%\bin\NASM` without adding it to PATH. Add it to your user
+PATH once, then open a new terminal:
+
+```powershell
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:LOCALAPPDATA\bin\NASM", "User")
+```
+
+`cmake --version` and `nasm -v` should both answer. Then build and run:
+
+```sh
+cargo build -p cull-app --release
+cargo run -p cull-app --release
+```
+
+If CMake is missing, the build stops in `turbojpeg-sys` with ``is `cmake` not installed?``. If
+NASM is missing, it stops with `No CMAKE_ASM_NASM_COMPILER could be found`. Install the missing
+tool as above, or build with the pure-Rust decoder (zune-jpeg) instead. It is slower and peaks
+higher on large JPEGs:
+
+```sh
+cargo build -p cull-app --release --no-default-features
+cargo run -p cull-app --release --no-default-features
+```
+
 ## Windows installer
 
-Needs Rust with the MSVC toolchain and the Visual Studio C++ build tools (with a Windows SDK).
+Needs Rust with the MSVC toolchain, the Visual Studio C++ build tools (with a Windows SDK), and
+CMake and NASM (see [Building](#building)).
 Install the packager once:
 
 ```powershell

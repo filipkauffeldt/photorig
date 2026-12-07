@@ -32,6 +32,10 @@ Cameras that must work: **Nikon D5, Nikon Z6, Nikon D750** (NEF only to start).
 - **Metadata at ingest:** XMP sidecar for NEF; XMP + IPTC-IIM embedded for JPEG while streaming.
 - **Pure Rust where practical**, even though GPL is fine, because C dependencies make
   three-platform builds painful. Exceptions need a reason in the PR.
+  Exceptions so far:
+  - **libjpeg-turbo** (cull-app's default `turbojpeg` feature): thumbnail and screen-size decodes
+    are faster, and peaks on large JPEGs are much lower, because it decodes at a fraction of full
+    size instead of decoding in full and shrinking. Needs CMake and NASM; `--no-default-features` builds with zune-jpeg instead.
 - **Ratings, labels and tags** go to XMP: `xmp:Rating`, `xmp:Label`, and `photomechanic:Tagged`
   (namespace `http://ns.camerabits.com/photomechanic/1.0/`) for interoperability.
 
