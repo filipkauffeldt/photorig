@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::{State, ViewMode, Zoom};
 use crate::loader::{LoupeRequest, LoupeResolution, LoupeTextures};
+use crate::trial::{self, LoupeFullResolution};
 
 const FILMSTRIP_RETAINED_THUMBNAILS: usize = 200;
 
@@ -31,6 +32,15 @@ impl Default for Loupe {
             prefetch: 1,
             zoom: Zoom::default(),
             travel: Travel::Forward,
+        }
+    }
+}
+
+impl LoupeImage {
+    pub(crate) fn has_what_it_asked_for(&self) -> bool {
+        match self.resolution {
+            LoupeResolution::Full => self.full_size.is_some(),
+            LoupeResolution::Screen | LoupeResolution::Stage => self.textures.screen.size().0 > 0,
         }
     }
 }
@@ -92,8 +102,21 @@ impl State {
             .window(position, self.order.len())
             .into_iter()
             .filter_map(|position| self.order.get(position))
-            .map(|index| (index, LoupeResolution::Full))
+            .map(|index| (index, self.single_view_resolution_of(index)))
             .collect()
+    }
+
+    fn single_view_resolution_of(&self, index: usize) -> LoupeResolution {
+        let is_current = index == self.cursor;
+        let wants_full = match trial::loupe_full_resolution() {
+            LoupeFullResolution::EveryHeldPhoto => true,
+            LoupeFullResolution::CurrentPhoto => is_current,
+            LoupeFullResolution::OnlyWhenZoomed => is_current && self.zoomed_level().is_some(),
+        };
+        match wants_full {
+            true => LoupeResolution::Full,
+            false => LoupeResolution::Stage,
+        }
     }
 
     fn request_loupe_image(&mut self, index: usize, resolution: LoupeResolution) -> LoupeRequest {
@@ -107,16 +130,23 @@ impl State {
                 full_size: None,
                 resolution,
             });
-        let needs_upgrade =
-            resolution == LoupeResolution::Full && image.resolution == LoupeResolution::Screen;
-        if needs_upgrade {
-            image.resolution = LoupeResolution::Full;
-        }
+        let needs_decode = match (image.resolution, resolution) {
+            (LoupeResolution::Full, LoupeResolution::Stage) => {
+                release_full_resolution(image);
+                false
+            }
+            (LoupeResolution::Screen | LoupeResolution::Stage, LoupeResolution::Full)
+            | (LoupeResolution::Screen, LoupeResolution::Stage) => {
+                image.resolution = resolution;
+                true
+            }
+            _ => false,
+        };
         LoupeRequest {
             index,
             textures: image.textures.clone(),
             resolution: image.resolution,
-            is_new: is_missing || needs_upgrade,
+            is_new: is_missing || needs_decode,
         }
     }
 
@@ -137,6 +167,12 @@ impl State {
         self.loupe.zoom.remember_full_size(size);
         true
     }
+}
+
+fn release_full_resolution(image: &mut LoupeImage) {
+    image.textures.full.set(0, 0, Vec::new());
+    image.full_size = None;
+    image.resolution = LoupeResolution::Stage;
 }
 
 #[cfg(test)]

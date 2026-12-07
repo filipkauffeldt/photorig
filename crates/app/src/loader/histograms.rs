@@ -1,6 +1,8 @@
 use std::sync::Condvar;
 use std::sync::Mutex;
 
+use rune::Pixels;
+
 use super::{LoaderEvent, Shared, lock, loupe};
 use crate::error::describe;
 use crate::histogram::Histogram;
@@ -9,7 +11,7 @@ const MOST_WAITING: usize = 8;
 
 #[derive(Default)]
 struct Pending {
-    newest_first: Vec<usize>,
+    newest_first: Vec<(usize, Option<Pixels>)>,
     closed: bool,
 }
 
@@ -20,16 +22,18 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub(super) fn want(&self, index: usize) {
+    pub(super) fn want(&self, index: usize, shown: Option<Pixels>) {
         let mut pending = lock(&self.pending);
-        pending.newest_first.retain(|&waiting| waiting != index);
-        pending.newest_first.insert(0, index);
+        pending
+            .newest_first
+            .retain(|(waiting, _)| *waiting != index);
+        pending.newest_first.insert(0, (index, shown));
         pending.newest_first.truncate(MOST_WAITING);
         drop(pending);
         self.ready.notify_one();
     }
 
-    fn take_newest(&self) -> Option<usize> {
+    fn take_newest(&self) -> Option<(usize, Option<Pixels>)> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
@@ -52,19 +56,25 @@ impl Queue {
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some(index) = shared.histograms.take_newest() {
-        compute_into(shared, index);
+    while let Some((index, shown)) = shared.histograms.take_newest() {
+        compute_into(shared, index, shown.as_ref());
     }
 }
 
-pub(super) fn compute_into(shared: &Shared, index: usize) {
+pub(super) fn compute_into(shared: &Shared, index: usize, shown: Option<&Pixels>) {
     let Some(item) = shared.item(index) else {
         return;
     };
-    match loupe::screen_picture(&item) {
-        Ok(picture) => shared.publish(LoaderEvent::HistogramComputed {
+    let of_the_shown_picture =
+        shown.and_then(|pixels| pixels.with_rgba(|_, _, rgba| Histogram::of_rgba_luminance(rgba)));
+    let histogram = match of_the_shown_picture {
+        Some(histogram) => Ok(histogram),
+        None => loupe::screen_picture(&item).map(|picture| Histogram::of_luminance(&picture)),
+    };
+    match histogram {
+        Ok(histogram) => shared.publish(LoaderEvent::HistogramComputed {
             index,
-            histogram: Box::new(Histogram::of_luminance(&picture)),
+            histogram: Box::new(histogram),
         }),
         Err(error) => shared.publish(LoaderEvent::Failed {
             index,
@@ -83,7 +93,7 @@ mod tests {
     fn computes_the_histogram_of_a_photo_off_the_calling_thread() {
         let loader = Loader::new(synthetic_items(2), false);
 
-        loader.want_histogram(1);
+        loader.want_histogram(1, None);
 
         let mut computed = Vec::new();
         wait_until("histogram", || {
@@ -109,21 +119,22 @@ mod tests {
         let queue = Queue::default();
 
         for index in [3, 4, 5, 4] {
-            queue.want(index);
+            queue.want(index, None);
         }
 
-        assert_eq!(queue.take_newest(), Some(4));
-        assert_eq!(queue.take_newest(), Some(5));
-        assert_eq!(queue.take_newest(), Some(3));
+        let newest = || queue.take_newest().map(|(index, _)| index);
+        assert_eq!(newest(), Some(4));
+        assert_eq!(newest(), Some(5));
+        assert_eq!(newest(), Some(3));
     }
 
     #[test]
     fn a_closed_queue_hands_out_nothing() {
         let queue = Queue::default();
-        queue.want(1);
+        queue.want(1, None);
 
         queue.close();
 
-        assert_eq!(queue.take_newest(), None);
+        assert!(queue.take_newest().is_none());
     }
 }

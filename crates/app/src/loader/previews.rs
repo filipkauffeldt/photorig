@@ -37,6 +37,10 @@ impl Previews {
         }
     }
 
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub(super) fn get(&self, index: usize) -> Option<IngestPreview> {
         self.by_index.get(&index).cloned()
     }

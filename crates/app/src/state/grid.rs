@@ -9,7 +9,6 @@ use crate::loader::thumbnail_edge_covering;
 use crate::settings::ThumbnailsPerRow;
 use crate::theme::size;
 
-const RETAINED_VIEWPORTS: usize = 3;
 const FIT_TOLERANCE: f32 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,7 +96,8 @@ impl State {
         let count = self.order.grid().len();
         self.grid.visible_positions =
             (rows.start * columns).min(count)..(rows.end * columns).min(count);
-        let margin = self.grid.visible_positions.len().max(columns * 4) * RETAINED_VIEWPORTS;
+        let margin = self.grid.visible_positions.len().max(columns * 4)
+            * crate::trial::retained_thumbnail_viewports();
         self.retain_grid_thumbnails_around(self.grid.visible_positions.clone(), margin);
     }
 

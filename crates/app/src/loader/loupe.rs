@@ -20,6 +20,7 @@ pub(crate) struct LoupeTextures {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoupeResolution {
     Screen,
+    Stage,
     Full,
 }
 
@@ -105,6 +106,7 @@ pub(super) fn decode_into(
     };
     let outcome = match request.resolution {
         LoupeResolution::Screen => show_screen_size(&item, &request.textures).map(|()| None),
+        LoupeResolution::Stage => show_stage_size(&item, &request.textures).map(|()| None),
         LoupeResolution::Full => show_preview_then_full(&item, &request.textures, still_wanted),
     };
     match outcome {
@@ -136,12 +138,22 @@ fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppErro
     Ok(())
 }
 
+fn show_stage_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
+    let stage = match item.preview()? {
+        Some(preview) if preview.width.max(preview.height) >= SCREEN_EDGE => preview,
+        _ => item.thumbnail(SCREEN_EDGE)?,
+    };
+    textures.screen.set(stage.width, stage.height, stage.pixels);
+    Ok(())
+}
+
 fn show_preview_then_full(
     item: &Item,
     textures: &LoupeTextures,
     still_wanted: impl Fn() -> bool,
 ) -> Result<Option<(u32, u32)>, AppError> {
-    if let Some(preview) = item.preview()? {
+    let shows_a_picture_already = textures.screen.size().0 > 0;
+    if !shows_a_picture_already && let Some(preview) = item.preview()? {
         textures
             .screen
             .set(preview.width, preview.height, preview.pixels);

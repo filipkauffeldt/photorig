@@ -47,6 +47,7 @@ mod synthetic;
 mod template_draft;
 mod template_name;
 mod theme;
+mod trial;
 mod upload;
 mod view;
 mod view_text;

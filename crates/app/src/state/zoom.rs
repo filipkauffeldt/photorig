@@ -277,6 +277,7 @@ impl State {
         self.view_mode = ViewMode::Single {
             zoomed: target.is_some(),
         };
+        self.load_loupe_window();
     }
 
     fn pan_by_new_drag_travel(&mut self, travel: [f32; 2], display_scale: f32) {

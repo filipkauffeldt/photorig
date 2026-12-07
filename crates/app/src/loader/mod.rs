@@ -168,6 +168,10 @@ impl Loader {
         lock(&self.shared.previews).keep(index, preview);
     }
 
+    pub(crate) fn offered_preview_bytes(&self) -> usize {
+        lock(&self.shared.previews).bytes()
+    }
+
     pub(crate) fn forget_offered_preview(&self, index: usize) {
         lock(&self.shared.previews).forget(index);
     }
@@ -194,10 +198,10 @@ impl Loader {
         self.shared.loupe.replace(requests);
     }
 
-    pub(crate) fn want_histogram(&self, index: usize) {
+    pub(crate) fn want_histogram(&self, index: usize, shown: Option<rune::Pixels>) {
         match self.decode_inline {
-            true => histograms::compute_into(&self.shared, index),
-            false => self.shared.histograms.want(index),
+            true => histograms::compute_into(&self.shared, index, shown.as_ref()),
+            false => self.shared.histograms.want(index, shown),
         }
     }
 
@@ -246,7 +250,9 @@ fn started_workers(shared: &Arc<Shared>) -> bool {
 
 fn start_workers(shared: &Arc<Shared>) -> Result<(), AppError> {
     let cores = std::thread::available_parallelism().map_or(4, |count| count.get());
-    for number in 0..cores.saturating_sub(2).clamp(1, MOST_THUMBNAIL_WORKERS) {
+    let thumbnail_workers = crate::trial::thumbnail_workers()
+        .unwrap_or_else(|| cores.saturating_sub(2).clamp(1, MOST_THUMBNAIL_WORKERS));
+    for number in 0..thumbnail_workers {
         spawn_worker(format!("thumbnail-{number}"), shared, thumbnails::work)?;
     }
     for number in 0..LOUPE_WORKERS {

@@ -13,13 +13,19 @@ use crate::error::describe;
 
 pub(crate) const BASE_THUMBNAIL_EDGE: u32 = 320;
 const THUMBNAIL_EDGES: [u32; 3] = [BASE_THUMBNAIL_EDGE, 640, 1280];
+const FINER_THUMBNAIL_EDGES: [u32; 5] = [BASE_THUMBNAIL_EDGE, 480, 640, 960, 1280];
 const ASSUMED_ASPECT: f32 = 1.5;
 const ASPECT_TOLERANCE: f32 = 0.02;
 
 pub(crate) fn thumbnail_edge_covering(device_pixels: f32) -> u32 {
-    let [.., largest] = THUMBNAIL_EDGES;
-    THUMBNAIL_EDGES
-        .into_iter()
+    let edges: &[u32] = match crate::trial::finer_thumbnail_edges() {
+        true => &FINER_THUMBNAIL_EDGES,
+        false => &THUMBNAIL_EDGES,
+    };
+    let largest = edges[edges.len() - 1];
+    edges
+        .iter()
+        .copied()
         .find(|&edge| edge as f32 >= device_pixels)
         .unwrap_or(largest)
 }

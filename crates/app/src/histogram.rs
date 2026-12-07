@@ -16,8 +16,12 @@ pub(crate) struct Histogram {
 
 impl Histogram {
     pub(crate) fn of_luminance(image: &RgbaImage) -> Self {
+        Self::of_rgba_luminance(&image.pixels)
+    }
+
+    pub(crate) fn of_rgba_luminance(rgba: &[u8]) -> Self {
         let mut bins = [0; BIN_COUNT];
-        for pixel in image.pixels.as_chunks::<4>().0 {
+        for pixel in rgba.as_chunks::<4>().0 {
             let [red, green, blue, _] = pixel.map(u32::from);
             let luminance =
                 (RED_WEIGHT * red + GREEN_WEIGHT * green + BLUE_WEIGHT * blue) >> WEIGHT_SHIFT;
