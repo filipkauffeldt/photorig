@@ -29,6 +29,7 @@ mod memory;
 mod metadata;
 mod mouse_buttons;
 mod open_with_subfolders;
+mod paging;
 mod panels;
 mod problem_details;
 mod refresh;

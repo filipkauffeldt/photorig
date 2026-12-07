@@ -247,6 +247,17 @@ impl State {
         self.scroll_grid_to(offset, layout, transaction);
     }
 
+    pub(super) fn cursor_place_on_screen(&self) -> Option<PlaceInGrid> {
+        let layout = self.grid_layout();
+        let position = self.order.grid_position_of(self.cursor)?;
+        let top = layout.row_top(position / layout.columns) - self.grid.scroll_offset.get();
+        let lowest_top = (self.grid.height - layout.row_height).max(0.0);
+        Some(PlaceInGrid {
+            index: self.cursor,
+            screen_y: top.clamp(0.0, lowest_top),
+        })
+    }
+
     fn first_photo_in_view(&self, layout: GridLayout) -> Option<usize> {
         let offset = self.grid.scroll_offset.get();
         let hidden_rows = ((offset - size::GRID_TOP) / layout.row_height)
@@ -273,6 +284,12 @@ impl State {
 pub(super) struct PlaceInGrid {
     pub(super) index: usize,
     pub(super) screen_y: f32,
+}
+
+impl PlaceInGrid {
+    pub(super) fn taken_by(self, index: usize) -> Self {
+        Self { index, ..self }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

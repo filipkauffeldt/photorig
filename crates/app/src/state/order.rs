@@ -70,6 +70,44 @@ impl Order {
         }
     }
 
+    pub(crate) fn photo_page_away(
+        &self,
+        index: usize,
+        columns: usize,
+        rows: usize,
+        forward: bool,
+    ) -> Option<usize> {
+        let position = self.grid_position_of(index)?;
+        let distance = columns * rows;
+        let landing = match forward {
+            true => Some(position + distance).filter(|&landing| landing < self.grid.len()),
+            false => position.checked_sub(distance),
+        };
+        landing
+            .and_then(|landing| self.photo_at_or_rows_beyond(landing, columns, forward))
+            .or_else(|| self.end_photo(forward))
+    }
+
+    fn photo_at_or_rows_beyond(
+        &self,
+        position: usize,
+        columns: usize,
+        forward: bool,
+    ) -> Option<usize> {
+        let candidate = *self.grid.get(position)?;
+        match self.contains(candidate) {
+            true => Some(candidate),
+            false => self.photo_rows_away(candidate, columns, forward),
+        }
+    }
+
+    fn end_photo(&self, forward: bool) -> Option<usize> {
+        match forward {
+            true => self.visible.last().copied(),
+            false => self.visible.first().copied(),
+        }
+    }
+
     pub(crate) fn visible(&self) -> &[usize] {
         &self.visible
     }

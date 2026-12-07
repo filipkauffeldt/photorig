@@ -39,6 +39,7 @@ mod metadata_sources;
 mod mouse_buttons;
 mod order;
 mod overlay;
+mod paging;
 mod placeholders;
 mod preferences;
 mod problem_details;
@@ -112,6 +113,7 @@ pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
     UploadDialog,
 };
+pub(crate) use paging::CursorMove;
 pub(crate) use placeholders::{Placeholder, Placeholders};
 pub(crate) use problem_details::ProblemSource;
 pub(crate) use refresh::Refresh;
