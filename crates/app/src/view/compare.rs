@@ -3,10 +3,10 @@ use rune::{Color, El, Tx, col, el, row, spacer, text};
 
 use super::marks::{label_dot, rating_stars, tag_square};
 use super::name_cut::cut_name;
-use super::picture::{fitted_size, shown_aspect, turned_picture};
-use super::single::{layered_picture, pan_cursor, photo_layers};
+use super::picture::{fitted_size, shown_aspect};
+use super::single::{detail_layer, layered_picture, pan_cursor, photo_layers};
 use crate::settings::NameKind;
-use crate::state::{State, ZoomedDetail, ZoomedPicture};
+use crate::state::{State, ZoomedPicture};
 use crate::theme::{colors, size, space, type_};
 
 pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
@@ -109,25 +109,6 @@ fn zoomed_pane_picture(state: &State, index: usize, zoomed: ZoomedPicture) -> El
         .detail
         .map(|detail| detail_layer(state, index, &detail, [width, height]));
     layered_picture(state, index, &zoomed.texture, area, width, height).children(detail)
-}
-
-fn detail_layer(
-    state: &State,
-    index: usize,
-    detail: &ZoomedDetail,
-    [width, height]: [f32; 2],
-) -> El {
-    let region = detail.shown;
-    let (detail_width, detail_height) = (region.width() * width, region.height() * height);
-    el().key(format!("detail{index}"))
-        .absolute(region.left * width, region.top * height)
-        .size(detail_width, detail_height)
-        .child(turned_picture(
-            &detail.texture,
-            state.turns_of(index),
-            detail_width,
-            detail_height,
-        ))
 }
 
 fn pane_caption(state: &State, index: usize, record: &ImageRecord, active: bool) -> El {

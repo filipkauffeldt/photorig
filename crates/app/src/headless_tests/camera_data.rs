@@ -2,7 +2,10 @@ use cull_core::{Action, ShootingData};
 use cull_preview::{FocusArea, FocusPoints};
 use tempfile::TempDir;
 
+use super::memory::wait_for_a_decoding_turn;
 use super::*;
+use crate::facts::tests::exif_tiff;
+use crate::histogram::Histogram;
 use crate::shooting_info::{ShootingInfo, tests::jpeg_with_exposure};
 use crate::theme::size;
 
@@ -92,6 +95,84 @@ fn the_histogram_sits_under_the_info_rows_once_it_is_computed() {
 
     let [_, _, _, height] = rect_of(&app, "histogram");
     assert_eq!(height, size::HISTOGRAM);
+}
+
+fn folder_of_two_gradient_jpegs() -> TempDir {
+    let (width, height) = (3000, 2000);
+    let gradient = cull_preview::RgbaImage {
+        width,
+        height,
+        pixels: (0..width * height)
+            .flat_map(|pixel| {
+                let level = (pixel % width * 255 / width) as u8;
+                [level, level / 2, 255 - level, 255]
+            })
+            .collect(),
+    };
+    let jpeg = cull_preview::encode_jpeg(&gradient, 80).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    for (second, name) in ["a.jpg", "b.jpg"].into_iter().enumerate() {
+        let taken = format!("2026:12:07 10:00:0{second}");
+        std::fs::write(folder.path().join(name), with_exif(&jpeg, &taken)).unwrap();
+    }
+    folder
+}
+
+fn with_exif(jpeg: &[u8], taken: &str) -> Vec<u8> {
+    let tiff = exif_tiff("NIKON Z 6", taken, 1);
+    let mut with_exif = jpeg[..2].to_vec();
+    with_exif.extend([0xff, 0xe1]);
+    with_exif.extend((tiff.len() as u16 + 8).to_be_bytes());
+    with_exif.extend(b"Exif\0\0");
+    with_exif.extend(tiff);
+    with_exif.extend(&jpeg[2..]);
+    with_exif
+}
+
+fn kept_histogram_of_cursor(state: &State) -> Option<Histogram> {
+    state.histogram_of(state.records[state.cursor].id).cloned()
+}
+
+fn histogram_of_the_screen_picture(state: &State) -> Option<Histogram> {
+    let screen = &state.loupe.images.get(&state.cursor)?.textures.screen;
+    screen.with_rgba(|_, _, rgba| Histogram::of_rgba_luminance(rgba))
+}
+
+#[test]
+fn single_view_replaces_a_histogram_taken_from_a_grid_thumbnail_with_one_from_its_screen_picture() {
+    let _turn = wait_for_a_decoding_turn();
+    let folder = folder_of_two_gradient_jpegs();
+    let mut app = launch(Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    });
+    app.wait_for_the_capture_facts();
+    app.wait_until("the grid thumbnails", |state| {
+        state.loader.thumbnails_outstanding() == 0
+    });
+    app.press(Key::Right);
+    app.wait_until("the histogram from the grid", |state| {
+        kept_histogram_of_cursor(state).is_some()
+    });
+    let thumbnail_pixels = {
+        let state = app.state();
+        let (width, height) = state.thumbnails.peek(state.cursor).unwrap().size();
+        u64::from(width) * u64::from(height)
+    };
+    let from_the_grid = kept_histogram_of_cursor(app.state()).unwrap();
+    assert_eq!(from_the_grid.pixel_count(), thumbnail_pixels);
+
+    app.type_text("e");
+    app.wait_for_the_shown_picture();
+    app.wait_until("the histogram from the screen picture", |state| {
+        kept_histogram_of_cursor(state) != Some(from_the_grid.clone())
+    });
+
+    let state = app.state();
+    assert_eq!(
+        kept_histogram_of_cursor(state),
+        histogram_of_the_screen_picture(state)
+    );
 }
 
 #[test]

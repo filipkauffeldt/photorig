@@ -7,7 +7,7 @@ use super::marks::cover;
 use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
 use crate::settings::PanelEdge;
-use crate::state::State;
+use crate::state::{State, ZoomedDetail};
 use crate::zoom_geometry::fitted_area;
 
 pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El {
@@ -60,7 +60,11 @@ fn zoomed_picture(state: &State, display_scale: f32) -> Option<El> {
         .key("zoomed-picture")
         .absolute(left, top)
         .size(width, height);
+    let detail = picture
+        .detail
+        .map(|detail| detail_layer(state, state.cursor, &detail, [width, height]));
     let layers = layered_picture(state, state.cursor, &picture.texture, area, width, height)
+        .children(detail)
         .children(focus_frames(state, state.cursor, width, height));
     Some(cover().key("zoom").clip_rounded(0.0).child(layers))
 }
@@ -104,6 +108,25 @@ pub(super) fn layered_picture(
             .into_iter()
             .chain([picture]),
     )
+}
+
+pub(super) fn detail_layer(
+    state: &State,
+    index: usize,
+    detail: &ZoomedDetail,
+    [width, height]: [f32; 2],
+) -> El {
+    let region = detail.shown;
+    let (detail_width, detail_height) = (region.width() * width, region.height() * height);
+    el().key(format!("detail{index}"))
+        .absolute(region.left * width, region.top * height)
+        .size(detail_width, detail_height)
+        .child(turned_picture(
+            &detail.texture,
+            state.turns_of(index),
+            detail_width,
+            detail_height,
+        ))
 }
 
 fn thumbnail_underlay(state: &State, index: usize, width: f32, height: f32) -> Option<El> {

@@ -82,7 +82,6 @@ use rune::{Mods, Tx, Waker};
 use crate::config_files::ConfigFiles;
 use crate::facts::synthetic_capture_facts;
 use crate::folder_identity::ViewedFolders;
-use crate::histogram::Histogram;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
@@ -109,6 +108,7 @@ pub(crate) use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
+use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
@@ -221,7 +221,8 @@ pub(crate) struct State {
     template: Option<MetadataTemplate>,
     mark_scan: Option<MarkScan>,
     pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
-    histograms: HashMap<ImageId, Histogram>,
+    histograms: HashMap<ImageId, KeptHistogram>,
+    histogram_awaited: Option<AwaitedHistogram>,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_panel_open: bool,
     pub(crate) upload_presets: PresetFile,
@@ -311,6 +312,7 @@ impl State {
             mark_scan: None,
             shooting_info: HashMap::new(),
             histograms: HashMap::new(),
+            histogram_awaited: None,
             uploads: Uploads::new(),
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),
@@ -504,18 +506,17 @@ impl State {
     pub(crate) fn apply_loader_events(&mut self, transaction: &mut Tx) -> bool {
         let mut view_changed = false;
         let mut a_photo_could_not_be_read = false;
+        let mut a_picture_arrived = false;
         for event in self.loader.take_events() {
             match event {
-                LoaderEvent::FullDecoded {
-                    index,
-                    width,
-                    height,
-                } => view_changed |= self.record_full_size(index, (width, height)),
                 LoaderEvent::DetailDecoded {
                     index,
                     full_size,
                     bounds,
-                } => view_changed |= self.record_detail(index, full_size, bounds),
+                } => {
+                    view_changed |= self.record_detail(index, full_size, bounds);
+                    a_picture_arrived = true;
+                }
                 LoaderEvent::Failed { index, reason } => {
                     eprintln!("loupe {}: {reason}", self.image_name(index));
                     a_photo_could_not_be_read = true;
@@ -524,15 +525,25 @@ impl State {
                     self.record_capture_facts(facts, transaction);
                     view_changed = true;
                 }
-                LoaderEvent::PictureShapeChanged => view_changed = true,
-                LoaderEvent::HistogramComputed { index, histogram } => {
-                    self.keep_histogram(index, histogram);
+                LoaderEvent::PictureShapeChanged => {
+                    view_changed = true;
+                    a_picture_arrived = true;
+                }
+                LoaderEvent::HistogramComputed {
+                    index,
+                    histogram,
+                    kind,
+                } => {
+                    self.keep_histogram(index, histogram, kind);
                     view_changed = true;
                 }
             }
         }
         if a_photo_could_not_be_read {
             self.check_the_listed_folders(transaction);
+        }
+        if a_picture_arrived {
+            self.want_histogram_of_cursor();
         }
         view_changed
     }

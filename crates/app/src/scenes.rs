@@ -977,5 +977,6 @@ fn show_clipped_highlights(state: &mut State) {
     state.keep_histogram(
         2,
         Box::new(crate::histogram::Histogram::of_luminance(&picture)),
+        crate::histogram::PictureKind::File,
     );
 }

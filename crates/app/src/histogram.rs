@@ -8,6 +8,13 @@ const GREEN_WEIGHT: u32 = 183;
 const BLUE_WEIGHT: u32 = 19;
 const WEIGHT_SHIFT: u32 = 8;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PictureKind {
+    GridThumbnail,
+    File,
+    LoupeScreen,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Histogram {
     bins: [u32; BIN_COUNT],
@@ -16,8 +23,12 @@ pub(crate) struct Histogram {
 
 impl Histogram {
     pub(crate) fn of_luminance(image: &RgbaImage) -> Self {
+        Self::of_rgba_luminance(&image.pixels)
+    }
+
+    pub(crate) fn of_rgba_luminance(rgba: &[u8]) -> Self {
         let mut bins = [0; BIN_COUNT];
-        for pixel in image.pixels.as_chunks::<4>().0 {
+        for pixel in rgba.as_chunks::<4>().0 {
             let [red, green, blue, _] = pixel.map(u32::from);
             let luminance =
                 (RED_WEIGHT * red + GREEN_WEIGHT * green + BLUE_WEIGHT * blue) >> WEIGHT_SHIFT;
@@ -25,6 +36,10 @@ impl Histogram {
         }
         let pixel_count = bins.iter().map(|&count| u64::from(count)).sum();
         Self { bins, pixel_count }
+    }
+
+    pub(crate) fn pixel_count(&self) -> u64 {
+        self.pixel_count
     }
 
     pub(crate) fn clips_shadows(&self) -> bool {

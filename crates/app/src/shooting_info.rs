@@ -35,7 +35,10 @@ fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
         return ShootingInfo::default();
     };
     let Some(info) = jpeg_exif(&header) else {
-        return ShootingInfo::default();
+        return ShootingInfo {
+            size: jpeg_frame_size(&header),
+            ..ShootingInfo::default()
+        };
     };
     record.shooting = info.shooting.clone();
     let size = jpeg_frame_size(&header).map(|stored| upright(stored, &info));
@@ -243,6 +246,20 @@ pub(crate) mod tests {
         assert_eq!(camera_clock_note(same, same), None);
         assert_eq!(camera_clock_note(None, same), None);
         assert_eq!(camera_clock_note(same, None), None);
+    }
+
+    #[test]
+    fn a_jpeg_without_exif_still_reports_its_size() {
+        let grey = RgbaImage {
+            width: 48,
+            height: 32,
+            pixels: [90, 90, 90, 255].repeat(48 * 32),
+        };
+        let (_folder, mut record) = record_of_jpeg(&cull_preview::encode_jpeg(&grey, 80).unwrap());
+
+        let info = read_shooting_info(&mut record);
+
+        assert_eq!(info.size, Some((48, 32)));
     }
 
     #[test]

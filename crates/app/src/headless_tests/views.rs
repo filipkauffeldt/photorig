@@ -125,7 +125,7 @@ fn a_typical_file_name_keeps_its_room_beside_five_stars_and_a_label() {
 fn zoom_keys_step_the_photo_in_the_single_view() {
     let mut app = synthetic(5);
     app.type_text("e");
-    app.wait_for_the_full_picture();
+    app.wait_for_the_shown_picture();
 
     app.command_key('=');
     assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: true });
@@ -215,7 +215,7 @@ fn the_wheel_stays_inside_the_filter_and_saves_the_open_field() {
 fn the_filmstrip_wheel_still_moves_through_the_photos_while_zoomed() {
     let mut app = synthetic(10);
     app.type_text("e");
-    app.wait_for_the_full_picture();
+    app.wait_for_the_shown_picture();
     app.command_key('=');
     assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: true });
 

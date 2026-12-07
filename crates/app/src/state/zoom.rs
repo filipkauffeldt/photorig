@@ -2,7 +2,6 @@ use rune::{Drag, MagnifyEvent, Phase, Pixels, Tx, WheelEvent};
 
 use super::{State, ViewMode};
 use crate::detail_region::Region;
-use crate::loader::LoupeTextures;
 use crate::zoom_geometry::{
     Spot, Viewport, fit_level, fitted_area, picture_origin, spot_after_pan, spot_keeping_anchor,
 };
@@ -115,13 +114,6 @@ fn full_size_shaped_like((width, height): (u32, u32), reference: (u32, u32)) -> 
     match width >= height {
         true => (long_edge, short_edge(width, height)),
         false => (short_edge(height, width), long_edge),
-    }
-}
-
-fn sharp_enough_texture(textures: &LoupeTextures, outgrows_screen: bool) -> Pixels {
-    match outgrows_screen && is_decoded(&textures.full) {
-        true => textures.full.clone(),
-        false => textures.screen.clone(),
     }
 }
 
@@ -274,20 +266,12 @@ impl State {
         let frame = self.zoom_frames(display_scale).into_iter().nth(position)?;
         let spot = self.frame_spots().get(position).copied()?;
         let size = scaled(frame.picture_at_actual_size?, level);
-        let outgrows_screen = self.outgrows_the_screen_preview(frame.index, size, display_scale);
         let image = self.loupe.images.get(&frame.index)?;
-        let (texture, detail) = match self.is_compare() {
-            true => (
-                image.textures.screen.clone(),
-                self.zoomed_detail_of(frame.index),
-            ),
-            false => (sharp_enough_texture(&image.textures, outgrows_screen), None),
-        };
         Some(ZoomedPicture {
             origin: picture_origin(spot, size, frame.viewport),
             size,
-            texture,
-            detail,
+            texture: image.textures.screen.clone(),
+            detail: self.zoomed_detail_of(frame.index),
         })
     }
 
@@ -357,7 +341,10 @@ impl State {
         let zoomed = target.is_some();
         match self.view_mode {
             ViewMode::Grid => {}
-            ViewMode::Single { .. } => self.view_mode = ViewMode::Single { zoomed },
+            ViewMode::Single { .. } => {
+                self.view_mode = ViewMode::Single { zoomed };
+                self.load_loupe_window();
+            }
             ViewMode::Compare { .. } => {
                 self.view_mode = ViewMode::Compare { zoomed };
                 self.load_loupe_window();
@@ -372,16 +359,14 @@ impl State {
         }
     }
 
-    fn pan_zoomed_picture(&mut self, travel: [f32; 2], display_scale: f32) {
+    pub(super) fn pan_zoomed_picture(&mut self, travel: [f32; 2], display_scale: f32) {
         let Some(level) = self.zoomed_level() else {
             return;
         };
         self.move_each_spot(display_scale, |spot, picture, viewport| {
             spot_after_pan(spot, travel, scaled(picture, level), viewport)
         });
-        if self.is_compare() {
-            self.load_loupe_window();
-        }
+        self.load_loupe_window();
     }
 
     fn move_each_spot(

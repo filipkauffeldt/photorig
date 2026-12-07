@@ -225,7 +225,7 @@ impl State {
         }
     }
 
-    fn read_shooting_info_of(&mut self, index: usize) {
+    pub(super) fn read_shooting_info_of(&mut self, index: usize) {
         let Some(record) = self.records.get_mut(index) else {
             return;
         };
