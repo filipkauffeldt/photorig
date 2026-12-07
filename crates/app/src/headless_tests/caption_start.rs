@@ -106,6 +106,9 @@ fn editing_a_rules_value_and_kind_applies_at_once_and_survives_a_restart() {
     assert_eq!(preview(&app), parts("A+ ", "Fans"));
 
     let mut reopened = restart(app);
+    reopened.wait_until("the caption", |state| {
+        (state.current_fields()).is_some_and(|fields| fields.description.is_some())
+    });
     assert_eq!(
         caption_with_a_mark_typed_after_mod_i(&mut reopened),
         "A+ ^Fans"
