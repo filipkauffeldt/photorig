@@ -2,7 +2,10 @@ mod decode_cost;
 mod harness;
 mod list_changes;
 mod loupe;
+mod memory;
+mod process_memory;
 mod report;
+mod rust_heap;
 mod zoom_memory;
 
 use rune::Key;
@@ -13,6 +16,10 @@ use harness::{Frames, Harness};
 use report::{milliseconds, print_memory_header, print_memory_row, print_scroll_header};
 
 const FRAMES_PER_SCENARIO: usize = 240;
+
+pub(crate) fn run_memory_scenario(options: &Options, scenario: &str) -> Result<(), AppError> {
+    memory::run(options, scenario)
+}
 
 pub(crate) fn run(options: &Options) -> Result<(), AppError> {
     let (mut harness, startup) = Harness::start(options)?;

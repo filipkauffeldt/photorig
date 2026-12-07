@@ -31,6 +31,27 @@ impl Default for MemoryChoices {
 }
 
 impl MemoryChoices {
+    pub(crate) fn describe(&self) -> String {
+        let threshold = match self.caps_the_mmap_threshold {
+            true => "512 KiB mmap threshold",
+            false => "default mmap threshold",
+        };
+        let histogram = match self.histogram_source {
+            HistogramSource::ShownPicture => "histogram from the shown picture",
+            HistogramSource::File => "histogram from the file",
+        };
+        let full = match self.loupe_full_resolution {
+            LoupeFullResolution::Always => "full resolution always",
+            LoupeFullResolution::CurrentPhoto => "full resolution for the current photo",
+            LoupeFullResolution::WhileZoomed => "full resolution while zoomed",
+        };
+        let crops = match self.loupe_crops {
+            true => "crops when zoomed",
+            false => "whole pictures when zoomed",
+        };
+        format!("{threshold}, {histogram}, {full}, {crops}")
+    }
+
     pub(crate) fn from_environment() -> Self {
         Self::from_variables(|name| std::env::var(name).ok())
     }
@@ -108,5 +129,15 @@ mod tests {
         ]);
 
         assert_eq!(unknown, MemoryChoices::default());
+    }
+
+    #[test]
+    fn the_description_names_each_choice() {
+        let described = MemoryChoices::default().describe();
+
+        assert_eq!(
+            described,
+            "512 KiB mmap threshold, histogram from the shown picture, full resolution while zoomed, crops when zoomed"
+        );
     }
 }

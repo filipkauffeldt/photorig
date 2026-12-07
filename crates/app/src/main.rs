@@ -77,6 +77,9 @@ fn run() -> Result<(), AppError> {
     if options.memory.caps_the_mmap_threshold {
         freed_pictures::return_freed_pictures_to_the_system();
     }
+    if let Some(scenario) = &options.memory_scenario {
+        return bench::run_memory_scenario(&options, scenario);
+    }
     if options.bench {
         return bench::run(&options);
     }

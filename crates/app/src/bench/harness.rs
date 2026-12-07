@@ -40,24 +40,9 @@ pub(super) struct Harness {
 
 impl Harness {
     pub(super) fn start(options: &Options) -> Result<(Self, Startup), AppError> {
-        let scale = options.bench_scale;
-        let gpu = Gpu::headless();
-        let renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
-        let target = Offscreen::new(
-            &gpu.device,
-            (WINDOW.0 * scale) as u32,
-            (WINDOW.1 * scale) as u32,
-        );
         let memory_before_app = resident_memory("VmRSS:");
         let started = Instant::now();
-        let runtime = app::build(options)?.headless_runtime(WINDOW, Env::new(true, scale));
-        let mut harness = Self {
-            runtime,
-            gpu,
-            renderer,
-            target,
-        };
-        let first_frame = harness.render_frame()?;
+        let (mut harness, first_frame) = Self::open(options)?;
         let to_first_frame = milliseconds(started.elapsed());
         if harness.state().records.is_empty() {
             return Err(AppError::NothingToBenchmark);
@@ -73,6 +58,26 @@ impl Harness {
             to_thumbnails,
         };
         Ok((harness, startup))
+    }
+
+    pub(super) fn open(options: &Options) -> Result<(Self, FrameTime), AppError> {
+        let scale = options.bench_scale;
+        let gpu = Gpu::headless();
+        let renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(
+            &gpu.device,
+            (WINDOW.0 * scale) as u32,
+            (WINDOW.1 * scale) as u32,
+        );
+        let runtime = app::build(options)?.headless_runtime(WINDOW, Env::new(true, scale));
+        let mut harness = Self {
+            runtime,
+            gpu,
+            renderer,
+            target,
+        };
+        let first_frame = harness.render_frame()?;
+        Ok((harness, first_frame))
     }
 
     pub(super) fn state(&self) -> &State {
@@ -146,9 +151,18 @@ impl Harness {
         awaited: &'static str,
         done: impl Fn(&State) -> bool,
     ) -> Result<f64, AppError> {
+        self.wait_at_most(LONGEST_WAIT, awaited, done)
+    }
+
+    pub(super) fn wait_at_most(
+        &mut self,
+        longest_wait: Duration,
+        awaited: &'static str,
+        done: impl Fn(&State) -> bool,
+    ) -> Result<f64, AppError> {
         let started = Instant::now();
         while !done(self.state()) {
-            if started.elapsed() > LONGEST_WAIT {
+            if started.elapsed() > longest_wait {
                 return Err(AppError::BenchmarkTimedOut { awaited });
             }
             sleep(Duration::from_millis(1));
