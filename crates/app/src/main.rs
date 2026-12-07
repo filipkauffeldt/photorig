@@ -71,6 +71,9 @@ fn main() -> ExitCode {
 fn run() -> Result<(), AppError> {
     freed_pictures::return_freed_pictures_to_the_system();
     let options = options::parse(std::env::args().skip(1))?;
+    if let Some(scenario) = &options.memory_scenario {
+        return bench::run_memory_scenario(&options, scenario);
+    }
     if options.bench {
         return bench::run(&options);
     }
