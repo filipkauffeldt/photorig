@@ -8,6 +8,10 @@ pub enum Error {
     NotTiff,
     #[error("damaged file: {0}")]
     Corrupt(&'static str),
+    #[error("the CR3 file has no {0} box")]
+    MissingBox(&'static str),
+    #[error("the CR3 {0} box is cut short")]
+    TruncatedBox(&'static str),
     #[error("no embedded preview found")]
     NoPreview,
     #[error("JPEG decode failed: {0}")]

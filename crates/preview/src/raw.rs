@@ -12,6 +12,7 @@ use crate::tiff::{
 };
 use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 
+use canon_cr3::{is_canon_cr3, read_canon_cr3};
 use capture_time::read_capture_time;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
@@ -22,6 +23,7 @@ use shooting::read_shooting_data;
 
 pub use nikon::{FocusArea, FocusPoints};
 
+mod canon_cr3;
 mod capture_time;
 mod jpeg_markers;
 mod maker_note;
@@ -35,8 +37,8 @@ mod shooting;
 
 const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
 const NIKON_MAKE: &str = "NIKON";
-const READABLE_RAW_EXTENSIONS: [&str; 9] = [
-    "arw", "cr2", "dng", "nef", "nrw", "orf", "pef", "rw2", "srw",
+const READABLE_RAW_EXTENSIONS: [&str; 10] = [
+    "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "rw2", "srw",
 ];
 
 mod tag {
@@ -85,6 +87,9 @@ pub enum PreviewKind {
     SubIfdPreview,
     MakerNotePreview,
     JpgFromRawTag,
+    ThumbnailBox,
+    PreviewBox,
+    FirstTrack,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,12 +318,17 @@ fn read_at_most(reader: &mut impl Read, byte_length: u64) -> Result<Vec<u8>> {
     Ok(read_bytes)
 }
 
+struct ExifDirectory {
+    tiff: Tiff,
+    ifd: Ifd,
+}
+
 struct Directories {
     tiff: Tiff,
     magic: Magic,
     main_ifd_offset: u32,
     main_ifd: Ifd,
-    exif_ifd: Option<Ifd>,
+    exif: Option<ExifDirectory>,
     vendor_note: Option<VendorNote>,
 }
 
@@ -329,6 +339,13 @@ impl Directories {
 }
 
 fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
+    match is_canon_cr3(source)? {
+        true => read_canon_cr3(source),
+        false => parse_tiff_based_raw(source),
+    }
+}
+
+fn parse_tiff_based_raw(source: &mut impl Source) -> Result<RawInfo> {
     let file_header = Tiff::open(source, 0)?;
     let info = parse_tiff(source, file_header)?;
     match read_embedded_jpeg_exif(source, &info)? {
@@ -339,22 +356,25 @@ fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
 
 fn parse_tiff(source: &mut impl Source, header: TiffHeader) -> Result<RawInfo> {
     let directories = read_directories(source, header)?;
-    let nikon_note = directories.nikon_note();
-    let camera_make = read_camera_make(source, &directories)?;
-    let camera = read_camera(source, &directories)?;
-    let lens = read_lens(source, &directories, camera.model.as_deref())?;
     let previews = read_previews(source, &directories)?;
+    describe(source, &directories, previews)
+}
+
+fn describe(
+    source: &mut impl Source,
+    directories: &Directories,
+    previews: Vec<Preview>,
+) -> Result<RawInfo> {
+    let camera_make = read_camera_make(source, directories)?;
+    let camera = read_camera(source, directories)?;
+    let lens = read_lens(source, directories, camera.model.as_deref())?;
     Ok(RawInfo {
-        capture_time: read_capture_time(source, &directories)?,
-        orientation: read_orientation(source, &directories)?,
-        shooting: read_shooting_data(source, &directories, lens.clone())?,
-        focus: read_focus_points(source, nikon_note)?,
-        in_camera_rating: read_nikon_in_camera_rating(
-            source,
-            &directories,
-            camera_make.as_deref(),
-        )?,
-        pixel_size: read_pixel_size(source, &directories, &previews)?,
+        capture_time: read_capture_time(source, directories)?,
+        orientation: read_orientation(source, directories)?,
+        shooting: read_shooting_data(source, directories, lens.clone())?,
+        focus: read_focus_points(source, directories.nikon_note())?,
+        in_camera_rating: read_nikon_in_camera_rating(source, directories, camera_make.as_deref())?,
+        pixel_size: read_pixel_size(source, directories, &previews)?,
         camera_make,
         camera,
         lens,
@@ -369,23 +389,28 @@ fn read_directories(source: &mut impl Source, header: TiffHeader) -> Result<Dire
         magic,
     } = header;
     let main_ifd = tiff.read_ifd(source, first_ifd_offset)?;
-    let exif_ifd = read_exif_ifd(source, tiff, &main_ifd)?;
-    let vendor_note = read_vendor_note(source, tiff, exif_ifd.as_ref())?;
+    let exif = read_exif_ifd(source, tiff, &main_ifd)?;
+    let vendor_note = read_vendor_note(source, exif.as_ref())?;
     Ok(Directories {
         tiff,
         magic,
         main_ifd_offset: first_ifd_offset,
         main_ifd,
-        exif_ifd,
+        exif,
         vendor_note,
     })
 }
 
-fn read_exif_ifd(source: &mut impl Source, tiff: Tiff, main_ifd: &Ifd) -> Result<Option<Ifd>> {
+fn read_exif_ifd(
+    source: &mut impl Source,
+    tiff: Tiff,
+    main_ifd: &Ifd,
+) -> Result<Option<ExifDirectory>> {
     let Some(exif_offset) = tiff.first_unsigned_value(source, main_ifd, tag::EXIF_IFD)? else {
         return Ok(None);
     };
-    none_if_damaged(tiff.read_ifd(source, exif_offset))
+    let exif_ifd = none_if_damaged(tiff.read_ifd(source, exif_offset))?;
+    Ok(exif_ifd.map(|ifd| ExifDirectory { tiff, ifd }))
 }
 
 fn read_embedded_jpeg_exif(source: &mut impl Source, info: &RawInfo) -> Result<Option<RawInfo>> {
@@ -417,12 +442,12 @@ fn read_camera(source: &mut impl Source, directories: &Directories) -> Result<Ca
     let Directories {
         tiff,
         main_ifd,
-        exif_ifd,
+        exif,
         ..
     } = directories;
     let model = tiff.read_text(source, main_ifd, tag::MODEL)?;
-    let exif_serial = match exif_ifd {
-        Some(exif_ifd) => tiff.read_text(source, exif_ifd, tag::BODY_SERIAL)?,
+    let exif_serial = match exif {
+        Some(exif) => exif.tiff.read_text(source, &exif.ifd, tag::BODY_SERIAL)?,
         None => None,
     };
     let serial = match (exif_serial, directories.nikon_note()) {
@@ -438,10 +463,8 @@ fn read_lens(
     directories: &Directories,
     camera_model: Option<&str>,
 ) -> Result<Option<String>> {
-    let exif_lens_model = match &directories.exif_ifd {
-        Some(exif_ifd) => directories
-            .tiff
-            .read_text(source, exif_ifd, tag::LENS_MODEL)?,
+    let exif_lens_model = match &directories.exif {
+        Some(exif) => exif.tiff.read_text(source, &exif.ifd, tag::LENS_MODEL)?,
         None => None,
     };
     if exif_lens_model.is_some() {

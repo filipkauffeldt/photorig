@@ -1,5 +1,5 @@
 use super::maker_note::VendorNote;
-use super::{Directories, Preview, PreviewFormat, olympus, panasonic, tag};
+use super::{Directories, ExifDirectory, Preview, PreviewFormat, olympus, panasonic, tag};
 use crate::Result;
 use crate::tiff::{Ifd, Magic, Source, Tiff, none_if_damaged};
 
@@ -26,12 +26,11 @@ fn read_exif_pixel_dimensions(
     source: &mut impl Source,
     directories: &Directories,
 ) -> Result<Option<(u32, u32)>> {
-    let Some(exif_ifd) = &directories.exif_ifd else {
+    let Some(ExifDirectory { tiff, ifd }) = &directories.exif else {
         return Ok(None);
     };
-    let tiff = directories.tiff;
-    let width = tiff.first_unsigned_value(source, exif_ifd, tag::PIXEL_X_DIMENSION)?;
-    let height = tiff.first_unsigned_value(source, exif_ifd, tag::PIXEL_Y_DIMENSION)?;
+    let width = tiff.first_unsigned_value(source, ifd, tag::PIXEL_X_DIMENSION)?;
+    let height = tiff.first_unsigned_value(source, ifd, tag::PIXEL_Y_DIMENSION)?;
     Ok(plausible(width.zip(height)))
 }
 
