@@ -136,7 +136,7 @@ impl State {
 
     fn put_cursor_on(&mut self, cursor: usize, selection: Selection) {
         match self.view_mode {
-            ViewMode::Compare => self.focus(cursor),
+            ViewMode::Compare { .. } => self.focus(cursor),
             ViewMode::Grid | ViewMode::Single { .. } => {
                 self.save_open_field_and_adopt(cursor, selection);
             }

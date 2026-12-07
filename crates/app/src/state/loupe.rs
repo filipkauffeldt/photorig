@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use super::{State, ViewMode, Zoom};
+use rune::Pixels;
+
+use super::{State, Zoom};
+use crate::detail_region::{PixelBounds, Region};
 use crate::loader::{LoupeRequest, LoupeResolution, LoupeTextures};
 
 const FILMSTRIP_RETAINED_THUMBNAILS: usize = 200;
@@ -14,7 +17,33 @@ enum Travel {
 pub(crate) struct LoupeImage {
     pub(crate) textures: LoupeTextures,
     pub(crate) full_size: Option<(u32, u32)>,
+    pub(crate) detail: Option<Region>,
     resolution: LoupeResolution,
+}
+
+impl LoupeImage {
+    pub(super) fn detail_requested(&self) -> Option<Region> {
+        match self.resolution {
+            LoupeResolution::Detail(region) => Some(region),
+            LoupeResolution::Screen | LoupeResolution::Full => None,
+        }
+    }
+
+    fn change_resolution(&mut self, wanted: LoupeResolution) {
+        if must_release_full_pixels(self.resolution, wanted) {
+            self.textures.full = Pixels::default();
+            self.detail = None;
+        }
+        self.resolution = wanted;
+    }
+}
+
+fn must_release_full_pixels(held: LoupeResolution, wanted: LoupeResolution) -> bool {
+    let keeps_showing_the_old_detail = matches!(
+        (held, wanted),
+        (LoupeResolution::Detail(_), LoupeResolution::Detail(_))
+    );
+    held != wanted && held != LoupeResolution::Screen && !keeps_showing_the_old_detail
 }
 
 pub(crate) struct Loupe {
@@ -77,12 +106,8 @@ impl State {
     }
 
     fn photos_wanted_by_the_loupe(&self) -> Vec<(usize, LoupeResolution)> {
-        if self.view_mode == ViewMode::Compare {
-            return self
-                .compare_panes
-                .iter()
-                .map(|&index| (index, LoupeResolution::Screen))
-                .collect();
+        if self.is_compare() {
+            return self.pane_resolutions();
         }
         let Some(position) = self.order.position_of(self.cursor) else {
             return Vec::new();
@@ -96,7 +121,7 @@ impl State {
             .collect()
     }
 
-    fn request_loupe_image(&mut self, index: usize, resolution: LoupeResolution) -> LoupeRequest {
+    fn request_loupe_image(&mut self, index: usize, wanted: LoupeResolution) -> LoupeRequest {
         let is_missing = !self.loupe.images.contains_key(&index);
         let image = self
             .loupe
@@ -105,18 +130,16 @@ impl State {
             .or_insert_with(|| LoupeImage {
                 textures: LoupeTextures::default(),
                 full_size: None,
-                resolution,
+                detail: None,
+                resolution: wanted,
             });
-        let needs_upgrade =
-            resolution == LoupeResolution::Full && image.resolution == LoupeResolution::Screen;
-        if needs_upgrade {
-            image.resolution = LoupeResolution::Full;
-        }
+        let needs_decoding = image.resolution != wanted && wanted != LoupeResolution::Screen;
+        image.change_resolution(wanted);
         LoupeRequest {
             index,
             textures: image.textures.clone(),
             resolution: image.resolution,
-            is_new: is_missing || needs_upgrade,
+            is_new: is_missing || needs_decoding,
         }
     }
 
@@ -135,6 +158,27 @@ impl State {
         }
         image.full_size = Some(size);
         self.loupe.zoom.remember_full_size(size);
+        true
+    }
+
+    pub(super) fn record_detail(
+        &mut self,
+        index: usize,
+        full_size: (u32, u32),
+        bounds: PixelBounds,
+    ) -> bool {
+        let Some(image) = self.loupe.images.get_mut(&index) else {
+            return false;
+        };
+        let decoded_for_dropped_textures = image.detail_requested().is_none()
+            || image.textures.full.size() != (bounds.width, bounds.height);
+        if decoded_for_dropped_textures {
+            return false;
+        }
+        image.full_size = Some(full_size);
+        image.detail = Some(bounds.as_region(full_size));
+        self.loupe.zoom.remember_full_size(full_size);
+        self.load_loupe_window();
         true
     }
 }

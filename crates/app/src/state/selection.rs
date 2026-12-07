@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use cull_core::ImageId;
 
-use super::{Order, State, ViewMode};
+use super::{Order, State};
 
 pub(crate) const MOST_SUMMARIZED_PHOTOS: usize = 500;
 
@@ -107,7 +107,7 @@ impl State {
     }
 
     pub(crate) fn has_several_selected(&self) -> bool {
-        self.view_mode != ViewMode::Compare && self.selection.len() > 1
+        !self.is_compare() && self.selection.len() > 1
     }
 
     pub(crate) fn has_too_many_selected_to_summarize(&self) -> bool {
@@ -149,7 +149,7 @@ impl State {
     }
 
     fn cursor_belonging_to(&self, selection: &Selection, cursor: usize) -> usize {
-        if self.view_mode == ViewMode::Compare {
+        if self.is_compare() {
             return cursor;
         }
         selection

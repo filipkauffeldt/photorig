@@ -46,7 +46,7 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
     }
 }
 
-fn pan_cursor(state: &State) -> Cursor {
+pub(super) fn pan_cursor(state: &State) -> Cursor {
     match state.loupe.zoom.is_grabbed() {
         true => Cursor::Grabbing,
         false => Cursor::Grab,
@@ -90,7 +90,7 @@ pub(super) fn photo_layers(state: &State, index: usize, area: El, width: f32, he
     }
 }
 
-fn layered_picture(
+pub(super) fn layered_picture(
     state: &State,
     index: usize,
     texture: &Pixels,

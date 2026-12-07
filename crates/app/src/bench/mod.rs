@@ -3,6 +3,7 @@ mod harness;
 mod list_changes;
 mod loupe;
 mod report;
+mod zoom_memory;
 
 use rune::Key;
 
@@ -22,6 +23,7 @@ pub(crate) fn run(options: &Options) -> Result<(), AppError> {
     report_sweep_of_every_row(&mut harness)?;
     list_changes::report(&mut harness)?;
     loupe::report(&mut harness)?;
+    zoom_memory::report(&mut harness)?;
     decode_cost::report(options)
 }
 

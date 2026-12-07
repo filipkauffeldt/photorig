@@ -172,7 +172,7 @@ fn sheet_body(state: &State, display_scale: f32) -> El {
     let photos = match state.view_mode {
         ViewMode::Grid => grid::thumbnail_grid(state),
         ViewMode::Single { zoomed } => single::single_view(state, zoomed, display_scale),
-        ViewMode::Compare => compare::compare_view(state),
+        ViewMode::Compare { .. } => compare::compare_view(state, display_scale),
     };
     let body = row().w_full().grow(1.0).min_h(0.0).child(photos);
     if !state.settings.panels.metadata || state.focused_index().is_none() {

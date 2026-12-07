@@ -13,6 +13,7 @@ use std::time::Duration;
 use cull_core::Orientation;
 use rune::Waker;
 
+use crate::detail_region::PixelBounds;
 use crate::error::{AppError, describe};
 use crate::facts::CaptureFacts;
 use crate::histogram::Histogram;
@@ -32,6 +33,11 @@ pub(crate) enum LoaderEvent {
         index: usize,
         width: u32,
         height: u32,
+    },
+    DetailDecoded {
+        index: usize,
+        full_size: (u32, u32),
+        bounds: PixelBounds,
     },
     Failed {
         index: usize,

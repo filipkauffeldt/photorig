@@ -16,6 +16,10 @@ impl QuarterTurns {
         self.0 % 2 == 1
     }
 
+    pub(crate) fn clockwise_quarters(self) -> u8 {
+        self.0 % 4
+    }
+
     pub(crate) fn clockwise_radians(self) -> f32 {
         f32::from(self.0) * FRAC_PI_2
     }

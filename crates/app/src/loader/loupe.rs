@@ -6,6 +6,7 @@ use rune::Pixels;
 
 use super::{LoaderEvent, Shared, lock};
 use crate::decode;
+use crate::detail_region::{PixelBounds, Region, cropped, pixel_bounds};
 use crate::error::{AppError, describe};
 use crate::library::Item;
 
@@ -17,10 +18,20 @@ pub(crate) struct LoupeTextures {
     pub(crate) full: Pixels,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum LoupeResolution {
     Screen,
     Full,
+    Detail(Region),
+}
+
+enum Shown {
+    Preview,
+    Full((u32, u32)),
+    Detail {
+        full_size: (u32, u32),
+        bounds: PixelBounds,
+    },
 }
 
 #[derive(Clone)]
@@ -42,6 +53,7 @@ struct Pending {
 pub(super) struct Queue {
     pending: Mutex<Pending>,
     ready: Condvar,
+    compare_decoding: Mutex<()>,
 }
 
 impl Queue {
@@ -104,16 +116,29 @@ pub(super) fn decode_into(
         return;
     };
     let outcome = match request.resolution {
-        LoupeResolution::Screen => show_screen_size(&item, &request.textures).map(|()| None),
-        LoupeResolution::Full => show_preview_then_full(&item, &request.textures, still_wanted),
+        LoupeResolution::Screen => {
+            let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
+            show_screen_size(&item, &request.textures).map(|()| Shown::Preview)
+        }
+        LoupeResolution::Full => show_preview_then_full(&item, &request.textures, still_wanted)
+            .map(|full_size| full_size.map_or(Shown::Preview, Shown::Full)),
+        LoupeResolution::Detail(region) => {
+            let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
+            show_detail(&item, &request.textures, &region)
+        }
     };
     match outcome {
-        Ok(Some((width, height))) => shared.publish(LoaderEvent::FullDecoded {
+        Ok(Shown::Full((width, height))) => shared.publish(LoaderEvent::FullDecoded {
             index,
             width,
             height,
         }),
-        Ok(None) => shared.publish(LoaderEvent::PictureShapeChanged),
+        Ok(Shown::Detail { full_size, bounds }) => shared.publish(LoaderEvent::DetailDecoded {
+            index,
+            full_size,
+            bounds,
+        }),
+        Ok(Shown::Preview) => shared.publish(LoaderEvent::PictureShapeChanged),
         Err(error) => shared.publish(LoaderEvent::Failed {
             index,
             reason: describe(&error),
@@ -157,6 +182,24 @@ fn show_preview_then_full(
         .set(screen.width, screen.height, screen.pixels);
     textures.full.set(full.width, full.height, full.pixels);
     Ok(Some(full_size))
+}
+
+fn show_detail(item: &Item, textures: &LoupeTextures, region: &Region) -> Result<Shown, AppError> {
+    let full = item.full()?;
+    if textures.screen.size().0 == 0 {
+        let screen = decode::scaled_copy(&full, SCREEN_EDGE)?;
+        textures
+            .screen
+            .set(screen.width, screen.height, screen.pixels);
+    }
+    let full_size = (full.width, full.height);
+    let bounds = pixel_bounds(region, full_size);
+    let detail = cropped(&full, bounds);
+    drop(full);
+    textures
+        .full
+        .set(detail.width, detail.height, detail.pixels);
+    Ok(Shown::Detail { full_size, bounds })
 }
 
 #[cfg(test)]
