@@ -17,8 +17,9 @@ use crate::send::{
     format_log_line, plan_files, result_of,
 };
 use crate::settings::PairFile;
-use crate::state::{ConnectionTest, Overlay, QueuedUpload, UploadMark};
+use crate::state::{ConnectionTest, Overlay, QueuedUpload};
 use crate::upload::connection_test::{TestOutcome, failure_problem, run_connection_test};
+use crate::upload::marks_file::KeptMark;
 use crate::upload::work::{
     ExportEntry, ExportRequest, PrepareUpload, UploadTarget, WorkNotice, fields_of, run_export,
 };
@@ -46,7 +47,7 @@ impl State {
             WorkNotice::Prepared(prepared) => {
                 let photo = prepared.photo.clone();
                 self.uploads.enqueue_prepared(*prepared);
-                self.uploads.set_mark(photo, UploadMark::Sending);
+                self.uploads.mark_sending(photo);
             }
             WorkNotice::PrepareFailed {
                 photo,
@@ -58,7 +59,7 @@ impl State {
                 if let Some(job) = reuse {
                     self.uploads.fail_while_waiting(job, &reason);
                 }
-                self.uploads.set_mark(photo, UploadMark::Failed);
+                (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
                 self.show_failure(upload_failure(&file_name, &reason));
                 self.write_upload_log_line(
                     target.log_folder.as_deref(),
@@ -92,11 +93,11 @@ impl State {
         let (job, outcome) = match event {
             UploadEvent::Succeeded { job, .. } => {
                 self.uploads.save_the_copy_of_a_sent_file(*job);
-                (*job, Some(UploadMark::Sent))
+                (*job, Some(KeptMark::Sent))
             }
             UploadEvent::Skipped { job, .. } => {
                 self.uploads.forget_the_copy_of_a_skipped_file(*job);
-                (*job, Some(UploadMark::Sent))
+                (*job, Some(KeptMark::Sent))
             }
             UploadEvent::Failed {
                 job, trust_problem, ..
@@ -104,21 +105,17 @@ impl State {
                 if trust_problem.is_some() {
                     self.review_the_destination_of(*job);
                 }
-                (*job, Some(UploadMark::Failed))
+                (*job, Some(KeptMark::Failed))
             }
             UploadEvent::Canceled { job, .. } => (*job, None),
             _ => return,
         };
-        if outcome.is_none() {
-            self.clear_sending_mark_of(job);
+        match outcome {
+            None => self.clear_sending_mark_of(job),
+            Some(outcome) => self.uploads.record_the_send_of(job, outcome),
         }
-        if let Some(mark) = outcome
-            && let Some(photo) = self.uploads.photo_of(job)
-        {
-            self.uploads.set_mark(photo, mark);
-            if mark == UploadMark::Sent {
-                self.uploads.record_sent(job);
-            }
+        if outcome == Some(KeptMark::Sent) {
+            self.uploads.record_sent(job);
         }
     }
 
@@ -304,7 +301,8 @@ impl State {
             reuse: None,
         };
         if let Err(reason) = self.uploads.prepare(request) {
-            self.uploads.set_mark(photo.to_owned(), UploadMark::Failed);
+            let destination = &send.target.destination_name;
+            (self.uploads).record_send(photo.to_owned(), KeptMark::Failed, destination);
             self.show_failure(upload_failure(&file_name, &reason));
         }
     }
@@ -331,7 +329,7 @@ impl State {
             log_folder: send.target.log_folder.clone(),
             copy_folder,
         });
-        self.uploads.set_mark(photo.to_owned(), UploadMark::Sending);
+        self.uploads.mark_sending(photo.to_owned());
     }
 
     fn remember_next_sequence(&mut self, destination_name: &str, first: u32, sent: usize) {
@@ -607,7 +605,7 @@ impl State {
             return;
         }
         if let Some(photo) = self.uploads.photo_of(job) {
-            self.uploads.set_mark(photo, UploadMark::Sending);
+            self.uploads.mark_sending(photo);
         }
     }
 }

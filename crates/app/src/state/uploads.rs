@@ -10,7 +10,9 @@ use rune::Waker;
 
 use crate::file_ops::MovedFile;
 use crate::send::{PlannedFile, restore_planned_file, save_planned_file};
-use crate::upload::marks_file::{KeptMark, MarkChange, MarksJournal, ReplayedMarks};
+use crate::upload::marks_file::{
+    DestinationNames, KeptMark, MarkChange, MarksJournal, ReplayedMarks, SendAttempt, SendDetails,
+};
 use crate::upload::queue_file::{
     self, KEPT_SENT_RECORDS, QueueFile, QueueFileError, SavedDestination, SavedJob, SavedPhase,
     SentRecord,
@@ -27,6 +29,38 @@ pub(crate) enum UploadMark {
     Sending,
     Sent,
     Failed,
+}
+
+#[derive(Default)]
+struct PhotoUploads {
+    sends_oldest_first: Vec<SendAttempt>,
+    sending: bool,
+}
+
+impl PhotoUploads {
+    fn shown_mark(&self) -> Option<UploadMark> {
+        if self.was_ever_sent() {
+            return Some(UploadMark::Sent);
+        }
+        if self.sending {
+            return Some(UploadMark::Sending);
+        }
+        self.sends_oldest_first.last().map(|_| UploadMark::Failed)
+    }
+
+    fn was_ever_sent(&self) -> bool {
+        (self.sends_oldest_first.iter()).any(|attempt| attempt.outcome == KeptMark::Sent)
+    }
+
+    fn has_sends(&self) -> bool {
+        !self.sends_oldest_first.is_empty()
+    }
+
+    fn add_send(&mut self, attempt: SendAttempt) {
+        self.sends_oldest_first.reserve_exact(1);
+        self.sends_oldest_first.push(attempt);
+        self.sending = false;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +176,8 @@ pub(crate) struct Uploads {
     recipes: HashMap<JobId, Recipe>,
     temporary_files: HashMap<JobId, PathBuf>,
     pending_copies: HashMap<JobId, PendingCopy>,
-    marks: HashMap<PathBuf, UploadMark>,
+    marks: HashMap<PathBuf, PhotoUploads>,
+    destination_names: DestinationNames,
     marks_journal: Option<MarksJournal>,
     marks_came_from_a_file: bool,
     sent: VecDeque<SentRecord>,
@@ -167,6 +202,7 @@ impl Uploads {
             temporary_files: HashMap::new(),
             pending_copies: HashMap::new(),
             marks: HashMap::new(),
+            destination_names: DestinationNames::default(),
             marks_journal: None,
             marks_came_from_a_file: false,
             sent: VecDeque::new(),
@@ -389,7 +425,12 @@ impl Uploads {
     }
 
     pub(crate) fn mark_of(&self, photo: &Path) -> Option<UploadMark> {
-        self.marks.get(photo).copied()
+        self.marks.get(photo).and_then(PhotoUploads::shown_mark)
+    }
+
+    pub(crate) fn sends_newest_first(&self, photo: &Path) -> impl Iterator<Item = &SendAttempt> {
+        (self.marks.get(photo).into_iter())
+            .flat_map(|uploads| uploads.sends_oldest_first.iter().rev())
     }
 
     pub(crate) fn photo_of(&self, job: JobId) -> Option<PathBuf> {
@@ -404,24 +445,65 @@ impl Uploads {
     }
 
     pub(crate) fn clear_sending_mark(&mut self, photo: &Path) {
-        if self.marks.get(photo) == Some(&UploadMark::Sending) {
-            self.take_mark(photo);
+        let Some(uploads) = self.marks.get_mut(photo) else {
+            return;
+        };
+        uploads.sending = false;
+        if !uploads.has_sends() {
+            self.marks.remove(photo);
         }
     }
 
     pub(crate) fn set_mark(&mut self, photo: PathBuf, mark: UploadMark) {
-        if self.marks.get(&photo) != Some(&UploadMark::Sent) {
-            self.put_mark(photo, mark);
+        match mark {
+            UploadMark::Sending => self.mark_sending(photo),
+            UploadMark::Sent => self.add_send(photo, attempt_without_details(KeptMark::Sent)),
+            UploadMark::Failed => self.add_send(photo, attempt_without_details(KeptMark::Failed)),
         }
+    }
+
+    pub(crate) fn mark_sending(&mut self, photo: PathBuf) {
+        self.marks.entry(photo).or_default().sending = true;
+    }
+
+    pub(crate) fn record_send(&mut self, photo: PathBuf, outcome: KeptMark, destination: &str) {
+        let details = SendDetails {
+            finished_at: now_to_the_second(),
+            destination: self.destination_names.share(destination),
+        };
+        self.add_send(
+            photo,
+            SendAttempt {
+                outcome,
+                details: Some(details),
+            },
+        );
+    }
+
+    pub(crate) fn record_the_send_of(&mut self, job: JobId, outcome: KeptMark) {
+        let Some(upload) = self.recipes.get(&job).map(|recipe| &recipe.upload) else {
+            return;
+        };
+        let (photo, destination) = (upload.photo.clone(), upload.destination_name.clone());
+        self.record_send(photo, outcome, &destination);
+    }
+
+    pub(crate) fn add_send(&mut self, photo: PathBuf, attempt: SendAttempt) {
+        self.journal(MarkChange {
+            photo: photo.clone(),
+            attempt: Some(attempt.clone()),
+        });
+        self.marks.entry(photo).or_default().add_send(attempt);
     }
 
     pub(crate) fn keep_marks_in(&mut self, journal: MarksJournal, saved: Option<ReplayedMarks>) {
         if let Some(saved) = saved {
             self.marks_came_from_a_file = true;
-            for (photo, mark) in &saved.oldest_first {
-                self.marks.insert(photo.clone(), upload_mark_of(*mark));
+            for (photo, attempt) in &saved.oldest_first {
+                let uploads = self.marks.entry(photo.clone()).or_default();
+                uploads.add_send(attempt.clone());
             }
-            if saved.needs_compacting {
+            if saved.needs_rewriting {
                 journal.rewrite(saved.oldest_first);
             }
         }
@@ -430,8 +512,9 @@ impl Uploads {
 
     pub(crate) fn carry_marks_along(&mut self, moves: &[MovedFile]) {
         for moved in moves {
-            if let Some(mark) = self.take_mark(&moved.from) {
-                self.put_mark(moved.to.clone(), mark);
+            if let Some(uploads) = self.take_marks(&moved.from) {
+                self.take_marks(&moved.to);
+                self.put_marks(moved.to.clone(), uploads);
             }
         }
     }
@@ -442,45 +525,45 @@ impl Uploads {
         is_listed: impl Fn(&Path) -> bool,
     ) {
         let gone: Vec<PathBuf> = (self.marks.iter())
-            .filter(|(photo, mark)| {
-                kept_mark_of(**mark).is_some() && photo.parent() == Some(folder)
-            })
+            .filter(|(photo, uploads)| uploads.has_sends() && photo.parent() == Some(folder))
             .map(|(photo, _)| photo)
             .filter(|photo| !is_listed(photo) && !photo.exists())
             .cloned()
             .collect();
         for photo in gone {
-            self.take_mark(&photo);
+            self.take_marks(&photo);
         }
     }
 
-    fn put_mark(&mut self, photo: PathBuf, mark: UploadMark) {
-        let before = self.marks.insert(photo.clone(), mark);
-        self.journal_if_kept_mark_changed(photo, before, Some(mark));
-    }
-
-    fn take_mark(&mut self, photo: &Path) -> Option<UploadMark> {
-        let before = self.marks.remove(photo);
-        self.journal_if_kept_mark_changed(photo.to_owned(), before, None);
-        before
-    }
-
-    fn journal_if_kept_mark_changed(
-        &self,
-        photo: PathBuf,
-        before: Option<UploadMark>,
-        after: Option<UploadMark>,
-    ) {
-        let kept_after = after.and_then(kept_mark_of);
-        if before.and_then(kept_mark_of) == kept_after {
-            return;
-        }
-        if let Some(journal) = &self.marks_journal {
-            journal.record(MarkChange {
-                photo,
-                mark: kept_after,
+    fn put_marks(&mut self, photo: PathBuf, uploads: PhotoUploads) {
+        for attempt in &uploads.sends_oldest_first {
+            self.journal(MarkChange {
+                photo: photo.clone(),
+                attempt: Some(attempt.clone()),
             });
         }
+        self.marks.insert(photo, uploads);
+    }
+
+    fn take_marks(&mut self, photo: &Path) -> Option<PhotoUploads> {
+        let taken = self.marks.remove(photo)?;
+        if taken.has_sends() {
+            self.journal(MarkChange {
+                photo: photo.to_owned(),
+                attempt: None,
+            });
+        }
+        Some(taken)
+    }
+
+    fn journal(&self, change: MarkChange) {
+        if let Some(journal) = &self.marks_journal {
+            journal.record(change);
+        }
+    }
+
+    fn has_sends(&self, photo: &Path) -> bool {
+        self.marks.get(photo).is_some_and(PhotoUploads::has_sends)
     }
 
     pub(crate) fn forget_temporary_file(&mut self, job: JobId) {
@@ -622,7 +705,9 @@ impl Uploads {
                 .map(|record| record.photo.clone())
                 .collect();
             for photo in sent_photos {
-                self.put_mark(photo, UploadMark::Sent);
+                if !self.has_sends(&photo) {
+                    self.add_send(photo, attempt_without_details(KeptMark::Sent));
+                }
             }
         }
     }
@@ -659,7 +744,14 @@ impl Uploads {
         failure: Option<String>,
         attempts: u32,
     ) {
-        self.put_mark(upload.photo.clone(), UploadMark::Failed);
+        self.clear_sending_mark(&upload.photo);
+        if !self.has_sends(&upload.photo) {
+            self.record_send(
+                upload.photo.clone(),
+                KeptMark::Failed,
+                &upload.destination_name,
+            );
+        }
         self.queue.restore_failed(job_id, upload.job.clone());
         self.register(job_id, upload, UploadPhase::Failed, failure, attempts);
     }
@@ -670,7 +762,7 @@ impl Uploads {
             self.restore_as_failed(job_id, upload, failure, attempts);
             return;
         }
-        self.set_mark(upload.photo.clone(), UploadMark::Sending);
+        self.mark_sending(upload.photo.clone());
         self.register(job_id, upload, UploadPhase::Queued, None, attempts);
         let recipe = &self.recipes[&job_id];
         match recipe.needs_preparing() {
@@ -701,19 +793,16 @@ impl Uploads {
     }
 }
 
-fn kept_mark_of(mark: UploadMark) -> Option<KeptMark> {
-    match mark {
-        UploadMark::Sent => Some(KeptMark::Sent),
-        UploadMark::Failed => Some(KeptMark::Failed),
-        UploadMark::Sending => None,
+fn attempt_without_details(outcome: KeptMark) -> SendAttempt {
+    SendAttempt {
+        outcome,
+        details: None,
     }
 }
 
-fn upload_mark_of(mark: KeptMark) -> UploadMark {
-    match mark {
-        KeptMark::Sent => UploadMark::Sent,
-        KeptMark::Failed => UploadMark::Failed,
-    }
+fn now_to_the_second() -> chrono::DateTime<chrono::Utc> {
+    let now = chrono::Utc::now();
+    chrono::DateTime::from_timestamp(now.timestamp(), 0).unwrap_or(now)
 }
 
 fn saved_phase_of(phase: UploadPhase) -> Option<SavedPhase> {
@@ -798,17 +887,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sending_the_same_photo_twice_keeps_one_record() {
-        let mut uploads = Uploads::new();
-        uploads.restore(
-            QueueFile::new(Vec::new(), vec![sent_record(1), sent_record(2)]),
-            &no_codes(),
-        );
-        let job = uploads.enqueue(QueuedUpload::an_untouched_file(
-            PathBuf::from("/photos/1.NEF"),
+    fn queued_send_of(photo: &str, destination_name: &str) -> QueuedUpload {
+        QueuedUpload::an_untouched_file(
+            PathBuf::from(photo),
             UploadJob {
-                local_path: PathBuf::from("/photos/1.NEF"),
+                local_path: PathBuf::from(photo),
                 destination: cull_transfer::ResolvedDestination {
                     protocol: cull_transfer::Protocol::Ftp,
                     host: "127.0.0.1".into(),
@@ -825,8 +908,97 @@ mod tests {
                 if_exists: Default::default(),
             },
             "1.NEF",
-            "agency",
-        ));
+            destination_name,
+        )
+    }
+
+    fn outcomes_newest_first(uploads: &Uploads, photo: &str) -> Vec<KeptMark> {
+        (uploads.sends_newest_first(Path::new(photo)))
+            .map(|attempt| attempt.outcome)
+            .collect()
+    }
+
+    #[test]
+    fn a_finished_job_records_when_and_where_it_went() {
+        let mut uploads = Uploads::new();
+        let before = now_to_the_second();
+        let job = uploads.enqueue(queued_send_of("/photos/1.NEF", "TT Bild FTP"));
+
+        uploads.record_the_send_of(job, KeptMark::Sent);
+
+        let sends: Vec<&SendAttempt> = uploads
+            .sends_newest_first(Path::new("/photos/1.NEF"))
+            .collect();
+        let [send] = sends.as_slice() else {
+            panic!("one send, not {sends:?}");
+        };
+        let details = send.details.as_ref().expect("a real send has details");
+        assert_eq!(details.destination.as_ref(), "TT Bild FTP");
+        assert!(details.finished_at >= before && details.finished_at <= chrono::Utc::now());
+    }
+
+    #[test]
+    fn every_send_of_a_photo_is_kept_newest_first_and_one_success_keeps_it_sent() {
+        let mut uploads = Uploads::new();
+        let first = uploads.enqueue(queued_send_of("/photos/1.NEF", "Club Dropbox"));
+        let second = uploads.enqueue(queued_send_of("/photos/1.NEF", "TT Bild FTP"));
+
+        uploads.record_the_send_of(first, KeptMark::Sent);
+        uploads.record_the_send_of(second, KeptMark::Failed);
+
+        assert_eq!(
+            outcomes_newest_first(&uploads, "/photos/1.NEF"),
+            [KeptMark::Failed, KeptMark::Sent]
+        );
+        assert_eq!(
+            uploads.mark_of(Path::new("/photos/1.NEF")),
+            Some(UploadMark::Sent)
+        );
+    }
+
+    #[test]
+    fn a_canceled_retry_of_a_failed_photo_leaves_it_failed() {
+        let mut uploads = Uploads::new();
+        let photo = PathBuf::from("/photos/1.NEF");
+        uploads.record_send(photo.clone(), KeptMark::Failed, "agency");
+        uploads.mark_sending(photo.clone());
+        assert_eq!(uploads.mark_of(&photo), Some(UploadMark::Sending));
+
+        uploads.clear_sending_mark(&photo);
+
+        assert_eq!(uploads.mark_of(&photo), Some(UploadMark::Failed));
+        assert_eq!(
+            outcomes_newest_first(&uploads, "/photos/1.NEF"),
+            [KeptMark::Failed]
+        );
+    }
+
+    #[test]
+    fn a_moved_photo_takes_every_send_along() {
+        let mut uploads = Uploads::new();
+        uploads.record_send(PathBuf::from("/a/1.NEF"), KeptMark::Sent, "Club Dropbox");
+        uploads.record_send(PathBuf::from("/a/1.NEF"), KeptMark::Failed, "TT Bild FTP");
+
+        uploads.carry_marks_along(&[MovedFile {
+            from: PathBuf::from("/a/1.NEF"),
+            to: PathBuf::from("/b/1.NEF"),
+        }]);
+
+        assert_eq!(outcomes_newest_first(&uploads, "/a/1.NEF"), []);
+        assert_eq!(
+            outcomes_newest_first(&uploads, "/b/1.NEF"),
+            [KeptMark::Failed, KeptMark::Sent]
+        );
+    }
+
+    #[test]
+    fn sending_the_same_photo_twice_keeps_one_record() {
+        let mut uploads = Uploads::new();
+        uploads.restore(
+            QueueFile::new(Vec::new(), vec![sent_record(1), sent_record(2)]),
+            &no_codes(),
+        );
+        let job = uploads.enqueue(queued_send_of("/photos/1.NEF", "agency"));
 
         uploads.record_sent(job);
 
