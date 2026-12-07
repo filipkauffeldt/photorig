@@ -1,0 +1,115 @@
+use crate::tiff::{Source, Tiff, TiffHeader};
+use crate::{Error, Result};
+
+const START_OF_IMAGE: [u8; 2] = [0xFF, 0xD8];
+const MARKER_PREFIX: u8 = 0xFF;
+const END_OF_IMAGE: u8 = 0xD9;
+const START_OF_SCAN: u8 = 0xDA;
+const APP1: u8 = 0xE1;
+const EXIF_SIGNATURE: &[u8; 6] = b"Exif\0\0";
+const NOT_A_VIEWABLE_JPEG: Error = Error::Corrupt("not a viewable JPEG");
+
+struct Segment {
+    start: u64,
+    marker: u8,
+    length: u64,
+}
+
+impl Segment {
+    fn payload_start(&self) -> u64 {
+        self.start + 4
+    }
+
+    fn end(&self) -> u64 {
+        self.start + 2 + self.length
+    }
+}
+
+pub(super) fn read_jpeg_frame_size(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+) -> Result<(u32, u32)> {
+    let first_segment = first_segment_after_start_of_image(source, jpeg_start)?;
+    let jpeg_end = jpeg_start + byte_length;
+    let frame = find_segment(source, first_segment, jpeg_end, is_viewable_frame_marker)?
+        .ok_or(NOT_A_VIEWABLE_JPEG)?;
+    read_frame_header_size(source, &frame)
+}
+
+pub(super) fn open_exif_in_jpeg(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+) -> Result<Option<TiffHeader>> {
+    let mut search_start = first_segment_after_start_of_image(source, jpeg_start)?;
+    let jpeg_end = jpeg_start + byte_length;
+    while let Some(app1) = find_segment(source, search_start, jpeg_end, |marker| marker == APP1)? {
+        if holds_exif(source, &app1)? {
+            let tiff_start = app1.payload_start() + EXIF_SIGNATURE.len() as u64;
+            return Tiff::open(source, tiff_start).map(Some);
+        }
+        search_start = app1.end();
+    }
+    Ok(None)
+}
+
+fn holds_exif(source: &mut impl Source, app1: &Segment) -> Result<bool> {
+    let mut signature = [0; EXIF_SIGNATURE.len()];
+    source.read_at(app1.payload_start(), &mut signature)?;
+    Ok(&signature == EXIF_SIGNATURE)
+}
+
+fn find_segment(
+    source: &mut impl Source,
+    first_segment_start: u64,
+    jpeg_end: u64,
+    is_wanted: impl Fn(u8) -> bool,
+) -> Result<Option<Segment>> {
+    let mut segment_start = first_segment_start;
+    while segment_start + 4 <= jpeg_end {
+        let mut segment_header = [0; 4];
+        source.read_at(segment_start, &mut segment_header)?;
+        let [prefix, marker, length_high, length_low] = segment_header;
+        if prefix != MARKER_PREFIX {
+            return Err(NOT_A_VIEWABLE_JPEG);
+        }
+        let segment = Segment {
+            start: segment_start,
+            marker,
+            length: u64::from(u16::from_be_bytes([length_high, length_low])),
+        };
+        match segment.marker {
+            MARKER_PREFIX => segment_start += 1,
+            marker if is_wanted(marker) => return Ok(Some(segment)),
+            START_OF_SCAN | END_OF_IMAGE => return Ok(None),
+            _ => segment_start = segment.end(),
+        }
+    }
+    Ok(None)
+}
+
+fn first_segment_after_start_of_image(source: &mut impl Source, jpeg_start: u64) -> Result<u64> {
+    let mut first_bytes = [0; 2];
+    source.read_at(jpeg_start, &mut first_bytes)?;
+    if first_bytes != START_OF_IMAGE {
+        return Err(NOT_A_VIEWABLE_JPEG);
+    }
+    Ok(jpeg_start + START_OF_IMAGE.len() as u64)
+}
+
+fn is_viewable_frame_marker(marker: u8) -> bool {
+    matches!(marker, 0xC0..=0xC2)
+}
+
+fn read_frame_header_size(source: &mut impl Source, frame: &Segment) -> Result<(u32, u32)> {
+    let mut frame_header = [0; 5];
+    source.read_at(frame.payload_start(), &mut frame_header)?;
+    let [_precision, height_high, height_low, width_high, width_low] = frame_header;
+    let width = u32::from(u16::from_be_bytes([width_high, width_low]));
+    let height = u32::from(u16::from_be_bytes([height_high, height_low]));
+    if width == 0 || height == 0 {
+        return Err(NOT_A_VIEWABLE_JPEG);
+    }
+    Ok((width, height))
+}

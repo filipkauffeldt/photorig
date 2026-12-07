@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use cull_core::{ImageId, Rating};
 
+use chrono::NaiveDate;
+
 use super::*;
 use crate::encode_jpeg;
 use crate::tiff::ByteOrder::{self, Big, Little};
@@ -19,6 +21,12 @@ enum TagValue {
     Undefined(Vec<u8>),
     Rational(Vec<(u32, u32)>),
     SignedRational(Vec<(i32, i32)>),
+    IfdPointer(u32),
+    Stored {
+        value_type: u16,
+        count: u32,
+        offset: u32,
+    },
 }
 
 struct TiffWriter {
@@ -28,18 +36,28 @@ struct TiffWriter {
 
 impl TiffWriter {
     fn new(byte_order: ByteOrder) -> Self {
-        let mut writer = Self {
+        Self::with_magic(byte_order, 42)
+    }
+
+    fn with_magic(byte_order: ByteOrder, magic: u16) -> Self {
+        let mut writer = Self::with_prefix(
             byte_order,
-            bytes: Vec::new(),
-        };
-        writer.bytes.extend_from_slice(match byte_order {
-            Little => b"II",
-            Big => b"MM",
-        });
-        let magic = writer.u16_bytes(42);
+            match byte_order {
+                Little => b"II",
+                Big => b"MM",
+            },
+        );
+        let magic = writer.u16_bytes(magic);
         writer.bytes.extend_from_slice(&magic);
         writer.bytes.extend_from_slice(&[0; 4]);
         writer
+    }
+
+    fn with_prefix(byte_order: ByteOrder, prefix: &[u8]) -> Self {
+        Self {
+            byte_order,
+            bytes: prefix.to_vec(),
+        }
     }
 
     fn u16_bytes(&self, value: u16) -> [u8; 2] {
@@ -60,6 +78,28 @@ impl TiffWriter {
         let offset = self.bytes.len() as u32;
         self.bytes.extend_from_slice(appended);
         offset
+    }
+
+    fn reserve_inline_ifd(&mut self, tag_count: usize) -> u32 {
+        self.append(&vec![0; 2 + tag_count * 12 + 4])
+    }
+
+    fn fill_inline_ifd(&mut self, ifd_offset: u32, tags: Vec<(u16, TagValue)>) {
+        let reserved_length = 2 + tags.len() * 12 + 4;
+        let ifd_bytes = Self::inline_ifd_bytes(self.byte_order, tags);
+        assert_eq!(
+            ifd_bytes.len(),
+            reserved_length,
+            "only inline values fit a reserved IFD"
+        );
+        let start = ifd_offset as usize;
+        self.bytes[start..start + reserved_length].copy_from_slice(&ifd_bytes);
+    }
+
+    fn inline_ifd_bytes(byte_order: ByteOrder, tags: Vec<(u16, TagValue)>) -> Vec<u8> {
+        let mut scratch = Self::with_prefix(byte_order, &[]);
+        scratch.append_ifd(tags, 0);
+        scratch.bytes
     }
 
     fn append_ifd(&mut self, mut tags: Vec<(u16, TagValue)>, next_ifd_offset: u32) -> u32 {
@@ -107,6 +147,16 @@ impl TiffWriter {
                     .collect(),
             ),
             TagValue::Ascii(text) => (2, text.len() + 1, [text.as_bytes(), &[0]].concat()),
+            TagValue::IfdPointer(offset) => (13, 1, self.u32_bytes(*offset).to_vec()),
+            TagValue::Stored {
+                value_type,
+                count,
+                offset,
+            } => (
+                *value_type,
+                *count as usize,
+                self.u32_bytes(*offset).to_vec(),
+            ),
             TagValue::Undefined(raw) => (7, raw.len(), raw.clone()),
             TagValue::Rational(pairs) => (
                 5,
@@ -133,6 +183,10 @@ impl TiffWriter {
                     .collect(),
             ),
         }
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.bytes
     }
 
     fn finish(mut self, first_ifd_offset: u32) -> Vec<u8> {
@@ -240,6 +294,7 @@ impl SyntheticNef {
         let full_ifd = writer.append_ifd(jpeg_tags(full_offset, &full_jpeg), 0);
 
         let mut main_tags = vec![
+            (tag::MAKE, TagValue::Ascii("NIKON CORPORATION")),
             (tag::MODEL, TagValue::Ascii("NIKON D750")),
             (tag::ORIENTATION, TagValue::Short(vec![self.orientation])),
             (tag::IMAGE_WIDTH, TagValue::Long(vec![16])),
@@ -276,7 +331,7 @@ fn capture_time_on_fixture_day(
         .unwrap()
 }
 
-fn kinds_and_sizes(info: &NefInfo) -> Vec<(PreviewKind, u32, u32)> {
+fn kinds_and_sizes(info: &RawInfo) -> Vec<(PreviewKind, u32, u32)> {
     info.previews
         .iter()
         .map(|preview| (preview.kind, preview.width, preview.height))
@@ -294,7 +349,7 @@ fn reads_every_combination_of_byte_orders() {
                 ..Default::default()
             }
             .build();
-            let info = NefInfo::from_bytes(&file_bytes).unwrap();
+            let info = RawInfo::from_bytes(&file_bytes).unwrap();
             assert_eq!(
                 info.capture_time,
                 Some(capture_time_on_fixture_day(18, 13, 16, 310))
@@ -318,7 +373,7 @@ fn reads_every_combination_of_byte_orders() {
                     solid_jpeg(preview.width, preview.height)
                 );
             }
-            let info_from_reader = NefInfo::from_reader(&mut Cursor::new(&file_bytes)).unwrap();
+            let info_from_reader = RawInfo::from_reader(&mut Cursor::new(&file_bytes)).unwrap();
             assert_eq!(info_from_reader, info);
         }
     }
@@ -326,7 +381,7 @@ fn reads_every_combination_of_byte_orders() {
 
 #[test]
 fn picks_the_smallest_preview_that_is_big_enough() {
-    let info = NefInfo::from_bytes(&SyntheticNef::default().build()).unwrap();
+    let info = RawInfo::from_bytes(&SyntheticNef::default().build()).unwrap();
     let chosen_width = |long_edge| info.preview_for(long_edge).unwrap().width;
     assert_eq!(chosen_width(100), 320);
     assert_eq!(chosen_width(320), 320);
@@ -338,7 +393,7 @@ fn picks_the_smallest_preview_that_is_big_enough() {
 #[test]
 fn falls_back_to_the_uncompressed_thumbnail_when_no_jpeg_exists() {
     let file_bytes = SyntheticNef::default().build();
-    let mut info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let mut info = RawInfo::from_bytes(&file_bytes).unwrap();
     info.previews
         .retain(|preview| preview.format == PreviewFormat::UncompressedRgb);
     assert!(info.full_jpeg().is_none());
@@ -358,17 +413,17 @@ fn renders_upright_from_bytes_and_from_a_file() {
     let nef_path = temporary_directory.path().join("DSC_0001.NEF");
     std::fs::write(&nef_path, &file_bytes).unwrap();
 
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
     let from_bytes = render_from_bytes(&info, &file_bytes, 320).unwrap();
     assert_eq!((from_bytes.width, from_bytes.height), (212, 320));
-    let from_file = NefFile::open(&nef_path).unwrap().render(320).unwrap();
+    let from_file = RawFile::open(&nef_path).unwrap().render(320).unwrap();
     assert_eq!(from_file, from_bytes);
 }
 
 #[test]
 fn falls_back_to_another_preview_when_the_best_one_is_damaged() {
     let mut file_bytes = SyntheticNef::default().build();
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
     let best = *info.preview_for(320).unwrap();
     let best_start = best.file_offset as usize;
     file_bytes[best_start..best_start + best.byte_length as usize].fill(0);
@@ -383,27 +438,8 @@ fn takes_the_serial_from_the_maker_note_when_exif_lacks_it() {
         ..Default::default()
     }
     .build();
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
     assert_eq!(info.camera.serial.as_deref(), Some("NO= 3009999"));
-}
-
-#[test]
-fn keeps_subseconds_and_ignores_unset_camera_clocks() {
-    let date_time = "2026:10:03 18:13:16";
-    let at_milliseconds = |millisecond| Some(capture_time_on_fixture_day(18, 13, 16, millisecond));
-    assert_eq!(parse_capture_time(date_time, None), at_milliseconds(0));
-    assert_eq!(parse_capture_time(date_time, Some("")), at_milliseconds(0));
-    assert_eq!(
-        parse_capture_time(date_time, Some("05")),
-        at_milliseconds(50)
-    );
-    assert_eq!(
-        parse_capture_time(date_time, Some("7 ")),
-        at_milliseconds(700)
-    );
-    assert_eq!(parse_capture_time("    :  :     :  :  ", Some("31")), None);
-    assert_eq!(parse_capture_time("0000:00:00 00:00:00", None), None);
-    assert_eq!(parse_capture_time("", None), None);
 }
 
 #[test]
@@ -433,7 +469,7 @@ fn follows_chained_and_nested_sub_ifds_and_survives_loops() {
         writer.bytes[next_pointer_start..next_pointer_start + 4]
             .copy_from_slice(&pointer_back_to_main);
 
-        let info = NefInfo::from_bytes(&writer.finish(main_ifd)).unwrap();
+        let info = RawInfo::from_bytes(&writer.finish(main_ifd)).unwrap();
         let widths: Vec<u32> = info.previews.iter().map(|preview| preview.width).collect();
         assert_eq!(widths, [64, 96, 128]);
     }
@@ -469,7 +505,7 @@ fn reads_only_a_small_part_of_a_file() {
         contents: Cursor::new(file_bytes),
         bytes_read: 0,
     };
-    let info = NefInfo::from_reader(&mut reader).unwrap();
+    let info = RawInfo::from_reader(&mut reader).unwrap();
     let thumbnail = info.preview_for(320).unwrap();
     thumbnail.read(&mut reader).unwrap();
     assert!(
@@ -504,7 +540,7 @@ fn reports_io_errors_instead_of_treating_them_as_missing_tags() {
     }
     .build();
     let mut reader = ReaderFailingAfterTheFirstPage(Cursor::new(file_bytes));
-    let result = NefInfo::from_reader(&mut reader);
+    let result = RawInfo::from_reader(&mut reader);
     assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
 }
 
@@ -517,14 +553,14 @@ fn rejects_files_that_are_not_tiff() {
         b"II\x2b\0\x08\0\0\0",
     ] {
         assert!(matches!(
-            NefInfo::from_bytes(file_bytes),
+            RawInfo::from_bytes(file_bytes),
             Err(Error::NotTiff)
         ));
     }
 }
 
 fn parse_and_render_ignoring_errors(file_bytes: &[u8]) {
-    if let Ok(info) = NefInfo::from_bytes(file_bytes) {
+    if let Ok(info) = RawInfo::from_bytes(file_bytes) {
         assert!(
             info.previews
                 .iter()
@@ -532,7 +568,7 @@ fn parse_and_render_ignoring_errors(file_bytes: &[u8]) {
         );
         let _ = render_from_bytes(&info, file_bytes, 64);
     }
-    let _ = NefInfo::from_reader(&mut Cursor::new(file_bytes));
+    let _ = RawInfo::from_reader(&mut Cursor::new(file_bytes));
 }
 
 fn xorshift_below(state: &mut u64, limit: usize) -> usize {
@@ -565,7 +601,7 @@ fn never_panics_on_truncated_or_corrupted_input() {
 
 #[test]
 fn fills_the_header_fields_of_an_image_record() {
-    let info = NefInfo::from_bytes(&SyntheticNef::default().build()).unwrap();
+    let info = RawInfo::from_bytes(&SyntheticNef::default().build()).unwrap();
     let mut record = ImageRecord {
         id: ImageId(1),
         path: PathBuf::from("DSC_0001.NEF"),
@@ -597,7 +633,7 @@ fn reads_the_lens_model_from_exif_and_prefers_it_to_the_maker_note() {
     }
     .build();
 
-    let info = NefInfo::from_bytes(&file_bytes).unwrap();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
 
     assert_eq!(info.lens.as_deref(), Some("NIKKOR Z 24-70mm f/4 S"));
 }
@@ -610,7 +646,7 @@ fn describes_the_lens_from_the_maker_note_when_exif_names_none() {
             ..Default::default()
         }
         .build();
-        NefInfo::from_bytes(&file_bytes).unwrap().lens
+        RawInfo::from_bytes(&file_bytes).unwrap().lens
     };
 
     assert_eq!(
@@ -632,7 +668,7 @@ fn describes_the_lens_from_the_maker_note_when_exif_names_none() {
 fn a_file_that_names_no_lens_has_none() {
     let file_bytes = SyntheticNef::default().build();
 
-    assert_eq!(NefInfo::from_bytes(&file_bytes).unwrap().lens, None);
+    assert_eq!(RawInfo::from_bytes(&file_bytes).unwrap().lens, None);
 }
 
 fn nikon_xmp_packet(rating_property: &str) -> String {
@@ -663,7 +699,7 @@ fn in_camera_rating_of(packet: Option<String>, outer_byte_order: ByteOrder) -> O
         ..Default::default()
     }
     .build();
-    NefInfo::from_bytes(&file_bytes).unwrap().in_camera_rating
+    RawInfo::from_bytes(&file_bytes).unwrap().in_camera_rating
 }
 
 #[test]
@@ -712,9 +748,9 @@ fn a_packet_without_a_rating_or_a_file_without_a_packet_has_no_rating() {
 
 #[test]
 fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
-    let rated = NefInfo {
+    let rated = RawInfo {
         in_camera_rating: Some(Rating(4)),
-        ..NefInfo::default()
+        ..RawInfo::default()
     };
     let mut record = ImageRecord {
         id: ImageId(1),
@@ -732,10 +768,11 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
         shooting: Default::default(),
     };
 
-    NefInfo::default().apply_to(&mut record);
+    RawInfo::default().apply_to(&mut record);
     assert_eq!(record.rating, Rating(0));
     rated.apply_to(&mut record);
     assert_eq!(record.rating, Rating(4));
 }
 
 mod camera_data;
+mod formats;

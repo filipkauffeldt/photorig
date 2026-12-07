@@ -3,7 +3,7 @@ use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
 use cull_core::Orientation;
-use cull_preview::{NefFile, NefInfo, Preview, RgbaImage, decode_jpeg, orient};
+use cull_preview::{Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient};
 
 use crate::error::AppError;
 use crate::facts::{is_jpeg, jpeg_exif};
@@ -59,7 +59,7 @@ impl Item {
                 longest_edge * 2 / 3,
             )),
             Item::File { path, .. } if is_jpeg(path) => decode_jpeg_file(path, Some(longest_edge)),
-            Item::File { path, .. } => NefFile::open(path)
+            Item::File { path, .. } => RawFile::open(path)
                 .and_then(|mut file| file.render(longest_edge))
                 .map_err(|source| preview_error(path, source)),
         }
@@ -107,7 +107,7 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
         .map(|entry| entry.file_name());
     for file_name in file_names {
         let file = Path::new(&file_name);
-        if is_raw(file) {
+        if is_readable_raw(file) {
             raw_count += 1;
             raw_stems.insert(lowercase_stem(file));
         } else if is_jpeg(file) {
@@ -140,7 +140,7 @@ fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathB
     let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = (read_folder(folder)?.flatten())
         .filter(is_not_a_folder)
         .map(|entry| entry.path())
-        .partition(|path| is_jpeg(path) || is_raw(path));
+        .partition(|path| is_jpeg(path) || is_readable_raw(path));
     let voice_memos = others.into_iter().filter(|path| is_wav(path)).collect();
     Ok((images, voice_memos))
 }
@@ -179,11 +179,6 @@ fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> 
             synthetic => synthetic,
         })
         .collect()
-}
-
-fn is_raw(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("nef"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -247,7 +242,7 @@ fn decode_jpeg_file(path: &Path, longest_edge: Option<u32>) -> Result<RgbaImage,
 }
 
 fn read_screen_preview(path: &Path) -> cull_preview::Result<Option<RgbaImage>> {
-    let mut file = NefFile::open(path)?;
+    let mut file = RawFile::open(path)?;
     let medium = *preview_of(&file.info, PREVIEW_EDGE)?;
     if file.info.full_jpeg() == Some(&medium) {
         return Ok(None);
@@ -256,17 +251,17 @@ fn read_screen_preview(path: &Path) -> cull_preview::Result<Option<RgbaImage>> {
 }
 
 fn read_full_preview(path: &Path) -> cull_preview::Result<RgbaImage> {
-    let mut file = NefFile::open(path)?;
+    let mut file = RawFile::open(path)?;
     let full = *preview_of(&file.info, u32::MAX)?;
     decode_upright(&mut file, &full)
 }
 
-fn preview_of(info: &NefInfo, longest_edge: u32) -> cull_preview::Result<&Preview> {
+fn preview_of(info: &RawInfo, longest_edge: u32) -> cull_preview::Result<&Preview> {
     info.preview_for(longest_edge)
         .ok_or(cull_preview::Error::NoPreview)
 }
 
-fn decode_upright(file: &mut NefFile, preview: &Preview) -> cull_preview::Result<RgbaImage> {
+fn decode_upright(file: &mut RawFile, preview: &Preview) -> cull_preview::Result<RgbaImage> {
     let bytes = file.read(preview)?;
     let stored = preview.decode(&bytes, None)?;
     Ok(orient(stored, file.info.orientation))

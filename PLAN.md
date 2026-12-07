@@ -16,12 +16,19 @@ the goal is a build the owner can test with real cards, not polish.
 7. **Every key is remappable**, from a TOML file and from an in-app editor.
 8. Runs on macOS, Windows and Linux.
 
-Cameras that must work: **Nikon D5, Nikon Z6, Nikon D750** (NEF only to start).
+Cameras that must work: **Nikon D5, Nikon Z6, Nikon D750**.
+
+Raw formats that open like NEF: **NEF, NRW, CR2, ARW, DNG, ORF, PEF, RW2 and SRW**. All of them
+are TIFF-based and carry an embedded JPEG preview; one raw reader in `cull-preview` handles them,
+with per-format code only where a format stores its preview or header differently (CR2 and DNG
+JPEG strips, DNG SubIFDs, the Olympus and Pentax maker notes, Panasonic's own TIFF magic and
+`JpgFromRaw` tag). Nikon-only extras (focus point, in-camera rating, the lens table) stay
+Nikon-only. Canon CR3 comes next; Fujifilm RAF is not planned.
 
 ## Decisions
 
 - **No catalog.** Folders are the library. Metadata lives in XMP sidecars (`<basename>.xmp`) next
-  to NEFs and embedded in JPEGs; NEFs are never modified. SQLite holds only app state (thumbnail
+  to raw files and embedded in JPEGs; raw files are never modified. SQLite holds only app state (thumbnail
   cache index, ingest ledger, upload queue).
 - **Ingest order:** each card copies in sorted relative-path order (`DCIM/100NCZ_6/_DSC0001.NEF`,
   …). The browser sorts by capture time then filename by default, with a toggle for per-card
@@ -29,7 +36,8 @@ Cameras that must work: **Nikon D5, Nikon Z6, Nikon D750** (NEF only to start).
 - **One copy worker per card**, never parallel reads within a card.
 - **One read per file:** the bytes read from the card feed the primary write, the backup write,
   the hash and the preview extraction. No second read from the card.
-- **Metadata at ingest:** XMP sidecar for NEF; XMP + IPTC-IIM embedded for JPEG while streaming.
+- **Metadata at ingest:** XMP sidecar for raw files; XMP + IPTC-IIM embedded for JPEG while
+  streaming.
 - **Pure Rust where practical**, even though GPL is fine, because C dependencies make
   three-platform builds painful. Exceptions need a reason in the PR.
   Exceptions so far:
@@ -309,7 +317,7 @@ reference), has the caption and keyword behaviour to copy. Port the logic, not t
 | Crate | Path | Owns |
 |---|---|---|
 | `cull-core` | `crates/core` | Shared types: `ImageRecord`, `IngestEvent`, `MetadataFields`, `Action`, `Keymap`. **Coordinator-owned.** |
-| `cull-preview` | `crates/preview` | NEF parsing, embedded JPEG extraction, scaled decode, thumbnail cache |
+| `cull-preview` | `crates/preview` | Raw parsing (NEF, NRW, CR2, ARW, DNG, ORF, PEF, RW2, SRW), embedded JPEG extraction, scaled decode, thumbnail cache |
 | `cull-meta` | `crates/meta` | XMP sidecars, IPTC-IIM, JPEG embedding, templates, variables, code replacement |
 | `cull-ingest` | `crates/ingest` | Card detection, per-card copy pipeline, backup, verify, ledger, rename |
 | `cull-transfer` | `crates/transfer` | FTP / FTPS / SFTP upload queue |

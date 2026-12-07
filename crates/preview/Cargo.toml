@@ -1,6 +1,6 @@
 [package]
 name = "cull-preview"
-description = "Embedded-JPEG extraction from RAW (NEF first), scaled JPEG decode, thumbnail/preview cache."
+description = "Embedded-JPEG extraction from TIFF-based raw files, scaled JPEG decode, thumbnail/preview cache."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

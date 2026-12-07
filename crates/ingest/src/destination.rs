@@ -10,12 +10,11 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::IngestError;
 use crate::claim::StemState;
+use crate::listing::RAW_EXTENSIONS;
 
 const HASHING_CHUNK_BYTES: usize = 4 << 20;
 pub(crate) const SIDECAR_EXTENSION: &str = "xmp";
-const EXTENSIONS_THAT_BIND_TO_A_STEM: &[&str] = &[
-    "xmp", "XMP", "NEF", "nef", "JPG", "jpg", "JPEG", "jpeg", "WAV", "wav",
-];
+const COMPANION_EXTENSIONS: &[&str] = &["xmp", "jpg", "jpeg", "wav"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Content {
@@ -243,9 +242,11 @@ fn on_each_in_parallel<T: Sync, R: Default + std::ops::AddAssign<R> + Send>(
 }
 
 fn has_related_file(directory: &Path, stem: &str) -> Result<bool, IngestError> {
-    for extension in EXTENSIONS_THAT_BIND_TO_A_STEM {
-        if exists(&file_path(directory, stem, extension))? {
-            return Ok(true);
+    for extension in RAW_EXTENSIONS.iter().chain(COMPANION_EXTENSIONS) {
+        for spelling in [extension.to_string(), extension.to_ascii_uppercase()] {
+            if exists(&file_path(directory, stem, &spelling))? {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -446,6 +447,17 @@ mod tests {
         assert_eq!(state_after_writing("shot.xmp", b"old"), StemState::Occupied);
         assert_eq!(state_after_writing("shot.JPG", b"old"), StemState::Occupied);
         assert_eq!(state_after_writing("shot.WAV", b"old"), StemState::Occupied);
+    }
+
+    #[test]
+    fn a_raw_file_of_any_supported_format_claims_its_stem() {
+        for raw_name in ["shot.ARW", "shot.cr2", "shot.PEF", "shot.srw", "shot.RW2"] {
+            assert_eq!(
+                state_after_writing(raw_name, b"old"),
+                StemState::Occupied,
+                "{raw_name}"
+            );
+        }
     }
 
     #[test]

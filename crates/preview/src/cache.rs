@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
-    NefFile, Result, RgbaImage, SCREEN_EDGE, THUMBNAIL_EDGE, decode_jpeg, encode_jpeg,
+    RawFile, Result, RgbaImage, SCREEN_EDGE, THUMBNAIL_EDGE, decode_jpeg, encode_jpeg,
     resize_to_fit,
 };
 
@@ -94,11 +94,11 @@ impl PreviewCache {
         Ok(())
     }
 
-    pub fn load_or_render(&self, nef_path: &Path, level: CacheLevel) -> Result<RgbaImage> {
-        let key = CacheKey::for_file(nef_path)?;
+    pub fn load_or_render(&self, raw_path: &Path, level: CacheLevel) -> Result<RgbaImage> {
+        let key = CacheKey::for_file(raw_path)?;
         match self.decode_cached(&key, level) {
             Some(cached_image) => Ok(cached_image),
-            None => self.render_and_store_if_possible(nef_path, &key, level),
+            None => self.render_and_store_if_possible(raw_path, &key, level),
         }
     }
 
@@ -117,11 +117,11 @@ impl PreviewCache {
 
     fn render_and_store_if_possible(
         &self,
-        nef_path: &Path,
+        raw_path: &Path,
         key: &CacheKey,
         level: CacheLevel,
     ) -> Result<RgbaImage> {
-        let rendered_image = NefFile::open(nef_path)?.render(level.long_edge())?;
+        let rendered_image = RawFile::open(raw_path)?.render(level.long_edge())?;
         let _ = self.put(key, level, &rendered_image);
         Ok(rendered_image)
     }

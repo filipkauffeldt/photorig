@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use cull_core::{CameraInfo, ImageRecord, Orientation, ShootingData};
-use cull_preview::NefInfo;
+use cull_preview::RawInfo;
 
 const JPEG_HEADER_BYTES: u64 = 256 * 1024;
 const SYNTHETIC_CAMERAS: [&str; 3] = ["NIKON Z 6", "NIKON D5", "NIKON D750"];
@@ -69,11 +69,11 @@ pub(crate) fn is_jpeg(path: &Path) -> bool {
     })
 }
 
-pub(crate) fn jpeg_exif(jpeg: &[u8]) -> Option<NefInfo> {
-    NefInfo::from_bytes(exif_tiff_block(jpeg)?).ok()
+pub(crate) fn jpeg_exif(jpeg: &[u8]) -> Option<RawInfo> {
+    RawInfo::from_bytes(exif_tiff_block(jpeg)?).ok()
 }
 
-fn facts_from(info: NefInfo) -> CaptureFacts {
+fn facts_from(info: RawInfo) -> CaptureFacts {
     CaptureFacts {
         capture_time: info.capture_time,
         camera: info.camera,
@@ -82,12 +82,12 @@ fn facts_from(info: NefInfo) -> CaptureFacts {
     }
 }
 
-fn read_raw_header(path: &Path) -> Option<NefInfo> {
+fn read_raw_header(path: &Path) -> Option<RawInfo> {
     let mut file = BufReader::new(File::open(path).ok()?);
-    NefInfo::from_reader(&mut file).ok()
+    RawInfo::from_reader(&mut file).ok()
 }
 
-fn read_jpeg_exif(path: &Path) -> Option<NefInfo> {
+fn read_jpeg_exif(path: &Path) -> Option<RawInfo> {
     jpeg_exif(&read_jpeg_header(path)?)
 }
 
@@ -127,6 +127,7 @@ pub(crate) mod tests {
 
     use super::*;
 
+    const MAKE_TAG: u16 = 0x010F;
     const MODEL_TAG: u16 = 0x0110;
     const ORIENTATION_TAG: u16 = 0x0112;
     const CAPTURE_TIME_TAG: u16 = 0x9003;
@@ -150,27 +151,36 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn exif_tiff(model: &str, capture_time: &str, orientation: u16) -> Vec<u8> {
-        exif_tiff_with_xmp_packet(model, capture_time, orientation, None)
+        exif_tiff_with_xmp_packet(None, model, capture_time, orientation, None)
     }
 
     pub(crate) fn nef_rated_in_camera(model: &str, capture_time: &str, stars: u8) -> Vec<u8> {
         let packet = format!(
             "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"><xmp:CreatorTool>NIKON Z 6 Ver.03.40</xmp:CreatorTool><xmp:Rating>{stars}</xmp:Rating> </rdf:Description></rdf:RDF></x:xmpmeta>"
         );
-        exif_tiff_with_xmp_packet(model, capture_time, 1, Some(&packet))
+        exif_tiff_with_xmp_packet(
+            Some("NIKON CORPORATION"),
+            model,
+            capture_time,
+            1,
+            Some(&packet),
+        )
     }
 
     fn exif_tiff_with_xmp_packet(
+        make: Option<&str>,
         model: &str,
         capture_time: &str,
         orientation: u16,
         xmp_packet: Option<&str>,
     ) -> Vec<u8> {
+        let make = make.map(|make| format!("{make}\0")).unwrap_or_default();
         let model = format!("{model}\0");
         let capture_time = format!("{capture_time}\0");
-        let entry_count = 3 + u32::from(xmp_packet.is_some());
+        let entry_count = 3 + u32::from(!make.is_empty()) + u32::from(xmp_packet.is_some());
         let texts_start: u32 = 8 + 2 + entry_count * 12 + 4;
-        let capture_time_start = texts_start + model.len() as u32;
+        let model_start = texts_start + make.len() as u32;
+        let capture_time_start = model_start + model.len() as u32;
         let packet_start = capture_time_start + capture_time.len() as u32;
         let mut tiff = b"II*\0\x08\0\0\0".to_vec();
         tiff.extend((entry_count as u16).to_le_bytes());
@@ -180,7 +190,10 @@ pub(crate) mod tests {
             tiff.extend(count.to_le_bytes());
             tiff.extend(value.to_le_bytes());
         };
-        entry(MODEL_TAG, 2, model.len() as u32, texts_start);
+        if !make.is_empty() {
+            entry(MAKE_TAG, 2, make.len() as u32, texts_start);
+        }
+        entry(MODEL_TAG, 2, model.len() as u32, model_start);
         entry(ORIENTATION_TAG, 3, 1, u32::from(orientation));
         if let Some(packet) = xmp_packet {
             entry(XMP_PACKET_TAG, 7, packet.len() as u32, packet_start);
@@ -192,6 +205,7 @@ pub(crate) mod tests {
             capture_time_start,
         );
         tiff.extend([0; 4]);
+        tiff.extend(make.bytes());
         tiff.extend(model.bytes());
         tiff.extend(capture_time.bytes());
         tiff.extend(xmp_packet.unwrap_or_default().bytes());

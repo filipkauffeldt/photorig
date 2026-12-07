@@ -4,7 +4,7 @@ use std::path::Path;
 
 use cull_core::Rating;
 use cull_meta::{MetadataTarget, PhotoMetadata, is_raw_path, metadata_target, read_photo_metadata};
-use cull_preview::NefInfo;
+use cull_preview::RawInfo;
 
 pub(crate) fn read_photo_metadata_showing_the_in_camera_rating(
     path: &Path,
@@ -28,5 +28,5 @@ fn is_raw_without_a_sidecar(path: &Path) -> bool {
 
 fn read_in_camera_rating(path: &Path) -> Option<Rating> {
     let mut file = BufReader::new(File::open(path).ok()?);
-    NefInfo::from_reader(&mut file).ok()?.in_camera_rating
+    RawInfo::from_reader(&mut file).ok()?.in_camera_rating
 }

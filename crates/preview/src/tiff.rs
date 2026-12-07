@@ -9,6 +9,10 @@ const RATIONAL: u16 = 5;
 const SIGNED_RATIONAL: u16 = 10;
 const MAX_TEXT_LENGTH: u64 = 256;
 const TIFF_MAGIC: u16 = 42;
+const OLYMPUS_ORF_MAGIC: u16 = 0x4F52;
+const OLYMPUS_ORF_SPORT_MAGIC: u16 = 0x5352;
+const PANASONIC_RW2_MAGIC: u16 = 0x0055;
+const UNDEFINED: u16 = 7;
 const ENTRY_LENGTH: usize = 12;
 const INLINE_VALUE_LENGTH: u64 = 4;
 const OFFSET_PAST_END: Error = Error::Corrupt("offset past the end of the file");
@@ -109,6 +113,14 @@ pub(crate) enum ByteOrder {
 }
 
 impl ByteOrder {
+    pub(crate) fn from_marker(marker: &[u8]) -> Option<Self> {
+        match marker {
+            b"II" => Some(Self::Little),
+            b"MM" => Some(Self::Big),
+            _ => None,
+        }
+    }
+
     pub(crate) fn u16(self, bytes: [u8; 2]) -> u16 {
         match self {
             Self::Little => u16::from_le_bytes(bytes),
@@ -150,10 +162,35 @@ impl RationalKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Magic {
+    Tiff,
+    OlympusOrf,
+    PanasonicRw2,
+}
+
+impl Magic {
+    fn of(value: u16) -> Option<Self> {
+        match value {
+            TIFF_MAGIC => Some(Self::Tiff),
+            OLYMPUS_ORF_MAGIC | OLYMPUS_ORF_SPORT_MAGIC => Some(Self::OlympusOrf),
+            PANASONIC_RW2_MAGIC => Some(Self::PanasonicRw2),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Tiff {
     pub(crate) base: u64,
     pub(crate) byte_order: ByteOrder,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TiffHeader {
+    pub(crate) tiff: Tiff,
+    pub(crate) first_ifd_offset: u32,
+    pub(crate) magic: Magic,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,6 +214,14 @@ impl Entry {
     pub(crate) fn byte_length(&self) -> u64 {
         u64::from(self.value_count) * self.bytes_per_value()
     }
+
+    pub(crate) fn holds_one_value(&self) -> bool {
+        self.value_count == 1
+    }
+
+    pub(crate) fn holds_bytes(&self) -> bool {
+        self.value_type == UNDEFINED
+    }
 }
 
 #[derive(Debug, Default)]
@@ -192,14 +237,31 @@ impl Ifd {
 }
 
 impl Tiff {
-    pub(crate) fn open(source: &mut impl Source, base: u64) -> Result<(Self, u32)> {
+    pub(crate) fn open(source: &mut impl Source, base: u64) -> Result<TiffHeader> {
         let header = read_header_bytes(source, base)?;
         let byte_order = parse_byte_order(&header)?;
-        if byte_order.u16([header[2], header[3]]) != TIFF_MAGIC {
-            return Err(Error::NotTiff);
+        let magic = Magic::of(byte_order.u16([header[2], header[3]])).ok_or(Error::NotTiff)?;
+        Ok(TiffHeader {
+            tiff: Self { base, byte_order },
+            first_ifd_offset: byte_order.u32([header[4], header[5], header[6], header[7]]),
+            magic,
+        })
+    }
+
+    pub(crate) fn sub_ifd_offset(
+        &self,
+        source: &mut impl Source,
+        ifd: &Ifd,
+        tag: u16,
+    ) -> Result<Option<u32>> {
+        match ifd.entry(tag) {
+            Some(entry) if entry.holds_bytes() => Ok(entry
+                .value_position
+                .checked_sub(self.base)
+                .and_then(|offset| u32::try_from(offset).ok())),
+            Some(_) => self.first_unsigned_value(source, ifd, tag),
+            None => Ok(None),
         }
-        let first_ifd_offset = byte_order.u32([header[4], header[5], header[6], header[7]]);
-        Ok((Self { base, byte_order }, first_ifd_offset))
     }
 
     pub(crate) fn read_ifd(&self, source: &mut impl Source, offset: u32) -> Result<Ifd> {
@@ -416,11 +478,7 @@ fn read_header_bytes(source: &mut impl Source, base: u64) -> Result<[u8; 8]> {
 }
 
 fn parse_byte_order(header: &[u8; 8]) -> Result<ByteOrder> {
-    match &header[..2] {
-        b"II" => Ok(ByteOrder::Little),
-        b"MM" => Ok(ByteOrder::Big),
-        _ => Err(Error::NotTiff),
-    }
+    ByteOrder::from_marker(&header[..2]).ok_or(Error::NotTiff)
 }
 
 fn non_blank_text_before_nul(value_bytes: &[u8]) -> Option<String> {

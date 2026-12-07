@@ -1,7 +1,7 @@
 use cull_core::Rating;
 
-use super::tag;
 use crate::Result;
+use crate::raw::tag;
 use crate::tiff::{Ifd, Source, none_if_damaged};
 
 const MAX_XMP_PACKET_LENGTH: u64 = 256 * 1024;
@@ -9,7 +9,7 @@ const RATING_PROPERTY: &str = "xmp:Rating";
 const FEWEST_STARS: u8 = 1;
 const MOST_STARS: u8 = 5;
 
-pub(super) fn read_in_camera_rating(
+pub(in crate::raw) fn read_in_camera_rating(
     source: &mut impl Source,
     main_ifd: &Ifd,
 ) -> Result<Option<Rating>> {

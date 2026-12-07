@@ -6,8 +6,8 @@ use std::time::SystemTime;
 
 use crate::IngestError;
 
-const RAW_EXTENSIONS: &[&str] = &[
-    "nef", "nrw", "arw", "cr2", "cr3", "dng", "orf", "raf", "rw2",
+pub(crate) const RAW_EXTENSIONS: &[&str] = &[
+    "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
 ];
 const JPEG_EXTENSIONS: &[&str] = &["jpg", "jpeg"];
 const OTHER_PHOTO_EXTENSIONS: &[&str] = &["tif", "tiff", "heic", "heif", "hif"];
@@ -331,6 +331,27 @@ mod tests {
                 "DCIM/100ND5/DSC_0003.MOV",
                 "DCIM/100ND5/DSC_0004.WAV",
                 "DCIM/NC_FLLST.DAT",
+            ]
+        );
+    }
+
+    #[test]
+    fn pairs_every_raw_format_with_its_jpeg() {
+        let shots = listed(&[
+            "DCIM/100_PANA/P1000001.RW2",
+            "DCIM/100_PANA/P1000001.JPG",
+            "DCIM/100PENTX/IMGP0002.PEF",
+            "DCIM/100PENTX/IMGP0002.JPG",
+            "DCIM/100SSCAM/SAM_0003.SRW",
+            "DCIM/100SSCAM/SAM_0003.JPG",
+        ]);
+
+        assert_eq!(
+            shots,
+            [
+                "DCIM/100PENTX/IMGP0002.PEF + DCIM/100PENTX/IMGP0002.JPG",
+                "DCIM/100SSCAM/SAM_0003.SRW + DCIM/100SSCAM/SAM_0003.JPG",
+                "DCIM/100_PANA/P1000001.RW2 + DCIM/100_PANA/P1000001.JPG",
             ]
         );
     }

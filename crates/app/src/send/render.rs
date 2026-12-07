@@ -2,7 +2,7 @@ use std::path::Path;
 
 use cull_core::Orientation;
 use cull_meta::{Crop, PhotoMetadata};
-use cull_preview::{NefFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
+use cull_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
 
 use super::crop_pixels::cut_out;
 use super::error::SendError;
@@ -53,7 +53,7 @@ fn decode_jpeg_file(source: &Path) -> Result<RgbaImage, SendError> {
 }
 
 fn decode_largest_embedded_jpeg(source: &Path) -> Result<RgbaImage, SendError> {
-    let mut file = NefFile::open(source).map_err(|failure| undecodable(source, failure))?;
+    let mut file = RawFile::open(source).map_err(|failure| undecodable(source, failure))?;
     let preview = *file
         .info
         .full_jpeg()

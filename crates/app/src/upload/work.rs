@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 
 use cull_core::{ImageRecord, MetadataFields, Orientation};
 use cull_meta::{expand_variables, read_photo_metadata};
-use cull_preview::{NefFile, RgbaImage, decode_jpeg, orient};
+use cull_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use cull_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
@@ -273,7 +273,7 @@ fn upright_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
         return Ok(orient(stored, orientation));
     }
     let mut file =
-        NefFile::open(source).map_err(|failure| read_failure(source, failure.to_string()))?;
+        RawFile::open(source).map_err(|failure| read_failure(source, failure.to_string()))?;
     file.render(long_edge)
         .map_err(|failure| read_failure(source, failure.to_string()))
 }

@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use cull_preview::{NefInfo, PreviewFormat};
+use cull_preview::{PreviewFormat, RawInfo};
 
 use crate::listing::FileKind;
 
@@ -12,7 +12,7 @@ const EXIF_SIGNATURE: &[u8] = b"Exif\0\0";
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CaptureFacts {
-    pub(crate) info: Option<NefInfo>,
+    pub(crate) info: Option<RawInfo>,
     pub(crate) preview_jpeg: Option<Vec<u8>>,
 }
 
@@ -24,7 +24,7 @@ pub(crate) fn read_capture_facts(
     let Some(tiff_bytes) = tiff_part_of(kind, file_bytes) else {
         return CaptureFacts::default();
     };
-    let Ok(info) = NefInfo::from_bytes(tiff_bytes) else {
+    let Ok(info) = RawInfo::from_bytes(tiff_bytes) else {
         return CaptureFacts::default();
     };
     let preview_jpeg = copy_preview_jpeg(&info, tiff_bytes, preview_long_edge);
@@ -51,7 +51,7 @@ pub(crate) fn read_header_facts(kind: FileKind, path: &Path) -> CaptureFacts {
 fn read_raw_header(path: &Path) -> CaptureFacts {
     let info = File::open(path)
         .ok()
-        .and_then(|mut file| NefInfo::from_reader(&mut file).ok());
+        .and_then(|mut file| RawInfo::from_reader(&mut file).ok());
     CaptureFacts {
         info,
         preview_jpeg: None,
@@ -70,7 +70,7 @@ fn tiff_part_of(kind: FileKind, file_bytes: &[u8]) -> Option<&[u8]> {
     }
 }
 
-fn copy_preview_jpeg(info: &NefInfo, tiff_bytes: &[u8], preview_long_edge: u32) -> Option<Vec<u8>> {
+fn copy_preview_jpeg(info: &RawInfo, tiff_bytes: &[u8], preview_long_edge: u32) -> Option<Vec<u8>> {
     let preview = info
         .preview_for(preview_long_edge)
         .filter(|preview| preview.format == PreviewFormat::Jpeg)?;

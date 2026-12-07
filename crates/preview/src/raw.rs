@@ -1,0 +1,483 @@
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::ops::Range;
+use std::path::Path;
+
+use chrono::NaiveDateTime;
+use cull_core::{CameraInfo, ImageRecord, Orientation, Rating, ShootingData};
+
+use crate::decode::resize_to_optional_edge;
+use crate::tiff::{
+    Ifd, Magic, PagedSource, SliceSource, Source, Tiff, TiffHeader, none_if_damaged,
+};
+use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
+
+use capture_time::read_capture_time;
+use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
+use maker_note::{MakerNote, VendorNote, read_vendor_note};
+use nikon::{read_focus_points, read_in_camera_rating};
+use pixel_size::read_pixel_size;
+use previews::read_previews;
+use shooting::read_shooting_data;
+
+pub use nikon::{FocusArea, FocusPoints};
+
+mod capture_time;
+mod jpeg_markers;
+mod maker_note;
+mod nikon;
+mod olympus;
+mod panasonic;
+mod pentax;
+mod pixel_size;
+mod previews;
+mod shooting;
+
+const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
+const NIKON_MAKE: &str = "NIKON";
+const READABLE_RAW_EXTENSIONS: [&str; 9] = [
+    "arw", "cr2", "dng", "nef", "nrw", "orf", "pef", "rw2", "srw",
+];
+
+mod tag {
+    pub(super) const NEW_SUBFILE_TYPE: u16 = 0x00FE;
+    pub(super) const IMAGE_WIDTH: u16 = 0x0100;
+    pub(super) const IMAGE_HEIGHT: u16 = 0x0101;
+    pub(super) const BITS_PER_SAMPLE: u16 = 0x0102;
+    pub(super) const COMPRESSION: u16 = 0x0103;
+    pub(super) const PHOTOMETRIC: u16 = 0x0106;
+    pub(super) const MAKE: u16 = 0x010F;
+    pub(super) const MODEL: u16 = 0x0110;
+    pub(super) const STRIP_OFFSETS: u16 = 0x0111;
+    pub(super) const ORIENTATION: u16 = 0x0112;
+    pub(super) const SAMPLES_PER_PIXEL: u16 = 0x0115;
+    pub(super) const STRIP_BYTE_COUNTS: u16 = 0x0117;
+    pub(super) const SUB_IFDS: u16 = 0x014A;
+    pub(super) const XMP_PACKET: u16 = 0x02BC;
+    pub(super) const JPEG_OFFSET: u16 = 0x0201;
+    pub(super) const JPEG_LENGTH: u16 = 0x0202;
+    pub(super) const EXIF_IFD: u16 = 0x8769;
+    pub(super) const DATE_TIME_ORIGINAL: u16 = 0x9003;
+    pub(super) const MAKER_NOTE: u16 = 0x927C;
+    pub(super) const SUBSEC_TIME_ORIGINAL: u16 = 0x9291;
+    pub(super) const PIXEL_X_DIMENSION: u16 = 0xA002;
+    pub(super) const PIXEL_Y_DIMENSION: u16 = 0xA003;
+    pub(super) const BODY_SERIAL: u16 = 0xA431;
+    pub(super) const EXPOSURE_TIME: u16 = 0x829A;
+    pub(super) const F_NUMBER: u16 = 0x829D;
+    pub(super) const ISO: u16 = 0x8827;
+    pub(super) const EXPOSURE_BIAS: u16 = 0x9204;
+    pub(super) const FOCAL_LENGTH: u16 = 0x920A;
+    pub(super) const LENS_MODEL: u16 = 0xA434;
+    pub(super) const DEFAULT_CROP_SIZE: u16 = 0xC620;
+    pub(super) const NIKON_LENS_TYPE: u16 = 0x0083;
+    pub(super) const NIKON_LENS_INFO: u16 = 0x0084;
+    pub(super) const NIKON_SERIAL: u16 = 0x001D;
+    pub(super) const NIKON_SHUTTER_COUNT: u16 = 0x00A7;
+    pub(super) const NIKON_LENS_DATA: u16 = 0x0098;
+    pub(super) const NIKON_AF_INFO_2: u16 = 0x00B7;
+    pub(super) const NIKON_PREVIEW_IFD: u16 = 0x0011;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewKind {
+    ChainedIfdThumbnail,
+    SubIfdPreview,
+    MakerNotePreview,
+    JpgFromRawTag,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewFormat {
+    Jpeg,
+    UncompressedRgb,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preview {
+    pub kind: PreviewKind,
+    pub format: PreviewFormat,
+    pub file_offset: u64,
+    pub byte_length: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Preview {
+    pub fn long_edge(&self) -> u32 {
+        self.width.max(self.height)
+    }
+
+    pub fn slice<'a>(&self, file_bytes: &'a [u8]) -> Result<&'a [u8]> {
+        self.byte_range()
+            .and_then(|byte_range| file_bytes.get(byte_range))
+            .ok_or(Error::Corrupt("preview lies outside the file"))
+    }
+
+    pub fn read(&self, reader: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
+        reader.seek(SeekFrom::Start(self.file_offset))?;
+        let preview_bytes = read_at_most(reader, self.byte_length)?;
+        if preview_bytes.len() as u64 != self.byte_length {
+            return Err(Error::Corrupt("preview is truncated"));
+        }
+        Ok(preview_bytes)
+    }
+
+    pub fn decode(&self, preview_bytes: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
+        match self.format {
+            PreviewFormat::Jpeg => decode_jpeg(preview_bytes, max_edge),
+            PreviewFormat::UncompressedRgb => {
+                let full_size_image = self.expand_rgb_to_rgba(preview_bytes)?;
+                resize_to_optional_edge(full_size_image, max_edge)
+            }
+        }
+    }
+
+    fn is_jpeg(&self) -> bool {
+        self.format == PreviewFormat::Jpeg
+    }
+
+    fn byte_range(&self) -> Option<Range<usize>> {
+        let start = usize::try_from(self.file_offset).ok()?;
+        let end = self.file_offset.checked_add(self.byte_length)?;
+        Some(start..usize::try_from(end).ok()?)
+    }
+
+    fn expand_rgb_to_rgba(&self, rgb_bytes: &[u8]) -> Result<RgbaImage> {
+        let rgb_length = (self.width as usize) * (self.height as usize) * 3;
+        let Some(rgb_pixels) = rgb_bytes.get(..rgb_length) else {
+            return Err(Error::Corrupt("thumbnail is truncated"));
+        };
+        let pixels = rgb_pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[red, green, blue]| [red, green, blue, 255])
+            .collect();
+        Ok(RgbaImage {
+            width: self.width,
+            height: self.height,
+            pixels,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RawInfo {
+    pub capture_time: Option<NaiveDateTime>,
+    pub camera_make: Option<String>,
+    pub camera: CameraInfo,
+    pub orientation: Orientation,
+    pub lens: Option<String>,
+    pub shooting: ShootingData,
+    pub focus: FocusPoints,
+    pub in_camera_rating: Option<Rating>,
+    pub pixel_size: Option<(u32, u32)>,
+    pub previews: Vec<Preview>,
+}
+
+impl RawInfo {
+    pub fn from_bytes(file_bytes: &[u8]) -> Result<Self> {
+        parse_header(&mut SliceSource(file_bytes))
+    }
+
+    pub fn from_reader(reader: &mut (impl Read + Seek)) -> Result<Self> {
+        parse_header(&mut PagedSource::new(reader)?)
+    }
+
+    pub fn preview_for(&self, long_edge: u32) -> Option<&Preview> {
+        self.jpeg_previews()
+            .find(|preview| preview.long_edge() >= long_edge)
+            .or_else(|| self.full_jpeg())
+            .or_else(|| self.previews.last())
+    }
+
+    pub fn full_jpeg(&self) -> Option<&Preview> {
+        self.jpeg_previews().next_back()
+    }
+
+    pub fn apply_to(&self, record: &mut ImageRecord) {
+        record.capture_time = self.capture_time;
+        record.camera = self.camera.clone();
+        record.orientation = self.orientation;
+        record.shooting = self.shooting.clone();
+        if let Some(rating) = self.in_camera_rating {
+            record.rating = rating;
+        }
+    }
+
+    fn jpeg_previews(&self) -> impl DoubleEndedIterator<Item = &Preview> {
+        self.previews.iter().filter(|preview| preview.is_jpeg())
+    }
+
+    fn with_gaps_filled_from(self, fallback: RawInfo) -> RawInfo {
+        let lens = self.lens.or(fallback.lens);
+        RawInfo {
+            capture_time: self.capture_time.or(fallback.capture_time),
+            camera_make: self.camera_make.or(fallback.camera_make),
+            camera: CameraInfo {
+                model: self.camera.model.or(fallback.camera.model),
+                serial: self.camera.serial.or(fallback.camera.serial),
+            },
+            shooting: ShootingData {
+                shutter_seconds: self
+                    .shooting
+                    .shutter_seconds
+                    .or(fallback.shooting.shutter_seconds),
+                f_number: self.shooting.f_number.or(fallback.shooting.f_number),
+                iso: self.shooting.iso.or(fallback.shooting.iso),
+                exposure_compensation_stops: self
+                    .shooting
+                    .exposure_compensation_stops
+                    .or(fallback.shooting.exposure_compensation_stops),
+                focal_length_millimetres: self
+                    .shooting
+                    .focal_length_millimetres
+                    .or(fallback.shooting.focal_length_millimetres),
+                lens: lens.clone(),
+            },
+            lens,
+            ..self
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RawFile {
+    file: File,
+    pub info: RawInfo,
+}
+
+impl RawFile {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let mut file = File::open(path)?;
+        let info = RawInfo::from_reader(&mut file)?;
+        Ok(Self { file, info })
+    }
+
+    pub fn read(&mut self, preview: &Preview) -> Result<Vec<u8>> {
+        preview.read(&mut self.file)
+    }
+
+    pub fn render(&mut self, long_edge: u32) -> Result<RgbaImage> {
+        let file = &mut self.file;
+        let stored_image = decode_best_available_preview(&self.info, long_edge, |preview| {
+            let preview_bytes = preview.read(file)?;
+            preview.decode(&preview_bytes, Some(long_edge))
+        })?;
+        Ok(orient(stored_image, self.info.orientation))
+    }
+}
+
+pub fn is_readable_raw(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        READABLE_RAW_EXTENSIONS
+            .iter()
+            .any(|readable| extension.eq_ignore_ascii_case(readable))
+    })
+}
+
+pub fn jpeg_frame_size(jpeg_bytes: &[u8]) -> Option<(u32, u32)> {
+    read_jpeg_frame_size(&mut SliceSource(jpeg_bytes), 0, jpeg_bytes.len() as u64).ok()
+}
+
+pub fn render_from_bytes(info: &RawInfo, file_bytes: &[u8], long_edge: u32) -> Result<RgbaImage> {
+    let stored_image = decode_best_available_preview(info, long_edge, |preview| {
+        preview.decode(preview.slice(file_bytes)?, Some(long_edge))
+    })?;
+    Ok(orient(stored_image, info.orientation))
+}
+
+fn decode_best_available_preview(
+    info: &RawInfo,
+    long_edge: u32,
+    mut decode: impl FnMut(&Preview) -> Result<RgbaImage>,
+) -> Result<RgbaImage> {
+    let preferred = *info.preview_for(long_edge).ok_or(Error::NoPreview)?;
+    match decode(&preferred) {
+        Ok(decoded_image) => Ok(decoded_image),
+        Err(preferred_failure) => info
+            .previews
+            .iter()
+            .rev()
+            .filter(|fallback| **fallback != preferred)
+            .find_map(|fallback| decode(fallback).ok())
+            .ok_or(preferred_failure),
+    }
+}
+
+fn read_at_most(reader: &mut impl Read, byte_length: u64) -> Result<Vec<u8>> {
+    let capacity = byte_length.min(MAX_PREALLOCATED_PREVIEW_LENGTH) as usize;
+    let mut read_bytes = Vec::with_capacity(capacity);
+    reader.take(byte_length).read_to_end(&mut read_bytes)?;
+    Ok(read_bytes)
+}
+
+struct Directories {
+    tiff: Tiff,
+    magic: Magic,
+    main_ifd_offset: u32,
+    main_ifd: Ifd,
+    exif_ifd: Option<Ifd>,
+    vendor_note: Option<VendorNote>,
+}
+
+impl Directories {
+    fn nikon_note(&self) -> Option<&MakerNote> {
+        self.vendor_note.as_ref().and_then(VendorNote::nikon)
+    }
+}
+
+fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
+    let file_header = Tiff::open(source, 0)?;
+    let info = parse_tiff(source, file_header)?;
+    match read_embedded_jpeg_exif(source, &info)? {
+        Some(embedded) => Ok(info.with_gaps_filled_from(embedded)),
+        None => Ok(info),
+    }
+}
+
+fn parse_tiff(source: &mut impl Source, header: TiffHeader) -> Result<RawInfo> {
+    let directories = read_directories(source, header)?;
+    let nikon_note = directories.nikon_note();
+    let camera_make = read_camera_make(source, &directories)?;
+    let camera = read_camera(source, &directories)?;
+    let lens = read_lens(source, &directories, camera.model.as_deref())?;
+    let previews = read_previews(source, &directories)?;
+    Ok(RawInfo {
+        capture_time: read_capture_time(source, &directories)?,
+        orientation: read_orientation(source, &directories)?,
+        shooting: read_shooting_data(source, &directories, lens.clone())?,
+        focus: read_focus_points(source, nikon_note)?,
+        in_camera_rating: read_nikon_in_camera_rating(
+            source,
+            &directories,
+            camera_make.as_deref(),
+        )?,
+        pixel_size: read_pixel_size(source, &directories, &previews)?,
+        camera_make,
+        camera,
+        lens,
+        previews,
+    })
+}
+
+fn read_directories(source: &mut impl Source, header: TiffHeader) -> Result<Directories> {
+    let TiffHeader {
+        tiff,
+        first_ifd_offset,
+        magic,
+    } = header;
+    let main_ifd = tiff.read_ifd(source, first_ifd_offset)?;
+    let exif_ifd = read_exif_ifd(source, tiff, &main_ifd)?;
+    let vendor_note = read_vendor_note(source, tiff, exif_ifd.as_ref())?;
+    Ok(Directories {
+        tiff,
+        magic,
+        main_ifd_offset: first_ifd_offset,
+        main_ifd,
+        exif_ifd,
+        vendor_note,
+    })
+}
+
+fn read_exif_ifd(source: &mut impl Source, tiff: Tiff, main_ifd: &Ifd) -> Result<Option<Ifd>> {
+    let Some(exif_offset) = tiff.first_unsigned_value(source, main_ifd, tag::EXIF_IFD)? else {
+        return Ok(None);
+    };
+    none_if_damaged(tiff.read_ifd(source, exif_offset))
+}
+
+fn read_embedded_jpeg_exif(source: &mut impl Source, info: &RawInfo) -> Result<Option<RawInfo>> {
+    let Some(jpg_from_raw) = info
+        .previews
+        .iter()
+        .find(|preview| preview.kind == PreviewKind::JpgFromRawTag)
+    else {
+        return Ok(None);
+    };
+    let exif_header = none_if_damaged(open_exif_in_jpeg(
+        source,
+        jpg_from_raw.file_offset,
+        jpg_from_raw.byte_length,
+    ))?;
+    match exif_header.flatten() {
+        Some(exif_header) => none_if_damaged(parse_tiff(source, exif_header)),
+        None => Ok(None),
+    }
+}
+
+fn read_camera_make(source: &mut impl Source, directories: &Directories) -> Result<Option<String>> {
+    directories
+        .tiff
+        .read_text(source, &directories.main_ifd, tag::MAKE)
+}
+
+fn read_camera(source: &mut impl Source, directories: &Directories) -> Result<CameraInfo> {
+    let Directories {
+        tiff,
+        main_ifd,
+        exif_ifd,
+        ..
+    } = directories;
+    let model = tiff.read_text(source, main_ifd, tag::MODEL)?;
+    let exif_serial = match exif_ifd {
+        Some(exif_ifd) => tiff.read_text(source, exif_ifd, tag::BODY_SERIAL)?,
+        None => None,
+    };
+    let serial = match (exif_serial, directories.nikon_note()) {
+        (Some(serial), _) => Some(serial),
+        (None, Some(note)) => note.tiff.read_text(source, &note.ifd, tag::NIKON_SERIAL)?,
+        (None, None) => None,
+    };
+    Ok(CameraInfo { model, serial })
+}
+
+fn read_lens(
+    source: &mut impl Source,
+    directories: &Directories,
+    camera_model: Option<&str>,
+) -> Result<Option<String>> {
+    let exif_lens_model = match &directories.exif_ifd {
+        Some(exif_ifd) => directories
+            .tiff
+            .read_text(source, exif_ifd, tag::LENS_MODEL)?,
+        None => None,
+    };
+    if exif_lens_model.is_some() {
+        return Ok(exif_lens_model);
+    }
+    match &directories.vendor_note {
+        Some(VendorNote::Nikon(note)) => nikon::read_lens(source, note, camera_model),
+        Some(VendorNote::Panasonic(note)) => panasonic::read_lens(source, note),
+        Some(VendorNote::Olympus(_) | VendorNote::Pentax(_)) | None => Ok(None),
+    }
+}
+
+fn read_orientation(source: &mut impl Source, directories: &Directories) -> Result<Orientation> {
+    let exif_value =
+        directories
+            .tiff
+            .first_unsigned_value(source, &directories.main_ifd, tag::ORIENTATION)?;
+    Ok(exif_value.map_or_else(Orientation::default, |value| {
+        Orientation::from_exif(u16::try_from(value).unwrap_or(1))
+    }))
+}
+
+fn read_nikon_in_camera_rating(
+    source: &mut impl Source,
+    directories: &Directories,
+    camera_make: Option<&str>,
+) -> Result<Option<Rating>> {
+    match is_nikon(camera_make) {
+        true => read_in_camera_rating(source, &directories.main_ifd),
+        false => Ok(None),
+    }
+}
+
+fn is_nikon(camera_make: Option<&str>) -> bool {
+    camera_make.is_some_and(|make| make.to_ascii_uppercase().starts_with(NIKON_MAKE))
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 use chrono::NaiveDateTime;
 use cull_core::{ImageRecord, ShootingData};
-use cull_preview::{FocusPoints, NefFile, NefInfo, jpeg_frame_size};
+use cull_preview::{FocusPoints, RawFile, RawInfo, jpeg_frame_size};
 
 use crate::facts::{is_jpeg, jpeg_exif, read_jpeg_header};
 
@@ -16,18 +16,18 @@ pub(crate) struct ShootingInfo {
 pub(crate) fn read_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
     match is_jpeg(&record.path) {
         true => read_jpeg_shooting_info(record),
-        false => read_nef_shooting_info(record),
+        false => read_raw_shooting_info(record),
     }
 }
 
-fn read_nef_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
-    let Ok(nef) = NefFile::open(&record.path) else {
+fn read_raw_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
+    let Ok(raw) = RawFile::open(&record.path) else {
         return ShootingInfo::default();
     };
-    record.capture_time = corrected_or_camera_time(&record.path, nef.info.capture_time);
-    record.camera = nef.info.camera.clone();
-    record.shooting = nef.info.shooting.clone();
-    describe(&nef.info, nef_picture_size(&nef.info))
+    record.capture_time = corrected_or_camera_time(&record.path, raw.info.capture_time);
+    record.camera = raw.info.camera.clone();
+    record.shooting = raw.info.shooting.clone();
+    describe(&raw.info, raw_picture_size(&raw.info))
 }
 
 fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
@@ -45,7 +45,7 @@ fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
     describe(&info, size)
 }
 
-fn describe(info: &NefInfo, size: Option<(u32, u32)>) -> ShootingInfo {
+fn describe(info: &RawInfo, size: Option<(u32, u32)>) -> ShootingInfo {
     ShootingInfo {
         size,
         camera_time: info.capture_time,
@@ -81,12 +81,11 @@ pub(crate) fn camera_clock_note(
     Some(format!("camera {clock}"))
 }
 
-fn nef_picture_size(info: &NefInfo) -> Option<(u32, u32)> {
-    info.full_jpeg()
-        .map(|full| upright((full.width, full.height), info))
+fn raw_picture_size(info: &RawInfo) -> Option<(u32, u32)> {
+    info.pixel_size.map(|stored| upright(stored, info))
 }
 
-fn upright((width, height): (u32, u32), info: &NefInfo) -> (u32, u32) {
+fn upright((width, height): (u32, u32), info: &RawInfo) -> (u32, u32) {
     match info.orientation.swaps_dimensions() {
         true => (height, width),
         false => (width, height),
@@ -108,6 +107,8 @@ pub(crate) mod tests {
     const LENS_MODEL: u16 = 0xA434;
     const EXIF_IFD: u16 = 0x8769;
     const ORIENTATION: u16 = 0x0112;
+    const JPEG_OFFSET: u16 = 0x0201;
+    const JPEG_LENGTH: u16 = 0x0202;
 
     fn exif_tiff_with_exposure(orientation: u16) -> Vec<u8> {
         let lens = b"NIKKOR Z 24-70mm f/2.8 S\0";
@@ -271,6 +272,43 @@ pub(crate) mod tests {
         assert_eq!(info.size, Some((32, 48)));
     }
 
+    fn raw_with_a_jpeg_preview(orientation: u16) -> Vec<u8> {
+        let grey = RgbaImage {
+            width: 48,
+            height: 32,
+            pixels: [90, 90, 90, 255].repeat(48 * 32),
+        };
+        let jpeg = cull_preview::encode_jpeg(&grey, 80).unwrap();
+        let jpeg_start: u32 = 8 + 2 + 3 * 12 + 4;
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend(3u16.to_le_bytes());
+        for (tag, kind, value) in [
+            (ORIENTATION, 3u16, u32::from(orientation)),
+            (JPEG_OFFSET, 4, jpeg_start),
+            (JPEG_LENGTH, 4, jpeg.len() as u32),
+        ] {
+            tiff.extend(tag.to_le_bytes());
+            tiff.extend(kind.to_le_bytes());
+            tiff.extend(1u32.to_le_bytes());
+            tiff.extend(value.to_le_bytes());
+        }
+        tiff.extend([0; 4]);
+        tiff.extend(jpeg);
+        tiff
+    }
+
+    #[test]
+    fn a_portrait_sony_raw_reports_the_upright_size_of_its_preview() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut record = record_named("a");
+        record.path = folder.path().join("a.ARW");
+        std::fs::write(&record.path, raw_with_a_jpeg_preview(6)).unwrap();
+
+        let info = read_shooting_info(&mut record);
+
+        assert_eq!(info.size, Some((32, 48)));
+    }
+
     #[test]
     fn a_jpeg_without_exif_shows_nothing() {
         let (_folder, mut record) = record_of_jpeg(b"\xFF\xD8\xFF\xD9");
@@ -279,11 +317,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_file_that_is_not_a_nef_shows_nothing() {
+    fn a_file_that_is_not_a_raw_file_shows_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let mut record = record_named("a");
         record.path = folder.path().join("a.NEF");
-        std::fs::write(&record.path, b"not a nef").unwrap();
+        std::fs::write(&record.path, b"not a raw file").unwrap();
 
         assert_eq!(read_shooting_info(&mut record), ShootingInfo::default());
     }

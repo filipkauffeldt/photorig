@@ -1,8 +1,8 @@
 use super::decryption::{DecryptionKey, decrypt_after_the_version, serial_number_key};
 use super::lens_table::{F_MOUNT_LENSES, Z_MOUNT_LENSES};
-use super::{MakerNote, tag};
 use crate::Result;
-use crate::tiff::{Ifd, Source, Tiff};
+use crate::raw::{MakerNote, tag};
+use crate::tiff::Source;
 
 const LONGEST_LENS_DATA: u64 = 1024;
 const VERSION_LENGTH: usize = 4;
@@ -18,23 +18,11 @@ enum LensDataLayout {
     ZMount,
 }
 
-pub(super) fn read_lens(
+pub(in crate::raw) fn read_lens(
     source: &mut impl Source,
-    tiff: Tiff,
-    exif_ifd: Option<&Ifd>,
-    maker_note: Option<&MakerNote>,
+    note: &MakerNote,
     camera_model: Option<&str>,
 ) -> Result<Option<String>> {
-    let exif_lens_model = match exif_ifd {
-        Some(exif_ifd) => tiff.read_text(source, exif_ifd, tag::LENS_MODEL)?,
-        None => None,
-    };
-    if exif_lens_model.is_some() {
-        return Ok(exif_lens_model);
-    }
-    let Some(note) = maker_note else {
-        return Ok(None);
-    };
     match read_lens_named_by_lens_data(source, note, camera_model)? {
         Some(lens_name) => Ok(Some(lens_name)),
         None => read_lens_range(source, note),
