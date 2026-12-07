@@ -26,6 +26,7 @@ mod folder_opening;
 mod folder_switcher;
 mod full_screen;
 mod grid;
+mod grid_lines;
 mod header;
 mod histograms;
 mod ingest_messages;
@@ -103,13 +104,14 @@ use folder_memory::{FolderMemory, RememberedView};
 pub(crate) use folder_nesting::{Crumb, Nesting};
 pub(crate) use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{FolderSwitcher, SwitcherCard, SwitcherStep};
-pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_row_key};
+pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_line_key};
+pub(crate) use grid_lines::{GridLine, GridLines};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
 pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
 pub(crate) use metadata_commands::CopiedMetadata;
-pub(crate) use order::{Order, compare_in_sort_order};
+pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, SettingsTab, SettingsWindow,
     UploadDialog,
@@ -133,7 +135,7 @@ pub(crate) use toast::Toast;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use capture_time_shift::CaptureTimeHistory;
-pub(crate) use context_menu::{FolderMenu, RenameWindow, ShiftWindow};
+pub(crate) use context_menu::{FolderMenu, FolderMenuTarget, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
@@ -180,6 +182,7 @@ pub(crate) struct State {
     pub(crate) overlay: Overlay,
     pub(crate) settings_window: SettingsWindow,
     pub(crate) recent_folders: Vec<FolderRow>,
+    folder_anchor: Option<PathBuf>,
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
     folder_covers: FolderCovers,
@@ -266,6 +269,7 @@ impl State {
             overlay: Overlay::default(),
             settings_window: SettingsWindow::default(),
             recent_folders: Vec::new(),
+            folder_anchor: None,
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
             folder_covers: FolderCovers::default(),
@@ -544,6 +548,7 @@ impl State {
             &self.filter,
             &self.metadata,
             self.settings.general.sort,
+            &self.folder_ranks(),
         )
     }
 

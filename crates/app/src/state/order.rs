@@ -1,5 +1,7 @@
 use std::cmp::Ordering;
-use std::path::Path;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use cull_core::{ColorLabel, ImageRecord};
@@ -14,6 +16,53 @@ pub(crate) struct Order {
     positions: Vec<Option<usize>>,
     grid: Vec<usize>,
     grid_positions: Vec<Option<usize>>,
+    sections: Vec<GridSection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GridSection {
+    pub(crate) folder: usize,
+    pub(crate) positions: Range<usize>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct FolderRanks {
+    by_folder: HashMap<PathBuf, usize>,
+    of_arrivals: HashMap<usize, usize>,
+    grouped: bool,
+}
+
+impl FolderRanks {
+    pub(crate) fn in_sidebar_order(folders: &[PathBuf], grouped: bool) -> Self {
+        Self {
+            by_folder: (folders.iter().cloned().enumerate())
+                .map(|(rank, folder)| (folder, rank))
+                .collect(),
+            of_arrivals: HashMap::new(),
+            grouped: grouped && folders.len() > 1,
+        }
+    }
+
+    pub(crate) fn with_arrival_in(mut self, index: usize, destination: &Path) -> Self {
+        if let Some(&rank) = self.by_folder.get(destination) {
+            self.of_arrivals.insert(index, rank);
+        }
+        self
+    }
+
+    fn ranks_of(&self, records: &[ImageRecord]) -> Option<Vec<usize>> {
+        if self.by_folder.len() < 2 {
+            return None;
+        }
+        let unknown = self.by_folder.len();
+        let rank_of = |(index, record): (usize, &ImageRecord)| match self.of_arrivals.get(&index) {
+            Some(&rank) => rank,
+            None => (record.path.parent())
+                .and_then(|folder| self.by_folder.get(folder).copied())
+                .unwrap_or(unknown),
+        };
+        Some(records.iter().enumerate().map(rank_of).collect())
+    }
 }
 
 impl Order {
@@ -23,13 +72,28 @@ impl Order {
         filter: &Filter,
         metadata: &EditedPhotos,
         sort: SortOrder,
+        folders: &FolderRanks,
     ) -> Self {
         let mut grid: Vec<usize> = (0..records.len())
             .filter(|&index| {
                 !placeholders.is_withdrawn(index) && filter.matches(&records[index], metadata)
             })
             .collect();
-        grid.sort_by(|&first, &second| compare(&records[first], &records[second], sort));
+        let ranks = folders.ranks_of(records);
+        let rank_of = |index: usize| ranks.as_ref().map_or(0, |ranks| ranks[index]);
+        let section_of = |index: usize| match folders.grouped {
+            true => rank_of(index),
+            false => 0,
+        };
+        grid.sort_by(|&first, &second| {
+            (section_of(first).cmp(&section_of(second)))
+                .then_with(|| compare(&records[first], &records[second], sort))
+                .then_with(|| rank_of(first).cmp(&rank_of(second)))
+        });
+        let sections = match folders.grouped {
+            true => sections_of(&grid, rank_of),
+            false => Vec::new(),
+        };
         let visible: Vec<usize> = grid
             .iter()
             .copied()
@@ -40,11 +104,16 @@ impl Order {
             grid_positions: positions_of(&grid, records.len()),
             visible,
             grid,
+            sections,
         }
     }
 
     pub(crate) fn grid(&self) -> &[usize] {
         &self.grid
+    }
+
+    pub(crate) fn sections(&self) -> &[GridSection] {
+        &self.sections
     }
 
     pub(crate) fn grid_position_of(&self, index: usize) -> Option<usize> {
@@ -59,9 +128,9 @@ impl Order {
     ) -> Option<usize> {
         let mut position = self.grid_position_of(index)?;
         loop {
-            position = match forward {
-                true => position + columns,
-                false => position.checked_sub(columns)?,
+            position = match self.sections.is_empty() {
+                true => one_row_away(position, columns, forward, self.grid.len())?,
+                false => self.one_row_away_across_sections(position, columns, forward)?,
             };
             let candidate = *self.grid.get(position)?;
             if self.contains(candidate) {
@@ -78,14 +147,24 @@ impl Order {
         forward: bool,
     ) -> Option<usize> {
         let position = self.grid_position_of(index)?;
-        let distance = columns * rows;
-        let landing = match forward {
-            true => Some(position + distance).filter(|&landing| landing < self.grid.len()),
-            false => position.checked_sub(distance),
-        };
-        landing
+        self.position_rows_away(position, columns, rows, forward)
             .and_then(|landing| self.photo_at_or_rows_beyond(landing, columns, forward))
             .or_else(|| self.end_photo(forward))
+    }
+
+    fn position_rows_away(
+        &self,
+        position: usize,
+        columns: usize,
+        rows: usize,
+        forward: bool,
+    ) -> Option<usize> {
+        match self.sections.is_empty() {
+            true => one_row_away(position, columns * rows, forward, self.grid.len()),
+            false => (0..rows).try_fold(position, |position, _| {
+                self.one_row_away_across_sections(position, columns, forward)
+            }),
+        }
     }
 
     fn photo_at_or_rows_beyond(
@@ -106,6 +185,34 @@ impl Order {
             true => self.visible.last().copied(),
             false => self.visible.first().copied(),
         }
+    }
+
+    fn one_row_away_across_sections(
+        &self,
+        position: usize,
+        columns: usize,
+        forward: bool,
+    ) -> Option<usize> {
+        let current =
+            (self.sections.iter()).position(|section| section.positions.contains(&position))?;
+        let section = &self.sections[current].positions;
+        let column = (position - section.start) % columns;
+        let within = match forward {
+            true => Some(position + columns).filter(|&below| below < section.end),
+            false => (position.checked_sub(columns)).filter(|&above| above >= section.start),
+        };
+        if let Some(within) = within {
+            return Some(within);
+        }
+        let neighbour = match forward {
+            true => self.sections.get(current + 1)?,
+            false => self.sections.get(current.checked_sub(1)?)?,
+        };
+        let row_start = match forward {
+            true => neighbour.positions.start,
+            false => last_row_start(&neighbour.positions, columns),
+        };
+        Some((row_start + column).min(neighbour.positions.end - 1))
     }
 
     pub(crate) fn visible(&self) -> &[usize] {
@@ -148,6 +255,33 @@ impl Order {
             .find(|&candidate| self.contains(candidate))
             .or_else(|| self.first())
     }
+}
+
+fn one_row_away(position: usize, columns: usize, forward: bool, count: usize) -> Option<usize> {
+    match forward {
+        true => Some(position + columns).filter(|&below| below < count),
+        false => position.checked_sub(columns),
+    }
+}
+
+fn last_row_start(positions: &Range<usize>, columns: usize) -> usize {
+    let in_section = positions.len().saturating_sub(1);
+    positions.start + in_section - in_section % columns
+}
+
+fn sections_of(grid: &[usize], rank_of: impl Fn(usize) -> usize) -> Vec<GridSection> {
+    let mut sections: Vec<GridSection> = Vec::new();
+    for (position, &index) in grid.iter().enumerate() {
+        let folder = rank_of(index);
+        match sections.last_mut() {
+            Some(section) if section.folder == folder => section.positions.end = position + 1,
+            _ => sections.push(GridSection {
+                folder,
+                positions: position..position + 1,
+            }),
+        }
+    }
+    sections
 }
 
 fn positions_of(indices: &[usize], record_count: usize) -> Vec<Option<usize>> {
@@ -243,6 +377,7 @@ mod tests {
             &everything,
             &no_metadata(),
             SortOrder::CaptureTime,
+            &FolderRanks::default(),
         );
         let by_name = Order::of(
             &records,
@@ -250,6 +385,7 @@ mod tests {
             &everything,
             &no_metadata(),
             SortOrder::Filename,
+            &FolderRanks::default(),
         );
 
         assert_eq!(by_time.visible(), [2, 0, 1]);
@@ -263,6 +399,7 @@ mod tests {
             &Filter::default(),
             &no_metadata(),
             sort,
+            &FolderRanks::default(),
         )
         .visible()
         .to_vec()
@@ -331,6 +468,103 @@ mod tests {
         assert_eq!(visible_in(&records, SortOrder::Rating), [2, 1, 0]);
     }
 
+    fn in_folder(folder: &str, name: &str, second: u32) -> ImageRecord {
+        taken_at(&format!("/{folder}/{name}"), Some(second))
+    }
+
+    fn sidebar_order(grouped: bool) -> FolderRanks {
+        FolderRanks::in_sidebar_order(&["/b".into(), "/a".into()], grouped)
+    }
+
+    fn ordered(records: &[ImageRecord], sort: SortOrder, folders: &FolderRanks) -> Order {
+        Order::of(
+            records,
+            &Placeholders::default(),
+            &Filter::default(),
+            &no_metadata(),
+            sort,
+            folders,
+        )
+    }
+
+    #[test]
+    fn mixed_folders_sort_as_one_set_and_ties_break_by_time_then_name_then_sidebar_order() {
+        let records = [
+            in_folder("a", "_DSC0001.NEF", 10),
+            in_folder("b", "_DSC0001.NEF", 10),
+            in_folder("a", "_DSC0002.NEF", 5),
+            in_folder("b", "_DSC0000.NEF", 10),
+        ];
+
+        let order = ordered(&records, SortOrder::CaptureTime, &sidebar_order(false));
+
+        assert_eq!(order.visible(), [2, 3, 1, 0]);
+        assert!(order.sections().is_empty());
+    }
+
+    #[test]
+    fn grouped_folders_sort_within_sections_in_sidebar_order() {
+        let records = [
+            in_folder("a", "_DSC0001.NEF", 1),
+            in_folder("b", "_DSC0009.NEF", 9),
+            in_folder("a", "_DSC0002.NEF", 0),
+            in_folder("b", "_DSC0008.NEF", 8),
+        ];
+
+        let order = ordered(&records, SortOrder::CaptureTime, &sidebar_order(true));
+
+        assert_eq!(order.visible(), [3, 1, 2, 0]);
+        assert_eq!(
+            order.sections(),
+            [
+                GridSection {
+                    folder: 0,
+                    positions: 0..2
+                },
+                GridSection {
+                    folder: 1,
+                    positions: 2..4
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rows_up_and_down_run_straight_across_sections() {
+        let records = [
+            in_folder("b", "1", 1),
+            in_folder("b", "2", 2),
+            in_folder("b", "3", 3),
+            in_folder("a", "4", 4),
+            in_folder("a", "5", 5),
+        ];
+        let order = ordered(&records, SortOrder::CaptureTime, &sidebar_order(true));
+        let columns = 2;
+
+        assert_eq!(order.photo_rows_away(1, columns, true), Some(4));
+        assert_eq!(order.photo_rows_away(2, columns, true), Some(3));
+        assert_eq!(order.photo_rows_away(4, columns, false), Some(2));
+        assert_eq!(order.photo_rows_away(4, columns, true), None);
+        assert_eq!(order.photo_rows_away(0, columns, false), None);
+    }
+
+    #[test]
+    fn pages_count_rows_straight_across_sections() {
+        let records = [
+            in_folder("b", "1", 1),
+            in_folder("b", "2", 2),
+            in_folder("b", "3", 3),
+            in_folder("a", "4", 4),
+            in_folder("a", "5", 5),
+        ];
+        let order = ordered(&records, SortOrder::CaptureTime, &sidebar_order(true));
+        let (columns, rows) = (2, 2);
+
+        assert_eq!(order.photo_page_away(0, columns, rows, true), Some(3));
+        assert_eq!(order.photo_page_away(4, columns, rows, false), Some(0));
+        assert_eq!(order.photo_page_away(3, columns, rows, true), Some(4));
+    }
+
     #[test]
     fn the_nearest_survivor_is_the_next_one_in_the_previous_order() {
         let mut records = ["a", "b", "c", "d"].map(record_named).to_vec();
@@ -340,6 +574,7 @@ mod tests {
             &Filter::default(),
             &no_metadata(),
             SortOrder::Filename,
+            &FolderRanks::default(),
         );
         records.iter_mut().for_each(|record| record.tagged = true);
         records[1].tagged = false;
@@ -353,6 +588,7 @@ mod tests {
             &tagged,
             &no_metadata(),
             SortOrder::Filename,
+            &FolderRanks::default(),
         );
 
         assert_eq!(remaining.nearest_survivor(&everything, 1), Some(2));

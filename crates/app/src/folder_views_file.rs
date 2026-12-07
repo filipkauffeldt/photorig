@@ -55,7 +55,12 @@ impl FolderViewsFile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SavedFolderView {
+    #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) path: PathBuf,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) folders: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) all: bool,
     #[serde(default)]
     pub(crate) selected: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,6 +85,10 @@ pub(crate) struct SavedFolderView {
     pub(crate) search_is_open: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) place: Option<SavedPlace>,
+}
+
+fn is_unset(path: &Path) -> bool {
+    path.as_os_str().is_empty()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

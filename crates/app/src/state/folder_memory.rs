@@ -5,7 +5,7 @@ use rune::{TextEdit, Tx};
 
 use super::grid::PlaceInGrid;
 use super::{Filter, Search, Selection, State};
-use crate::folder_identity::same_folder;
+use crate::folder_identity::ViewedFolders;
 
 pub(super) const KEPT_FOLDER_VIEWS: usize = 200;
 
@@ -17,7 +17,7 @@ pub(super) struct RememberedPlace {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RememberedView {
-    pub(super) folder: PathBuf,
+    pub(super) folders: ViewedFolders,
     pub(super) selected: Vec<PathBuf>,
     pub(super) anchor: Option<PathBuf>,
     pub(super) cursor: Option<PathBuf>,
@@ -47,24 +47,18 @@ impl FolderMemory {
     }
 
     pub(super) fn keep(&mut self, view: RememberedView) {
-        self.forget(&view.folder);
+        self.views.retain(|known| known.folders != view.folders);
         self.views.push(view);
         let excess = self.views.len().saturating_sub(KEPT_FOLDER_VIEWS);
         self.views.drain(..excess);
     }
 
-    pub(super) fn forget(&mut self, folder: &Path) {
-        self.views.retain(|view| !same_folder(&view.folder, folder));
+    pub(super) fn forget_views_involving(&mut self, folder: &Path) {
+        self.views.retain(|view| !view.folders.involves(folder));
     }
 
-    pub(super) fn view_of(&self, folder: &Path) -> Option<&RememberedView> {
-        self.views
-            .iter()
-            .find(|view| same_folder(&view.folder, folder))
-    }
-
-    pub(super) fn retain_listed(&mut self, is_listed: impl Fn(&Path) -> bool) {
-        self.views.retain(|view| is_listed(&view.folder));
+    pub(super) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
+        self.views.iter().find(|view| view.folders == *folders)
     }
 }
 
@@ -86,7 +80,7 @@ impl State {
         let Some(view) = self.view_worth_remembering() else {
             return false;
         };
-        let is_news = self.folder_memory.view_of(&view.folder) != Some(&view);
+        let is_news = self.folder_memory.view_of(&view.folders) != Some(&view);
         if is_news {
             self.keep_in_memory(view);
         }
@@ -94,24 +88,28 @@ impl State {
     }
 
     fn view_worth_remembering(&self) -> Option<RememberedView> {
-        let folder = self.listed_open_folder()?;
-        Some(self.view_of_the_open_folder(folder))
+        let folders = self.listed_open_folders()?;
+        Some(self.view_of_the_open_folder(folders))
     }
 
-    pub(super) fn listed_open_folder(&self) -> Option<PathBuf> {
-        let folder = self.folder.path.clone()?;
-        self.settings.lists_folder(&folder).then_some(folder)
+    pub(super) fn listed_open_folders(&self) -> Option<ViewedFolders> {
+        let folders = self.folder.viewed()?;
+        self.settings.can_show(&folders).then_some(folders)
     }
 
     fn keep_in_memory(&mut self, view: RememberedView) {
         self.folder_memory.keep(view);
-        let settings = &self.settings;
-        self.folder_memory
-            .retain_listed(|folder| settings.lists_folder(folder));
     }
 
-    pub(super) fn forget_view_of(&mut self, folder: &Path) {
-        self.folder_memory.forget(folder);
+    pub(super) fn forget_views_involving(&mut self, folder: &Path) {
+        self.folder_memory.forget_views_involving(folder);
+    }
+
+    pub(super) fn carry_the_view_over_to(&mut self, folders: &ViewedFolders) {
+        if self.folder_memory.view_of(folders).is_some() {
+            return;
+        }
+        self.keep_in_memory(self.view_as_shown(folders.clone()));
     }
 
     pub(super) fn restore_view_of_the_open_folder(&mut self, transaction: &mut Tx) {
@@ -152,14 +150,14 @@ impl State {
     }
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {
-        let folder = self.folder.path.as_deref()?;
-        self.folder_memory.view_of(folder).cloned()
+        let folders = self.folder.viewed()?;
+        self.folder_memory.view_of(&folders).cloned()
     }
 
-    fn view_of_the_open_folder(&self, folder: PathBuf) -> RememberedView {
+    fn view_of_the_open_folder(&self, folders: ViewedFolders) -> RememberedView {
         match self.untouched_pending_view() {
             Some(pending) => pending.clone(),
-            None => self.view_as_shown(folder),
+            None => self.view_as_shown(folders),
         }
     }
 
@@ -167,11 +165,11 @@ impl State {
         (self.pending_view.as_ref()).filter(|_| self.cursor_follows_the_first_photo)
     }
 
-    fn view_as_shown(&self, folder: PathBuf) -> RememberedView {
+    fn view_as_shown(&self, folders: ViewedFolders) -> RememberedView {
         let path_of = |index: usize| self.records.get(index).map(|record| record.path.clone());
         let unsettled = self.pending_view.as_ref();
         RememberedView {
-            folder,
+            folders,
             selected: (self.selection.in_order(&self.order).into_iter())
                 .filter_map(path_of)
                 .collect(),

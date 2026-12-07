@@ -1,0 +1,21 @@
+use rune::El;
+
+use super::file_ops::{Confirmation, confirmation_sheet};
+use crate::state::State;
+
+pub(super) fn close_all_dialog(state: &State) -> El {
+    let subject = match state.listed_folder_count() {
+        1 => "1 folder".to_owned(),
+        count => format!("{count} folders"),
+    };
+    confirmation_sheet(Confirmation {
+        sheet_key: "close-all-sheet",
+        title: "Close all",
+        close_key: "close-close-all",
+        subject,
+        cancel_key: "cancel-close-all",
+        confirm_label: "Close all",
+        confirm_key: "confirm-close-all",
+        confirm: |state, transaction| state.close_all_folders(transaction),
+    })
+}

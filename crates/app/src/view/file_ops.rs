@@ -10,8 +10,32 @@ pub(super) fn delete_dialog(state: &State) -> El {
         1 => "1 photo".to_owned(),
         count => format!("{count} photos"),
     };
+    confirmation_sheet(Confirmation {
+        sheet_key: "delete-sheet",
+        title: "Delete",
+        close_key: "close-delete",
+        subject,
+        cancel_key: "cancel-delete",
+        confirm_label: "Delete",
+        confirm_key: "confirm-delete",
+        confirm: |state, transaction| state.confirm_delete(transaction),
+    })
+}
+
+pub(super) struct Confirmation {
+    pub(super) sheet_key: &'static str,
+    pub(super) title: &'static str,
+    pub(super) close_key: &'static str,
+    pub(super) subject: String,
+    pub(super) cancel_key: &'static str,
+    pub(super) confirm_label: &'static str,
+    pub(super) confirm_key: &'static str,
+    pub(super) confirm: fn(&mut State, &mut Tx),
+}
+
+pub(super) fn confirmation_sheet(confirmation: Confirmation) -> El {
     col()
-        .key("delete-sheet")
+        .key(confirmation.sheet_key)
         .w(size::CONFIRM_DIALOG)
         .px(space::XXL)
         .py(space::L)
@@ -19,12 +43,16 @@ pub(super) fn delete_dialog(state: &State) -> El {
         .fill(colors().sheet)
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
-        .child(title_row("Delete", "close-delete"))
-        .child(text(subject).font(type_::BODY).color(colors().text))
-        .child(delete_footer())
+        .child(title_row(confirmation.title, confirmation.close_key))
+        .child(
+            text(confirmation.subject.clone())
+                .font(type_::BODY)
+                .color(colors().text),
+        )
+        .child(confirmation_footer(&confirmation))
 }
 
-fn delete_footer() -> El {
+fn confirmation_footer(confirmation: &Confirmation) -> El {
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Neutral)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
@@ -32,15 +60,16 @@ fn delete_footer() -> El {
             state.close_overlay();
         })
         .build(kit())
-        .key("cancel-delete");
-    let confirm = Button::new("Delete")
+        .key(confirmation.cancel_key);
+    let run_confirmation = confirmation.confirm;
+    let confirm = Button::new(confirmation.confirm_label)
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.confirm_delete(transaction);
+            run_confirmation(state, transaction);
         })
         .build(kit())
-        .key("confirm-delete");
+        .key(confirmation.confirm_key);
     row()
         .w_full()
         .h(size::SETTINGS_ROW)

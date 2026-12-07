@@ -18,6 +18,7 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         | Overlay::TemplatePicker => dispatch_to_small_dialog(state, event),
         Overlay::TemplateEditor => dispatch_to_template_editor(state, event, transaction),
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
+        Overlay::ConfirmCloseAll => dispatch_to_close_all_confirmation(state, event, transaction),
         Overlay::Rename => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
         Overlay::FindReplace => dispatch_to_find_replace(state, event, transaction),
@@ -207,6 +208,22 @@ fn dispatch_to_delete_confirmation(
         Key::Enter if event.mods == Mods::default() => {
             transaction.blur();
             state.confirm_delete(transaction);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn dispatch_to_close_all_confirmation(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> bool {
+    match event.key {
+        Key::Escape => state.close_overlay(),
+        Key::Enter if event.mods == Mods::default() => {
+            transaction.blur();
+            state.close_all_folders(transaction);
         }
         _ => return false,
     }

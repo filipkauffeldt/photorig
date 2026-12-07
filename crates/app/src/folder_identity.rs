@@ -1,6 +1,118 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Eq)]
+pub(crate) struct FolderSet {
+    sorted: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedViewedFolders", into = "SavedViewedFolders")]
+pub(crate) enum ViewedFolders {
+    These(FolderSet),
+    All,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SavedViewedFolders {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    all: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<PathBuf>,
+}
+
+impl FolderSet {
+    pub(crate) fn of(folders: impl IntoIterator<Item = PathBuf>) -> Self {
+        let mut sorted = without_duplicates(folders);
+        sorted.sort_by_cached_key(|folder| comparison_key(folder));
+        Self { sorted }
+    }
+
+    pub(crate) fn one(folder: &Path) -> Self {
+        Self::of([folder.to_owned()])
+    }
+
+    pub(crate) fn folders(&self) -> &[PathBuf] {
+        &self.sorted
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sorted.is_empty()
+    }
+
+    pub(crate) fn single(&self) -> Option<&Path> {
+        match self.sorted.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn contains(&self, folder: &Path) -> bool {
+        self.sorted.iter().any(|member| same_folder(member, folder))
+    }
+
+    pub(crate) fn without(&self, folder: &Path) -> Self {
+        Self::of(
+            (self.sorted.iter())
+                .filter(|member| !same_folder(member, folder))
+                .cloned(),
+        )
+    }
+}
+
+impl PartialEq for FolderSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.sorted.len() == other.sorted.len()
+            && (self.sorted.iter().zip(&other.sorted)).all(|(left, right)| same_folder(left, right))
+    }
+}
+
+impl ViewedFolders {
+    pub(crate) fn one(folder: &Path) -> Self {
+        ViewedFolders::These(FolderSet::one(folder))
+    }
+
+    pub(crate) fn single(&self) -> Option<&Path> {
+        match self {
+            ViewedFolders::These(set) => set.single(),
+            ViewedFolders::All => None,
+        }
+    }
+
+    pub(crate) fn involves(&self, folder: &Path) -> bool {
+        match self {
+            ViewedFolders::These(set) => set.contains(folder),
+            ViewedFolders::All => false,
+        }
+    }
+}
+
+impl From<SavedViewedFolders> for ViewedFolders {
+    fn from(saved: SavedViewedFolders) -> Self {
+        match saved.all {
+            true => ViewedFolders::All,
+            false => ViewedFolders::These(FolderSet::of(saved.folders)),
+        }
+    }
+}
+
+impl From<ViewedFolders> for SavedViewedFolders {
+    fn from(viewed: ViewedFolders) -> Self {
+        match viewed {
+            ViewedFolders::These(set) => SavedViewedFolders {
+                all: false,
+                folders: set.sorted,
+            },
+            ViewedFolders::All => SavedViewedFolders {
+                all: true,
+                folders: Vec::new(),
+            },
+        }
+    }
+}
+
 pub(crate) fn plain_folder(path: &Path) -> PathBuf {
     let without_prefix = cull_core::path::without_verbatim_prefix(path);
     let text = without_prefix.to_string_lossy();
@@ -185,6 +297,34 @@ mod tests {
         assert_eq!(below("/photos/match/Export", "/photos/match"), None);
         assert_eq!(below(r"C:\match", r"D:\match\Export"), None);
         assert_eq!(below("/", r"\\nas\photos"), None);
+    }
+
+    #[test]
+    fn a_set_of_folders_is_the_same_whatever_order_or_spelling_it_was_given_in() {
+        let picked = FolderSet::of(paths(&["/b", "/a/", "/c", "/a"]));
+
+        assert_eq!(picked.folders(), paths(&["/a", "/b", "/c"]));
+        assert_eq!(picked, FolderSet::of(paths(&["/c", "/b", "/a"])));
+        assert_ne!(picked, FolderSet::of(paths(&["/a", "/b"])));
+    }
+
+    #[test]
+    fn a_viewed_set_survives_a_trip_through_toml_and_all_is_its_own_entry() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Views {
+            views: Vec<ViewedFolders>,
+        }
+        let views = Views {
+            views: vec![
+                ViewedFolders::These(FolderSet::of(paths(&["/b", "/a"]))),
+                ViewedFolders::All,
+                ViewedFolders::one(Path::new("/c")),
+            ],
+        };
+
+        let read_back: Views = toml::from_str(&toml::to_string(&views).unwrap()).unwrap();
+
+        assert_eq!(read_back, views);
     }
 
     #[test]

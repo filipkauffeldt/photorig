@@ -24,6 +24,7 @@ pub(crate) enum Overlay {
     Ingest,
     QuitConfirmation,
     ConfirmDelete,
+    ConfirmCloseAll,
     Rename,
     ShiftTime,
     FindReplace,
@@ -68,6 +69,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) editor_arguments: TextEdit,
     pub(crate) caption_start_inputs: Vec<TextEdit>,
     pub(crate) upload: UploadSettingsWindow,
+    pub(crate) multiple_folders_open: bool,
 }
 
 impl Default for SettingsWindow {
@@ -80,6 +82,7 @@ impl Default for SettingsWindow {
             editor_arguments: TextEdit::new(""),
             caption_start_inputs: Vec::new(),
             upload: UploadSettingsWindow::default(),
+            multiple_folders_open: false,
         }
     }
 }

@@ -3,11 +3,12 @@ use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col,
 use rune_kit::{Button, ButtonVariant};
 
 use super::crop::crop_outline;
+use super::marks::grouped_thousands;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::picture::turned_picture;
 use crate::settings::ThumbnailsPerRow;
-use crate::state::{GridLayout, Placeholder, PointerPosition, State, grid_row_key};
-use crate::theme::{colors, kit, size, type_};
+use crate::state::{GridLayout, GridLine, Placeholder, PointerPosition, State, grid_line_key};
+use crate::theme::{colors, kit, size, space, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 const CTRL_WHEEL_NOTCH_FACTOR: f32 = 1.2;
@@ -117,34 +118,77 @@ fn empty_grid() -> El {
 // Rune virtualizes rows, not a 2D grid, so one row of cells is the virtual unit.
 fn virtual_rows_of_cells(state: &State) -> El {
     let layout = state.grid_layout();
-    let row_count = state.order.grid().len().div_ceil(layout.columns);
+    let lines = state.grid_lines();
+    let section_starts: Vec<usize> = (state.order.sections().iter())
+        .map(|section| section.positions.start)
+        .collect();
     col()
         .key("rows")
         .w_full()
         .pt(size::GRID_TOP)
         .growth(GrowthSpec::default())
         .virtual_rows(
-            row_count,
+            lines.count(),
             layout.row_height,
-            |state: &State, row| grid_row_key(row, state.grid_layout()).into(),
-            row_of_cells,
+            |state: &State, line| grid_line_key(&state.grid_lines(), line).into(),
+            line_of_the_grid,
         )
         .virtual_rows_version((
             layout.columns,
             state.order.grid().len(),
             layout.row_height.to_bits(),
+            section_starts,
         ))
-        .on_visible_rows(|state: &mut State, rows| {
-            state.show_grid_rows(rows);
+        .on_visible_rows(|state: &mut State, lines| {
+            state.show_grid_rows(lines);
             false
         })
 }
 
-fn row_of_cells(state: &State, row_index: usize) -> El {
+fn line_of_the_grid(state: &State, line: usize) -> El {
+    match state.grid_lines().line(line) {
+        Some(GridLine::Heading {
+            folder,
+            photo_count,
+        }) => section_heading(state, folder, photo_count),
+        Some(GridLine::Photos { positions }) => row_of_cells(state, positions),
+        None => el(),
+    }
+}
+
+fn section_heading(state: &State, folder: usize, photo_count: usize) -> El {
     let layout = state.grid_layout();
-    let first = row_index * layout.columns;
-    let end = (first + layout.columns).min(state.order.grid().len());
-    let indices = state.order.grid().get(first..end).unwrap_or_default();
+    let name = (state.folder.members.get(folder))
+        .map(|path| crate::library::file_name(path))
+        .unwrap_or_default();
+    row()
+        .w_full()
+        .h(size::GROUP_HEADING)
+        .pl(layout.side_margin)
+        .pr(layout.side_margin)
+        .pt(space::L)
+        .gap(space::M)
+        .center_y()
+        .child(
+            text(name)
+                .key(format!("section{folder}-name"))
+                .shrink()
+                .truncate()
+                .font(type_::SECONDARY)
+                .color(colors().muted),
+        )
+        .child(
+            text(grouped_thousands(photo_count))
+                .key(format!("section{folder}-count"))
+                .font(type_::MONO)
+                .color(colors().dim),
+        )
+        .child(el().grow(1.0).h(size::HAIRLINE).fill(colors().line))
+}
+
+fn row_of_cells(state: &State, positions: std::ops::Range<usize>) -> El {
+    let layout = state.grid_layout();
+    let indices = state.order.grid().get(positions).unwrap_or_default();
     row()
         .w_full()
         .h(layout.row_height)

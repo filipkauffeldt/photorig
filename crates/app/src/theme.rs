@@ -242,6 +242,8 @@ pub(crate) mod size {
     pub(crate) const GAP_X: f32 = 16.0;
     pub(crate) const GAP_Y: f32 = 20.0;
     pub(crate) const GRID_TOP: f32 = 8.0;
+    pub(crate) const GROUP_HEADING: f32 = 36.0;
+    pub(crate) const SETTINGS_SELECT: f32 = 280.0;
     pub(crate) const CAPTION: f32 = 15.0;
     pub(crate) const CAPTION_GAP: f32 = 7.0;
     pub(crate) const OUTLINE: f32 = 2.0;

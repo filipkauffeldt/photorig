@@ -104,9 +104,13 @@ fn breadcrumb(state: &State) -> El {
         .truncate()
         .on_press_tx(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
-    let folder = match &state.folder.path {
-        Some(path) => folder.help(display_path(path)),
-        None => folder,
+    let folder = match state.folder.members.as_slice() {
+        [] => folder,
+        members => folder.help(
+            (members.iter().map(|path| display_path(path)))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
     };
     let ancestors = state.folders_above_the_open_folder();
     let open_folder =

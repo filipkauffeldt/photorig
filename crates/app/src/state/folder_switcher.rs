@@ -1,7 +1,9 @@
+use cull_core::path::display_path;
 use rune::Tx;
 
+use super::folder::{ALL_FOLDERS, names_of};
 use super::{FolderRow, Overlay, State};
-use crate::folder_identity::same_folder;
+use crate::folder_identity::ViewedFolders;
 use crate::loader::{CoverRequest, CoverTiles};
 
 const FEWEST_FOLDERS_TO_SWITCH_BETWEEN: usize = 2;
@@ -14,7 +16,11 @@ pub(crate) enum SwitcherStep {
 }
 
 pub(crate) struct SwitcherCard {
-    pub(crate) folder: FolderRow,
+    pub(crate) folders: ViewedFolders,
+    pub(crate) name: String,
+    pub(crate) is_nested: bool,
+    pub(crate) paths: String,
+    pub(crate) photo_count: usize,
     pub(crate) tiles: CoverTiles,
 }
 
@@ -38,12 +44,12 @@ impl FolderSwitcher {
 impl State {
     pub(crate) fn open_folder_switcher(&mut self, step: SwitcherStep, transaction: &mut Tx) {
         self.refresh_recent_folders();
-        let folders = self.recent_folders_most_recently_opened_first();
-        if folders.len() < FEWEST_FOLDERS_TO_SWITCH_BETWEEN {
+        let views = self.views_to_switch_between();
+        if views.len() < FEWEST_FOLDERS_TO_SWITCH_BETWEEN {
             return;
         }
-        let selected = self.first_selected_card(&folders, step);
-        let cards = self.switcher_cards(folders);
+        let selected = self.first_selected_card(&views, step);
+        let cards = self.switcher_cards(views);
         self.leave_menus_and_text_fields(transaction);
         self.folder_switcher = FolderSwitcher { cards, selected };
         self.overlay = Overlay::FolderSwitcher;
@@ -57,53 +63,50 @@ impl State {
         let Some(card) = self.folder_switcher.cards.get(position) else {
             return;
         };
-        let chosen = card.folder.path.clone();
+        let chosen = card.folders.clone();
         self.close_overlay();
-        if !self.is_open_folder(&chosen) {
-            self.open_folder(&chosen, transaction);
+        if !self.views(&chosen) {
+            self.open_view(&chosen, transaction);
         }
     }
 
-    fn recent_folders_most_recently_opened_first(&self) -> Vec<FolderRow> {
-        self.settings
-            .folders_most_recently_opened_first()
-            .iter()
-            .filter_map(|path| {
-                (self.recent_folders.iter()).find(|row| same_folder(&row.path, path))
-            })
+    fn views(&self, folders: &ViewedFolders) -> bool {
+        self.folder.viewed().as_ref() == Some(folders)
+    }
+
+    fn views_to_switch_between(&self) -> Vec<ViewedFolders> {
+        (self.settings.views_most_recently_opened_first().into_iter())
+            .filter(|viewed| self.lists_every_folder_of(viewed))
             .take(MOST_FOLDERS_TO_SWITCH_BETWEEN)
-            .cloned()
             .collect()
     }
 
-    fn first_selected_card(&self, folders: &[FolderRow], step: SwitcherStep) -> usize {
-        let starts_on_the_open_folder = folders
-            .first()
-            .is_some_and(|folder| self.is_open_folder(&folder.path));
+    fn first_selected_card(&self, views: &[ViewedFolders], step: SwitcherStep) -> usize {
+        let starts_on_the_open_view = views.first().is_some_and(|viewed| self.views(viewed));
         match step {
-            SwitcherStep::Forward if starts_on_the_open_folder => 1,
+            SwitcherStep::Forward if starts_on_the_open_view => 1,
             SwitcherStep::Forward => 0,
-            SwitcherStep::Backward => folders.len() - 1,
+            SwitcherStep::Backward => views.len() - 1,
         }
     }
 
-    fn switcher_cards(&mut self, folders: Vec<FolderRow>) -> Vec<SwitcherCard> {
+    fn switcher_cards(&mut self, views: Vec<ViewedFolders>) -> Vec<SwitcherCard> {
         let sort = self.settings.general.sort;
-        let requests: Vec<CoverRequest> = folders
-            .iter()
-            .map(|folder| CoverRequest {
-                folder: folder.path.clone(),
-                photo_count: folder.photo_count,
-                sort,
+        let rows: Vec<Vec<FolderRow>> = views.iter().map(|viewed| self.rows_in(viewed)).collect();
+        let requests: Vec<CoverRequest> = (rows.iter())
+            .filter_map(|rows| {
+                Some(CoverRequest {
+                    folder: rows.first()?.path.clone(),
+                    photo_count: rows.first()?.photo_count,
+                    sort,
+                })
             })
             .collect();
         let tiles = self
             .folder_covers
             .tiles_for(&requests, self.loader.decodes_inline());
-        folders
-            .into_iter()
-            .zip(tiles)
-            .map(|(folder, tiles)| SwitcherCard { folder, tiles })
+        (views.into_iter().zip(rows).zip(tiles))
+            .map(|((folders, rows), tiles)| card_of(folders, &rows, tiles))
             .collect()
     }
 
@@ -112,5 +115,23 @@ impl State {
         self.close_folder_menu();
         self.close_sort_menu();
         transaction.blur();
+    }
+}
+
+fn card_of(folders: ViewedFolders, rows: &[FolderRow], tiles: CoverTiles) -> SwitcherCard {
+    let name = match (&folders, rows) {
+        (ViewedFolders::All, _) => ALL_FOLDERS.to_owned(),
+        (ViewedFolders::These(_), [only]) => only.name_with_parent(),
+        (ViewedFolders::These(_), several) => names_of(several),
+    };
+    SwitcherCard {
+        is_nested: matches!(rows, [only] if only.nesting.is_some()),
+        name,
+        paths: (rows.iter().map(|row| display_path(&row.path)))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        photo_count: rows.iter().map(|row| row.photo_count).sum(),
+        folders,
+        tiles,
     }
 }

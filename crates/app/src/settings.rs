@@ -7,13 +7,15 @@ use cull_meta::{FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::folder_identity::{
-    plain_folder, resolved_without_duplicates, same_folder, without_duplicates,
+    FolderSet, ViewedFolders, plain_folder, resolved_without_duplicates, same_folder,
+    without_duplicates,
 };
 use crate::metadata::CaptionStartRules;
 use crate::send::SendOptions;
 use crate::theme::size;
 
 const MOST_RECENT_FOLDERS: usize = 8;
+pub(crate) const FEWEST_FOLDERS_FOR_ALL: usize = 2;
 const MOST_RECENT_TEMPLATES: usize = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -27,6 +29,7 @@ pub(crate) struct Settings {
     pub(crate) recent_templates: Vec<PathBuf>,
     pub(crate) recent_folders: Vec<PathBuf>,
     pub(crate) folders_by_recency: Vec<PathBuf>,
+    pub(crate) views_by_recency: Vec<ViewedFolders>,
     #[serde(rename = "last_opened_folder", skip_serializing)]
     retired_last_opened_folder: Option<PathBuf>,
     pub(crate) general: General,
@@ -123,6 +126,7 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
     Ok(settings
         .with_one_recency_order()
         .with_recent_folders_deduplicated()
+        .with_views_ranked_like_the_folders_when_none_were_kept()
         .with_one_active_template()
         .with_the_filmstrip_off_its_old_default())
 }
@@ -157,11 +161,55 @@ impl Settings {
         let folder = plain_folder(&folder);
         let by_recency = self.recency_with_folder_first(&folder);
         if !lists(&self.recent_folders, &folder) {
-            self.recent_folders.insert(0, folder);
+            self.recent_folders.insert(0, folder.clone());
         }
         self.recent_folders
             .retain(|listed| lists(&by_recency, listed));
         self.folders_by_recency = by_recency;
+        self.remember_view(ViewedFolders::one(&folder));
+    }
+
+    pub(crate) fn remember_view(&mut self, viewed: ViewedFolders) {
+        self.views_by_recency.retain(|known| *known != viewed);
+        self.views_by_recency.insert(0, viewed);
+        self.views_by_recency.truncate(self.room_for_views());
+    }
+
+    pub(crate) fn views_most_recently_opened_first(&self) -> Vec<ViewedFolders> {
+        let mut views: Vec<ViewedFolders> = (self.views_by_recency.iter())
+            .filter(|viewed| self.can_show(viewed))
+            .cloned()
+            .collect();
+        for folder in self.folders_most_recently_opened_first() {
+            let single = ViewedFolders::one(&folder);
+            if !views.contains(&single) {
+                views.push(single);
+            }
+        }
+        views
+    }
+
+    pub(crate) fn can_show(&self, viewed: &ViewedFolders) -> bool {
+        match viewed {
+            ViewedFolders::All => self.recent_folders.len() >= FEWEST_FOLDERS_FOR_ALL,
+            ViewedFolders::These(set) => {
+                !set.is_empty() && set.folders().iter().all(|folder| self.lists_folder(folder))
+            }
+        }
+    }
+
+    fn room_for_views(&self) -> usize {
+        self.recent_folders.len() + MOST_RECENT_FOLDERS
+    }
+
+    fn insert_view_after(&mut self, earlier: &ViewedFolders, viewed: ViewedFolders) {
+        if self.views_by_recency.contains(&viewed) {
+            return;
+        }
+        let place = (self.views_by_recency.iter())
+            .position(|known| known == earlier)
+            .map_or(self.views_by_recency.len(), |position| position + 1);
+        self.views_by_recency.insert(place, viewed);
     }
 
     pub(crate) fn lists_folder(&self, folder: &Path) -> bool {
@@ -169,8 +217,18 @@ impl Settings {
     }
 
     pub(crate) fn remember_subfolders(&mut self, parent: &Path, subfolders_by_name: &[PathBuf]) {
+        let unlisted: Vec<PathBuf> = (subfolders_by_name.iter())
+            .filter(|folder| !self.lists_folder(folder))
+            .cloned()
+            .collect();
         self.folders_by_recency = self.recency_with_unlisted_following(parent, subfolders_by_name);
         list_among_their_siblings(&mut self.recent_folders, parent, subfolders_by_name);
+        let mut earlier = ViewedFolders::one(parent);
+        for subfolder in unlisted {
+            let viewed = ViewedFolders::one(&plain_folder(&subfolder));
+            self.insert_view_after(&earlier, viewed.clone());
+            earlier = viewed;
+        }
     }
 
     pub(crate) fn forget_folder(&mut self, folder: &Path) {
@@ -178,6 +236,8 @@ impl Settings {
             .retain(|known| !same_folder(known, folder));
         self.folders_by_recency
             .retain(|known| !same_folder(known, folder));
+        self.views_by_recency
+            .retain(|known| !known.involves(folder));
     }
 
     pub(crate) fn folders_most_recently_opened_first(&self) -> Vec<PathBuf> {
@@ -188,11 +248,8 @@ impl Settings {
             .collect()
     }
 
-    pub(crate) fn folder_to_reopen(&self) -> Option<&Path> {
-        let last_opened = self.folders_by_recency.first();
-        last_opened
-            .or_else(|| self.recent_folders.first())
-            .map(PathBuf::as_path)
+    pub(crate) fn view_to_reopen(&self) -> Option<ViewedFolders> {
+        self.views_most_recently_opened_first().into_iter().next()
     }
 
     fn recency_with_folder_first(&self, folder: &Path) -> Vec<PathBuf> {
@@ -220,6 +277,15 @@ impl Settings {
     fn with_one_recency_order(mut self) -> Self {
         if let Some(last_opened) = self.retired_last_opened_folder.take() {
             self.folders_by_recency.insert(0, last_opened);
+        }
+        self
+    }
+
+    fn with_views_ranked_like_the_folders_when_none_were_kept(mut self) -> Self {
+        if self.views_by_recency.is_empty() {
+            self.views_by_recency = (self.folders_by_recency.iter())
+                .map(|folder| ViewedFolders::These(FolderSet::one(folder)))
+                .collect();
         }
         self
     }
@@ -279,6 +345,7 @@ pub(crate) struct General {
     pub(crate) show_focus_point: bool,
     pub(crate) sort: SortOrder,
     pub(crate) thumbnails_per_row: ThumbnailsPerRow,
+    pub(crate) multiple_folders: MultipleFolders,
 }
 
 impl Default for General {
@@ -289,6 +356,27 @@ impl Default for General {
             show_focus_point: false,
             sort: SortOrder::default(),
             thumbnails_per_row: ThumbnailsPerRow::default(),
+            multiple_folders: MultipleFolders::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MultipleFolders {
+    #[default]
+    Mixed,
+    GroupedByFolder,
+}
+
+impl MultipleFolders {
+    pub(crate) const ALL: [MultipleFolders; 2] =
+        [MultipleFolders::Mixed, MultipleFolders::GroupedByFolder];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            MultipleFolders::Mixed => "Mixed",
+            MultipleFolders::GroupedByFolder => "Grouped by folder",
         }
     }
 }
@@ -674,11 +762,25 @@ mod tests {
     }
 
     #[test]
+    fn multiple_folders_are_stored_by_mode_name_and_default_to_mixed() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.general.multiple_folders, MultipleFolders::Mixed);
+        settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
+
+        assert!(
+            (settings.to_toml()).contains("multiple_folders = \"grouped_by_folder\""),
+            "{}",
+            settings.to_toml()
+        );
+    }
+
+    #[test]
     fn settings_round_trip_through_toml() {
         let mut settings = Settings::default();
         settings.general.auto_advance = true;
         settings.general.sort = SortOrder::Filename;
         settings.general.thumbnails_per_row = ThumbnailsPerRow::new(3.5);
+        settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
         settings.panels.sidebar = false;
         settings.editor.command = "/usr/bin/darktable".into();
         settings.editor.send = PairFile::Jpeg;
@@ -851,7 +953,10 @@ mod tests {
             settings.remember_folder(folder.into());
         }
 
-        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/a")));
+        assert_eq!(
+            settings.view_to_reopen(),
+            Some(ViewedFolders::one(Path::new("/a")))
+        );
     }
 
     #[test]
@@ -863,7 +968,10 @@ mod tests {
 
         settings.forget_folder(Path::new("/a"));
 
-        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/c")));
+        assert_eq!(
+            settings.view_to_reopen(),
+            Some(ViewedFolders::one(Path::new("/c")))
+        );
     }
 
     #[test]
@@ -916,7 +1024,10 @@ mod tests {
         let expected = ["/p", "/p/a", "/p/b", "/old"].map(PathBuf::from);
         assert_eq!(settings.recent_folders, expected);
         assert_eq!(settings.folders_most_recently_opened_first(), expected);
-        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/p")));
+        assert_eq!(
+            settings.view_to_reopen(),
+            Some(ViewedFolders::one(Path::new("/p")))
+        );
     }
 
     #[test]
@@ -927,7 +1038,10 @@ mod tests {
             settings.recent_folders,
             ["/p/a", "/p/b", "/p/c", "/p"].map(PathBuf::from)
         );
-        assert_eq!(settings.folder_to_reopen(), Some(Path::new("/p/b")));
+        assert_eq!(
+            settings.view_to_reopen(),
+            Some(ViewedFolders::one(Path::new("/p/b")))
+        );
     }
 
     #[test]

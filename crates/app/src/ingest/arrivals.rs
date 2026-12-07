@@ -53,6 +53,11 @@ impl Arrivals {
         }
     }
 
+    pub(crate) fn get(&self, key: ArrivalKey) -> Option<&Arrival> {
+        let position = *self.positions.get(&key)?;
+        self.in_listing_order.get(position)
+    }
+
     pub(crate) fn get_mut(&mut self, key: ArrivalKey) -> Option<&mut Arrival> {
         let position = *self.positions.get(&key)?;
         self.in_listing_order.get_mut(position)

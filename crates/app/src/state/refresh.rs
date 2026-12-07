@@ -97,12 +97,10 @@ impl State {
     }
 
     pub(crate) fn refresh_folder(&mut self) {
-        let Some(folder) = self.folder.path.clone() else {
-            return;
-        };
-        if self.is_refreshing_folder() {
+        if self.folder.members.is_empty() || self.is_refreshing_folder() {
             return;
         }
+        let folders = self.folder.members.clone();
         self.save_before_closing();
         let known_sizes = self.sizes_of_listed_photos_by_path();
         let read_at = self.folder.read_at;
@@ -110,7 +108,7 @@ impl State {
         let spawned = std::thread::Builder::new()
             .name("folder-refresh".into())
             .spawn(move || {
-                let result = rescan_folder(&folder, &known_sizes, read_at);
+                let result = rescan_folders(&folders, &known_sizes, read_at);
                 post.send(RefreshMessage { token, result });
             });
         if let Err(source) = spawned {
@@ -251,13 +249,13 @@ impl State {
     }
 }
 
-fn rescan_folder(
-    folder: &Path,
+fn rescan_folders(
+    folders: &[PathBuf],
     known_sizes: &HashMap<PathBuf, u64>,
     read_at: SystemTime,
 ) -> Result<Rescan, AppError> {
     let listed_at = SystemTime::now();
-    let photos = library::items_in_folder(folder)?
+    let photos = library::items_in_folders(folders)?
         .into_iter()
         .map(|item| {
             let known_size = known_sizes.get(&item.path()).copied();
