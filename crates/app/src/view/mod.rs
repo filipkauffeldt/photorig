@@ -117,7 +117,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::Filters => return Some(folded_filters::filter_popover(state)),
         Overlay::FindReplace => return Some(find_replace::find_replace_sheet(state)),
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
-        Overlay::Settings => settings::settings_dialog(state),
+        Overlay::Settings => settings::settings_dialog(state, popups),
         Overlay::Ingest => ingest::ingest_dialog(state),
         Overlay::QuitConfirmation => quit::quit_dialog(),
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),

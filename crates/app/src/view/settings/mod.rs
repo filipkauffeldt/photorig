@@ -53,7 +53,7 @@ const TABS: [(SettingsTab, &str, &str, &Icon); 6] = [
     ),
 ];
 
-pub(super) fn settings_dialog(state: &State) -> El {
+pub(super) fn settings_dialog(state: &State, popups: &mut Vec<El>) -> El {
     let (width, height) = size::DIALOG;
     row()
         .key("settings")
@@ -63,7 +63,7 @@ pub(super) fn settings_dialog(state: &State) -> El {
         .radius(size::SHEET_RADIUS)
         .child(tab_list(state))
         .child(el().w(size::HAIRLINE).h_full().fill(colors().line))
-        .child(tab_page(state))
+        .child(tab_page(state, popups))
 }
 
 fn tab_list(state: &State) -> El {
@@ -87,7 +87,7 @@ fn tab_list(state: &State) -> El {
         }))
 }
 
-fn tab_page(state: &State) -> El {
+fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
     let page = col()
         .grow(1.0)
         .min_w(0.0)
@@ -97,7 +97,7 @@ fn tab_page(state: &State) -> El {
         .gap(space::L)
         .child(page_header(state.settings_window.tab));
     match state.settings_window.tab {
-        SettingsTab::General => page.child(general::general_settings(state)),
+        SettingsTab::General => page.child(general::general_settings(state, popups)),
         SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(state)),
         SettingsTab::Editor => page.child(editor::editor_settings(state)),
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state)),

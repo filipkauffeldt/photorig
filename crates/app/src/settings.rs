@@ -279,6 +279,7 @@ pub(crate) struct General {
     pub(crate) show_focus_point: bool,
     pub(crate) sort: SortOrder,
     pub(crate) thumbnails_per_row: ThumbnailsPerRow,
+    pub(crate) multiple_folders: MultipleFolders,
 }
 
 impl Default for General {
@@ -289,6 +290,27 @@ impl Default for General {
             show_focus_point: false,
             sort: SortOrder::default(),
             thumbnails_per_row: ThumbnailsPerRow::default(),
+            multiple_folders: MultipleFolders::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MultipleFolders {
+    #[default]
+    Mixed,
+    GroupedByFolder,
+}
+
+impl MultipleFolders {
+    pub(crate) const ALL: [MultipleFolders; 2] =
+        [MultipleFolders::Mixed, MultipleFolders::GroupedByFolder];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            MultipleFolders::Mixed => "Mixed",
+            MultipleFolders::GroupedByFolder => "Grouped by folder",
         }
     }
 }
@@ -674,11 +696,25 @@ mod tests {
     }
 
     #[test]
+    fn multiple_folders_are_stored_by_mode_name_and_default_to_mixed() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.general.multiple_folders, MultipleFolders::Mixed);
+        settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
+
+        assert!(
+            (settings.to_toml()).contains("multiple_folders = \"grouped_by_folder\""),
+            "{}",
+            settings.to_toml()
+        );
+    }
+
+    #[test]
     fn settings_round_trip_through_toml() {
         let mut settings = Settings::default();
         settings.general.auto_advance = true;
         settings.general.sort = SortOrder::Filename;
         settings.general.thumbnails_per_row = ThumbnailsPerRow::new(3.5);
+        settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
         settings.panels.sidebar = false;
         settings.editor.command = "/usr/bin/darktable".into();
         settings.editor.send = PairFile::Jpeg;

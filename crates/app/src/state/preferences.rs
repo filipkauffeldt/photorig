@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use rune::Tx;
 
 use super::State;
-use crate::settings::{PairFile, PanelEdge, SortOrder};
+use crate::settings::{MultipleFolders, PairFile, PanelEdge, SortOrder};
 use crate::strip_geometry::StripMetrics;
 
 impl State {
@@ -74,6 +74,22 @@ impl State {
         self.settings.general.sort = sort;
         self.save_settings();
         self.refresh_order(transaction);
+    }
+
+    pub(crate) fn show_multiple_folders(&mut self, mode: MultipleFolders, transaction: &mut Tx) {
+        self.settings_window.multiple_folders_open = false;
+        self.settings.general.multiple_folders = mode;
+        self.save_settings();
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn toggle_multiple_folders_menu(&mut self) {
+        let open = &mut self.settings_window.multiple_folders_open;
+        *open = !*open;
+    }
+
+    pub(crate) fn close_multiple_folders_menu(&mut self) {
+        self.settings_window.multiple_folders_open = false;
     }
 
     pub(crate) fn toggle_sort(&mut self, transaction: &mut Tx) {
