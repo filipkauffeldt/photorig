@@ -112,6 +112,7 @@ pub(crate) use folder_nesting::{Crumb, Nesting};
 pub(crate) use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{
     FOLDER_SWITCHER, FolderSwitcher, SwitcherCard, SwitcherStep, switcher_card_key,
+    switcher_card_removal_key,
 };
 pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};

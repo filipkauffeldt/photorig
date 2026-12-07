@@ -1,10 +1,13 @@
-use rune::{Color, El, Pixels, SurfaceFit, Tx, col, el, row, text};
+use rune::{Color, El, Pixels, SurfaceFit, Tx, col, el, icon, row, text};
+use rune_theme_opencode::icons;
 
 use super::marks::{cover, grouped_thousands};
 use super::name_cut::cut_name;
 use crate::loader::CoverTiles;
 use crate::settings::NameKind;
-use crate::state::{FOLDER_SWITCHER, State, SwitcherCard, switcher_card_key};
+use crate::state::{
+    FOLDER_SWITCHER, State, SwitcherCard, switcher_card_key, switcher_card_removal_key,
+};
 use crate::theme::{colors, size, space, type_};
 
 const TILES_PER_ROW: usize = 2;
@@ -35,6 +38,7 @@ fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bo
         true => (colors().raised, colors().text),
         false => (Color::TRANSPARENT, Color::TRANSPARENT),
     };
+    let removal = (!state.is_the_open_view(card)).then(|| removal_cross(position, selected));
     col()
         .key(switcher_card_key(position))
         .w(size::SWITCHER_CARD)
@@ -44,22 +48,18 @@ fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bo
         .py(space::M)
         .gap(space::XS)
         .fill(fill)
+        .hover_fill(colors().raised)
         .border(size::SWITCHER_RING, ring)
         .radius(size::NAV_RADIUS)
+        .hover_group()
         .child(mosaic(&card.tiles.clone().unwrap_or_default()).key(format!("mosaic{position}")))
-        .child(
-            card_name(state, card)
-                .mt(space::XS)
-                .w_full()
-                .min_w(0.0)
-                .font(type_::BODY)
-                .color(colors().text),
-        )
+        .child(card_name(state, card).mt(space::XS))
         .children(card.photo_count.map(|count| {
             text(grouped_thousands(count))
                 .font(type_::MONO)
                 .color(colors().dim)
         }))
+        .children(removal)
         .role("button")
         .label(card.name.clone())
         .help(card.paths.clone())
@@ -69,8 +69,49 @@ fn folder_card(state: &State, position: usize, card: &SwitcherCard, selected: bo
         })
 }
 
+fn removal_cross(position: usize, always_shown: bool) -> El {
+    let cross = el()
+        .key(switcher_card_removal_key(position))
+        .w(size::SWITCHER_REMOVE)
+        .h(size::SWITCHER_REMOVE)
+        .center()
+        .fill(colors().hover)
+        .border(size::HAIRLINE, colors().line_strong)
+        .radius(size::SWITCHER_REMOVE / 2.0)
+        .hover_fill(colors().text)
+        .hover_border(colors().text)
+        .hover_group()
+        .child(
+            icon(&icons::CLOSE_SMALL, size::ICON)
+                .color(colors().text)
+                .group_color(colors().base),
+        )
+        .role("button")
+        .label("Remove from overview")
+        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.remove_switcher_card(position, transaction);
+        });
+    let corner = el()
+        .pin(
+            None,
+            Some(size::SWITCHER_REMOVE_INSET),
+            Some(size::SWITCHER_REMOVE_INSET),
+            None,
+        )
+        .child(cross);
+    match always_shown {
+        true => corner,
+        false => corner.group_opacity(0.0, 1.0),
+    }
+}
+
 fn card_name(state: &State, card: &SwitcherCard) -> El {
     cut_name(text(card.name.clone()), NameKind::Folder, state)
+        .w_full()
+        .min_w(0.0)
+        .font(type_::BODY)
+        .color(colors().text)
 }
 
 fn mosaic(tiles: &CoverTiles) -> El {
