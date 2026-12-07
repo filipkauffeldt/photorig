@@ -2,7 +2,8 @@ use cull_core::Action;
 use rune::Tx;
 
 use super::marking::{AutoAdvance, Mark};
-use super::{Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
+use super::paging::CursorMove;
+use super::{MarkFilter, Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
 use crate::facts::read_capture_facts;
 use crate::{ingest, upload};
 
@@ -32,6 +33,16 @@ impl State {
             Action::TogglePanels if self.has_photos() => self.toggle_both_panels(transaction),
             Action::TogglePanels | Action::ToggleLeftSidebar => self.toggle_sidebar(transaction),
             Action::ToggleMetadataSidebar => self.toggle_metadata_panel(transaction),
+            Action::ToggleFullScreen => self.toggle_full_screen(transaction),
+            Action::ShowTaggedOnly => {
+                self.change_mark_filter(MarkFilter::toggle_tagged_only, transaction);
+            }
+            Action::ShowRatedOnly => {
+                self.change_mark_filter(MarkFilter::toggle_rated_only, transaction);
+            }
+            Action::ClearFilters => {
+                self.change_mark_filter(MarkFilter::switch_every_group_off, transaction);
+            }
             Action::ShowShortcuts => self.overlay = Overlay::Shortcuts,
             Action::OpenSettings => self.open_settings(SettingsTab::General),
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
@@ -75,7 +86,7 @@ impl State {
             return true;
         }
         if let Some(target) = self.navigation_target(action) {
-            self.move_cursor(target, transaction);
+            self.go_to(action, target, CursorMove::Jump, transaction);
             return true;
         }
         if self.switch_view(action, transaction) {
@@ -119,8 +130,12 @@ impl State {
     pub(crate) fn navigation_target(&self, action: Action) -> Option<usize> {
         if self.view_mode == ViewMode::Compare {
             return match action {
-                Action::NextImage | Action::SaveAndNextImage => self.neighbouring_pane(1),
-                Action::PrevImage | Action::SaveAndPreviousImage => self.neighbouring_pane(-1),
+                Action::NextImage | Action::NextPage | Action::SaveAndNextImage => {
+                    self.neighbouring_pane(1)
+                }
+                Action::PrevImage | Action::PrevPage | Action::SaveAndPreviousImage => {
+                    self.neighbouring_pane(-1)
+                }
                 _ => None,
             };
         }
@@ -134,10 +149,16 @@ impl State {
         };
         let in_grid = self.view_mode == ViewMode::Grid;
         let target = match action {
-            Action::NextImage | Action::SaveAndNextImage => (position + 1).min(last),
-            Action::PrevImage | Action::SaveAndPreviousImage => position.saturating_sub(1),
             Action::NextRow if in_grid => return rows_away(true),
             Action::PrevRow if in_grid => return rows_away(false),
+            Action::NextPage if in_grid => return self.page_target_in_grid(true),
+            Action::PrevPage if in_grid => return self.page_target_in_grid(false),
+            Action::NextImage | Action::NextPage | Action::SaveAndNextImage => {
+                (position + 1).min(last)
+            }
+            Action::PrevImage | Action::PrevPage | Action::SaveAndPreviousImage => {
+                position.saturating_sub(1)
+            }
             Action::FirstImage => 0,
             Action::LastImage => last,
             _ => return None,

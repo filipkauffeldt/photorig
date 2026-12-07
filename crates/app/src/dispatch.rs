@@ -2,7 +2,7 @@ use cull_core::Action;
 use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;
-use crate::state::{CodeStep, Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
+use crate::state::{CodeStep, CursorMove, Overlay, State, SwitcherStep, UnsavedAnswer, ViewMode};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.shown_problem_details().is_some() {
@@ -99,10 +99,17 @@ fn dispatch_to_library_or_text_field(
 }
 
 fn dispatch_to_library(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
-    match state.keys.action(event, transaction) {
+    let handled = match state.keys.action(event, transaction) {
         Some(action) => state.apply(action, transaction),
         None => extend_selection(state, event, transaction),
-    }
+    };
+    handled || leave_full_screen_on_escape(state, event, transaction)
+}
+
+fn leave_full_screen_on_escape(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    event.key == Key::Escape
+        && event.mods == Mods::default()
+        && state.leave_full_screen(transaction)
 }
 
 fn extend_selection(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
@@ -116,14 +123,14 @@ fn extend_selection(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -
             ..event.mods
         },
     };
-    let Some(target) = state
+    let Some((action, target)) = state
         .keys
         .action(&without_shift, transaction)
-        .and_then(|action| state.navigation_target(action))
+        .and_then(|action| Some((action, state.navigation_target(action)?)))
     else {
         return false;
     };
-    state.extend_cursor(target, transaction);
+    state.go_to(action, target, CursorMove::Extend, transaction);
     true
 }
 

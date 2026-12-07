@@ -4,6 +4,7 @@ pub(crate) const MOST_STARS: usize = 5;
 pub(crate) const STAR_OPTIONS: usize = MOST_STARS + 1;
 pub(crate) const LABEL_OPTIONS: usize = 6;
 pub(crate) const TAG_OPTIONS: usize = 2;
+const UNRATED: usize = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LabelOption {
@@ -96,8 +97,18 @@ impl<const OPTIONS: usize> CheckGroup<OPTIONS> {
         self.enabled = !self.enabled;
     }
 
+    fn set_checked(&mut self, option: usize, checked: bool) {
+        if let Some(slot) = self.checked.get_mut(option) {
+            *slot = checked;
+        }
+    }
+
     fn shows(&self, option: usize) -> bool {
         !self.enabled || self.is_checked(option)
+    }
+
+    fn hides(&self, option: usize) -> bool {
+        !self.shows(option)
     }
 
     fn hides_something(&self) -> bool {
@@ -141,6 +152,34 @@ impl MarkFilter {
 
     pub(crate) fn is_tag_checked(&self, option: TagOption) -> bool {
         self.tags.is_checked(option.position())
+    }
+
+    pub(crate) fn toggle_tagged_only(&mut self) {
+        let untagged = TagOption::Untagged.position();
+        match self.tags.hides(untagged) {
+            true => self.tags.set_checked(untagged, true),
+            false => {
+                self.tags.enabled = true;
+                self.tags.set_checked(untagged, false);
+                self.tags.set_checked(TagOption::Tagged.position(), true);
+            }
+        }
+    }
+
+    pub(crate) fn toggle_rated_only(&mut self) {
+        match self.stars.hides(UNRATED) {
+            true => self.stars.set_checked(UNRATED, true),
+            false => {
+                self.stars.enabled = true;
+                self.stars.set_checked(UNRATED, false);
+            }
+        }
+    }
+
+    pub(crate) fn switch_every_group_off(&mut self) {
+        self.tags.enabled = false;
+        self.stars.enabled = false;
+        self.labels.enabled = false;
     }
 
     pub(crate) fn toggle_label(&mut self, option: LabelOption) {
@@ -241,6 +280,52 @@ mod tests {
         assert!(filter.hides_something());
         assert!(!filter.shows(&photo(0, None, false)));
         assert!(!filter.stars.is_checked(0) && filter.stars.is_checked(1));
+    }
+
+    #[test]
+    fn tagged_only_shows_tagged_photos_even_when_both_boxes_were_unchecked() {
+        let mut filter = MarkFilter::default();
+        filter.toggle_tag(TagOption::Tagged);
+        filter.toggle_tag(TagOption::Untagged);
+        filter.tags.toggle_group();
+
+        filter.toggle_tagged_only();
+
+        assert!(filter.shows(&photo(0, None, true)));
+        assert!(!filter.shows(&photo(0, None, false)));
+        filter.toggle_tagged_only();
+        assert!(filter.shows(&photo(0, None, false)));
+    }
+
+    #[test]
+    fn rated_only_leaves_the_other_star_boxes_as_they_were() {
+        let mut filter = MarkFilter::default();
+        filter.stars.toggle(3);
+
+        filter.toggle_rated_only();
+
+        assert!(!filter.shows(&photo(0, None, false)));
+        assert!(!filter.shows(&photo(3, None, false)));
+        assert!(filter.shows(&photo(4, None, false)));
+        filter.toggle_rated_only();
+        assert!(filter.shows(&photo(0, None, false)));
+        assert!(!filter.shows(&photo(3, None, false)));
+    }
+
+    #[test]
+    fn switching_every_group_off_shows_everything_and_keeps_the_boxes() {
+        let mut filter = MarkFilter::default();
+        filter.toggle_tag(TagOption::Untagged);
+        filter.stars.toggle(0);
+        filter.toggle_label(LabelOption::NoLabel);
+
+        filter.switch_every_group_off();
+
+        assert!(!filter.hides_something());
+        assert!(filter.shows(&photo(0, None, false)));
+        assert!(!filter.is_tag_checked(TagOption::Untagged));
+        assert!(!filter.stars.is_checked(0));
+        assert!(!filter.is_label_checked(LabelOption::NoLabel));
     }
 
     #[test]
