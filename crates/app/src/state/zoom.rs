@@ -2,7 +2,7 @@ use rune::{Drag, MagnifyEvent, Phase, Pixels, Tx, WheelEvent};
 
 use super::{State, ViewMode};
 use crate::zoom_geometry::{
-    Spot, fit_level, fitted_area, picture_origin, spot_after_pan, spot_keeping_anchor,
+    Spot, Viewport, fit_level, fitted_area, picture_origin, spot_after_pan, spot_keeping_anchor,
 };
 
 const ZOOM_STEPS: [f32; 8] = [0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 2.0, 3.0, 4.0];
@@ -215,7 +215,7 @@ impl State {
         let size = scaled(self.picture_at_actual_size(display_scale)?, level);
         let on_screen_long_edge = size[0].max(size[1]) * display_scale.max(1.0);
         Some(ZoomedPicture {
-            origin: picture_origin(self.loupe.zoom.spot, size, self.stage_size),
+            origin: picture_origin(self.loupe.zoom.spot, size, Viewport::stage(self.stage_size)),
             size,
             texture: self.sharp_enough_texture(on_screen_long_edge)?,
         })
@@ -232,7 +232,11 @@ impl State {
 
     fn zoom_by_key(&mut self, target: Option<f32>, display_scale: f32) {
         match self.zoomed_level() {
-            Some(_) => self.zoom_about(target, self.stage_middle(), display_scale),
+            Some(_) => self.zoom_about(
+                target,
+                Viewport::stage(self.stage_size).middle(),
+                display_scale,
+            ),
             None => {
                 self.loupe.zoom.spot = self.focus_spot_or_middle();
                 self.show_zoom(target);
@@ -263,7 +267,7 @@ impl State {
                 anchor,
                 scaled(picture, from),
                 scaled(picture, to),
-                self.stage_size,
+                Viewport::stage(self.stage_size),
             );
         }
         self.show_zoom(target);
@@ -297,13 +301,13 @@ impl State {
             self.loupe.zoom.spot,
             travel,
             scaled(picture, level),
-            self.stage_size,
+            Viewport::stage(self.stage_size),
         );
     }
 
     fn fit_zoom(&self, display_scale: f32) -> Option<f32> {
         let picture = self.picture_at_actual_size(display_scale)?;
-        Some(fit_level(picture, self.stage_size))
+        Some(fit_level(picture, Viewport::stage(self.stage_size)))
     }
 
     fn picture_at_actual_size(&self, display_scale: f32) -> Option<[f32; 2]> {
@@ -335,10 +339,6 @@ impl State {
     fn focus_spot_or_middle(&self) -> Spot {
         self.focus_center_in_picture_of(self.cursor, 1.0, 1.0)
             .map_or(Spot::MIDDLE, |(across, down)| Spot([across, down]))
-    }
-
-    fn stage_middle(&self) -> [f32; 2] {
-        [self.stage_size[0] / 2.0, self.stage_size[1] / 2.0]
     }
 }
 
