@@ -2,7 +2,7 @@ use rune::{El, Tx, col, row, spacer, text};
 use rune_kit::{Menu, MenuItem, Placement, Select, SelectAppearance};
 
 use super::super::name_cut::cut_to;
-use super::setting_row;
+use super::setting_row_with_label_width;
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
@@ -13,18 +13,22 @@ pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(space::M)
-        .child(setting_row(
+        .child(display_row(
             "Multiple folders",
             multiple_folders_choice(state, popups),
         ))
-        .child(setting_row(
+        .child(display_row(
             "File name truncation",
             truncation_choice(state, NameKind::File, popups),
         ))
-        .child(setting_row(
+        .child(display_row(
             "Folder name truncation",
             truncation_choice(state, NameKind::Folder, popups),
         ))
+}
+
+fn display_row(name: &'static str, control: El) -> El {
+    setting_row_with_label_width(name, size::DISPLAY_SETTINGS_LABEL, control)
 }
 
 fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {

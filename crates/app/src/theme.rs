@@ -330,6 +330,7 @@ pub(crate) mod size {
     pub(crate) const SWITCHER_MOSAIC_ASPECT: f32 = 1.5;
     pub(crate) const SETTINGS_ROW: f32 = 34.0;
     pub(crate) const SETTINGS_LABEL: f32 = 120.0;
+    pub(crate) const DISPLAY_SETTINGS_LABEL: f32 = 160.0;
     pub(crate) const PREVIEW_CARET: (f32, f32) = (1.5, 14.0);
     pub(crate) const SHORTCUT_COLUMN: f32 = 250.0;
     pub(crate) const SHORTCUT_ROW: f32 = 22.0;

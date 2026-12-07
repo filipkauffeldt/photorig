@@ -138,7 +138,12 @@ fn page_header(shown: SettingsTab) -> El {
 }
 
 fn setting_row(name: &'static str, control: El) -> El {
-    labelled_row(el().child(text(name).font(type_::BODY).color(colors().muted))).child(control)
+    setting_row_with_label_width(name, size::SETTINGS_LABEL, control)
+}
+
+fn setting_row_with_label_width(name: &'static str, label_width: f32, control: El) -> El {
+    let label = el().child(text(name).font(type_::BODY).color(colors().muted));
+    labelled_row_with_label_width(label, label_width).child(control)
 }
 
 fn unlabelled_row() -> El {
@@ -146,10 +151,14 @@ fn unlabelled_row() -> El {
 }
 
 fn labelled_row(label: El) -> El {
+    labelled_row_with_label_width(label, size::SETTINGS_LABEL)
+}
+
+fn labelled_row_with_label_width(label: El, label_width: f32) -> El {
     row()
         .w_full()
         .h(size::SETTINGS_ROW)
         .gap(space::L)
         .center_y()
-        .child(label.w(size::SETTINGS_LABEL))
+        .child(label.w(label_width))
 }
