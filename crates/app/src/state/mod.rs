@@ -135,7 +135,7 @@ pub(crate) use toast::Toast;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use capture_time_shift::CaptureTimeHistory;
-pub(crate) use context_menu::{FolderMenu, RenameWindow, ShiftWindow};
+pub(crate) use context_menu::{FolderMenu, FolderMenuTarget, RenameWindow, ShiftWindow};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};

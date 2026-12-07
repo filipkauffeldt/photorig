@@ -8,7 +8,7 @@ use rune::{Mods, Tx};
 use super::folder_nesting::nested_under_open_ancestors;
 use super::order::FolderRanks;
 use super::session_readings::KnownReadings;
-use super::{Filter, Nesting, Placeholders, State, ViewMode, unculled_records};
+use super::{Filter, Nesting, Overlay, Placeholders, State, ViewMode, unculled_records};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, plain_folder, same_folder};
 use crate::library::{self, Item};
@@ -332,6 +332,7 @@ impl State {
 
     pub(crate) fn close_open_folder(&mut self, transaction: &mut Tx) {
         if self.folder.shows_all {
+            self.ask_to_close_all();
             return;
         }
         match self.folder.members.is_empty() {
@@ -342,6 +343,34 @@ impl State {
             }
             true => {}
         }
+    }
+
+    pub(crate) fn ask_to_close_all(&mut self) {
+        self.close_folder_menu();
+        self.overlay = Overlay::ConfirmCloseAll;
+    }
+
+    pub(crate) fn listed_folder_count(&self) -> usize {
+        self.recent_folders.len()
+    }
+
+    pub(crate) fn close_all_folders(&mut self, transaction: &mut Tx) {
+        self.close_overlay();
+        self.remember_and_save_the_folder_views();
+        self.take_every_folder_off_the_list();
+        self.show_empty_library(transaction);
+    }
+
+    fn take_every_folder_off_the_list(&mut self) {
+        let listed: Vec<PathBuf> = (self.recent_folders.iter())
+            .map(|row| row.path.clone())
+            .collect();
+        for folder in &listed {
+            self.settings.forget_folder(folder);
+            self.session_readings.forget(folder);
+        }
+        self.save_settings();
+        self.refresh_recent_folders();
     }
 
     pub(crate) fn close_folder(&mut self, closed: &Path, transaction: &mut Tx) {

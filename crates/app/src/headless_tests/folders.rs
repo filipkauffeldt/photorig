@@ -166,14 +166,6 @@ impl Harness {
             .unwrap_or_else(|| panic!("no element {key:?}"))
             .opacity
     }
-
-    fn middle_click(&mut self, key: &str) {
-        let (x, y) = self.position(key);
-        self.runtime.pointer_move(x, y);
-        self.runtime.button_down(x, y, rune::PointerButton::Middle);
-        self.runtime.button_up(x, y, rune::PointerButton::Middle);
-        self.settle();
-    }
 }
 
 #[test]

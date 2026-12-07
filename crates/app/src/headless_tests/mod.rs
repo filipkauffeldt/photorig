@@ -268,6 +268,14 @@ impl Harness {
         self.click_at(self.position(key));
     }
 
+    fn middle_click(&mut self, key: &str) {
+        let (x, y) = self.position(key);
+        self.runtime.pointer_move(x, y);
+        self.runtime.button_down(x, y, rune::PointerButton::Middle);
+        self.runtime.button_up(x, y, rune::PointerButton::Middle);
+        self.settle();
+    }
+
     fn click_holding(&mut self, key: &str, mods: Mods) {
         self.runtime.physical_input(PhysicalInput::Modifiers(mods));
         self.click(key);

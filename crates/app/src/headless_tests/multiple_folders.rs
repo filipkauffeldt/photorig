@@ -4,7 +4,7 @@ use rune::{PhysicalKeyCode, TextEdit};
 use super::*;
 use crate::folder_identity::ViewedFolders;
 use crate::settings::MultipleFolders;
-use crate::state::canonical;
+use crate::state::{Overlay, canonical};
 
 struct Shoots {
     aik: TempDir,
@@ -470,14 +470,12 @@ fn all_views_every_folder_and_a_modified_click_on_it_is_a_plain_click() {
 }
 
 #[test]
-fn all_cannot_be_closed_and_picks_up_a_newly_opened_folder() {
+fn all_picks_up_a_newly_opened_folder() {
     let (_shoots, mut app) = three_shoots();
     app.click("folder-all");
     app.wait_for_the_capture_facts();
     let joining = shoot(&[("new.jpg", "09")]);
 
-    app.command_key('w');
-    assert!(app.state().folder.shows_all);
     app.runtime.update(|state, transaction| {
         state.open_folder(joining.path(), transaction);
     });
@@ -486,7 +484,101 @@ fn all_cannot_be_closed_and_picks_up_a_newly_opened_folder() {
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().image_count(), 6);
     assert!(app.state().folder.holds(&canonical(joining.path())));
-    assert!(!app.shows("close-folder-all"));
+}
+
+impl Harness {
+    fn view_all(&mut self) {
+        self.click("folder-all");
+        self.wait_for_the_capture_facts();
+    }
+
+    fn open_the_menu_of(&mut self, key: &str) {
+        let (x, y) = self.position(key);
+        self.runtime.secondary_down(x, y);
+        self.runtime.secondary_up(x, y);
+        self.settle();
+    }
+
+    fn asks_to_close_all(&self) -> bool {
+        self.state().overlay == Overlay::ConfirmCloseAll && self.shows("close-all-sheet")
+    }
+
+    fn keeps_all_three_folders_in_view(&self) -> bool {
+        self.state().overlay == Overlay::None
+            && self.state().recent_folders.len() == 3
+            && self.state().folder.shows_all
+            && self.state().image_count() == 5
+    }
+}
+
+#[test]
+fn the_close_button_on_all_asks_first_and_cancel_or_escape_keep_every_folder() {
+    let (_shoots, mut app) = three_shoots();
+    app.view_all();
+    assert!(app.shows("close-folder-all"));
+
+    app.click("close-folder-all");
+    assert!(app.asks_to_close_all());
+    assert!(app.shows_text("Close all"));
+    assert!(app.shows_text("3 folders"));
+    app.click("cancel-close-all");
+    assert!(app.keeps_all_three_folders_in_view());
+
+    app.middle_click("folder-all");
+    assert!(app.asks_to_close_all());
+    app.press(Key::Escape);
+    assert!(app.keeps_all_three_folders_in_view());
+}
+
+#[test]
+fn confirming_close_all_empties_the_list_and_leaves_the_folders_on_disk() {
+    let (shoots, mut app) = three_shoots();
+    app.view_all();
+
+    app.open_the_menu_of("folder-all");
+    app.click("folder-menu-close-all");
+    assert!(app.asks_to_close_all());
+    app.press(Key::Enter);
+    app.settle();
+
+    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(app.state().recent_folders.is_empty());
+    assert_eq!(app.state().image_count(), 0);
+    assert!(!app.shows("folder-all"));
+    assert!(shoots.aik.path().join("_DSC0001.jpg").is_file());
+    assert!(shoots.hammarby.path().join("_DSC0003.jpg").is_file());
+}
+
+#[test]
+fn command_w_on_all_asks_before_closing_every_folder() {
+    let (_shoots, mut app) = three_shoots();
+    app.view_all();
+
+    app.command_key('w');
+    assert!(app.asks_to_close_all());
+    app.click("confirm-close-all");
+    app.settle();
+
+    assert!(app.state().recent_folders.is_empty());
+    assert_eq!(app.state().image_count(), 0);
+}
+
+#[test]
+fn a_folder_reopened_after_close_all_returns_to_its_saved_place() {
+    let (shoots, mut app) = three_shoots();
+    app.click_folder(&shoots.aik, Mods::default());
+    app.put_cursor_on(&shoots.aik, "_DSC0002.jpg");
+    app.view_all();
+    app.command_key('w');
+    app.press(Key::Enter);
+    app.settle();
+
+    app.view_in_turn(&[&shoots.aik]);
+    app.wait_until("the restored view", |state| {
+        !state.is_waiting_to_restore_a_view()
+    });
+
+    assert_eq!(app.cursor_path(), in_folder(&shoots.aik, "_DSC0002.jpg"));
 }
 
 #[test]

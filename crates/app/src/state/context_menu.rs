@@ -8,8 +8,14 @@ use crate::state::FolderRow;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FolderMenu {
-    pub(crate) position: usize,
+    pub(crate) target: FolderMenuTarget,
     pub(crate) point: (f32, f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderMenuTarget {
+    Row(usize),
+    All,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -60,7 +66,14 @@ impl State {
 
     pub(crate) fn open_folder_menu(&mut self, position: usize, press: PointerPress) {
         self.folder_menu = Some(FolderMenu {
-            position,
+            target: FolderMenuTarget::Row(position),
+            point: (press.x, press.y),
+        });
+    }
+
+    pub(crate) fn open_all_folders_menu(&mut self, press: PointerPress) {
+        self.folder_menu = Some(FolderMenu {
+            target: FolderMenuTarget::All,
             point: (press.x, press.y),
         });
     }
@@ -88,8 +101,16 @@ impl State {
     }
 
     fn take_folder_menu_target(&mut self) -> Option<FolderRow> {
-        let menu = self.folder_menu.take()?;
-        self.recent_folders.get(menu.position).cloned()
+        let position = self.row_of_the_folder_menu()?;
+        self.folder_menu = None;
+        self.recent_folders.get(position).cloned()
+    }
+
+    fn row_of_the_folder_menu(&self) -> Option<usize> {
+        match self.folder_menu.as_ref()?.target {
+            FolderMenuTarget::Row(position) => Some(position),
+            FolderMenuTarget::All => None,
+        }
     }
 
     pub(crate) fn reveal_folder_menu_target(&mut self, transaction: &mut Tx) {
@@ -109,17 +130,18 @@ impl State {
     }
 
     pub(crate) fn folders_removed_with_the_subfolders_of_the_menu_target(&self) -> Option<usize> {
-        let menu = self.folder_menu.as_ref()?;
-        let removed = folder_with_those_nested_under_it(&self.recent_folders, menu.position).len();
+        let position = self.row_of_the_folder_menu()?;
+        let removed = folder_with_those_nested_under_it(&self.recent_folders, position).len();
         (removed > 1).then_some(removed)
     }
 
     pub(crate) fn remove_folder_menu_target_with_subfolders(&mut self, transaction: &mut Tx) {
-        let Some(menu) = self.folder_menu.take() else {
+        let Some(position) = self.row_of_the_folder_menu() else {
             return;
         };
+        self.folder_menu = None;
         let removed: Vec<PathBuf> =
-            folder_with_those_nested_under_it(&self.recent_folders, menu.position)
+            folder_with_those_nested_under_it(&self.recent_folders, position)
                 .iter()
                 .map(|row| row.path.clone())
                 .collect();

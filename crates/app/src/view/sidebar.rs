@@ -171,18 +171,40 @@ fn all_folders_row(state: &State) -> El {
         .gap(space::S)
         .center_y()
         .child(count)
-        .child(el().w(size::FOLDER_CLOSE).h(size::FOLDER_CLOSE));
+        .child(close_all_button(state.folder.shows_all));
     let entry = labelled_row(
         &glyphs::STACKED_FOLDERS,
         text("All").truncate(),
         Some(trailing),
     )
     .key("folder-all")
+    .hover_group()
     .on_press_tx(|state: &mut State, transaction: &mut Tx| {
         transaction.instant();
         state.view_all_folders(transaction);
+    })
+    .on_middle_press(|state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.ask_to_close_all();
+    })
+    .on_secondary_press(|state: &mut State, press, transaction: &mut Tx| {
+        transaction.instant();
+        state.open_all_folders_menu(press);
     });
     highlighted(entry, state.folder.shows_all)
+}
+
+fn close_all_button(always_shown: bool) -> El {
+    let close = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Close all")
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.ask_to_close_all();
+        })
+        .build(kit())
+        .key("close-folder-all");
+    close_button_slot(close, always_shown)
 }
 
 fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
@@ -301,16 +323,22 @@ fn count_and_close_button(
         })
         .build(kit())
         .key(format!("close-folder{position}"));
+    row()
+        .gap(space::S)
+        .center_y()
+        .child(shown_count)
+        .child(close_button_slot(close, always_shown))
+}
+
+fn close_button_slot(close: El, always_shown: bool) -> El {
     let close = match always_shown {
         true => close,
         false => close.group_opacity(0.0, 1.0),
     };
-    row().gap(space::S).center_y().child(shown_count).child(
-        el().w(size::FOLDER_CLOSE)
-            .h(size::FOLDER_CLOSE)
-            .center()
-            .child(close),
-    )
+    el().w(size::FOLDER_CLOSE)
+        .h(size::FOLDER_CLOSE)
+        .center()
+        .child(close)
 }
 
 fn camera_section(state: &State) -> Vec<El> {

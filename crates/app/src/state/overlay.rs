@@ -24,6 +24,7 @@ pub(crate) enum Overlay {
     Ingest,
     QuitConfirmation,
     ConfirmDelete,
+    ConfirmCloseAll,
     Rename,
     ShiftTime,
     FindReplace,

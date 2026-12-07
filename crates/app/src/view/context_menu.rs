@@ -3,7 +3,7 @@ use rune::{El, Tx, el, row, text};
 use rune_kit::{Menu, MenuItem, Placement};
 
 use crate::settings::SortOrder;
-use crate::state::{AutoAdvance, EditorStep, Mark, State};
+use crate::state::{AutoAdvance, EditorStep, FolderMenuTarget, Mark, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 const SORTS_BY_PHOTO_DATA: usize = 2;
@@ -133,13 +133,38 @@ pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
         return Vec::new();
     };
     let mut layer = Vec::new();
-    let mut folder_menu = Menu::new("folder-menu")
-        .label("Folder")
+    let folder_menu = match menu.target {
+        FolderMenuTarget::All => all_folders_menu(menu.point),
+        FolderMenuTarget::Row(_) => one_folder_menu(state, menu.point),
+    };
+    let trigger = folder_menu.build(kit(), &mut layer);
+    layer.push(trigger);
+    layer
+}
+
+fn all_folders_menu(point: (f32, f32)) -> Menu {
+    open_folder_menu_at("All", point).item(folder_item(
+        "folder-menu-close-all",
+        "Close all…",
+        |state, transaction| {
+            transaction.instant();
+            state.ask_to_close_all();
+        },
+    ))
+}
+
+fn open_folder_menu_at(label: &'static str, point: (f32, f32)) -> Menu {
+    Menu::new("folder-menu")
+        .label(label)
         .min_width(190.0)
-        .at(menu.point.0, menu.point.1)
+        .at(point.0, point.1)
         .open(true)
         .modal_secondary_repost(true)
         .on_close_tx(|state: &mut State, _: &mut Tx| state.close_folder_menu())
+}
+
+fn one_folder_menu(state: &State, point: (f32, f32)) -> Menu {
+    let folder_menu = open_folder_menu_at("Folder", point)
         .item(folder_item(
             "folder-menu-reveal",
             "Reveal",
@@ -156,12 +181,10 @@ pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
                 state.remove_folder_menu_target_from_list(transaction);
             },
         ));
-    if let Some(removed) = state.folders_removed_with_the_subfolders_of_the_menu_target() {
-        folder_menu = folder_menu.item(remove_with_subfolders_item(removed));
+    match state.folders_removed_with_the_subfolders_of_the_menu_target() {
+        Some(removed) => folder_menu.item(remove_with_subfolders_item(removed)),
+        None => folder_menu,
     }
-    let trigger = folder_menu.build(kit(), &mut layer);
-    layer.push(trigger);
-    layer
 }
 
 fn remove_with_subfolders_item(removed: usize) -> MenuItem {
