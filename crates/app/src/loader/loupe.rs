@@ -158,7 +158,7 @@ pub(super) fn screen_picture(item: &Item) -> Result<RgbaImage, AppError> {
 }
 
 fn screen_size_picture(item: &Item) -> Result<RgbaImage, AppError> {
-    decode::scaled_copy(&item.full()?, SCREEN_EDGE)
+    item.thumbnail(SCREEN_EDGE)
 }
 
 fn show_stage_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
