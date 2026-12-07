@@ -216,3 +216,32 @@ fn a_first_open_shows_the_remembered_place_only_once_the_order_is_final() {
 
     assert_eq!(what_the_user_sees(&app), settled);
 }
+
+impl Harness {
+    fn thumbnails_held(&self) -> usize {
+        self.state().thumbnails.usage().textures
+    }
+
+    fn cells_in_the_grid(&self) -> usize {
+        (self.runtime.elements().into_iter())
+            .filter_map(|element| element.key?.strip_prefix('c')?.parse::<usize>().ok())
+            .count()
+    }
+}
+
+#[test]
+fn thumbnails_of_photos_moved_out_of_view_as_capture_times_arrive_are_let_go() {
+    let first = small_folder();
+    let reshuffled = photos_taken_in_reverse_name_order(240);
+    let mut app = open(&first);
+    app.hold_the_capture_facts();
+    app.switch_to(&reshuffled);
+    app.settle();
+    let shown_in_name_order = app.cells_in_the_grid();
+
+    app.release_the_capture_facts();
+    app.wait_until_settled();
+
+    assert!(shown_in_name_order > 0);
+    assert!(app.thumbnails_held() <= app.cells_in_the_grid());
+}

@@ -508,7 +508,7 @@ impl State {
         self.order = self.current_order();
         self.keep_cursor_visible(&previous);
         match self.view_mode {
-            ViewMode::Grid => {}
+            ViewMode::Grid => self.forget_thumbnails_moved_out_of_view(&previous),
             ViewMode::Single { .. } => self.reload_or_leave_single_view(transaction),
             ViewMode::Compare { .. } => self.reload_or_leave_compare(transaction),
         }

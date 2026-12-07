@@ -615,7 +615,7 @@ impl State {
         self.filter = Filter::default();
         self.search = Default::default();
         self.grid.scroll_offset.set(0.0);
-        self.grid.visible_positions = 0..0;
+        self.grid.visible_positions = self.same_span_from_the_top(self.records.len());
         self.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }
