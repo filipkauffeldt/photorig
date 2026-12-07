@@ -1,6 +1,7 @@
 use rune::{El, Tx, col, row, spacer, text};
 use rune_kit::{Menu, MenuItem, Placement, Select, SelectAppearance};
 
+use super::super::metadata::info_preview;
 use super::super::name_cut::cut_to;
 use super::setting_row_with_label_width;
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
@@ -25,6 +26,16 @@ pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
             "Folder name truncation",
             truncation_choice(state, NameKind::Folder, popups),
         ))
+        .child(info_section(state))
+}
+
+fn info_section(state: &State) -> El {
+    col()
+        .w_full()
+        .pt(space::L)
+        .gap(space::M)
+        .child(text("Info").font(type_::SECONDARY).color(colors().dim))
+        .child(info_preview(state))
 }
 
 fn display_row(name: &'static str, control: El) -> El {

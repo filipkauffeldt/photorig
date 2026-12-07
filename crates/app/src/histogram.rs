@@ -34,6 +34,10 @@ impl Histogram {
                 (RED_WEIGHT * red + GREEN_WEIGHT * green + BLUE_WEIGHT * blue) >> WEIGHT_SHIFT;
             bins[luminance as usize] += 1;
         }
+        Self::of_bins(bins)
+    }
+
+    pub(crate) fn of_bins(bins: [u32; BIN_COUNT]) -> Self {
         let pixel_count = bins.iter().map(|&count| u64::from(count)).sum();
         Self { bins, pixel_count }
     }

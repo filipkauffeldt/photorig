@@ -10,6 +10,7 @@ use cull_preview::{FocusArea, FocusPoints};
 use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
+use crate::info_rows::InfoRow;
 use crate::ingest::{CardOrigin, CardRun, FailedFile, Media};
 use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
@@ -83,6 +84,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("template-unsaved", show_unsaved_template_question),
     ("info", show_exposure_and_histogram),
     ("info-clipped", show_clipped_highlights),
+    ("info-rows", show_info_row_switches),
+    ("info-rows-hidden", show_inspector_with_rows_hidden),
     ("focus", show_focus_point),
     ("focus-points", show_several_focus_points),
     ("focus-zoom", show_zoom_on_focus_point),
@@ -920,6 +923,23 @@ fn type_into(state: &mut State, field: Field, text: &str) {
 fn show_exposure_and_histogram(state: &mut State) {
     state.select(2);
     state.open_single_view();
+}
+
+fn show_info_row_switches(state: &mut State) {
+    hide_size_camera_and_focal(state);
+    state.select(2);
+    state.open_settings(SettingsTab::Display);
+}
+
+fn show_inspector_with_rows_hidden(state: &mut State) {
+    hide_size_camera_and_focal(state);
+    show_exposure_and_histogram(state);
+}
+
+fn hide_size_camera_and_focal(state: &mut State) {
+    for row in [InfoRow::Size, InfoRow::Camera, InfoRow::Focal] {
+        state.settings.general.hidden_info_rows.toggle(row);
+    }
 }
 
 fn show_focus_point(state: &mut State) {

@@ -1,17 +1,23 @@
+use std::borrow::Cow;
+
 use cull_core::{Action, ImageRecord};
 use rune::{El, Icon, Tx, col, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant};
+use rune_kit::{IconButton, IconButtonVariant, Switch};
 use rune_theme_opencode::icons;
 
 use super::super::marks::grouped_thousands;
 use super::super::name_cut::cut_name;
-use super::histogram::histogram_row;
-use super::marks_row::{Marks, marks_row};
+use super::histogram::{histogram_area, histogram_row};
+use super::info_sample::sample_photo;
+use super::marks_row::{Marks, marks_row, marks_width};
+use crate::histogram::Histogram;
+use crate::info_rows::InfoRow;
+use crate::library;
 use crate::metadata::{Shared, shared};
 use crate::settings::NameKind;
 use crate::shooting_info::{ShootingInfo, camera_clock_note, taken_text};
 use crate::state::State;
-use crate::theme::{colors, kit, size, space, type_};
+use crate::theme::{colors, kit, size, space, switch_kit, type_};
 
 static PLAY: Icon = Icon {
     name: "play",
@@ -19,51 +25,222 @@ static PLAY: Icon = Icon {
     body: r#"<path d="M5 3L13 8L5 13V3Z" fill="currentColor"/>"#,
 };
 
+pub(super) struct Described<'state> {
+    pub(super) records: Vec<Cow<'state, ImageRecord>>,
+    pub(super) infos: Vec<ShootingInfo>,
+    pub(super) taken: String,
+    pub(super) histogram: Option<Cow<'state, Histogram>>,
+}
+
+enum RowValue<'described> {
+    Text(String),
+    FileName(String),
+    Differs,
+    Marks(Shared<Option<Marks>>),
+    Histogram(Option<&'described Histogram>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Inspector,
+    Preview { struck: bool },
+}
+
 pub(super) fn info_rows(state: &State) -> El {
-    let selected: Vec<&ImageRecord> = state
-        .selected_indices()
-        .into_iter()
-        .filter_map(|index| state.records.get(index))
-        .collect();
-    let infos: Vec<ShootingInfo> = selected
-        .iter()
-        .map(|record| {
-            state
-                .shooting_info
-                .get(&record.id)
-                .cloned()
-                .unwrap_or_default()
-        })
-        .collect();
+    let described = selection_described(state);
     col()
         .key("info")
         .w_full()
         .gap(space::S)
-        .child(info_row("File", file_value(state, &selected)))
-        .child(info_row("Size", shared_value(&infos, size_text)))
-        .child(info_row("Taken", taken_value(&selected)))
-        .children(camera_clock_row(&selected, &infos))
-        .child(info_row(
-            "Camera",
-            shared_value(&infos, |info| info.camera.clone().unwrap_or_default()),
-        ))
-        .child(info_row(
-            "Lens",
-            shared_value(&infos, |info| {
-                info.shooting.lens.clone().unwrap_or_default()
-            }),
-        ))
-        .child(info_row(
-            "Exposure",
-            shared_value(&infos, |info| info.shooting.exposure_summary()),
-        ))
-        .child(info_row(
-            "Focal",
-            shared_value(&infos, |info| info.shooting.focal_length_summary()),
-        ))
-        .child(info_row("Rating", marks_value(state, &selected)))
-        .children(histogram_row(state))
+        .children(
+            (state.settings.general.hidden_info_rows.shown())
+                .flat_map(|shown| inspector_lines(shown, &described, state)),
+        )
         .children(voice_memo_row(state))
+}
+
+pub(in crate::view) fn info_preview(state: &State) -> El {
+    let described = cursor_described(state).unwrap_or_else(sample_photo);
+    col()
+        .key("info-preview")
+        .w(size::INFO_PREVIEW)
+        .px(space::L)
+        .py(space::S)
+        .fill(colors().raised)
+        .border(size::HAIRLINE, colors().line_strong)
+        .radius(size::INFO_PREVIEW_RADIUS)
+        .children(InfoRow::ALL.map(|shown| preview_line(shown, &described, state)))
+}
+
+fn preview_line(shown: InfoRow, described: &Described, state: &State) -> El {
+    let showing = state.shows_info_row(shown);
+    let look = Look::Preview { struck: !showing };
+    let line = labelled_line(shown, value_of(shown, described), look, state)
+        .key(shown.key())
+        .grow(1.0)
+        .min_w(0.0)
+        .inert();
+    let line = match showing {
+        true => line,
+        false => line.opacity(size::UNCHECKED),
+    };
+    row()
+        .w_full()
+        .h(preview_line_height(shown))
+        .gap(space::L)
+        .center_y()
+        .child(line)
+        .child(row_switch(shown, showing))
+}
+
+fn preview_line_height(shown: InfoRow) -> f32 {
+    match shown {
+        InfoRow::Histogram => size::INFO_PREVIEW_HISTOGRAM_ROW,
+        _ => size::INFO_PREVIEW_ROW,
+    }
+}
+
+fn row_switch(shown: InfoRow, showing: bool) -> El {
+    Switch::new(showing)
+        .label(shown.name())
+        .hide_label()
+        .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_info_row(shown);
+        })
+        .build(switch_kit())
+        .key(format!("{}-switch", shown.key()))
+}
+
+fn inspector_lines(shown: InfoRow, described: &Described, state: &State) -> Vec<El> {
+    match shown {
+        InfoRow::Histogram => histogram_row(state, described.histogram.as_deref())
+            .map(|histogram| el().key(shown.key()).w_full().child(histogram))
+            .into_iter()
+            .collect(),
+        InfoRow::Taken => [labelled_inspector_line(shown, described, state)]
+            .into_iter()
+            .chain(camera_clock_row(described))
+            .collect(),
+        _ => vec![labelled_inspector_line(shown, described, state)],
+    }
+}
+
+fn labelled_inspector_line(shown: InfoRow, described: &Described, state: &State) -> El {
+    labelled_line(shown, value_of(shown, described), Look::Inspector, state).key(shown.key())
+}
+
+fn labelled_line(shown: InfoRow, value: RowValue, look: Look, state: &State) -> El {
+    info_row(shown.name(), value_el(value, look, state))
+}
+
+fn value_of<'described>(shown: InfoRow, described: &'described Described) -> RowValue<'described> {
+    let infos = &described.infos;
+    match shown {
+        InfoRow::File => file_value(&described.records),
+        InfoRow::Size => shared_value(infos, size_text),
+        InfoRow::Taken => RowValue::Text(described.taken.clone()),
+        InfoRow::Camera => shared_value(infos, |info| info.camera.clone().unwrap_or_default()),
+        InfoRow::Lens => shared_value(infos, |info| info.shooting.lens.clone().unwrap_or_default()),
+        InfoRow::Exposure => shared_value(infos, |info| info.shooting.exposure_summary()),
+        InfoRow::Focal => shared_value(infos, |info| info.shooting.focal_length_summary()),
+        InfoRow::Rating => marks_value(&described.records),
+        InfoRow::Histogram => RowValue::Histogram(described.histogram.as_deref()),
+    }
+}
+
+fn value_el(value: RowValue, look: Look, state: &State) -> El {
+    let struck = look == Look::Preview { struck: true };
+    match value {
+        RowValue::Text(shown) => value_line(shown, struck).truncate(),
+        RowValue::FileName(name) => cut_name(
+            value_line(name, struck).key("inspector-file-name"),
+            NameKind::File,
+            state,
+        ),
+        RowValue::Differs => differs_text(struck),
+        RowValue::Marks(marks) => {
+            let hovered = match look {
+                Look::Inspector => state.inspector.hovered_star(),
+                Look::Preview { .. } => None,
+            };
+            let line = strike_line().w(marks_width());
+            crossed_if(marks_row(marks, hovered), line, struck)
+        }
+        RowValue::Histogram(histogram) => crossed_if(
+            histogram_area(histogram, size::INFO_PREVIEW_HISTOGRAM)
+                .grow(1.0)
+                .min_w(0.0),
+            strike_line().w_full(),
+            struck,
+        ),
+    }
+}
+
+fn struck_if(shown: El, length: usize, struck: bool) -> El {
+    match struck {
+        true => shown.strike(0, length, Some(colors().muted)),
+        false => shown,
+    }
+}
+
+fn crossed_if(shown: El, line: El, struck: bool) -> El {
+    if !struck {
+        return shown;
+    }
+    let across_the_middle = row()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center_y()
+        .child(line);
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .center_y()
+        .child(shown)
+        .child(across_the_middle)
+}
+
+fn strike_line() -> El {
+    el().h(size::HAIRLINE).fill(colors().muted)
+}
+
+fn selection_described(state: &State) -> Described<'_> {
+    let records: Vec<&ImageRecord> = state
+        .selected_indices()
+        .into_iter()
+        .filter_map(|index| state.records.get(index))
+        .collect();
+    let histogram = match state.has_several_selected() {
+        true => None,
+        false => (state.current_photo()).and_then(|photo| state.histogram_of(photo)),
+    };
+    described(state, records, histogram)
+}
+
+fn cursor_described(state: &State) -> Option<Described<'_>> {
+    let record = state.records.get(state.cursor)?;
+    let histogram = state.histogram_of(record.id);
+    Some(described(state, vec![record], histogram))
+}
+
+fn described<'state>(
+    state: &'state State,
+    records: Vec<&'state ImageRecord>,
+    histogram: Option<&'state Histogram>,
+) -> Described<'state> {
+    let infos = (records.iter())
+        .map(|record| {
+            (state.shooting_info.get(&record.id))
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    Described {
+        taken: taken_of(&records),
+        records: records.into_iter().map(Cow::Borrowed).collect(),
+        infos,
+        histogram: histogram.map(Cow::Borrowed),
+    }
 }
 
 fn voice_memo_row(state: &State) -> Option<El> {
@@ -89,10 +266,9 @@ fn voice_memo_row(state: &State) -> Option<El> {
 
 pub(super) fn selection_count(state: &State) -> El {
     let count = format!("{} selected", grouped_thousands(state.selection.len()));
-    col()
-        .key("info")
-        .w_full()
-        .child(info_row("File", value_text(count)))
+    let file_row = (state.shows_info_row(InfoRow::File))
+        .then(|| info_row(InfoRow::File.name(), value_text(count)).key(InfoRow::File.key()));
+    col().key("info").w_full().children(file_row)
 }
 
 fn info_row(name: &'static str, value: El) -> El {
@@ -108,40 +284,43 @@ fn info_row(name: &'static str, value: El) -> El {
 }
 
 fn value_text(value: String) -> El {
-    value_line(value).truncate()
+    value_line(value, false).truncate()
 }
 
-fn value_line(value: String) -> El {
+fn value_line(value: String, struck: bool) -> El {
     let shown = match value.is_empty() {
         true => "—".to_owned(),
         false => value,
     };
-    text(shown)
+    let length = shown.len();
+    let line = text(shown)
         .font(type_::MONO)
         .color(colors().text)
         .grow(1.0)
-        .min_w(0.0)
+        .min_w(0.0);
+    struck_if(line, length, struck)
 }
 
-fn differs_text() -> El {
-    text("Differs").font(type_::SECONDARY).color(colors().dim)
+fn differs_text(struck: bool) -> El {
+    const DIFFERS: &str = "Differs";
+    let note = text(DIFFERS).font(type_::SECONDARY).color(colors().dim);
+    struck_if(note, DIFFERS.len(), struck)
 }
 
-fn shared_value(infos: &[ShootingInfo], value_of: impl Fn(&ShootingInfo) -> String) -> El {
+fn shared_value(
+    infos: &[ShootingInfo],
+    value_of: impl Fn(&ShootingInfo) -> String,
+) -> RowValue<'static> {
     match shared(infos.iter().map(value_of)) {
-        Shared::Same(value) => value_text(value),
-        Shared::Differs => differs_text(),
+        Shared::Same(value) => RowValue::Text(value),
+        Shared::Differs => RowValue::Differs,
     }
 }
 
-fn file_value(state: &State, selected: &[&ImageRecord]) -> El {
-    match selected.len() {
-        1 => cut_name(
-            value_line(state.image_name(state.cursor)).key("inspector-file-name"),
-            NameKind::File,
-            state,
-        ),
-        count => value_text(format!("{count} selected")),
+fn file_value(records: &[Cow<ImageRecord>]) -> RowValue<'static> {
+    match records {
+        [record] => RowValue::FileName(library::file_name(&record.path)),
+        several => RowValue::Text(format!("{} selected", several.len())),
     }
 }
 
@@ -151,23 +330,22 @@ fn size_text(info: &ShootingInfo) -> String {
         .unwrap_or_default()
 }
 
-fn taken_value(selected: &[&ImageRecord]) -> El {
-    let times: Vec<_> = selected
+fn taken_of(records: &[&ImageRecord]) -> String {
+    let times: Vec<_> = records
         .iter()
         .filter_map(|record| record.capture_time)
         .collect();
-    let range = match (times.iter().min(), times.iter().max()) {
+    match (times.iter().min(), times.iter().max()) {
         (Some(first), Some(last)) if first != last => {
             taken_range(&taken_text(*first), &taken_text(*last))
         }
         (Some(first), _) => taken_text(*first),
         (None, _) => String::new(),
-    };
-    value_text(range)
+    }
 }
 
-fn camera_clock_row(selected: &[&ImageRecord], infos: &[ShootingInfo]) -> Option<El> {
-    let ([record], [info]) = (selected, infos) else {
+fn camera_clock_row(described: &Described) -> Option<El> {
+    let ([record], [info]) = (described.records.as_slice(), described.infos.as_slice()) else {
         return None;
     };
     let note = camera_clock_note(record.capture_time, info.camera_time)?;
@@ -184,10 +362,9 @@ fn taken_range(first: &str, last: &str) -> String {
     }
 }
 
-fn marks_value(state: &State, selected: &[&ImageRecord]) -> El {
-    let marks = shared(selected.iter().map(|record| Some(Marks::of(record))));
-    match marks {
-        Shared::Same(None) => value_text(String::new()),
-        marks => marks_row(marks, state.inspector.hovered_star()),
+fn marks_value(records: &[Cow<ImageRecord>]) -> RowValue<'static> {
+    match shared(records.iter().map(|record| Some(Marks::of(record)))) {
+        Shared::Same(None) => RowValue::Text(String::new()),
+        marks => RowValue::Marks(marks),
     }
 }

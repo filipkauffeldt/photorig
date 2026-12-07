@@ -10,6 +10,7 @@ use crate::folder_identity::{
     FolderSet, ViewedFolders, plain_folder, resolved_without_duplicates, same_folder,
     without_duplicates,
 };
+use crate::info_rows::HiddenInfoRows;
 use crate::metadata::CaptionStartRules;
 use crate::send::SendOptions;
 use crate::theme::size;
@@ -343,6 +344,7 @@ pub(crate) struct General {
     pub(crate) multiple_folders: MultipleFolders,
     pub(crate) file_name_truncation: NameTruncation,
     pub(crate) folder_name_truncation: NameTruncation,
+    pub(crate) hidden_info_rows: HiddenInfoRows,
 }
 
 impl Default for General {
@@ -356,6 +358,7 @@ impl Default for General {
             multiple_folders: MultipleFolders::default(),
             file_name_truncation: NameTruncation::End,
             folder_name_truncation: NameTruncation::Start,
+            hidden_info_rows: HiddenInfoRows::default(),
         }
     }
 }

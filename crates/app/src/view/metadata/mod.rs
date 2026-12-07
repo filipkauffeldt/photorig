@@ -3,8 +3,11 @@ mod fields;
 mod group;
 mod histogram;
 mod info;
+mod info_sample;
 mod keywords;
 mod marks_row;
+
+pub(super) use info::info_preview;
 
 use cull_core::{ImageId, MetadataFields};
 use rune::{El, ScrollSpec, col};

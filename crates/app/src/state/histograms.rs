@@ -4,6 +4,7 @@ use rune::Pixels;
 
 use super::State;
 use crate::histogram::{Histogram, PictureKind};
+use crate::info_rows::InfoRow;
 use crate::loader::HistogramRequest;
 
 const READ_FROM_THE_FILE: u64 = u64::MAX;
@@ -36,6 +37,9 @@ pub(super) struct AwaitedHistogram {
 
 impl State {
     pub(super) fn want_histogram_of_cursor(&mut self) {
+        if !self.shows_info_row(InfoRow::Histogram) {
+            return;
+        }
         let Some(photo) = self.current_photo() else {
             return;
         };

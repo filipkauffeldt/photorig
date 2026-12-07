@@ -23,6 +23,7 @@ mod folders;
 mod ftp_server;
 mod full_screen;
 mod header_fit;
+mod info_rows;
 mod ingest;
 mod ingest_amounts;
 mod long_folder_list;

@@ -6,16 +6,20 @@ use crate::theme::{colors, size};
 
 const TOP_MARGIN: f32 = 3.0;
 
-pub(super) fn histogram_row(state: &State) -> Option<El> {
+pub(super) fn histogram_row(state: &State, histogram: Option<&Histogram>) -> Option<El> {
     if state.has_several_selected() {
         return None;
     }
-    let photo = state.current_photo()?;
-    let reserved = el().key("histogram").w_full().h(size::HISTOGRAM);
-    Some(match state.histogram_of(photo) {
+    state.current_photo()?;
+    Some(histogram_area(histogram, size::HISTOGRAM).w_full())
+}
+
+pub(super) fn histogram_area(histogram: Option<&Histogram>, height: f32) -> El {
+    let reserved = el().key("histogram").h(height);
+    match histogram {
         Some(histogram) => drawn(histogram, reserved),
         None => reserved,
-    })
+    }
 }
 
 fn drawn(histogram: &Histogram, area: El) -> El {

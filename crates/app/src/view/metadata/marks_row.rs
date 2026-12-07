@@ -41,6 +41,12 @@ pub(super) fn marks_row(marks: Shared<Option<Marks>>, hovered_star: Option<u8>) 
         .children(mixed.then(mixed_note))
 }
 
+pub(super) fn marks_width() -> f32 {
+    let stars = f32::from(MOST_STARS) * size::STAR_BUTTON;
+    let labels = LABELS.len() as f32 * size::LABEL_BUTTON;
+    stars + space::S + labels + space::S + size::TAG_BUTTON
+}
+
 fn star_buttons(rating: Rating, hovered_star: Option<u8>, mixed: bool) -> El {
     let stars = (1..=MOST_STARS).map(|stars| star_button(stars, rating, hovered_star, mixed));
     row().shrink().children(stars)
