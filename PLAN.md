@@ -170,8 +170,14 @@ the folder template put the photos in.
   subfolder with photos of its own is listed too, nested, siblings by name. Hidden folders and
   symlinks are skipped. Cull shows this dialog itself on Windows and Linux, through Rune's public
   API only; where it can't (macOS, no portal) Rune's folder dialog opens, without the box.
-- The list holds 8 folders; listing a tree may exceed that, and the list then stays at its size.
-  The folder switcher shows the 8 opened most recently.
+- The list has no size limit: a folder leaves it only when the user closes or removes it. When
+  the list doesn't fit, the Folders section scrolls on its own between its header and Cameras,
+  keeping room for about three rows; Cameras and Settings stay put, and only when even that
+  doesn't fit does the whole sidebar scroll. Opening or switching to a folder scrolls its row
+  into view. The folder switcher lists every folder, most recent first, and scrolls to the
+  selected card.
+- Counting stays off the UI thread: rows show at once, counts fill in as they arrive, and only
+  folders whose contents changed since their last count are counted again.
 
 - A folder is stored and compared in one form: canonicalized, with no `\\?\` prefix and no
   trailing separator, and case-insensitive for Windows paths. The recent list is deduplicated
