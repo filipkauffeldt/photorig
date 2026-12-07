@@ -344,11 +344,14 @@ mod tests {
             "DCIM/100PENTX/IMGP0002.JPG",
             "DCIM/100SSCAM/SAM_0003.SRW",
             "DCIM/100SSCAM/SAM_0003.JPG",
+            "DCIM/100CANON/IMG_0004.CR3",
+            "DCIM/100CANON/IMG_0004.JPG",
         ]);
 
         assert_eq!(
             shots,
             [
+                "DCIM/100CANON/IMG_0004.CR3 + DCIM/100CANON/IMG_0004.JPG",
                 "DCIM/100PENTX/IMGP0002.PEF + DCIM/100PENTX/IMGP0002.JPG",
                 "DCIM/100SSCAM/SAM_0003.SRW + DCIM/100SSCAM/SAM_0003.JPG",
                 "DCIM/100_PANA/P1000001.RW2 + DCIM/100_PANA/P1000001.JPG",

@@ -451,7 +451,9 @@ mod tests {
 
     #[test]
     fn a_raw_file_of_any_supported_format_claims_its_stem() {
-        for raw_name in ["shot.ARW", "shot.cr2", "shot.PEF", "shot.srw", "shot.RW2"] {
+        for raw_name in [
+            "shot.ARW", "shot.cr2", "shot.CR3", "shot.PEF", "shot.srw", "shot.RW2",
+        ] {
             assert_eq!(
                 state_after_writing(raw_name, b"old"),
                 StemState::Occupied,
