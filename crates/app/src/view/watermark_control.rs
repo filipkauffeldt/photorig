@@ -2,6 +2,7 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::{ControlSize, SegmentedControl, Slider, TextInput};
 
 use super::send_options::{PathControl, labelled_row, path_control, switch};
+use super::stops::{ringed, segment_stops, typing_stop};
 use crate::send::GridPosition;
 use crate::state::{DraftSlot, MarkKind, SendOptionsDraft, State, WatermarkChoice};
 use crate::theme::{self, colors, kit, size, space, type_};
@@ -42,15 +43,17 @@ fn mark_control(choice: &WatermarkChoice, slot: DraftSlot) -> El {
 
 fn kind_choice(choice: &WatermarkChoice, slot: DraftSlot) -> El {
     let selected = MARK_KINDS.iter().position(|&kind| kind == choice.kind);
-    SegmentedControl::new(&["Logo", "Text"], selected)
+    let labels = ["Logo", "Text"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("Watermark kind")
-        .fit()
-        .on_pick(move |state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&kind) = MARK_KINDS.get(picked) {
-                state.send_draft_mut(slot).watermark.kind = kind;
-            }
-        })
+        .fit();
+    let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
+        transaction.instant();
+        if let Some(&kind) = MARK_KINDS.get(picked) {
+            state.send_draft_mut(slot).watermark.kind = kind;
+        }
+    };
+    segment_stops(control, "send-watermark-kind", &labels, pick)
         .build(theme::segmented_kit())
         .key("send-watermark-kind")
 }
@@ -82,10 +85,9 @@ fn text_control(choice: &WatermarkChoice, slot: DraftSlot) -> El {
         .width(None)
         .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).watermark.text)
         .build(kit());
-    el().key("send-watermark-text")
+    typing_stop("send-watermark-text", input)
         .grow(1.0)
         .min_w(0.0)
-        .child(input)
 }
 
 fn placement_row(choice: &WatermarkChoice, slot: DraftSlot) -> El {
@@ -144,12 +146,15 @@ fn position_cell(position: GridPosition, chosen: GridPosition, slot: DraftSlot) 
         true => colors().text,
         false => colors().line_strong,
     };
-    el().key(format!("send-watermark-cell-{}", position_index(position)))
+    ringed(el())
+        .key(format!("send-watermark-cell-{}", position_index(position)))
         .size(size::WATERMARK_CELL, size::WATERMARK_CELL)
         .radius(size::CHIP_RADIUS / 2.0)
         .fill(fill)
         .role("radio")
         .label(position_name(position))
+        .focusable(true)
+        .keyboard_focus_only()
         .hover_fill(colors().muted)
         .hit()
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {

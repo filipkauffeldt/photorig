@@ -7,11 +7,12 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
+use super::stops::{ringed, segment_stops, switch_stop, typing_stop};
 use super::watermark_control::watermark_rows;
 use crate::send::{LOWEST_JPEG_QUALITY, PairedFiles, Transmit};
 use crate::state::{DraftSlot, SendOptionsDraft, State};
 use crate::template_name::template_name;
-use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
+use crate::theme::{self, colors, kit, size, space, type_};
 
 const IF_EXISTS: [IfExists; 3] = [IfExists::Replace, IfExists::Skip, IfExists::RenameUniquely];
 const TRANSMITS: [Transmit; 2] = [Transmit::Original, Transmit::SavedAsJpeg];
@@ -45,15 +46,17 @@ pub(super) fn if_exists_row(state: &State, slot: DraftSlot) -> El {
     let selected = IF_EXISTS
         .iter()
         .position(|&choice| choice == state.send_draft(slot).if_exists);
-    let control = SegmentedControl::new(&["Replace", "Skip", "Rename"], selected)
+    let labels = ["Replace", "Skip", "Rename"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("If the file exists")
-        .fit()
-        .on_pick(move |state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&choice) = IF_EXISTS.get(picked) {
-                state.send_draft_mut(slot).if_exists = choice;
-            }
-        })
+        .fit();
+    let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
+        transaction.instant();
+        if let Some(&choice) = IF_EXISTS.get(picked) {
+            state.send_draft_mut(slot).if_exists = choice;
+        }
+    };
+    let control = segment_stops(control, "send-if-exists", &labels, pick)
         .build(theme::segmented_kit())
         .key("send-if-exists");
     labelled_row("If it exists", control)
@@ -108,15 +111,17 @@ fn transmit_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     let selected = TRANSMITS
         .iter()
         .position(|&choice| choice == draft.transmit);
-    SegmentedControl::new(&["Original", "JPEG"], selected)
+    let labels = ["Original", "JPEG"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("Send as")
-        .fit()
-        .on_pick(move |state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&choice) = TRANSMITS.get(picked) {
-                state.send_draft_mut(slot).transmit = choice;
-            }
-        })
+        .fit();
+    let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
+        transaction.instant();
+        if let Some(&choice) = TRANSMITS.get(picked) {
+            state.send_draft_mut(slot).transmit = choice;
+        }
+    };
+    segment_stops(control, "send-transmit", &labels, pick)
         .build(theme::segmented_kit())
         .key("send-transmit")
 }
@@ -125,15 +130,17 @@ fn paired_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     let selected = PAIRED_FILES
         .iter()
         .position(|&choice| choice == draft.paired_files);
-    SegmentedControl::new(&["Both", "RAW", "JPEG"], selected)
+    let labels = ["Both", "RAW", "JPEG"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("RAW + JPEG")
-        .fit()
-        .on_pick(move |state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&choice) = PAIRED_FILES.get(picked) {
-                state.send_draft_mut(slot).paired_files = choice;
-            }
-        })
+        .fit();
+    let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
+        transaction.instant();
+        if let Some(&choice) = PAIRED_FILES.get(picked) {
+            state.send_draft_mut(slot).paired_files = choice;
+        }
+    };
+    segment_stops(control, "send-paired", &labels, pick)
         .build(theme::segmented_kit())
         .key("send-paired")
 }
@@ -182,7 +189,7 @@ fn size_limit_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             .width(Some(size::LIMIT_FIELD))
             .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).size_limit)
             .build(kit());
-        el().key("send-limit").child(input)
+        typing_stop("send-limit", input)
     });
     row()
         .grow(1.0)
@@ -262,8 +269,8 @@ pub(super) fn path_control(
             transaction.instant();
             choose(state, transaction);
         })
-        .build(kit())
-        .key(control.choose_key);
+        .build(kit());
+    let button = ringed(button).key(control.choose_key);
     let name = control.chosen.map(|name| {
         text(name)
             .grow(1.0)
@@ -273,15 +280,15 @@ pub(super) fn path_control(
             .color(colors().muted)
     });
     let remove = shown.then(|| {
-        IconButton::new(&icons::CLOSE_SMALL)
+        let remove = IconButton::new(&icons::CLOSE_SMALL)
             .variant(IconButtonVariant::Ghost)
             .label(format!("Remove {}", control.label.to_lowercase()))
             .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 clear(state);
             })
-            .build(kit())
-            .key(control.clear_key)
+            .build(kit());
+        ringed(remove).key(control.clear_key)
     });
     row()
         .grow(1.0)
@@ -300,7 +307,7 @@ fn rename_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         .width(None)
         .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).rename)
         .build(kit());
-    let name = el().key("send-rename").grow(1.0).min_w(0.0).child(input);
+    let name = typing_stop("send-rename", input).grow(1.0).min_w(0.0);
     let next = draft.names_with_a_sequence().then(|| {
         let field = NumberField::new(&draft.next_sequence)
             .label("Next number")
@@ -310,7 +317,7 @@ fn rename_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             .width(Some(size::SEQUENCE_FIELD))
             .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).next_sequence)
             .build(kit());
-        el().key("send-sequence").child(field)
+        typing_stop("send-sequence", field)
     });
     row()
         .grow(1.0)
@@ -336,20 +343,17 @@ fn copy_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             .width(None)
             .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).save_copy_folder)
             .build(kit());
-        el().key("send-copy-folder")
-            .grow(1.0)
-            .min_w(0.0)
-            .child(input)
+        typing_stop("send-copy-folder", input).grow(1.0).min_w(0.0)
     });
     let choose = draft.save_copy.then(|| {
-        Button::new("Choose")
+        let choose = Button::new("Choose")
             .variant(ButtonVariant::Neutral)
             .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.choose_send_copy_folder(slot, transaction);
             })
-            .build(kit())
-            .key("send-copy-choose")
+            .build(kit());
+        ringed(choose).key("send-copy-choose")
     });
     row()
         .grow(1.0)
@@ -368,13 +372,10 @@ pub(super) fn switch(
     slot: DraftSlot,
     toggle: fn(&mut SendOptionsDraft),
 ) -> El {
-    Switch::new(on)
-        .label(label)
-        .hide_label()
-        .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            toggle(state.send_draft_mut(slot));
-        })
-        .build(switch_kit())
-        .key(key)
+    let switch = Switch::new(on).label(label).hide_label();
+    let toggle = move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        toggle(state.send_draft_mut(slot));
+    };
+    switch_stop(key, switch, toggle)
 }

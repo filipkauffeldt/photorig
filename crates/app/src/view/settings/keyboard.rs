@@ -1,10 +1,11 @@
 use cull_core::Action;
-use rune::{Chord, El, ScrollSpec, Tx, col, el, row, spacer, text};
+use rune::{Chord, El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, TextInput};
 
 use crate::action_names::{NAMED_ACTIONS, action_name};
 use crate::state::{Capture, State};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::stops::{ringed, typing_stop};
 
 pub(super) fn keyboard_settings(state: &State) -> El {
     let rows = NAMED_ACTIONS
@@ -52,14 +53,13 @@ fn toolbar(state: &State) -> El {
             transaction.instant();
             state.reset_keymap();
         })
-        .build(kit())
-        .key("reset-keymap");
+        .build(kit());
     row()
         .w_full()
         .gap(space::M)
         .center_y()
-        .child(el().key("action-search").grow(1.0).child(search))
-        .child(reset)
+        .child(typing_stop("action-search", search).grow(1.0))
+        .child(ringed(reset).key("reset-keymap"))
 }
 
 fn binding_row(state: &State, action: Action, name: &'static str) -> El {
@@ -90,13 +90,15 @@ fn binding_button(state: &State, action: Action) -> El {
         true => chips.child(text("—").font(type_::SECONDARY).color(colors().dim)),
         false => chips.children(chords.iter().map(keycap)),
     };
-    chips
+    ringed(chips)
         .key(format!("bind-{action:?}"))
         .px(space::S)
         .h(size::CHIP)
         .radius(size::CHIP_RADIUS)
         .role("button")
         .label(format!("Change {}", action_name(action)))
+        .focusable(true)
+        .keyboard_focus_only()
         .hover_fill(colors().raised)
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -109,7 +111,7 @@ fn keycap(chord: &Chord) -> El {
 }
 
 fn recording_chip(action: Action) -> El {
-    row()
+    ringed(row())
         .key(format!("recording-{action:?}"))
         .px(space::M)
         .h(size::CHIP)
@@ -121,6 +123,8 @@ fn recording_chip(action: Action) -> El {
                 .font(type_::SECONDARY)
                 .color(colors().text),
         )
+        .focusable(true)
+        .keyboard_focus_only()
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_recording();
@@ -135,8 +139,8 @@ fn conflict(chord: Chord, holder: Action) -> [El; 4] {
             transaction.instant();
             state.replace_conflicting_binding();
         })
-        .build(kit())
-        .key("replace-binding");
+        .build(kit());
+    let replace = ringed(replace).key("replace-binding");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
@@ -144,8 +148,8 @@ fn conflict(chord: Chord, holder: Action) -> [El; 4] {
             transaction.instant();
             state.cancel_recording();
         })
-        .build(kit())
-        .key("cancel-binding");
+        .build(kit());
+    let cancel = ringed(cancel).key("cancel-binding");
     let holder_name = text(action_name(holder))
         .key("conflict")
         .font(type_::SECONDARY)

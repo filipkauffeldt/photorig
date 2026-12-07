@@ -3,6 +3,7 @@ use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;
 use crate::state::{CodeStep, CursorMove, Overlay, State, SwitcherStep, UnsavedAnswer};
+use crate::stop_geometry::Arrow;
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.shown_problem_details().is_some() {
@@ -302,15 +303,75 @@ fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut T
         record_or_cancel(state, event, transaction);
         return true;
     }
-    if event.key == Key::Escape {
-        close_overlay_or_leave_field(state, transaction);
+    if state.settings_window.has_an_open_menu() {
+        return false;
+    }
+    if transaction.text_focused() {
+        return dispatch_while_typing_in_settings(state, event, transaction);
+    }
+    if let Some(arrow) = plain_arrow(event) {
+        state.move_the_settings_keys(arrow, transaction);
         return true;
     }
+    if presses_the_focused_control(event) {
+        state.keep_the_settings_keys_through_a_press(transaction);
+        return false;
+    }
+    if event.key == Key::Escape {
+        state.close_overlay();
+        return true;
+    }
+    close_settings_on_its_own_shortcut(state, event, transaction)
+}
+
+fn dispatch_while_typing_in_settings(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> bool {
+    let leaves_the_field = event.key == Key::Escape || is_plain_enter(event);
+    if leaves_the_field && state.stop_typing_in_settings(transaction) {
+        return true;
+    }
+    if event.key == Key::Escape {
+        transaction.blur();
+        return true;
+    }
+    close_settings_on_its_own_shortcut(state, event, transaction)
+}
+
+fn close_settings_on_its_own_shortcut(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> bool {
     let reopens = state.keys.action(event, transaction) == Some(Action::OpenSettings);
     if reopens {
         state.close_overlay();
     }
     reopens
+}
+
+fn plain_arrow(event: &KeyEvent) -> Option<Arrow> {
+    if event.mods != Mods::default() {
+        return None;
+    }
+    match event.key {
+        Key::Up => Some(Arrow::Up),
+        Key::Down => Some(Arrow::Down),
+        Key::Left => Some(Arrow::Left),
+        Key::Right => Some(Arrow::Right),
+        _ => None,
+    }
+}
+
+fn presses_the_focused_control(event: &KeyEvent) -> bool {
+    let is_space = matches!(&event.key, Key::Text(typed) if typed == " ");
+    event.mods == Mods::default() && (is_space || event.key == Key::Enter)
+}
+
+fn is_plain_enter(event: &KeyEvent) -> bool {
+    event.key == Key::Enter && event.mods == Mods::default()
 }
 
 fn dispatch_to_upload_overlay(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

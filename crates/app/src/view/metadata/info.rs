@@ -17,7 +17,8 @@ use crate::metadata::{Shared, shared};
 use crate::settings::NameKind;
 use crate::shooting_info::{ShootingInfo, camera_clock_note, taken_text};
 use crate::state::State;
-use crate::theme::{colors, kit, size, space, switch_kit, type_};
+use crate::theme::{colors, kit, size, space, type_};
+use crate::view::stops::switch_stop;
 
 static PLAY: Icon = Icon {
     name: "play",
@@ -101,15 +102,12 @@ fn preview_line_height(shown: InfoRow) -> f32 {
 }
 
 fn row_switch(shown: InfoRow, showing: bool) -> El {
-    Switch::new(showing)
-        .label(shown.name())
-        .hide_label()
-        .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_info_row(shown);
-        })
-        .build(switch_kit())
-        .key(format!("{}-switch", shown.key()))
+    let switch = Switch::new(showing).label(shown.name()).hide_label();
+    let toggle = move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_info_row(shown);
+    };
+    switch_stop(&format!("{}-switch", shown.key()), switch, toggle)
 }
 
 fn inspector_lines(shown: InfoRow, described: &Described, state: &State) -> Vec<El> {

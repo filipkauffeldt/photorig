@@ -333,6 +333,9 @@ pub(crate) mod size {
     pub(crate) const SWITCHER_RING: f32 = 1.5;
     pub(crate) const SWITCHER_MOSAIC_ASPECT: f32 = 1.5;
     pub(crate) const SETTINGS_ROW: f32 = 34.0;
+    pub(crate) const KEYS_RING: f32 = 1.5;
+    pub(crate) const KEYS_RING_OFFSET: f32 = 2.0;
+    pub(crate) const SWITCH_RADIUS: f32 = super::ROUND_KNOB_SWITCHES.mini.track_height / 2.0;
     pub(crate) const SETTINGS_LABEL: f32 = 120.0;
     pub(crate) const DISPLAY_SETTINGS_LABEL: f32 = 160.0;
     pub(crate) const PREVIEW_CARET: (f32, f32) = (1.5, 14.0);

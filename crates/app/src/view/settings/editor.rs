@@ -1,10 +1,11 @@
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, row};
+use rune::{El, FileDialogOptions, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, TextInput};
 
 use super::setting_row;
 use crate::settings::PairFile;
 use crate::state::State;
 use crate::theme::{self, kit, space};
+use crate::view::stops::{ringed, segment_stops, typing_stop};
 
 const PAIR_FILES: [PairFile; 2] = [PairFile::Raw, PairFile::Jpeg];
 
@@ -31,15 +32,14 @@ fn application_field(state: &State) -> El {
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
         .on_press_tx(|_: &mut State, transaction: &mut Tx| choose_application(transaction))
-        .build(kit())
-        .key("editor-browse");
+        .build(kit());
     row()
         .grow(1.0)
         .min_w(0.0)
         .gap(space::M)
         .center_y()
-        .child(el().key("editor-command").grow(1.0).min_w(0.0).child(input))
-        .child(browse)
+        .child(typing_stop("editor-command", input).grow(1.0).min_w(0.0))
+        .child(ringed(browse).key("editor-browse"))
 }
 
 fn choose_application(transaction: &mut Tx) {
@@ -72,24 +72,24 @@ fn arguments_field(state: &State) -> El {
             state.set_editor_arguments(arguments);
         })
         .build(kit());
-    el().key("editor-arguments")
-        .grow(1.0)
-        .min_w(0.0)
-        .child(input)
+    typing_stop("editor-arguments", input).grow(1.0).min_w(0.0)
 }
 
 fn pair_file_choice(state: &State) -> El {
     let selected = PAIR_FILES
         .iter()
         .position(|&send| send == state.settings.editor.send);
-    SegmentedControl::new(&["RAW", "JPEG"], selected)
+    let labels = ["RAW", "JPEG"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("File to send")
-        .fit()
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&send) = PAIR_FILES.get(picked) {
-                state.set_editor_pair_file(send);
-            }
-        })
+        .fit();
+    segment_stops(control, "editor-pair-file", &labels, pick_pair_file)
         .build(theme::segmented_kit())
+}
+
+fn pick_pair_file(state: &mut State, picked: usize, transaction: &mut Tx) {
+    transaction.instant();
+    if let Some(&send) = PAIR_FILES.get(picked) {
+        state.set_editor_pair_file(send);
+    }
 }

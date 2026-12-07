@@ -8,9 +8,10 @@ use rune_theme_opencode::icons;
 
 use super::setting_row;
 use crate::state::{ConnectionTest, DraftSlot, ProblemSource, State};
-use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
+use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::problem::problem_line;
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
+use crate::view::stops::{ringed, segment_stops, switch_stop, typing_stop};
 
 const GROUP_LENGTH: usize = 4;
 const GROUPS_PER_ROW: usize = 8;
@@ -45,8 +46,8 @@ fn add_preset_button() -> El {
             transaction.instant();
             state.start_new_preset();
         })
-        .build(kit())
-        .key("preset-add");
+        .build(kit());
+    let add = ringed(add).key("preset-add");
     row().grow(1.0).center_y().child(spacer()).child(add)
 }
 
@@ -60,8 +61,8 @@ fn preset_row(state: &State, position: usize, preset: &DestinationPreset) -> El 
             transaction.instant();
             state.remove_preset(position);
         })
-        .build(kit())
-        .key(format!("preset-remove{position}"));
+        .build(kit());
+    let remove = ringed(remove).key(format!("preset-remove{position}"));
     let edit = IconButton::new(&icons::PENCIL_LINE)
         .variant(IconButtonVariant::Ghost)
         .label("Edit preset")
@@ -69,8 +70,8 @@ fn preset_row(state: &State, position: usize, preset: &DestinationPreset) -> El 
             transaction.instant();
             state.start_editing_preset(position);
         })
-        .build(kit())
-        .key(format!("preset-edit{position}"));
+        .build(kit());
+    let edit = ringed(edit).key(format!("preset-edit{position}"));
     let ink = match editing_this {
         true => colors().text,
         false => colors().dim,
@@ -159,7 +160,7 @@ fn name_field(state: &State) -> El {
         .width(None)
         .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.name)
         .build(kit());
-    el().key("preset-name").grow(1.0).min_w(0.0).child(input)
+    typing_stop("preset-name", input).grow(1.0).min_w(0.0)
 }
 
 fn host_field(state: &State) -> El {
@@ -169,7 +170,7 @@ fn host_field(state: &State) -> El {
         .width(None)
         .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.host)
         .build(kit());
-    el().key("preset-host").grow(1.0).min_w(0.0).child(input)
+    typing_stop("preset-host", input).grow(1.0).min_w(0.0)
 }
 
 fn user_field(state: &State) -> El {
@@ -179,7 +180,7 @@ fn user_field(state: &State) -> El {
         .width(None)
         .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.user)
         .build(kit());
-    el().key("preset-user").grow(1.0).min_w(0.0).child(input)
+    typing_stop("preset-user", input).grow(1.0).min_w(0.0)
 }
 
 fn password_field(state: &State) -> El {
@@ -195,10 +196,7 @@ fn password_field(state: &State) -> El {
         .width(None)
         .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.password)
         .build(kit());
-    el().key("preset-password")
-        .grow(1.0)
-        .min_w(0.0)
-        .child(input)
+    typing_stop("preset-password", input).grow(1.0).min_w(0.0)
 }
 
 fn key_file_field(state: &State) -> Option<El> {
@@ -214,10 +212,7 @@ fn key_file_field(state: &State) -> Option<El> {
         .build(kit());
     Some(setting_row(
         "Key file",
-        el().key("preset-key-file")
-            .grow(1.0)
-            .min_w(0.0)
-            .child(input),
+        typing_stop("preset-key-file", input).grow(1.0).min_w(0.0),
     ))
 }
 
@@ -228,10 +223,7 @@ fn directory_field(state: &State) -> El {
         .width(None)
         .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.remote_directory)
         .build(kit());
-    el().key("preset-directory")
-        .grow(1.0)
-        .min_w(0.0)
-        .child(input)
+    typing_stop("preset-directory", input).grow(1.0).min_w(0.0)
 }
 
 fn port_field(state: &State) -> El {
@@ -244,71 +236,69 @@ fn port_field(state: &State) -> El {
         .width(None)
         .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.port)
         .build(kit());
-    el().key("preset-port").grow(1.0).min_w(0.0).child(input)
+    typing_stop("preset-port", input).grow(1.0).min_w(0.0)
 }
 
 fn protocol_choice(state: &State) -> El {
     let selected = PROTOCOLS
         .iter()
         .position(|&protocol| protocol == state.settings_window.upload.draft.protocol);
-    SegmentedControl::new(&["FTP", "FTPS", "SFTP"], selected)
+    let labels = ["FTP", "FTPS", "SFTP"];
+    let control = SegmentedControl::new(&labels, selected)
         .label("Protocol")
-        .fit()
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
-            transaction.instant();
-            if let Some(&protocol) = PROTOCOLS.get(picked) {
-                state.set_preset_protocol(protocol);
-            }
-        })
-        .build(theme::segmented_kit())
+        .fit();
+    segment_stops(control, "preset-protocol", &labels, pick_protocol).build(theme::segmented_kit())
+}
+
+fn pick_protocol(state: &mut State, picked: usize, transaction: &mut Tx) {
+    transaction.instant();
+    if let Some(&protocol) = PROTOCOLS.get(picked) {
+        state.set_preset_protocol(protocol);
+    }
 }
 
 fn passive_switch(state: &State) -> El {
-    Switch::new(state.settings_window.upload.draft.passive_mode)
+    let switch = Switch::new(state.settings_window.upload.draft.passive_mode)
         .label("Passive mode")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_preset_passive_mode();
-        })
-        .build(switch_kit())
-        .key("preset-passive")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_preset_passive_mode();
+    };
+    switch_stop("preset-passive", switch, toggle)
 }
 
 fn auto_send_switch(state: &State) -> El {
-    Switch::new(state.settings_window.upload.draft.auto_send_tagged)
+    let switch = Switch::new(state.settings_window.upload.draft.auto_send_tagged)
         .label("Auto-send tagged")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_preset_auto_send();
-        })
-        .build(switch_kit())
-        .key("preset-auto-send")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_preset_auto_send();
+    };
+    switch_stop("preset-auto-send", switch, toggle)
 }
 
 fn sidecar_switch(state: &State) -> El {
-    Switch::new(state.settings_window.upload.draft.include_xmp_sidecar)
+    let switch = Switch::new(state.settings_window.upload.draft.include_xmp_sidecar)
         .label("XMP sidecar")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_preset_sidecar();
-        })
-        .build(switch_kit())
-        .key("preset-sidecar")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_preset_sidecar();
+    };
+    switch_stop("preset-sidecar", switch, toggle)
 }
 
 fn default_switch(state: &State) -> El {
-    Switch::new(state.settings_window.upload.draft.default_destination)
+    let switch = Switch::new(state.settings_window.upload.draft.default_destination)
         .label("Default destination")
-        .hide_label()
-        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.toggle_preset_default();
-        })
-        .build(switch_kit())
-        .key("preset-default")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_preset_default();
+    };
+    switch_stop("preset-default", switch, toggle)
 }
 
 fn test_row(state: &State) -> El {
@@ -323,8 +313,8 @@ fn test_row(state: &State) -> El {
                 state.test_preset_connection();
             }),
     }
-    .build(kit())
-    .key("preset-test");
+    .build(kit());
+    let test = ringed(test).key("preset-test");
     row()
         .w_full()
         .min_h(size::SETTINGS_ROW)
@@ -379,8 +369,8 @@ fn pinned_row(state: &State) -> Option<El> {
             transaction.instant();
             state.forget_pinned_certificate();
         })
-        .build(kit())
-        .key("preset-forget-pin");
+        .build(kit());
+    let forget = ringed(forget).key("preset-forget-pin");
     let pinned = row()
         .grow(1.0)
         .center_y()
@@ -447,14 +437,14 @@ fn identity_detail(label: &'static str, value: Option<&str>) -> Option<El> {
 }
 
 fn trust_button() -> El {
-    Button::new("Trust")
+    let trust = Button::new("Trust")
         .variant(ButtonVariant::Contrast)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.trust_the_shown_identity();
         })
-        .build(kit())
-        .key("preset-trust")
+        .build(kit());
+    ringed(trust).key("preset-trust")
 }
 
 fn fingerprint_rows(fingerprint: &str) -> Vec<String> {
@@ -475,16 +465,16 @@ fn editor_buttons() -> El {
             transaction.instant();
             state.save_preset_draft();
         })
-        .build(kit())
-        .key("preset-save");
+        .build(kit());
+    let save = ringed(save).key("preset-save");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_preset_draft();
         })
-        .build(kit())
-        .key("preset-cancel");
+        .build(kit());
+    let cancel = ringed(cancel).key("preset-cancel");
     row()
         .w_full()
         .gap(space::M)
