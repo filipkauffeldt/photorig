@@ -9,6 +9,7 @@ mod config_files;
 mod crash_log;
 mod crop_geometry;
 mod decode;
+mod detail_region;
 mod diagnostics;
 mod dispatch;
 mod drag_files;

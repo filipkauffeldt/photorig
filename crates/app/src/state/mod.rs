@@ -40,6 +40,7 @@ mod mouse_buttons;
 mod order;
 mod overlay;
 mod paging;
+mod pane_details;
 mod placeholders;
 mod preferences;
 mod problem_details;
@@ -137,7 +138,7 @@ pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
-pub(crate) use zoom::{Zoom, ZoomStep};
+pub(crate) use zoom::{Zoom, ZoomStep, ZoomedDetail, ZoomedPicture};
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
@@ -497,6 +498,11 @@ impl State {
                     width,
                     height,
                 } => view_changed |= self.record_full_size(index, (width, height)),
+                LoaderEvent::DetailDecoded {
+                    index,
+                    full_size,
+                    bounds,
+                } => view_changed |= self.record_detail(index, full_size, bounds),
                 LoaderEvent::Failed { index, reason } => {
                     eprintln!("loupe {}: {reason}", self.image_name(index));
                 }

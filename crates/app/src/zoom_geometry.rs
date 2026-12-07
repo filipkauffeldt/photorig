@@ -37,6 +37,16 @@ impl Viewport {
         }
     }
 
+    pub(crate) fn pane(size: [f32; 2]) -> Self {
+        Self {
+            size,
+            fitted: Area {
+                origin: [0.0, 0.0],
+                size,
+            },
+        }
+    }
+
     pub(crate) fn middle(&self) -> [f32; 2] {
         [self.size[0] / 2.0, self.size[1] / 2.0]
     }
@@ -141,6 +151,15 @@ mod tests {
         assert_eq!(picture[1], area.size[1]);
         assert_eq!(origin[1], area.origin[1]);
         assert!((origin[0] + picture[0] / 2.0 - STAGE[0] / 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_picture_smaller_than_a_pane_sits_in_its_middle() {
+        let pane = Viewport::pane([400.0, 600.0]);
+
+        let origin = picture_origin(Spot([0.9, 0.1]), [200.0, 100.0], pane);
+
+        assert_eq!(origin, [100.0, 250.0]);
     }
 
     #[test]

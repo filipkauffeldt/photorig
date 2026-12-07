@@ -1,4 +1,5 @@
 use super::{State, ViewMode};
+use crate::theme::{size, space};
 
 const FEWEST_PANES: usize = 2;
 const MOST_PANES: usize = 4;
@@ -44,7 +45,21 @@ impl State {
         Some(self.compare_panes[next])
     }
 
+    pub(crate) fn compare_pane_size(&self) -> [f32; 2] {
+        let panes = self.compare_panes.len().max(1) as f32;
+        let gaps = (panes - 1.0) * size::GAP_X;
+        let width = (self.stage_size[0] - 2.0 * size::SHEET_PAD - gaps) / panes;
+        let height = self.stage_size[1] - 2.0 * space::L - size::CAPTION - size::CAPTION_GAP;
+        [width.floor().max(0.0), height.max(0.0)]
+    }
+
     pub(super) fn drop_hidden_panes(&mut self) {
+        let shown: Vec<bool> = self
+            .compare_panes
+            .iter()
+            .map(|&index| self.order.contains(index))
+            .collect();
+        self.loupe.zoom.keep_spots_of_panes(&shown);
         self.compare_panes
             .retain(|&index| self.order.contains(index));
         if !self.compare_panes.contains(&self.cursor)

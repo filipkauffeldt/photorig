@@ -8,7 +8,7 @@ use super::memory::{DecodingTurn, wait_for_a_decoding_turn};
 use super::*;
 use crate::state::ViewMode;
 
-const LONG_EDGE: u32 = 3000;
+pub(super) const LONG_EDGE: u32 = 3000;
 const SHORT_EDGE: u32 = 2000;
 const ASPECT: f32 = LONG_EDGE as f32 / SHORT_EDGE as f32;
 const PORTRAIT_PHOTO: usize = 3;
@@ -39,7 +39,7 @@ impl std::ops::DerefMut for SingleView {
     }
 }
 
-fn grey_jpeg(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn grey_jpeg(width: u32, height: u32) -> Vec<u8> {
     let grey = RgbaImage {
         width,
         height,
@@ -127,15 +127,18 @@ fn fitted_picture_rect(app: &Harness) -> [f32; 4] {
     ]
 }
 
-fn fraction_at([left, top, width, height]: [f32; 4], (x, y): (f32, f32)) -> (f32, f32) {
+pub(super) fn fraction_at([left, top, width, height]: [f32; 4], (x, y): (f32, f32)) -> (f32, f32) {
     ((x - left) / width, (y - top) / height)
 }
 
-fn point_of([left, top, width, height]: [f32; 4], (across, down): (f32, f32)) -> (f32, f32) {
+pub(super) fn point_of(
+    [left, top, width, height]: [f32; 4],
+    (across, down): (f32, f32),
+) -> (f32, f32) {
     (left + across * width, top + down * height)
 }
 
-fn assert_within_a_pixel((x, y): (f32, f32), (wanted_x, wanted_y): (f32, f32)) {
+pub(super) fn assert_within_a_pixel((x, y): (f32, f32), (wanted_x, wanted_y): (f32, f32)) {
     assert!(
         (x - wanted_x).abs() <= 1.0 && (y - wanted_y).abs() <= 1.0,
         "({x}, {y}) is not at ({wanted_x}, {wanted_y})"
@@ -177,7 +180,7 @@ fn trackpad_scroll(app: &mut Harness, dx: f32, dy: f32) {
     let_the_wheel_run_die_down(app);
 }
 
-fn let_the_wheel_run_die_down(app: &mut Harness) {
+pub(super) fn let_the_wheel_run_die_down(app: &mut Harness) {
     for _ in 0..60 {
         app.runtime.frame(1.0 / 60.0);
     }
@@ -203,7 +206,7 @@ fn drag_the_stage(app: &mut Harness, (dx, dy): (f32, f32)) {
     app.settle();
 }
 
-fn moved_by(before: [f32; 4], after: [f32; 4]) -> (f32, f32) {
+pub(super) fn moved_by(before: [f32; 4], after: [f32; 4]) -> (f32, f32) {
     (after[0] - before[0], after[1] - before[1])
 }
 
@@ -503,7 +506,7 @@ fn zooming_past_the_screen_preview_draws_the_full_picture() {
     assert_eq!(drawn_width(&app), LONG_EDGE);
 }
 
-fn drag_outs_started(app: &Harness) -> Vec<String> {
+pub(super) fn drag_outs_started(app: &Harness) -> Vec<String> {
     app.runtime
         .events
         .iter()
@@ -550,7 +553,7 @@ fn dragging_the_empty_margin_around_a_photo_that_is_not_zoomed_drags_nothing() {
     assert!(drag_outs_started(&app).is_empty());
 }
 
-fn double_click(app: &mut Harness, pointer: (f32, f32)) {
+pub(super) fn double_click(app: &mut Harness, pointer: (f32, f32)) {
     app.click_at(pointer);
     app.click_at(pointer);
 }
@@ -635,7 +638,7 @@ fn a_single_click_leaves_the_zoom_alone() {
     assert_eq!(zoomed_rect(&app), zoomed);
 }
 
-fn let_the_double_click_interval_pass(app: &mut Harness) {
+pub(super) fn let_the_double_click_interval_pass(app: &mut Harness) {
     app.runtime.frame(1.0);
 }
 
