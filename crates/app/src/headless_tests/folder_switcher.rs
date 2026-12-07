@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use rune::PhysicalKeyCode;
 
 use super::*;
 use crate::folder_identity::{FolderSet, ViewedFolders};
-use crate::state::{Overlay, canonical};
+use crate::loader::Loader;
+use crate::state::{Overlay, SwitcherCard, canonical};
 
 const PHOTOS: &[(&str, &str, &str)] = &[
     ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
@@ -509,4 +512,82 @@ fn removals_survive_a_restart() {
         restarted.switcher_cards(),
         [one(&folders.c), one(&folders.a)]
     );
+}
+
+impl Harness {
+    fn decode_on_worker_threads(&mut self) {
+        self.runtime.update(|state, _| {
+            state.loader = Arc::new(Loader::new(Vec::new().into(), false));
+        });
+    }
+
+    fn view(&mut self, viewed: &ViewedFolders) {
+        self.runtime.update(|state, transaction| {
+            state.open_view(viewed, transaction);
+        });
+        self.wait_for_the_capture_facts();
+    }
+
+    fn step_watching_each_frame(&mut self, mods: Mods, every_frame: impl Fn(&State) -> bool) {
+        self.runtime.key(KeyEvent {
+            key: Key::Tab,
+            mods,
+        });
+        assert!(every_frame(self.state()), "after the step");
+        for frame in 0..3 {
+            self.runtime.frame(1.0 / 60.0);
+            assert!(every_frame(self.state()), "frame {frame} after the step");
+        }
+    }
+}
+
+const PHOTOS_IN_A_CROWDED_FOLDER: usize = 300;
+
+fn crowded_photo_folder() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for number in 0..PHOTOS_IN_A_CROWDED_FOLDER {
+        let capture_time = format!("2026:12:01 10:{:02}:{:02}", number / 60, number % 60);
+        let jpeg = jpeg_taken_with("NIKON Z 6", &capture_time, 1);
+        std::fs::write(folder.path().join(format!("{number:03}.jpg")), jpeg).unwrap();
+    }
+    folder
+}
+
+fn shows_its_photos(card: &SwitcherCard) -> bool {
+    card.tiles
+        .as_ref()
+        .is_some_and(|tiles| tiles.iter().all(|tile| tile.size() != (0, 0)))
+}
+
+fn every_card_shows_its_photos(state: &State) -> bool {
+    state.folder_switcher.cards.iter().all(shows_its_photos)
+}
+
+#[test]
+fn card_mosaics_stay_shown_while_the_selection_moves_back_and_forth() {
+    let folders = Folders {
+        a: crowded_photo_folder(),
+        b: crowded_photo_folder(),
+        c: crowded_photo_folder(),
+    };
+    let mut app = open(&folders.a);
+    app.decode_on_worker_threads();
+    app.open_in_turn(&[&folders.b, &folders.c]);
+    app.view(&together(&[&folders.a, &folders.b]));
+    app.view(&ViewedFolders::All);
+    app.view(&one(&folders.c));
+    app.hold_control();
+    app.control_tab();
+    assert_eq!(app.switcher_cards().len(), 5);
+    app.wait_until("every card's photos", every_card_shows_its_photos);
+
+    for mods in [
+        control(),
+        control(),
+        control_shift(),
+        control(),
+        control_shift(),
+    ] {
+        app.step_watching_each_frame(mods, every_card_shows_its_photos);
+    }
 }
