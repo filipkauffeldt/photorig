@@ -222,7 +222,7 @@ mod tests {
         );
         assert!(log.text.contains("Message: the album could not be opened"));
         assert!(log.text.contains(&format!("Thread: {PANICKING_THREAD}")));
-        assert!(log.text.contains("Location: crates/app/src/crash_log.rs:"));
+        assert!(log.text.contains(&format!("Location: {}:", file!())));
         assert!(log.text.contains("Backtrace:\n"));
         assert!(
             log.text
