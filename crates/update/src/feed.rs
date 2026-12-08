@@ -38,25 +38,50 @@ impl UpdateFeed {
     }
 }
 
+const TEST_UPDATES_VARIABLE: &str = "PHOTORIG_TEST_UPDATES";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestUpdates {
     pub manifest_url: String,
     pub pretend_version: String,
+    pub public_key: Option<String>,
+}
+
+impl TestUpdates {
+    pub fn feed(&self) -> Result<UpdateFeed, UpdateError> {
+        let public_key = self.public_key.as_deref().unwrap_or(RELEASE_PUBLIC_KEY);
+        UpdateFeed::new(&self.manifest_url, public_key)
+    }
+}
+
+pub fn test_updates_from_environment() -> Result<Option<TestUpdates>, UpdateError> {
+    if !test_feeds_allowed() {
+        return Ok(None);
+    }
+    std::env::var(TEST_UPDATES_VARIABLE)
+        .ok()
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| parse_test_updates(&text))
+        .transpose()
 }
 
 pub fn parse_test_updates(text: &str) -> Result<TestUpdates, UpdateError> {
-    let Some((manifest_url, pretend_version)) = text.split_once(',') else {
-        return Err(UpdateError::MalformedTestUpdates);
-    };
-    let manifest_url = manifest_url.trim();
-    let pretend_version = pretend_version.trim();
+    let mut fields = text.splitn(3, ',').map(str::trim);
+    let manifest_url = fields.next().unwrap_or_default();
+    let pretend_version = fields.next().unwrap_or_default();
+    let public_key = fields.next().filter(|key| !key.is_empty());
     if manifest_url.is_empty() || parse_version(pretend_version).is_err() {
         return Err(UpdateError::MalformedTestUpdates);
     }
     Ok(TestUpdates {
         manifest_url: manifest_url.to_owned(),
         pretend_version: pretend_version.to_owned(),
+        public_key: public_key.map(str::to_owned),
     })
+}
+
+fn test_feeds_allowed() -> bool {
+    cfg!(debug_assertions) || cfg!(feature = "test-feed")
 }
 
 #[cfg(test)]
@@ -86,8 +111,36 @@ mod tests {
             TestUpdates {
                 manifest_url: "http://127.0.0.1:8080/latest.json".to_owned(),
                 pretend_version: "0.1.0".to_owned(),
+                public_key: None,
             }
         );
+    }
+
+    #[test]
+    fn test_updates_may_name_their_own_public_key() {
+        let test_updates = parse_test_updates(&format!(
+            "http://127.0.0.1:8080/latest.json,0.1.0,{RELEASE_PUBLIC_KEY}"
+        ))
+        .expect("a url, a version and a key parse");
+        assert_eq!(test_updates.public_key.as_deref(), Some(RELEASE_PUBLIC_KEY));
+        assert!(test_updates.feed().is_ok());
+    }
+
+    #[test]
+    fn test_updates_without_a_key_use_the_release_key() {
+        let test_updates = parse_test_updates("http://127.0.0.1:8080/latest.json,0.1.0")
+            .expect("a url and a version parse");
+        assert!(test_updates.feed().is_ok());
+    }
+
+    #[test]
+    fn test_updates_with_an_unreadable_key_are_refused_when_used() {
+        let test_updates = parse_test_updates("http://127.0.0.1:8080/latest.json,0.1.0,bm9wZQ==")
+            .expect("the key is checked when the feed is made");
+        assert!(matches!(
+            test_updates.feed(),
+            Err(UpdateError::MalformedPublicKey)
+        ));
     }
 
     #[test]

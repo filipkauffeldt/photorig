@@ -21,6 +21,7 @@ pub use download::{
 pub use error::UpdateError;
 pub use feed::{
     RELEASE_MANIFEST_URL, RELEASE_PUBLIC_KEY, TestUpdates, UpdateFeed, parse_test_updates,
+    test_updates_from_environment,
 };
 pub use install::{InstallOutcome, Relaunch, install_update, start_installed_version};
 pub use install_kind::{InstallKind, install_kind_for_this_computer};

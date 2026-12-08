@@ -30,7 +30,7 @@ pub enum UpdateError {
     SignatureMismatch,
     #[error("can't save the download: {0}")]
     DownloadNotSaved(std::io::Error),
-    #[error("PHOTORIG_TEST_UPDATES must be <feed url>,<version>")]
+    #[error("PHOTORIG_TEST_UPDATES must be <feed url>,<version>[,<public key>]")]
     MalformedTestUpdates,
     #[error("can't write to {}", folder.display())]
     InstallFolderNotWritable { folder: PathBuf },
