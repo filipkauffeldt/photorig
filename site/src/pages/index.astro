@@ -1,0 +1,372 @@
+---
+import Base from "../layouts/Base.astro";
+import Chord from "../components/Chord.astro";
+import { defaultChordsFor } from "../lib/keymap";
+
+type Feature = { title: string; detail: string; actions: string[]; leaderLength: number; highlighted?: boolean };
+
+const leftFeatures: Feature[] = [
+  { title: "Ingest", detail: "Copy multiple cards simultaneously to verified primary and backup folders.", actions: ["Ingest"], leaderLength: 38 },
+  { title: "Cull during ingest", detail: "Review embedded RAW previews as files copy, with tags, ratings, and labels.", actions: ["ToggleTag", "Rate5"], leaderLength: 20 },
+  { title: "Filters", detail: "Filter the grid by tag, star rating, color label, or camera body.", actions: ["ShowTaggedOnly"], leaderLength: 60 },
+  { title: "Full keyboard control", detail: "Operate the entire interface without leaving the keyboard, with every shortcut customizable in Settings.", actions: ["ShowShortcuts"], leaderLength: 30 },
+];
+
+const qualities = [
+  { title: "Free software", detail: "Licensed under GPL-3.0. Inspect the source, modify it for your workflow, and share changes under the same license." },
+  { title: "Local and offline", detail: "No accounts, no subscriptions, and no telemetry. Everything stays on your machine, and PhotoRig only uses the network when you choose to transmit." },
+  { title: "Instant and responsive", detail: "PhotoRig launches instantly, decodes embedded RAW previews at screen resolution, and stays responsive without slowing down on large folders." },
+  { title: "Multi-card ingest", detail: "Ingest multiple memory cards at once to primary and backup drives and start culling as photos land, with checksum verification and incremental ingest." },
+  { title: "Built for keyboard speed", detail: "Designed for speed and precision without reaching for the mouse. Navigate, cull, caption, and transmit from the keyboard, with every shortcut remappable." },
+  { title: "No catalog", detail: "Browse folders directly without importing into a database. Captions, ratings, and labels are saved to XMP sidecars, leaving RAW files untouched." },
+  { title: "Works alongside Photo Mechanic", detail: "Compatible with Photo Mechanic IPTC templates and code replacements, and uses the same XMP conventions for tags, ratings, and color labels." },
+  { title: "Native on every platform", detail: "Compiled natively for Windows, macOS, and Linux for low memory overhead, crisp rendering, and consistent performance across platforms." },
+  { title: "Broad RAW format support", detail: "Supports NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RW2, SRW, and JPEG files out of the box, including RAW + JPEG pairs and voice memos." },
+];
+
+const rightFeatures: Feature[] = [
+  { title: "IPTC captions", detail: "Compatible with Photo Mechanic IPTC templates and code replacements.", actions: ["FocusCaption"], leaderLength: 150 },
+  { title: "External editors", detail: "Send selected photos to Photoshop, Lightroom, darktable, or any other editor.", actions: ["OpenInEditor"], leaderLength: 40, highlighted: true },
+  { title: "Copy and paste metadata", detail: "Copy individual fields or full metadata sets onto any selection.", actions: ["CopyMetadataDefault", "PasteMetadata"], leaderLength: 60 },
+  { title: "Transmit", detail: "Upload to saved FTP, FTPS, and SFTP presets with a single shortcut.", actions: ["UploadToDefaultDestination"], leaderLength: 90 },
+];
+
+function firstChordOf(action: string) {
+  const chord = defaultChordsFor(action)[0];
+  if (!chord) throw new Error(`${action} has no default chord`);
+  return chord;
+}
+---
+
+<Base current="overview">
+  <div class="hero">
+  <section class="intro wrap">
+    <h1>PhotoRig</h1>
+    <p>Fast photo ingest, culling, captioning, and delivery.</p>
+    <div class="actions">
+      <a class="button" href="/download" data-download-for-platform>Download</a>
+      <a class="button quiet" href="/docs">Docs</a>
+    </div>
+  </section>
+
+  <section class="stage-row wrap">
+    <div class="stage">
+      <img class="screenshot" src="/screenshot.png" alt="PhotoRig grid view with the metadata panel open" width="2880" height="1800" />
+      {[...leftFeatures.map((feature) => ({ feature, side: "left" })), ...rightFeatures.map((feature) => ({ feature, side: "right" }))].map(({ feature, side }, index) => (
+        <div
+          class:list={["feature", side, { highlighted: feature.highlighted }]}
+          style={`--row: ${index % 4}; --leader: ${feature.leaderLength}px`}
+        >
+          <h2>{feature.title}</h2>
+          <p>{feature.detail}</p>
+          <div class="keys">
+            {feature.actions.map((action) => <Chord chord={firstChordOf(action)} />)}
+          </div>
+        </div>
+      ))}
+    </div>
+  </section>
+  <a class="scroll-hint" href="#why">
+    <span>Why PhotoRig</span>
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+  </a>
+  </div>
+
+  <section class="qualities wrap" id="why">
+    <h2>Why PhotoRig</h2>
+    <div class="quality-grid">
+      {qualities.map((quality) => (
+        <div class="quality">
+          <h3>{quality.title}</h3>
+          <p>{quality.detail}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+</Base>
+
+<script>
+  import { visitorPlatform } from "../lib/client";
+  const platformNames = { windows: "Windows", mac: "macOS", linux: "Linux" };
+  for (const link of document.querySelectorAll("[data-download-for-platform]")) {
+    link.textContent = `Download for ${platformNames[visitorPlatform()]}`;
+  }
+</script>
+
+<style>
+  .qualities {
+    padding-top: 96px;
+    scroll-margin-top: 64px;
+  }
+
+  .qualities h2 {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin-bottom: 28px;
+  }
+
+  .quality-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    column-gap: 40px;
+  }
+
+  .quality {
+    border-top: 1px solid var(--line);
+    padding: 20px 0 36px;
+  }
+
+  .quality h3 {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+
+  .quality p {
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  @media (max-width: 960px) {
+    .quality-grid {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .qualities {
+      padding-top: 96px;
+    }
+
+    .quality-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .hero {
+    position: relative;
+    min-height: calc(100svh - 64px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 24px 0 max(136px, 15svh);
+  }
+
+  .intro {
+    text-align: center;
+  }
+
+  .scroll-hint {
+    position: absolute;
+    left: 50%;
+    bottom: 28px;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    color: var(--faint);
+    font: 500 12px var(--mono);
+    transition: color 0.15s;
+  }
+
+  .scroll-hint:hover {
+    color: var(--text);
+  }
+
+  .scroll-hint svg {
+    animation: nudge 2.4s ease-in-out infinite;
+  }
+
+  @keyframes nudge {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+    }
+    30% {
+      transform: translateY(4px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scroll-hint svg {
+      animation: none;
+    }
+  }
+
+  h1 {
+    font-size: 60px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .intro p {
+    color: var(--muted);
+    font-size: 19px;
+    margin-top: 6px;
+  }
+
+  .actions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 22px;
+  }
+
+  .stage-row {
+    max-width: none;
+    padding-top: 56px;
+  }
+
+  .stage {
+    --shot-width: clamp(600px, min(52vw, (100svh - 440px) * 1.6), 960px);
+    --shot-height: calc(var(--shot-width) * 0.625);
+    --label-width: 270px;
+    --label-gap: 48px;
+    position: relative;
+    width: var(--shot-width);
+    margin: 0 auto;
+  }
+
+  .screenshot {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+  }
+
+  .feature {
+    position: absolute;
+    font-size: 13px;
+    top: calc(var(--row) * var(--shot-height) / 4 + 4px);
+    width: var(--label-width);
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  .feature h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 2px;
+  }
+
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .feature::before,
+  .feature::after {
+    content: "";
+    position: absolute;
+    top: 10px;
+  }
+
+  .feature::after {
+    border-top: 1px solid #55555c;
+    width: var(--leader);
+  }
+
+  .feature::before {
+    top: 7px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text);
+  }
+
+  .feature.left {
+    right: calc(100% + var(--label-gap));
+    text-align: right;
+  }
+
+  .feature.left .keys {
+    justify-content: flex-end;
+  }
+
+  .feature.left::after {
+    left: calc(100% + 12px);
+  }
+
+  .feature.left::before {
+    left: calc(100% + 12px + var(--leader));
+  }
+
+  .feature.right {
+    left: calc(100% + var(--label-gap));
+  }
+
+  .feature.right::after {
+    right: calc(100% + 12px);
+  }
+
+  .feature.right::before {
+    right: calc(100% + 12px + var(--leader));
+  }
+
+  .feature.highlighted h2 {
+    color: #fff;
+  }
+
+  .feature.highlighted::before {
+    box-shadow: 0 0 0 4px #ffffff22;
+  }
+
+  @media (max-width: 1300px) {
+    .hero {
+      min-height: 0;
+      padding-bottom: 0;
+    }
+
+    .scroll-hint {
+      display: none;
+    }
+
+    .stage {
+      width: 100%;
+      max-width: 760px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 28px 40px;
+    }
+
+    .screenshot {
+      grid-column: 1 / -1;
+      margin-bottom: 8px;
+    }
+
+    .feature,
+    .feature.left,
+    .feature.right {
+      position: static;
+      width: auto;
+      text-align: left;
+    }
+
+    .feature.left .keys {
+      justify-content: flex-start;
+    }
+
+    .feature::before,
+    .feature::after {
+      display: none;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .stage {
+      grid-template-columns: 1fr;
+    }
+
+    h1 {
+      font-size: 40px;
+    }
+  }
+</style>

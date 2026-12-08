@@ -1,0 +1,49 @@
+---
+layout: ../../layouts/Doc.astro
+title: Transmit
+description: Configure FTP, FTPS, and SFTP upload presets and send photos directly from PhotoRig.
+---
+
+PhotoRig uploads selected photos over FTP, FTPS, or SFTP using reusable destination presets. Uploads run in the background so you can keep culling while files send.
+
+## Set up a destination preset
+
+Open **Settings → Upload** and click **Add** next to **Destinations**.
+
+| Setting | Description |
+| --- | --- |
+| Name | Label shown in the Upload dialog and queue. |
+| Default destination | Marks this preset for one-key upload (<kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="U" data-mac="U">U</kbd>). |
+| Protocol | Choose **FTP**, **FTPS**, or **SFTP**. |
+| Host & Port | Server hostname and port (defaults to `21` for FTP/FTPS and `22` for SFTP). |
+| User & Password | Login credentials. Passwords are stored in your operating system keychain, not in plain text. |
+| Key file | *(SFTP only)* Path to a private SSH key, such as `~/.ssh/id_ed25519`. |
+| Directory | Remote folder path, such as `/incoming`. |
+| Passive | Uses passive mode for FTP and FTPS transfers (enabled by default). |
+| Auto-send tagged | Automatically queues photos for this preset as soon as you tag them. |
+| XMP sidecar | Uploads matching `.xmp` sidecar files alongside photos. |
+
+Click **Test** to verify the connection before saving.
+
+## Security and credentials
+
+- **Passwords** are saved in Windows Credential Manager, macOS Keychain, or the Linux Secret Service.
+- **SFTP host keys** are verified against PhotoRig's `known_hosts` file in your configuration directory. On first connection, you can inspect the server fingerprint and trust it.
+- **FTPS certificates** can be pinned by SHA-256 fingerprint when connecting to servers with self-signed or private certificates.
+
+## Sending options
+
+Each preset also stores default sending options, which you can override per batch in the Upload dialog:
+
+- **If it exists**: Choose whether to **Replace**, **Skip**, or **Rename** when a file with the same name already exists on the server.
+- **Send as**: Send the **Original** file or convert to **JPEG** with configurable **Quality** and optional **Size limit**.
+- **RAW + JPEG**: For paired files, send **Both**, **RAW**, or **JPEG** only.
+- **Voice memos**: Optionally include attached camera voice memos.
+- **Operations**: When sending as JPEG, you can apply the photo's **Crop**, **Resize**, and add a **Watermark**. For all transfers, you can apply a **Template**, **Rename** files on upload, **Save copy** locally, and write an **Upload log**.
+
+## Uploading photos
+
+- Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="U" data-mac="U">U</kbd> to send the current selection immediately to your default destination.
+- Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="U" data-mac="U">U</kbd> to open the Upload dialog, choose a destination preset, or adjust sending options for the current batch.
+
+Select **Uploads** in the left sidebar at any time to check progress, view completed transfers, or retry failed items.

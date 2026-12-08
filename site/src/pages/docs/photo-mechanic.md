@@ -1,0 +1,34 @@
+---
+layout: ../../layouts/Doc.astro
+title: Switching from Photo Mechanic
+description: What carries over from Photo Mechanic, key differences, and what is not yet implemented in PhotoRig.
+---
+
+PhotoRig is built around the same folder-based ingest, culling, captioning, and wire-delivery workflow as Photo Mechanic. Because RAW files are never modified and XMP metadata follows shared conventions, you can run both applications side by side on the same folders.
+
+## What works right away
+
+- **XMP sidecars and embedded JPEGs:** PhotoRig reads and writes `<basename>.xmp` sidecars next to RAW files and embeds XMP and IPTC-IIM metadata inside JPEGs.
+- **Tags, ratings, and color labels:** Uses `photomechanic:Tagged`, `xmp:Rating`, and `xmp:Label`, so selects made in one application appear in the other.
+- **IPTC templates (`.xmp`):** Compatible with Photo Mechanic `.xmp` metadata templates, which can be loaded and applied directly during ingest or in the library. See [Templates and code replacements](/docs/templates-and-codes).
+- **Code replacements (`.txt` / `.tsv`):** Uses the same tab-delimited file format, `//` comments, `=` delimiter, and `#2` / `#3` alternate column selectors.
+- **Variables:** Supports Photo Mechanic-style `{variable}` tokens in metadata templates and renaming patterns.
+- **Multi-card ingest:** Copies multiple cards in parallel to primary and backup drives with checksum verification, incremental ingest, and culling while files are still copying. See [Ingest](/docs/ingest).
+- **Transmit:** Sends originals or converted JPEGs over FTP, FTPS, and SFTP with optional crop, resize, watermark, renaming, XMP sidecars, and auto-send on tag. See [Transmit](/docs/transmit).
+- **External editors and voice memos:** Launches Photoshop, Lightroom, darktable, or any editor on your selection, and plays camera voice memos directly in the app.
+- **Full keyboard workflow:** Navigate, cull, caption, apply templates, and upload without leaving the keyboard, with every binding customizable in **Settings → Keyboard**.
+
+## Key differences
+
+- **Color labels:** PhotoRig currently supports five color labels (`Red`, `Yellow`, `Green`, `Blue`, `Purple`) using standard Adobe/XMP label names, rather than Photo Mechanic's eight customizable color classes.
+- **Folder-based only:** Like classic Photo Mechanic, PhotoRig browses folders directly with no database catalog (there is no Photo Mechanic Plus-style cross-drive catalog).
+
+## Not yet implemented
+
+If your workflow depends on any of the following, keep them in mind before switching completely:
+
+- **Live Ingest** (automatically watching hot folders for incoming tethered or FTP shots)
+- **Fujifilm RAF** previews and **video files** (supported formats are NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RW2, SRW, and JPEG)
+- **Structured keywords** (flat keyword lists are supported today)
+- **GPS / map view**
+- **Contact sheet PDFs, web galleries, and slideshows**

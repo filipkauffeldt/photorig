@@ -1,0 +1,177 @@
+---
+import Base from "../layouts/Base.astro";
+import { releasesUrl, workspaceVersion } from "../lib/repository";
+
+const version = workspaceVersion();
+const platforms = [
+  { id: "windows", name: "Windows", fileHint: "x64 installer", pattern: "\\.(exe|msi)$" },
+  { id: "mac", name: "macOS", fileHint: "Disk image", pattern: "\\.dmg$" },
+  { id: "linux", name: "Linux", fileHint: "AppImage or .deb", pattern: "\\.(AppImage|deb|rpm|tar\\.gz)$" },
+];
+---
+
+<Base title="Download" current="download" description="Download PhotoRig for Windows, macOS, and Linux.">
+  <div class="wrap page">
+    <h1>Download <span class="version" data-latest-version>{version}</span></h1>
+    <p class="lead">Free and open source under GPL-3.0. <a href={releasesUrl}>Release notes and older versions</a>.</p>
+
+    <div class="platforms">
+      {platforms.map((platform) => (
+        <section class="panel platform" data-platform={platform.id} data-asset-pattern={platform.pattern}>
+          <h2>{platform.name}<span class="yours">Detected</span></h2>
+          <ul class="files">
+            <li><a href={releasesUrl}>{platform.fileHint}<span>GitHub Releases</span></a></li>
+          </ul>
+        </section>
+      ))}
+    </div>
+
+    <section class="panel notes">
+      <h2>Windows</h2>
+      <p>The Windows installer is currently unsigned, so Microsoft Defender SmartScreen may display a warning. Select More info, then Run anyway. PhotoRig installs for the current user without administrator privileges.</p>
+      <h2>Building from source</h2>
+      <p>Building from source requires Rust, CMake, and NASM. See the <a href="/docs/install">installation guide</a> for details.</p>
+    </section>
+  </div>
+</Base>
+
+<script>
+  import { fetchLatestRelease, visitorPlatform, type ReleaseAsset } from "../lib/client";
+
+  for (const card of document.querySelectorAll<HTMLElement>("[data-platform]")) {
+    card.classList.toggle("mine", card.dataset.platform === visitorPlatform());
+  }
+
+  fetchLatestRelease().then((release) => {
+    if (!release) return;
+    for (const card of document.querySelectorAll<HTMLElement>("[data-platform]")) {
+      const pattern = new RegExp(card.dataset.assetPattern ?? "^$", "i");
+      const assets = release.assets.filter((asset) => pattern.test(asset.name));
+      if (assets.length > 0) card.querySelector(".files")!.replaceChildren(...assets.map(assetListItem));
+    }
+  });
+
+  function assetListItem(asset: ReleaseAsset) {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    const size = document.createElement("span");
+    link.href = asset.browser_download_url;
+    link.textContent = asset.name;
+    size.textContent = `${Math.round(asset.size / 1_000_000)} MB`;
+    link.append(size);
+    item.append(link);
+    return item;
+  }
+</script>
+
+<style>
+  .page {
+    padding-top: 48px;
+  }
+
+  h1 {
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .lead {
+    color: var(--muted);
+    margin: 6px 0 28px;
+  }
+
+  .lead a,
+  .notes a {
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--faint);
+    text-underline-offset: 3px;
+  }
+
+  .platforms {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+
+  .platform {
+    padding: 18px;
+  }
+
+  .platform.mine {
+    border-color: var(--muted);
+  }
+
+  .platform h2 {
+    display: flex;
+    align-items: center;
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 12px;
+  }
+
+  .yours {
+    display: none;
+    margin-left: auto;
+    font: 500 11px var(--mono);
+    color: var(--muted);
+  }
+
+  .platform.mine .yours {
+    display: inline;
+  }
+
+  .files {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .files a {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    background: var(--raised);
+    border-radius: var(--control-radius);
+    font-size: 13px;
+  }
+
+  .files a:hover {
+    background: #252528;
+  }
+
+  .files span {
+    font: 11px var(--mono);
+    color: var(--faint);
+    white-space: nowrap;
+  }
+
+  .notes {
+    margin-top: 16px;
+    padding: 18px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .notes h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 4px;
+  }
+
+  .notes p + h2 {
+    margin-top: 16px;
+  }
+
+  @media (max-width: 860px) {
+    .platforms {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
