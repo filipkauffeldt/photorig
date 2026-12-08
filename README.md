@@ -92,8 +92,8 @@ This builds the app and writes `target\release\photorig_<version>_x64-setup.exe`
 downloads NSIS. The installer needs no admin rights and installs **PhotoRig** for the current user,
 with a Start menu entry.
 
-- To upgrade, bump `version` under `[workspace.package]` in `Cargo.toml`, package again and run
-  the new installer. At an unchanged version it offers a reinstall instead of an upgrade.
+- Every local build has the version `0.0.0-dev`, so a newer local installer offers a reinstall
+  instead of an upgrade. Choose it to replace the installed app.
 - Settings and upload presets (`%APPDATA%\photorig`) and saved passwords (Windows
   Credential Manager) survive a reinstall.
 - The installer is unsigned, so SmartScreen says "Windows protected your PC". Choose
