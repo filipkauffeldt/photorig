@@ -11,9 +11,13 @@ use crate::xmp::{
     read_metadata, replace_property, serialize_packet, simple,
 };
 
-const CULL_NAMESPACE: &str = "urn:cull:template:1.0/";
-const FIELD_MODES_PROPERTY: PropertySpec = simple(CULL_NAMESPACE, "cull", "FieldModes");
-const CLEARED_PROPERTY: PropertySpec = simple(CULL_NAMESPACE, "cull", "Cleared");
+const PHOTORIG_NAMESPACE: &str = "http://photorig.app/ns/1.0/";
+const FIELD_MODES_PROPERTY: PropertySpec = simple(PHOTORIG_NAMESPACE, "photorig", "FieldModes");
+const CLEARED_PROPERTY: PropertySpec = simple(PHOTORIG_NAMESPACE, "photorig", "Cleared");
+const LEGACY_CULL_NAMESPACE: &str = "urn:cull:template:1.0/";
+const LEGACY_FIELD_MODES_PROPERTY: PropertySpec =
+    simple(LEGACY_CULL_NAMESPACE, "cull", "FieldModes");
+const LEGACY_CLEARED_PROPERTY: PropertySpec = simple(LEGACY_CULL_NAMESPACE, "cull", "Cleared");
 const RATING_FLAG: PropertySpec = simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "RatingApply");
 const LABEL_FLAG: PropertySpec =
     simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "ColorClassApply");
@@ -58,7 +62,7 @@ pub fn photomechanic_template_packet(
     };
     write_entries(&mut document, template);
     write_marks(&mut document, template);
-    write_cull_properties(&mut document, template);
+    write_photorig_properties(&mut document, template);
     write_contact_info(&mut document, template)?;
     let is_wrapped = original_packet.is_some_and(|packet| packet.contains("<?xpacket"));
     Ok(match is_wrapped {
@@ -137,7 +141,7 @@ fn is_applied(document: &XmlElement, flag: PropertySpec) -> bool {
 }
 
 fn stored_modes(document: &XmlElement) -> Vec<(FieldName, FieldMode)> {
-    words_of(document, FIELD_MODES_PROPERTY)
+    words_of_first_present(document, FIELD_MODES_PROPERTY, LEGACY_FIELD_MODES_PROPERTY)
         .iter()
         .filter_map(|word| {
             let (field, mode) = word.split_once('=')?;
@@ -147,7 +151,19 @@ fn stored_modes(document: &XmlElement) -> Vec<(FieldName, FieldMode)> {
 }
 
 fn cleared_keys(document: &XmlElement) -> Vec<String> {
-    words_of(document, CLEARED_PROPERTY)
+    words_of_first_present(document, CLEARED_PROPERTY, LEGACY_CLEARED_PROPERTY)
+}
+
+fn words_of_first_present(
+    document: &XmlElement,
+    primary: PropertySpec,
+    legacy: PropertySpec,
+) -> Vec<String> {
+    let words = words_of(document, primary);
+    match words.is_empty() {
+        true => words_of(document, legacy),
+        false => words,
+    }
 }
 
 fn words_of(document: &XmlElement, property: PropertySpec) -> Vec<String> {
@@ -223,7 +239,7 @@ fn set_unless_held(document: &mut XmlElement, property: PropertySpec, value: Opt
     replace_property(document, property, value.map(|value| vec![value]));
 }
 
-fn write_cull_properties(document: &mut XmlElement, template: &MetadataTemplate) {
+fn write_photorig_properties(document: &mut XmlElement, template: &MetadataTemplate) {
     let modes: Vec<String> = template
         .entries
         .iter()
@@ -231,6 +247,8 @@ fn write_cull_properties(document: &mut XmlElement, template: &MetadataTemplate)
         .collect();
     set_unless_held(document, FIELD_MODES_PROPERTY, joined(&modes));
     set_unless_held(document, CLEARED_PROPERTY, joined(&cleared_by(template)));
+    replace_property(document, LEGACY_FIELD_MODES_PROPERTY, None);
+    replace_property(document, LEGACY_CLEARED_PROPERTY, None);
 }
 
 fn cleared_by(template: &MetadataTemplate) -> Vec<String> {
@@ -271,7 +289,7 @@ fn write_contact_info(document: &mut XmlElement, template: &MetadataTemplate) ->
 
 #[cfg(test)]
 mod tests {
-    use cull_core::MetadataFields;
+    use photorig_core::MetadataFields;
 
     use super::*;
 

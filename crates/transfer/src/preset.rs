@@ -248,7 +248,7 @@ impl PresetFile {
     pub fn in_config_directory() -> Option<PathBuf> {
         dirs::config_dir().map(|config_directory| {
             config_directory
-                .join("culling-experiment")
+                .join("photorig")
                 .join("upload-presets.toml")
         })
     }

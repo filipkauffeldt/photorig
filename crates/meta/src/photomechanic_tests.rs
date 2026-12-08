@@ -1,4 +1,4 @@
-use cull_core::{ColorLabel, MetadataFields};
+use photorig_core::{ColorLabel, MetadataFields};
 
 use crate::fields::{FieldName, FieldValue};
 use crate::photomechanic::{photomechanic_template_from_packet, photomechanic_template_packet};
@@ -312,4 +312,27 @@ fn the_saved_values_are_the_standard_xmp_properties() {
         crate::fields::value(&read.fields, FieldName::Keywords),
         Some(FieldValue::List(vec!["fans".to_owned()]))
     );
+}
+
+#[test]
+fn legacy_cull_template_properties_still_import_and_save_under_photorig() {
+    let legacy = AGENCY_PACKET.replace(
+        "xmlns:photomechanic=\"http://ns.camerabits.com/photomechanic/1.0/\"",
+        "xmlns:photomechanic=\"http://ns.camerabits.com/photomechanic/1.0/\" xmlns:cull=\"urn:cull:template:1.0/\" cull:FieldModes=\"city=fill-empty\"",
+    );
+
+    let template = imported(&legacy);
+    let saved = photomechanic_template_packet(&template, Some(&legacy)).unwrap();
+
+    assert_eq!(
+        template
+            .entries
+            .iter()
+            .find(|entry| entry.field == FieldName::City)
+            .map(|entry| entry.mode),
+        Some(FieldMode::FillEmpty)
+    );
+    assert!(saved.contains("photorig:FieldModes"));
+    assert!(!saved.contains("cull:FieldModes"));
+    assert_eq!(imported(&saved), template);
 }

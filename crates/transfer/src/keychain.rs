@@ -4,7 +4,7 @@ use keyring_core::{CredentialStore, Entry};
 
 use crate::{Result, TransferError};
 
-const SERVICE: &str = "culling-experiment";
+const SERVICE: &str = "photorig";
 
 static NATIVE_STORE_INSTALLATION: LazyLock<std::result::Result<(), String>> =
     LazyLock::new(install_native_store);
