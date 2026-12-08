@@ -687,9 +687,13 @@ fn control_w_on_the_all_card_asks_to_close_all() {
     app.view(&one(&folders.c));
     app.hold_control();
     app.control_tab();
-    while app.selected_card() != ViewedFolders::All {
+    for _ in 0..12 {
+        if app.selected_card() == ViewedFolders::All {
+            break;
+        }
         app.control_tab();
     }
+    assert_eq!(app.selected_card(), ViewedFolders::All);
 
     app.close_the_highlighted_view();
 
