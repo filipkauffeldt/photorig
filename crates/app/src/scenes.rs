@@ -20,8 +20,8 @@ use crate::metadata::{
 };
 use crate::settings::{IngestFileTypes, PanelEdge, SortOrder};
 use crate::state::{
-    EditorStep, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab, State, SwitcherStep,
-    TemplateChoice, TemplateSource, UploadJobView, UploadMark, UploadPhase,
+    EditorStep, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab, ShownLicence, State,
+    SwitcherStep, TemplateChoice, TemplateSource, UploadJobView, UploadMark, UploadPhase,
 };
 use crate::template_draft::EditorTab;
 use crate::upload::marks_file::{KeptMark, SendAttempt, SendDetails};
@@ -38,6 +38,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("compare", show_comparison),
     ("keyboard", show_keyboard_settings),
     ("editor", show_editor_settings),
+    ("about", show_about),
+    ("about-filtered", show_filtered_licences),
     ("shortcuts", show_shortcut_list),
     ("collapsed", show_grid_without_sidebar),
     ("large", show_large_thumbnails),
@@ -330,6 +332,19 @@ fn show_editor_settings(state: &mut State) {
     state.settings.editor.command =
         r"C:\Program Files\Adobe\Adobe Photoshop 2027\Photoshop.exe".to_owned();
     state.open_settings(SettingsTab::Editor);
+}
+
+fn show_about(state: &mut State) {
+    state.open_settings(SettingsTab::About);
+}
+
+fn show_filtered_licences(state: &mut State) {
+    state.open_settings(SettingsTab::About);
+    state.settings_window.about.filter = TextEdit::new("serde");
+    let serde = (crate::notices::third_party_parts().iter()).position(|part| part.name == "serde");
+    if let Some(index) = serde {
+        state.show_licence(ShownLicence::ThirdParty(index));
+    }
 }
 
 fn show_shortcut_list(state: &mut State) {

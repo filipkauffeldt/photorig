@@ -1,3 +1,4 @@
+mod about;
 mod actions;
 mod arriving_photos;
 mod caption_start;
@@ -97,6 +98,7 @@ use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 use crate::work_gate::WorkGate;
 
+pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use counts::LibraryCounts;
