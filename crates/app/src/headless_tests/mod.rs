@@ -113,7 +113,8 @@ fn launch_in_a_window(options: Options, config: TempDir, window: (f32, f32)) -> 
     harness
 }
 
-fn restart(app: Harness) -> Harness {
+fn restart(mut app: Harness) -> Harness {
+    app.runtime.state.save_before_closing();
     let Harness { runtime, config } = app;
     drop(runtime);
     let mut reopened = launch_with_config(Options::default(), config);
