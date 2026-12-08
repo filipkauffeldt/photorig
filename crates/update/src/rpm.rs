@@ -1,0 +1,139 @@
+use std::ffi::OsString;
+use std::iter::once;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+
+use crate::UpdateError;
+use crate::install::install_failure;
+
+const PKEXEC_DISMISSED: i32 = 126;
+const PKEXEC_NOT_AUTHORISED: i32 = 127;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PackageManager {
+    Dnf(PathBuf),
+    Zypper(PathBuf),
+    Rpm(PathBuf),
+}
+
+pub(crate) fn install_rpm_with_package_manager(rpm: &Path) -> Result<(), UpdateError> {
+    let pkexec = find_program_on_path("pkexec")
+        .ok_or(UpdateError::InstallerMissing { program: "pkexec" })?;
+    let package_manager = find_package_manager(find_program_on_path)
+        .ok_or(UpdateError::InstallerMissing { program: "dnf" })?;
+    let status = Command::new(pkexec)
+        .args(package_manager_arguments(&package_manager, rpm))
+        .status()
+        .map_err(install_failure)?;
+    check_package_manager_status(status, &package_manager)
+}
+
+pub(crate) fn find_package_manager(
+    find_program: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PackageManager> {
+    find_program("dnf")
+        .map(PackageManager::Dnf)
+        .or_else(|| find_program("zypper").map(PackageManager::Zypper))
+        .or_else(|| find_program("rpm").map(PackageManager::Rpm))
+}
+
+pub(crate) fn package_manager_arguments(manager: &PackageManager, rpm: &Path) -> Vec<OsString> {
+    let (program, options): (&Path, &[&str]) = match manager {
+        PackageManager::Dnf(program) => (program, &["install", "--assumeyes", "--nogpgcheck"]),
+        PackageManager::Zypper(program) => (
+            program,
+            &["--non-interactive", "install", "--allow-unsigned-rpm"],
+        ),
+        PackageManager::Rpm(program) => (program, &["--upgrade"]),
+    };
+    once(program.as_os_str().to_owned())
+        .chain(options.iter().map(OsString::from))
+        .chain(once(rpm.as_os_str().to_owned()))
+        .collect()
+}
+
+fn check_package_manager_status(
+    status: ExitStatus,
+    manager: &PackageManager,
+) -> Result<(), UpdateError> {
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(PKEXEC_DISMISSED | PKEXEC_NOT_AUTHORISED) => Err(UpdateError::AuthorisationRefused),
+        code => Err(UpdateError::PackageManagerFailed {
+            program: package_manager_name(manager).to_owned(),
+            code: code.unwrap_or(-1),
+        }),
+    }
+}
+
+fn package_manager_name(manager: &PackageManager) -> &'static str {
+    match manager {
+        PackageManager::Dnf(_) => "dnf",
+        PackageManager::Zypper(_) => "zypper",
+        PackageManager::Rpm(_) => "rpm",
+    }
+}
+
+fn find_program_on_path(name: &str) -> Option<PathBuf> {
+    let search_path = std::env::var_os("PATH")?;
+    std::env::split_paths(&search_path)
+        .map(|folder| folder.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn programs(available: &'static [&'static str]) -> impl Fn(&str) -> Option<PathBuf> {
+        move |name| {
+            available
+                .contains(&name)
+                .then(|| PathBuf::from(format!("/usr/bin/{name}")))
+        }
+    }
+
+    #[test]
+    fn dnf_is_preferred_when_present() {
+        assert_eq!(
+            find_package_manager(programs(&["rpm", "zypper", "dnf"])),
+            Some(PackageManager::Dnf(PathBuf::from("/usr/bin/dnf")))
+        );
+    }
+
+    #[test]
+    fn zypper_is_used_on_systems_without_dnf() {
+        assert_eq!(
+            find_package_manager(programs(&["rpm", "zypper"])),
+            Some(PackageManager::Zypper(PathBuf::from("/usr/bin/zypper")))
+        );
+    }
+
+    #[test]
+    fn plain_rpm_is_the_last_resort() {
+        assert_eq!(
+            find_package_manager(programs(&["rpm"])),
+            Some(PackageManager::Rpm(PathBuf::from("/usr/bin/rpm")))
+        );
+        assert_eq!(find_package_manager(programs(&[])), None);
+    }
+
+    #[test]
+    fn dnf_installs_the_verified_file_without_asking() {
+        let arguments = package_manager_arguments(
+            &PackageManager::Dnf(PathBuf::from("/usr/bin/dnf")),
+            Path::new("/tmp/photorig-update-x.rpm"),
+        );
+        assert_eq!(
+            arguments,
+            [
+                "/usr/bin/dnf",
+                "install",
+                "--assumeyes",
+                "--nogpgcheck",
+                "/tmp/photorig-update-x.rpm"
+            ]
+            .map(OsString::from)
+        );
+    }
+}

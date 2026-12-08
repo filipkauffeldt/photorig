@@ -32,6 +32,8 @@ pub enum UpdateError {
     DownloadNotSaved(std::io::Error),
     #[error("PHOTORIG_TEST_UPDATES must be <feed url>,<version>")]
     MalformedTestUpdates,
+    #[error("can't write to {}", folder.display())]
+    InstallFolderNotWritable { folder: PathBuf },
     #[error("installing failed: {message}")]
     InstallFailed { message: String },
     #[error("{program} is needed to install the update")]
