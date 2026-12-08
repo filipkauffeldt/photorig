@@ -9,6 +9,7 @@ mod config_files;
 mod crash_log;
 mod crop_geometry;
 mod decode;
+mod desktop_entry;
 mod detail_region;
 mod diagnostics;
 mod dispatch;
@@ -83,6 +84,7 @@ fn run() -> Result<(), AppError> {
     install_crash_logging(&options);
     send::remove_leftovers_from_a_previous_run();
     use_executable_icon_for_windows();
+    desktop_entry::match_windows_to_the_desktop_entry();
     app::build(&options)?.run();
     Ok(())
 }
