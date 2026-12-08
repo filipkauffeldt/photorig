@@ -16,6 +16,7 @@ photorig-ingest.workspace = true
 photorig-meta.workspace = true
 photorig-preview.workspace = true
 photorig-transfer.workspace = true
+photorig-update.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4", default-features = false }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }

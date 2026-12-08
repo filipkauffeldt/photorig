@@ -3816,6 +3816,7 @@ dependencies = [
  "photorig-meta",
  "photorig-preview",
  "photorig-transfer",
+ "photorig-update",
  "png",
  "regex",
  "rune",

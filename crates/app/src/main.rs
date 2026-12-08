@@ -65,10 +65,24 @@ use std::process::ExitCode;
 use crate::error::{AppError, describe};
 
 fn main() -> ExitCode {
+    if let Some(self_test) = photorig_update::run_self_test_if_requested(env!("CARGO_PKG_VERSION"))
+    {
+        return exit_code_of_update_self_test(self_test);
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("photorig: {}", describe(&error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn exit_code_of_update_self_test(self_test: Result<(), photorig_update::UpdateError>) -> ExitCode {
+    match self_test {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("photorig: update self-test failed: {error}");
             ExitCode::FAILURE
         }
     }
