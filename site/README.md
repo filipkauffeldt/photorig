@@ -34,6 +34,19 @@ docker run -p 8080:80 photorig-site
 In Dokploy, create an application from this repository with build type Dockerfile, Docker file
 `site/Dockerfile` and Docker context path `site`. Point the domain at container port 80.
 
+## Link previews
+
+Every page carries Open Graph and Twitter card tags with its own title and description, and
+shares `public/og.png` (1200 × 630). That image and the PNG icons (`favicon-32.png`,
+`apple-touch-icon.png`) are rendered from `scripts/share-image.html` and `public/favicon.svg`:
+
+```sh
+pnpm exec playwright-core install chromium   # once per machine
+pnpm share-images
+```
+
+Run it again after changing the screenshot, the tagline or the icon, and commit the PNGs.
+
 ## Screenshot
 
 `public/screenshot.png` uses the app's synthetic photos:
