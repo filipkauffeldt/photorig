@@ -43,6 +43,7 @@ pub(super) fn device_mounted_at(mount_point: &Path) -> Option<String> {
     device_in_mount_table(&mounts, mount_point)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn device_in_mount_table(mounts: &str, mount_point: &Path) -> Option<String> {
     mounts.lines().rev().find_map(|line| {
         let mut columns = line.split(' ');
@@ -72,6 +73,7 @@ fn media_of_volume(file_system: &str, capacity: u64) -> Media {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn media_of_device(device: &str, reader_model: &str) -> Media {
     let model = reader_model.to_lowercase();
     let names_sd = model
