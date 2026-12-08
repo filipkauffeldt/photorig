@@ -5,6 +5,7 @@ use std::process::{Command, ExitStatus};
 
 use crate::UpdateError;
 use crate::install::install_failure;
+use crate::self_test::self_test_runs_as_root;
 
 const PKEXEC_DISMISSED: i32 = 126;
 const PKEXEC_NOT_AUTHORISED: i32 = 127;
@@ -16,16 +17,53 @@ pub(crate) enum PackageManager {
     Rpm(PathBuf),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Elevation {
+    Pkexec(PathBuf),
+    AlreadyRoot,
+}
+
 pub(crate) fn install_rpm_with_package_manager(rpm: &Path) -> Result<(), UpdateError> {
-    let pkexec = find_program_on_path("pkexec")
-        .ok_or(UpdateError::InstallerMissing { program: "pkexec" })?;
     let package_manager = find_package_manager(find_program_on_path)
         .ok_or(UpdateError::InstallerMissing { program: "dnf" })?;
-    let status = Command::new(pkexec)
-        .args(package_manager_arguments(&package_manager, rpm))
+    let elevation = elevation_for_this_run()?;
+    let command_line = elevated_command_line(&elevation, &package_manager, rpm);
+    let status = command_from(&command_line)
         .status()
         .map_err(install_failure)?;
     check_package_manager_status(status, &package_manager)
+}
+
+pub(crate) fn elevated_command_line(
+    elevation: &Elevation,
+    manager: &PackageManager,
+    rpm: &Path,
+) -> Vec<OsString> {
+    let package_manager_command = package_manager_arguments(manager, rpm);
+    match elevation {
+        Elevation::Pkexec(pkexec) => once(pkexec.as_os_str().to_owned())
+            .chain(package_manager_command)
+            .collect(),
+        Elevation::AlreadyRoot => package_manager_command,
+    }
+}
+
+fn elevation_for_this_run() -> Result<Elevation, UpdateError> {
+    match self_test_runs_as_root() {
+        true => Ok(Elevation::AlreadyRoot),
+        false => find_program_on_path("pkexec")
+            .map(Elevation::Pkexec)
+            .ok_or(UpdateError::InstallerMissing { program: "pkexec" }),
+    }
+}
+
+fn command_from(command_line: &[OsString]) -> Command {
+    let (program, arguments) = command_line
+        .split_first()
+        .expect("a command line always starts with the package manager");
+    let mut command = Command::new(program);
+    command.args(arguments);
+    command
 }
 
 pub(crate) fn find_package_manager(
@@ -119,14 +157,16 @@ mod tests {
     }
 
     #[test]
-    fn dnf_installs_the_verified_file_without_asking() {
-        let arguments = package_manager_arguments(
+    fn dnf_installs_the_verified_file_through_pkexec_without_asking() {
+        let command_line = elevated_command_line(
+            &Elevation::Pkexec(PathBuf::from("/usr/bin/pkexec")),
             &PackageManager::Dnf(PathBuf::from("/usr/bin/dnf")),
             Path::new("/tmp/photorig-update-x.rpm"),
         );
         assert_eq!(
-            arguments,
+            command_line,
             [
+                "/usr/bin/pkexec",
                 "/usr/bin/dnf",
                 "install",
                 "--assumeyes",
@@ -134,6 +174,19 @@ mod tests {
                 "/tmp/photorig-update-x.rpm"
             ]
             .map(OsString::from)
+        );
+    }
+
+    #[test]
+    fn a_root_self_test_runs_the_package_manager_directly() {
+        let command_line = elevated_command_line(
+            &Elevation::AlreadyRoot,
+            &PackageManager::Rpm(PathBuf::from("/usr/bin/rpm")),
+            Path::new("/tmp/photorig-update-x.rpm"),
+        );
+        assert_eq!(
+            command_line,
+            ["/usr/bin/rpm", "--upgrade", "/tmp/photorig-update-x.rpm"].map(OsString::from)
         );
     }
 }

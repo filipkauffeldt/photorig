@@ -10,6 +10,7 @@ mod install_kind;
 mod mac_app;
 mod manifest;
 mod rpm;
+mod self_test;
 mod signature;
 mod version;
 mod windows_installer;
@@ -23,6 +24,10 @@ pub use feed::{
     RELEASE_MANIFEST_URL, RELEASE_PUBLIC_KEY, TestUpdates, UpdateFeed, parse_test_updates,
     test_updates_from_environment,
 };
-pub use install::{InstallOutcome, Relaunch, install_update, start_installed_version};
+pub use install::{
+    InstallOutcome, Relaunch, install_update, install_with_disk_image_fallback,
+    start_installed_version,
+};
 pub use install_kind::{InstallKind, install_kind_for_this_computer};
+pub use self_test::run_self_test_if_requested;
 pub use version::is_release_version;

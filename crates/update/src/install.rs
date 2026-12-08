@@ -1,12 +1,14 @@
-use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::Sender;
 
 use crate::UpdateError;
 use crate::appimage::replace_appimage_file;
+use crate::check::AvailableUpdate;
 use crate::disk_image::save_and_open_disk_image;
-use crate::download::DownloadedUpdate;
+use crate::download::{DownloadProgress, DownloadedUpdate, download_disk_image_fallback};
+use crate::feed::UpdateFeed;
 use crate::install_kind::InstallStep;
 use crate::mac_app::replace_app_bundle;
 use crate::rpm::install_rpm_with_package_manager;
@@ -22,15 +24,29 @@ pub enum InstallOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Relaunch {
     pub program: PathBuf,
-    pub arguments: Vec<OsString>,
+}
+
+pub fn install_with_disk_image_fallback(
+    feed: &UpdateFeed,
+    update: &AvailableUpdate,
+    downloaded: DownloadedUpdate,
+    progress: &Sender<DownloadProgress>,
+) -> Result<InstallOutcome, UpdateError> {
+    match install_update(downloaded) {
+        Err(UpdateError::InstallFolderNotWritable { .. }) if update.has_disk_image_fallback() => {
+            let disk_image = download_disk_image_fallback(feed, update, progress)?;
+            install_update(disk_image)
+        }
+        outcome => outcome,
+    }
 }
 
 pub fn install_update(downloaded: DownloadedUpdate) -> Result<InstallOutcome, UpdateError> {
     let DownloadedUpdate { package, file, .. } = downloaded;
     match package.step {
-        InstallStep::ReplaceMacApp { bundle } => {
+        InstallStep::ReplaceMacApp { bundle, executable } => {
             replace_app_bundle(file.path(), &bundle)?;
-            Ok(relaunch_with_open(&bundle))
+            Ok(relaunch_directly(executable))
         }
         InstallStep::OpenDiskImage => {
             let path = save_and_open_disk_image(file.path(), &package.link.url)?;
@@ -53,7 +69,6 @@ pub fn install_update(downloaded: DownloadedUpdate) -> Result<InstallOutcome, Up
 
 pub fn start_installed_version(relaunch: &Relaunch) -> Result<(), UpdateError> {
     Command::new(&relaunch.program)
-        .args(&relaunch.arguments)
         .env_remove("APPIMAGE")
         .env_remove("APPDIR")
         .env_remove("ARGV0")
@@ -63,18 +78,8 @@ pub fn start_installed_version(relaunch: &Relaunch) -> Result<(), UpdateError> {
         .map_err(UpdateError::RelaunchFailed)
 }
 
-fn relaunch_with_open(bundle: &Path) -> InstallOutcome {
-    InstallOutcome::ReadyToRelaunch(Relaunch {
-        program: PathBuf::from("open"),
-        arguments: vec![OsString::from("-n"), bundle.as_os_str().to_owned()],
-    })
-}
-
 fn relaunch_directly(program: PathBuf) -> InstallOutcome {
-    InstallOutcome::ReadyToRelaunch(Relaunch {
-        program,
-        arguments: Vec::new(),
-    })
+    InstallOutcome::ReadyToRelaunch(Relaunch { program })
 }
 
 pub(crate) fn install_failure(error: impl std::fmt::Display) -> UpdateError {

@@ -6,20 +6,34 @@ use crate::manifest::PackageFormat;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallKind {
-    MacApp { bundle: PathBuf },
+    MacApp {
+        bundle: PathBuf,
+        executable: PathBuf,
+    },
     MacDiskImage,
     WindowsInstaller,
-    AppImage { file: PathBuf },
-    Rpm { executable: PathBuf },
+    AppImage {
+        file: PathBuf,
+    },
+    Rpm {
+        executable: PathBuf,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InstallStep {
-    ReplaceMacApp { bundle: PathBuf },
+    ReplaceMacApp {
+        bundle: PathBuf,
+        executable: PathBuf,
+    },
     OpenDiskImage,
     RunWindowsInstaller,
-    ReplaceAppImage { file: PathBuf },
-    InstallRpm { executable: PathBuf },
+    ReplaceAppImage {
+        file: PathBuf,
+    },
+    InstallRpm {
+        executable: PathBuf,
+    },
 }
 
 impl InstallStep {
@@ -37,9 +51,10 @@ impl InstallStep {
 impl InstallKind {
     pub(crate) fn install_steps_in_preference_order(&self) -> Vec<InstallStep> {
         match self {
-            InstallKind::MacApp { bundle } => vec![
+            InstallKind::MacApp { bundle, executable } => vec![
                 InstallStep::ReplaceMacApp {
                     bundle: bundle.clone(),
+                    executable: executable.clone(),
                 },
                 InstallStep::OpenDiskImage,
             ],
@@ -89,7 +104,10 @@ pub(crate) fn choose_install_kind(running: RunningProgram) -> Option<InstallKind
 
 fn mac_install_kind(executable: &Path) -> InstallKind {
     match enclosing_app_bundle(executable) {
-        Some(bundle) => InstallKind::MacApp { bundle },
+        Some(bundle) => InstallKind::MacApp {
+            bundle,
+            executable: executable.to_path_buf(),
+        },
         None => InstallKind::MacDiskImage,
     }
 }
@@ -259,7 +277,8 @@ mod tests {
         assert_eq!(
             mac("/Applications/PhotoRig.app/Contents/MacOS/photorig"),
             Some(InstallKind::MacApp {
-                bundle: PathBuf::from("/Applications/PhotoRig.app")
+                bundle: PathBuf::from("/Applications/PhotoRig.app"),
+                executable: PathBuf::from("/Applications/PhotoRig.app/Contents/MacOS/photorig"),
             })
         );
     }
@@ -306,6 +325,7 @@ mod tests {
     fn a_mac_app_falls_back_to_the_disk_image() {
         let kind = InstallKind::MacApp {
             bundle: PathBuf::from("/Applications/PhotoRig.app"),
+            executable: PathBuf::from("/Applications/PhotoRig.app/Contents/MacOS/photorig"),
         };
         let formats: Vec<_> = kind
             .install_steps_in_preference_order()

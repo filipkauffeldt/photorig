@@ -80,7 +80,7 @@ pub fn parse_test_updates(text: &str) -> Result<TestUpdates, UpdateError> {
     })
 }
 
-fn test_feeds_allowed() -> bool {
+pub(crate) fn test_feeds_allowed() -> bool {
     cfg!(debug_assertions) || cfg!(feature = "test-feed")
 }
 

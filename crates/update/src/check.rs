@@ -21,6 +21,12 @@ pub struct AvailableUpdate {
     pub(crate) disk_image_fallback: Option<Package>,
 }
 
+impl AvailableUpdate {
+    pub fn has_disk_image_fallback(&self) -> bool {
+        self.disk_image_fallback.is_some()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Package {
     pub(crate) link: PackageLink,
@@ -113,6 +119,7 @@ mod tests {
     fn mac_app() -> InstallKind {
         InstallKind::MacApp {
             bundle: PathBuf::from("/Applications/PhotoRig.app"),
+            executable: PathBuf::from("/Applications/PhotoRig.app/Contents/MacOS/photorig"),
         }
     }
 
