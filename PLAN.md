@@ -46,6 +46,8 @@ table) stay Nikon-only. Fujifilm RAF is not planned.
   - **libjpeg-turbo** (cull-app's default `turbojpeg` feature): thumbnail and screen-size decodes
     are faster, and peaks on large JPEGs are much lower, because it decodes at a fraction of full
     size instead of decoding in full and shrinking. Needs CMake and NASM; `--no-default-features` builds with zune-jpeg instead.
+- **No network without opt-in.** No telemetry. The app makes no network call the user didn't
+  ask for: uploads, and the update check once the user has switched it on (see Wave 5).
 - **Ratings, labels and tags** go to XMP: `xmp:Rating`, `xmp:Label`, and `photomechanic:Tagged`
   (namespace `http://ns.camerabits.com/photomechanic/1.0/`) for interoperability.
 
@@ -517,3 +519,75 @@ samples: 91 NEFs next to the `PHOTORIG_SAMPLES` folder (read-only; copy before w
   - RAW+JPEG pairs: metadata edits and capture-time shifts also update the companion JPEG's
     embedded XMP/IPTC.
   - Watermark in send options: off by default; PNG logo or text, 3 × 3 position, size, opacity.
+
+### Wave 5: CI, releases and updates
+
+Modelled on pixlad's `.github/` (CI, Package, Build packages, Release, Labeler). Same platforms:
+macOS arm64 dmg, Windows x64 nsis installer, Linux x64 rpm and AppImage. Nothing is signed with a
+certificate a vendor trusts: Windows shows SmartScreen, the Mac build is signed ad hoc, and the
+first Mac install needs System Settings → Privacy & Security → Open Anyway. Every release file is
+signed with the owner's own minisign key instead, so the updater and users can check it.
+
+The repo keeps `version = "0.0.0-dev"`. Pull request and `main` builds are `0.0.0-dev.g<sha>`;
+the release workflow writes the release version into `Cargo.toml` for its build only and tags the
+commit. Nothing is committed back. `.github/` and packaging metadata are coordinator-owned.
+
+- **M. CI** (`chore/ci`).
+  - `ci.yml` on pull requests and `main`: `cargo fmt --check`, `cargo clippy --workspace
+    --all-targets -- -D warnings` and `cargo test --workspace` on Linux, Windows and macOS.
+    CMake and NASM for libjpeg-turbo; `Swatinem/rust-cache`; toolchain from
+    `rust-toolchain.toml`. Runners may use `--workspace`; the rule against it is for the shared
+    build machine.
+  - Sample tests skip in CI (no `PHOTORIG_*` set). A later option: a small set of freely
+    licensed raws from raw.pixls.us, downloaded and cached. Never the owner's NEFs.
+  - `labeler.yml` and `.github/release.yml`: `internal` and `website` labels keep pull requests
+    that change nothing shipped out of the release notes. Shipped: `crates/**`, `assets/**`,
+    `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `LICENSE`, `THIRD_PARTY_NOTICES.txt`.
+- **N. About and licences** (`feature/about-and-licences`, after M).
+  - `THIRD_PARTY_NOTICES.txt` generated from `Cargo.lock` with `cargo-about`, plus what is not a
+    crate (Inter, libjpeg-turbo). CI fails when it is out of date. Compiled into the binary and
+    copied into every package.
+  - Settings → About: version and commit, copyright, the GPL, a filterable list of every part with
+    its licence and the text beside it (pixlad's About as the reference). The update controls
+    from Q live here.
+  - Version from `CARGO_PKG_VERSION` everywhere (diagnostics hardcodes `0.0.1` today);
+    `Cargo.toml` to `0.0.0-dev`.
+- **O. Packages** (`chore/packages`, after M; parallel with N).
+  - Reusable `build-packages.yml` (inputs: version, optional release tag) and `package.yml`
+    calling it on every pull request and push to `main`, uploading workflow artifacts only.
+  - cargo-packager for dmg (ad hoc `codesign -s -`), nsis and AppImage; `cargo-generate-rpm` for
+    the rpm, which cargo-packager cannot build. A `.desktop` file and a hicolor icon set for Linux.
+  - File names as in pixlad: `photorig-<version>-mac-arm64.dmg`, `-win-x64.exe`,
+    `-linux-x86_64.rpm`, `-linux-x86_64.AppImage`.
+  - Smoke test per package: run the packaged binary with `--synthetic 50 --snap out.png --settle
+    --config <tmp>` (Linux under Xvfb and mesa) and check the PNG. If the macOS or Windows runner
+    has no usable GPU adapter, fall back to a start-and-quit check there and say so.
+  - Check first: NSIS may reject a prerelease version like `0.0.0-dev.gabc1234`.
+- **P. Release workflow** (`chore/release-workflow`, after O; needs the signing secrets).
+  - `release.yml` as in pixlad: run by hand with patch/minor/major and Dry run; refuses any ref
+    but `main` or a moved `main`; next version from `vX.Y.Z` tags (first release 0.1.0); tag,
+    draft, build, check every file is in the draft, publish as Latest; remove the draft and the
+    tag on any failure.
+  - Sign every update file with the minisign key (`CARGO_PACKAGER_SIGN_PRIVATE_KEY` and
+    `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`), write `latest.json` for the updater, and a
+    `SHA256SUMS` with a plain minisign `.minisig` so users can verify with `minisign -Vm`. The
+    public key goes in the README.
+  - The owner generates the key once (`cargo packager signer generate`) and keeps it and its
+    password in a password manager. Losing it means installed copies refuse every later update.
+- **Q. Updater** (`feature/auto-update`, after N and P; can start against a local feed).
+  - A `photorig-update` crate: parse `latest.json`, compare versions (stable releases only, never
+    a downgrade), download, verify the minisign signature against the built-in public key,
+    install. `cargo-packager-updater` for the Mac `.app` (replaced in place), nsis and AppImage;
+    the rpm downloads, checks, and installs through `pkexec dnf install`. AppImage vs rpm is told
+    apart by `APPIMAGE`/`APPDIR`, as in pixlad. HTTP through `ureq` with rustls.
+  - Mac fallback: if replacing the `.app` fails, download the dmg and open it. Test on a real Mac.
+  - Only release builds can check. Dev builds and source runs never do; a
+    `PHOTORIG_TEST_UPDATES` variable points a source run at a local feed for tests.
+  - **Opt-in only.** The first time a release build starts, it asks once whether to check for
+    updates at startup ("Recommended", but nothing is preselected). The answer is saved and the
+    question never comes back; Settings → About switches it later. Until the user agrees, the app
+    makes no update request at all, not even at startup. "Check for updates" in About always
+    works, because the user asked.
+  - The user decides every step: the new version and its notes, Download (with progress),
+    Restart. Nothing downloads or installs by itself.
+  - Cut v0.1.0 after Q merges, so the first public release can already update itself.
