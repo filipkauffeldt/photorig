@@ -108,7 +108,7 @@ pub(crate) enum SettingsError {
     #[error("invalid settings {path}")]
     Invalid {
         path: PathBuf,
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
     let settings: Settings =
         toml::from_str(&toml_text).map_err(|source| SettingsError::Invalid {
             path: path.to_owned(),
-            source,
+            source: Box::new(source),
         })?;
     Ok(settings
         .with_one_recency_order()
