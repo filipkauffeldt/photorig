@@ -1,5 +1,5 @@
 use chrono::Local;
-use cull_transfer::keychain;
+use photorig_transfer::keychain;
 
 use super::metadata::captioned_folder;
 use super::*;
@@ -7,7 +7,7 @@ use crate::build_info;
 use crate::crash_log::write_crash_log_for_tests;
 use crate::problem::Problem;
 
-const CRASH_NOTICE: &str = "Cull quit unexpectedly last time.";
+const CRASH_NOTICE: &str = "PhotoRig quit unexpectedly last time.";
 
 fn clipboard(app: &Harness) -> String {
     app.runtime
@@ -57,7 +57,7 @@ fn copy_diagnostics_copies_the_system_the_session_and_confirms() {
     let copied = copy_diagnostics_from_settings(&mut app);
 
     for expected in [
-        format!("Cull {} ({})", build_info::VERSION, build_info::COMMIT),
+        format!("PhotoRig {} ({})", build_info::VERSION, build_info::COMMIT),
         "OS: ".to_owned(),
         format!("Architecture: {}", std::env::consts::ARCH),
         "Window: 1440 x 900 at scale 1".to_owned(),
@@ -106,7 +106,7 @@ fn copy_diagnostics_ends_with_the_newest_crash_log_in_full() {
 
     let copied = copy_diagnostics_from_settings(&mut app);
 
-    assert!(copied.contains("Last crash\nCull crash log"));
+    assert!(copied.contains("Last crash\nPhotoRig crash log"));
     assert!(copied.contains("Message: the album could not be opened"));
     assert!(copied.contains("Backtrace:"));
 }

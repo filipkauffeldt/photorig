@@ -1,4 +1,4 @@
-use cull_core::ImageId;
+use photorig_core::ImageId;
 
 use rune::Pixels;
 

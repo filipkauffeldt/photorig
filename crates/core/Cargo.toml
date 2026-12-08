@@ -1,5 +1,5 @@
 [package]
-name = "cull-core"
+name = "photorig-core"
 description = "Shared types every other crate speaks: image records, ingest events, metadata fields, actions and keymaps."
 version.workspace = true
 edition.workspace = true

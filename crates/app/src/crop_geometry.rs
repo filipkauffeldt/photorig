@@ -1,5 +1,5 @@
-use cull_core::Orientation;
-use cull_meta::Crop;
+use photorig_core::Orientation;
+use photorig_meta::Crop;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CropRectangle {

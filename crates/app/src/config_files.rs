@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cull_transfer::PresetFile;
+use photorig_transfer::PresetFile;
 
 use crate::error::AppError;
 use crate::settings::{self, Settings, SettingsError};
@@ -62,7 +62,9 @@ impl ConfigFiles {
         self.write(self.settings.as_deref(), &settings.to_toml())
     }
 
-    pub(crate) fn load_upload_presets(&self) -> Result<PresetFile, cull_transfer::TransferError> {
+    pub(crate) fn load_upload_presets(
+        &self,
+    ) -> Result<PresetFile, photorig_transfer::TransferError> {
         match &self.upload_presets {
             Some(path) => PresetFile::load(path),
             None => Ok(PresetFile::default()),
@@ -119,7 +121,7 @@ pub(crate) fn crash_log_folder(config_directory: &Path) -> PathBuf {
 }
 
 pub(crate) fn default_directory() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("culling-experiment"))
+    Some(dirs::config_dir()?.join("photorig"))
 }
 
 fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {

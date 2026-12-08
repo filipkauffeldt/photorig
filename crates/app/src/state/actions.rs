@@ -1,4 +1,4 @@
-use cull_core::Action;
+use photorig_core::Action;
 use rune::Tx;
 
 use super::marking::{AutoAdvance, Mark};
@@ -260,7 +260,7 @@ fn needs_photos(action: Action) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::{ColorLabel, Rating};
+    use photorig_core::{ColorLabel, Rating};
 
     use super::*;
     use crate::state::tests::five_column_state;

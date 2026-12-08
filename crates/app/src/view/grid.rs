@@ -1,4 +1,4 @@
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 use rune_kit::{Button, ButtonVariant};
 

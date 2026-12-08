@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use cull_core::ColorLabel;
+use photorig_core::ColorLabel;
 use rune::{Color, El, Icon, LoopSpec, TextStyle, Tx, el, icon, row, text};
 use rune_theme_opencode::icons;
 

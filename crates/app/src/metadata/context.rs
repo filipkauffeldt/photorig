@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use chrono::{DateTime, Local, NaiveDateTime};
-use cull_core::{ImageRecord, MetadataFields, Rating};
-use cull_meta::{ExpansionContext, PhotoMetadata, TemplateApplication};
+use photorig_core::{ImageRecord, MetadataFields, Rating};
+use photorig_meta::{ExpansionContext, PhotoMetadata, TemplateApplication};
 
 pub(crate) fn expansion_context(record: &ImageRecord, fields: &MetadataFields) -> ExpansionContext {
     let path = record.path.as_path();

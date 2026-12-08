@@ -17,7 +17,7 @@ use platform_player as backend;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PlaybackError {
-    #[error("cannot read {}", cull_core::path::display_path(path))]
+    #[error("cannot read {}", photorig_core::path::display_path(path))]
     Read {
         path: PathBuf,
         source: std::io::Error,

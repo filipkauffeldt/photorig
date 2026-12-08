@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use cull_transfer::{
+use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, IfExists, JobId, PresetFile, Protocol, QueueOptions,
     ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue, fresh_preset_id,
     ftps_certificate_fingerprint, keychain,

@@ -32,7 +32,7 @@ pub(crate) fn media_mounted_at(mount_point: &Path) -> Media {
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn media_mounted_at(mount_point: &Path) -> Media {
-    cull_ingest::volume_facts_at(mount_point).map_or(Media::Card, |volume| {
+    photorig_ingest::volume_facts_at(mount_point).map_or(Media::Card, |volume| {
         media_of_volume(&volume.file_system, volume.capacity)
     })
 }

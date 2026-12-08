@@ -1,4 +1,4 @@
-use cull_core::Action;
+use photorig_core::Action;
 use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 
 use crate::keys::belongs_to_a_text_field;

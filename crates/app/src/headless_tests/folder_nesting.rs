@@ -235,7 +235,7 @@ fn closing_the_parent_makes_the_child_a_top_level_row_under_its_own_name() {
     assert_eq!(app.indent_steps(), [0.0]);
     assert!(!app.shows("folder-guide0"));
     assert_eq!(app.crumbs(), ["Library", "/", "Export"]);
-    assert_eq!(app.window_title(), "Culling Experiment");
+    assert_eq!(app.window_title(), "PhotoRig");
 }
 
 #[test]
@@ -372,14 +372,11 @@ fn a_long_chain_cuts_the_ancestors_and_keeps_the_folder_name_and_header_controls
 fn the_window_title_names_a_nested_folder_with_its_parent() {
     let (shoot, mut app) = degerfors_with_export_open();
 
-    assert_eq!(
-        app.window_title(),
-        "20261129 Degerfors / Export — Culling Experiment"
-    );
+    assert_eq!(app.window_title(), "20261129 Degerfors / Export — PhotoRig");
 
     app.open_path(&shoot.path(PARENT));
 
-    assert_eq!(app.window_title(), "Culling Experiment");
+    assert_eq!(app.window_title(), "PhotoRig");
 }
 
 #[test]
@@ -421,7 +418,7 @@ fn every_place_that_names_a_folder_offers_its_full_path_on_hover() {
 }
 
 fn full_path(shoot: &Shoot, folder: &str) -> String {
-    cull_core::path::display_path(&shoot.path(folder))
+    photorig_core::path::display_path(&shoot.path(folder))
 }
 
 #[cfg(unix)]
@@ -446,10 +443,7 @@ fn nesting_is_shown_again_after_a_restart() {
 
     assert_eq!(app.folder_labels(), [PARENT, "Export"]);
     assert_eq!(app.indent_steps(), [0.0, 1.0]);
-    assert_eq!(
-        app.window_title(),
-        "20261129 Degerfors / Export — Culling Experiment"
-    );
+    assert_eq!(app.window_title(), "20261129 Degerfors / Export — PhotoRig");
 }
 
 const LONG_NAME: &str = "the final client selection from the second round of the evening";

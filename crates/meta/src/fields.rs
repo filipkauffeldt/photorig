@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use cull_core::MetadataFields;
+use photorig_core::MetadataFields;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

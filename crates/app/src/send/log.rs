@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::Path;
 
 use chrono::NaiveDateTime;
-use cull_transfer::UploadEvent;
+use photorig_transfer::UploadEvent;
 
 use super::error::SendError;
 
@@ -59,7 +59,7 @@ pub(crate) fn result_of(event: &UploadEvent, shown_name: &str) -> Option<String>
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;
-    use cull_transfer::JobId;
+    use photorig_transfer::JobId;
 
     use super::*;
 

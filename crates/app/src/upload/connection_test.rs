@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use cull_transfer::{
+use photorig_transfer::{
     Protocol, ResolvedDestination, ServerIdentity, TransferError, TrustProblem, known_hosts,
     test_connection_with_known_hosts,
 };
@@ -46,7 +46,7 @@ pub(crate) fn run_connection_test(
                 pinned_certificate: None,
                 ..destination.clone()
             };
-            cull_transfer::ftps_server_identity(&unpinned, timeout)
+            photorig_transfer::ftps_server_identity(&unpinned, timeout)
         }),
     }
 }
@@ -54,7 +54,7 @@ pub(crate) fn run_connection_test(
 pub(crate) fn outcome_of_failure(
     error: &TransferError,
     destination: &ResolvedDestination,
-    fetch_certificate: impl FnOnce() -> cull_transfer::Result<ServerIdentity>,
+    fetch_certificate: impl FnOnce() -> photorig_transfer::Result<ServerIdentity>,
 ) -> TestOutcome {
     eprintln!("connection test: {error}");
     let Some(problem) = error.trust_problem() else {
@@ -126,7 +126,7 @@ fn trusted_host_key_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cull_transfer::Credential;
+    use photorig_transfer::Credential;
 
     fn destination() -> ResolvedDestination {
         ResolvedDestination {

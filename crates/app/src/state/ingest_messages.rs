@@ -1,4 +1,4 @@
-use cull_core::{CardId, IngestEvent};
+use photorig_core::{CardId, IngestEvent};
 use rune::Tx;
 
 use super::grid::PlaceInGrid;
@@ -180,7 +180,7 @@ impl State {
         }
     }
 
-    fn record_card_timing(&mut self, card: CardId, timing: &cull_core::FileTiming) {
+    fn record_card_timing(&mut self, card: CardId, timing: &photorig_core::FileTiming) {
         if let Some(run) = self.ingest.run_mut(card) {
             run.record_timing(timing);
         }

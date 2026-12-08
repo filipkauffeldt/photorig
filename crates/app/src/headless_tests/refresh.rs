@@ -1,5 +1,5 @@
-use cull_core::Rating;
-use cull_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
+use photorig_core::Rating;
+use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 
 use super::*;
 use crate::state::Filter;

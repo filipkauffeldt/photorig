@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use cull_core::{CardId, IngestEvent};
-use cull_ingest::{Card, CardSurvey};
+use photorig_core::{CardId, IngestEvent};
+use photorig_ingest::{Card, CardSurvey};
 
 use super::eject::EjectError;
 use super::media::Media;

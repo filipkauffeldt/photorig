@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::MetadataFields;
-use cull_meta::{read_photo_metadata, write_photo_metadata};
+use photorig_core::MetadataFields;
+use photorig_meta::{read_photo_metadata, write_photo_metadata};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use tempfile::TempDir;
 
@@ -120,7 +120,7 @@ impl Session {
         self.runtime.state.focused_field() == Some(field)
     }
 
-    fn sidecar(&mut self, photo: &str) -> cull_meta::PhotoMetadata {
+    fn sidecar(&mut self, photo: &str) -> photorig_meta::PhotoMetadata {
         self.runtime.state.metadata.wait_for_saves();
         read_photo_metadata(&self.folder.path().join(photo)).unwrap()
     }
@@ -159,9 +159,9 @@ fn captioned(caption: &str) -> MetadataFields {
 }
 
 fn write_sidecar(folder: &Path, photo: &str, fields: MetadataFields) {
-    let metadata = cull_meta::PhotoMetadata {
+    let metadata = photorig_meta::PhotoMetadata {
         fields,
-        ..cull_meta::PhotoMetadata::default()
+        ..photorig_meta::PhotoMetadata::default()
     };
     write_photo_metadata(&folder.join(photo), &metadata).unwrap();
 }

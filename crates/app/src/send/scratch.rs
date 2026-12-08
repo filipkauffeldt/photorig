@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::error::SendError;
 
-const SCRATCH_FOLDER: &str = "culling-experiment-uploads";
+const SCRATCH_FOLDER: &str = "photorig-uploads";
 
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

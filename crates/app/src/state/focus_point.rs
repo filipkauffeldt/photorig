@@ -1,4 +1,4 @@
-use cull_preview::FocusPoints;
+use photorig_preview::FocusPoints;
 
 use super::State;
 use crate::focus_geometry::focus_center_in_picture;

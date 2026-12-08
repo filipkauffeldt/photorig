@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::thread::{self, JoinHandle};
 
-use cull_core::{CardId, ImageId, IngestEvent};
-use cull_preview::THUMBNAIL_EDGE;
+use photorig_core::{CardId, ImageId, IngestEvent};
+use photorig_preview::THUMBNAIL_EDGE;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::card_job::{Cancellation, CardJob, CardSummary, ingest_card};
@@ -220,7 +220,7 @@ pub(crate) fn resolved_path(folder: &Path) -> Result<PathBuf, IngestError> {
     let resolved = absolute
         .ancestors()
         .find_map(|ancestor| {
-            let real_ancestor = cull_core::path::canonicalize(ancestor).ok()?;
+            let real_ancestor = photorig_core::path::canonicalize(ancestor).ok()?;
             let rest = absolute.strip_prefix(ancestor).ok()?;
             Some(
                 real_ancestor

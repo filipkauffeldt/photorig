@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cull_core::{CardId, FileTiming, IngestEvent};
+use photorig_core::{CardId, FileTiming, IngestEvent};
 
 use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;

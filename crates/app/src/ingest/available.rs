@@ -1,5 +1,5 @@
-use cull_core::CardId;
-use cull_ingest::{Card, CardSurvey, CopySelection, FirstFile, IngestFilters};
+use photorig_core::CardId;
+use photorig_ingest::{Card, CardSurvey, CopySelection, FirstFile, IngestFilters};
 
 use super::media::Media;
 

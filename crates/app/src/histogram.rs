@@ -1,4 +1,4 @@
-use cull_preview::RgbaImage;
+use photorig_preview::RgbaImage;
 
 pub(crate) const BIN_COUNT: usize = 256;
 const CLIPPED_BINS: usize = 2;

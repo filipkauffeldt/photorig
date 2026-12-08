@@ -105,7 +105,7 @@ fn file_name_at(time: DateTime<Local>) -> String {
 
 fn render(report: &CrashReport) -> String {
     format!(
-        "Cull crash log\n\
+        "PhotoRig crash log\n\
          Time: {}\n\
          Version: {}\n\
          Commit: {}\n\
@@ -171,7 +171,7 @@ pub(crate) fn write_crash_log_for_tests(folder: &Path, message: &str, at: DateTi
         thread: "main".into(),
         message: message.into(),
         location: "crates/app/src/somewhere.rs:10:5".into(),
-        backtrace: "   0: cull_app::somewhere\n   1: main".into(),
+        backtrace: "   0: photorig_app::somewhere\n   1: main".into(),
     };
     write_and_prune(folder, &report);
 }

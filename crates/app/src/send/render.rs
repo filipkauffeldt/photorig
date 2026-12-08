@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use cull_core::Orientation;
-use cull_meta::{Crop, PhotoMetadata};
-use cull_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
+use photorig_core::Orientation;
+use photorig_meta::{Crop, PhotoMetadata};
+use photorig_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
 
 use super::crop_pixels::cut_out;
 use super::error::SendError;

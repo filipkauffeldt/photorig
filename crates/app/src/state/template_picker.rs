@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::{ImageId, Rating};
-use cull_meta::{
+use photorig_core::{ImageId, Rating};
+use photorig_meta::{
     MetadataTemplate, TemplateApplication, TemplateLabel, apply_template, load_template,
 };
 use rune::Tx;
@@ -217,7 +217,7 @@ fn is_template_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::{ColorLabel, MetadataFields};
+    use photorig_core::{ColorLabel, MetadataFields};
 
     use super::*;
 

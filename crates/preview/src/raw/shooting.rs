@@ -1,4 +1,4 @@
-use cull_core::ShootingData;
+use photorig_core::ShootingData;
 
 use super::{Directories, ExifDirectory, tag};
 use crate::Result;

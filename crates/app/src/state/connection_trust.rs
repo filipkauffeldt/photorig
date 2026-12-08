@@ -1,4 +1,4 @@
-use cull_transfer::known_hosts;
+use photorig_transfer::known_hosts;
 
 use super::{ConnectionTest, SettingsTab, State};
 use crate::upload::connection_test::TrustAction;
@@ -67,7 +67,7 @@ impl State {
         else {
             return;
         };
-        let repinned = cull_transfer::DestinationPreset {
+        let repinned = photorig_transfer::DestinationPreset {
             pinned_certificate: draft.pinned_certificate.clone(),
             ..saved.clone()
         };

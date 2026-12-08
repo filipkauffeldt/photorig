@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, OnceLock};
 
-use cull_core::{ImageId, MetadataFields};
-use cull_meta::Crop;
+use photorig_core::{ImageId, MetadataFields};
+use photorig_meta::Crop;
 use rune::Waker;
 
 use super::edited_photos::Marks;

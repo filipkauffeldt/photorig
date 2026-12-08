@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use cull_core::CardId;
-use cull_ingest::{
+use photorig_core::CardId;
+use photorig_ingest::{
     Card, FileForMetadata, IngestError, IngestSession, MetadataOutput, MetadataWriter,
 };
-use cull_meta::{CodeReplacementSet, MetadataTemplate};
+use photorig_meta::{CodeReplacementSet, MetadataTemplate};
 
 use super::inbox::{IngestMessage, Post};
 use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_file};

@@ -1,5 +1,5 @@
-use cull_core::{MetadataFields, ShootingData};
-use cull_preview::{FocusArea, FocusPoints};
+use photorig_core::{MetadataFields, ShootingData};
+use photorig_preview::{FocusArea, FocusPoints};
 
 use crate::shooting_info::ShootingInfo;
 

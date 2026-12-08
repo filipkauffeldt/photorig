@@ -3,8 +3,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use cull_core::MetadataFields;
-use cull_meta::Crop;
+use photorig_core::MetadataFields;
+use photorig_meta::Crop;
 
 use super::State;
 use crate::facts::CaptureFacts;

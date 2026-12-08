@@ -485,7 +485,7 @@ pub(super) fn scaled([width, height]: [f32; 2], level: f32) -> [f32; 2] {
 mod tests {
     use std::sync::Arc;
 
-    use cull_core::Action;
+    use photorig_core::Action;
 
     use super::*;
     use crate::loader::Loader;

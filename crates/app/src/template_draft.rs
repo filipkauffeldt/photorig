@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use cull_core::MetadataFields;
-use cull_meta::{
+use photorig_core::MetadataFields;
+use photorig_meta::{
     FieldMode, FieldValue, MetadataTemplate, TemplateEntry, TemplateLabel, TemplateValue, fields,
 };
 use rune::TextEdit;
@@ -262,7 +262,7 @@ fn template_value(value: FieldValue) -> TemplateValue {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::{ColorLabel, Rating};
+    use photorig_core::{ColorLabel, Rating};
 
     use super::*;
 

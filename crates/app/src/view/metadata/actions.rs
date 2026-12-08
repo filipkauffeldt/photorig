@@ -1,4 +1,4 @@
-use cull_core::Action;
+use photorig_core::Action;
 use rune::{Color, El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;

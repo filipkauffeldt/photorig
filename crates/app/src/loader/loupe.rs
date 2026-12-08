@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::{Condvar, Mutex};
 
-use cull_preview::RgbaImage;
+use photorig_preview::RgbaImage;
 use rune::Pixels;
 
 use super::{LoaderEvent, Shared, lock};
@@ -196,7 +196,7 @@ mod tests {
             pixels: [90, 90, 90, 255].repeat((width * height) as usize),
         };
         let path = folder.join("wide.jpg");
-        std::fs::write(&path, cull_preview::encode_jpeg(&grey, 60).unwrap()).unwrap();
+        std::fs::write(&path, photorig_preview::encode_jpeg(&grey, 60).unwrap()).unwrap();
         Item::File {
             path,
             companion: None,

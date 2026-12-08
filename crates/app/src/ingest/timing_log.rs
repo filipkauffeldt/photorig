@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cull_core::FileTiming;
+use photorig_core::FileTiming;
 
 #[derive(Default)]
 pub(crate) struct TimingLog {

@@ -98,7 +98,7 @@ fn widest_shown_code(rows: &[CodeRow]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use cull_meta::parse_code_replacement_file;
+    use photorig_meta::parse_code_replacement_file;
 
     use super::*;
     use crate::metadata::CodeFile;

@@ -1,4 +1,4 @@
-use cull_meta::{ExpansionContext, FieldMode};
+use photorig_meta::{ExpansionContext, FieldMode};
 use rune::{El, KeyEvent, Tx, col, edit_access, row, text};
 use rune_kit::{Checkbox, Select, TextArea, TextInput};
 

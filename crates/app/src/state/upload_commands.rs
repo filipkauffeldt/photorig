@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::Local;
-use cull_core::ImageRecord;
-use cull_transfer::{
+use photorig_core::ImageRecord;
+use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, JobId, Protocol, ResolvedDestination, UploadEvent,
     UploadJob,
 };
@@ -481,7 +481,8 @@ impl State {
             return;
         };
         let name = preset.name.clone();
-        if let Err(error) = cull_transfer::keychain::delete_password(preset.keychain_account()) {
+        if let Err(error) = photorig_transfer::keychain::delete_password(preset.keychain_account())
+        {
             self.report_problem("Password not removed", &error);
         }
         self.upload_presets.remove(&name);
@@ -526,7 +527,7 @@ impl State {
     fn destination_to_test(
         &self,
         preset: &DestinationPreset,
-    ) -> cull_transfer::Result<ResolvedDestination> {
+    ) -> photorig_transfer::Result<ResolvedDestination> {
         preset.validate()?;
         let destination = preset.resolve()?;
         let typed = &self.settings_window.upload.draft.password.text;
@@ -589,16 +590,16 @@ impl State {
         if typed.is_empty() {
             return;
         }
-        if let Err(error) = cull_transfer::keychain::store_password(preset_id, &typed) {
+        if let Err(error) = photorig_transfer::keychain::store_password(preset_id, &typed) {
             self.report_problem("Password not saved", &error);
         }
     }
 
-    pub(crate) fn cancel_upload_job(&mut self, job: cull_transfer::JobId) {
+    pub(crate) fn cancel_upload_job(&mut self, job: photorig_transfer::JobId) {
         self.uploads.cancel(job);
     }
 
-    pub(crate) fn retry_upload_job(&mut self, job: cull_transfer::JobId) {
+    pub(crate) fn retry_upload_job(&mut self, job: photorig_transfer::JobId) {
         if let Err(reason) = self.uploads.retry(job) {
             let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
             self.show_failure(upload_failure(&name.unwrap_or_default(), &reason));
@@ -643,5 +644,5 @@ struct PhotoSend<'a> {
     options: &'a SendOptions,
     target: &'a UploadTarget,
     include_sidecar: bool,
-    codes: &'a Arc<cull_meta::CodeReplacementSet>,
+    codes: &'a Arc<photorig_meta::CodeReplacementSet>,
 }

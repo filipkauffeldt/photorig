@@ -13,7 +13,7 @@ use russh_sftp::protocol::{
     StatusCode,
 };
 
-use cull_transfer::{
+use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, TransferError,
     TrustProblem, UploadEvent, UploadJob, UploadQueue, known_hosts,
     test_connection_with_known_hosts,
@@ -398,7 +398,7 @@ fn count_retrying_events(events: &[UploadEvent]) -> usize {
 }
 
 fn upload_source_file(directory: &Path) -> PathBuf {
-    let samples_directory = std::env::var("CULL_SAMPLES")
+    let samples_directory = std::env::var("PHOTORIG_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
             let home = std::env::var("HOME").unwrap_or_default();

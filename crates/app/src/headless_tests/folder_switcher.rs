@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use cull_core::Action;
+use photorig_core::Action;
 use rune::{Chord, PhysicalKeyCode};
 
 use super::*;

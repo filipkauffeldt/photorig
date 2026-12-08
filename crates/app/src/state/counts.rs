@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 
 use super::mark_filter::{LabelOption, MOST_STARS};
 use super::{Filter, Placeholders, State};
@@ -97,7 +97,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::Rating;
+    use photorig_core::Rating;
 
     use super::*;
     use crate::metadata::MemoryStore;

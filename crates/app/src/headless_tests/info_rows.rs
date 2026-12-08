@@ -1,4 +1,4 @@
-use cull_core::Action;
+use photorig_core::Action;
 use rune::ElementInfo;
 use rune::render::KIND_RECT;
 use tempfile::TempDir;

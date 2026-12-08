@@ -1,4 +1,4 @@
-use cull_preview::RgbaImage;
+use photorig_preview::RgbaImage;
 
 type Rgb = [f32; 3];
 

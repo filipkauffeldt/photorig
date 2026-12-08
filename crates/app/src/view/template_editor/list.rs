@@ -75,7 +75,7 @@ fn template_entry(state: &State, position: usize, choice: &TemplateChoice) -> El
         true => colors().text,
         false => colors().muted,
     };
-    let file_type = text(cull_meta::extension_of(&choice.path))
+    let file_type = text(photorig_meta::extension_of(&choice.path))
         .font(type_::MONO)
         .color(colors().dim);
     let trailing = match selected {

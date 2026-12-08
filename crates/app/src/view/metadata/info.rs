@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use cull_core::{Action, ImageRecord};
+use photorig_core::{Action, ImageRecord};
 use rune::{El, Icon, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Switch};
 use rune_theme_opencode::icons;

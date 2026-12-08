@@ -1,4 +1,4 @@
-use cull_core::Orientation;
+use photorig_core::Orientation;
 
 use crate::RgbaImage;
 

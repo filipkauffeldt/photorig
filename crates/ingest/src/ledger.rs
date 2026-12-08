@@ -29,7 +29,7 @@ const SCHEMA: &str = "
 ";
 
 pub fn default_ledger_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|data| data.join("culling-experiment").join("ingest-ledger.sqlite"))
+    dirs::data_dir().map(|data| data.join("photorig").join("ingest-ledger.sqlite"))
 }
 
 pub(crate) fn read_which_shots_are_ingested(

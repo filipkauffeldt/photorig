@@ -4,8 +4,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use cull_meta::CodeReplacementSet;
-use cull_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
+use photorig_meta::CodeReplacementSet;
+use photorig_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
 use crate::file_ops::MovedFile;
@@ -892,14 +892,14 @@ mod tests {
             PathBuf::from(photo),
             UploadJob {
                 local_path: PathBuf::from(photo),
-                destination: cull_transfer::ResolvedDestination {
-                    protocol: cull_transfer::Protocol::Ftp,
+                destination: photorig_transfer::ResolvedDestination {
+                    protocol: photorig_transfer::Protocol::Ftp,
                     host: "127.0.0.1".into(),
                     port: 1,
                     username: "photographer".into(),
                     remote_directory: String::new(),
                     passive_mode: true,
-                    credential: cull_transfer::Credential::Keychain {
+                    credential: photorig_transfer::Credential::Keychain {
                         account: "agency-id".into(),
                     },
                     pinned_certificate: None,

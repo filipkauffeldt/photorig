@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::Action;
+use photorig_core::Action;
 use rune::TextEdit;
 
 use super::*;

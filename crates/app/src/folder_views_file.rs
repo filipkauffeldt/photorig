@@ -7,19 +7,19 @@ const BAD_EXTENSION: &str = "toml.bad";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum FolderViewsFileError {
-    #[error("cannot read {}: {source}", cull_core::path::display_path(path))]
+    #[error("cannot read {}: {source}", photorig_core::path::display_path(path))]
     Unreadable {
         path: PathBuf,
         source: std::io::Error,
     },
     #[error(
         "{} is not a readable folder state file: {message}",
-        cull_core::path::display_path(path)
+        photorig_core::path::display_path(path)
     )]
     Corrupt { path: PathBuf, message: String },
     #[error(
-        "{} was written by a newer Cull (format {found})",
-        cull_core::path::display_path(path)
+        "{} was written by a newer PhotoRig (format {found})",
+        photorig_core::path::display_path(path)
     )]
     FromANewerVersion { path: PathBuf, found: u32 },
     #[error("cannot encode the folder state: {message}")]

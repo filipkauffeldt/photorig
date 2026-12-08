@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use cull_meta::{CodeReplacementSet, CodeReplacementTable, MetaError, load_code_replacement_file};
+use photorig_meta::{
+    CodeReplacementSet, CodeReplacementTable, MetaError, load_code_replacement_file,
+};
 
 pub(crate) struct CodeFile {
     pub(crate) name: String,

@@ -237,7 +237,7 @@ impl State {
         }
     }
 
-    fn keep_what_was_scanned(&mut self, photo: cull_core::ImageId, scanned: ScannedPhoto) {
+    fn keep_what_was_scanned(&mut self, photo: photorig_core::ImageId, scanned: ScannedPhoto) {
         if let Some(crop) = scanned.crop {
             self.crops.insert(photo, crop);
         }
@@ -284,7 +284,7 @@ fn stamp_of(item: &Item) -> FileStamp {
     let watched = [
         Some(path.clone()),
         item.companion(),
-        Some(cull_meta::sidecar_of(&path)),
+        Some(photorig_meta::sidecar_of(&path)),
     ];
     let size = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
     let latest_modification = watched
@@ -313,7 +313,7 @@ fn was_modified_since(modification: Option<SystemTime>, read_at: SystemTime) -> 
 fn read_again(path: &Path) -> Reread {
     Reread {
         facts: read_capture_facts(path),
-        scanned: scan_sidecar(cull_core::ImageId(0), path),
+        scanned: scan_sidecar(photorig_core::ImageId(0), path),
     }
 }
 

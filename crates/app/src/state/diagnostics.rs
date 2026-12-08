@@ -8,7 +8,7 @@ use crate::diagnostics::{self, Diagnostics, OpenFolder, RECENT_PROBLEMS_SHOWN};
 use crate::problem::Problem;
 use crate::{build_info, operating_system};
 
-const CRASH_NOTICE: &str = "Cull quit unexpectedly last time.";
+const CRASH_NOTICE: &str = "PhotoRig quit unexpectedly last time.";
 const COPIED_NOTICE: &str = "Copied diagnostics";
 
 #[derive(Debug, Default)]
@@ -89,7 +89,7 @@ impl State {
 
     fn open_folder_for_diagnostics(&self) -> Option<OpenFolder> {
         let shown = match &self.folder.path {
-            Some(path) => cull_core::path::display_path(path),
+            Some(path) => photorig_core::path::display_path(path),
             None => self.folder.name.clone(),
         };
         (!shown.is_empty()).then(|| OpenFolder {

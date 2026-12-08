@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cull_meta::{
+use photorig_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, PhotoMetadata, apply_template,
     embed_metadata, encode_iim, load_template, packet_for, read_photo_metadata,
 };
@@ -49,7 +49,7 @@ fn apply_the_template(
 pub(crate) fn embed_in_jpeg(
     encoded: &[u8],
     metadata: &PhotoMetadata,
-) -> Result<Vec<u8>, cull_meta::MetaError> {
+) -> Result<Vec<u8>, photorig_meta::MetaError> {
     let embed = JpegMetadataEmbed {
         xmp_packet: packet_for(metadata).into_bytes(),
         iim_block: encode_iim(&metadata.fields).unwrap_or_default(),

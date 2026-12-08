@@ -1,5 +1,5 @@
-use cull_core::{Action, ImageId, MetadataFields};
-use cull_meta::{FieldSelection, copy_metadata, paste_metadata};
+use photorig_core::{Action, ImageId, MetadataFields};
+use photorig_meta::{FieldSelection, copy_metadata, paste_metadata};
 use rune::Tx;
 
 use super::State;

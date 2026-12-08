@@ -7,17 +7,17 @@ pub(crate) enum AppError {
     MissingFlagValue { flag: String },
     #[error("{flag} needs a number, got {value:?}")]
     InvalidFlagValue { flag: String, value: String },
-    #[error("cannot list {}", cull_core::path::display_path(path))]
+    #[error("cannot list {}", photorig_core::path::display_path(path))]
     ListFolder {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("cannot read {}", cull_core::path::display_path(path))]
+    #[error("cannot read {}", photorig_core::path::display_path(path))]
     ReadFile {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("cannot write {}", cull_core::path::display_path(path))]
+    #[error("cannot write {}", photorig_core::path::display_path(path))]
     WriteFile {
         path: PathBuf,
         source: std::io::Error,
@@ -27,10 +27,10 @@ pub(crate) enum AppError {
         program: String,
         source: std::io::Error,
     },
-    #[error("no preview from {}", cull_core::path::display_path(path))]
+    #[error("no preview from {}", photorig_core::path::display_path(path))]
     Preview {
         path: PathBuf,
-        source: cull_preview::Error,
+        source: photorig_preview::Error,
     },
     #[error("cannot resize image: {reason}")]
     Resize { reason: String },

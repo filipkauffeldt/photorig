@@ -1,4 +1,4 @@
-use cull_core::{ColorLabel, Rating};
+use photorig_core::{ColorLabel, Rating};
 use rune::Key;
 
 use super::*;
@@ -329,11 +329,11 @@ fn auto_advance_does_not_repeat_or_skip_when_ratings_are_lowered_down_the_list()
 #[test]
 fn marks_found_on_disk_while_sorted_by_rating_move_the_photos() {
     let folder = five_photos_taken_in_reverse_name_order();
-    let rated_on_disk = cull_meta::PhotoMetadata {
+    let rated_on_disk = photorig_meta::PhotoMetadata {
         rating: Rating(4),
-        ..cull_meta::PhotoMetadata::default()
+        ..photorig_meta::PhotoMetadata::default()
     };
-    cull_meta::write_photo_metadata(&folder.path().join("a.jpg"), &rated_on_disk).unwrap();
+    photorig_meta::write_photo_metadata(&folder.path().join("a.jpg"), &rated_on_disk).unwrap();
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
         config.path().join("settings.toml"),

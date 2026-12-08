@@ -1,7 +1,7 @@
-# culling-experiment
+# PhotoRig
 
-Experimental photo ingest and culling tool (Photo Mechanic-style) built on
-[Rune](https://github.com/anomalyco/rune). See [PLAN.md](PLAN.md).
+Fast photo ingest, culling, IPTC metadata, and wire delivery ([photorig.app](https://photorig.app)),
+built in Rust on [Rune](https://github.com/anomalyco/rune). See [PLAN.md](PLAN.md).
 
 ## Building
 
@@ -30,8 +30,8 @@ PATH once, then open a new terminal:
 `cmake --version` and `nasm -v` should both answer. Then build and run:
 
 ```sh
-cargo build -p cull-app --release
-cargo run -p cull-app --release
+cargo build -p photorig-app --release
+cargo run -p photorig-app --release
 ```
 
 If CMake is missing, the build stops in `turbojpeg-sys` with ``is `cmake` not installed?``. If
@@ -40,8 +40,8 @@ tool as above, or build with the pure-Rust decoder (zune-jpeg) instead. It is sl
 higher on large JPEGs:
 
 ```sh
-cargo build -p cull-app --release --no-default-features
-cargo run -p cull-app --release --no-default-features
+cargo build -p photorig-app --release --no-default-features
+cargo run -p photorig-app --release --no-default-features
 ```
 
 ## Windows installer
@@ -60,13 +60,13 @@ Then, from the repo root:
 cargo packager --release
 ```
 
-This builds the app and writes `target\release\cull-app_0.0.1_x64-setup.exe` (the number is the
-version). The first run downloads NSIS. The installer needs no admin rights and installs **Cull**
+This builds the app and writes `target\release\PhotoRig_0.0.1_x64-setup.exe` (the number is the
+version). The first run downloads NSIS. The installer needs no admin rights and installs **PhotoRig**
 for the current user, with a Start menu entry.
 
 - To upgrade, bump `version` under `[workspace.package]` in `Cargo.toml`, package again and run
   the new installer. At an unchanged version it offers a reinstall instead of an upgrade.
-- Settings and upload presets (`%APPDATA%\culling-experiment`) and saved passwords (Windows
+- Settings and upload presets (`%APPDATA%\photorig`) and saved passwords (Windows
   Credential Manager) survive a reinstall.
 - The installer is unsigned, so SmartScreen says "Windows protected your PC". Choose
   **More info**, then **Run anyway**.

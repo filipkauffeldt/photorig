@@ -3,7 +3,7 @@ use std::io::BufReader;
 use std::path::Path;
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
-use cull_preview::RgbaImage;
+use photorig_preview::RgbaImage;
 
 use super::{WatermarkError, WatermarkMark};
 

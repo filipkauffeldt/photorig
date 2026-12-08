@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use cull_core::{ImageId, MetadataFields};
+use photorig_core::{ImageId, MetadataFields};
 use rune::{Key, KeyEvent};
 
 use super::State;

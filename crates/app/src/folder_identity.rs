@@ -121,7 +121,7 @@ impl From<ViewedFolders> for SavedViewedFolders {
 }
 
 pub(crate) fn plain_folder(path: &Path) -> PathBuf {
-    let without_prefix = cull_core::path::without_verbatim_prefix(path);
+    let without_prefix = photorig_core::path::without_verbatim_prefix(path);
     let text = without_prefix.to_string_lossy();
     match without_trailing_separators(&text) {
         "" => without_prefix,
@@ -142,7 +142,7 @@ pub(crate) struct NamesFromTheRoot {
 
 impl NamesFromTheRoot {
     pub(crate) fn of(folder: &Path) -> Self {
-        let plain = cull_core::path::without_verbatim_prefix(folder);
+        let plain = photorig_core::path::without_verbatim_prefix(folder);
         let text = plain.to_string_lossy();
         let trimmed = without_trailing_separators(&text);
         let is_windows = is_windows_style(trimmed);
@@ -191,7 +191,7 @@ pub(crate) fn resolved_without_duplicates(
 }
 
 fn comparison_key(path: &Path) -> String {
-    let plain = cull_core::path::without_verbatim_prefix(path);
+    let plain = photorig_core::path::without_verbatim_prefix(path);
     let text = plain.to_string_lossy();
     let trimmed = without_trailing_separators(&text);
     match is_windows_style(trimmed) {

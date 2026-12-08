@@ -9,11 +9,11 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
-cull-core = { path = "crates/core" }
-cull-preview = { path = "crates/preview" }
-cull-meta = { path = "crates/meta" }
-cull-ingest = { path = "crates/ingest" }
-cull-transfer = { path = "crates/transfer" }
+photorig-core = { path = "crates/core" }
+photorig-preview = { path = "crates/preview" }
+photorig-meta = { path = "crates/meta" }
+photorig-ingest = { path = "crates/ingest" }
+photorig-transfer = { path = "crates/transfer" }
 
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

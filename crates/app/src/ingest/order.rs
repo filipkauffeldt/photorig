@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_ingest::{IngestFilters, IngestPlan, Layout, TemplateError};
-use cull_meta::{CodeReplacementSet, MetaError, MetadataTemplate, load_template};
+use photorig_ingest::{IngestFilters, IngestPlan, Layout, TemplateError};
+use photorig_meta::{CodeReplacementSet, MetaError, MetadataTemplate, load_template};
 
 use crate::error::describe;
 use crate::problem::Problem;
@@ -166,8 +166,8 @@ mod tests {
         assert_eq!(
             order.filters,
             IngestFilters {
-                file_types: cull_ingest::FileTypes::Raw,
-                lock: cull_ingest::LockFilter::All,
+                file_types: photorig_ingest::FileTypes::Raw,
+                lock: photorig_ingest::LockFilter::All,
                 skip_ingested: false,
             }
         );

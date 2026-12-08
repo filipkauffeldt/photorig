@@ -1,5 +1,5 @@
-use cull_core::CardId;
-use cull_transfer::JobId;
+use photorig_core::CardId;
+use photorig_transfer::JobId;
 
 use super::{ConnectionTest, Overlay, SettingsTab, State, UploadPhase};
 use crate::ingest::problem_details_of;

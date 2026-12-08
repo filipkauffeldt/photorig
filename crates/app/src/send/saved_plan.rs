@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::NaiveDateTime;
-use cull_core::{Orientation, ShootingData};
-use cull_meta::{CodeReplacementSet, Crop, ExpansionContext};
+use photorig_core::{Orientation, ShootingData};
+use photorig_meta::{CodeReplacementSet, Crop, ExpansionContext};
 use serde::{Deserialize, Serialize};
 
 use super::metadata::TemplateUse;

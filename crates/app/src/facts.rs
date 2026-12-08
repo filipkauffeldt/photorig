@@ -3,8 +3,8 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use cull_core::{CameraInfo, ImageRecord, Orientation, ShootingData};
-use cull_preview::RawInfo;
+use photorig_core::{CameraInfo, ImageRecord, Orientation, ShootingData};
+use photorig_preview::RawInfo;
 
 const JPEG_HEADER_BYTES: u64 = 256 * 1024;
 const SYNTHETIC_CAMERAS: [&str; 3] = ["NIKON Z 6", "NIKON D5", "NIKON D750"];
@@ -42,7 +42,7 @@ pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
     };
     let mut facts = info.map(facts_from).unwrap_or_default();
     if !is_jpeg(path)
-        && let Some(shifted) = cull_meta::sidecar_capture_time(path)
+        && let Some(shifted) = photorig_meta::sidecar_capture_time(path)
     {
         facts.capture_time = Some(shifted);
     }
@@ -123,7 +123,7 @@ fn exif_tiff_block(jpeg: &[u8]) -> Option<&[u8]> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use cull_preview::RgbaImage;
+    use photorig_preview::RgbaImage;
 
     use super::*;
 
@@ -139,7 +139,7 @@ pub(crate) mod tests {
             height: 32,
             pixels: [90, 90, 90, 255].repeat(48 * 32),
         };
-        let jpeg = cull_preview::encode_jpeg(&grey, 80).unwrap();
+        let jpeg = photorig_preview::encode_jpeg(&grey, 80).unwrap();
         let tiff = exif_tiff(model, capture_time, orientation);
         let mut with_exif = jpeg[..2].to_vec();
         with_exif.extend([0xff, 0xe1]);

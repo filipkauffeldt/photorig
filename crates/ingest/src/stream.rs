@@ -2,7 +2,7 @@ use std::io;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use cull_core::FileTiming;
+use photorig_core::FileTiming;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
 
 use crate::capture::CaptureFacts;

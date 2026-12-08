@@ -72,11 +72,7 @@ impl PreviewCache {
 
     pub fn in_user_cache_directory() -> Option<Self> {
         dirs::cache_dir().map(|user_cache_directory| {
-            Self::new(
-                user_cache_directory
-                    .join("culling-experiment")
-                    .join("previews"),
-            )
+            Self::new(user_cache_directory.join("photorig").join("previews"))
         })
     }
 

@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::{ImageId, MetadataFields};
-use cull_meta::PhotoMetadata;
+use photorig_core::{ImageId, MetadataFields};
+use photorig_meta::PhotoMetadata;
 
 use crate::inbox::Post;
 
-pub(crate) type ReadMetadata = Box<dyn Fn(&Path) -> cull_meta::Result<PhotoMetadata> + Send>;
+pub(crate) type ReadMetadata = Box<dyn Fn(&Path) -> photorig_meta::Result<PhotoMetadata> + Send>;
 
 pub(crate) struct FieldsRead {
     pub(crate) photo: ImageId,

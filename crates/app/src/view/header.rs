@@ -1,5 +1,5 @@
-use cull_core::Action;
-use cull_core::path::display_path;
+use photorig_core::Action;
+use photorig_core::path::display_path;
 use rune::{Beat, Easing, El, Icon, Sequence, Tx, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,

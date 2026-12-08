@@ -157,7 +157,7 @@ pub(super) fn names_of(rows: &[FolderRow]) -> String {
 }
 
 pub(crate) fn canonical(path: &Path) -> PathBuf {
-    cull_core::path::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    photorig_core::path::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
 pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
-use cull_meta::{decode_iim, iptc_resources, read_jpeg_segments, read_photo_metadata};
-use cull_preview::{RgbaImage, encode_jpeg};
+use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
+use photorig_meta::{decode_iim, iptc_resources, read_jpeg_segments, read_photo_metadata};
+use photorig_preview::{RgbaImage, encode_jpeg};
 
 use super::edited_photos::{EditedPhotos, Marks, TemplatedWrite};
 use super::store::SidecarStore;

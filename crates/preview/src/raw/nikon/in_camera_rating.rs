@@ -1,4 +1,4 @@
-use cull_core::Rating;
+use photorig_core::Rating;
 
 use crate::Result;
 use crate::raw::tag;

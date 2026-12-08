@@ -13,11 +13,7 @@ const STANDARD_SSH_PORT: u16 = 22;
 static STORE_WRITES: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 pub fn path_in_config_directory() -> Option<PathBuf> {
-    dirs::config_dir().map(|config_directory| {
-        config_directory
-            .join("culling-experiment")
-            .join("known_hosts")
-    })
+    dirs::config_dir().map(|config_directory| config_directory.join("photorig").join("known_hosts"))
 }
 
 pub fn host_entry_name(host: &str, port: u16) -> String {

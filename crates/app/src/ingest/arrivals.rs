@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use cull_core::{CardId, ImageId, ImageRecord};
+use photorig_core::{CardId, ImageId, ImageRecord};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ArrivalKey {

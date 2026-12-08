@@ -1,4 +1,4 @@
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 use rune::{Color, El, Tx, col, el, row, spacer, text};
 
 use super::marks::{label_dot, rating_stars, tag_square};

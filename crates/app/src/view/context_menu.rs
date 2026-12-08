@@ -1,4 +1,4 @@
-use cull_core::{Action, ColorLabel, Rating};
+use photorig_core::{Action, ColorLabel, Rating};
 use rune::{El, Tx, el, row, text};
 use rune_kit::{Menu, MenuItem, Placement};
 

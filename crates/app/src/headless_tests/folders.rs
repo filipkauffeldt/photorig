@@ -337,7 +337,7 @@ fn marks_on_a_pair_go_to_its_one_cell_and_come_back_on_reopening() {
     assert!(!folder.path().join("ND5_0829.jpg.xmp").exists());
     let mut reopened = open(&folder);
     reopened.wait_until("the saved rating", |state| {
-        state.records[0].rating == cull_core::Rating(3)
+        state.records[0].rating == photorig_core::Rating(3)
     });
     assert_eq!(reopened.visible_names(), ["ND5_0829.NEF"]);
 }
@@ -352,7 +352,7 @@ fn folder_of_raws_rated_in_camera(photos: &[(&str, u8)]) -> TempDir {
     folder
 }
 
-fn rating_shown_for(app: &Harness, name: &str) -> cull_core::Rating {
+fn rating_shown_for(app: &Harness, name: &str) -> photorig_core::Rating {
     let index = (0..app.state().records.len())
         .find(|&index| app.state().image_name(index) == name)
         .unwrap_or_else(|| panic!("no photo {name}"));
@@ -363,15 +363,15 @@ fn wait_for_rating_shown_for(app: &mut Harness, name: &str, stars: u8) {
     app.wait_until("the rating to show", |state| {
         (0..state.records.len()).any(|index| {
             state.image_name(index) == name
-                && state.records[index].rating == cull_core::Rating(stars)
+                && state.records[index].rating == photorig_core::Rating(stars)
         })
     });
 }
 
-fn rating_on_disk(folder: &TempDir, name: &str) -> cull_core::Rating {
+fn rating_on_disk(folder: &TempDir, name: &str) -> photorig_core::Rating {
     let path = folder.path().join(name);
-    crate::metadata::scan_sidecar(cull_core::ImageId(0), &path)
-        .map_or(cull_core::Rating(0), |scanned| scanned.marks.rating)
+    crate::metadata::scan_sidecar(photorig_core::ImageId(0), &path)
+        .map_or(photorig_core::Rating(0), |scanned| scanned.marks.rating)
 }
 
 fn sidecars_in(folder: &TempDir) -> Vec<String> {
@@ -394,7 +394,7 @@ fn a_raw_without_a_sidecar_shows_the_rating_set_in_the_camera_and_writes_nothing
     wait_for_rating_shown_for(&mut app, "c.NEF", 5);
     app.runtime.update(|state, _| state.save_before_closing());
 
-    assert_eq!(rating_shown_for(&app, "b.NEF"), cull_core::Rating(0));
+    assert_eq!(rating_shown_for(&app, "b.NEF"), photorig_core::Rating(0));
     assert_eq!(sidecars_in(&folder), Vec::<String>::new());
 }
 
@@ -403,9 +403,9 @@ fn a_rating_in_the_sidecar_beats_the_one_set_in_the_camera_when_a_folder_opens()
     let folder = folder_of_raws_rated_in_camera(&[("a.NEF", 3), ("b.NEF", 3)]);
     std::fs::write(
         folder.path().join("a.xmp"),
-        cull_meta::packet_for(&cull_meta::PhotoMetadata {
-            rating: cull_core::Rating(2),
-            ..cull_meta::PhotoMetadata::default()
+        photorig_meta::packet_for(&photorig_meta::PhotoMetadata {
+            rating: photorig_core::Rating(2),
+            ..photorig_meta::PhotoMetadata::default()
         }),
     )
     .unwrap();
@@ -428,7 +428,7 @@ fn changing_the_rating_of_a_camera_rated_raw_writes_the_sidecar_and_zero_clears_
 
     app.type_text("0");
     app.runtime.update(|state, _| state.save_before_closing());
-    assert_eq!(rating_on_disk(&folder, "a.NEF"), cull_core::Rating(0));
+    assert_eq!(rating_on_disk(&folder, "a.NEF"), photorig_core::Rating(0));
 }
 
 #[test]
@@ -441,5 +441,5 @@ fn clearing_the_camera_rating_of_a_raw_that_has_no_sidecar_yet_is_kept() {
     app.runtime.update(|state, _| state.save_before_closing());
 
     assert_eq!(sidecars_in(&folder), ["a.xmp"]);
-    assert_eq!(rating_on_disk(&folder, "a.NEF"), cull_core::Rating(0));
+    assert_eq!(rating_on_disk(&folder, "a.NEF"), photorig_core::Rating(0));
 }

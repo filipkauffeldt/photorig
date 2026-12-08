@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use cull_preview::{PreviewFormat, PreviewKind, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
+use photorig_preview::{PreviewFormat, PreviewKind, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
 
 struct KnownSample {
     path: &'static str,
@@ -171,13 +171,17 @@ const KNOWN_SAMPLES: [KnownSample; 24] = [
 ];
 
 fn raw_sample_directory() -> Option<PathBuf> {
-    let directory = std::env::var_os("CULL_RAW_SAMPLES")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".cache/culling-experiment/raw-samples"))
-        })?;
-    directory.is_dir().then_some(directory)
+    if let Some(directory) = std::env::var_os("PHOTORIG_RAW_SAMPLES").map(PathBuf::from) {
+        return directory.is_dir().then_some(directory);
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    [
+        ".cache/photorig/raw-samples",
+        ".cache/culling-experiment/raw-samples",
+    ]
+    .into_iter()
+    .map(|relative| home.join(relative))
+    .find(|directory| directory.is_dir())
 }
 
 fn present_samples() -> Vec<(PathBuf, &'static KnownSample)> {

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::ColorLabel;
-use cull_meta::{
+use photorig_core::ColorLabel;
+use photorig_meta::{
     ExpansionContext, FieldMode, MetaError, MetadataTemplate, TemplateLabel,
     expand_codes_then_variables, load_template, save_template, template_save_path, token_ranges,
 };
@@ -331,7 +331,7 @@ impl State {
         editor.saved = template;
         editor.file = Some(OpenedFile {
             path: path.to_owned(),
-            original_xmp: cull_meta::is_xmp_path(path).then_some(written),
+            original_xmp: photorig_meta::is_xmp_path(path).then_some(written),
         });
     }
 
@@ -522,7 +522,7 @@ impl State {
 
 fn read_template(path: &Path) -> Result<(MetadataTemplate, Option<String>), MetaError> {
     let template = load_template(path)?;
-    let original_xmp = match cull_meta::is_xmp_path(path) {
+    let original_xmp = match photorig_meta::is_xmp_path(path) {
         true => Some(std::fs::read_to_string(path)?),
         false => None,
     };

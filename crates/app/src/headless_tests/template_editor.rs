@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::{ColorLabel, MetadataFields};
-use cull_meta::{
+use photorig_core::{ColorLabel, MetadataFields};
+use photorig_meta::{
     FieldMode, MetadataTemplate, PhotoMetadata, TemplateLabel, TemplateValue, load_template,
     write_photo_metadata,
 };
@@ -50,7 +50,7 @@ fn text_value(text: &str) -> Option<TemplateValue> {
     Some(TemplateValue::Text(text.to_owned()))
 }
 
-fn fields_of(app: &Harness, index: usize) -> cull_core::MetadataFields {
+fn fields_of(app: &Harness, index: usize) -> photorig_core::MetadataFields {
     let photo = app.state().records[index].id;
     app.state().metadata.fields(photo).unwrap().clone()
 }

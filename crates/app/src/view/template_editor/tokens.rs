@@ -1,4 +1,4 @@
-use cull_meta::token_ranges;
+use photorig_meta::token_ranges;
 use rune::Span;
 
 use crate::state::State;

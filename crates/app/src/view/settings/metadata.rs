@@ -109,7 +109,7 @@ fn template_text(template: Option<&Path>) -> El {
 
 fn path_text(file: Option<&Path>) -> El {
     let (shown, ink) = match file {
-        Some(file) => (cull_core::path::display_path(file), colors().text),
+        Some(file) => (photorig_core::path::display_path(file), colors().text),
         None => ("—".to_owned(), colors().dim),
     };
     text(shown)

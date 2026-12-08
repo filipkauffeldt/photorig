@@ -1,5 +1,5 @@
-use cull_core::{ImageId, MetadataFields};
-use cull_meta::fields;
+use photorig_core::{ImageId, MetadataFields};
+use photorig_meta::fields;
 
 use super::edited_photos::Marks;
 use super::field::changed_fields;

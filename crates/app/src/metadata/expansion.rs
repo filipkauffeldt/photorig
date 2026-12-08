@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use cull_meta::ReplacedRange;
+use photorig_meta::ReplacedRange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TextChange {
@@ -41,7 +41,7 @@ pub(crate) fn changed_range(before: &str, after: &str) -> TextChange {
     }
 }
 
-// `cull_meta::map_caret` underflows when a replacement is shorter than what it replaced.
+// `photorig_meta::map_caret` underflows when a replacement is shorter than what it replaced.
 pub(crate) fn caret_after_passes(caret: usize, passes: &[&[ReplacedRange]]) -> usize {
     passes
         .iter()

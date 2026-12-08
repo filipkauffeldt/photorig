@@ -65,7 +65,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("cull-app: {}", describe(&error));
+            eprintln!("photorig: {}", describe(&error));
             ExitCode::FAILURE
         }
     }

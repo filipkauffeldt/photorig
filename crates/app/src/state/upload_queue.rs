@@ -32,7 +32,7 @@ impl State {
                     Ok(bad) => format!(
                         "{}. The file was kept as {}.",
                         describe(&failure),
-                        cull_core::path::display_path(&bad)
+                        photorig_core::path::display_path(&bad)
                     ),
                     Err(_) => describe(&failure),
                 };

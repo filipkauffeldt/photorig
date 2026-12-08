@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use cull_preview::RgbaImage;
+use photorig_preview::RgbaImage;
 use rune::{ImageCache, Pixels};
 
 use super::report::{milliseconds, percentile};

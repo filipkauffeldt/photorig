@@ -1,5 +1,5 @@
-use cull_core::Action;
-use cull_transfer::{Protocol, ServerIdentity};
+use photorig_core::Action;
+use photorig_transfer::{Protocol, ServerIdentity};
 use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
@@ -14,7 +14,7 @@ use crate::problem::Problem;
 use crate::send::SendOptions;
 use crate::settings::{CopyFields, NameKind};
 use crate::upload::connection_test::TrustPrompt;
-use cull_meta::FieldName;
+use photorig_meta::FieldName;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Overlay {
@@ -191,7 +191,7 @@ pub(crate) struct PresetDraft {
 impl PresetDraft {
     pub(crate) fn blank() -> Self {
         Self {
-            id: cull_transfer::fresh_preset_id(),
+            id: photorig_transfer::fresh_preset_id(),
             pinned_certificate: None,
             pinned_host: String::new(),
             original_name: None,
@@ -213,12 +213,12 @@ impl PresetDraft {
     }
 
     pub(crate) fn editing(
-        preset: &cull_transfer::DestinationPreset,
+        preset: &photorig_transfer::DestinationPreset,
         options: &SendOptions,
     ) -> Self {
         let key_file_path = match &preset.auth {
-            cull_transfer::AuthMethod::KeyFile { path } => path.clone(),
-            cull_transfer::AuthMethod::Password => String::new(),
+            photorig_transfer::AuthMethod::KeyFile { path } => path.clone(),
+            photorig_transfer::AuthMethod::Password => String::new(),
         };
         Self {
             id: preset.keychain_account().to_owned(),

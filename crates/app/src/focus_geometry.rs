@@ -1,5 +1,5 @@
-use cull_core::Orientation;
-use cull_preview::FocusArea;
+use photorig_core::Orientation;
+use photorig_preview::FocusArea;
 
 use crate::crop_geometry::{sensor_point_in_picture, sensor_size};
 

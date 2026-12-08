@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use cull_core::MetadataFields;
-use cull_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
+use photorig_core::MetadataFields;
+use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::Key;
 use tempfile::TempDir;
 
@@ -518,7 +518,7 @@ struct GatedStore {
 }
 
 impl MetadataStore for GatedStore {
-    fn load(&self, _: &Path) -> cull_meta::Result<PhotoMetadata> {
+    fn load(&self, _: &Path) -> photorig_meta::Result<PhotoMetadata> {
         self.reads_on_the_ui_thread.fetch_add(1, Ordering::SeqCst);
         Ok(PhotoMetadata {
             fields: self.fields_of_every_photo.clone(),

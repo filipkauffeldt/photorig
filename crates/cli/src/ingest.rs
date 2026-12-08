@@ -5,8 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use cull_core::{CardId, ImageId, IngestEvent};
-use cull_ingest::{
+use photorig_core::{CardId, ImageId, IngestEvent};
+use photorig_ingest::{
     Card, CardOutcome, CardSummary, FileTypes, IngestFilters, IngestPlan, IngestSession, Layout,
     LockFilter, default_ledger_path, watch_cards,
 };
@@ -304,7 +304,9 @@ fn print_summaries(
     let totals = summaries
         .iter()
         .map(|summary| summary.timing)
-        .fold(cull_core::FileTiming::default(), |sum, timing| sum + timing);
+        .fold(photorig_core::FileTiming::default(), |sum, timing| {
+            sum + timing
+        });
     if record_timings && totals.bytes > 0 {
         println!(
             "timings: read {} | write+sync {} | verify {} total | meta {} total",

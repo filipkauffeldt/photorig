@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use cull_core::ImageId;
+use photorig_core::ImageId;
 
 use super::{Order, State};
 

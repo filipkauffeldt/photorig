@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use chrono::{Local, NaiveDateTime, NaiveTime};
-use cull_core::{CameraInfo, ColorLabel, ImageId, ImageRecord, Orientation, Rating, ShootingData};
+use photorig_core::{
+    CameraInfo, ColorLabel, ImageId, ImageRecord, Orientation, Rating, ShootingData,
+};
 
 use super::info::Described;
 use crate::histogram::Histogram;

@@ -15,7 +15,7 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
 ## Building on a shared machine
 - Several agents build at once, each in its own worktree with its own `target/` (cargo's
   default). Don't share a target dir between worktrees: cargo names workspace-crate artifacts
-  relative to the workspace root, so worktrees overwrite each other's `cull-*` libraries.
+  relative to the workspace root, so worktrees overwrite each other's `photorig-*` libraries.
 - `.cargo/config.toml` caps jobs. Build and test only the crates you touch: `cargo build -p
   <crate>`, `cargo test -p <crate>`. Never `--workspace` and never `cargo clean`.
 - No CI exists. Your local build and tests are the gate.
@@ -30,7 +30,7 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
   `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/502c90e/`: start from `examples/`, the examples
   `README.md` and `crates/rune/README.md`.
 - Rune apps render headless to PNG (`-- --snap out.png`); use that to check UI work.
-- `cull-app` starts on the last opened folder, or empty. For made-up sample photos pass
+- `photorig-app` starts on the last opened folder, or empty. For made-up sample photos pass
   `--synthetic N` (`--scene` and `--bench` bring 10,000 themselves). Give snapshots a temp
   `--config <dir>`, so they don't pick up your own settings.
 

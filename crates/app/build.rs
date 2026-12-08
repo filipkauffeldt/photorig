@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-const EXECUTABLE_ICON: &str = "../../assets/icon/cull.ico";
+const EXECUTABLE_ICON: &str = "../../assets/icon/photorig.ico";
 const EXECUTABLE_ICON_RESOURCE_ID: &str = "1";
-const PRODUCT_NAME: &str = "Cull";
+const PRODUCT_NAME: &str = "PhotoRig";
 const UNKNOWN_COMMIT: &str = "unknown";
 
 fn main() -> std::io::Result<()> {
@@ -18,7 +18,7 @@ fn main() -> std::io::Result<()> {
 
 fn embed_the_git_commit() {
     let commit = git_output(&["rev-parse", "--short", "HEAD"]).unwrap_or(UNKNOWN_COMMIT.into());
-    println!("cargo::rustc-env=CULL_GIT_COMMIT={commit}");
+    println!("cargo::rustc-env=PHOTORIG_GIT_COMMIT={commit}");
     for watched in files_that_change_with_the_commit() {
         println!("cargo::rerun-if-changed={}", watched.display());
     }

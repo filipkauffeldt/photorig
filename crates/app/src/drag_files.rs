@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 use rune::{DragItem, DragOperation};
 
 pub(crate) fn drag_item_carrying(photos: &[&ImageRecord]) -> Option<DragItem> {
@@ -27,7 +27,7 @@ fn files_that_belong_to(record: &ImageRecord) -> Vec<PathBuf> {
         .collect();
     let sidecars = photo_files
         .iter()
-        .map(|file| cull_meta::sidecar_path_for(file));
+        .map(|file| photorig_meta::sidecar_path_for(file));
     photo_files
         .iter()
         .map(|file| file.to_path_buf())

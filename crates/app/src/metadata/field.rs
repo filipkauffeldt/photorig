@@ -1,7 +1,7 @@
-use cull_core::MetadataFields;
-use cull_meta::{FieldValue, fields};
+use photorig_core::MetadataFields;
+use photorig_meta::{FieldValue, fields};
 
-pub(crate) use cull_meta::FieldName as Field;
+pub(crate) use photorig_meta::FieldName as Field;
 
 const MOST_URGENT: u8 = 1;
 const LEAST_URGENT: u8 = 8;

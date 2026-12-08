@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use cull_core::{Action, Keymap};
+use photorig_core::{Action, Keymap};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Tx};
 
 pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool {

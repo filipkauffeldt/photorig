@@ -1,8 +1,8 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use cull_core::IngestEvent;
-use cull_ingest::{Card, CardWatcher, watch_cards};
+use photorig_core::IngestEvent;
+use photorig_ingest::{Card, CardWatcher, watch_cards};
 
 use super::inbox::{IngestMessage, Post};
 use super::media::media_mounted_at;

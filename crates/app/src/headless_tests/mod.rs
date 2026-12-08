@@ -98,7 +98,7 @@ fn launch_with_config(options: Options, config: TempDir) -> Harness {
 
 fn launch_in_a_window(options: Options, config: TempDir, window: (f32, f32)) -> Harness {
     memory::keep_freed_pictures_out_of_allocator_arenas();
-    cull_transfer::keychain::use_in_memory_store();
+    photorig_transfer::keychain::use_in_memory_store();
     let options = Options {
         config_directory: Some(config.path().to_owned()),
         ..options

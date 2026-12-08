@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
-use cull_core::Orientation;
-use cull_preview::{Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient};
+use photorig_core::Orientation;
+use photorig_preview::{
+    Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient,
+};
 
 use crate::error::AppError;
 use crate::facts::{is_jpeg, jpeg_exif};
@@ -224,7 +226,7 @@ fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
     items
 }
 
-fn preview_error(path: &Path, source: cull_preview::Error) -> AppError {
+fn preview_error(path: &Path, source: photorig_preview::Error) -> AppError {
     AppError::Preview {
         path: path.to_owned(),
         source,
@@ -241,7 +243,7 @@ fn decode_jpeg_file(path: &Path, longest_edge: Option<u32>) -> Result<RgbaImage,
     Ok(orient(stored, orientation))
 }
 
-fn read_screen_preview(path: &Path) -> cull_preview::Result<Option<RgbaImage>> {
+fn read_screen_preview(path: &Path) -> photorig_preview::Result<Option<RgbaImage>> {
     let mut file = RawFile::open(path)?;
     let medium = *preview_of(&file.info, PREVIEW_EDGE)?;
     if file.info.full_jpeg() == Some(&medium) {
@@ -250,18 +252,18 @@ fn read_screen_preview(path: &Path) -> cull_preview::Result<Option<RgbaImage>> {
     decode_upright(&mut file, &medium).map(Some)
 }
 
-fn read_full_preview(path: &Path) -> cull_preview::Result<RgbaImage> {
+fn read_full_preview(path: &Path) -> photorig_preview::Result<RgbaImage> {
     let mut file = RawFile::open(path)?;
     let full = *preview_of(&file.info, u32::MAX)?;
     decode_upright(&mut file, &full)
 }
 
-fn preview_of(info: &RawInfo, longest_edge: u32) -> cull_preview::Result<&Preview> {
+fn preview_of(info: &RawInfo, longest_edge: u32) -> photorig_preview::Result<&Preview> {
     info.preview_for(longest_edge)
-        .ok_or(cull_preview::Error::NoPreview)
+        .ok_or(photorig_preview::Error::NoPreview)
 }
 
-fn decode_upright(file: &mut RawFile, preview: &Preview) -> cull_preview::Result<RgbaImage> {
+fn decode_upright(file: &mut RawFile, preview: &Preview) -> photorig_preview::Result<RgbaImage> {
     let bytes = file.read(preview)?;
     let stored = preview.decode(&bytes, None)?;
     Ok(orient(stored, file.info.orientation))

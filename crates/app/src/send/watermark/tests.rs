@@ -244,6 +244,6 @@ fn measures_the_cost_on_a_24_megapixel_photo() {
     );
     timed("text at 20%", &text);
     let encoding = std::time::Instant::now();
-    cull_preview::encode_jpeg(&photo, 90).unwrap();
+    photorig_preview::encode_jpeg(&photo, 90).unwrap();
     println!("JPEG encode of the same photo: {:?}", encoding.elapsed());
 }

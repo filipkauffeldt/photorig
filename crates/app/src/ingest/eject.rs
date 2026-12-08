@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use cull_core::path::drive_designator;
+use photorig_core::path::drive_designator;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum EjectError {
@@ -256,7 +256,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_tool_that_is_not_installed_is_skipped_and_the_next_plan_runs() {
-        let missing = vec![step("cull-no-such-tool", ["x"], true)];
+        let missing = vec![step("photorig-no-such-tool", ["x"], true)];
         let works = vec![step("true", [], true)];
 
         assert!(run_until_one_plan_works(vec![missing, works]).is_ok());
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn with_no_tool_at_all_the_eject_says_so() {
-        let missing = vec![step("cull-no-such-tool", ["x"], true)];
+        let missing = vec![step("photorig-no-such-tool", ["x"], true)];
 
         assert!(matches!(
             run_until_one_plan_works(vec![missing]),

@@ -1,4 +1,4 @@
-use cull_core::Action;
+use photorig_core::Action;
 use rune::{El, col, row, spacer, text};
 use rune_kit::Keybind;
 

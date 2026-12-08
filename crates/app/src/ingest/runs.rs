@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use cull_core::{CardId, FileTiming};
+use photorig_core::{CardId, FileTiming};
 
 use super::media::Media;
 use crate::problem::Problem;

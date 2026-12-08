@@ -1,4 +1,4 @@
-use cull_preview::{FocusArea, FocusPoints};
+use photorig_preview::{FocusArea, FocusPoints};
 use rune::{Cursor, WheelEvent};
 use tempfile::TempDir;
 
