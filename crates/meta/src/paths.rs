@@ -31,10 +31,32 @@ const UPPERCASE_SIDECAR_EXTENSION: &str = "XMP";
 pub fn sidecar_path_for(path: &Path) -> PathBuf {
     let sidecar = path.with_extension(SIDECAR_EXTENSION);
     let uppercase = path.with_extension(UPPERCASE_SIDECAR_EXTENSION);
-    match !sidecar.is_file() && uppercase.is_file() {
-        true => uppercase,
-        false => sidecar,
+    match (sidecar.is_file(), uppercase.is_file()) {
+        (true, true) => spelled_as_on_disk(sidecar),
+        (false, true) => uppercase,
+        (_, false) => sidecar,
     }
+}
+
+fn spelled_as_on_disk(path: PathBuf) -> PathBuf {
+    let Ok(resolved) = photorig_core::path::canonicalize(&path) else {
+        return path;
+    };
+    match resolved.file_name() {
+        Some(name_on_disk) if is_same_name_in_another_case(&path, name_on_disk) => {
+            path.with_file_name(name_on_disk)
+        }
+        _ => path,
+    }
+}
+
+fn is_same_name_in_another_case(path: &Path, name_on_disk: &std::ffi::OsStr) -> bool {
+    let is_symlink = path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_symlink());
+    path.file_name()
+        .is_some_and(|asked_name| asked_name.eq_ignore_ascii_case(name_on_disk))
+        && !is_symlink
 }
 
 pub fn metadata_target(path: &Path) -> MetadataTarget {
@@ -69,13 +91,7 @@ mod tests {
         let raw = folder.path().join("ND5_0836.NEF");
         std::fs::write(folder.path().join("ND5_0836.XMP"), "<x:xmpmeta/>").unwrap();
 
-        let found = sidecar_path_for(&raw);
-
-        assert!(found.is_file());
-        assert_eq!(
-            found.file_name().unwrap().to_string_lossy().to_lowercase(),
-            "nd5_0836.xmp"
-        );
+        assert_eq!(sidecar_path_for(&raw), folder.path().join("ND5_0836.XMP"));
     }
 
     #[test]
