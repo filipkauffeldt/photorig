@@ -14,11 +14,7 @@ fn exiftool_is_installed() -> bool {
 }
 
 fn sample_nef_directory() -> Option<PathBuf> {
-    std::env::var_os("PHOTORIG_SAMPLES")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join("ee-samples").join("nef"))
-        })
+    std::env::var_os("PHOTORIG_SAMPLES").map(PathBuf::from)
 }
 
 fn first_sample_nef(directory: &Path) -> Option<PathBuf> {

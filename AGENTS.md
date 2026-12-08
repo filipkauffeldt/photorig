@@ -21,7 +21,9 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
 - No CI exists. Your local build and tests are the gate.
 
 ## Test data
-- Sample NEFs (Nikon Z 6): `~/ee-samples/nef/`. Treat as read-only; copy before writing.
+- Sample photos are found through environment variables, never through paths in the repo:
+  `PHOTORIG_SAMPLES` (Nikon Z 6 NEFs) and `PHOTORIG_RAW_SAMPLES` (other raw formats). Tests that
+  need them skip when unset. Treat them as read-only; copy before writing.
 - Put temporary output under your crate's `target`-free temp dirs (e.g. `tempfile`), never in
   the repo.
 

@@ -4,11 +4,7 @@ use photorig_core::Rating;
 use photorig_preview::{PreviewFormat, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
 
 fn sample_directory() -> Option<PathBuf> {
-    std::env::var_os("PHOTORIG_SAMPLES")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join("ee-samples").join("nef"))
-        })
+    std::env::var_os("PHOTORIG_SAMPLES").map(PathBuf::from)
 }
 
 fn is_nef(path: &Path) -> bool {

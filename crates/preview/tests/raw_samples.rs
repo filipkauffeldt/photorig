@@ -171,17 +171,8 @@ const KNOWN_SAMPLES: [KnownSample; 24] = [
 ];
 
 fn raw_sample_directory() -> Option<PathBuf> {
-    if let Some(directory) = std::env::var_os("PHOTORIG_RAW_SAMPLES").map(PathBuf::from) {
-        return directory.is_dir().then_some(directory);
-    }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    [
-        ".cache/photorig/raw-samples",
-        ".cache/culling-experiment/raw-samples",
-    ]
-    .into_iter()
-    .map(|relative| home.join(relative))
-    .find(|directory| directory.is_dir())
+    let directory = PathBuf::from(std::env::var_os("PHOTORIG_RAW_SAMPLES")?);
+    directory.is_dir().then_some(directory)
 }
 
 fn present_samples() -> Vec<(PathBuf, &'static KnownSample)> {
