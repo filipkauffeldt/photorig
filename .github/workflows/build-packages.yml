@@ -1,0 +1,238 @@
+name: Build packages
+
+# Builds an installable package per OS and smoke-tests the packaged app. The Package workflow
+# calls it for pull requests and pushes to main, and the Release workflow calls it for a release.
+# Which token permissions the jobs get is up to the caller.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version of the packages, for example 0.3.0 or 0.0.0-dev.gabc1234
+        type: string
+        required: true
+      release-tag:
+        description: When set, each job uploads its files to the draft release with this tag
+        type: string
+        required: false
+        default: ''
+
+env:
+  PHOTORIG_VERSION: ${{ inputs.version }}
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  macos:
+    name: macOS (arm64, dmg)
+    # Apple Silicon.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release-tag }}
+      - name: Install CMake and NASM
+        run: brew install cmake nasm
+      # Before the version is stamped, so the cache key changes only with the dependencies.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-packages
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - name: Write the version into Cargo.toml
+        run: packaging/stamp-version.sh "$PHOTORIG_VERSION"
+      - name: Build the app
+        run: cargo build -p photorig-app --release --locked
+      - name: Build the dmg
+        # signingIdentity "-" in crates/app/Cargo.toml signs the app and the dmg ad hoc, which
+        # Apple Silicon requires. No Developer ID, so no notarization.
+        run: |
+          cargo packager -p photorig-app --release --formats dmg
+          mkdir dist
+          mv "target/release/PhotoRig_${PHOTORIG_VERSION}_aarch64.dmg" "dist/photorig-$PHOTORIG_VERSION-mac-arm64.dmg"
+      - name: Install the app from the dmg
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "dist/photorig-$PHOTORIG_VERSION-mac-arm64.dmg"
+          mkdir "$RUNNER_TEMP/Applications"
+          cp -R "$RUNNER_TEMP/dmg/PhotoRig.app" "$RUNNER_TEMP/Applications/"
+          test -L "$RUNNER_TEMP/dmg/Applications"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+      - name: Check the ad-hoc signature
+        run: |
+          app="$RUNNER_TEMP/Applications/PhotoRig.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | tee signature.txt
+          grep -q "Signature=adhoc" signature.txt
+      - name: Check the version and the licence
+        run: |
+          app="$RUNNER_TEMP/Applications/PhotoRig.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$PHOTORIG_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = app.photorig.PhotoRig
+          grep -qaF "$PHOTORIG_VERSION" "$app/Contents/MacOS/photorig"
+          cmp LICENSE "$app/Contents/Resources/LICENSE"
+      - name: Smoke test the installed app
+        run: packaging/smoke-test.sh "$RUNNER_TEMP/Applications/PhotoRig.app/Contents/MacOS/photorig"
+      - name: Package sizes
+        run: ls -lh dist
+      - name: Upload to the draft release
+        if: inputs.release-tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
+        run: gh release upload "$TAG" dist/*.dmg --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v7
+        if: inputs.release-tag == ''
+        with:
+          name: photorig-macos-arm64-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x64, installer)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release-tag }}
+      # CMake is on the runner already.
+      - uses: ilammy/setup-nasm@v1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-packages
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - name: Write the version into Cargo.toml
+        run: packaging/stamp-version.sh "$PHOTORIG_VERSION"
+      - name: Build the app
+        run: cargo build -p photorig-app --release --locked
+      - name: Build the installer
+        # cargo-packager downloads NSIS itself. NSIS takes a prerelease version: the
+        # four-number file version it needs is made from the first three numbers, 0.0.0.0 for
+        # a dev build, and the full version goes into the strings and the uninstall entry.
+        run: |
+          cargo packager -p photorig-app --release --formats nsis
+          mkdir dist
+          mv "target/release/photorig_${PHOTORIG_VERSION}_x64-setup.exe" "dist/photorig-$PHOTORIG_VERSION-win-x64.exe"
+      - name: Install the app
+        # /S installs silently, for the current user, into %LOCALAPPDATA%\PhotoRig.
+        run: MSYS_NO_PATHCONV=1 "dist/photorig-$PHOTORIG_VERSION-win-x64.exe" /S
+      - name: Check the version and the licence
+        run: |
+          installed="$LOCALAPPDATA/PhotoRig"
+          grep -qaF "$PHOTORIG_VERSION" "$installed/photorig.exe"
+          cmp LICENSE "$installed/LICENSE"
+          reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\PhotoRig' //v DisplayVersion | grep -F "$PHOTORIG_VERSION"
+      - name: Smoke test the installed app
+        run: packaging/smoke-test.sh "$LOCALAPPDATA/PhotoRig/photorig.exe"
+      - name: Package sizes
+        run: ls -lh dist
+      - name: Upload to the draft release
+        if: inputs.release-tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
+        run: gh release upload "$TAG" dist/*.exe --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v7
+        if: inputs.release-tag == ''
+        with:
+          name: photorig-windows-x64-installer
+          path: dist/*.exe
+          if-no-files-found: error
+
+  linux:
+    name: Linux (x64, rpm and AppImage)
+    # Not ubuntu-latest: the packages need the glibc they were built against or newer, and an
+    # LTS from 2024 keeps them running on the distributions most people still use.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release-tag }}
+      - name: Install build tools, Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake nasm libxkbcommon-dev libwayland-dev \
+            rpm xvfb xauth mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 imagemagick
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-packages
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8,cargo-generate-rpm@0.21.1
+      - name: Write the version into Cargo.toml
+        run: packaging/stamp-version.sh "$PHOTORIG_VERSION"
+      - name: Build the app
+        run: cargo build -p photorig-app --release --locked
+      - name: Fetch the AppImage launcher
+        # cargo-packager saves the AppRun it copies into the AppImage as mode 0764, which
+        # appimagetool refuses because other users could not start the AppImage. It downloads
+        # only what is missing from its cache, so this fetches the same file first, as 0755.
+        run: |
+          tools="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$tools"
+          curl -fsSL -o "$tools/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$tools/AppRun-x86_64"
+      - name: Build the AppImage and the rpm
+        # cargo-packager cannot build an rpm. An rpm version cannot hold a hyphen; a tilde sorts
+        # a prerelease before its release, as the hyphen does in semver.
+        run: |
+          cargo packager -p photorig-app --release --formats appimage
+          rpm_version=$(echo "$PHOTORIG_VERSION" | tr - '~')
+          cargo generate-rpm -p crates/app --set-metadata "version = \"$rpm_version\""
+          mkdir dist
+          mv "target/release/photorig_${PHOTORIG_VERSION}_x86_64.AppImage" "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage"
+          mv "target/generate-rpm/photorig-$rpm_version-1.x86_64.rpm" "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm"
+      - name: Check the packages
+        run: |
+          test -x "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage"
+          grep -qaF "$PHOTORIG_VERSION" target/release/photorig
+          rpm -qip "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm"
+          rpm -qRp "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm"
+          rpm -qlp "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm" | tee rpm-files.txt
+          for file in /usr/bin/photorig /usr/share/applications/app.photorig.PhotoRig.desktop \
+              /usr/share/icons/hicolor/256x256/apps/photorig.png /usr/share/licenses/photorig/LICENSE; do
+            grep -qx "$file" rpm-files.txt
+          done
+          echo "Newest glibc symbol the app needs: $(objdump -T target/release/photorig | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)"
+      - name: Smoke test the AppImage under Xvfb
+        # Extracting instead of mounting needs no FUSE on the runner.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          SCREENSHOT: ${{ runner.temp }}/appimage.png
+        run: xvfb-run -a --server-args='-screen 0 1920x1080x24' packaging/smoke-test.sh "$PWD/dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage"
+      - name: Install the rpm on Fedora and smoke test it under Xvfb
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work -e PHOTORIG_VERSION fedora:latest bash -c '
+            dnf install -y --setopt=install_weak_deps=False "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm" \
+              xorg-x11-server-Xvfb xorg-x11-xauth mesa-vulkan-drivers vulkan-loader >/dev/null
+            rpm -q photorig
+            test -f /usr/share/licenses/photorig/LICENSE
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" packaging/smoke-test.sh photorig'
+      - name: Package sizes
+        run: ls -lh dist
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: photorig-linux-smoke-test-screen
+          path: ${{ runner.temp }}/appimage.png
+          if-no-files-found: ignore
+      - name: Upload to the draft release
+        if: inputs.release-tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
+        run: gh release upload "$TAG" dist/*.rpm dist/*.AppImage --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v7
+        if: inputs.release-tag == ''
+        with:
+          name: photorig-linux-x64-rpm-appimage
+          path: |
+            dist/*.rpm
+            dist/*.AppImage
+          if-no-files-found: error

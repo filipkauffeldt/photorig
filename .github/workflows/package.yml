@@ -1,0 +1,60 @@
+name: Package
+
+# Builds an installable package per OS and smoke-tests the packaged app. The packages are workflow
+# artifacts only: nothing is released or tagged. The builds are test builds with the prerelease
+# version 0.0.0-dev.g<short commit sha>. Releases come from the Release workflow.
+# Only changes that can reach a package start this workflow: the website and the docs never do.
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'assets/**'
+      - 'packaging/**'
+      - 'LICENSE'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.github/workflows/package.yml'
+      - '.github/workflows/build-packages.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'assets/**'
+      - 'packaging/**'
+      - 'LICENSE'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.github/workflows/package.yml'
+      - '.github/workflows/build-packages.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # The g keeps the last part from being all digits, which semver only allows without a
+      # leading zero. Actions has no function to cut the sha, so the shell does it.
+      - id: version
+        run: echo "version=0.0.0-dev.g${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: version
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
