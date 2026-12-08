@@ -3,6 +3,34 @@
 Fast photo ingest, culling, IPTC metadata, and wire delivery ([photorig.app](https://photorig.app)),
 built in Rust on [Rune](https://github.com/anomalyco/rune). See [PLAN.md](PLAN.md).
 
+## Install
+
+Download PhotoRig from [GitHub Releases](https://github.com/filipkauffeldt/photorig/releases/latest):
+the dmg for macOS (Apple Silicon), the installer for Windows (x64), the AppImage or the rpm for
+Linux (x64). The apps are not signed with a certificate Windows or macOS trusts:
+
+- Windows: SmartScreen says "Windows protected your PC". Choose **More info**, then **Run
+  anyway**.
+- macOS: the first launch is blocked. Open **System Settings → Privacy & Security** and choose
+  **Open Anyway**.
+
+### Verify a download
+
+Every release is signed with this [minisign](https://jedisct1.github.io/minisign/) key:
+
+```
+RWRvQ1SYwUckMEkl+xlzoHfEKhOyss4Bzw62z28ErfbS0bjaP8993IQZ
+```
+
+Download `SHA256SUMS` and `SHA256SUMS.minisig` next to your package, then:
+
+```sh
+minisign -Vm SHA256SUMS -P RWRvQ1SYwUckMEkl+xlzoHfEKhOyss4Bzw62z28ErfbS0bjaP8993IQZ
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+On macOS, use `shasum -a 256 -c --ignore-missing SHA256SUMS`.
+
 ## Building
 
 The app decodes JPEGs with libjpeg-turbo by default. Building it needs CMake and NASM next to
