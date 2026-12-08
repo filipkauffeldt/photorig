@@ -17,6 +17,7 @@ mod filter_keys;
 mod filters;
 mod find_replace;
 mod folder_nesting;
+mod folder_paths;
 mod folder_state;
 mod folder_switcher;
 mod folders;

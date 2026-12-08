@@ -318,7 +318,7 @@ fn a_raw_and_its_jpeg_open_as_one_cell_whatever_the_case_of_the_extension() {
         assert_eq!(app.visible_names(), ["ND5_0829.NEF"], "{jpeg_name}");
         assert_eq!(
             app.state().records[0].companion,
-            Some(folder.path().join(jpeg_name)),
+            Some(canonical_of(&folder).join(jpeg_name)),
             "{jpeg_name}"
         );
     }

@@ -516,10 +516,11 @@ impl State {
         missing: Vec<PathBuf>,
         transaction: &mut Tx,
     ) -> Result<(), AppError> {
-        let items: Arc<[Item]> = library::items_in_folder(path)?.into();
+        let folder = canonical(path);
+        let items: Arc<[Item]> = library::items_in_folder(&folder)?.into();
         self.show_photos(
             &items,
-            Folder::at(path).missing_from_it(missing),
+            Folder::at(&folder).missing_from_it(missing),
             transaction,
         );
         Ok(())
