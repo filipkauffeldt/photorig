@@ -151,6 +151,7 @@ fn folder_allows_writes(_folder: &Path) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;

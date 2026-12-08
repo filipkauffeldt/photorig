@@ -44,6 +44,7 @@ impl Run {
             .collect()
     }
 
+    #[cfg(unix)]
     fn failed_files(&self) -> Vec<(String, String)> {
         self.events
             .iter()
