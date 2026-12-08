@@ -1,5 +1,5 @@
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub(crate) const COMMIT: &str = env!("CULL_GIT_COMMIT");
+pub(crate) const COMMIT: &str = env!("PHOTORIG_GIT_COMMIT");
 
 pub(crate) fn version_with_commit() -> String {
     format!("{VERSION} · {COMMIT}")

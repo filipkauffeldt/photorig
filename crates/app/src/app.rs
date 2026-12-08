@@ -18,11 +18,7 @@ use crate::voice_memo::Speaker;
 use crate::{scenes, theme, view};
 
 pub(crate) const WINDOW: (f32, f32) = (1440.0, 900.0);
-const WINDOW_TITLE: &str = if cfg!(debug_assertions) {
-    "Culling Experiment"
-} else {
-    "Cull"
-};
+const WINDOW_TITLE: &str = "PhotoRig";
 const SYNTHETIC_FOLDER: &str = "2026-12-01 Match day";
 
 pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
@@ -106,12 +102,12 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     state
 }
 
-fn load_upload_presets(config: &ConfigFiles) -> cull_transfer::PresetFile {
+fn load_upload_presets(config: &ConfigFiles) -> photorig_transfer::PresetFile {
     match config.load_upload_presets() {
         Ok(presets) => presets,
         Err(error) => {
             eprintln!("upload presets: {error}");
-            cull_transfer::PresetFile::default()
+            photorig_transfer::PresetFile::default()
         }
     }
 }
@@ -161,7 +157,7 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
         .unwrap_or_default();
     config.writable = writable;
     if options.config_directory.is_none() {
-        config.ingest_ledger = cull_ingest::default_ledger_path();
+        config.ingest_ledger = photorig_ingest::default_ledger_path();
     }
     if let Some(settings) = &options.settings {
         config.settings = Some(settings.clone());

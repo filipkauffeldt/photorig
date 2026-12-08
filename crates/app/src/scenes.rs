@@ -3,14 +3,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 
-use cull_core::{Action, CardId, ColorLabel, Rating};
-use cull_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
-use cull_meta::{
+use photorig_core::{Action, CardId, ColorLabel, Rating};
+use photorig_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
+use photorig_meta::{
     CodeReplacementSet, Crop, FieldMode, FieldName, MetadataTemplate, TemplateEntry, TemplateLabel,
     TemplateValue, parse_code_replacement_file,
 };
-use cull_preview::{FocusArea, FocusPoints};
-use cull_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
+use photorig_preview::{FocusArea, FocusPoints};
+use photorig_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
 use crate::info_rows::InfoRow;
@@ -798,7 +798,7 @@ fn show_upload_dialog(state: &mut State) {
     state.select_several(vec![0, 2, 3]);
     state.open_upload_dialog();
     let options = crate::send::SendOptions {
-        if_exists: cull_transfer::IfExists::RenameUniquely,
+        if_exists: photorig_transfer::IfExists::RenameUniquely,
         transmit: crate::send::Transmit::SavedAsJpeg,
         jpeg_quality: 85,
         size_limit_megabytes: Some(2.0),
@@ -924,7 +924,7 @@ fn afternoon_of_the_seventh(minute: u32) -> DateTime<Utc> {
 fn show_crash_notice(state: &mut State) {
     mark_the_first_photos(state);
     state.show_unannounced_crash(
-        "Cull crash log\nMessage: index out of bounds\nLocation: crates/app/src/state/grid.rs:88:9"
+        "PhotoRig crash log\nMessage: index out of bounds\nLocation: crates/app/src/state/grid.rs:88:9"
             .to_owned(),
     );
 }
@@ -1022,7 +1022,7 @@ fn show_clipped_highlights(state: &mut State) {
             }
         })
         .collect();
-    let picture = cull_preview::RgbaImage {
+    let picture = photorig_preview::RgbaImage {
         width: 400,
         height: 100,
         pixels: blown_sky,

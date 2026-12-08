@@ -37,7 +37,7 @@ pub(crate) fn render(diagnostics: &Diagnostics, private_words: &[String]) -> Str
 
 fn system_section(diagnostics: &Diagnostics) -> String {
     format!(
-        "Cull {} ({})\nOS: {}\nArchitecture: {}\nWindow: {} x {} at scale {}",
+        "PhotoRig {} ({})\nOS: {}\nArchitecture: {}\nWindow: {} x {} at scale {}",
         diagnostics.version,
         diagnostics.commit,
         diagnostics.operating_system,
@@ -111,7 +111,7 @@ mod tests {
                 Problem::new("Upload failed", "a.jpg: login refused"),
                 Problem::new("Settings error", "Settings error"),
             ],
-            crash_log: Some("Cull crash log\nMessage: boom\n".into()),
+            crash_log: Some("PhotoRig crash log\nMessage: boom\n".into()),
         }
     }
 
@@ -120,7 +120,7 @@ mod tests {
         let text = render(&a_report(), &[]);
 
         for expected in [
-            "Cull 0.0.1 (40ae014)",
+            "PhotoRig 0.0.1 (40ae014)",
             "OS: linux 6.8",
             "Architecture: x86_64",
             "Window: 1440 x 900 at scale 1.5",
@@ -130,7 +130,7 @@ mod tests {
             "Running uploads: 2",
             "- Upload failed: a.jpg: login refused",
             "- Settings error\n",
-            "Last crash\nCull crash log\nMessage: boom",
+            "Last crash\nPhotoRig crash log\nMessage: boom",
         ] {
             assert!(text.contains(expected), "{expected:?} missing from\n{text}");
         }

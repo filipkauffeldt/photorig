@@ -68,7 +68,7 @@ fn play_to_the_end(
 
 fn open_output(clip: &PcmClip, speaker: Speaker) -> Result<AudioOutput, PlaybackError> {
     let spec = AudioOutputSpec::new(SampleFormat::I16, clip.sample_rate, clip.channels)
-        .app_name("Culling Experiment")
+        .app_name("PhotoRig")
         .stream_name("Voice memo");
     let output = match speaker {
         Speaker::Device => AudioOutput::open(spec)?,

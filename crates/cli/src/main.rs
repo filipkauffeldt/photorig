@@ -6,7 +6,7 @@ mod upload;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "cull", about = "Culling experiment CLI")]
+#[command(name = "photorig-cli", about = "PhotoRig CLI")]
 enum Cmd {
     Preview(preview::Args),
     Meta(meta::Args),
