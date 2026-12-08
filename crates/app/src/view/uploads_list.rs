@@ -1,4 +1,4 @@
-use cull_transfer::JobId;
+use photorig_transfer::JobId;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 

@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cull_core::Rating;
+use photorig_core::Rating;
 use rune::WheelEvent;
 
 use super::*;
@@ -34,11 +34,11 @@ fn photo_name(number: usize) -> String {
 }
 
 fn rate_on_disk(folder: &Path, number: usize, stars: u8) {
-    let rated = cull_meta::PhotoMetadata {
+    let rated = photorig_meta::PhotoMetadata {
         rating: Rating(stars),
-        ..cull_meta::PhotoMetadata::default()
+        ..photorig_meta::PhotoMetadata::default()
     };
-    cull_meta::write_photo_metadata(&folder.join(photo_name(number)), &rated).unwrap();
+    photorig_meta::write_photo_metadata(&folder.join(photo_name(number)), &rated).unwrap();
 }
 
 fn small_folder() -> TempDir {

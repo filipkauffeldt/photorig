@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use cull_core::MetadataFields;
+use photorig_core::MetadataFields;
 
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
@@ -187,7 +187,7 @@ fn part_path_for(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cull_core::{ColorLabel, Orientation, Rating};
+    use photorig_core::{ColorLabel, Orientation, Rating};
 
     fn sample_metadata() -> PhotoMetadata {
         PhotoMetadata {
@@ -228,7 +228,7 @@ mod tests {
     }
 
     fn copy_sample_nef(target: &Path) -> Option<()> {
-        let sample_directory = std::env::var_os("CULL_SAMPLES")
+        let sample_directory = std::env::var_os("PHOTORIG_SAMPLES")
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 std::env::var_os("HOME").map(|home| {

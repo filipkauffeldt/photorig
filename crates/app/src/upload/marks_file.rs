@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 use chrono::{DateTime, Utc};
-use cull_core::path::display_path;
+use photorig_core::path::display_path;
 
 pub(crate) const KEPT_UPLOAD_MARKS: usize = 100_000;
 

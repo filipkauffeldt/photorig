@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 
 #[derive(Debug, Clone, Copy)]
 pub struct FileForMetadata<'a> {

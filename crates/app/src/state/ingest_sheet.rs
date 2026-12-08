@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::CardId;
-use cull_ingest::{Card, CardSurvey, survey_card};
+use photorig_core::CardId;
+use photorig_ingest::{Card, CardSurvey, survey_card};
 use rune::{TextEdit, Tx};
 
 use super::{DialogPlace, Overlay, State, ViewMode, canonical, titled};
@@ -163,7 +163,7 @@ impl State {
         let post = self.ingest.inbox.post();
         let detect_cards = std::thread::Builder::new()
             .name("card-detect".into())
-            .spawn(move || match cull_ingest::detect_cards() {
+            .spawn(move || match photorig_ingest::detect_cards() {
                 Ok(cards) => {
                     for card in cards {
                         post.send(IngestMessage::VolumeAppeared {
@@ -359,7 +359,7 @@ fn resolved_as_far_as_it_exists(folder: &Path) -> PathBuf {
     folder
         .ancestors()
         .find_map(|ancestor| {
-            let real = cull_core::path::canonicalize(ancestor).ok()?;
+            let real = photorig_core::path::canonicalize(ancestor).ok()?;
             Some(real.join(folder.strip_prefix(ancestor).ok()?))
         })
         .unwrap_or_else(|| folder.to_owned())

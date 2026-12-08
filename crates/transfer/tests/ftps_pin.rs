@@ -8,7 +8,7 @@ use sha2::{Digest as _, Sha256};
 use suppaftp::rustls::pki_types::PrivateKeyDer;
 use suppaftp::rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use cull_transfer::{
+use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, TrustProblem,
     UploadEvent, UploadJob, UploadQueue, ftps_certificate_fingerprint, ftps_server_identity,
     test_connection,

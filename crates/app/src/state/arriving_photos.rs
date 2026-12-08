@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::{CardId, ImageId, ImageRecord};
+use photorig_core::{CardId, ImageId, ImageRecord};
 use rune::Tx;
 
 use super::{Placeholder, State, unculled_record};

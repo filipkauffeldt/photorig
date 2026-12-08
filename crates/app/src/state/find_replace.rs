@@ -1,4 +1,4 @@
-use cull_core::MetadataFields;
+use photorig_core::MetadataFields;
 use rune::{TextEdit, Tx};
 
 use super::metadata_commands::counted;
@@ -199,7 +199,7 @@ impl State {
 
     fn write_found_text(
         &mut self,
-        writes: Vec<(cull_core::ImageId, MetadataFields)>,
+        writes: Vec<(photorig_core::ImageId, MetadataFields)>,
     ) -> Option<crate::metadata::StepId> {
         let written = self.metadata.write(writes)?;
         self.refresh_inspector();
@@ -360,7 +360,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::Action;
+    use photorig_core::Action;
 
     use super::*;
     use crate::state::tests::five_column_state;

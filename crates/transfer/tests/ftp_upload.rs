@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cull_transfer::{
+use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent,
     UploadJob, UploadQueue,
 };
@@ -466,7 +466,7 @@ fn count_events_matching(
 }
 
 fn upload_source_file(directory: &Path) -> PathBuf {
-    let samples_directory = std::env::var("CULL_SAMPLES")
+    let samples_directory = std::env::var("PHOTORIG_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
             let home = std::env::var("HOME").unwrap_or_default();
@@ -955,7 +955,7 @@ fn testing_an_empty_remote_directory_succeeds() {
     let (address, _) = ScriptedFtpServer::spawn(temp.path(), ServerBehavior::default());
 
     let result =
-        cull_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5));
+        photorig_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5));
 
     assert!(result.is_ok(), "{result:?}");
 }
@@ -967,7 +967,7 @@ fn testing_a_connection_lists_over_a_data_channel_without_sending_a_file() {
     let (address, shared) = ScriptedFtpServer::spawn(temp.path(), ServerBehavior::default());
 
     for remote_directory in ["", "/incoming", "/incoming/not-yet-there"] {
-        let result = cull_transfer::test_connection(
+        let result = photorig_transfer::test_connection(
             &ftp_destination(address, remote_directory),
             Duration::from_secs(5),
         );
@@ -998,9 +998,11 @@ fn testing_a_server_that_refuses_data_connections_fails_with_its_reason() {
         };
         let (address, _) = ScriptedFtpServer::spawn(temp.path(), behavior);
 
-        let failure =
-            cull_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5))
-                .unwrap_err();
+        let failure = photorig_transfer::test_connection(
+            &ftp_destination(address, ""),
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
 
         assert_eq!(
             failure.to_string(),
@@ -1036,7 +1038,7 @@ fn an_ftp_or_ftps_connection_to_an_ssh_port_says_to_choose_sftp() {
         };
 
         let failure =
-            cull_transfer::test_connection(&destination, Duration::from_secs(5)).unwrap_err();
+            photorig_transfer::test_connection(&destination, Duration::from_secs(5)).unwrap_err();
 
         assert_eq!(
             failure.to_string(),
@@ -1061,7 +1063,7 @@ fn a_server_that_greets_with_garbage_is_still_a_malformed_response() {
     });
 
     let failure =
-        cull_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5))
+        photorig_transfer::test_connection(&ftp_destination(address, ""), Duration::from_secs(5))
             .unwrap_err();
 
     assert!(

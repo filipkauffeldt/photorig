@@ -1,7 +1,7 @@
 use std::ops::Range;
 
-use cull_core::MetadataFields;
-use cull_meta::{FieldValue, fields};
+use photorig_core::MetadataFields;
+use photorig_meta::{FieldValue, fields};
 
 use super::field::Field;
 

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use cull_core::{ColorLabel, MetadataFields};
+use photorig_core::{ColorLabel, MetadataFields};
 use serde::{Deserialize, Serialize};
 
 use crate::codes::CodeReplacementSet;

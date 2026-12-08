@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use chrono::NaiveDateTime;
-use cull_core::{ImageId, ImageRecord};
-use cull_meta::{
+use photorig_core::{ImageId, ImageRecord};
+use photorig_meta::{
     CaptureTimeShift, MetaError, StoredCaptureDates, redo_capture_time_shift, shift_capture_time,
     undo_capture_time_shift,
 };
@@ -310,9 +310,9 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::NaiveDateTime;
-    use cull_core::Action;
-    use cull_meta::{read_photo_metadata, sidecar_capture_time};
-    use cull_preview::{RgbaImage, encode_jpeg};
+    use photorig_core::Action;
+    use photorig_meta::{read_photo_metadata, sidecar_capture_time};
+    use photorig_preview::{RgbaImage, encode_jpeg};
     use rune::{Mods, Tx};
 
     use super::*;
@@ -408,7 +408,7 @@ mod tests {
         }
         std::fs::write(
             folder.path().join("b.xmp"),
-            cull_meta::packet_for(&cull_meta::PhotoMetadata::default()),
+            photorig_meta::packet_for(&photorig_meta::PhotoMetadata::default()),
         )
         .unwrap();
         let untouched_sidecar = sidecar_text(folder.path(), "b");

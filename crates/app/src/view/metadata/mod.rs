@@ -9,7 +9,7 @@ mod marks_row;
 
 pub(super) use info::info_preview;
 
-use cull_core::{ImageId, MetadataFields};
+use photorig_core::{ImageId, MetadataFields};
 use rune::{El, ScrollSpec, col};
 
 use crate::metadata::{ALWAYS_SHOWN, Field, FoldedGroup, Shared, field_text, shared};

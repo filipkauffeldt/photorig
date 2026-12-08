@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
-use cull_core::ImageId;
+use photorig_core::ImageId;
 
 use crate::IngestError;
 use crate::card_job::{CardJob, CardOutcome};

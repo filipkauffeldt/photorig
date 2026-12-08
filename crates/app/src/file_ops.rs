@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 
 pub(crate) type TrashFiles = fn(&[PathBuf]) -> std::io::Result<()>;
 
@@ -47,7 +47,7 @@ pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
     paths.extend(record.voice_memo.clone());
     let mut sidecars = Vec::new();
     for path in &paths {
-        let sidecar = cull_meta::sidecar_path_for(path);
+        let sidecar = photorig_meta::sidecar_path_for(path);
         if !sidecars.contains(&sidecar) && sidecar.exists() {
             sidecars.push(sidecar);
         }

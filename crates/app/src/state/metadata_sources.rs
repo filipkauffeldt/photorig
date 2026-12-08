@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use cull_core::ImageId;
-use cull_meta::{FieldMode, MetadataTemplate, load_template};
+use photorig_core::ImageId;
+use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::State;

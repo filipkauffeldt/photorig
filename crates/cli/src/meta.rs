@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cull_core::{ColorLabel, MetadataFields, Rating};
-use cull_meta::{
+use photorig_core::{ColorLabel, MetadataFields, Rating};
+use photorig_meta::{
     CodeReplacementSet, ExpansionContext, FieldMode, FieldName, FieldValue, MetadataTemplate,
     PhotoMetadata, expand_codes_then_variables, fields, read_photo_metadata,
     write_photo_metadata_with_preserved_xmp,
@@ -150,7 +150,7 @@ fn apply_template(
             ..ExpansionContext::default()
         };
         let application =
-            cull_meta::apply_template(&template, &current.fields, &context, code_set.as_ref());
+            photorig_meta::apply_template(&template, &current.fields, &context, code_set.as_ref());
         let mut updated = current.clone();
         updated.fields = application.fields.clone();
         if let Some(rating) = application.rating {
@@ -181,10 +181,10 @@ fn apply_template(
 fn load_template_importing_in(
     path: &Path,
     mode: Option<TemplateMode>,
-) -> cull_meta::Result<MetadataTemplate> {
-    match mode.filter(|_| cull_meta::is_xmp_path(path)) {
-        Some(mode) => cull_meta::import_photomechanic_template(path, mode.field_mode()),
-        None => cull_meta::load_template(path),
+) -> photorig_meta::Result<MetadataTemplate> {
+    match mode.filter(|_| photorig_meta::is_xmp_path(path)) {
+        Some(mode) => photorig_meta::import_photomechanic_template(path, mode.field_mode()),
+        None => photorig_meta::load_template(path),
     }
 }
 
@@ -206,7 +206,7 @@ fn load_codes(paths: &[PathBuf]) -> Result<Option<CodeReplacementSet>> {
     let mut tables = Vec::new();
     for path in paths {
         tables.push(
-            cull_meta::load_code_replacement_file(path)
+            photorig_meta::load_code_replacement_file(path)
                 .with_context(|| format!("loading codes {}", path.display()))?,
         );
     }

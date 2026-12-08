@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cull_core::ImageRecord;
-use cull_meta::expand_variables;
+use photorig_core::ImageRecord;
+use photorig_meta::expand_variables;
 use rune::Tx;
 
 use super::{DialogPlace, RenameWindow, State, ViewMode};
@@ -426,7 +426,7 @@ fn counted(count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::Action;
+    use photorig_core::Action;
     use rune::{Mods, TextEdit};
 
     use super::*;

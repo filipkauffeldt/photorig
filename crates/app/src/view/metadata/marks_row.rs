@@ -1,4 +1,4 @@
-use cull_core::{Action, ColorLabel, ImageRecord, Rating};
+use photorig_core::{Action, ColorLabel, ImageRecord, Rating};
 use rune::{El, el, row, text};
 
 use super::super::marks::{LABELS, MOST_STARS, mark_button, tag_square};

@@ -1,5 +1,5 @@
-use cull_core::{MetadataFields, Rating};
-use cull_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
+use photorig_core::{MetadataFields, Rating};
+use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::{Key, Mods};
 use tempfile::TempDir;
 
@@ -244,7 +244,7 @@ pub(super) fn set_headline_and_city(app: &mut Harness, index: usize, headline: &
     app.settle();
 }
 
-pub(super) fn fields_of(app: &Harness, index: usize) -> cull_core::MetadataFields {
+pub(super) fn fields_of(app: &Harness, index: usize) -> photorig_core::MetadataFields {
     let photo = app.state().records[index].id;
     app.state().metadata.fields(photo).unwrap().clone()
 }
@@ -496,7 +496,7 @@ fn a_mode_left_in_the_settings_file_is_ignored_and_not_written_back() {
 #[test]
 fn a_photo_mechanic_xmp_template_replaces_every_field_it_sets_and_leaves_the_rest() {
     let mut app = synthetic(5);
-    let from_photo_mechanic = cull_meta::packet_for(&PhotoMetadata {
+    let from_photo_mechanic = photorig_meta::packet_for(&PhotoMetadata {
         fields: MetadataFields {
             city: Some("Dresden".into()),
             ..MetadataFields::default()
@@ -705,7 +705,7 @@ fn the_right_click_menu_uses_the_checked_fields_and_offers_templates() {
     set_headline_and_city(&mut app, 0, "Copied", "Leipzig");
     app.runtime.update(|state, _| {
         state.set_copy_fields(crate::settings::CopyFields::none());
-        state.toggle_copy_field(cull_meta::FieldName::Headline);
+        state.toggle_copy_field(photorig_meta::FieldName::Headline);
     });
 
     open_menu_on(&mut app, 0);
@@ -759,8 +759,8 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
     assert_eq!(app.selected().len(), 2);
     for index in app.selected() {
         let record = &app.state().records[index];
-        assert_eq!(record.rating, cull_core::Rating(4));
-        assert_eq!(record.label, Some(cull_core::ColorLabel::Red));
+        assert_eq!(record.rating, photorig_core::Rating(4));
+        assert_eq!(record.label, Some(photorig_core::ColorLabel::Red));
         assert!(!record.tagged);
     }
     let applied = app.state().records[app.selected()[0]].path.clone();
@@ -772,17 +772,20 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
             .unwrap()
             .contains("agency@example.com")
     );
-    assert_eq!(on_disk.rating, cull_core::Rating(4));
+    assert_eq!(on_disk.rating, photorig_core::Rating(4));
     assert_eq!(on_disk.fields.city.as_deref(), Some("Degerfors"));
 
     app.click_text("Undo");
 
     for index in app.selected() {
         let record = &app.state().records[index];
-        assert_eq!((record.rating, record.label), (cull_core::Rating(0), None));
+        assert_eq!(
+            (record.rating, record.label),
+            (photorig_core::Rating(0), None)
+        );
     }
     let restored = saved_on_disk(&mut app, &folder, &name);
     assert_eq!(restored.creator_contact_info, None);
-    assert_eq!(restored.rating, cull_core::Rating(0));
+    assert_eq!(restored.rating, photorig_core::Rating(0));
     assert_eq!(restored.fields.city, None);
 }

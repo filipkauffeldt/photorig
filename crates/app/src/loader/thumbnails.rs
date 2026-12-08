@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
-use cull_preview::{RgbaImage, decode_jpeg, orient};
+use photorig_preview::{RgbaImage, decode_jpeg, orient};
 use rune::Pixels;
 
 use super::previews::IngestPreview;
@@ -229,7 +229,7 @@ impl ThumbnailCache {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::Orientation;
+    use photorig_core::Orientation;
 
     use super::*;
     use crate::library::Item;
@@ -281,7 +281,7 @@ mod tests {
             voice_memo: None,
         });
         let preview = Item::Synthetic(0).thumbnail(640).unwrap();
-        let jpeg = cull_preview::encode_jpeg(&preview, 80).unwrap();
+        let jpeg = photorig_preview::encode_jpeg(&preview, 80).unwrap();
         loader.offer_preview(0, jpeg, Orientation::Rotate90);
         let cache = ThumbnailCache::default();
 

@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
-use cull_core::{ColorLabel, ImageRecord};
+use photorig_core::{ColorLabel, ImageRecord};
 
 use super::{Filter, Placeholders};
 use crate::metadata::EditedPhotos;
@@ -344,7 +344,7 @@ pub(crate) fn compare_in_sort_order(
 mod tests {
     use chrono::NaiveDate;
 
-    use cull_core::Rating;
+    use photorig_core::Rating;
 
     use super::*;
     use crate::metadata::MemoryStore;

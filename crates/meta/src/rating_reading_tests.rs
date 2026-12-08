@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cull_core::Rating;
+use photorig_core::Rating;
 
 use crate::jpeg::tests_support::sample_jpeg_with_xmp_packet;
 use crate::photo::read_photo_metadata;

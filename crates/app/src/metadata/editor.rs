@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use cull_meta::{
+use photorig_meta::{
     CodeReplacementSet, ExpansionContext, expand_codes_then_variables, instant_replacement,
 };
 use rune::{Key, KeyEvent, TextEdit};

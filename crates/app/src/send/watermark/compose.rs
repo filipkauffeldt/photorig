@@ -1,6 +1,6 @@
-use cull_preview::RgbaImage;
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use photorig_preview::RgbaImage;
 
 use super::{GridPosition, LARGEST_PERCENT, SMALLEST_PERCENT, WatermarkError};
 

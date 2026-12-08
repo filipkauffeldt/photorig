@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use cull_core::Orientation;
+use photorig_core::Orientation;
 
 const BYTES_KEPT: usize = 256 * 1024 * 1024;
 

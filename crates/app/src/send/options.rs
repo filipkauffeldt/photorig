@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use cull_transfer::IfExists;
+use photorig_transfer::IfExists;
 use serde::{Deserialize, Serialize};
 
 use super::watermark::Watermark;

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use cull_core::path::display_path;
+use photorig_core::path::display_path;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SendError {

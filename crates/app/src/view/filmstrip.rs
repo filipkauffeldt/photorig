@@ -1,4 +1,4 @@
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 use rune::{El, SurfaceFit, Tx, col, el, row, spacer, text};
 
 use super::crop::crop_outline;
@@ -201,7 +201,7 @@ fn stars_mark(stars: StarsShown, metrics: &StripMetrics) -> Option<El> {
     }
 }
 
-fn label_dot(index: usize, label: cull_core::ColorLabel, metrics: &StripMetrics) -> El {
+fn label_dot(index: usize, label: photorig_core::ColorLabel, metrics: &StripMetrics) -> El {
     el().key(format!("strip-dot{index}"))
         .size(metrics.dot, metrics.dot)
         .radius(metrics.dot / 2.0)

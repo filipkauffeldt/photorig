@@ -1,4 +1,4 @@
-use cull_core::Action;
+use photorig_core::Action;
 use rune::{PointerButton, Tx};
 
 use super::{Overlay, State};

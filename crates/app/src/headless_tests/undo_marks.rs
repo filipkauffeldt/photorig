@@ -1,5 +1,5 @@
-use cull_core::{ColorLabel, Orientation, Rating};
-use cull_meta::read_photo_metadata;
+use photorig_core::{ColorLabel, Orientation, Rating};
+use photorig_meta::read_photo_metadata;
 use rune::Key;
 
 use super::*;
@@ -148,11 +148,11 @@ fn undo_takes_back_a_rating_before_the_caption_typed_earlier() {
 #[test]
 fn marks_read_from_disk_are_not_undone() {
     let folder = five_photos();
-    let rated_elsewhere = cull_meta::PhotoMetadata {
+    let rated_elsewhere = photorig_meta::PhotoMetadata {
         rating: Rating(4),
-        ..cull_meta::PhotoMetadata::default()
+        ..photorig_meta::PhotoMetadata::default()
     };
-    cull_meta::write_photo_metadata(&folder.path().join("b.jpg"), &rated_elsewhere).unwrap();
+    photorig_meta::write_photo_metadata(&folder.path().join("b.jpg"), &rated_elsewhere).unwrap();
     let mut app = open(&folder);
     app.click("c1");
 

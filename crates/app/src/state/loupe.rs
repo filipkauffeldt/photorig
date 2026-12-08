@@ -214,7 +214,7 @@ impl State {
 mod tests {
     use std::sync::Arc;
 
-    use cull_core::Action;
+    use photorig_core::Action;
     use rune::Tx;
 
     use super::*;

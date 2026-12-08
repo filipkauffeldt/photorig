@@ -2,10 +2,10 @@ use std::path::Path;
 
 use crate::metadata::metadata_after_template;
 use chrono::NaiveDateTime;
-use cull_core::{ImageRecord, Rating};
-use cull_ingest::{FileForMetadata, MetadataOutput};
-use cull_meta::fields::{self, FieldName};
-use cull_meta::{
+use photorig_core::{ImageRecord, Rating};
+use photorig_ingest::{FileForMetadata, MetadataOutput};
+use photorig_meta::fields::{self, FieldName};
+use photorig_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
     MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template, decode_iim,
     embed_metadata, encode_iim_merged, iptc_resources, is_jpeg_path, merge_metadata, new_document,
@@ -181,8 +181,8 @@ fn expansion_context_at_ingest(
 
 #[cfg(test)]
 mod tests {
-    use cull_core::{MetadataFields, Rating};
-    use cull_meta::FieldMode;
+    use photorig_core::{MetadataFields, Rating};
+    use photorig_meta::FieldMode;
 
     use super::*;
     use crate::facts::tests::jpeg_taken_with;
@@ -261,7 +261,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("agency.xmp");
         std::fs::write(&path, packet).unwrap();
-        cull_meta::load_template(&path).unwrap()
+        photorig_meta::load_template(&path).unwrap()
     }
 
     fn read_sidecar(output: &MetadataOutput) -> PhotoMetadata {
@@ -297,7 +297,7 @@ mod tests {
             FieldMode::Replace,
         );
         let mut record = record_named("/photos/ABC_1.NEF");
-        record.shooting = cull_core::ShootingData {
+        record.shooting = photorig_core::ShootingData {
             shutter_seconds: Some(1.0 / 500.0),
             f_number: Some(4.0),
             iso: Some(1600),
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn the_template_is_merged_into_the_sidecar_from_the_card() {
-        let from_card = cull_meta::packet_for(&PhotoMetadata {
+        let from_card = photorig_meta::packet_for(&PhotoMetadata {
             fields: MetadataFields {
                 headline: Some("Kept".into()),
                 ..MetadataFields::default()
@@ -391,7 +391,7 @@ mod tests {
         let unmarked = read_sidecar(&written_with(&withheld, "/photos/a.NEF", b"raw", None));
 
         assert_eq!(marked.rating, Rating(4));
-        assert_eq!(marked.label, Some(cull_core::ColorLabel::Red));
+        assert_eq!(marked.label, Some(photorig_core::ColorLabel::Red));
         assert!(marked.tagged);
         assert_eq!(unmarked.rating, Rating(0));
         assert_eq!(unmarked.label, None);
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn marks_from_the_card_stay_when_the_template_sets_none() {
-        let from_card = cull_meta::packet_for(&PhotoMetadata {
+        let from_card = photorig_meta::packet_for(&PhotoMetadata {
             rating: Rating(3),
             tagged: true,
             ..PhotoMetadata::default()
@@ -442,7 +442,7 @@ mod tests {
     }
 
     fn sidecar_rated(stars: u8) -> String {
-        cull_meta::packet_for(&PhotoMetadata {
+        photorig_meta::packet_for(&PhotoMetadata {
             rating: Rating(stars),
             ..PhotoMetadata::default()
         })
@@ -525,9 +525,9 @@ mod tests {
 
     #[test]
     fn the_camera_rating_fills_a_card_sidecar_that_has_none_and_keeps_its_other_marks() {
-        let from_card = cull_meta::packet_for(&PhotoMetadata {
+        let from_card = photorig_meta::packet_for(&PhotoMetadata {
             tagged: true,
-            label: Some(cull_core::ColorLabel::Blue),
+            label: Some(photorig_core::ColorLabel::Blue),
             ..PhotoMetadata::default()
         });
 
@@ -541,7 +541,7 @@ mod tests {
 
         let metadata = read_sidecar(&output);
         assert_eq!(metadata.rating, Rating(3));
-        assert_eq!(metadata.label, Some(cull_core::ColorLabel::Blue));
+        assert_eq!(metadata.label, Some(photorig_core::ColorLabel::Blue));
         assert!(metadata.tagged);
     }
 

@@ -1,4 +1,4 @@
-use cull_preview::FocusArea;
+use photorig_preview::FocusArea;
 use rune::{El, el};
 
 use super::marks::cover;

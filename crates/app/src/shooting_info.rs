@@ -1,6 +1,6 @@
 use chrono::NaiveDateTime;
-use cull_core::{ImageRecord, ShootingData};
-use cull_preview::{FocusPoints, RawFile, RawInfo, jpeg_frame_size};
+use photorig_core::{ImageRecord, ShootingData};
+use photorig_preview::{FocusPoints, RawFile, RawInfo, jpeg_frame_size};
 
 use crate::facts::{is_jpeg, jpeg_exif, read_jpeg_header};
 
@@ -59,7 +59,7 @@ fn corrected_or_camera_time(
     raw: &std::path::Path,
     camera_time: Option<NaiveDateTime>,
 ) -> Option<NaiveDateTime> {
-    cull_meta::sidecar_capture_time(raw).or(camera_time)
+    photorig_meta::sidecar_capture_time(raw).or(camera_time)
 }
 
 pub(crate) fn taken_text(time: NaiveDateTime) -> String {
@@ -94,7 +94,7 @@ fn upright((width, height): (u32, u32), info: &RawInfo) -> (u32, u32) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use cull_preview::RgbaImage;
+    use photorig_preview::RgbaImage;
 
     use super::*;
     use crate::state::tests::record_named;
@@ -167,7 +167,7 @@ pub(crate) mod tests {
             height: 32,
             pixels: [90, 90, 90, 255].repeat(48 * 32),
         };
-        let jpeg = cull_preview::encode_jpeg(&grey, 80).unwrap();
+        let jpeg = photorig_preview::encode_jpeg(&grey, 80).unwrap();
         let tiff = exif_tiff_with_exposure(orientation);
         let mut with_exif = jpeg[..2].to_vec();
         with_exif.extend([0xFF, 0xE1]);
@@ -256,7 +256,8 @@ pub(crate) mod tests {
             height: 32,
             pixels: [90, 90, 90, 255].repeat(48 * 32),
         };
-        let (_folder, mut record) = record_of_jpeg(&cull_preview::encode_jpeg(&grey, 80).unwrap());
+        let (_folder, mut record) =
+            record_of_jpeg(&photorig_preview::encode_jpeg(&grey, 80).unwrap());
 
         let info = read_shooting_info(&mut record);
 
@@ -278,7 +279,7 @@ pub(crate) mod tests {
             height: 32,
             pixels: [90, 90, 90, 255].repeat(48 * 32),
         };
-        let jpeg = cull_preview::encode_jpeg(&grey, 80).unwrap();
+        let jpeg = photorig_preview::encode_jpeg(&grey, 80).unwrap();
         let jpeg_start: u32 = 8 + 2 + 3 * 12 + 4;
         let mut tiff = b"II*\0\x08\0\0\0".to_vec();
         tiff.extend(3u16.to_le_bytes());

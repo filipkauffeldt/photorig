@@ -1,5 +1,5 @@
-use cull_core::{Action, ShootingData};
-use cull_preview::{FocusArea, FocusPoints};
+use photorig_core::{Action, ShootingData};
+use photorig_preview::{FocusArea, FocusPoints};
 use tempfile::TempDir;
 
 use super::memory::wait_for_a_decoding_turn;
@@ -99,7 +99,7 @@ fn the_histogram_sits_under_the_info_rows_once_it_is_computed() {
 
 fn folder_of_two_gradient_jpegs() -> TempDir {
     let (width, height) = (3000, 2000);
-    let gradient = cull_preview::RgbaImage {
+    let gradient = photorig_preview::RgbaImage {
         width,
         height,
         pixels: (0..width * height)
@@ -109,7 +109,7 @@ fn folder_of_two_gradient_jpegs() -> TempDir {
             })
             .collect(),
     };
-    let jpeg = cull_preview::encode_jpeg(&gradient, 80).unwrap();
+    let jpeg = photorig_preview::encode_jpeg(&gradient, 80).unwrap();
     let folder = tempfile::tempdir().unwrap();
     for (second, name) in ["a.jpg", "b.jpg"].into_iter().enumerate() {
         let taken = format!("2026:12:07 10:00:0{second}");

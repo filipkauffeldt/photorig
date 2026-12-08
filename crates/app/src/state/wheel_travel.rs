@@ -1,7 +1,7 @@
 use rune::{Tx, WheelEvent};
 
 use super::State;
-use cull_core::Action;
+use photorig_core::Action;
 
 const POINTS_PER_PHOTO: f32 = 90.0;
 

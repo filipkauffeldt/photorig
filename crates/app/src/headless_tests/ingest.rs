@@ -5,9 +5,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use cull_core::{Action, Rating};
-use cull_ingest::{Card, MetadataWriter};
-use cull_meta::{PhotoMetadata, read_photo_metadata};
+use photorig_core::{Action, Rating};
+use photorig_ingest::{Card, MetadataWriter};
+use photorig_meta::{PhotoMetadata, read_photo_metadata};
 use rune::{CloseResponse, Key};
 
 use super::problem_details::shown_details;
@@ -918,7 +918,7 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
     let first = index_of(app.state(), "a1.NEF");
     let landed = &app.state().records[first];
     assert_eq!(landed.rating, Rating(4));
-    assert_eq!(landed.label, Some(cull_core::ColorLabel::Red));
+    assert_eq!(landed.label, Some(photorig_core::ColorLabel::Red));
     assert!(!app.state().records[first].tagged);
     app.type_text("t");
     gate.release_everything();
@@ -982,7 +982,7 @@ fn a_rating_the_card_sidecar_already_holds_beats_the_one_set_in_the_camera() {
     let on_card = card.join("DCIM/100NCZ_6/a1.xmp");
     std::fs::write(
         on_card,
-        cull_meta::packet_for(&PhotoMetadata {
+        photorig_meta::packet_for(&PhotoMetadata {
             rating: Rating(1),
             ..PhotoMetadata::default()
         }),
@@ -1082,7 +1082,7 @@ fn the_eject_choice_is_remembered_in_the_settings() {
     assert!(app.saved_settings().contains("eject_when_done = true"));
 }
 
-fn mounted_card_ready_to_ingest(shoot: &Shoot, gate: &Gate) -> (Harness, cull_core::CardId) {
+fn mounted_card_ready_to_ingest(shoot: &Shoot, gate: &Gate) -> (Harness, photorig_core::CardId) {
     let card = shoot.card("NIKON D5", &[("a1.NEF", 1)]);
     let mut app = synthetic(5);
     let destination = shoot.destination();

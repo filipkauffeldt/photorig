@@ -1,4 +1,4 @@
-use cull_core::{ColorLabel, MetadataFields, Orientation, Rating};
+use photorig_core::{ColorLabel, MetadataFields, Orientation, Rating};
 use serde::{Deserialize, Serialize};
 
 use crate::crop::{Crop, crop_of};

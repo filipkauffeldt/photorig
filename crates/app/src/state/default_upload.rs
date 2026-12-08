@@ -1,4 +1,4 @@
-use cull_transfer::DestinationPreset;
+use photorig_transfer::DestinationPreset;
 
 use super::State;
 use crate::send::SendOptions;

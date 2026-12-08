@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cull_meta::write_photo_metadata;
+use photorig_meta::write_photo_metadata;
 
 use super::error::SendError;
 use super::metadata::{TemplateUse, metadata_to_transmit};
@@ -52,7 +52,7 @@ fn templated_copy(source: &Path, template: &TemplateUse) -> Result<PreparedFile,
 
 fn templated_sidecar(raw: &Path, template: &TemplateUse) -> Result<PreparedFile, SendError> {
     write_scratch_file("xmp", |sidecar| {
-        let current_sidecar = cull_meta::sidecar_path_for(raw);
+        let current_sidecar = photorig_meta::sidecar_path_for(raw);
         if current_sidecar.is_file() {
             std::fs::copy(&current_sidecar, sidecar)
                 .map_err(|failure| SendError::unreadable(&current_sidecar, failure))?;

@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use cull_core::Action;
-use cull_meta::{CAMERA_RAW_NAMESPACE, JpegMetadataEmbed, embed_metadata};
+use photorig_core::Action;
+use photorig_meta::{CAMERA_RAW_NAMESPACE, JpegMetadataEmbed, embed_metadata};
 use tempfile::TempDir;
 
 use super::*;

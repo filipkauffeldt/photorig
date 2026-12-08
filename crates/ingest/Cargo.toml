@@ -1,5 +1,5 @@
 [package]
-name = "cull-ingest"
+name = "photorig-ingest"
 description = "Card detection and parallel multi-card ingest with backup destination, verification and resume."
 version.workspace = true
 edition.workspace = true
@@ -7,8 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cull-core.workspace = true
-cull-preview.workspace = true
+photorig-core.workspace = true
+photorig-preview.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 dirs = "7"

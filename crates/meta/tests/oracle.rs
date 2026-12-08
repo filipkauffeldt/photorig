@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use cull_core::{ColorLabel, MetadataFields, Rating};
-use cull_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
+use photorig_core::{ColorLabel, MetadataFields, Rating};
+use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 
 fn exiftool_is_installed() -> bool {
     Command::new("exiftool")
@@ -14,7 +14,7 @@ fn exiftool_is_installed() -> bool {
 }
 
 fn sample_nef_directory() -> Option<PathBuf> {
-    std::env::var_os("CULL_SAMPLES")
+    std::env::var_os("PHOTORIG_SAMPLES")
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var_os("HOME").map(|home| PathBuf::from(home).join("ee-samples").join("nef"))

@@ -1,4 +1,4 @@
-use cull_transfer::IfExists;
+use photorig_transfer::IfExists;
 use rune::{El, TextStyle, Tx, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, NumberField,
@@ -233,7 +233,7 @@ fn log_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     let chosen = draft
         .upload_log_folder
         .as_ref()
-        .map(|folder| cull_core::path::display_path(folder));
+        .map(|folder| photorig_core::path::display_path(folder));
     path_control(
         PathControl {
             chosen,

@@ -1,5 +1,5 @@
-use cull_preview::RgbaImage;
 use fast_image_resize as resize;
+use photorig_preview::RgbaImage;
 
 use crate::error::AppError;
 

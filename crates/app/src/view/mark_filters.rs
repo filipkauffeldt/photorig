@@ -1,4 +1,4 @@
-use cull_core::ColorLabel;
+use photorig_core::ColorLabel;
 use rune::{Color, El, Icon, Tx, el, icon, row, text};
 
 use super::glyphs;

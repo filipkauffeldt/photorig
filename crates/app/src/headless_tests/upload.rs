@@ -1,5 +1,5 @@
-use cull_core::Rating;
-use cull_transfer::{
+use photorig_core::Rating;
+use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, IfExists, Protocol, ResolvedDestination, UploadJob,
 };
 use rune::Key;
@@ -291,7 +291,7 @@ fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
         state.uploads.jobs = vec![UploadJobView {
-            job: cull_transfer::JobId(7),
+            job: photorig_transfer::JobId(7),
             file_name: "a.jpg".into(),
             destination_name: "agency".into(),
             phase: UploadPhase::Failed,
@@ -356,7 +356,7 @@ fn a_running_upload_can_be_canceled() {
     let big_path = folder.path().join("big.jpg");
     std::fs::write(&big_path, &big).unwrap();
 
-    let mut enqueued: Vec<cull_transfer::JobId> = Vec::new();
+    let mut enqueued: Vec<photorig_transfer::JobId> = Vec::new();
     app.runtime.update(|state, _| {
         let job_id = state.uploads.enqueue(QueuedUpload::an_untouched_file(
             state.records[0].path.clone(),
@@ -446,10 +446,10 @@ fn export_copies_the_selection_with_a_rename_and_a_resized_jpeg() {
             .is_some_and(|toast| toast.message.starts_with("Exported"))
     });
     let exported = std::fs::read(target.path().join("a-copy.jpg")).unwrap();
-    let decoded = cull_preview::decode_jpeg(&exported, None).unwrap();
+    let decoded = photorig_preview::decode_jpeg(&exported, None).unwrap();
     assert_eq!(decoded.width.max(decoded.height), 24);
     assert!(
-        cull_meta::read_jpeg_segments(&mut &exported[..])
+        photorig_meta::read_jpeg_segments(&mut &exported[..])
             .unwrap()
             .xmp_packet()
             .is_some()
@@ -955,7 +955,10 @@ fn a_send_applies_the_options_saved_for_the_destination() {
     });
     for name in ["match-005.jpg", "match-006.jpg"] {
         let uploaded = std::fs::read(incoming.join(name)).unwrap();
-        assert!(cull_preview::decode_jpeg(&uploaded, None).is_ok(), "{name}");
+        assert!(
+            photorig_preview::decode_jpeg(&uploaded, None).is_ok(),
+            "{name}"
+        );
         assert_eq!(
             std::fs::read(folder.path().join("sent").join(name)).unwrap(),
             uploaded

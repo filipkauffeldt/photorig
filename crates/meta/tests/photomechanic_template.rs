@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::{ColorLabel, MetadataFields, Rating};
-use cull_meta::{
+use photorig_core::{ColorLabel, MetadataFields, Rating};
+use photorig_meta::{
     FieldMode, FieldName, MetadataTemplate, TemplateLabel, TemplateValue,
     import_photomechanic_template, load_template, photomechanic_template_packet,
     read_photo_metadata, write_photo_metadata_with_preserved_xmp,
@@ -173,19 +173,19 @@ fn the_contact_info_is_part_of_the_photo_metadata_so_it_can_be_set_replaced_and_
     assert_eq!(metadata.creator_contact_info, None);
 
     metadata.creator_contact_info = template.preserved_xmp.clone();
-    cull_meta::write_photo_metadata(&raw_path, &metadata).unwrap();
+    photorig_meta::write_photo_metadata(&raw_path, &metadata).unwrap();
     let read_back = read_photo_metadata(&raw_path).unwrap();
 
     assert_eq!(read_back.creator_contact_info, template.preserved_xmp);
     let sidecar = std::fs::read_to_string(&sidecar_path).unwrap();
     assert_eq!(sidecar.matches("CreatorContactInfo").count(), 1);
-    cull_meta::write_photo_metadata(&raw_path, &read_back).unwrap();
+    photorig_meta::write_photo_metadata(&raw_path, &read_back).unwrap();
     let rewritten = std::fs::read_to_string(&sidecar_path).unwrap();
     assert_eq!(rewritten, sidecar);
 
     let mut without = read_back;
     without.creator_contact_info = None;
-    cull_meta::write_photo_metadata(&raw_path, &without).unwrap();
+    photorig_meta::write_photo_metadata(&raw_path, &without).unwrap();
     let removed = std::fs::read_to_string(&sidecar_path).unwrap();
     assert!(!removed.contains("CreatorContactInfo"));
     assert_eq!(

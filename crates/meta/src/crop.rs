@@ -182,8 +182,8 @@ mod tests {
     fn a_raw_files_sidecar_gives_its_crop_with_orientation_six_and_eight() {
         let folder = tempfile::tempdir().unwrap();
         for (orientation, expected) in [
-            (6, cull_core::Orientation::Rotate90),
-            (8, cull_core::Orientation::Rotate270),
+            (6, photorig_core::Orientation::Rotate90),
+            (8, photorig_core::Orientation::Rotate270),
         ] {
             let raw = folder.path().join(format!("portrait{orientation}.NEF"));
             std::fs::write(raw.with_extension("xmp"), cropped_packet(orientation)).unwrap();
@@ -288,13 +288,13 @@ mod tests {
         )
         .unwrap();
         let mut metadata = crate::read_photo_metadata(&raw).unwrap();
-        metadata.set_rating(cull_core::Rating(4));
+        metadata.set_rating(photorig_core::Rating(4));
 
         crate::write_photo_metadata(&raw, &metadata).unwrap();
 
         assert_eq!(sidecar_names(folder.path()), ["ND5_0836.XMP"]);
         let reread = crate::read_photo_metadata(&raw).unwrap();
-        assert_eq!(reread.rating, cull_core::Rating(4));
+        assert_eq!(reread.rating, photorig_core::Rating(4));
         assert!(reread.crop.is_some());
     }
 
@@ -315,13 +315,13 @@ mod tests {
         let raw = folder.path().join("kept.NEF");
         std::fs::write(raw.with_extension("xmp"), cropped_packet(1)).unwrap();
         let mut metadata = crate::read_photo_metadata(&raw).unwrap();
-        metadata.set_rating(cull_core::Rating(3));
+        metadata.set_rating(photorig_core::Rating(3));
 
         crate::write_photo_metadata(&raw, &metadata).unwrap();
 
         let reread = crate::read_photo_metadata(&raw).unwrap();
         assert_eq!(reread.crop, Some(expected_crop()));
-        assert_eq!(reread.rating, cull_core::Rating(3));
+        assert_eq!(reread.rating, photorig_core::Rating(3));
     }
 
     #[test]
@@ -333,6 +333,9 @@ mod tests {
         let metadata = read_metadata(&document);
 
         assert!(metadata.crop.is_some());
-        assert_eq!(metadata.orientation, Some(cull_core::Orientation::Rotate90));
+        assert_eq!(
+            metadata.orientation,
+            Some(photorig_core::Orientation::Rotate90)
+        );
     }
 }

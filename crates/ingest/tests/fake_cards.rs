@@ -7,14 +7,14 @@ use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cull_core::{CardId, ImageRecord, IngestEvent};
-use cull_ingest::{
+use photorig_core::{CardId, ImageRecord, IngestEvent};
+use photorig_ingest::{
     Card, CardOutcome, CardSummary, IngestError, IngestPlan, IngestSession, Layout,
     MAX_CONCURRENT_CARDS, MetadataOutput,
 };
 use tempfile::TempDir;
 
-const KILLED_CHILD_ROOT: &str = "CULL_INGEST_KILL_TEST_ROOT";
+const KILLED_CHILD_ROOT: &str = "PHOTORIG_INGEST_KILL_TEST_ROOT";
 
 struct Run {
     events: Vec<IngestEvent>,
@@ -310,7 +310,7 @@ fn numbered_plan_in(root: &Path) -> IngestPlan {
     }
 }
 
-fn plan_with_filters_in(root: &Path, filters: cull_ingest::IngestFilters) -> IngestPlan {
+fn plan_with_filters_in(root: &Path, filters: photorig_ingest::IngestFilters) -> IngestPlan {
     IngestPlan {
         filters,
         ..plan_in(root)
@@ -327,9 +327,9 @@ fn file_types_pick_raw_or_jpeg_shots_and_their_attachments() {
     write_file(&card.join("DCIM/100/DSC_0002.NEF"), b"raw two");
     write_file(&card.join("DCIM/100/DSC_0003.JPG"), b"jpeg three");
     write_file(&card.join("DCIM/100/DSC_0004.MOV"), b"clip");
-    let runs: [(cull_ingest::IngestFilters, u32, &[&str]); 3] = [
+    let runs: [(photorig_ingest::IngestFilters, u32, &[&str]); 3] = [
         (
-            cull_ingest::IngestFilters::default(),
+            photorig_ingest::IngestFilters::default(),
             4,
             &[
                 "DSC_0001.JPG",
@@ -341,9 +341,9 @@ fn file_types_pick_raw_or_jpeg_shots_and_their_attachments() {
             ],
         ),
         (
-            cull_ingest::IngestFilters {
-                file_types: cull_ingest::FileTypes::Raw,
-                ..cull_ingest::IngestFilters::default()
+            photorig_ingest::IngestFilters {
+                file_types: photorig_ingest::FileTypes::Raw,
+                ..photorig_ingest::IngestFilters::default()
             },
             2,
             &[
@@ -354,9 +354,9 @@ fn file_types_pick_raw_or_jpeg_shots_and_their_attachments() {
             ],
         ),
         (
-            cull_ingest::IngestFilters {
-                file_types: cull_ingest::FileTypes::Jpeg,
-                ..cull_ingest::IngestFilters::default()
+            photorig_ingest::IngestFilters {
+                file_types: photorig_ingest::FileTypes::Jpeg,
+                ..photorig_ingest::IngestFilters::default()
             },
             1,
             &["DSC_0003.JPG"],
@@ -392,13 +392,13 @@ fn lock_filters_copy_protected_or_unprotected_files() {
     let card = make_card(card_root.path(), "A", "_DSC", 3, 1000);
     let protected = card.join("DCIM/100NCZ_6/_DSC0002.NEF");
     fs::set_permissions(&protected, fs::Permissions::from_mode(0o444)).unwrap();
-    let locked_only = cull_ingest::IngestFilters {
-        lock: cull_ingest::LockFilter::LockedOnly,
-        ..cull_ingest::IngestFilters::default()
+    let locked_only = photorig_ingest::IngestFilters {
+        lock: photorig_ingest::LockFilter::LockedOnly,
+        ..photorig_ingest::IngestFilters::default()
     };
-    let unlocked_only = cull_ingest::IngestFilters {
-        lock: cull_ingest::LockFilter::UnlockedOnly,
-        ..cull_ingest::IngestFilters::default()
+    let unlocked_only = photorig_ingest::IngestFilters {
+        lock: photorig_ingest::LockFilter::UnlockedOnly,
+        ..photorig_ingest::IngestFilters::default()
     };
 
     for (filters, copied, names) in [
@@ -437,10 +437,10 @@ fn a_raw_pair_locked_through_its_jpeg_is_a_locked_raw() {
     write_file(&card.join("DCIM/100/DSC_0002.NEF"), b"other raw");
     let locked_jpeg = card.join("DCIM/100/DSC_0001.JPG");
     fs::set_permissions(&locked_jpeg, fs::Permissions::from_mode(0o444)).unwrap();
-    let raw_and_locked = cull_ingest::IngestFilters {
-        file_types: cull_ingest::FileTypes::Raw,
-        lock: cull_ingest::LockFilter::LockedOnly,
-        ..cull_ingest::IngestFilters::default()
+    let raw_and_locked = photorig_ingest::IngestFilters {
+        file_types: photorig_ingest::FileTypes::Raw,
+        lock: photorig_ingest::LockFilter::LockedOnly,
+        ..photorig_ingest::IngestFilters::default()
     };
 
     let run = ingest(
@@ -466,9 +466,9 @@ fn a_card_that_cannot_be_written_to_cannot_have_its_locks_told_apart() {
     let card = make_card(root.path(), "A", "_DSC", 2, 1000);
     let dcim = card.join("DCIM");
     fs::set_permissions(&dcim, fs::Permissions::from_mode(0o555)).unwrap();
-    let locked_only = cull_ingest::IngestFilters {
-        lock: cull_ingest::LockFilter::LockedOnly,
-        ..cull_ingest::IngestFilters::default()
+    let locked_only = photorig_ingest::IngestFilters {
+        lock: photorig_ingest::LockFilter::LockedOnly,
+        ..photorig_ingest::IngestFilters::default()
     };
     let (sender, _receiver) = mpsc::sync_channel(16);
     let mut session =
@@ -478,7 +478,7 @@ fn a_card_that_cannot_be_written_to_cannot_have_its_locks_told_apart() {
 
     assert!(matches!(
         rejected[0].reason,
-        cull_ingest::IngestError::LocksUnreadable(_)
+        photorig_ingest::IngestError::LocksUnreadable(_)
     ));
     assert!(session.finish().is_empty());
     assert!(!root.path().join("destination").exists());
@@ -494,9 +494,9 @@ fn without_incremental_ingest_a_card_copies_again_under_suffixed_names() {
     let again = ingest(
         plan_with_filters_in(
             root.path(),
-            cull_ingest::IngestFilters {
+            photorig_ingest::IngestFilters {
                 skip_ingested: false,
-                ..cull_ingest::IngestFilters::default()
+                ..photorig_ingest::IngestFilters::default()
             },
         ),
         vec![open(&card)],
@@ -554,7 +554,7 @@ fn a_run_that_records_timings_reports_one_per_copied_file() {
 
     let run = ingest(plan, vec![open(&card)]);
 
-    let timings: Vec<(String, cull_core::FileTiming)> = run
+    let timings: Vec<(String, photorig_core::FileTiming)> = run
         .events
         .iter()
         .filter_map(|event| match event {
@@ -583,7 +583,9 @@ fn a_run_that_records_timings_reports_one_per_copied_file() {
         .summaries
         .iter()
         .map(|summary| summary.timing)
-        .fold(cull_core::FileTiming::default(), |sum, timing| sum + timing);
+        .fold(photorig_core::FileTiming::default(), |sum, timing| {
+            sum + timing
+        });
     assert_eq!(
         totals.bytes,
         run.summaries

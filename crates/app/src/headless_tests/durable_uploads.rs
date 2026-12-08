@@ -1,7 +1,7 @@
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 
-use cull_transfer::{
+use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, ResolvedDestination, UploadJob, keychain,
 };
 
@@ -254,7 +254,7 @@ fn a_missing_temporary_file_is_prepared_again_from_the_source_photo() {
 
     wait_until_sent(&mut reopened, "a.jpg");
     let sent = std::fs::read(server_root.path().join("incoming/a.jpg")).unwrap();
-    let picture = cull_preview::decode_jpeg(&sent, None).unwrap();
+    let picture = photorig_preview::decode_jpeg(&sent, None).unwrap();
     assert_eq!(picture.width.max(picture.height), 24);
 }
 

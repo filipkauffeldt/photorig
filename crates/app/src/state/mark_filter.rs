@@ -1,4 +1,4 @@
-use cull_core::{ColorLabel, ImageRecord};
+use photorig_core::{ColorLabel, ImageRecord};
 
 pub(crate) const MOST_STARS: usize = 5;
 pub(crate) const STAR_OPTIONS: usize = MOST_STARS + 1;
@@ -193,7 +193,7 @@ impl MarkFilter {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::Rating;
+    use photorig_core::Rating;
 
     use super::*;
     use crate::state::tests::record_named;

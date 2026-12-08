@@ -181,7 +181,7 @@ fn cut_shown_path(shown: El, which: IngestPath, state: &State) -> El {
 fn shown_path(path: &Path, which: IngestPath) -> String {
     match which {
         IngestPath::Template => template_name(path),
-        IngestPath::Destination | IngestPath::Backup => cull_core::path::display_path(path),
+        IngestPath::Destination | IngestPath::Backup => photorig_core::path::display_path(path),
     }
 }
 

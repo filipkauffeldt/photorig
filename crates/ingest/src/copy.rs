@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDateTime};
-use cull_core::{FileTiming, ImageId, ImageRecord, Rating, SourceInfo};
+use photorig_core::{FileTiming, ImageId, ImageRecord, Rating, SourceInfo};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::capture::{CaptureFacts, read_capture_facts};

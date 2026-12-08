@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use cull_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
-use cull_meta::{MetaError, PhotoMetadata};
+use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
+use photorig_meta::{MetaError, PhotoMetadata};
 use rune::Waker;
 
 use super::background_read::{FieldsRead, read_fields_in_background};
@@ -713,7 +713,7 @@ mod tests {
     struct UnreadableStore;
 
     impl MetadataStore for UnreadableStore {
-        fn load(&self, _: &Path) -> cull_meta::Result<PhotoMetadata> {
+        fn load(&self, _: &Path) -> photorig_meta::Result<PhotoMetadata> {
             Err(MetaError::XmpParse("corrupt sidecar".into()))
         }
 
@@ -749,7 +749,7 @@ mod tests {
     }
 
     impl MetadataStore for PathRecordingStore {
-        fn load(&self, _: &Path) -> cull_meta::Result<PhotoMetadata> {
+        fn load(&self, _: &Path) -> photorig_meta::Result<PhotoMetadata> {
             Ok(PhotoMetadata::default())
         }
 

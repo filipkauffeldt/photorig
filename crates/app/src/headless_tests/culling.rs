@@ -1,5 +1,5 @@
-use cull_core::{Orientation, Rating};
-use cull_meta::read_photo_metadata;
+use photorig_core::{Orientation, Rating};
+use photorig_meta::read_photo_metadata;
 use rune::Key;
 
 use super::*;

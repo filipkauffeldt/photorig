@@ -48,7 +48,7 @@ fn header(state: &State) -> El {
     let path = editor
         .file
         .as_ref()
-        .map(|file| cull_core::path::display_path(&file.path));
+        .map(|file| photorig_core::path::display_path(&file.path));
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close template editor")

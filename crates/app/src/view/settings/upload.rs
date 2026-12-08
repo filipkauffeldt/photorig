@@ -1,4 +1,4 @@
-use cull_transfer::{DestinationPreset, Protocol, TrustProblem, fingerprint_in_groups};
+use photorig_transfer::{DestinationPreset, Protocol, TrustProblem, fingerprint_in_groups};
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, IconButton, IconButtonVariant, NumberField, SegmentedControl, Switch,

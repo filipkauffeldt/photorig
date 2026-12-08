@@ -1,4 +1,4 @@
-use cull_core::MetadataFields;
+use photorig_core::MetadataFields;
 
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName, FieldValue};

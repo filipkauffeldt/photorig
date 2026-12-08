@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cull_ingest::available_space_for;
+use photorig_ingest::available_space_for;
 
 use super::inbox::{IngestMessage, Post};
 use crate::error::describe;

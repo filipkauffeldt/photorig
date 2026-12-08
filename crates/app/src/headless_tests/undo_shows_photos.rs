@@ -1,5 +1,5 @@
-use cull_core::{MetadataFields, Rating};
-use cull_meta::{PhotoMetadata, write_photo_metadata};
+use photorig_core::{MetadataFields, Rating};
+use photorig_meta::{PhotoMetadata, write_photo_metadata};
 use rune::Key;
 
 use super::undo_marks::{caption_of, five_photos, marks_shown, redo, undo};

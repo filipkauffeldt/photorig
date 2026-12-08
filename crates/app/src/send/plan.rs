@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cull_core::{ImageRecord, MetadataFields, Orientation};
-use cull_meta::{CodeReplacementSet, Crop, ExpansionContext, expand_variables, sidecar_path_for};
+use photorig_core::{ImageRecord, MetadataFields, Orientation};
+use photorig_meta::{
+    CodeReplacementSet, Crop, ExpansionContext, expand_variables, sidecar_path_for,
+};
 
 use super::metadata::TemplateUse;
 use super::options::{PairedFiles, SendOptions};

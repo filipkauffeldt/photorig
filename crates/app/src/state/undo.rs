@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use cull_core::{Action, ImageId};
+use photorig_core::{Action, ImageId};
 use rune::Tx;
 
 use super::toast::UndoTarget;

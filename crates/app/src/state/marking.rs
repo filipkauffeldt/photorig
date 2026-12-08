@@ -1,4 +1,4 @@
-use cull_core::{Action, ColorLabel, ImageRecord, Rating};
+use photorig_core::{Action, ColorLabel, ImageRecord, Rating};
 use rune::Tx;
 
 use super::{State, ViewMode};

@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
-use cull_core::MetadataFields;
-use cull_meta::{MetaError, PhotoMetadata, write_photo_metadata};
+use photorig_core::MetadataFields;
+use photorig_meta::{MetaError, PhotoMetadata, write_photo_metadata};
 use rune::Waker;
 
 use super::background_read::ReadMetadata;
@@ -16,7 +16,7 @@ pub(crate) struct SaveFailure {
 }
 
 pub(crate) trait MetadataStore {
-    fn load(&self, photo: &Path) -> cull_meta::Result<PhotoMetadata>;
+    fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata>;
     fn background_reader(&self) -> ReadMetadata;
     fn save(&mut self, photo: &Path, metadata: PhotoMetadata);
     fn take_save_failures(&mut self) -> Vec<SaveFailure> {
@@ -42,7 +42,7 @@ impl MemoryStore {
 }
 
 impl MetadataStore for MemoryStore {
-    fn load(&self, photo: &Path) -> cull_meta::Result<PhotoMetadata> {
+    fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata> {
         let unsaved = || PhotoMetadata {
             fields: self.fields_of_unsaved_photos.clone(),
             ..PhotoMetadata::default()
@@ -104,7 +104,7 @@ impl SidecarStore {
 }
 
 impl MetadataStore for SidecarStore {
-    fn load(&self, photo: &Path) -> cull_meta::Result<PhotoMetadata> {
+    fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata> {
         read_photo_metadata_showing_the_in_camera_rating(photo)
     }
 

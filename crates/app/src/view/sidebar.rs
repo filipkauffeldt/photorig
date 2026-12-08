@@ -1,5 +1,5 @@
-use cull_core::Action;
-use cull_core::path::display_path;
+use photorig_core::Action;
+use photorig_core::path::display_path;
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;

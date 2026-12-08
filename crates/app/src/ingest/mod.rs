@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use cull_core::CardId;
-use cull_ingest::{CardWatcher, IngestHistory};
+use photorig_core::CardId;
+use photorig_ingest::{CardWatcher, IngestHistory};
 use rune::{TextEdit, Waker};
 
 use crate::problem::Problem;

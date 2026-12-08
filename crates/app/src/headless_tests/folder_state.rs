@@ -224,12 +224,12 @@ fn a_folder_left_through_the_switcher_comes_back_as_it_was() {
     click_photo_named(&mut app, "d.jpg");
 
     app.runtime.update(|state, transaction| {
-        state.apply(cull_core::Action::SwitchFolder, transaction);
+        state.apply(photorig_core::Action::SwitchFolder, transaction);
         state.switch_to_selected_folder(transaction);
     });
     app.wait_until_the_folder_is_shown();
     app.runtime.update(|state, transaction| {
-        state.apply(cull_core::Action::SwitchFolder, transaction);
+        state.apply(photorig_core::Action::SwitchFolder, transaction);
         state.switch_to_selected_folder(transaction);
     });
     app.wait_until_the_folder_is_shown();

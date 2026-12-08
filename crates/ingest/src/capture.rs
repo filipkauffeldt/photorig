@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use cull_preview::{PreviewFormat, RawInfo};
+use photorig_preview::{PreviewFormat, RawInfo};
 
 use crate::listing::FileKind;
 

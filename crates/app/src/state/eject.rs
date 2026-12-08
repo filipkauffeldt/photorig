@@ -1,4 +1,4 @@
-use cull_core::CardId;
+use photorig_core::CardId;
 
 use super::State;
 use crate::error::describe;

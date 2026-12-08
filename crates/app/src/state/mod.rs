@@ -76,9 +76,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cull_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
-use cull_meta::{Crop, MetadataTemplate};
-use cull_transfer::PresetFile;
+use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
+use photorig_meta::{Crop, MetadataTemplate};
+use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
@@ -670,7 +670,7 @@ fn unculled_record(index: usize, item: &Item) -> ImageRecord {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use cull_core::Action;
+    use photorig_core::Action;
     use rune::PointerPress;
 
     use super::*;

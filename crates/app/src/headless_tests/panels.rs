@@ -1,5 +1,5 @@
 use crate::settings::PanelEdge;
-use cull_core::Action;
+use photorig_core::Action;
 use rune::Key;
 
 use super::*;

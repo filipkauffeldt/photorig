@@ -1,7 +1,7 @@
 use chrono::format::strftime::StrftimeItems;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
-use cull_core::{MetadataFields, ShootingData};
+use photorig_core::{MetadataFields, ShootingData};
 
 use crate::codes::ReplacedRange;
 

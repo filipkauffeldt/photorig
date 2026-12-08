@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use cull_core::{CardId, IngestEvent};
+use photorig_core::{CardId, IngestEvent};
 use sysinfo::{DiskRefreshKind, Disks};
 
 use crate::{Card, IngestError};

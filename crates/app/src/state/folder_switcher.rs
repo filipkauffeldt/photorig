@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use cull_core::path::display_path;
+use photorig_core::path::display_path;
 use rune::Tx;
 
 use super::folder::{ALL_FOLDERS, names_of};

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use cull_core::CardId;
-use cull_core::path::{canonicalize, drive_designator};
+use photorig_core::CardId;
+use photorig_core::path::{canonicalize, drive_designator};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::IngestError;

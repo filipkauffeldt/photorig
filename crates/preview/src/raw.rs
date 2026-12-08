@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use chrono::NaiveDateTime;
-use cull_core::{CameraInfo, ImageRecord, Orientation, Rating, ShootingData};
+use photorig_core::{CameraInfo, ImageRecord, Orientation, Rating, ShootingData};
 
 use crate::decode::resize_to_optional_edge;
 use crate::tiff::{

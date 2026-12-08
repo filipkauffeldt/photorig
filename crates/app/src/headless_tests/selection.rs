@@ -1,4 +1,4 @@
-use cull_core::{ColorLabel, Rating};
+use photorig_core::{ColorLabel, Rating};
 use rune::Key;
 
 use super::*;

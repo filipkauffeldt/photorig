@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use cull_preview::{FocusArea, FocusPoints, RgbaImage, encode_jpeg};
+use photorig_preview::{FocusArea, FocusPoints, RgbaImage, encode_jpeg};
 use rune::{Cursor, GesturePhase, Key, MagnifyEvent, WheelEvent};
 use tempfile::TempDir;
 

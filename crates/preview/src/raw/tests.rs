@@ -1,7 +1,7 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use cull_core::{ImageId, Rating};
+use photorig_core::{ImageId, Rating};
 
 use chrono::NaiveDate;
 

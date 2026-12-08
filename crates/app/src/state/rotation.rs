@@ -1,6 +1,6 @@
 use std::f32::consts::FRAC_PI_2;
 
-use cull_core::Orientation;
+use photorig_core::Orientation;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct QuarterTurns(u8);

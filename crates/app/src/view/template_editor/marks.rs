@@ -1,4 +1,4 @@
-use cull_meta::TemplateLabel;
+use photorig_meta::TemplateLabel;
 use rune::{El, Tx, el, row, text};
 use rune_kit::{Checkbox, SegmentedControl};
 

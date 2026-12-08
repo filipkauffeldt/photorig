@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use cull_meta::{FieldName, FieldSelection};
+use photorig_meta::{FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::folder_identity::{
@@ -740,17 +740,17 @@ impl Default for IngestDefaults {
 }
 
 impl IngestDefaults {
-    pub(crate) fn ingest_filters(&self) -> cull_ingest::IngestFilters {
-        cull_ingest::IngestFilters {
+    pub(crate) fn ingest_filters(&self) -> photorig_ingest::IngestFilters {
+        photorig_ingest::IngestFilters {
             file_types: match self.file_types {
-                IngestFileTypes::All => cull_ingest::FileTypes::All,
-                IngestFileTypes::Raw => cull_ingest::FileTypes::Raw,
-                IngestFileTypes::Jpeg => cull_ingest::FileTypes::Jpeg,
+                IngestFileTypes::All => photorig_ingest::FileTypes::All,
+                IngestFileTypes::Raw => photorig_ingest::FileTypes::Raw,
+                IngestFileTypes::Jpeg => photorig_ingest::FileTypes::Jpeg,
             },
             lock: match self.locks {
-                IngestLocks::All => cull_ingest::LockFilter::All,
-                IngestLocks::Locked => cull_ingest::LockFilter::LockedOnly,
-                IngestLocks::Unlocked => cull_ingest::LockFilter::UnlockedOnly,
+                IngestLocks::All => photorig_ingest::LockFilter::All,
+                IngestLocks::Locked => photorig_ingest::LockFilter::LockedOnly,
+                IngestLocks::Unlocked => photorig_ingest::LockFilter::UnlockedOnly,
             },
             skip_ingested: self.skip_ingested,
         }
@@ -767,7 +767,7 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use cull_transfer::IfExists;
+    use photorig_transfer::IfExists;
 
     use super::*;
     use crate::metadata::{CaptionStartRule, RuleKind};

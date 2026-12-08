@@ -1,5 +1,5 @@
 [package]
-name = "cull-preview"
+name = "photorig-preview"
 description = "Embedded-JPEG extraction from TIFF-based raw files and Canon CR3, scaled JPEG decode, thumbnail/preview cache."
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cull-core.workspace = true
+photorig-core.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 dirs = "7"

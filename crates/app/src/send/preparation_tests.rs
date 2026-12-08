@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cull_meta::fields::{self, FieldName};
-use cull_meta::{
+use photorig_meta::fields::{self, FieldName};
+use photorig_meta::{
     CodeReplacementSet, ExpansionContext, FieldMode, MetadataTemplate, PhotoMetadata,
     TemplateEntry, TemplateValue, read_photo_metadata, write_photo_metadata,
 };
@@ -116,7 +116,7 @@ fn a_raw_keeps_its_own_sidecar_and_gets_a_templated_one_to_send() {
         Some(fields::FieldValue::Text("Final whistle".into())),
     );
     write_photo_metadata(&raw, &existing).unwrap();
-    let sidecar = cull_meta::sidecar_path_for(&raw);
+    let sidecar = photorig_meta::sidecar_path_for(&raw);
     let sidecar_bytes = std::fs::read(&sidecar).unwrap();
     let template = template_setting_the_creator(folder.path());
 

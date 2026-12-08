@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use cull_core::ColorLabel;
+use photorig_core::ColorLabel;
 use rune::color::hex;
 use rune::{Color, HelpLook, TextStyle};
 use rune_kit::{

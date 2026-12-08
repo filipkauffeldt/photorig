@@ -1,4 +1,4 @@
-use cull_core::Action;
+use photorig_core::Action;
 
 pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::NextImage, "Next photo"),
@@ -104,7 +104,7 @@ pub(crate) fn action_name(action: Action) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::Keymap;
+    use photorig_core::Keymap;
 
     use super::*;
 

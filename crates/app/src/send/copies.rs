@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use cull_transfer::numbered_file_name;
+use photorig_transfer::numbered_file_name;
 
 use super::error::SendError;
 use super::options::{DEFAULT_COPY_SUBFOLDER, SendOptions};

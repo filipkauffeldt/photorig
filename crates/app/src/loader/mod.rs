@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
 
-use cull_core::Orientation;
+use photorig_core::Orientation;
 use rune::Waker;
 
 use crate::detail_region::PixelBounds;

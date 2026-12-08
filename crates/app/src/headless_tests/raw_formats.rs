@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use cull_core::Rating;
-use cull_preview::{RgbaImage, encode_jpeg};
+use photorig_core::Rating;
+use photorig_preview::{RgbaImage, encode_jpeg};
 
 use super::*;
 use crate::facts::tests::exif_tiff;

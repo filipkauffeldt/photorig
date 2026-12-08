@@ -59,7 +59,7 @@ fn replace_file_contents(path: &Path, contents: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use cull_core::MetadataFields;
+    use photorig_core::MetadataFields;
 
     use super::*;
     use crate::template::{FieldMode, load_template};

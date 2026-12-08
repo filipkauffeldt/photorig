@@ -306,7 +306,7 @@ mod tests {
     use super::tests_support as support;
     use super::*;
     use crate::xmp::{PhotoMetadata, packet_for, parse_xmp, read_metadata};
-    use cull_core::MetadataFields;
+    use photorig_core::MetadataFields;
 
     fn sample_jpeg() -> Vec<u8> {
         support::sample_jpeg_bytes()

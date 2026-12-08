@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use cull_core::ImageRecord;
+use photorig_core::ImageRecord;
 use rune::Tx;
 
 use super::{MarkFilter, State};
@@ -80,7 +80,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cull_core::ImageId;
+    use photorig_core::ImageId;
 
     use crate::metadata::MemoryStore;
     use crate::state::tests::record_named;
@@ -110,9 +110,9 @@ mod tests {
             .description = Some("Away fans arrive".into());
         let mut keyworded = record_named("b.NEF");
         keyworded.id = ImageId(2);
-        let scanned = cull_core::MetadataFields {
+        let scanned = photorig_core::MetadataFields {
             keywords: vec!["derby".into(), "team bus".into()],
-            ..cull_core::MetadataFields::default()
+            ..photorig_core::MetadataFields::default()
         };
         metadata.note_scanned_fields(keyworded.id, scanned);
         let by_caption = Filter {

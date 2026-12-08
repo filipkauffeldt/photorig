@@ -4,10 +4,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use cull_core::{ImageRecord, MetadataFields, Orientation};
-use cull_meta::{expand_variables, read_photo_metadata};
-use cull_preview::{RawFile, RgbaImage, decode_jpeg, orient};
-use cull_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
+use photorig_core::{ImageRecord, MetadataFields, Orientation};
+use photorig_meta::{expand_variables, read_photo_metadata};
+use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
+use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
 use crate::facts::{is_jpeg, jpeg_exif};
@@ -252,12 +252,13 @@ pub(crate) fn file_name_of(path: &Path) -> String {
 
 fn resized_jpeg_with_metadata(source: &Path, long_edge: u32) -> Result<Vec<u8>, String> {
     let pixels = upright_pixels(source, long_edge)?;
-    let encoded = cull_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
-        format!(
-            "cannot encode {}: {failure}",
-            cull_core::path::display_path(source)
-        )
-    })?;
+    let encoded =
+        photorig_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
+            format!(
+                "cannot encode {}: {failure}",
+                photorig_core::path::display_path(source)
+            )
+        })?;
     let metadata = read_photo_metadata(source).unwrap_or_default();
     embed_in_jpeg(&encoded, &metadata)
         .map_err(|failure| format!("cannot embed metadata: {failure}"))
@@ -281,7 +282,7 @@ fn upright_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
 fn read_failure(path: &Path, message: String) -> String {
     format!(
         "cannot read {}: {message}",
-        cull_core::path::display_path(path)
+        photorig_core::path::display_path(path)
     )
 }
 
@@ -289,7 +290,7 @@ fn write_failure(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |failure| {
         format!(
             "cannot write {}: {failure}",
-            cull_core::path::display_path(path)
+            photorig_core::path::display_path(path)
         )
     }
 }
@@ -298,7 +299,7 @@ fn export_failure(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |failure| {
         format!(
             "cannot write {}: {failure}",
-            cull_core::path::display_path(path)
+            photorig_core::path::display_path(path)
         )
     }
 }
@@ -385,7 +386,7 @@ mod tests {
         let decoded = decode_jpeg(&resized, None).unwrap();
         assert_eq!(decoded.width.max(decoded.height), 24);
         assert!(
-            cull_meta::read_jpeg_segments(&mut &resized[..])
+            photorig_meta::read_jpeg_segments(&mut &resized[..])
                 .unwrap()
                 .xmp_packet()
                 .is_some()

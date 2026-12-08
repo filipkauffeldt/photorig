@@ -1139,135 +1139,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cull-app"
-version = "0.0.1"
-dependencies = [
- "ab_glyph",
- "chrono",
- "cull-core",
- "cull-ingest",
- "cull-meta",
- "cull-preview",
- "cull-transfer",
- "dirs",
- "fast_image_resize",
- "futures-lite",
- "libc",
- "percent-encoding",
- "png",
- "regex",
- "rune",
- "rune-kit",
- "rune-theme-opencode",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "toml 0.8.23",
- "trash",
- "wgpu",
- "windows",
- "winresource",
- "zbus",
-]
-
-[[package]]
-name = "cull-cli"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "clap",
- "cull-core",
- "cull-ingest",
- "cull-meta",
- "cull-preview",
- "cull-transfer",
- "libc",
- "rpassword",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "cull-core"
-version = "0.0.1"
-dependencies = [
- "chrono",
- "serde",
- "thiserror 2.0.21",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "cull-ingest"
-version = "0.0.1"
-dependencies = [
- "chrono",
- "cull-core",
- "cull-preview",
- "dirs",
- "fs4",
- "rusqlite",
- "rustix 1.1.6",
- "sysinfo",
- "tempfile",
- "thiserror 2.0.21",
- "xxhash-rust",
-]
-
-[[package]]
-name = "cull-meta"
-version = "0.0.1"
-dependencies = [
- "chrono",
- "cull-core",
- "quick-xml 0.38.4",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "cull-preview"
-version = "0.0.1"
-dependencies = [
- "chrono",
- "cull-core",
- "dirs",
- "fast_image_resize",
- "jpeg-encoder",
- "tempfile",
- "thiserror 2.0.21",
- "turbojpeg",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
-name = "cull-transfer"
-version = "0.0.1"
-dependencies = [
- "apple-native-keyring-store",
- "cull-core",
- "dirs",
- "keyring-core",
- "rand",
- "rcgen",
- "russh",
- "russh-sftp",
- "serde",
- "sha2",
- "suppaftp",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 0.8.23",
- "webpki-roots",
- "windows-native-keyring-store",
- "x509-parser",
- "zbus-secret-service-keyring-store",
-]
-
-[[package]]
 name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3764,6 +3635,135 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "photorig-app"
+version = "0.0.1"
+dependencies = [
+ "ab_glyph",
+ "chrono",
+ "dirs",
+ "fast_image_resize",
+ "futures-lite",
+ "libc",
+ "percent-encoding",
+ "photorig-core",
+ "photorig-ingest",
+ "photorig-meta",
+ "photorig-preview",
+ "photorig-transfer",
+ "png",
+ "regex",
+ "rune",
+ "rune-kit",
+ "rune-theme-opencode",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+ "trash",
+ "wgpu",
+ "windows",
+ "winresource",
+ "zbus",
+]
+
+[[package]]
+name = "photorig-cli"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "photorig-core",
+ "photorig-ingest",
+ "photorig-meta",
+ "photorig-preview",
+ "photorig-transfer",
+ "rpassword",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "photorig-core"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "serde",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "photorig-ingest"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "dirs",
+ "fs4",
+ "photorig-core",
+ "photorig-preview",
+ "rusqlite",
+ "rustix 1.1.6",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "photorig-meta"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "photorig-core",
+ "quick-xml 0.38.4",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "photorig-preview"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "dirs",
+ "fast_image_resize",
+ "jpeg-encoder",
+ "photorig-core",
+ "tempfile",
+ "thiserror 2.0.21",
+ "turbojpeg",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "photorig-transfer"
+version = "0.0.1"
+dependencies = [
+ "apple-native-keyring-store",
+ "dirs",
+ "keyring-core",
+ "photorig-core",
+ "rand",
+ "rcgen",
+ "russh",
+ "russh-sftp",
+ "serde",
+ "sha2",
+ "suppaftp",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 0.8.23",
+ "webpki-roots",
+ "windows-native-keyring-store",
+ "x509-parser",
+ "zbus-secret-service-keyring-store",
 ]
 
 [[package]]

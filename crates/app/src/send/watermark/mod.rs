@@ -3,7 +3,7 @@ mod mark;
 
 use std::path::PathBuf;
 
-use cull_preview::RgbaImage;
+use photorig_preview::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const DEFAULT_SIZE_PERCENT: u8 = 20;
@@ -67,12 +67,12 @@ pub(crate) struct Watermark {
 pub(crate) enum WatermarkError {
     #[error(
         "cannot read the logo {}: {message}",
-        cull_core::path::display_path(path)
+        photorig_core::path::display_path(path)
     )]
     LogoUnreadable { path: PathBuf, message: String },
     #[error(
         "cannot decode the logo {}: {message}",
-        cull_core::path::display_path(path)
+        photorig_core::path::display_path(path)
     )]
     LogoUndecodable { path: PathBuf, message: String },
     #[error("the watermark has nothing to draw")]

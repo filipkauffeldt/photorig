@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use cull_core::Orientation;
-use cull_preview::{
+use photorig_core::Orientation;
+use photorig_preview::{
     Backend, CacheKey, CacheLevel, Preview, PreviewCache, PreviewFormat, RawFile, RawInfo,
     SCREEN_EDGE, THUMBNAIL_EDGE, decode_jpeg_with, encode_jpeg, orient, render_from_bytes,
 };
