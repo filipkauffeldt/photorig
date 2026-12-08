@@ -1194,6 +1194,8 @@ fn remove_the_card_after_adding_it(card: &Path) {
 fn an_unreadable_card_reads_short_in_the_summary_with_its_reason_behind_the_icon() {
     let shoot = Shoot::new();
     let card = shoot.card("NIKON D5", &[("a1.NEF", 1)]);
+    let shown_card =
+        photorig_core::path::display_path(&photorig_core::path::canonicalize(&card).unwrap());
     let gate = Gate::default();
     let mut app = ready_to_ingest(&shoot, &[&card], &gate);
     remove_the_card_after_adding_it(&card);
@@ -1206,7 +1208,7 @@ fn an_unreadable_card_reads_short_in_the_summary_with_its_reason_behind_the_icon
     app.click("ingest-summary-details");
     let reason = shown_details(&app).expect("the details are open");
     assert!(reason.starts_with("NIKON D5: "), "{reason}");
-    assert!(reason.contains(&card.display().to_string()), "{reason}");
+    assert!(reason.contains(&shown_card), "{reason}");
     assert!(app.shows("ingest-summary"));
 }
 
@@ -1214,6 +1216,8 @@ fn an_unreadable_card_reads_short_in_the_summary_with_its_reason_behind_the_icon
 fn a_rejected_card_among_copying_ones_keeps_its_reason_behind_the_icon_on_its_row() {
     let shoot = Shoot::new();
     let missing = shoot.card("A", &[("a1.NEF", 1)]);
+    let shown_missing =
+        photorig_core::path::display_path(&photorig_core::path::canonicalize(&missing).unwrap());
     let copying = shoot.card("B", &[("b1.NEF", 2)]);
     let gate = Gate::default();
     let mut app = ready_to_ingest(&shoot, &[&missing, &copying], &gate);
@@ -1240,7 +1244,7 @@ fn a_rejected_card_among_copying_ones_keeps_its_reason_behind_the_icon_on_its_ro
     assert!(app.shows_text("Card unreadable"));
     app.click(&format!("card{}-details", rejected.0));
     let reason = shown_details(&app).expect("the details are open");
-    assert!(reason.contains(&missing.display().to_string()), "{reason}");
+    assert!(reason.contains(&shown_missing), "{reason}");
 
     gate.release_everything();
     wait_until_idle(&mut app);
