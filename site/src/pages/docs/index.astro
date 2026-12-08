@@ -1,0 +1,116 @@
+---
+import Doc from "../../layouts/Doc.astro";
+
+const sections = [
+  {
+    title: "Getting started",
+    pages: [
+      { title: "Installation", href: "/docs/install", detail: "Install on Windows or build from source" },
+      { title: "Switching from Photo Mechanic", href: "/docs/photo-mechanic", detail: "What carries over, differences, and current gaps" },
+    ],
+  },
+  {
+    title: "Guides",
+    pages: [
+      { title: "Ingest", href: "/docs/ingest", detail: "Multi-card ingest, backups, renaming variables, and incremental ingest" },
+      { title: "Templates and code replacements", href: "/docs/templates-and-codes", detail: "XMP templates, apply modes, and tab-delimited .txt/.tsv code files" },
+      { title: "Transmit", href: "/docs/transmit", detail: "FTP, FTPS, and SFTP presets, credentials, and JPEG export options" },
+      { title: "External editors", href: "/docs/external-editor", detail: "Configure Photoshop, Lightroom, darktable, or another editor" },
+      { title: "Customizing shortcuts", href: "/docs/customizing-shortcuts", detail: "Remap keys in Settings or edit keymap.toml directly" },
+    ],
+  },
+  {
+    title: "Reference",
+    pages: [{ title: "Shortcuts", href: "/shortcuts", detail: "Default keyboard shortcuts for Windows, Linux, and macOS" }],
+  },
+];
+---
+
+<Doc title="Docs" description="PhotoRig documentation.">
+  {sections.map((section) => (
+    <section>
+      <h2>{section.title}</h2>
+      <ul>
+        {section.pages.map((page) => (
+          <li>
+            <a href={page.href}>
+              <strong>{page.title}</strong>
+              <span>{page.detail}</span>
+              <i>→</i>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</Doc>
+
+<style>
+  section + section {
+    margin-top: 28px;
+  }
+
+  h2 {
+    font: 500 12px var(--mono) !important;
+    color: var(--faint);
+    margin: 0 0 4px !important;
+  }
+
+  ul {
+    list-style: none;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  li {
+    border-bottom: 1px solid var(--line);
+  }
+
+  a {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    padding: 12px 0;
+    text-decoration: none !important;
+  }
+
+  strong {
+    font-weight: 500;
+    color: var(--text);
+    min-width: 180px;
+  }
+
+  span {
+    color: var(--muted);
+    font-size: 14px;
+    flex: 1;
+  }
+
+  i {
+    font-style: normal;
+    color: var(--faint);
+  }
+
+  a:hover i,
+  a:hover strong {
+    color: #fff;
+  }
+  @media (max-width: 640px) {
+    a {
+      flex-direction: column;
+      gap: 2px;
+      position: relative;
+      padding-right: 24px;
+    }
+
+    strong {
+      min-width: 0;
+    }
+
+    i {
+      position: absolute;
+      right: 0;
+      top: 12px;
+    }
+  }
+</style>

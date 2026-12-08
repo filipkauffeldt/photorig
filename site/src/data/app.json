@@ -1,0 +1,416 @@
+{
+  "version": "0.0.1",
+  "defaultBindings": [
+    {
+      "chord": "right",
+      "action": "NextImage"
+    },
+    {
+      "chord": "left",
+      "action": "PrevImage"
+    },
+    {
+      "chord": "down",
+      "action": "NextRow"
+    },
+    {
+      "chord": "up",
+      "action": "PrevRow"
+    },
+    {
+      "chord": "pagedown",
+      "action": "NextPage"
+    },
+    {
+      "chord": "pageup",
+      "action": "PrevPage"
+    },
+    {
+      "chord": "home",
+      "action": "FirstImage"
+    },
+    {
+      "chord": "end",
+      "action": "LastImage"
+    },
+    {
+      "chord": "enter",
+      "action": "OpenLoupe"
+    },
+    {
+      "chord": "escape",
+      "action": "CloseLoupe"
+    },
+    {
+      "chord": "z",
+      "action": "ZoomToggle"
+    },
+    {
+      "chord": "mod+=",
+      "action": "ZoomIn"
+    },
+    {
+      "chord": "mod++",
+      "action": "ZoomIn"
+    },
+    {
+      "chord": "+",
+      "action": "ZoomIn"
+    },
+    {
+      "chord": "mod+-",
+      "action": "ZoomOut"
+    },
+    {
+      "chord": "-",
+      "action": "ZoomOut"
+    },
+    {
+      "chord": "g",
+      "action": "GridView"
+    },
+    {
+      "chord": "e",
+      "action": "SingleView"
+    },
+    {
+      "chord": "v",
+      "action": "CompareView"
+    },
+    {
+      "chord": "tab",
+      "action": "TogglePanels"
+    },
+    {
+      "chord": "mod+b",
+      "action": "ToggleLeftSidebar"
+    },
+    {
+      "chord": "mod+shift+b",
+      "action": "ToggleMetadataSidebar"
+    },
+    {
+      "chord": "f11",
+      "action": "ToggleFullScreen"
+    },
+    {
+      "chord": "shift+/",
+      "action": "ShowShortcuts"
+    },
+    {
+      "chord": "f1",
+      "action": "ShowShortcuts"
+    },
+    {
+      "chord": "mod+f",
+      "action": "Search"
+    },
+    {
+      "chord": "t",
+      "action": "ToggleTag"
+    },
+    {
+      "chord": "0",
+      "action": "Rate0"
+    },
+    {
+      "chord": "1",
+      "action": "Rate1"
+    },
+    {
+      "chord": "2",
+      "action": "Rate2"
+    },
+    {
+      "chord": "3",
+      "action": "Rate3"
+    },
+    {
+      "chord": "4",
+      "action": "Rate4"
+    },
+    {
+      "chord": "5",
+      "action": "Rate5"
+    },
+    {
+      "chord": "alt+0",
+      "action": "Rate0"
+    },
+    {
+      "chord": "alt+1",
+      "action": "Rate1"
+    },
+    {
+      "chord": "alt+2",
+      "action": "Rate2"
+    },
+    {
+      "chord": "alt+3",
+      "action": "Rate3"
+    },
+    {
+      "chord": "alt+4",
+      "action": "Rate4"
+    },
+    {
+      "chord": "alt+5",
+      "action": "Rate5"
+    },
+    {
+      "chord": "mod+1",
+      "action": "LabelRed"
+    },
+    {
+      "chord": "mod+2",
+      "action": "LabelYellow"
+    },
+    {
+      "chord": "mod+3",
+      "action": "LabelGreen"
+    },
+    {
+      "chord": "mod+4",
+      "action": "LabelBlue"
+    },
+    {
+      "chord": "mod+5",
+      "action": "LabelPurple"
+    },
+    {
+      "chord": "mod+0",
+      "action": "LabelClear"
+    },
+    {
+      "chord": "mod+left",
+      "action": "RotateLeft"
+    },
+    {
+      "chord": "mod+right",
+      "action": "RotateRight"
+    },
+    {
+      "chord": "mod+z",
+      "action": "Undo"
+    },
+    {
+      "chord": "mod+shift+z",
+      "action": "Redo"
+    },
+    {
+      "chord": "mod+y",
+      "action": "Redo"
+    },
+    {
+      "chord": "mod+a",
+      "action": "SelectAll"
+    },
+    {
+      "chord": "mod+d",
+      "action": "SelectNone"
+    },
+    {
+      "chord": "mod+shift+t",
+      "action": "ShowTaggedOnly"
+    },
+    {
+      "chord": "mod+shift+r",
+      "action": "ShowRatedOnly"
+    },
+    {
+      "chord": "mod+shift+backspace",
+      "action": "ClearFilters"
+    },
+    {
+      "chord": "mod+i",
+      "action": "FocusCaption"
+    },
+    {
+      "chord": "mod+k",
+      "action": "FocusKeywords"
+    },
+    {
+      "chord": "ctrl+space",
+      "action": "ExpandCodes"
+    },
+    {
+      "chord": "ctrl+shift+space",
+      "action": "ShowCodeReplacements"
+    },
+    {
+      "chord": "alt+right",
+      "action": "SaveAndNextImage"
+    },
+    {
+      "chord": "alt+left",
+      "action": "SaveAndPreviousImage"
+    },
+    {
+      "chord": "mod+shift+c",
+      "action": "CopyMetadataDefault"
+    },
+    {
+      "chord": "mod+shift+v",
+      "action": "PasteMetadata"
+    },
+    {
+      "chord": "mod+t",
+      "action": "ApplyTemplate"
+    },
+    {
+      "chord": "mod+h",
+      "action": "FindReplace"
+    },
+    {
+      "chord": "mod+alt+v",
+      "action": "PastePreviousMetadata"
+    },
+    {
+      "chord": "mod+g",
+      "action": "Ingest"
+    },
+    {
+      "chord": "mod+o",
+      "action": "OpenFolder"
+    },
+    {
+      "chord": "mod+w",
+      "action": "CloseFolder"
+    },
+    {
+      "chord": "ctrl+tab",
+      "action": "SwitchFolder"
+    },
+    {
+      "chord": "ctrl+shift+tab",
+      "action": "SwitchFolderBack"
+    },
+    {
+      "chord": "mod+alt+u",
+      "action": "OpenUploadDialog"
+    },
+    {
+      "chord": "mod+u",
+      "action": "UploadToDefaultDestination"
+    },
+    {
+      "chord": "mod+e",
+      "action": "OpenInEditor"
+    },
+    {
+      "chord": "mod+shift+e",
+      "action": "ExportSelection"
+    },
+    {
+      "chord": "mod+,",
+      "action": "OpenSettings"
+    },
+    {
+      "chord": "p",
+      "action": "PlayVoiceMemo"
+    },
+    {
+      "chord": "delete",
+      "action": "DeleteSelection"
+    },
+    {
+      "chord": "f2",
+      "action": "RenameSelection"
+    },
+    {
+      "chord": "f5",
+      "action": "RefreshFolder"
+    }
+  ],
+  "actionNames": {
+    "NextImage": "Next photo",
+    "PrevImage": "Previous photo",
+    "NextRow": "Row down",
+    "PrevRow": "Row up",
+    "NextPage": "Page down",
+    "PrevPage": "Page up",
+    "FirstImage": "First photo",
+    "LastImage": "Last photo",
+    "GridView": "Grid",
+    "SingleView": "Single",
+    "CompareView": "Compare",
+    "OpenLoupe": "Open photo",
+    "CloseLoupe": "Back",
+    "ZoomToggle": "Toggle zoom",
+    "ZoomIn": "Zoom in",
+    "ZoomOut": "Zoom out",
+    "ZoomFit": "Fit",
+    "ZoomActualSize": "Actual size",
+    "TogglePanels": "Both panels",
+    "ToggleLeftSidebar": "Left sidebar",
+    "ToggleMetadataSidebar": "Metadata sidebar",
+    "ToggleFullScreen": "Full screen",
+    "ToggleTag": "Tag",
+    "Rate0": "No rating",
+    "Rate1": "1 star",
+    "Rate2": "2 stars",
+    "Rate3": "3 stars",
+    "Rate4": "4 stars",
+    "Rate5": "5 stars",
+    "LabelRed": "Red label",
+    "LabelYellow": "Yellow label",
+    "LabelGreen": "Green label",
+    "LabelBlue": "Blue label",
+    "LabelPurple": "Purple label",
+    "LabelClear": "No label",
+    "SetTag": "Set tag",
+    "SetLabelRed": "Set red label",
+    "SetLabelYellow": "Set yellow label",
+    "SetLabelGreen": "Set green label",
+    "SetLabelBlue": "Set blue label",
+    "SetLabelPurple": "Set purple label",
+    "ToggleAutoAdvance": "Auto-advance",
+    "ToggleShowCrop": "Show crop",
+    "ToggleFocusPoint": "Show focus point",
+    "PlayVoiceMemo": "Play voice memo",
+    "SelectAll": "Select all",
+    "SelectNone": "Select none",
+    "SelectTagged": "Select tagged",
+    "ShowTaggedOnly": "Show tagged only",
+    "ShowRatedOnly": "Show rated only",
+    "ClearFilters": "Filters off",
+    "RotateLeft": "Rotate left",
+    "RotateRight": "Rotate right",
+    "Undo": "Undo",
+    "Redo": "Redo",
+    "Search": "Search",
+    "OpenFolder": "Open folder",
+    "CloseFolder": "Close folder",
+    "SwitchFolder": "Switch folder",
+    "SwitchFolderBack": "Switch folder, backwards",
+    "RefreshFolder": "Refresh",
+    "Ingest": "Ingest",
+    "OpenInEditor": "Open in editor",
+    "OpenUploadDialog": "Upload dialog",
+    "UploadToDefaultDestination": "Upload to default destination",
+    "UploadSelection": "Upload selection",
+    "ExportSelection": "Export",
+    "EditMetadata": "Edit metadata",
+    "FocusCaption": "Caption",
+    "FocusKeywords": "Keywords",
+    "ExpandCodes": "Expand codes",
+    "SaveAndNextImage": "Save, next photo",
+    "SaveAndPreviousImage": "Save, previous photo",
+    "CopyMetadata": "Copy metadata fields",
+    "CopyMetadataDefault": "Copy metadata",
+    "PasteMetadata": "Paste metadata",
+    "PastePreviousMetadata": "Same as previous",
+    "ApplyTemplate": "Apply template",
+    "FindReplace": "Find and replace",
+    "ShowCodeReplacements": "Code replacements",
+    "ShowShortcuts": "Shortcuts",
+    "OpenSettings": "Settings",
+    "OpenKeymapEditor": "Keyboard settings",
+    "DeleteSelection": "Delete",
+    "RenameSelection": "Rename",
+    "RevealSelection": "Reveal in file manager",
+    "CopySelectionToFolder": "Copy to folder",
+    "MoveSelectionToFolder": "Move to folder",
+    "ShiftCaptureTime": "Shift capture time"
+  }
+}

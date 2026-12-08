@@ -1,0 +1,275 @@
+---
+import Base from "./Base.astro";
+
+interface Props {
+  frontmatter?: { title: string; description?: string };
+  title?: string;
+  description?: string;
+  current?: "docs" | "shortcuts";
+}
+
+const title = Astro.props.frontmatter?.title ?? Astro.props.title ?? "Docs";
+const description = Astro.props.frontmatter?.description ?? Astro.props.description;
+const currentPath = Astro.url.pathname.replace(/\.html$/, "");
+
+const currentPageTitle = (sections: { pages: { title: string; href: string }[] }[]) =>
+  sections.flatMap((section) => section.pages).find((page) => page.href === currentPath)?.title ?? "Overview";
+
+const sections = [
+  {
+    title: "Getting started",
+    pages: [
+      { title: "Installation", href: "/docs/install" },
+      { title: "Switching from Photo Mechanic", href: "/docs/photo-mechanic" },
+    ],
+  },
+  {
+    title: "Guides",
+    pages: [
+      { title: "Ingest", href: "/docs/ingest" },
+      { title: "Templates and code replacements", href: "/docs/templates-and-codes" },
+      { title: "Transmit", href: "/docs/transmit" },
+      { title: "External editors", href: "/docs/external-editor" },
+      { title: "Customizing shortcuts", href: "/docs/customizing-shortcuts" },
+    ],
+  },
+  {
+    title: "Reference",
+    pages: [{ title: "Shortcuts", href: "/shortcuts" }],
+  },
+];
+---
+
+<Base title={title} description={description} current={Astro.props.current ?? "docs"}>
+  <div class="wrap docs">
+    <aside>
+      {sections.map((section) => (
+        <>
+          <h6>{section.title}</h6>
+          {section.pages.map((page) => (
+            <a href={page.href} class:list={{ current: page.href === currentPath }}>{page.title}</a>
+          ))}
+        </>
+      ))}
+    </aside>
+    <article>
+      <details class="docs-menu">
+        <summary>
+          <span>Docs</span>
+          <strong>{currentPageTitle(sections)}</strong>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </summary>
+        <nav>
+          <a href="/docs" class:list={{ current: currentPath === "/docs" }}>Overview</a>
+          {sections.map((section) => (
+            <>
+              <h6>{section.title}</h6>
+              {section.pages.map((page) => (
+                <a href={page.href} class:list={{ current: page.href === currentPath }}>{page.title}</a>
+              ))}
+            </>
+          ))}
+        </nav>
+      </details>
+      <h1>{title}</h1>
+      <slot />
+    </article>
+  </div>
+</Base>
+
+<style>
+  .docs {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 720px);
+    gap: 56px;
+    padding-top: 48px;
+  }
+
+  aside {
+    position: sticky;
+    top: 112px;
+    align-self: start;
+    font-size: 14px;
+  }
+
+  h6 {
+    font: 500 12px var(--mono);
+    color: var(--faint);
+    margin: 20px 0 6px 10px;
+  }
+
+  h6:first-child {
+    margin-top: 0;
+  }
+
+  aside a {
+    display: block;
+    padding: 5px 10px;
+    border-radius: 7px;
+    color: var(--muted);
+  }
+
+  aside a:hover {
+    color: var(--text);
+  }
+
+  aside a.current {
+    color: var(--text);
+    background: var(--raised);
+  }
+
+  article h1 {
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin-bottom: 16px;
+  }
+
+  article :global(h2) {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 32px 0 8px;
+  }
+
+  article :global(h3) {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 22px 0 6px;
+  }
+
+  article :global(p),
+  article :global(li) {
+    color: var(--muted);
+  }
+
+  article :global(p + p) {
+    margin-top: 12px;
+  }
+
+  article :global(ul),
+  article :global(ol) {
+    padding-left: 20px;
+    margin-top: 8px;
+  }
+
+  article :global(a) {
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--faint);
+    text-underline-offset: 3px;
+  }
+
+  article :global(code) {
+    font: 13px var(--mono);
+    color: var(--text);
+  }
+
+  article :global(pre) {
+    background: var(--sheet) !important;
+    border: 1px solid var(--line);
+    border-radius: var(--sheet-radius);
+    padding: 14px 16px;
+    margin: 12px 0;
+    overflow-x: auto;
+  }
+
+  article :global(table) {
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+
+  article :global(td),
+  article :global(th) {
+    text-align: left;
+    padding: 6px 16px 6px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .docs-menu {
+    display: none;
+  }
+
+  @media (max-width: 860px) {
+    .docs {
+      grid-template-columns: minmax(0, 1fr);
+      padding-top: 20px;
+    }
+
+    aside {
+      display: none;
+    }
+
+    .docs-menu {
+      display: block;
+      margin-bottom: 28px;
+      background: var(--sheet);
+      border: 1px solid var(--line);
+      border-radius: var(--sheet-radius);
+    }
+
+    .docs-menu summary {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      list-style: none;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    .docs-menu summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .docs-menu summary span {
+      color: var(--faint);
+    }
+
+    .docs-menu summary strong {
+      font-weight: 600;
+      flex: 1;
+    }
+
+    .docs-menu summary svg {
+      color: var(--muted);
+      transition: transform 0.15s;
+    }
+
+    .docs-menu[open] summary svg {
+      transform: rotate(180deg);
+    }
+
+    .docs-menu nav {
+      border-top: 1px solid var(--line);
+      padding: 8px 6px 10px;
+      font-size: 14px;
+    }
+
+    .docs-menu nav a {
+      display: block;
+      padding: 8px 10px;
+      border-radius: 7px;
+      color: var(--muted);
+      text-decoration: none;
+    }
+
+    .docs-menu nav a.current {
+      color: var(--text);
+      background: var(--raised);
+    }
+
+    .docs-menu h6 {
+      margin: 14px 0 4px 10px;
+    }
+
+    article h1 {
+      font-size: 28px;
+    }
+
+    article :global(table) {
+      display: block;
+      overflow-x: auto;
+    }
+  }
+</style>

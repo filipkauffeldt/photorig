@@ -1,0 +1,200 @@
+---
+import Doc from "../layouts/Doc.astro";
+import Chord from "../components/Chord.astro";
+import { defaultShortcutGroups } from "../lib/keymap";
+
+const groups = defaultShortcutGroups();
+const groupId = (title: string) => title.toLowerCase().replace(/\W+/g, "-");
+---
+
+<Doc title="Shortcuts" current="shortcuts" description="Default keyboard shortcuts for PhotoRig.">
+  <p class="lead">
+    The entire interface can be operated without leaving the keyboard. Press
+    <kbd data-windows="?" data-mac="?">?</kbd> in PhotoRig to view your active shortcuts, or
+    <a href="/docs/customizing-shortcuts">customize any binding</a> in Settings → Keyboard.
+  </p>
+
+  <div class="toolbar">
+    <input type="search" placeholder="Filter shortcuts" aria-label="Filter shortcuts" data-shortcut-filter />
+    <div class="platform-switch">
+      <button data-key-platform="windows">Windows / Linux</button>
+      <button data-key-platform="mac">macOS</button>
+    </div>
+  </div>
+
+  {groups.map((group) => (
+    <section class="group" id={groupId(group.title)} data-shortcut-group>
+      <h2>{group.title}</h2>
+      <dl>
+        {group.shortcuts.map((shortcut) => (
+          <div class="row" data-shortcut-row data-search={`${group.title} ${shortcut.name}`.toLowerCase()}>
+            <dt>{shortcut.name}</dt>
+            <dd>
+              {shortcut.bindings.map((binding, index) => (
+                <>
+                  {index > 0 && <span class="separator">or</span>}
+                  <Chord chord={binding.first} />
+                  {binding.last && (
+                    <>
+                      <span class="separator">–</span>
+                      <Chord chord={binding.last} />
+                    </>
+                  )}
+                </>
+              ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  ))}
+  <p class="nothing" hidden data-shortcut-nothing>No matching shortcuts.</p>
+</Doc>
+
+<script>
+  import { rememberKeyPlatform, showKeysFor, type KeyPlatform } from "../lib/client";
+
+  for (const toggle of document.querySelectorAll<HTMLElement>("[data-key-platform]")) {
+    toggle.addEventListener("click", () => {
+      const keyPlatform = toggle.dataset.keyPlatform as KeyPlatform;
+      rememberKeyPlatform(keyPlatform);
+      showKeysFor(keyPlatform);
+    });
+  }
+
+  const filter = document.querySelector<HTMLInputElement>("[data-shortcut-filter]")!;
+  filter.addEventListener("input", () => showRowsMatching(filter.value.trim().toLowerCase()));
+
+  function showRowsMatching(query: string) {
+    let anyShown = false;
+    for (const group of document.querySelectorAll<HTMLElement>("[data-shortcut-group]")) {
+      let groupShown = false;
+      for (const row of group.querySelectorAll<HTMLElement>("[data-shortcut-row]")) {
+        const matches = row.dataset.search!.includes(query);
+        row.hidden = !matches;
+        groupShown ||= matches;
+      }
+      group.hidden = !groupShown;
+      anyShown ||= groupShown;
+    }
+    document.querySelector<HTMLElement>("[data-shortcut-nothing]")!.hidden = anyShown;
+  }
+</script>
+
+<style>
+  .lead {
+    margin-bottom: 24px;
+  }
+
+  .toolbar {
+    position: sticky;
+    top: 64px;
+    z-index: 5;
+    display: flex;
+    gap: 12px;
+    padding: 12px 0;
+    margin-bottom: 8px;
+    background: var(--base);
+    border-bottom: 1px solid var(--line);
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 36px;
+    padding: 0 12px;
+    background: var(--sheet);
+    border: 1px solid var(--line);
+    border-radius: var(--control-radius);
+    color: var(--text);
+    font: 14px var(--sans);
+    outline: none;
+  }
+
+  input:focus {
+    border-color: var(--faint);
+  }
+
+  .platform-switch {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    background: var(--sheet);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+
+  .platform-switch button {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: 500 13px var(--sans);
+    padding: 0 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .platform-switch button.on {
+    background: var(--text);
+    color: #000;
+  }
+
+  .group {
+    margin-top: 32px;
+  }
+
+  .group h2 {
+    font: 500 12px var(--mono);
+    color: var(--faint);
+    margin: 0 0 4px;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .row[hidden],
+  .group[hidden] {
+    display: none;
+  }
+
+  dt {
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  dd {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+
+  .separator {
+    color: var(--faint);
+    font-size: 12px;
+    margin: 0 6px;
+  }
+
+  .nothing {
+    margin-top: 32px;
+  }
+
+  @media (max-width: 560px) {
+    .toolbar {
+      flex-direction: column;
+    }
+
+    .platform-switch {
+      align-self: flex-start;
+      height: 36px;
+    }
+  }
+</style>
