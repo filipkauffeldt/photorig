@@ -61,12 +61,44 @@ libc = "0.2"
 productName = "PhotoRig"
 identifier = "app.photorig.PhotoRig"
 publisher = "Filip Kauffeldt"
+copyright = "Copyright (C) 2026 Filip Kauffeldt"
 description = "PhotoRig"
-formats = ["nsis"]
-icons = ["../../assets/icon/photorig.ico", "../../assets/icon/photorig-256.png"]
+category = "Photography"
+icons = ["../../assets/icon/photorig.ico", "../../assets/icon/hicolor/*/apps/photorig.png"]
 binaries = [{ path = "photorig", main = true }]
-beforePackagingCommand = "cargo build -p photorig-app --release"
+resources = ["../../LICENSE"]
+beforePackagingCommand = "cargo build -p photorig-app --release --locked"
 
 [package.metadata.packager.nsis]
 installMode = "currentUser"
 installerIcon = "../../assets/icon/photorig.ico"
+
+[package.metadata.packager.macos]
+signingIdentity = "-"
+
+# The AppImage takes its desktop entry from here too.
+[package.metadata.packager.deb]
+desktopTemplate = "../../packaging/linux/photorig.desktop"
+
+[package.metadata.generate-rpm]
+name = "photorig"
+summary = "Ingest and cull photos"
+url = "https://photorig.app"
+assets = [
+    { source = "target/release/photorig", dest = "/usr/bin/photorig", mode = "755" },
+    { source = "../../packaging/linux/photorig.desktop", dest = "/usr/share/applications/app.photorig.PhotoRig.desktop", mode = "644" },
+    { source = "../../assets/icon/hicolor/*/apps/photorig.png", dest = "/usr/share/icons/hicolor/", mode = "644" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/photorig/LICENSE", mode = "644", doc = true },
+]
+
+# winit and wgpu open these at run time, so rpm's automatic dependencies cannot see them.
+[package.metadata.generate-rpm.requires]
+"libX11.so.6()(64bit)" = "*"
+"libX11-xcb.so.1()(64bit)" = "*"
+"libXcursor.so.1()(64bit)" = "*"
+"libXi.so.6()(64bit)" = "*"
+"libXrandr.so.2()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libvulkan.so.1()(64bit)" = "*"

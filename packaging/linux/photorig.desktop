@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PhotoRig
+Comment=Ingest and cull photos
+Exec=photorig
+Icon=photorig
+Terminal=false
+Categories=Graphics;Photography;
+StartupWMClass=app.photorig.PhotoRig

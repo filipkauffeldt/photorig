@@ -379,7 +379,17 @@ def write_icons():
         handle.write(header + entries + blobs)
 
 
+def write_hicolor_icons():
+    for size in [16, 22, 24, 32, 48, 64, 128, 256, 512]:
+        ss = 3 if size >= 256 else (6 if size >= 48 else 8)
+        folder = os.path.join(OUT, "hicolor", f"{size}x{size}", "apps")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "photorig.png"), "wb") as handle:
+            handle.write(png(size, render(size, ss=ss)))
+
+
 if __name__ == "__main__":
     write_svgs()
     write_icons()
+    write_hicolor_icons()
     print("ok")
