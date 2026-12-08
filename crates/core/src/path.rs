@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn leaves_ordinary_and_volume_guid_paths_alone() {
         for path in [
-            "/home/filip/photos",
+            "/home/user/photos",
             r"D:\photos",
             r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\photos",
             r"\\?\pipe\name",

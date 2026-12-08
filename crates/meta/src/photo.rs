@@ -228,15 +228,7 @@ mod tests {
     }
 
     fn copy_sample_nef(target: &Path) -> Option<()> {
-        let sample_directory = std::env::var_os("PHOTORIG_SAMPLES")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| {
-                    std::path::PathBuf::from(home)
-                        .join("ee-samples")
-                        .join("nef")
-                })
-            })?;
+        let sample_directory = std::env::var_os("PHOTORIG_SAMPLES")?;
         let sample = std::fs::read_dir(sample_directory)
             .ok()?
             .flatten()

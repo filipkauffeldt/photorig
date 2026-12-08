@@ -466,12 +466,9 @@ fn count_events_matching(
 }
 
 fn upload_source_file(directory: &Path) -> PathBuf {
-    let samples_directory = std::env::var("PHOTORIG_SAMPLES")
+    let samples_directory = std::env::var_os("PHOTORIG_SAMPLES")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            let home = std::env::var("HOME").unwrap_or_default();
-            PathBuf::from(home).join("ee-samples/nef")
-        });
+        .unwrap_or_default();
     if let Ok(entries) = std::fs::read_dir(&samples_directory) {
         for entry in entries.flatten() {
             let is_nef = entry

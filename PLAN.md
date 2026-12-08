@@ -1,4 +1,4 @@
-# Culling experiment: plan
+# PhotoRig: plan
 
 A personal, open-source (GPL-3.0-or-later) photo ingest and culling tool in the spirit of Photo
 Mechanic, built in Rust on [Rune](https://github.com/anomalyco/rune). This is rapid prototyping:
@@ -52,9 +52,8 @@ table) stay Nikon-only. Fujifilm RAF is not planned.
 ## Design: OpenCode Desktop style, monochrome
 
 The owner chose this direction. Every UI PR is reviewed on screenshots, and "works but looks
-rough" is sent back. Reference mockups (PNG + HTML source) are in
-`~/.cache/culling-experiment/mockups/`: `o1-library.png` (grid) and `o2-single.png` (single
-view). Match them.
+rough" is sent back. Reference mockups (PNG + HTML source) live on the owner's
+machine, outside the repo: `o1-library.png` (grid) and `o2-single.png` (single view). Match them.
 
 - **Base Rune's OpenCode theme.** Build the app's `Kit` from `rune-theme-opencode` (in the Rune
   checkout under `themes/opencode`) and use `rune-kit` components (buttons, segmented control,
@@ -212,7 +211,7 @@ filmstrip's thumbnails scale with its height.
 
 ## Caption and keyword editing (port from editing-experiment)
 
-The owner's previous app, `~/source/repos/editing-experiment` (Electron + TS; read-only
+The owner's previous app, editing-experiment (Electron + TS; read-only
 reference), has the caption and keyword behaviour to copy. Port the logic, not the code style:
 `apps/desktop/src/renderer/components/CaptionArea.tsx`, `caption-expansion.ts`,
 `caption-caret.ts`, `keyboard.ts`, `components/LibraryInspector.tsx` (KeywordsEditor), and
@@ -334,15 +333,16 @@ Library crates never depend on Rune. Only `cull-app` does.
 
 ## Prior art
 
-`~/source/repos/editing-experiment` is the owner's earlier Electron app with the same goals and a
+editing-experiment is the owner's earlier Electron app with the same goals and a
 Rust core. Use it as a read-only reference for behaviour and formats: `crates/core/src/`
 (`preview.rs`, `drives.rs`, `orient.rs`, `info.rs`), `packages/ingest`, `packages/metadata`.
 Port logic into idiomatic Rust; don't copy its architecture.
 
 ## Test data
 
-- `~/ee-samples/nef/`: four Nikon Z 6 NEFs. **Read-only**: copy into a temp dir before anything
-  writes. D5 and D750 samples will be added under the same folder when available.
+- Sample photos live outside the repo. Tests find them through environment variables and skip
+  when unset: `PHOTORIG_SAMPLES` is a folder of NEFs, `PHOTORIG_RAW_SAMPLES` a folder of other
+  raw formats. **Read-only**: copy into a temp dir before anything writes.
 - Fake cards: a folder with a `DCIM/` tree. Ingest must accept a folder path as a card. Tests may
   use a test-only slow reader; production code never rate-limits.
 
@@ -480,8 +480,8 @@ Capture time sync between bodies, compare view, settings, eject, packaging.
 
 ### Wave 4: from the 2026-12-03 review
 
-Mockups: `~/.cache/culling-experiment/mockups/wave4-review.png` (HTML source next to it). Real
-Z 6 match samples: `~/ee-samples/d5-z6/` (91 NEFs, read-only; copy before writing).
+Mockups: `wave4-review.png` (HTML source next to it, on the owner's machine). Real Z 6 match
+samples: 91 NEFs next to the `PHOTORIG_SAMPLES` folder (read-only; copy before writing).
 
 - **J. Camera data in the info panel.**
   - Exposure row: shutter, aperture, ISO, exposure compensation (`1/500  f/4  ISO 1600  −0.3`);

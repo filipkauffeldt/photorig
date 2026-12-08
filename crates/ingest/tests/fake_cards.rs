@@ -936,9 +936,7 @@ fn pulling_a_card_mid_run_reports_it_removed() {
 
 #[test]
 fn reads_capture_facts_and_a_preview_from_real_nefs() {
-    let samples = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("ee-samples/nef"))
-        .and_then(|folder| fs::read_dir(folder).ok());
+    let samples = std::env::var_os("PHOTORIG_SAMPLES").and_then(|folder| fs::read_dir(folder).ok());
     let Some(sample) = samples.and_then(|entries| {
         entries
             .flatten()

@@ -239,17 +239,11 @@ mod tests {
 
     #[test]
     fn keeps_the_first_spelling_of_each_folder_and_the_order() {
-        let recent = paths(&[
-            r"d:\b\",
-            r"C:\a",
-            r"D:\B",
-            "/home/filip/c",
-            "/home/filip/c/",
-        ]);
+        let recent = paths(&[r"d:\b\", r"C:\a", r"D:\B", "/home/user/c", "/home/user/c/"]);
 
         assert_eq!(
             without_duplicates(recent),
-            paths(&[r"d:\b", r"C:\a", "/home/filip/c"])
+            paths(&[r"d:\b", r"C:\a", "/home/user/c"])
         );
     }
 

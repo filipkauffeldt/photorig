@@ -537,7 +537,7 @@ fn saves_the_caption_into_the_sidecar_of_a_sample_nef() {
 }
 
 fn first_sample_nef() -> Option<PathBuf> {
-    let samples = dirs::home_dir()?.join("ee-samples/nef");
+    let samples = PathBuf::from(std::env::var_os("PHOTORIG_SAMPLES")?);
     std::fs::read_dir(samples)
         .ok()?
         .filter_map(|entry| Some(entry.ok()?.path()))
