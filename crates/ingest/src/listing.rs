@@ -278,7 +278,7 @@ mod tests {
             .iter()
             .map(|shot| {
                 shot.files()
-                    .map(|file| file.relative_path.to_string_lossy().into_owned())
+                    .map(|file| file.relative_path.to_string_lossy().replace('\\', "/"))
                     .collect::<Vec<_>>()
                     .join(" + ")
             })
