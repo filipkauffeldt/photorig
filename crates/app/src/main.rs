@@ -34,6 +34,7 @@ mod library;
 mod loader;
 mod metadata;
 mod operating_system;
+mod notices;
 mod options;
 mod problem;
 mod sample;
