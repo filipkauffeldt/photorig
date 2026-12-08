@@ -66,7 +66,7 @@ description = "PhotoRig"
 category = "Photography"
 icons = ["../../assets/icon/photorig.ico", "../../assets/icon/hicolor/*/apps/photorig.png"]
 binaries = [{ path = "photorig", main = true }]
-resources = ["../../LICENSE"]
+resources = ["../../LICENSE", "../../THIRD_PARTY_NOTICES.txt"]
 beforePackagingCommand = "cargo build -p photorig-app --release --locked"
 
 [package.metadata.packager.nsis]
@@ -89,6 +89,7 @@ assets = [
     { source = "../../packaging/linux/photorig.desktop", dest = "/usr/share/applications/app.photorig.PhotoRig.desktop", mode = "644" },
     { source = "../../assets/icon/hicolor/*/apps/photorig.png", dest = "/usr/share/icons/hicolor/", mode = "644" },
     { source = "../../LICENSE", dest = "/usr/share/licenses/photorig/LICENSE", mode = "644", doc = true },
+    { source = "../../THIRD_PARTY_NOTICES.txt", dest = "/usr/share/licenses/photorig/THIRD_PARTY_NOTICES.txt", mode = "644", doc = true },
 ]
 
 # winit and wgpu open these at run time, so rpm's automatic dependencies cannot see them.

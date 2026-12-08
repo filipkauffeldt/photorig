@@ -1,0 +1,44 @@
+name: Notices
+
+# Fails when THIRD_PARTY_NOTICES.txt no longer matches Cargo.lock and the parts that are not crates.
+# Run packaging/notices/generate.sh and commit the file to fix it.
+on:
+  pull_request:
+    paths:
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - 'crates/app/assets/Inter-LICENSE.txt'
+      - 'packaging/notices/**'
+      - 'THIRD_PARTY_NOTICES.txt'
+      - '.github/workflows/notices.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - 'crates/app/assets/Inter-LICENSE.txt'
+      - 'packaging/notices/**'
+      - 'THIRD_PARTY_NOTICES.txt'
+      - '.github/workflows/notices.yml'
+
+concurrency:
+  group: notices-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: Check that THIRD_PARTY_NOTICES.txt is up to date
+        run: packaging/notices/generate.sh --check

@@ -1,0 +1,10 @@
+{{#each licenses}}
+
+@@section@@
+{{#each used_by}}
+{{{crate.name}}} {{{crate.version}}} | {{{crate.license}}} | {{#if crate.homepage}}{{{crate.homepage}}}{{else if crate.repository}}{{{crate.repository}}}{{else}}{{{crate.source}}}{{/if}}
+{{/each}}
+@@section@@
+
+{{{text}}}
+{{/each}}

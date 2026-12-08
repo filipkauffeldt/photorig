@@ -83,13 +83,14 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/update"
           diff -r "$RUNNER_TEMP/update/PhotoRig.app" "$RUNNER_TEMP/Applications/PhotoRig.app"
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/update/PhotoRig.app"
-      - name: Check the version and the licence
+      - name: Check the version and the licences
         run: |
           app="$RUNNER_TEMP/Applications/PhotoRig.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$PHOTORIG_VERSION"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = app.photorig.PhotoRig
           grep -qaF "$PHOTORIG_VERSION" "$app/Contents/MacOS/photorig"
           cmp LICENSE "$app/Contents/Resources/LICENSE"
+          cmp THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
       - name: Smoke test the installed app
         run: packaging/smoke-test.sh "$RUNNER_TEMP/Applications/PhotoRig.app/Contents/MacOS/photorig"
       - name: Package sizes
@@ -143,11 +144,12 @@ jobs:
       - name: Install the app
         # /S installs silently, for the current user, into %LOCALAPPDATA%\PhotoRig.
         run: MSYS_NO_PATHCONV=1 "dist/photorig-$PHOTORIG_VERSION-win-x64.exe" /S
-      - name: Check the version and the licence
+      - name: Check the version and the licences
         run: |
           installed="$LOCALAPPDATA/PhotoRig"
           grep -qaF "$PHOTORIG_VERSION" "$installed/photorig.exe"
           cmp LICENSE "$installed/LICENSE"
+          cmp THIRD_PARTY_NOTICES.txt "$installed/THIRD_PARTY_NOTICES.txt"
           reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\PhotoRig' //v DisplayVersion | grep -F "$PHOTORIG_VERSION"
       - name: Smoke test the installed app
         run: packaging/smoke-test.sh "$LOCALAPPDATA/PhotoRig/photorig.exe"
@@ -231,9 +233,13 @@ jobs:
           rpm -qRp "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm"
           rpm -qlp "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm" | tee rpm-files.txt
           for file in /usr/bin/photorig /usr/share/applications/app.photorig.PhotoRig.desktop \
-              /usr/share/icons/hicolor/256x256/apps/photorig.png /usr/share/licenses/photorig/LICENSE; do
+              /usr/share/icons/hicolor/256x256/apps/photorig.png /usr/share/licenses/photorig/LICENSE \
+              /usr/share/licenses/photorig/THIRD_PARTY_NOTICES.txt; do
             grep -qx "$file" rpm-files.txt
           done
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage" --appimage-extract >/dev/null)
+          cmp LICENSE "$RUNNER_TEMP/squashfs-root/usr/lib/photorig/LICENSE"
+          cmp THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/squashfs-root/usr/lib/photorig/THIRD_PARTY_NOTICES.txt"
           echo "Newest glibc symbol the app needs: $(objdump -T target/release/photorig | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)"
       - name: Smoke test the AppImage under Xvfb
         # Extracting instead of mounting needs no FUSE on the runner.
@@ -248,6 +254,7 @@ jobs:
               xorg-x11-server-Xvfb xorg-x11-xauth mesa-vulkan-drivers vulkan-loader >/dev/null
             rpm -q photorig
             test -f /usr/share/licenses/photorig/LICENSE
+            test -f /usr/share/licenses/photorig/THIRD_PARTY_NOTICES.txt
             xvfb-run -a --server-args="-screen 0 1920x1080x24" packaging/smoke-test.sh photorig'
       - name: Package sizes
         run: ls -lh dist

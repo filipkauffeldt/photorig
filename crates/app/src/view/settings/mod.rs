@@ -1,3 +1,4 @@
+mod about;
 mod caption_start;
 mod display;
 mod editor;
@@ -16,7 +17,7 @@ use super::stops::ringed;
 use crate::state::{CLOSE_SETTINGS, SETTINGS_PAGE, SettingsTab, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-const TABS: [(SettingsTab, &str, &Icon); 7] = [
+const TABS: [(SettingsTab, &str, &Icon); 8] = [
     (SettingsTab::General, "General", &icons::SLIDERS),
     (SettingsTab::Display, "Display", &icons::MONITOR),
     (SettingsTab::Ingest, "Ingest", &icons::DOWNLOAD),
@@ -24,6 +25,7 @@ const TABS: [(SettingsTab, &str, &Icon); 7] = [
     (SettingsTab::Keyboard, "Keyboard", &icons::KEYBOARD),
     (SettingsTab::Upload, "Upload", &icons::ARROW_UP),
     (SettingsTab::Editor, "Editor", &icons::OPEN_FILE),
+    (SettingsTab::About, "About", &icons::INFO),
 ];
 
 pub(super) fn settings_dialog(state: &State, popups: &mut Vec<El>) -> El {
@@ -80,6 +82,7 @@ fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state)),
         SettingsTab::Ingest => page.child(ingest::ingest_settings(state)),
         SettingsTab::Upload => page.child(upload::upload_settings(state)),
+        SettingsTab::About => page.child(about::about_settings(state)),
     }
 }
 

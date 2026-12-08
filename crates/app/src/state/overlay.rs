@@ -4,6 +4,7 @@ use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
 use super::State;
+use super::about::AboutTab;
 use super::caption_start::caption_start_inputs;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
@@ -49,10 +50,11 @@ pub(crate) enum SettingsTab {
     Keyboard,
     Upload,
     Editor,
+    About,
 }
 
 impl SettingsTab {
-    const IN_ORDER: [SettingsTab; 7] = [
+    const IN_ORDER: [SettingsTab; 8] = [
         SettingsTab::General,
         SettingsTab::Display,
         SettingsTab::Ingest,
@@ -60,6 +62,7 @@ impl SettingsTab {
         SettingsTab::Keyboard,
         SettingsTab::Upload,
         SettingsTab::Editor,
+        SettingsTab::About,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -71,6 +74,7 @@ impl SettingsTab {
             SettingsTab::Keyboard => "tab-keyboard",
             SettingsTab::Upload => "tab-upload",
             SettingsTab::Editor => "tab-editor",
+            SettingsTab::About => "tab-about",
         }
     }
 
@@ -118,6 +122,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) multiple_folders_open: bool,
     pub(crate) truncation_menu: Option<NameKind>,
     pub(crate) keys: SettingsKeys,
+    pub(crate) about: AboutTab,
 }
 
 impl SettingsWindow {
@@ -139,6 +144,7 @@ impl Default for SettingsWindow {
             multiple_folders_open: false,
             truncation_menu: None,
             keys: SettingsKeys::InTheTabs,
+            about: AboutTab::default(),
         }
     }
 }

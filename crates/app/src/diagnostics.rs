@@ -91,10 +91,11 @@ fn without_private_words(text: &str, private_words: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build_info;
 
     fn a_report() -> Diagnostics {
         Diagnostics {
-            version: "0.0.1".into(),
+            version: build_info::VERSION.into(),
             commit: "40ae014".into(),
             operating_system: "linux 6.8".into(),
             architecture: "x86_64".into(),
@@ -119,8 +120,9 @@ mod tests {
     fn lists_the_system_the_session_the_problems_and_the_crash() {
         let text = render(&a_report(), &[]);
 
+        let title = format!("PhotoRig {} (40ae014)", build_info::VERSION);
         for expected in [
-            "PhotoRig 0.0.1 (40ae014)",
+            title.as_str(),
             "OS: linux 6.8",
             "Architecture: x86_64",
             "Window: 1440 x 900 at scale 1.5",
