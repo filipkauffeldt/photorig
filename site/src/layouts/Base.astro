@@ -11,6 +11,9 @@ interface Props {
 const { title, description = "Fast photo ingest, culling, IPTC captioning, and FTP delivery.", current } = Astro.props;
 const pageTitle = title ? `${title} · PhotoRig` : "PhotoRig";
 const version = workspaceVersion();
+const canonicalPath = Astro.url.pathname.replace(/\.html$/, "").replace(/\/index$/, "/");
+const canonicalUrl = new URL(canonicalPath, Astro.site).href;
+const shareImageUrl = new URL("/og.png", Astro.site).href;
 const navigation = [
   { id: "overview", label: "Overview", href: "/" },
   { id: "docs", label: "Docs", href: "/docs" },
@@ -27,7 +30,25 @@ const navigation = [
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
+    <link rel="canonical" href={canonicalUrl} />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0a0b" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PhotoRig" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:image" content={shareImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="PhotoRig: fast photo ingest, culling, captioning, and delivery." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={shareImageUrl} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   </head>
   <body>
     <header class="site-header">
