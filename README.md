@@ -60,9 +60,9 @@ Then, from the repo root:
 cargo packager --release
 ```
 
-This builds the app and writes `target\release\PhotoRig_0.0.1_x64-setup.exe` (the number is the
-version). The first run downloads NSIS. The installer needs no admin rights and installs **PhotoRig**
-for the current user, with a Start menu entry.
+This builds the app and writes `target\release\photorig_<version>_x64-setup.exe`. The first run
+downloads NSIS. The installer needs no admin rights and installs **PhotoRig** for the current user,
+with a Start menu entry.
 
 - To upgrade, bump `version` under `[workspace.package]` in `Cargo.toml`, package again and run
   the new installer. At an unchanged version it offers a reinstall instead of an upgrade.
