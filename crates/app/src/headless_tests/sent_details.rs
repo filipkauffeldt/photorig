@@ -77,6 +77,7 @@ fn hovering_a_sent_arrow_in_the_filmstrip_lists_its_sends_newest_first() {
     let mut app = synthetic(40);
     sent_twice(&mut app, 2);
     app.type_text("e");
+    app.wait_for_the_strip_pictures();
 
     let card = rest_the_pointer_on(&mut app, "strip-upload-arrow2");
 
