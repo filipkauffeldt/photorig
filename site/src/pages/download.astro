@@ -4,9 +4,9 @@ import { releasesUrl, workspaceVersion } from "../lib/repository";
 
 const version = workspaceVersion();
 const platforms = [
-  { id: "windows", name: "Windows", fileHint: "x64 installer", pattern: "\\.(exe|msi)$" },
+  { id: "windows", name: "Windows", fileHint: "x64 installer", pattern: "-win-x64\\.exe$" },
   { id: "mac", name: "macOS", fileHint: "Disk image", pattern: "\\.dmg$" },
-  { id: "linux", name: "Linux", fileHint: "AppImage or .deb", pattern: "\\.(AppImage|deb|rpm|tar\\.gz)$" },
+  { id: "linux", name: "Linux", fileHint: "AppImage or rpm", pattern: "-linux-x86_64\\.(AppImage|rpm)$" },
 ];
 ---
 

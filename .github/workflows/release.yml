@@ -1,0 +1,323 @@
+name: Release
+
+# Cuts a release by hand: Actions, Release, Run workflow, and a choice of patch, minor or major.
+# It tags the current main commit, builds the packages from that tag, signs them with the release
+# minisign key, and publishes a GitHub release with generated notes and the updater's latest.json.
+# If any job fails, the draft release and the tag go away again. With "Dry run" checked it only
+# shows the next version, the generated notes and the file list on the run summary, and tags,
+# builds and publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+        required: true
+      dry_run:
+        description: Show the version and the release notes only
+        type: boolean
+        default: false
+
+# One release at a time. A second run waits for the first. A dry run gets its own group so it
+# neither holds up a release nor replaces a release that is already waiting.
+concurrency:
+  group: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      packages: ${{ steps.version.outputs.packages }}
+      files: ${{ steps.version.outputs.files }}
+      tag-pushed: ${{ steps.tag.outputs.pushed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUMP: ${{ inputs.bump }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Refuse any ref but main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases are cut from main only. This run is on $GITHUB_REF."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check that main has not moved on
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main is at $head but this run is for $GITHUB_SHA. Run the workflow again."
+            exit 1
+          fi
+      - name: Work out the version
+        id: version
+        run: |
+          git fetch --force --tags origin
+          version=$(packaging/next-version.sh "$BUMP")
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "::error::The tag $tag already exists."
+            exit 1
+          fi
+          packages="photorig-$version-mac-arm64.dmg photorig-$version-mac-arm64.app.tar.gz"
+          packages="$packages photorig-$version-win-x64.exe"
+          packages="$packages photorig-$version-linux-x86_64.rpm photorig-$version-linux-x86_64.AppImage"
+          files="$packages"
+          for package in $packages; do
+            files="$files $package.sig"
+          done
+          files="$files SHA256SUMS SHA256SUMS.minisig latest.json"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "packages=$packages"
+            echo "files=$files"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Would release $version as $tag from $GITHUB_SHA."
+          else
+            echo "Releasing $version as $tag from $GITHUB_SHA."
+          fi
+      - name: Show what the release would include
+        if: ${{ inputs.dry_run }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          FILES: ${{ steps.version.outputs.files }}
+        run: |
+          # The same notes GitHub would put in the draft release. The tag does not have to exist
+          # for this; target_commitish picks the commits and previous_tag_name is worked out from
+          # the repository.
+          notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" --jq .body)
+          {
+            echo "## PhotoRig $VERSION dry run"
+            echo
+            echo "Nothing is tagged, built or published. Run the workflow again with **Dry run**"
+            echo "unchecked to release \`$GITHUB_SHA\` as \`$TAG\`."
+            echo
+            printf '%s\n' "$notes"
+            echo
+            echo "### Files"
+            echo
+            # File names have no spaces, so the space-separated list splits into words.
+            for file in $FILES; do
+              echo "- \`$file\`"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Tag the main commit
+        id: tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+      - name: Create the draft release
+        if: ${{ !inputs.dry_run }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" --draft --verify-tag --generate-notes \
+            --title "PhotoRig $VERSION" --repo "$GITHUB_REPOSITORY"
+      # The final cleanup job needs this job's outputs. This step covers a failure in this job
+      # itself, and removes only what this run created.
+      - name: Remove what this run created
+        if: failure() && steps.tag.outputs.pushed == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" || true
+          git push origin ":refs/tags/$TAG"
+
+  build:
+    name: Build
+    needs: prepare
+    if: ${{ !inputs.dry_run }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      release-tag: ${{ needs.prepare.outputs.tag }}
+
+  sign:
+    name: Sign the packages and write the update manifest
+    needs: [prepare, build]
+    if: ${{ !inputs.dry_run }}
+    # Signs here and not in the build jobs, so the key never shares a runner with the build and
+    # its dependencies' build scripts, and the signatures cover the files exactly as uploaded.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PACKAGES: ${{ needs.prepare.outputs.packages }}
+      # The release minisign public key, key ID 302447C19854436F. The updater takes it in the
+      # base64 form cargo-packager prints; minisign -P takes the plain one, as in the README.
+      UPDATER_PUBLIC_KEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMwMjQ0N0MxOTg1NDQzNkYKUldSdlExU1l3VWNrTUVrbCt4bHpvSGZFS2hPeXNzNEJ6dzYyejI4RXJmYlMwYmphUDg5OTNJUVoK
+      PUBLIC_KEY: RWRvQ1SYwUckMEkl+xlzoHfEKhOyss4Bzw62z28ErfbS0bjaP8993IQZ
+    steps:
+      - name: Install minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - name: Check that both forms of the public key are the same key
+        run: test "$(echo "$UPDATER_PUBLIC_KEY" | base64 -d | tail -n 1)" = "$PUBLIC_KEY"
+      - name: Download the packages from the draft
+        run: |
+          gh release download "$TAG" --dir dist --repo "$GITHUB_REPOSITORY"
+          ls -l dist
+          for package in $PACKAGES; do
+            test -f "dist/$package" || { echo "::error::The draft has no $package."; exit 1; }
+          done
+      - name: Sign the packages and the checksums
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        working-directory: dist
+        run: |
+          if [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]; then
+            echo "::error::The repository secret CARGO_PACKAGER_SIGN_PRIVATE_KEY is not set."
+            exit 1
+          fi
+          for package in $PACKAGES; do
+            cargo packager signer sign "$package"
+          done
+          read -ra package_files <<< "$PACKAGES"
+          sha256sum "${package_files[@]}" > SHA256SUMS
+          cargo packager signer sign SHA256SUMS
+          # A cargo-packager .sig is a minisign signature in base64. Decoded, it is the .minisig
+          # that minisign -Vm looks for next to the file.
+          base64 -d SHA256SUMS.sig > SHA256SUMS.minisig
+          rm SHA256SUMS.sig
+      - name: Verify every signature with minisign
+        working-directory: dist
+        run: |
+          for package in $PACKAGES; do
+            base64 -d "$package.sig" > "$RUNNER_TEMP/$package.minisig"
+            minisign -Vm "$package" -x "$RUNNER_TEMP/$package.minisig" -P "$PUBLIC_KEY"
+          done
+          minisign -Vm SHA256SUMS -P "$PUBLIC_KEY"
+          sha256sum -c SHA256SUMS
+      - name: Write latest.json
+        # The schema cargo-packager-updater 0.2 reads: one entry per platform under "platforms",
+        # keyed by the updater's own target names. Its deserializer rejects an unknown format
+        # there but ignores unknown top-level fields, so the dmg (the Mac fallback) and the rpm
+        # (which PhotoRig installs itself) sit beside "platforms" with the same fields.
+        working-directory: dist
+        run: |
+          notes=$(gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY")
+          jq -n \
+            --arg version "$VERSION" \
+            --arg notes "$notes" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --arg app "photorig-$VERSION-mac-arm64.app.tar.gz" \
+            --rawfile app_signature "photorig-$VERSION-mac-arm64.app.tar.gz.sig" \
+            --arg dmg "photorig-$VERSION-mac-arm64.dmg" \
+            --rawfile dmg_signature "photorig-$VERSION-mac-arm64.dmg.sig" \
+            --arg nsis "photorig-$VERSION-win-x64.exe" \
+            --rawfile nsis_signature "photorig-$VERSION-win-x64.exe.sig" \
+            --arg appimage "photorig-$VERSION-linux-x86_64.AppImage" \
+            --rawfile appimage_signature "photorig-$VERSION-linux-x86_64.AppImage.sig" \
+            --arg rpm "photorig-$VERSION-linux-x86_64.rpm" \
+            --rawfile rpm_signature "photorig-$VERSION-linux-x86_64.rpm.sig" \
+            '
+            def package($file; $signature; $format):
+              {url: "\($base)/\($file)", signature: $signature, format: $format};
+            {
+              version: $version,
+              notes: $notes,
+              pub_date: $pub_date,
+              platforms: {
+                "macos-aarch64": package($app; $app_signature; "app"),
+                "windows-x86_64": package($nsis; $nsis_signature; "nsis"),
+                "linux-x86_64": package($appimage; $appimage_signature; "appimage")
+              },
+              "macos-aarch64-dmg": package($dmg; $dmg_signature; "dmg"),
+              "linux-x86_64-rpm": package($rpm; $rpm_signature; "rpm")
+            }' > latest.json
+          cat latest.json
+      - name: Upload the signatures, checksums and latest.json to the draft
+        working-directory: dist
+        run: |
+          gh release upload "$TAG" ./*.sig SHA256SUMS SHA256SUMS.minisig latest.json \
+            --repo "$GITHUB_REPOSITORY"
+
+  publish:
+    name: Publish
+    needs: [prepare, build, sign]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      FILES: ${{ needs.prepare.outputs.files }}
+    steps:
+      - name: Check that the draft has every file
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort > assets.txt
+          cat assets.txt
+          for file in $FILES; do
+            grep -qxF "$file" assets.txt || { echo "::error::The draft has no $file."; exit 1; }
+          done
+      - name: Publish the release and mark it Latest
+        run: gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+
+  cleanup:
+    name: Remove the draft and the tag
+    needs: [prepare, build, sign, publish]
+    # Runs when any job failed or the run was cancelled, and only for what this run created.
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      TAG_PUSHED: ${{ needs.prepare.outputs.tag-pushed }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Delete the draft release and the tag
+        run: |
+          if [ "$TAG_PUSHED" != "true" ]; then
+            echo "This run pushed no tag, so there is nothing to remove."
+            exit 0
+          fi
+          # A release that is already public stays. This run only removes its own draft.
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo "none")
+          if [ "$draft" = "false" ]; then
+            echo "::warning::$TAG is already published, so it is left as it is."
+            exit 0
+          fi
+          if [ "$draft" = "true" ]; then
+            gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY"
+          fi
+          git push origin ":refs/tags/$TAG" || true

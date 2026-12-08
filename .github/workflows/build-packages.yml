@@ -63,6 +63,26 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | tee signature.txt
           grep -q "Signature=adhoc" signature.txt
+      - name: Make the update archive
+        # The updater replaces PhotoRig.app with the one folder in this archive, so it holds the
+        # app from the dmg, before anything runs it. cargo-packager makes such an archive only
+        # while it signs, and the release signs in a job of its own, away from the build.
+        # COPYFILE_DISABLE and --no-mac-metadata keep macOS's ._ files and extended attributes out.
+        run: |
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --format ustar -czf \
+            "dist/photorig-$PHOTORIG_VERSION-mac-arm64.app.tar.gz" -C "$RUNNER_TEMP/Applications" PhotoRig.app
+      - name: Check the update archive
+        run: |
+          archive="dist/photorig-$PHOTORIG_VERSION-mac-arm64.app.tar.gz"
+          tar -tzf "$archive" > archive-files.txt
+          if grep -v '^PhotoRig\.app/' archive-files.txt; then
+            echo "::error::The update archive holds more than PhotoRig.app."
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/update"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/update"
+          diff -r "$RUNNER_TEMP/update/PhotoRig.app" "$RUNNER_TEMP/Applications/PhotoRig.app"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/update/PhotoRig.app"
       - name: Check the version and the licence
         run: |
           app="$RUNNER_TEMP/Applications/PhotoRig.app"
@@ -79,12 +99,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release-tag }}
-        run: gh release upload "$TAG" dist/*.dmg --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/*.dmg dist/*.app.tar.gz --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v7
         if: inputs.release-tag == ''
         with:
           name: photorig-macos-arm64-dmg
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/*.app.tar.gz
           if-no-files-found: error
 
   windows:
