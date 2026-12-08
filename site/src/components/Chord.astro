@@ -1,0 +1,13 @@
+---
+import type { Chord } from "../lib/keymap";
+
+interface Props {
+  chord: Chord;
+}
+
+const { chord } = Astro.props;
+---
+
+<span class="chord">
+  {chord.map((key) => <kbd data-windows={key.windows} data-mac={key.mac}>{key.windows}</kbd>)}
+</span>

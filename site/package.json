@@ -1,0 +1,17 @@
+{
+  "name": "photorig-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/app-data.mjs write && astro dev",
+    "build": "node scripts/app-data.mjs check && astro build",
+    "preview": "astro preview",
+    "app-data": "node scripts/app-data.mjs write"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "astro": "^7.4.14"
+  },
+  "packageManager": "pnpm@12.15.0"
+}
