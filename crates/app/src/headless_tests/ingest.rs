@@ -1114,6 +1114,8 @@ fn notice_of(app: &Harness) -> String {
         .unwrap_or_default()
 }
 
+// The test card is on the system drive, so this would ask Windows to eject C:.
+#[cfg(not(windows))]
 #[test]
 fn a_card_that_cannot_be_ejected_says_so_in_a_terse_notice() {
     let shoot = Shoot::new();
@@ -1151,6 +1153,8 @@ fn a_card_cannot_be_ejected_while_it_is_copying() {
     wait_until_idle(&mut app);
 }
 
+// The test card is on the system drive, so this would ask Windows to eject C:.
+#[cfg(not(windows))]
 #[test]
 fn a_finished_card_is_ejected_when_the_switch_is_on() {
     let shoot = Shoot::new();
