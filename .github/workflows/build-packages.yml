@@ -47,7 +47,7 @@ jobs:
         # signingIdentity "-" in crates/app/Cargo.toml signs the app and the dmg ad hoc, which
         # Apple Silicon requires. No Developer ID, so no notarization.
         run: |
-          cargo packager -p photorig-app --release --formats dmg
+          packaging/build-dmg.sh
           mkdir dist
           mv "target/release/PhotoRig_${PHOTORIG_VERSION}_aarch64.dmg" "dist/photorig-$PHOTORIG_VERSION-mac-arm64.dmg"
       - name: Install the app from the dmg

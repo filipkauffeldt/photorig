@@ -15,7 +15,7 @@ mkdir -p "$folder"
 
 case "$os" in
   macos)
-    cargo packager -p photorig-app --release --formats dmg
+    packaging/build-dmg.sh
     dmg="$folder/photorig-$version-mac-arm64.dmg"
     mv "target/release/PhotoRig_${version}_aarch64.dmg" "$dmg"
     mount=$(mktemp -d)
