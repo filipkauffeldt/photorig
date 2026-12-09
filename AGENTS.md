@@ -18,7 +18,8 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
   relative to the workspace root, so worktrees overwrite each other's `photorig-*` libraries.
 - `.cargo/config.toml` caps jobs. Build and test only the crates you touch: `cargo build -p
   <crate>`, `cargo test -p <crate>`. Never `--workspace` and never `cargo clean`.
-- No CI exists. Your local build and tests are the gate.
+- Your local build and tests are the gate before you push. CI then runs fmt, clippy and the
+  tests on Linux, Windows and macOS for every PR that touches the Rust build.
 
 ## Test data
 - Sample photos are found through environment variables, never through paths in the repo:
