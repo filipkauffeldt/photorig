@@ -9,7 +9,7 @@ use crate::error::AppError;
 use crate::facts::{CaptureFacts, read_capture_facts};
 use crate::inbox::{Inbox, Post};
 use crate::library::{self, Item};
-use crate::metadata::{ScannedPhoto, scan_sidecar};
+use crate::metadata::{Marks, ScannedPhoto, scan_sidecar};
 use crate::theme::size;
 
 const COARSEST_FILE_TIME: Duration = Duration::from_secs(2);
@@ -28,6 +28,12 @@ pub(super) struct RescannedPhoto {
 struct Reread {
     facts: CaptureFacts,
     scanned: Option<ScannedPhoto>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum MarksAfterReread {
+    ReadFromFile,
+    KeepWhatIsShown(Marks),
 }
 
 impl RescannedPhoto {
@@ -170,7 +176,7 @@ impl State {
             .collect();
         for photo in photos {
             match unlisted.remove(&photo.item.path()) {
-                Some(index) => self.update_photo(index, photo),
+                Some(index) => self.update_photo(index, photo, MarksAfterReread::ReadFromFile),
                 None => self.add_photo(photo),
             }
         }
@@ -182,11 +188,16 @@ impl State {
         record.file_size = photo.size;
         let index = self.append_record(record);
         if let Some(reread) = photo.reread {
-            self.show_reread(index, reread);
+            self.show_reread(index, reread, MarksAfterReread::ReadFromFile);
         }
     }
 
-    pub(super) fn update_photo(&mut self, index: usize, photo: RescannedPhoto) {
+    pub(super) fn update_photo(
+        &mut self,
+        index: usize,
+        photo: RescannedPhoto,
+        marks: MarksAfterReread,
+    ) {
         let Some(record) = self.records.get_mut(index) else {
             return;
         };
@@ -196,7 +207,7 @@ impl State {
         self.loader.replace(index, photo.item);
         if let Some(reread) = photo.reread {
             self.forget_what_was_shown_of(index);
-            self.show_reread(index, reread);
+            self.show_reread(index, reread, marks);
         }
     }
 
@@ -214,16 +225,19 @@ impl State {
         self.crops.remove(&photo);
     }
 
-    fn show_reread(&mut self, index: usize, reread: Reread) {
+    fn show_reread(&mut self, index: usize, reread: Reread, marks_policy: MarksAfterReread) {
         let Some(record) = self.records.get_mut(index) else {
             return;
         };
         reread.facts.apply_to(record);
-        let marks = reread
-            .scanned
-            .as_ref()
-            .map(|scanned| scanned.marks)
-            .unwrap_or_default();
+        let marks = match marks_policy {
+            MarksAfterReread::KeepWhatIsShown(shown) => shown,
+            MarksAfterReread::ReadFromFile => reread
+                .scanned
+                .as_ref()
+                .map(|scanned| scanned.marks)
+                .unwrap_or_default(),
+        };
         record.rating = marks.rating;
         record.label = marks.label;
         record.tagged = marks.tagged;
