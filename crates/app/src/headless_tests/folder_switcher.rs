@@ -594,7 +594,7 @@ fn card_mosaics_stay_shown_while_the_selection_moves_back_and_forth() {
 }
 
 impl Harness {
-    fn close_the_highlighted_view(&mut self) {
+    fn press_close_folder(&mut self) {
         self.command_key('w');
     }
 
@@ -613,97 +613,87 @@ impl Harness {
 }
 
 #[test]
-fn control_w_closes_the_highlighted_folder_and_the_selection_moves_to_the_next_card() {
+fn control_w_removes_the_highlighted_card_and_leaves_its_folder_open() {
     let (folders, mut app) = opened_a_then_b_then_c();
     app.hold_control();
     app.control_tab();
 
-    app.close_the_highlighted_view();
+    app.press_close_folder();
 
     assert!(app.switcher_is_open());
-    assert!(!app.lists(&folders.b));
+    assert!(app.lists(&folders.b));
     assert_eq!(app.switcher_cards(), [one(&folders.c), one(&folders.a)]);
     assert_eq!(app.selected_card(), one(&folders.a));
-    assert!(app.shows_open(&folders.c));
     app.release_control();
     assert!(app.shows_open(&folders.a));
 }
 
 #[test]
-fn closing_the_last_card_moves_the_selection_to_the_one_before() {
+fn control_w_on_the_last_card_moves_the_selection_to_the_one_before() {
     let (folders, mut app) = opened_a_then_b_then_c();
     app.hold_control();
     app.control_shift_tab();
 
-    app.close_the_highlighted_view();
+    app.press_close_folder();
 
-    assert!(app.switcher_is_open());
-    assert!(!app.lists(&folders.a));
+    assert!(app.lists(&folders.a));
     assert_eq!(app.switcher_cards(), [one(&folders.c), one(&folders.b)]);
     assert_eq!(app.selected_card(), one(&folders.b));
 }
 
 #[test]
-fn control_w_closes_every_folder_of_a_highlighted_set() {
+fn control_w_removes_a_highlighted_set_and_leaves_its_folders_open() {
     let (folders, mut app) = viewed_a_and_b_together_then_opened_c();
-    let d = photo_folder(PHOTOS);
-    app.open_in_turn(&[&d, &folders.c]);
     app.hold_control();
-    app.control_tab();
     app.control_tab();
     assert_eq!(app.selected_card(), together(&[&folders.a, &folders.b]));
 
-    app.close_the_highlighted_view();
+    app.press_close_folder();
 
-    assert!(app.switcher_is_open());
-    assert!(!app.lists(&folders.a) && !app.lists(&folders.b));
-    assert_eq!(app.switcher_cards(), [one(&folders.c), one(&d)]);
-    assert_eq!(app.selected_card(), one(&d));
+    assert!(app.lists(&folders.a) && app.lists(&folders.b));
+    assert_eq!(
+        app.switcher_cards(),
+        [one(&folders.c), one(&folders.b), one(&folders.a)]
+    );
     assert!(app.shows_open(&folders.c));
 }
 
 #[test]
-fn closing_the_current_view_opens_the_next_and_the_overview_shows_it_as_current() {
+fn control_w_leaves_the_open_views_card() {
     let (folders, mut app) = opened_a_then_b_then_c();
     app.hold_control();
     app.control_tab();
     app.control_shift_tab();
     assert_eq!(app.selected_card(), one(&folders.c));
 
-    app.close_the_highlighted_view();
+    app.press_close_folder();
 
-    assert!(app.switcher_is_open());
-    assert!(!app.lists(&folders.c));
-    assert!(app.shows_open(&folders.b));
-    assert_eq!(app.switcher_cards(), [one(&folders.b), one(&folders.a)]);
-    assert_eq!(app.selected_card(), one(&folders.b));
-    assert!(!app.shows("remove-switch-folder0") && app.shows("remove-switch-folder1"));
+    assert!(app.lists(&folders.c));
+    assert!(app.shows_open(&folders.c));
+    assert_eq!(
+        app.switcher_cards(),
+        [one(&folders.c), one(&folders.b), one(&folders.a)]
+    );
 }
 
 #[test]
-fn control_w_on_the_all_card_asks_to_close_all() {
+fn control_w_on_the_all_card_removes_it_and_closes_nothing() {
     let (folders, mut app) = opened_a_then_b_then_c();
     app.view(&ViewedFolders::All);
     app.view(&one(&folders.c));
     app.hold_control();
     app.control_tab();
-    for _ in 0..12 {
-        if app.selected_card() == ViewedFolders::All {
-            break;
-        }
-        app.control_tab();
-    }
     assert_eq!(app.selected_card(), ViewedFolders::All);
 
-    app.close_the_highlighted_view();
+    app.press_close_folder();
 
-    assert_eq!(app.state().overlay, Overlay::ConfirmCloseAll);
-    assert!(app.shows("close-all-sheet"));
+    assert!(app.switcher_is_open());
+    assert!(!app.switcher_cards().contains(&ViewedFolders::All));
     assert!(app.lists(&folders.a) && app.lists(&folders.b) && app.lists(&folders.c));
 }
 
 #[test]
-fn a_rebound_close_folder_key_closes_the_highlighted_view() {
+fn a_rebound_close_folder_key_removes_the_highlighted_card() {
     let (folders, mut app) = opened_a_then_b_then_c();
     app.rebind_close_folder_to("mod+j");
     app.hold_control();
@@ -711,25 +701,6 @@ fn a_rebound_close_folder_key_closes_the_highlighted_view() {
 
     app.command_key('j');
 
-    assert!(app.switcher_is_open());
-    assert!(!app.lists(&folders.b));
+    assert!(app.lists(&folders.b));
     assert_eq!(app.switcher_cards(), [one(&folders.c), one(&folders.a)]);
-}
-
-#[test]
-fn closing_every_card_closes_the_overview() {
-    let a = photo_folder(PHOTOS);
-    let b = photo_folder(PHOTOS);
-    let mut app = open(&a);
-    app.open_in_turn(&[&b]);
-    app.hold_control();
-    app.control_tab();
-
-    app.close_the_highlighted_view();
-    assert!(app.switcher_is_open());
-    app.close_the_highlighted_view();
-
-    assert!(!app.switcher_is_open());
-    assert!(!app.lists(&a) && !app.lists(&b));
-    assert!(app.state().library_is_empty());
 }
