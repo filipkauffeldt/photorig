@@ -14,6 +14,8 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
         Overlay::QuitConfirmation
+        | Overlay::UpdateQuestion
+        | Overlay::ReleaseNotes
         | Overlay::CopyFields
         | Overlay::Filters
         | Overlay::TemplatePicker => dispatch_to_small_dialog(state, event),

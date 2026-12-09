@@ -14,6 +14,7 @@ use crate::loader::Loader;
 use crate::options::Options;
 use crate::settings::{Settings, SettingsError};
 use crate::state::{Folder, FolderOpening, Overlay, State};
+use crate::update_source::update_source_for_this_run;
 use crate::voice_memo::Speaker;
 use crate::{scenes, theme, view};
 
@@ -99,6 +100,10 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     }
     state.announce_the_crash_from_the_last_run();
     state.restore_the_upload_queue();
+    state.begin_updates(update_source_for_this_run(
+        options.update_source.as_ref(),
+        is_headless_run || options.bench,
+    ));
     state
 }
 
@@ -214,6 +219,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.refresh.wake_through(waker.clone());
     state.away_check.wake_through(waker.clone());
     state.folder_presence.wake_through(waker.clone());
+    state.updates.wake_through(waker.clone());
     state.waker = Some(waker);
 }
 
@@ -257,6 +263,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let folders_came_or_went = state.apply_folder_presence_reports(transaction);
     let changes_found_while_away = state.apply_changes_found_while_away(transaction);
     let playback_failed = state.report_playback_failures();
+    let updates_changed = state.apply_update_messages(transaction);
     let toast_expired = state.expire_toast(now, transaction);
     state.save_the_folder_views_when_due(now, transaction);
     state.check_folder_presence_when_due(now, transaction);
@@ -274,6 +281,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || folders_came_or_went
         || changes_found_while_away
         || playback_failed
+        || updates_changed
         || toast_expired
         || details_vanished
 }

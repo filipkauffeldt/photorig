@@ -65,6 +65,8 @@ mod template_editor;
 mod template_picker;
 mod toast;
 mod undo;
+mod update_status;
+mod updates;
 mod upload_commands;
 mod upload_queue;
 pub(crate) mod uploads;
@@ -149,6 +151,10 @@ pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};
 pub(crate) use template_picker::{TemplateChoice, TemplatePickerPurpose, TemplateSource};
 pub(crate) use toast::Toast;
+pub(crate) use update_status::{
+    UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
+};
+pub(crate) use updates::Updates;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use capture_time_shift::CaptureTimeHistory;
@@ -255,6 +261,7 @@ pub(crate) struct State {
     pub(crate) file_undo: Vec<FileUndoStep>,
     pub(crate) capture_time_history: CaptureTimeHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
+    pub(crate) updates: Updates,
 }
 
 impl State {
@@ -347,6 +354,7 @@ impl State {
             file_undo: Vec::new(),
             capture_time_history: CaptureTimeHistory::default(),
             trash: crate::file_ops::trash_files,
+            updates: Updates::default(),
         };
         state.start_at_first_photo();
         state
