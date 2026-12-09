@@ -83,7 +83,7 @@ impl Harness {
         includes_subfolders: bool,
     ) {
         let choice = chosen.map(|folder| FolderChoice {
-            folder: folder.to_owned(),
+            folders: vec![folder.to_owned()],
             includes_subfolders,
         });
         assert!(

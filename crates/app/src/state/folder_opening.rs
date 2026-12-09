@@ -6,7 +6,7 @@ use super::running_scans::{Cancellation, RunningScans, SubfolderFinder};
 use super::{DialogPlace, FolderRow, State, canonical, titled};
 use crate::error::describe;
 use crate::folder_dialog::{
-    FolderChoice, FolderDialogAnswer, FolderDialogBackend, FolderDialogError, MainWindow, TITLE,
+    FolderDialogAnswer, FolderDialogBackend, FolderDialogError, MainWindow, TITLE,
     show_native_dialog,
 };
 use crate::inbox::Inbox;
@@ -166,8 +166,10 @@ impl State {
         transaction.instant();
         match answer {
             Ok(Some(choice)) => {
-                self.remember_dialog_place(DialogPlace::Folders, &choice.folder);
-                self.open_chosen_folder(&choice, transaction);
+                if let Some(first) = choice.folders.first() {
+                    self.remember_dialog_place(DialogPlace::Folders, first);
+                    self.open_chosen_folder(first, choice.includes_subfolders, transaction);
+                }
             }
             Ok(None) => {}
             Err(failure) => {
@@ -177,19 +179,22 @@ impl State {
         }
     }
 
-    fn open_chosen_folder(&mut self, choice: &FolderChoice, transaction: &mut Tx) {
+    fn open_chosen_folder(
+        &mut self,
+        folder: &Path,
+        includes_subfolders: bool,
+        transaction: &mut Tx,
+    ) {
         let opened = match self.folder.shows_all {
             true => {
-                self.open_folder(&choice.folder, transaction);
+                self.open_folder(folder, transaction);
                 Ok(())
             }
-            false => self.try_open_folder(&choice.folder, transaction),
+            false => self.try_open_folder(folder, transaction),
         };
         match opened {
             Err(error) => self.report_problem("Cannot open folder", &error),
-            Ok(()) if choice.includes_subfolders => {
-                self.scan_subfolders_of(canonical(&choice.folder));
-            }
+            Ok(()) if includes_subfolders => self.scan_subfolders_of(canonical(folder)),
             Ok(()) => {}
         }
     }

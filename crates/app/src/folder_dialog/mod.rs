@@ -30,7 +30,7 @@ pub(crate) enum FolderDialogBackend {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FolderChoice {
-    pub(crate) folder: PathBuf,
+    pub(crate) folders: Vec<PathBuf>,
     pub(crate) includes_subfolders: bool,
 }
 

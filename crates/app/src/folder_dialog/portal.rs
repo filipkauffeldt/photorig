@@ -106,6 +106,7 @@ fn open_folder_options<'a>(
         ("handle_token", Value::from(token)),
         ("modal", Value::from(true)),
         ("directory", Value::from(true)),
+        ("multiple", Value::from(true)),
         ("choices", Value::from(vec![include_subfolders])),
     ]);
     if let Some(start) = start {
@@ -125,19 +126,23 @@ fn read_response(status: u32, results: &Results) -> FolderDialogAnswer {
     const CANCELLED: u32 = 1;
     const DISMISSED: u32 = 2;
     match status {
-        CHOSEN => chosen_folder(results),
+        CHOSEN => chosen_folders(results),
         CANCELLED | DISMISSED => Ok(None),
         unknown => Err(FolderDialogError::PortalStatus(unknown)),
     }
 }
 
-fn chosen_folder(results: &Results) -> FolderDialogAnswer {
+fn chosen_folders(results: &Results) -> FolderDialogAnswer {
     let uris = read_value::<Vec<String>>(results, "uris").unwrap_or_default();
-    let Some(uri) = uris.first() else {
+    if uris.is_empty() {
         return Ok(None);
-    };
+    }
+    let folders = uris
+        .iter()
+        .map(|uri| local_path(uri))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(FolderChoice {
-        folder: local_path(uri)?,
+        folders,
         includes_subfolders: is_subfolders_box_ticked(results),
     }))
 }
@@ -178,7 +183,14 @@ mod tests {
     }
 
     fn chosen(uri: &str, choices: Option<&[(&str, &str)]>) -> HashMap<String, OwnedValue> {
-        let uris = vec![uri.to_owned()];
+        chosen_several(&[uri], choices)
+    }
+
+    fn chosen_several(
+        uris: &[&str],
+        choices: Option<&[(&str, &str)]>,
+    ) -> HashMap<String, OwnedValue> {
+        let uris: Vec<String> = uris.iter().map(|uri| (*uri).to_owned()).collect();
         let mut results = HashMap::from([("uris".to_owned(), owned(uris))]);
         if let Some(choices) = choices {
             let choices: Vec<(String, String)> = choices
@@ -191,8 +203,12 @@ mod tests {
     }
 
     fn choice(folder: &str, includes_subfolders: bool) -> Option<FolderChoice> {
+        several_choice(&[folder], includes_subfolders)
+    }
+
+    fn several_choice(folders: &[&str], includes_subfolders: bool) -> Option<FolderChoice> {
         Some(FolderChoice {
-            folder: PathBuf::from(folder),
+            folders: folders.iter().map(PathBuf::from).collect(),
             includes_subfolders,
         })
     }
@@ -270,6 +286,38 @@ mod tests {
     }
 
     #[test]
+    fn every_chosen_folder_is_read_in_the_order_the_portal_lists_them() {
+        let results = chosen_several(
+            &[
+                "file:///photos/b",
+                "file:///photos/a",
+                "file:///photos/Match%20day",
+            ],
+            Some(&[("subfolders", "true")]),
+        );
+
+        assert_eq!(
+            read_response(0, &results).unwrap(),
+            several_choice(&["/photos/b", "/photos/a", "/photos/Match day"], true)
+        );
+    }
+
+    #[test]
+    fn one_folder_that_is_not_on_this_machine_among_several_is_an_error() {
+        let results = chosen_several(&["file:///photos/a", "file://server/share"], None);
+
+        assert!(matches!(
+            read_response(0, &results),
+            Err(FolderDialogError::NotALocalFolder(uri)) if uri == "file://server/share"
+        ));
+    }
+
+    #[test]
+    fn a_response_without_any_uri_chooses_nothing() {
+        assert_eq!(read_response(0, &chosen_several(&[], None)).unwrap(), None);
+    }
+
+    #[test]
     fn a_cancelled_or_dismissed_dialog_chooses_nothing() {
         for status in [1, 2] {
             let results = chosen("file:///photos", Some(&[("subfolders", "true")]));
@@ -288,10 +336,11 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_a_folder_with_an_unticked_include_subfolders_box() {
+    fn asks_for_folders_with_an_unticked_include_subfolders_box() {
         let options = open_folder_options("token", None);
 
         assert_eq!(options.get("directory"), Some(&Value::from(true)));
+        assert_eq!(options.get("multiple"), Some(&Value::from(true)));
         assert_eq!(options.get("handle_token"), Some(&Value::from("token")));
         let box_without_alternatives = (
             "subfolders",

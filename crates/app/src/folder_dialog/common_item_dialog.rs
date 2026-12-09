@@ -9,8 +9,9 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
 };
 use windows::Win32::UI::Shell::{
-    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileDialogCustomize, IFileOpenDialog,
-    IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
+    IFileDialogCustomize, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+    SIGDN_FILESYSPATH,
 };
 use windows::core::{HSTRING, Interface, PWSTR, w};
 
@@ -29,7 +30,7 @@ pub(super) fn parent_of(window: RawWindowHandle) -> Result<Parent, FolderDialogE
 
 pub(super) fn pick_folder(owner: Parent, start: Option<&Path>) -> FolderDialogAnswer {
     let _apartment = ComApartment::enter()?;
-    let dialog = create_folder_dialog_with_an_unticked_subfolders_box()?;
+    let dialog = create_multi_folder_dialog_with_an_unticked_subfolders_box()?;
     if let Some(start) = start {
         start_in(&dialog, start);
     }
@@ -54,12 +55,14 @@ impl Drop for ComApartment {
     }
 }
 
-fn create_folder_dialog_with_an_unticked_subfolders_box()
+fn create_multi_folder_dialog_with_an_unticked_subfolders_box()
 -> Result<IFileOpenDialog, FolderDialogError> {
     let dialog: IFileOpenDialog =
         unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }?;
     unsafe {
-        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        dialog.SetOptions(
+            dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT,
+        )?;
         dialog.SetTitle(&HSTRING::from(TITLE))?;
         dialog.cast::<IFileDialogCustomize>()?.AddCheckButton(
             SUBFOLDERS_CHECK_BUTTON,
@@ -89,17 +92,28 @@ fn show_until_closed(dialog: &IFileOpenDialog, owner: Parent) -> Result<bool, Fo
 }
 
 fn read_choice(dialog: &IFileOpenDialog) -> Result<FolderChoice, FolderDialogError> {
-    let chosen = unsafe { dialog.GetResult() }?;
-    let path = take_path(unsafe { chosen.GetDisplayName(SIGDN_FILESYSPATH) }?);
+    let folders = read_chosen_folders(dialog)?;
     let ticked = unsafe {
         dialog
             .cast::<IFileDialogCustomize>()?
             .GetCheckButtonState(SUBFOLDERS_CHECK_BUTTON)
     }?;
     Ok(FolderChoice {
-        folder: path,
+        folders,
         includes_subfolders: ticked.as_bool(),
     })
+}
+
+fn read_chosen_folders(dialog: &IFileOpenDialog) -> Result<Vec<PathBuf>, FolderDialogError> {
+    let chosen = unsafe { dialog.GetResults() }?;
+    let count = unsafe { chosen.GetCount() }?;
+    (0..count)
+        .map(|index| {
+            let item = unsafe { chosen.GetItemAt(index) }?;
+            let path = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }?;
+            Ok(take_path(path))
+        })
+        .collect()
 }
 
 fn take_path(allocated_by_the_shell: PWSTR) -> PathBuf {
