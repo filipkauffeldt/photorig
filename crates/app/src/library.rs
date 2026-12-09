@@ -100,6 +100,10 @@ pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
     ))
 }
 
+pub(crate) fn check_folder_can_be_listed(folder: &Path) -> Result<(), AppError> {
+    read_folder(folder).map(drop)
+}
+
 pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
     let mut raw_count = 0;
     let mut raw_stems = HashSet::new();
