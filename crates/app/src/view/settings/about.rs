@@ -3,6 +3,7 @@ use std::rc::Rc;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::TextInput;
 
+use super::updates::update_controls;
 use crate::build_info;
 use crate::licence_text::reflowed_for_reading;
 use crate::notices::{PHOTORIG_LICENCE, PHOTORIG_LICENCE_NAME, Part, PartGroup, third_party_parts};
@@ -10,7 +11,6 @@ use crate::state::{LicenceListLine, PHOTORIG, ShownLicence, State, licence_list_
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::{ringed, typing_stop};
 
-pub(crate) const UPDATE_CONTROLS: &str = "update-controls";
 const COPYRIGHT: &str = "Copyright © 2026 Filip Kauffeldt";
 const LICENSED_UNDER: &str = "Licensed under GPL-3.0-or-later";
 
@@ -20,17 +20,17 @@ pub(super) fn about_settings(state: &State) -> El {
         .grow(1.0)
         .min_h(0.0)
         .gap(space::XL)
-        .child(identity_and_updates())
+        .child(identity_and_updates(state))
         .child(licences(state))
 }
 
-fn identity_and_updates() -> El {
+fn identity_and_updates(state: &State) -> El {
     row()
         .w_full()
         .gap(space::L)
         .child(identity())
         .child(spacer())
-        .child(place_for_update_controls())
+        .child(update_controls(state))
 }
 
 fn identity() -> El {
@@ -54,10 +54,6 @@ fn identity() -> El {
                 .font(type_::SECONDARY)
                 .color(colors().muted),
         )
-}
-
-fn place_for_update_controls() -> El {
-    col().key(UPDATE_CONTROLS).gap(space::XS)
 }
 
 fn licences(state: &State) -> El {
