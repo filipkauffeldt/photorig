@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Condvar, Mutex};
 
 use photorig_preview::RgbaImage;
@@ -44,6 +44,7 @@ pub(crate) struct LoupeRequest {
 #[derive(Default)]
 struct Pending {
     in_priority_order: Vec<LoupeRequest>,
+    latest_wanted: HashMap<usize, LoupeResolution>,
     closed: bool,
 }
 
@@ -67,6 +68,10 @@ impl Queue {
             .filter(|request| request.is_new || not_started.contains(&request.index))
             .cloned()
             .collect();
+        pending.latest_wanted = requests
+            .iter()
+            .map(|request| (request.index, request.resolution))
+            .collect();
         drop(pending);
         self.ready.notify_all();
     }
@@ -87,6 +92,13 @@ impl Queue {
         }
     }
 
+    fn a_newer_request_replaced(&self, request: &LoupeRequest) -> bool {
+        lock(&self.pending)
+            .latest_wanted
+            .get(&request.index)
+            .is_some_and(|latest| *latest != request.resolution)
+    }
+
     pub(super) fn close(&self) {
         lock(&self.pending).closed = true;
         self.ready.notify_all();
@@ -104,19 +116,28 @@ pub(super) fn decode_into(shared: &Shared, request: &LoupeRequest) {
     let Some(item) = shared.item(index) else {
         return;
     };
-    let outcome = match request.resolution {
+    match request.resolution {
         LoupeResolution::Screen => {
             let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
-            show_screen_size(&item, &request.textures).map(|()| Shown::Preview)
+            let outcome = show_screen_size(&item, &request.textures).map(|()| Shown::Preview);
+            publish_outcome(shared, index, outcome);
         }
         LoupeResolution::Stage => {
-            show_stage_size(&item, &request.textures).map(|()| Shown::Preview)
+            let outcome = show_stage_size(&item, &request.textures).map(|()| Shown::Preview);
+            publish_outcome(shared, index, outcome);
         }
         LoupeResolution::Detail(region) => {
             let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
-            show_detail(&item, &request.textures, &region)
+            if shared.loupe.a_newer_request_replaced(request) {
+                return;
+            }
+            let outcome = show_detail(&item, &request.textures, &region);
+            publish_outcome(shared, index, outcome);
         }
-    };
+    }
+}
+
+fn publish_outcome(shared: &Shared, index: usize, outcome: Result<Shown, AppError>) {
     match outcome {
         Ok(Shown::Detail { full_size, bounds }) => shared.publish(LoaderEvent::DetailDecoded {
             index,
@@ -267,6 +288,30 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn skips_a_detail_that_a_newer_request_replaced_before_it_started() {
+        let folder = tempfile::tempdir().unwrap();
+        let loader = Loader::new(vec![wide_jpeg_in(folder.path(), 3200, 200)].into(), true);
+        let textures = LoupeTextures::default();
+        let detail_of = |left: f32| LoupeRequest {
+            index: 0,
+            textures: textures.clone(),
+            resolution: LoupeResolution::Detail(Region {
+                left,
+                top: 0.0,
+                right: left + 0.5,
+                bottom: 1.0,
+            }),
+            is_new: true,
+        };
+        loader.shared.loupe.replace(&[detail_of(0.5)]);
+
+        decode_into(&loader.shared, &detail_of(0.0));
+
+        assert_eq!(textures.full.size(), (0, 0));
+        assert!(!loader.take_events().iter().any(finishes_a_loupe_decode));
     }
 
     #[test]
