@@ -53,6 +53,7 @@ mod template_editor;
 mod undo_marks;
 mod undo_shows_photos;
 mod unplugged_folders;
+mod updates;
 mod upload;
 mod upload_marks;
 mod upload_spinner;
