@@ -32,6 +32,7 @@ fn three_shoots() -> (Shoots, Harness) {
         degerfors: shoot(&[("DIF_ORG_01.jpg", "06")]),
     };
     let mut app = open(&shoots.aik);
+    app.wait_until_every_photo_is_read();
     app.view_in_turn(&[&shoots.hammarby, &shoots.degerfors]);
     (shoots, app)
 }
@@ -50,8 +51,12 @@ impl Harness {
             self.runtime.update(|state, transaction| {
                 state.open_folder(folder.path(), transaction);
             });
-            self.wait_for_the_capture_facts();
+            self.wait_until_every_photo_is_read();
         }
+    }
+
+    fn wait_until_every_photo_is_read(&mut self) {
+        self.wait_until("every photo read", |state| state.has_read_every_photo());
     }
 
     fn row_of(&self, folder: &TempDir) -> String {
@@ -180,7 +185,7 @@ fn the_multiple_folders_setting_is_chosen_in_display_settings_and_survives_a_res
 #[test]
 fn a_plain_click_views_only_that_folder() {
     let (shoots, mut app) = three_shoots();
-    app.click_folder(&shoots.aik, control());
+    app.click_folder(&shoots.aik, command());
 
     app.click_folder(&shoots.hammarby, Mods::default());
 
@@ -192,7 +197,7 @@ fn a_plain_click_views_only_that_folder() {
 fn control_click_adds_and_removes_a_folder_and_the_last_one_stays() {
     let (shoots, mut app) = three_shoots();
 
-    app.click_folder(&shoots.aik, control());
+    app.click_folder(&shoots.aik, command());
     assert_eq!(
         app.viewed(),
         canonical_paths(&[&shoots.aik, &shoots.degerfors])
@@ -200,10 +205,10 @@ fn control_click_adds_and_removes_a_folder_and_the_last_one_stays() {
     assert_eq!(app.state().image_count(), 3);
     assert!(app.shows_text("3 photos · 2 folders · 0 tagged · 1 selected"));
 
-    app.click_folder(&shoots.degerfors, control());
+    app.click_folder(&shoots.degerfors, command());
     assert_eq!(app.viewed(), canonical_paths(&[&shoots.aik]));
 
-    app.click_folder(&shoots.aik, control());
+    app.click_folder(&shoots.aik, command());
     assert_eq!(app.viewed(), canonical_paths(&[&shoots.aik]));
     assert_eq!(app.state().image_count(), 2);
 }
@@ -212,7 +217,7 @@ fn control_click_adds_and_removes_a_folder_and_the_last_one_stays() {
 fn every_folder_in_the_view_gets_the_selected_fill_and_its_own_count() {
     let (shoots, mut app) = three_shoots();
 
-    app.click_folder(&shoots.aik, control());
+    app.click_folder(&shoots.aik, command());
 
     assert_eq!(
         app.fill_of_row(&shoots.aik),
@@ -268,11 +273,34 @@ fn shift_click_views_the_run_of_rows_from_the_anchor_nested_rows_included() {
 }
 
 #[test]
+fn folders_read_before_sort_by_sidebar_order_the_moment_they_are_viewed_together() {
+    let (shoots, mut app) = three_shoots();
+    app.click_folder(&shoots.aik, command());
+    app.wait_until_every_photo_is_read();
+
+    let hammarby = canonical(shoots.hammarby.path());
+    app.runtime.update(|state, transaction| {
+        state.click_folder_row(&hammarby, command(), transaction);
+    });
+
+    assert_eq!(
+        app.visible_paths(),
+        [
+            in_folder(&shoots.hammarby, "_DSC0003.jpg"),
+            in_folder(&shoots.hammarby, "_DSC0001.jpg"),
+            in_folder(&shoots.aik, "_DSC0001.jpg"),
+            in_folder(&shoots.degerfors, "DIF_ORG_01.jpg"),
+            in_folder(&shoots.aik, "_DSC0002.jpg"),
+        ]
+    );
+}
+
+#[test]
 fn mixed_folders_sort_as_one_set_and_ties_break_by_sidebar_order() {
     let (shoots, mut app) = three_shoots();
 
-    app.click_folder(&shoots.aik, control());
-    app.click_folder(&shoots.hammarby, control());
+    app.click_folder(&shoots.aik, command());
+    app.click_folder(&shoots.hammarby, command());
 
     assert_eq!(
         app.visible_paths(),
@@ -290,8 +318,8 @@ fn mixed_folders_sort_as_one_set_and_ties_break_by_sidebar_order() {
 #[test]
 fn grouped_folders_show_sections_in_sidebar_order_sorted_within_and_arrows_and_pages_cross_them() {
     let (shoots, mut app) = three_shoots();
-    app.click_folder(&shoots.aik, control());
-    app.click_folder(&shoots.hammarby, control());
+    app.click_folder(&shoots.aik, command());
+    app.click_folder(&shoots.hammarby, command());
 
     app.show_grouped_by_folder();
 
@@ -344,7 +372,7 @@ fn grouped_folders_show_sections_in_sidebar_order_sorted_within_and_arrows_and_p
 fn the_same_file_name_in_two_folders_is_marked_renamed_and_selected_on_its_own() {
     let (shoots, mut app) = three_shoots();
     app.click_folder(&shoots.aik, Mods::default());
-    app.click_folder(&shoots.hammarby, control());
+    app.click_folder(&shoots.hammarby, command());
     let aik_photo = in_folder(&shoots.aik, "_DSC0001.jpg");
     let hammarby_photo = in_folder(&shoots.hammarby, "_DSC0001.jpg");
     let untouched = std::fs::read(&hammarby_photo).unwrap();
@@ -381,7 +409,7 @@ fn the_same_file_name_in_two_folders_is_marked_renamed_and_selected_on_its_own()
 #[test]
 fn f5_refreshes_every_folder_in_the_view() {
     let (shoots, mut app) = three_shoots();
-    app.click_folder(&shoots.aik, control());
+    app.click_folder(&shoots.aik, command());
     for folder in [&shoots.aik, &shoots.degerfors] {
         let photo = jpeg_taken_with("NIKON Z 6", "2026:11:29 15:01:00", 1);
         std::fs::write(folder.path().join("late.jpg"), photo).unwrap();
@@ -398,13 +426,13 @@ fn f5_refreshes_every_folder_in_the_view() {
 #[test]
 fn a_set_of_folders_returns_with_its_cursor_after_switching_away_and_after_a_restart() {
     let (shoots, mut app) = three_shoots();
-    app.click_folder(&shoots.aik, control());
+    app.click_folder(&shoots.aik, command());
     app.put_cursor_on(&shoots.aik, "_DSC0002.jpg");
     let set = canonical_paths(&[&shoots.aik, &shoots.degerfors]);
 
     app.click_folder(&shoots.hammarby, Mods::default());
     app.click_folder(&shoots.aik, Mods::default());
-    app.click_folder(&shoots.degerfors, control());
+    app.click_folder(&shoots.degerfors, command());
     assert_eq!(app.viewed(), set);
     app.wait_until("the restored view", |state| {
         !state.is_waiting_to_restore_a_view()
@@ -425,7 +453,7 @@ fn a_set_of_folders_returns_with_its_cursor_after_switching_away_and_after_a_res
 #[test]
 fn control_tab_treats_a_set_of_folders_as_one_entry() {
     let (shoots, mut app) = three_shoots();
-    app.click_folder(&shoots.aik, control());
+    app.click_folder(&shoots.aik, command());
     app.click_folder(&shoots.hammarby, Mods::default());
 
     app.switch_with_control_tab();
@@ -464,7 +492,7 @@ fn all_views_every_folder_and_a_modified_click_on_it_is_a_plain_click() {
     assert_eq!(app.state().image_count(), 5);
     assert_eq!(app.state().folder.name, "All");
     assert!(app.shows_text("5 photos · 3 folders · 0 tagged · 1 selected"));
-    app.click_holding("folder-all", control());
+    app.click_holding("folder-all", command());
     app.click_holding("folder-all", shift());
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().image_count(), 5);
@@ -585,8 +613,8 @@ fn a_folder_reopened_after_close_all_returns_to_its_saved_place() {
 #[test]
 fn closing_one_folder_of_the_view_keeps_the_rest_in_view() {
     let (shoots, mut app) = three_shoots();
-    app.click_folder(&shoots.aik, control());
-    app.click_folder(&shoots.hammarby, control());
+    app.click_folder(&shoots.aik, command());
+    app.click_folder(&shoots.hammarby, command());
 
     let close = format!("close-{}", app.row_of(&shoots.aik));
     app.click(&close);
@@ -608,7 +636,7 @@ fn command_w_closes_every_folder_in_the_view_and_opens_the_one_viewed_before() {
     let (shoots, mut app) = three_shoots();
     app.click_folder(&shoots.hammarby, Mods::default());
     app.click_folder(&shoots.aik, Mods::default());
-    app.click_folder(&shoots.degerfors, control());
+    app.click_folder(&shoots.degerfors, command());
 
     app.command_key('w');
     app.wait_for_the_capture_facts();
@@ -652,7 +680,7 @@ fn returning_to_a_set_of_folders_shows_its_final_order_from_the_first_frame() {
     let mut app = open(&first);
     app.view_in_turn(&[&second, &elsewhere]);
     app.click_folder(&first, Mods::default());
-    app.click_folder(&second, control());
+    app.click_folder(&second, command());
     let set = ViewedFolders::These(crate::folder_identity::FolderSet::of(canonical_paths(&[
         &first, &second,
     ])));

@@ -1,0 +1,24 @@
+# Labels for actions/labeler. Release notes leave out pull requests with either label (see
+# release.yml), so a release only lists changes to what ships.
+
+# Only the website changed.
+website:
+  - all:
+      - changed-files:
+          - all-globs-to-all-files: 'site/**'
+
+# Nothing that ships changed: docs, workflows, tooling or the website. Every changed file has
+# to be outside the paths that go into a package.
+internal:
+  - all:
+      - changed-files:
+          - all-globs-to-all-files:
+              - '!crates/**'
+              - '!assets/**'
+              - '!packaging/**'
+              - '!Cargo.toml'
+              - '!Cargo.lock'
+              - '!rust-toolchain.toml'
+              - '!.cargo/**'
+              - '!LICENSE'
+              - '!THIRD_PARTY_NOTICES.txt'

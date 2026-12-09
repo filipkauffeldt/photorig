@@ -17,6 +17,7 @@ mod filter_keys;
 mod filters;
 mod find_replace;
 mod folder_nesting;
+mod folder_paths;
 mod folder_state;
 mod folder_switcher;
 mod folders;
@@ -112,7 +113,8 @@ fn launch_in_a_window(options: Options, config: TempDir, window: (f32, f32)) -> 
     harness
 }
 
-fn restart(app: Harness) -> Harness {
+fn restart(mut app: Harness) -> Harness {
+    app.runtime.state.save_before_closing();
     let Harness { runtime, config } = app;
     drop(runtime);
     let mut reopened = launch_with_config(Options::default(), config);
@@ -209,6 +211,34 @@ impl Harness {
                 .iter()
                 .all(|record| record.capture_time.is_some())
         });
+    }
+
+    fn wait_for_the_strip_pictures(&mut self) {
+        let mut layout_once_loaded = None;
+        for _ in 0..2_000 {
+            self.settle();
+            let layout = self.strip_frames();
+            let state = &self.runtime.state;
+            let all_loaded = state.every_loupe_image_holds_what_it_asked_for()
+                && (layout.iter()).all(|(index, _)| state.thumbnails.peek(*index).is_some());
+            if all_loaded && layout_once_loaded.as_ref() == Some(&layout) {
+                return;
+            }
+            layout_once_loaded = all_loaded.then_some(layout);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("timed out waiting for the strip pictures");
+    }
+
+    fn strip_frames(&self) -> Vec<(usize, [f32; 4])> {
+        let mut frames: Vec<(usize, [f32; 4])> = (self.runtime.elements().into_iter())
+            .filter_map(|element| {
+                let index = element.key?.strip_prefix('s')?.parse().ok()?;
+                Some((index, element.rect))
+            })
+            .collect();
+        frames.sort_by_key(|(index, _)| *index);
+        frames
     }
 
     fn wait_for_the_shown_picture(&mut self) {

@@ -44,6 +44,7 @@ impl Run {
             .collect()
     }
 
+    #[cfg(unix)]
     fn failed_files(&self) -> Vec<(String, String)> {
         self.events
             .iter()
@@ -138,7 +139,7 @@ fn files_below(folder: &Path) -> BTreeMap<String, Vec<u8>> {
             }
             let relative = entry.path().strip_prefix(folder).unwrap().to_owned();
             found.insert(
-                relative.to_string_lossy().into_owned(),
+                relative.to_string_lossy().replace('\\', "/"),
                 fs::read(entry.path()).unwrap(),
             );
         }

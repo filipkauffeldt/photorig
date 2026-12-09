@@ -55,13 +55,14 @@ fn copy_diagnostics_copies_the_system_the_session_and_confirms() {
     let mut app = open(&folder);
 
     let copied = copy_diagnostics_from_settings(&mut app);
+    let opened_folder = photorig_core::path::canonicalize(folder.path()).unwrap();
 
     for expected in [
         format!("PhotoRig {} ({})", build_info::VERSION, build_info::COMMIT),
         "OS: ".to_owned(),
         format!("Architecture: {}", std::env::consts::ARCH),
         "Window: 1440 x 900 at scale 1".to_owned(),
-        format!("Open folder: {} (2 photos)", folder.path().display()),
+        format!("Open folder: {} (2 photos)", opened_folder.display()),
         "Folders in the list: 1".to_owned(),
         "Running ingests: 0".to_owned(),
         "Running uploads: 0".to_owned(),

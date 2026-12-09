@@ -352,9 +352,10 @@ fn a_running_upload_can_be_canceled() {
             ..super::ftp_server::ServerBehavior::default()
         },
     );
-    let big: Vec<u8> = (0..512 * 1024).map(|byte| byte as u8).collect();
+    let more_than_the_loopback_buffers_hold: Vec<u8> =
+        (0..4 * 1024 * 1024).map(|byte| byte as u8).collect();
     let big_path = folder.path().join("big.jpg");
-    std::fs::write(&big_path, &big).unwrap();
+    std::fs::write(&big_path, &more_than_the_loopback_buffers_hold).unwrap();
 
     let mut enqueued: Vec<photorig_transfer::JobId> = Vec::new();
     app.runtime.update(|state, _| {

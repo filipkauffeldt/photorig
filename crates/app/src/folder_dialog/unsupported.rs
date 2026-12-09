@@ -4,7 +4,7 @@ use rune::raw_window_handle::RawWindowHandle;
 
 use super::{FolderDialogAnswer, FolderDialogError};
 
-pub(super) type Parent = ();
+pub(super) type Parent = std::convert::Infallible;
 
 pub(super) fn parent_of(_: RawWindowHandle) -> Result<Parent, FolderDialogError> {
     Err(FolderDialogError::Unsupported)

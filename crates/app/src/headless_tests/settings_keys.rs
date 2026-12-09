@@ -92,10 +92,14 @@ fn up_and_down_go_between_rows_and_left_and_right_along_a_row() {
 #[test]
 fn up_and_down_land_on_the_nearest_stop_when_rows_hold_different_numbers_of_stops() {
     let mut app = open_settings_on(SettingsTab::Metadata);
-    while rule_count(&app) < 1 {
+    for _ in 0..8 {
+        if rule_count(&app) >= 1 {
+            break;
+        }
         app.click("caption-start-add");
         app.press(Key::Escape);
     }
+    assert_eq!(rule_count(&app), 1);
     press_all(&mut app, &[Key::Right, Key::Down]);
     assert!(ring_is_on(&app, "caption-start-add"));
 
@@ -111,10 +115,14 @@ fn up_and_down_land_on_the_nearest_stop_when_rows_hold_different_numbers_of_stop
 #[test]
 fn left_from_the_first_stop_of_a_row_goes_back_to_the_current_tab() {
     let mut app = open_settings_on(SettingsTab::Metadata);
-    while rule_count(&app) < 1 {
+    for _ in 0..8 {
+        if rule_count(&app) >= 1 {
+            break;
+        }
         app.click("caption-start-add");
         app.press(Key::Escape);
     }
+    assert_eq!(rule_count(&app), 1);
     press_all(&mut app, &[Key::Right, Key::Down, Key::Down]);
     press_all(&mut app, &[Key::Left, Key::Left, Key::Left]);
     assert!(ring_is_on(&app, "caption-rule-kind0-segment0"));
@@ -145,9 +153,13 @@ fn enter_and_space_pick_a_segment_without_moving_picking_it() {
     let mut app = open_settings();
     let sort = |app: &Harness| app.state().settings.general.sort;
     press_all(&mut app, &[Key::Right, Key::Down, Key::Down, Key::Down]);
-    while !ring_is_on(&app, "sort-choice-segment0") {
+    for _ in 0..20 {
+        if ring_is_on(&app, "sort-choice-segment0") {
+            break;
+        }
         app.press(Key::Left);
     }
+    assert!(ring_is_on(&app, "sort-choice-segment0"));
     let before = sort(&app);
 
     app.press(Key::Right);
@@ -259,10 +271,14 @@ fn a_click_hides_the_ring_and_leaves_the_keys_where_they_were() {
 #[test]
 fn removing_a_caption_rule_with_enter_on_its_remove_button_keeps_the_keys_nearby() {
     let mut app = open_settings_on(SettingsTab::Metadata);
-    while rule_count(&app) < 2 {
+    for _ in 0..8 {
+        if rule_count(&app) >= 2 {
+            break;
+        }
         app.click("caption-start-add");
         app.press(Key::Escape);
     }
+    assert_eq!(rule_count(&app), 2);
     press_all(&mut app, &[Key::Right, Key::Down, Key::Down]);
     assert!(ring_is_on(&app, "caption-rule-remove0"));
 

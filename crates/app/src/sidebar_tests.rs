@@ -146,7 +146,8 @@ fn start(folder: &Path) -> Runtime<State> {
 fn primary() -> Mods {
     Mods {
         cmd: true,
-        ctrl: true,
+        ctrl: !cfg!(target_os = "macos"),
+        logo: cfg!(target_os = "macos"),
         ..Mods::default()
     }
 }
@@ -296,7 +297,13 @@ fn ctrl_space_expands_variables_and_lists_what_it_cannot_resolve() {
 
     session.chord('i');
     session.type_text("{filenamebase} =xx=");
-    session.press_with(Key::Text(" ".into()), primary());
+    session.press_with(
+        Key::Text(" ".into()),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
 
     assert_eq!(session.caption(), "a =xx=");
     assert!(session.runtime.find("unresolved-description").is_some());

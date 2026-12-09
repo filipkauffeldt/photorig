@@ -117,7 +117,7 @@ fn an_arw_and_its_jpeg_open_as_one_photo() {
     assert_eq!(app.visible_names(), ["DSC00001.ARW"]);
     assert_eq!(
         app.state().records[0].companion,
-        Some(folder.path().join("DSC00001.JPG"))
+        Some(canonical(folder.path()).join("DSC00001.JPG"))
     );
 }
 
@@ -165,7 +165,10 @@ fn a_cr3_and_its_jpeg_open_as_one_photo_of_its_camera() {
 
     assert_eq!(app.visible_names(), ["IMG_0001.CR3"]);
     let record = &app.state().records[0];
-    assert_eq!(record.companion, Some(folder.path().join("IMG_0001.JPG")));
+    assert_eq!(
+        record.companion,
+        Some(canonical(folder.path()).join("IMG_0001.JPG"))
+    );
     assert_eq!(record.camera.model.as_deref(), Some("Canon EOS R6"));
 }
 

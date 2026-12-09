@@ -108,7 +108,7 @@ pub(crate) enum SettingsError {
     #[error("invalid settings {path}")]
     Invalid {
         path: PathBuf,
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
     let settings: Settings =
         toml::from_str(&toml_text).map_err(|source| SettingsError::Invalid {
             path: path.to_owned(),
-            source,
+            source: Box::new(source),
         })?;
     Ok(settings
         .with_one_recency_order()
@@ -1181,10 +1181,14 @@ mod tests {
     #[test]
     fn a_saved_last_opened_folder_ranks_first() {
         let folder = tempfile::tempdir().unwrap();
+        let a = folder.path().join("a");
+        let b = folder.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
         let path = folder.path().join("settings.toml");
         std::fs::write(
             &path,
-            "recent_folders = ['/b', '/a']\nlast_opened_folder = '/a'\n",
+            format!("recent_folders = [{b:?}, {a:?}]\nlast_opened_folder = {a:?}\n"),
         )
         .unwrap();
 
@@ -1192,7 +1196,7 @@ mod tests {
 
         assert_eq!(
             settings.folders_most_recently_opened_first(),
-            ["/a", "/b"].map(PathBuf::from)
+            [a, b].map(|folder| crate::state::canonical(&folder))
         );
         assert!(!settings.to_toml().contains("last_opened_folder"));
     }

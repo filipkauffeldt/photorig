@@ -106,6 +106,7 @@ use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
+use folder::SidebarRowReveal;
 pub(crate) use folder::{
     ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, Reach, canonical, folder_row_key, reach_of,
 };
@@ -204,7 +205,7 @@ pub(crate) struct State {
     pub(crate) folder_switcher: FolderSwitcher,
     pub(crate) folder_opening: FolderOpening,
     pub(crate) folder_counts: FolderCounts,
-    open_folder_row_awaits_reveal: bool,
+    open_folder_row_reveal: SidebarRowReveal,
     folder_covers: FolderCovers,
     folder_memory: FolderMemory,
     saving_folder_views: SavingSchedule,
@@ -296,7 +297,7 @@ impl State {
             folder_switcher: FolderSwitcher::default(),
             folder_opening: FolderOpening::default(),
             folder_counts: FolderCounts::default(),
-            open_folder_row_awaits_reveal: false,
+            open_folder_row_reveal: SidebarRowReveal::Done,
             folder_covers: FolderCovers::default(),
             folder_memory: FolderMemory::default(),
             saving_folder_views: SavingSchedule::default(),

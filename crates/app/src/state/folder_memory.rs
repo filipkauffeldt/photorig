@@ -137,7 +137,7 @@ impl State {
         self.pending_view.is_some()
     }
 
-    pub(super) fn has_read_every_photo(&self) -> bool {
+    pub(crate) fn has_read_every_photo(&self) -> bool {
         self.facts_awaited == 0 && self.marks_loaded
     }
 

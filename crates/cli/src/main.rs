@@ -15,6 +15,7 @@ enum Cmd {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(unix)]
     reset_sigpipe_to_default();
     match Cmd::parse() {
         Cmd::Preview(a) => preview::run(a),
@@ -24,6 +25,7 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+#[cfg(unix)]
 fn reset_sigpipe_to_default() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);

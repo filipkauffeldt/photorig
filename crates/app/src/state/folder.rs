@@ -120,6 +120,13 @@ pub(crate) struct FolderRow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SidebarRowReveal {
+    Now,
+    AgainOnceEveryPhotoIsRead,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach {
     Readable,
     NotConnected,
@@ -516,10 +523,11 @@ impl State {
         missing: Vec<PathBuf>,
         transaction: &mut Tx,
     ) -> Result<(), AppError> {
-        let items: Arc<[Item]> = library::items_in_folder(path)?.into();
+        let folder = canonical(path);
+        let items: Arc<[Item]> = library::items_in_folder(&folder)?.into();
         self.show_photos(
             &items,
-            Folder::at(path).missing_from_it(missing),
+            Folder::at(&folder).missing_from_it(missing),
             transaction,
         );
         Ok(())
@@ -531,8 +539,8 @@ impl State {
         self.forget_metadata_of_the_open_folder();
         self.move_the_open_folder_readings_into_the_session();
         let mut known = self.take_what_was_read_of(&folder.members, items);
-        self.replace_photos(items, &mut known);
         self.folder = folder;
+        self.replace_photos(items, &mut known);
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();
         self.remember_current_folder();
         self.read_metadata_of_the_new_photos(&mut known);
@@ -541,13 +549,18 @@ impl State {
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
-        self.open_folder_row_awaits_reveal = true;
+        self.open_folder_row_reveal = SidebarRowReveal::Now;
     }
 
     pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
-        if !std::mem::take(&mut self.open_folder_row_awaits_reveal) {
-            return;
-        }
+        let next = match self.open_folder_row_reveal {
+            SidebarRowReveal::Now => SidebarRowReveal::AgainOnceEveryPhotoIsRead,
+            SidebarRowReveal::AgainOnceEveryPhotoIsRead if self.has_read_every_photo() => {
+                SidebarRowReveal::Done
+            }
+            SidebarRowReveal::AgainOnceEveryPhotoIsRead | SidebarRowReveal::Done => return,
+        };
+        self.open_folder_row_reveal = next;
         if let Some(row) = self.sidebar_row_of_the_open_folder() {
             transaction.scroll_into_view_in(FOLDER_LIST, row);
         }

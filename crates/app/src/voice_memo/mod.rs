@@ -2,6 +2,7 @@
 mod pcm_output;
 #[cfg(not(target_os = "linux"))]
 mod platform_player;
+#[cfg(any(target_os = "linux", test))]
 pub(crate) mod wav;
 
 use std::path::{Path, PathBuf};
@@ -17,16 +18,19 @@ use platform_player as backend;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PlaybackError {
+    #[cfg(target_os = "linux")]
     #[error("cannot read {}", photorig_core::path::display_path(path))]
     Read {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[cfg(any(target_os = "linux", test))]
     #[error(transparent)]
     Format(#[from] wav::WavError),
     #[cfg(target_os = "linux")]
     #[error(transparent)]
     Output(#[from] rune::AudioOutputError),
+    #[cfg(target_os = "linux")]
     #[error("cannot start a worker thread")]
     SpawnThread(#[source] std::io::Error),
 }

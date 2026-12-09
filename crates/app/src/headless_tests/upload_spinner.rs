@@ -118,6 +118,7 @@ fn the_spinner_takes_the_place_and_size_of_the_arrow_in_the_filmstrip() {
     let mut app = synthetic(40);
     mark_photo(&mut app, 0, UploadMark::Failed);
     app.type_text("e");
+    app.wait_for_the_strip_pictures();
     let arrow = rect_of(&app, &strip_arrow(0));
     let tag = rect_of(&app, "tag0");
     mark_photo(&mut app, 0, UploadMark::Sending);
