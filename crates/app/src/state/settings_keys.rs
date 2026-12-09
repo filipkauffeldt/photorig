@@ -150,13 +150,14 @@ fn first_setting(stops: &[Stop]) -> Option<String> {
 fn page_stops(elements: &[ElementInfo]) -> Vec<Stop> {
     let Some(page) = elements
         .iter()
-        .position(|element| element.key.as_deref() == Some(SETTINGS_PAGE))
+        .find(|element| element.key.as_deref() == Some(SETTINGS_PAGE))
     else {
         return Vec::new();
     };
+    let inside_the_page = format!("{}/", page.path);
     elements
         .iter()
-        .filter(|element| is_a_stop(element) && lies_within(elements, element, page))
+        .filter(|element| is_a_stop(element) && element.path.starts_with(&inside_the_page))
         .filter_map(|element| {
             let key = element.key.clone()?;
             Some(Stop {
@@ -181,17 +182,6 @@ fn is_a_kit_segment(element: &ElementInfo) -> bool {
         .as_deref()
         .and_then(|key| key.strip_prefix(KIT_SEGMENT))
         .is_some_and(|index| index.parse::<usize>().is_ok())
-}
-
-fn lies_within(elements: &[ElementInfo], element: &ElementInfo, ancestor: usize) -> bool {
-    let mut parent = element.parent;
-    while let Some(index) = parent {
-        if index == ancestor {
-            return true;
-        }
-        parent = elements.get(index).and_then(|element| element.parent);
-    }
-    false
 }
 
 fn rect_of(elements: &[ElementInfo], key: &str) -> Option<[f32; 4]> {
