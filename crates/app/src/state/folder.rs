@@ -120,6 +120,13 @@ pub(crate) struct FolderRow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SidebarRowReveal {
+    Now,
+    AgainOnceEveryPhotoIsRead,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach {
     Readable,
     NotConnected,
@@ -542,13 +549,18 @@ impl State {
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
-        self.open_folder_row_awaits_reveal = true;
+        self.open_folder_row_reveal = SidebarRowReveal::Now;
     }
 
     pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
-        if !std::mem::take(&mut self.open_folder_row_awaits_reveal) {
-            return;
-        }
+        let next = match self.open_folder_row_reveal {
+            SidebarRowReveal::Now => SidebarRowReveal::AgainOnceEveryPhotoIsRead,
+            SidebarRowReveal::AgainOnceEveryPhotoIsRead if self.has_read_every_photo() => {
+                SidebarRowReveal::Done
+            }
+            SidebarRowReveal::AgainOnceEveryPhotoIsRead | SidebarRowReveal::Done => return,
+        };
+        self.open_folder_row_reveal = next;
         if let Some(row) = self.sidebar_row_of_the_open_folder() {
             transaction.scroll_into_view_in(FOLDER_LIST, row);
         }
