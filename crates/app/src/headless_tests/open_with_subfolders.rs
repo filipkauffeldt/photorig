@@ -82,10 +82,25 @@ impl Harness {
         chosen: Option<&Path>,
         includes_subfolders: bool,
     ) {
-        let choice = chosen.map(|folder| FolderChoice {
-            folder: folder.to_owned(),
+        match chosen {
+            Some(folder) => self.answer_folder_dialog_with(&[folder], includes_subfolders),
+            None => self.answer_folder_dialog_with_nothing(),
+        }
+    }
+
+    fn answer_folder_dialog_with(&mut self, chosen: &[&Path], includes_subfolders: bool) {
+        let choice = FolderChoice {
+            folders: chosen.iter().map(|folder| folder.to_path_buf()).collect(),
             includes_subfolders,
-        });
+        };
+        self.answer_folder_dialog_as_scripted(Some(choice));
+    }
+
+    fn answer_folder_dialog_with_nothing(&mut self) {
+        self.answer_folder_dialog_as_scripted(None);
+    }
+
+    fn answer_folder_dialog_as_scripted(&mut self, choice: Option<FolderChoice>) {
         assert!(
             self.state().folder_opening.answer_as_scripted(Ok(choice)),
             "no folder dialog is open"
@@ -669,4 +684,250 @@ fn closing_the_app_mid_scan_stops_the_scan() {
 
     drop(held);
     assert_eq!(next_end(&ends), ScanEnd::StoppedEarly);
+}
+
+fn several_trees() -> (Tree, [PathBuf; 3]) {
+    let tree = Tree::holding(&[
+        "Heat A/a1.jpg",
+        "Heat B/b1.jpg",
+        "Heat B/b2.jpg",
+        "Heat C/c1.jpg",
+    ]);
+    let folders = ["Heat A", "Heat B", "Heat C"].map(|name| tree.path(name));
+    (tree, folders)
+}
+
+fn chosen_paths(folders: &[PathBuf]) -> Vec<&Path> {
+    folders.iter().map(PathBuf::as_path).collect()
+}
+
+#[test]
+fn several_chosen_folders_open_as_separate_rows_in_the_order_they_were_chosen() {
+    let (_tree, folders) = several_trees();
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&chosen_paths(&folders), false);
+    app.wait_a_moment();
+
+    assert_eq!(
+        app.listed(),
+        rows(&[("Heat A", 0), ("Heat B", 0), ("Heat C", 0)])
+    );
+    assert_eq!(app.toast_message(), None);
+}
+
+#[test]
+fn the_first_chosen_folder_is_the_one_shown_afterwards() {
+    let (_tree, folders) = several_trees();
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&chosen_paths(&folders[1..]), false);
+    app.wait_a_moment();
+
+    assert_eq!(app.state().folder.path, Some(folders[1].clone()));
+    assert_eq!(app.visible_names(), ["b1.jpg", "b2.jpg"]);
+}
+
+#[test]
+fn several_chosen_folders_go_above_the_folders_that_were_already_there() {
+    let (_tree, folders) = several_trees();
+    let older = Tree::holding(&["Older/a.jpg"]);
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Older")), false);
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&chosen_paths(&folders[..2]), false);
+    app.wait_a_moment();
+
+    assert_eq!(
+        app.listed(),
+        rows(&[("Heat A", 0), ("Heat B", 0), ("Older", 0)])
+    );
+}
+
+#[test]
+fn with_the_box_ticked_the_subfolders_of_every_chosen_folder_are_listed() {
+    let tree = Tree::holding(&[
+        "Day 1/a.jpg",
+        "Day 1/cards/one/b.jpg",
+        "Day 2/c.jpg",
+        "Day 2/export/d.jpg",
+    ]);
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[&tree.path("Day 1"), &tree.path("Day 2")], true);
+    app.wait_until("the subfolders", |state| state.recent_folders.len() == 4);
+
+    assert_eq!(
+        app.listed(),
+        rows(&[
+            ("Day 1", 0),
+            ("cards / one", 1),
+            ("Day 2", 0),
+            ("export", 1),
+        ])
+    );
+    assert_eq!(app.state().folder.path, Some(tree.path("Day 1")));
+}
+
+#[test]
+fn with_the_box_unticked_no_chosen_folder_gets_its_subfolders() {
+    let tree = Tree::holding(&["Day 1/cards/a.jpg", "Day 2/export/b.jpg"]);
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[&tree.path("Day 1"), &tree.path("Day 2")], false);
+    app.wait_a_moment();
+
+    assert_eq!(app.listed(), rows(&[("Day 1", 0), ("Day 2", 0)]));
+}
+
+#[test]
+fn a_folder_that_cannot_open_does_not_stop_the_others() {
+    let (tree, folders) = several_trees();
+    let missing = tree.path("Heat A").with_file_name("Heat Z");
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[&folders[0], &missing, &folders[1], &folders[2]], false);
+    app.wait_a_moment();
+
+    assert_eq!(
+        app.listed(),
+        rows(&[("Heat A", 0), ("Heat B", 0), ("Heat C", 0)])
+    );
+    assert_eq!(app.state().folder.path, Some(folders[0].clone()));
+    assert_eq!(app.toast_message(), Some("Cannot open folder".to_owned()));
+}
+
+#[test]
+fn when_the_first_chosen_folder_cannot_open_the_first_that_can_is_shown() {
+    let (tree, folders) = several_trees();
+    let missing = tree.path("Heat A").with_file_name("Heat Z");
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[&missing, &folders[1], &folders[2]], false);
+    app.wait_a_moment();
+
+    assert_eq!(app.listed(), rows(&[("Heat B", 0), ("Heat C", 0)]));
+    assert_eq!(app.state().folder.path, Some(folders[1].clone()));
+    assert_eq!(app.toast_message(), Some("Cannot open folder".to_owned()));
+}
+
+#[test]
+fn a_folder_that_cannot_open_still_lets_the_others_list_their_subfolders() {
+    let tree = Tree::holding(&["Day 1/cards/a.jpg", "Day 2/export/b.jpg"]);
+    let missing = tree.path("Day 1").with_file_name("Day 0");
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[&missing, &tree.path("Day 1"), &tree.path("Day 2")], true);
+    app.wait_until("the subfolders", |state| state.recent_folders.len() == 4);
+
+    assert_eq!(
+        app.listed(),
+        rows(&[("Day 1", 0), ("cards", 1), ("Day 2", 0), ("export", 1),])
+    );
+}
+
+#[test]
+fn while_viewing_all_folders_the_chosen_folders_join_the_view() {
+    let (_tree, folders) = several_trees();
+    let older = Tree::holding(&["Older/a.jpg", "Newer/b.jpg"]);
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Older")), false);
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Newer")), false);
+    app.runtime
+        .update(|state, transaction| state.view_all_folders(transaction));
+    app.settle();
+    assert!(app.state().folder.shows_all);
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&chosen_paths(&folders[..2]), false);
+    app.wait_a_moment();
+
+    assert!(app.state().folder.shows_all);
+    assert_eq!(app.state().recent_folders.len(), 4);
+    assert_eq!(app.state().image_count(), 5);
+}
+
+#[test]
+fn the_dialog_next_opens_beside_the_first_chosen_folder() {
+    let (_tree, folders) = several_trees();
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&chosen_paths(&folders), false);
+    app.command_key('o');
+
+    assert_eq!(
+        app.state().folder_opening.scripted_dialog_start(),
+        folders[0].parent()
+    );
+}
+
+#[test]
+fn choosing_no_folders_opens_nothing_and_leaves_the_dialog_free() {
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[], true);
+
+    assert!(app.state().library_is_empty());
+    assert!(!app.has_folder_dialog());
+    assert_eq!(app.toast_message(), None);
+}
+
+#[test]
+fn several_folders_that_cannot_open_are_reported_in_one_toast() {
+    let (tree, folders) = several_trees();
+    let missing_one = tree.path("Heat A").with_file_name("Heat Y");
+    let missing_two = tree.path("Heat A").with_file_name("Heat Z");
+    let mut app = empty_library();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[&missing_one, &folders[0], &missing_two], false);
+    app.wait_a_moment();
+
+    assert_eq!(app.listed(), rows(&[("Heat A", 0)]));
+    assert_eq!(
+        app.toast_message(),
+        Some("Cannot open 2 folders".to_owned())
+    );
+    let detail = app.state().toast.as_ref().unwrap().detail.clone().unwrap();
+    assert!(
+        detail.contains("Heat Y") && detail.contains("Heat Z"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn while_viewing_all_folders_one_that_cannot_open_is_reported_and_the_rest_join() {
+    let (tree, folders) = several_trees();
+    let older = Tree::holding(&["Older/a.jpg", "Newer/b.jpg"]);
+    let missing = tree.path("Heat A").with_file_name("Heat Z");
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Older")), false);
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Newer")), false);
+    app.runtime
+        .update(|state, transaction| state.view_all_folders(transaction));
+    app.settle();
+
+    app.command_key('o');
+    app.answer_folder_dialog_with(&[&folders[0], &missing, &folders[1]], false);
+    app.wait_a_moment();
+
+    assert!(app.state().folder.shows_all);
+    assert_eq!(app.state().recent_folders.len(), 4);
+    assert_eq!(app.state().image_count(), 5);
+    assert_eq!(app.toast_message(), Some("Cannot open folder".to_owned()));
 }
