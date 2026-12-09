@@ -125,6 +125,8 @@ pub(crate) mod tests {
         wav.extend(b"data");
         wav.extend((data.len() as u32).to_le_bytes());
         wav.extend(data);
+        let riff_size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
         wav
     }
 
