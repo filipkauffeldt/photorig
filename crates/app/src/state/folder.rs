@@ -122,7 +122,7 @@ pub(crate) struct FolderRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SidebarRowReveal {
     Now,
-    AgainOnceEveryPhotoIsRead,
+    AgainOnceEveryCaptureFactIsRead,
     Done,
 }
 
@@ -554,11 +554,13 @@ impl State {
 
     pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
         let next = match self.open_folder_row_reveal {
-            SidebarRowReveal::Now => SidebarRowReveal::AgainOnceEveryPhotoIsRead,
-            SidebarRowReveal::AgainOnceEveryPhotoIsRead if self.has_read_every_photo() => {
+            SidebarRowReveal::Now => SidebarRowReveal::AgainOnceEveryCaptureFactIsRead,
+            SidebarRowReveal::AgainOnceEveryCaptureFactIsRead
+                if self.has_read_every_capture_fact() =>
+            {
                 SidebarRowReveal::Done
             }
-            SidebarRowReveal::AgainOnceEveryPhotoIsRead | SidebarRowReveal::Done => return,
+            SidebarRowReveal::AgainOnceEveryCaptureFactIsRead | SidebarRowReveal::Done => return,
         };
         self.open_folder_row_reveal = next;
         if let Some(row) = self.sidebar_row_of_the_open_folder() {
@@ -631,5 +633,40 @@ impl State {
         self.grid.visible_positions = self.same_span_from_the_top(self.records.len());
         self.show_known_facts_and_marks(known);
         self.start_at_first_photo();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::five_column_state;
+
+    fn state_between_its_two_reveals(facts_awaited: usize, marks_loaded: bool) -> State {
+        let mut state = five_column_state(3);
+        state.open_folder_row_reveal = SidebarRowReveal::AgainOnceEveryCaptureFactIsRead;
+        state.facts_awaited = facts_awaited;
+        state.marks_loaded = marks_loaded;
+        state
+    }
+
+    #[test]
+    fn the_second_reveal_comes_once_every_capture_fact_is_read_without_waiting_for_marks() {
+        let mut state = state_between_its_two_reveals(0, false);
+
+        state.reveal_the_open_folder_in_the_sidebar_once(&mut Tx::default());
+
+        assert_eq!(state.open_folder_row_reveal, SidebarRowReveal::Done);
+    }
+
+    #[test]
+    fn the_second_reveal_waits_while_capture_facts_are_still_arriving() {
+        let mut state = state_between_its_two_reveals(2, true);
+
+        state.reveal_the_open_folder_in_the_sidebar_once(&mut Tx::default());
+
+        assert_eq!(
+            state.open_folder_row_reveal,
+            SidebarRowReveal::AgainOnceEveryCaptureFactIsRead
+        );
     }
 }
