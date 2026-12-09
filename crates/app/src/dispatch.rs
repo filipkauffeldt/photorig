@@ -78,22 +78,18 @@ fn dispatch_to_problem_details(state: &mut State, event: &KeyEvent, transaction:
 
 fn dispatch_to_folder_switcher(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     match state.keys.action(event, transaction) {
-        Some(Action::SwitchFolder) => {
-            state.step_through_the_folder_switcher(SwitcherStep::Forward, transaction)
-        }
+        Some(Action::SwitchFolder) => state.step_through_the_folder_switcher(SwitcherStep::Forward),
         Some(Action::SwitchFolderBack) => {
-            state.step_through_the_folder_switcher(SwitcherStep::Backward, transaction)
+            state.step_through_the_folder_switcher(SwitcherStep::Backward)
         }
-        Some(Action::CloseFolder) => state.remove_selected_switcher_card(transaction),
+        Some(Action::CloseFolder) => state.remove_selected_switcher_card(),
         _ if event.key == Key::Escape => state.close_overlay(),
         _ if event.key == Key::Enter => state.switch_to_selected_folder(transaction),
-        _ if event.key == Key::Delete => state.remove_selected_switcher_card(transaction),
+        _ if event.key == Key::Delete => state.remove_selected_switcher_card(),
         _ if event.key == Key::Tab && event.mods.shift => {
-            state.step_through_the_folder_switcher(SwitcherStep::Backward, transaction);
+            state.step_through_the_folder_switcher(SwitcherStep::Backward);
         }
-        _ if event.key == Key::Tab => {
-            state.step_through_the_folder_switcher(SwitcherStep::Forward, transaction)
-        }
+        _ if event.key == Key::Tab => state.step_through_the_folder_switcher(SwitcherStep::Forward),
         _ => {}
     }
     true
@@ -314,6 +310,9 @@ fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut T
         return dispatch_while_typing_in_settings(state, event, transaction);
     }
     if let Some(arrow) = plain_arrow(event) {
+        if state.slider_takes_the_arrow(arrow, transaction) {
+            return false;
+        }
         state.move_the_settings_keys(arrow, transaction);
         return true;
     }

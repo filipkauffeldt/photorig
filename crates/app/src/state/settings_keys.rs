@@ -1,12 +1,15 @@
 use rune::{ElementInfo, Tx};
 
 use super::{SettingsTab, State};
+use crate::settings::SwitcherLimit;
 use crate::stop_geometry::{
     Arrow, PageStep, Stop, first_stop, nearest_on_the_same_or_an_earlier_row, step_from,
 };
 
 pub(crate) const SETTINGS_PAGE: &str = "settings-page";
 pub(crate) const CLOSE_SETTINGS: &str = "close-settings";
+pub(crate) const SWITCHER_LIMIT_SLIDER: &str = "switcher-limit-slider";
+pub(crate) const SWITCHER_LIMIT_BOX: &str = "switcher-limit";
 const TYPING_ROLES: [&str; 2] = ["textbox", "spinbutton"];
 const KIT_SEGMENT: &str = "segment";
 
@@ -22,6 +25,16 @@ pub(crate) fn typing_key(stop: &str) -> String {
 }
 
 impl State {
+    pub(crate) fn slider_takes_the_arrow(&self, arrow: Arrow, transaction: &Tx) -> bool {
+        let on_the_slider = transaction.focused() == Some(SWITCHER_LIMIT_SLIDER);
+        let limit = self.settings.general.folders_in_switcher.most_views();
+        match arrow {
+            Arrow::Left => on_the_slider && limit > usize::from(SwitcherLimit::FEWEST),
+            Arrow::Right => on_the_slider && limit < usize::from(SwitcherLimit::MOST),
+            Arrow::Up | Arrow::Down => false,
+        }
+    }
+
     pub(crate) fn move_the_settings_keys(&mut self, arrow: Arrow, transaction: &mut Tx) {
         transaction.read_elements(move |state: &mut State, elements, transaction| {
             let stops = page_stops(elements);

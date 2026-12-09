@@ -336,7 +336,7 @@ fn eight_cards_with_their_mosaics_fit_inside_the_window() {
     let folders: Vec<TempDir> = (0..8).map(|_| photo_folder(PHOTOS)).collect();
     let mut app = open(&folders[0]);
     app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
-    app.limit_the_switcher_to(SwitcherLimit::All);
+    app.limit_the_switcher_to(limit(10));
 
     app.control_tab();
 
@@ -348,23 +348,23 @@ fn eight_cards_with_their_mosaics_fit_inside_the_window() {
 }
 
 #[test]
-fn control_tab_reaches_every_folder_and_scrolls_to_the_selected_card() {
-    let folders: Vec<TempDir> = (0..30).map(|_| photo_folder(PHOTOS)).collect();
+fn control_tab_reaches_every_card_and_all_of_them_stay_inside_the_panel() {
+    let folders: Vec<TempDir> = (0..10).map(|_| photo_folder(PHOTOS)).collect();
     let mut app = open(&folders[0]);
     app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
-    app.limit_the_switcher_to(SwitcherLimit::All);
+    app.limit_the_switcher_to(limit(10));
     app.hold_control();
     app.control_tab();
 
-    for _ in 2..30 {
+    for _ in 2..10 {
         app.control_tab();
     }
 
     let most_recent_first: Vec<&TempDir> = folders.iter().rev().collect();
     assert_eq!(app.switcher_folders(), canonical_paths(&most_recent_first));
-    assert_eq!(app.state().folder_switcher.selected, 29);
+    assert_eq!(app.state().folder_switcher.selected, 9);
     let [panel_left, _, panel_width, _] = rect_of(&app, "folder-switcher");
-    let [card_left, _, card_width, _] = rect_of(&app, "switch-folder29");
+    let [card_left, _, card_width, _] = rect_of(&app, "switch-folder9");
     assert!(card_left >= panel_left && card_left + card_width <= panel_left + panel_width);
     app.release_control();
     assert!(app.shows_open(&folders[0]));
@@ -720,6 +720,10 @@ fn most_recent_first(folders: &[TempDir]) -> Vec<ViewedFolders> {
     folders.iter().rev().map(one).collect()
 }
 
+fn limit(views: usize) -> SwitcherLimit {
+    SwitcherLimit::new(views).unwrap()
+}
+
 impl Harness {
     fn limit_the_switcher_to(&mut self, limit: SwitcherLimit) {
         self.runtime
@@ -750,7 +754,7 @@ fn folders_pushed_out_of_the_switcher_stay_open_in_the_sidebar() {
 #[test]
 fn a_higher_setting_shows_more_views() {
     let (folders, mut app) = opened_in_turn(9);
-    app.limit_the_switcher_to(SwitcherLimit::Eight);
+    app.limit_the_switcher_to(limit(8));
 
     app.control_tab();
 
@@ -760,7 +764,7 @@ fn a_higher_setting_shows_more_views() {
 #[test]
 fn a_lower_setting_shows_fewer_views() {
     let (folders, mut app) = opened_in_turn(7);
-    app.limit_the_switcher_to(SwitcherLimit::Three);
+    app.limit_the_switcher_to(limit(3));
 
     app.control_tab();
 
@@ -768,13 +772,13 @@ fn a_lower_setting_shows_fewer_views() {
 }
 
 #[test]
-fn all_shows_every_view() {
-    let (folders, mut app) = opened_in_turn(9);
-    app.limit_the_switcher_to(SwitcherLimit::All);
+fn ten_is_the_most_views_the_switcher_shows() {
+    let (folders, mut app) = opened_in_turn(12);
+    app.limit_the_switcher_to(limit(10));
 
     app.control_tab();
 
-    assert_eq!(app.switcher_cards(), most_recent_first(&folders));
+    assert_eq!(app.switcher_cards(), most_recent_first(&folders)[..10]);
 }
 
 #[test]
@@ -820,14 +824,14 @@ fn control_w_lets_the_next_older_view_in_the_next_time_the_switcher_opens() {
 #[test]
 fn the_switcher_limit_survives_a_restart() {
     let (folders, mut app) = opened_in_turn(7);
-    app.limit_the_switcher_to(SwitcherLimit::Three);
+    app.limit_the_switcher_to(limit(3));
 
     let mut restarted = restart(app);
     restarted.control_tab();
 
     assert_eq!(
         restarted.state().settings.general.folders_in_switcher,
-        SwitcherLimit::Three
+        limit(3)
     );
     assert_eq!(restarted.state().folder_switcher.cards.len(), 3);
     drop(folders);
@@ -854,4 +858,266 @@ fn a_settings_file_without_the_limit_loads_with_five() {
 
     assert_eq!(restarted.state().folder_switcher.cards.len(), 5);
     drop(folders);
+}
+
+fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    let [left, top, width, height] = inner;
+    let [outer_left, outer_top, outer_width, outer_height] = outer;
+    let slack = 0.5;
+    left >= outer_left - slack
+        && top >= outer_top - slack
+        && left + width <= outer_left + outer_width + slack
+        && top + height <= outer_top + outer_height + slack
+}
+
+fn window_rect(app: &Harness) -> [f32; 4] {
+    let [width, height] = app.state().window_size;
+    [0.0, 0.0, width, height]
+}
+
+fn every_card_is_inside_the_window(app: &Harness) -> bool {
+    let window = window_rect(app);
+    (0..app.state().folder_switcher.cards.len())
+        .all(|position| inside(rect_of(app, &format!("switch-folder{position}")), window))
+}
+
+fn rows_of_cards(app: &Harness) -> usize {
+    let mut tops: Vec<i32> = (0..app.state().folder_switcher.cards.len())
+        .map(|position| rect_of(app, &format!("switch-folder{position}"))[1].round() as i32)
+        .collect();
+    tops.dedup();
+    tops.len()
+}
+
+fn in_a_window_of(size: (f32, f32), folders: &[TempDir]) -> Harness {
+    let options = Options {
+        folder: Some(folders[0].path().to_owned()),
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), size);
+    app.wait_for_the_capture_facts();
+    app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
+    app.limit_the_switcher_to(limit(10));
+    app
+}
+
+fn ten_folders() -> Vec<TempDir> {
+    (0..10).map(|_| photo_folder(PHOTOS)).collect()
+}
+
+#[test]
+fn ten_cards_fit_inside_a_normal_window_in_one_row() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of(SIZE, &folders);
+
+    app.control_tab();
+
+    assert!(every_card_is_inside_the_window(&app));
+    assert_eq!(rows_of_cards(&app), 1);
+    assert!(inside(rect_of(&app, "folder-switcher"), window_rect(&app)));
+}
+
+#[test]
+fn ten_cards_wrap_onto_more_rows_inside_a_small_window() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 420.0), &folders);
+
+    app.control_tab();
+
+    assert!(every_card_is_inside_the_window(&app));
+    assert!(rows_of_cards(&app) > 1);
+    assert!(inside(rect_of(&app, "folder-switcher"), window_rect(&app)));
+}
+
+#[test]
+fn the_cards_shrink_further_when_even_wrapped_rows_are_taller_than_the_window() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 260.0), &folders);
+
+    app.control_tab();
+
+    assert!(every_card_is_inside_the_window(&app));
+    assert!(inside(rect_of(&app, "folder-switcher"), window_rect(&app)));
+}
+
+#[test]
+fn the_selection_ring_and_the_remove_cross_stay_inside_the_window_of_the_edge_cards() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 420.0), &folders);
+    app.hold_control();
+    app.control_tab();
+    app.control_shift_tab();
+    app.control_shift_tab();
+
+    let selected = app.state().folder_switcher.selected;
+
+    assert_eq!(selected, 9);
+    assert!(inside(
+        rect_of(&app, &format!("remove-switch-folder{selected}")),
+        window_rect(&app)
+    ));
+}
+
+#[test]
+fn the_switcher_does_not_scroll() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 420.0), &folders);
+
+    app.control_tab();
+
+    let panel = (app.runtime.elements().into_iter())
+        .find(|element| element.key.as_deref() == Some("folder-switcher"))
+        .unwrap();
+    let last_card = rect_of(&app, "switch-folder9");
+    assert!(inside(last_card, panel.rect));
+}
+
+#[test]
+fn the_cards_are_laid_out_as_the_fit_rule_says() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of(SIZE, &folders);
+    app.control_tab();
+    let [width, height] = app.state().window_size;
+    let fit = crate::switcher_fit::fit_switcher(
+        10,
+        crate::switcher_fit::Room {
+            width: width - 32.0,
+            height: height - 32.0,
+        },
+        crate::switcher_fit::FitRules::overview(),
+    );
+
+    let [_, _, card_width, card_height] = rect_of(&app, "switch-folder0");
+    let [_, _, frame_width, frame_height] = rect_of(&app, "folder-switcher");
+
+    let measured = [card_width, card_height, frame_width, frame_height];
+    let computed = [
+        fit.card_width(),
+        fit.card_height(),
+        fit.frame_width(),
+        fit.frame_height(),
+    ];
+    for (measured, computed) in measured.into_iter().zip(computed) {
+        assert!(
+            (measured - computed).abs() < 1.5,
+            "{measured:?} {computed:?}"
+        );
+    }
+}
+
+impl Harness {
+    fn preview_views(&self) -> Vec<ViewedFolders> {
+        (self.state().settings_window.switcher_preview.iter())
+            .map(|card| card.folders.clone())
+            .collect()
+    }
+
+    fn preview_card_count(&self) -> usize {
+        (0..12)
+            .filter(|position| self.shows(&format!("preview-card{position}")))
+            .count()
+    }
+
+    fn placeholder_count(&self) -> usize {
+        (0..12)
+            .filter(|position| self.shows(&format!("preview-placeholder{position}")))
+            .count()
+    }
+}
+
+#[test]
+fn the_settings_preview_shows_the_views_the_switcher_would_show_in_the_same_order() {
+    let (_folders, mut app) = opened_in_turn(7);
+    app.limit_the_switcher_to(limit(4));
+
+    app.open_display_settings();
+    let in_the_preview = app.preview_views();
+    app.press(Key::Escape);
+    app.control_tab();
+
+    assert_eq!(in_the_preview.len(), 4);
+    assert_eq!(in_the_preview, app.switcher_cards());
+    assert!(
+        app.state()
+            .is_the_open_view(&app.state().folder_switcher.cards[0])
+    );
+}
+
+#[test]
+fn the_settings_preview_draws_one_card_for_each_shown_view_and_follows_the_maximum() {
+    let (_folders, mut app) = opened_in_turn(7);
+    app.open_display_settings();
+    assert_eq!(app.preview_card_count(), 5);
+
+    app.runtime
+        .update(|state, _| state.limit_the_switcher(limit(3)));
+    app.settle();
+
+    assert_eq!(app.preview_card_count(), 3);
+    assert_eq!(app.placeholder_count(), 0);
+}
+
+#[test]
+fn the_settings_preview_shows_as_many_grey_placeholders_as_the_maximum_when_there_are_no_views() {
+    let mut app = synthetic(5);
+    app.open_display_settings();
+    assert_eq!(app.placeholder_count(), 5);
+
+    app.runtime
+        .update(|state, _| state.limit_the_switcher(limit(8)));
+    app.settle();
+
+    assert_eq!(app.placeholder_count(), 8);
+    assert_eq!(app.preview_card_count(), 0);
+}
+
+#[test]
+fn the_settings_preview_stays_inside_its_box_at_every_maximum() {
+    let (_folders, mut app) = opened_in_turn(10);
+    app.open_display_settings();
+
+    for maximum in 2..=10 {
+        app.runtime
+            .update(|state, _| state.limit_the_switcher(limit(maximum)));
+        app.settle();
+
+        let frame = rect_of(&app, "switcher-preview-frame");
+        let preview = rect_of(&app, "switcher-preview");
+        assert!(inside(frame, preview), "{maximum}: {frame:?} {preview:?}");
+        assert_eq!(app.preview_card_count(), maximum);
+    }
+}
+
+#[test]
+fn the_settings_preview_loads_nothing_while_settings_is_closed_or_on_another_tab() {
+    let (_folders, mut app) = opened_in_turn(7);
+    assert!(app.preview_views().is_empty());
+
+    app.open_display_settings();
+    assert!(!app.preview_views().is_empty());
+    app.click(crate::state::SettingsTab::General.key());
+    assert!(app.preview_views().is_empty());
+    app.click(crate::state::SettingsTab::Display.key());
+    assert!(!app.preview_views().is_empty());
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+
+    assert!(app.preview_views().is_empty());
+}
+
+#[test]
+fn the_settings_preview_wraps_ten_cards_into_two_rows_that_keep_their_names() {
+    let (_folders, mut app) = opened_in_turn(10);
+    app.limit_the_switcher_to(limit(10));
+    app.open_display_settings();
+
+    let [_, first_top, first_width, _] = rect_of(&app, "preview-card0");
+    let [_, second_row_top, ..] = rect_of(&app, "preview-card5");
+
+    assert!(second_row_top > first_top);
+    assert!(first_width >= crate::theme::size::SWITCHER_NARROWEST_NAMED_CARD);
+    assert!(inside(
+        rect_of(&app, "switcher-preview-frame"),
+        rect_of(&app, "switcher-preview")
+    ));
 }

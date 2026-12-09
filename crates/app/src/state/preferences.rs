@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rune::Tx;
+use rune::{TextEdit, Tx};
 
 use super::State;
 use crate::info_rows::InfoRow;
@@ -106,18 +106,30 @@ impl State {
     }
 
     pub(crate) fn limit_the_switcher(&mut self, limit: SwitcherLimit) {
-        self.settings_window.switcher_limit_open = false;
+        self.settings_window.switcher_limit = TextEdit::new(limit.name());
+        self.apply_switcher_limit(limit);
+    }
+
+    pub(crate) fn apply_the_typed_switcher_limit(&mut self) {
+        let typed = SwitcherLimit::typed(&self.settings_window.switcher_limit.text);
+        if let Some(limit) = typed {
+            self.apply_switcher_limit(limit);
+        }
+    }
+
+    pub(crate) fn finish_typing_the_switcher_limit(&mut self) {
+        self.apply_the_typed_switcher_limit();
+        let current = self.settings.general.folders_in_switcher;
+        self.settings_window.switcher_limit = TextEdit::new(current.name());
+    }
+
+    fn apply_switcher_limit(&mut self, limit: SwitcherLimit) {
+        if self.settings.general.folders_in_switcher == limit {
+            return;
+        }
         self.settings.general.folders_in_switcher = limit;
         self.save_settings();
-    }
-
-    pub(crate) fn toggle_switcher_limit_menu(&mut self) {
-        let open = &mut self.settings_window.switcher_limit_open;
-        *open = !*open;
-    }
-
-    pub(crate) fn close_switcher_limit_menu(&mut self) {
-        self.settings_window.switcher_limit_open = false;
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn truncate_names(&mut self, names: NameKind, truncation: NameTruncation) {

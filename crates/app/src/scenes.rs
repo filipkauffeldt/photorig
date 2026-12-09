@@ -19,7 +19,7 @@ use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
 };
 use crate::release_notes::readable_release_notes;
-use crate::settings::{IngestFileTypes, PanelEdge, SortOrder};
+use crate::settings::{IngestFileTypes, PanelEdge, SortOrder, SwitcherLimit};
 use crate::state::{
     EditorStep, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab, ShownLicence, State,
     SwitcherStep, TemplateChoice, TemplateSource, UpdateStatus, UploadJobView, UploadMark,
@@ -54,8 +54,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("sort-menu", show_sort_menu),
     ("general-settings", show_general_settings),
     ("display-settings", show_display_settings),
-    ("display-settings-menu", show_switcher_limit_menu),
-    ("switcher-limit", show_switcher_limited_to_five),
+    ("switcher-setting-5", show_switcher_setting_at_five),
+    ("switcher-setting-10", show_switcher_setting_at_ten),
+    ("switcher-10", show_switcher_with_ten_views),
     ("cropped", show_cropped_grid),
     ("cropped-single", show_cropped_single_view),
     ("metadata-settings", show_metadata_settings),
@@ -200,26 +201,46 @@ fn show_display_settings(state: &mut State) {
     state.open_settings(SettingsTab::Display);
 }
 
-fn show_switcher_limit_menu(state: &mut State) {
-    show_display_settings(state);
-    state.settings_window.switcher_limit_open = true;
-}
+const SCENE_SHOOTS: [&str; 12] = [
+    "Hammarby – AIK",
+    "Degerfors – Mjällby",
+    "Djurgården – Malmö",
+    "Brommapojkarna – Sirius",
+    "Elfsborg – Häcken",
+    "Kalmar – Halmstad",
+    "Värnamo – Norrköping",
+    "Göteborg – Öster",
+    "Norrköping – Gais",
+    "Helsingborg – Brage",
+    "Falkenberg – Trelleborg",
+    "Utsikten – Landskrona",
+];
 
-fn show_switcher_limited_to_five(state: &mut State) {
-    let shoots = [
-        "Hammarby – AIK",
-        "Degerfors – Mjällby",
-        "Djurgården – Malmö",
-        "Brommapojkarna – Sirius",
-        "Elfsborg – Häcken",
-        "Kalmar – Halmstad",
-        "Värnamo – Norrköping",
-    ];
-    for (shoot_index, shoot) in shoots.into_iter().enumerate() {
+fn open_scene_shoots(state: &mut State, count: usize) {
+    for (shoot_index, shoot) in SCENE_SHOOTS.into_iter().take(count).enumerate() {
         let folder = scene_card_folder(&format!("switcher-limit/{shoot}"));
         write_scene_photos(&folder, shoot_index as u32 * 4);
         state.open_folder(&folder, &mut Tx::default());
     }
+}
+
+fn show_switcher_setting(state: &mut State, limit: usize) {
+    open_scene_shoots(state, SCENE_SHOOTS.len());
+    state.limit_the_switcher(SwitcherLimit::new(limit).unwrap());
+    state.open_settings(SettingsTab::Display);
+}
+
+fn show_switcher_setting_at_five(state: &mut State) {
+    show_switcher_setting(state, 5);
+}
+
+fn show_switcher_setting_at_ten(state: &mut State) {
+    show_switcher_setting(state, 10);
+}
+
+fn show_switcher_with_ten_views(state: &mut State) {
+    open_scene_shoots(state, 10);
+    state.limit_the_switcher(SwitcherLimit::new(10).unwrap());
     state.open_folder_switcher(SwitcherStep::Forward, &mut Tx::default());
 }
 

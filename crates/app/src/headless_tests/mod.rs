@@ -49,6 +49,7 @@ mod sidebar_marks;
 mod sort;
 mod startup;
 mod steady_order;
+mod switcher_limit;
 mod template_editor;
 mod undo_marks;
 mod undo_shows_photos;

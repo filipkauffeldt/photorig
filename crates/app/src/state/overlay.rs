@@ -3,17 +3,17 @@ use photorig_transfer::{Protocol, ServerIdentity};
 use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
-use super::State;
 use super::about::AboutTab;
 use super::caption_start::caption_start_inputs;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
+use super::{State, SwitcherCard};
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::problem::Problem;
 use crate::send::SendOptions;
-use crate::settings::{CopyFields, NameKind};
+use crate::settings::{CopyFields, NameKind, SwitcherLimit};
 use crate::upload::connection_test::TrustPrompt;
 use photorig_meta::FieldName;
 
@@ -122,7 +122,8 @@ pub(crate) struct SettingsWindow {
     pub(crate) caption_start_inputs: Vec<TextEdit>,
     pub(crate) upload: UploadSettingsWindow,
     pub(crate) multiple_folders_open: bool,
-    pub(crate) switcher_limit_open: bool,
+    pub(crate) switcher_limit: TextEdit,
+    pub(crate) switcher_preview: Vec<SwitcherCard>,
     pub(crate) truncation_menu: Option<NameKind>,
     pub(crate) keys: SettingsKeys,
     pub(crate) about: AboutTab,
@@ -130,7 +131,7 @@ pub(crate) struct SettingsWindow {
 
 impl SettingsWindow {
     pub(crate) fn has_an_open_menu(&self) -> bool {
-        self.multiple_folders_open || self.switcher_limit_open || self.truncation_menu.is_some()
+        self.multiple_folders_open || self.truncation_menu.is_some()
     }
 }
 
@@ -145,7 +146,8 @@ impl Default for SettingsWindow {
             caption_start_inputs: Vec::new(),
             upload: UploadSettingsWindow::default(),
             multiple_folders_open: false,
-            switcher_limit_open: false,
+            switcher_limit: TextEdit::new(SwitcherLimit::default().name()),
+            switcher_preview: Vec::new(),
             truncation_menu: None,
             keys: SettingsKeys::InTheTabs,
             about: AboutTab::default(),
@@ -298,8 +300,10 @@ impl State {
             editor_command: TextEdit::new(&self.settings.editor.command),
             editor_arguments: TextEdit::new(&self.settings.editor.arguments),
             caption_start_inputs: caption_start_inputs(&self.settings.caption_start),
+            switcher_limit: TextEdit::new(self.settings.general.folders_in_switcher.name()),
             ..SettingsWindow::default()
         };
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn open_upload_dialog(&mut self) -> bool {
@@ -330,6 +334,7 @@ impl State {
         self.settings_window.tab = tab;
         self.settings_window.capture = Capture::Idle;
         self.reset_ingest_form();
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn open_copy_fields(&mut self) {
@@ -362,6 +367,7 @@ impl State {
         }
         self.overlay = Overlay::None;
         self.settings_window.capture = Capture::Idle;
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn is_recording_a_chord(&self) -> bool {
