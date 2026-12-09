@@ -310,6 +310,9 @@ fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut T
         return dispatch_while_typing_in_settings(state, event, transaction);
     }
     if let Some(arrow) = plain_arrow(event) {
+        if state.slider_takes_the_arrow(arrow, transaction) {
+            return false;
+        }
         state.move_the_settings_keys(arrow, transaction);
         return true;
     }

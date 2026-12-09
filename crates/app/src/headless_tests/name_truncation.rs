@@ -85,7 +85,7 @@ impl Harness {
         self.settle();
     }
 
-    fn open_display_settings(&mut self) {
+    pub(super) fn open_display_settings(&mut self) {
         self.command_key(',');
         self.click("tab-display");
     }

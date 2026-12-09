@@ -13,7 +13,7 @@ use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::problem::Problem;
 use crate::send::SendOptions;
-use crate::settings::{CopyFields, NameKind};
+use crate::settings::{CopyFields, NameKind, SwitcherLimit};
 use crate::upload::connection_test::TrustPrompt;
 use photorig_meta::FieldName;
 
@@ -122,6 +122,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) caption_start_inputs: Vec<TextEdit>,
     pub(crate) upload: UploadSettingsWindow,
     pub(crate) multiple_folders_open: bool,
+    pub(crate) switcher_limit: TextEdit,
     pub(crate) truncation_menu: Option<NameKind>,
     pub(crate) keys: SettingsKeys,
     pub(crate) about: AboutTab,
@@ -144,6 +145,7 @@ impl Default for SettingsWindow {
             caption_start_inputs: Vec::new(),
             upload: UploadSettingsWindow::default(),
             multiple_folders_open: false,
+            switcher_limit: TextEdit::new(SwitcherLimit::default().name()),
             truncation_menu: None,
             keys: SettingsKeys::InTheTabs,
             about: AboutTab::default(),
@@ -296,6 +298,7 @@ impl State {
             editor_command: TextEdit::new(&self.settings.editor.command),
             editor_arguments: TextEdit::new(&self.settings.editor.arguments),
             caption_start_inputs: caption_start_inputs(&self.settings.caption_start),
+            switcher_limit: TextEdit::new(self.settings.general.folders_in_switcher.name()),
             ..SettingsWindow::default()
         };
     }

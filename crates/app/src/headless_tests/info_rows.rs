@@ -1,6 +1,6 @@
 use photorig_core::Action;
-use rune::ElementInfo;
 use rune::render::KIND_RECT;
+use rune::{ElementInfo, WheelEvent};
 use tempfile::TempDir;
 
 use super::*;
@@ -47,8 +47,29 @@ impl Harness {
         self.click("tab-display");
     }
 
+    fn scroll_display_settings(&mut self, distance: f32) {
+        let (x, y) = self.position("display-settings");
+        self.runtime
+            .wheel_event(WheelEvent::new(0.0, distance).at(x, y).notch(true));
+        self.settle();
+    }
+
+    fn scroll_display_settings_to(&mut self, key: &str) {
+        self.scroll_display_settings(2000.0);
+        for _ in 0..40 {
+            let [_, page_top, _, page_height] = rect_of(self, "display-settings");
+            let [_, top, _, height] = rect_of(self, key);
+            if top >= page_top && top + height <= page_top + page_height {
+                return;
+            }
+            self.scroll_display_settings(-40.0);
+        }
+    }
+
     fn switch_off(&mut self, row: InfoRow) {
-        self.click(&format!("{}-switch", row.key()));
+        let switch = format!("{}-switch", row.key());
+        self.scroll_display_settings_to(&switch);
+        self.click(&switch);
         self.settle();
     }
 

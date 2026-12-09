@@ -145,7 +145,9 @@ pub(crate) use search::Search;
 pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
 use session_readings::SessionReadings;
-pub(crate) use settings_keys::{CLOSE_SETTINGS, SETTINGS_PAGE, typing_key};
+pub(crate) use settings_keys::{
+    CLOSE_SETTINGS, SETTINGS_PAGE, SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, typing_key,
+};
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};

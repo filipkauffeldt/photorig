@@ -1,9 +1,9 @@
-use rune::{El, Tx, col, row, spacer, text};
+use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Menu, MenuItem, Placement, Select, SelectAppearance};
 
 use super::super::metadata::info_preview;
 use super::super::name_cut::cut_to;
-use super::setting_row_with_label_width;
+use super::{setting_row_with_label_width, switcher};
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
@@ -13,7 +13,13 @@ const SAMPLE_SHARE: f32 = 0.6;
 
 pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
     col()
+        .key("display-settings")
         .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .gap(space::M)
         .child(display_row(
             "Multiple folders",
@@ -27,19 +33,23 @@ pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
             "Folder name truncation",
             truncation_choice(state, NameKind::Folder, popups),
         ))
+        .child(switcher::switcher_section(state))
         .child(info_section(state))
 }
 
 fn info_section(state: &State) -> El {
+    section("Info").child(info_preview(state))
+}
+
+pub(super) fn section(heading: &'static str) -> El {
     col()
         .w_full()
         .pt(space::L)
         .gap(space::M)
-        .child(text("Info").font(type_::SECONDARY).color(colors().dim))
-        .child(info_preview(state))
+        .child(text(heading).font(type_::SECONDARY).color(colors().dim))
 }
 
-fn display_row(name: &'static str, control: El) -> El {
+pub(super) fn display_row(name: &'static str, control: El) -> El {
     setting_row_with_label_width(name, size::DISPLAY_SETTINGS_LABEL, control)
 }
 
