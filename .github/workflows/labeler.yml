@@ -1,9 +1,11 @@
 name: Label
 
-# Adds the `website` and `internal` labels from .github/labeler.yml. It runs from main's copy
-# and never checks out or runs the pull request's code.
+# Adds the `website` and `internal` labels from .github/labeler.yml. It reads the list of
+# changed files and never checks out or runs the pull request's code. It runs on pull_request,
+# not pull_request_target, which GitHub blocks on public repositories by default. So pull
+# requests from forks get a read-only token and stay unlabelled.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
