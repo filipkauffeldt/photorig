@@ -159,18 +159,22 @@ impl State {
         Some(photo)
     }
 
+    pub(super) fn marks_shown_of(&self, index: usize) -> Option<Marks> {
+        let record = self.records.get(index)?;
+        Some(Marks {
+            rating: record.rating,
+            label: record.label,
+            tagged: record.tagged,
+            orientation: self.orientations.get(&index).copied(),
+        })
+    }
+
     pub(super) fn save_marks_of(&mut self, indices: &[usize]) {
         let marked = indices
             .iter()
             .filter_map(|&index| {
                 let record = self.records.get(index)?;
-                let marks = Marks {
-                    rating: record.rating,
-                    label: record.label,
-                    tagged: record.tagged,
-                    orientation: self.orientations.get(&index).copied(),
-                };
-                Some((record.id, marks))
+                Some((record.id, self.marks_shown_of(index)?))
             })
             .collect();
         self.metadata.save_marks(marked);

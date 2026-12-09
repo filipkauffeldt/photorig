@@ -10,10 +10,23 @@ use super::session_readings::KnownReadings;
 use crate::error::AppError;
 use crate::inbox::Inbox;
 use crate::library::Item;
+use crate::metadata::Marks;
+
+struct PhotoToCheck {
+    index: usize,
+    known_size: u64,
+    marks_shown: Marks,
+}
+
+struct ChangedPhoto {
+    index: usize,
+    marks_shown_when_checked: Marks,
+    rescanned: RescannedPhoto,
+}
 
 struct PhotosToCheck {
     items: Arc<[Item]>,
-    sizes_by_index: Vec<(usize, u64)>,
+    photos: Vec<PhotoToCheck>,
     read_at: SystemTime,
     checked_since: SystemTime,
 }
@@ -21,7 +34,7 @@ struct PhotosToCheck {
 struct ChangesFound {
     check: u64,
     checked_since: SystemTime,
-    changed: Vec<(usize, RescannedPhoto)>,
+    changed: Vec<ChangedPhoto>,
 }
 
 #[derive(Default)]
@@ -71,7 +84,7 @@ impl State {
         let checked_since = std::mem::replace(&mut self.folder.read_at, known.read_at);
         let photos = PhotosToCheck {
             items: items.clone(),
-            sizes_by_index: known_sizes_by_index(&known),
+            photos: self.photos_to_check(&known),
             read_at: known.read_at,
             checked_since,
         };
@@ -94,14 +107,27 @@ impl State {
         view_changed
     }
 
+    fn photos_to_check(&self, known: &KnownReadings) -> Vec<PhotoToCheck> {
+        (known.readings())
+            .filter_map(|(index, reading)| {
+                Some(PhotoToCheck {
+                    index,
+                    known_size: reading.file_size,
+                    marks_shown: self.marks_shown_of(index)?,
+                })
+            })
+            .collect()
+    }
+
     fn show_changes_found_while_away(&mut self, found: ChangesFound, transaction: &mut Tx) {
         self.folder.read_at = found.checked_since;
         if found.changed.is_empty() {
             return;
         }
         let place = self.place_to_keep_while_refreshing();
-        for (index, photo) in found.changed {
-            self.update_photo(index, photo);
+        for changed in found.changed {
+            let marks = self.marks_after_reread(changed.index, changed.marks_shown_when_checked);
+            self.update_photo(changed.index, changed.rescanned, marks);
         }
         self.reorder(transaction);
         if let Some(place) = place {
@@ -111,28 +137,26 @@ impl State {
     }
 }
 
-fn known_sizes_by_index(known: &KnownReadings) -> Vec<(usize, u64)> {
-    (known.readings())
-        .map(|(index, reading)| (index, reading.file_size))
-        .collect()
-}
-
 fn find_changes(
     photos: PhotosToCheck,
     check: u64,
     is_superseded: impl Fn() -> bool,
 ) -> Option<ChangesFound> {
     let mut changed = Vec::new();
-    for (index, known_size) in photos.sizes_by_index {
+    for photo in photos.photos {
         if is_superseded() {
             return None;
         }
-        let Some(item) = photos.items.get(index) else {
+        let Some(item) = photos.items.get(photo.index) else {
             continue;
         };
-        let rescanned = inspect(item.clone(), Some(known_size), photos.read_at);
+        let rescanned = inspect(item.clone(), Some(photo.known_size), photos.read_at);
         if rescanned.was_read_again() {
-            changed.push((index, rescanned));
+            changed.push(ChangedPhoto {
+                index: photo.index,
+                marks_shown_when_checked: photo.marks_shown,
+                rescanned,
+            });
         }
     }
     Some(ChangesFound {
@@ -140,4 +164,40 @@ fn find_changes(
         checked_since: photos.checked_since,
         changed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use photorig_core::{Action, Rating};
+
+    use super::*;
+    use crate::state::tests::five_column_state;
+
+    fn changes_found_for_the_first_photo_read_before(marks_shown: Marks) -> ChangesFound {
+        ChangesFound {
+            check: 1,
+            checked_since: SystemTime::UNIX_EPOCH,
+            changed: vec![ChangedPhoto {
+                index: 0,
+                marks_shown_when_checked: marks_shown,
+                rescanned: inspect(Item::Synthetic(0), None, SystemTime::UNIX_EPOCH),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_rating_given_while_the_check_was_running_survives_its_result() {
+        let mut state = five_column_state(3);
+        let marks_when_checked = state.marks_shown_of(0).unwrap();
+        state.select(0);
+        state.apply(Action::Rate3, &mut Tx::default());
+        state.select(2);
+
+        state.show_changes_found_while_away(
+            changes_found_for_the_first_photo_read_before(marks_when_checked),
+            &mut Tx::default(),
+        );
+
+        assert_eq!(state.records[0].rating, Rating(3));
+    }
 }
