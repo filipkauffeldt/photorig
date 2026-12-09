@@ -859,3 +859,148 @@ fn a_settings_file_without_the_limit_loads_with_five() {
     assert_eq!(restarted.state().folder_switcher.cards.len(), 5);
     drop(folders);
 }
+
+fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    let [left, top, width, height] = inner;
+    let [outer_left, outer_top, outer_width, outer_height] = outer;
+    let slack = 0.5;
+    left >= outer_left - slack
+        && top >= outer_top - slack
+        && left + width <= outer_left + outer_width + slack
+        && top + height <= outer_top + outer_height + slack
+}
+
+fn window_rect(app: &Harness) -> [f32; 4] {
+    let [width, height] = app.state().window_size;
+    [0.0, 0.0, width, height]
+}
+
+fn every_card_is_inside_the_window(app: &Harness) -> bool {
+    let window = window_rect(app);
+    (0..app.state().folder_switcher.cards.len())
+        .all(|position| inside(rect_of(app, &format!("switch-folder{position}")), window))
+}
+
+fn rows_of_cards(app: &Harness) -> usize {
+    let mut tops: Vec<i32> = (0..app.state().folder_switcher.cards.len())
+        .map(|position| rect_of(app, &format!("switch-folder{position}"))[1].round() as i32)
+        .collect();
+    tops.dedup();
+    tops.len()
+}
+
+fn in_a_window_of(size: (f32, f32), folders: &[TempDir]) -> Harness {
+    let options = Options {
+        folder: Some(folders[0].path().to_owned()),
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), size);
+    app.wait_for_the_capture_facts();
+    app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
+    app.limit_the_switcher_to(limit(10));
+    app
+}
+
+fn ten_folders() -> Vec<TempDir> {
+    (0..10).map(|_| photo_folder(PHOTOS)).collect()
+}
+
+#[test]
+fn ten_cards_fit_inside_a_normal_window_in_one_row() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of(SIZE, &folders);
+
+    app.control_tab();
+
+    assert!(every_card_is_inside_the_window(&app));
+    assert_eq!(rows_of_cards(&app), 1);
+    assert!(inside(rect_of(&app, "folder-switcher"), window_rect(&app)));
+}
+
+#[test]
+fn ten_cards_wrap_onto_more_rows_inside_a_small_window() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 420.0), &folders);
+
+    app.control_tab();
+
+    assert!(every_card_is_inside_the_window(&app));
+    assert!(rows_of_cards(&app) > 1);
+    assert!(inside(rect_of(&app, "folder-switcher"), window_rect(&app)));
+}
+
+#[test]
+fn the_cards_shrink_further_when_even_wrapped_rows_are_taller_than_the_window() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 260.0), &folders);
+
+    app.control_tab();
+
+    assert!(every_card_is_inside_the_window(&app));
+    assert!(inside(rect_of(&app, "folder-switcher"), window_rect(&app)));
+}
+
+#[test]
+fn the_selection_ring_and_the_remove_cross_stay_inside_the_window_of_the_edge_cards() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 420.0), &folders);
+    app.hold_control();
+    app.control_tab();
+    app.control_shift_tab();
+    app.control_shift_tab();
+
+    let selected = app.state().folder_switcher.selected;
+
+    assert_eq!(selected, 9);
+    assert!(inside(
+        rect_of(&app, &format!("remove-switch-folder{selected}")),
+        window_rect(&app)
+    ));
+}
+
+#[test]
+fn the_switcher_does_not_scroll() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of((640.0, 420.0), &folders);
+
+    app.control_tab();
+
+    let panel = (app.runtime.elements().into_iter())
+        .find(|element| element.key.as_deref() == Some("folder-switcher"))
+        .unwrap();
+    let last_card = rect_of(&app, "switch-folder9");
+    assert!(inside(last_card, panel.rect));
+}
+
+#[test]
+fn the_cards_are_laid_out_as_the_fit_rule_says() {
+    let folders = ten_folders();
+    let mut app = in_a_window_of(SIZE, &folders);
+    app.control_tab();
+    let [width, height] = app.state().window_size;
+    let fit = crate::switcher_fit::fit_switcher(
+        10,
+        crate::switcher_fit::Room {
+            width: width - 32.0,
+            height: height - 32.0,
+        },
+        crate::switcher_fit::FitRules::overview(),
+    );
+
+    let [_, _, card_width, card_height] = rect_of(&app, "switch-folder0");
+    let [_, _, frame_width, frame_height] = rect_of(&app, "folder-switcher");
+
+    let measured = [card_width, card_height, frame_width, frame_height];
+    let computed = [
+        fit.card_width(),
+        fit.card_height(),
+        fit.frame_width(),
+        fit.frame_height(),
+    ];
+    for (measured, computed) in measured.into_iter().zip(computed) {
+        assert!(
+            (measured - computed).abs() < 1.5,
+            "{measured:?} {computed:?}"
+        );
+    }
+}
