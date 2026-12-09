@@ -194,7 +194,7 @@ fn choosing_an_option_in_display_settings_changes_the_switcher_limit() {
     let mut app = synthetic(5);
     app.command_key(',');
     app.click("tab-display");
-    assert_eq!(app.shows_text("Folders in switcher"), true);
+    assert!(app.shows_text("Folders in switcher"));
 
     app.click("switcher-limit-trigger");
     app.click_text("10");
