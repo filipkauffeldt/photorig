@@ -4,7 +4,7 @@ use rune_kit::{Menu, MenuItem, Placement, Select, SelectAppearance};
 use super::super::metadata::info_preview;
 use super::super::name_cut::cut_to;
 use super::setting_row_with_label_width;
-use crate::settings::{MultipleFolders, NameKind, NameTruncation};
+use crate::settings::{MultipleFolders, NameKind, NameTruncation, SwitcherLimit};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::ringed;
@@ -26,6 +26,10 @@ pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
         .child(display_row(
             "Folder name truncation",
             truncation_choice(state, NameKind::Folder, popups),
+        ))
+        .child(display_row(
+            "Folders in switcher",
+            switcher_limit_choice(state, popups),
         ))
         .child(info_section(state))
 }
@@ -69,6 +73,34 @@ fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
         })
         .build(kit(), popups);
     ringed_while_closed(choice, state.settings_window.multiple_folders_open)
+}
+
+fn switcher_limit_choice(state: &State, popups: &mut Vec<El>) -> El {
+    let names = SwitcherLimit::ALL.map(SwitcherLimit::name);
+    let choice = Select::new("switcher-limit", &names)
+        .appearance(SelectAppearance::Field)
+        .width(size::SETTINGS_SELECT)
+        .menu_width(size::SETTINGS_SELECT)
+        .current(Some(state.settings.general.folders_in_switcher.name()))
+        .label("Folders in switcher")
+        .open(state.settings_window.switcher_limit_open)
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_switcher_limit_menu();
+        })
+        .on_close_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_switcher_limit_menu();
+        })
+        .on_choose(|state: &mut State, chosen, transaction: &mut Tx| {
+            transaction.instant();
+            let picked = (SwitcherLimit::ALL.into_iter()).find(|limit| limit.name() == chosen);
+            if let Some(limit) = picked {
+                state.limit_the_switcher(limit);
+            }
+        })
+        .build(kit(), popups);
+    ringed_while_closed(choice, state.settings_window.switcher_limit_open)
 }
 
 fn ringed_while_closed(trigger: El, open: bool) -> El {

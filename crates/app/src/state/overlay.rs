@@ -122,6 +122,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) caption_start_inputs: Vec<TextEdit>,
     pub(crate) upload: UploadSettingsWindow,
     pub(crate) multiple_folders_open: bool,
+    pub(crate) switcher_limit_open: bool,
     pub(crate) truncation_menu: Option<NameKind>,
     pub(crate) keys: SettingsKeys,
     pub(crate) about: AboutTab,
@@ -129,7 +130,7 @@ pub(crate) struct SettingsWindow {
 
 impl SettingsWindow {
     pub(crate) fn has_an_open_menu(&self) -> bool {
-        self.multiple_folders_open || self.truncation_menu.is_some()
+        self.multiple_folders_open || self.switcher_limit_open || self.truncation_menu.is_some()
     }
 }
 
@@ -144,6 +145,7 @@ impl Default for SettingsWindow {
             caption_start_inputs: Vec::new(),
             upload: UploadSettingsWindow::default(),
             multiple_folders_open: false,
+            switcher_limit_open: false,
             truncation_menu: None,
             keys: SettingsKeys::InTheTabs,
             about: AboutTab::default(),
