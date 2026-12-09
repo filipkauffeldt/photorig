@@ -32,6 +32,7 @@ fn three_shoots() -> (Shoots, Harness) {
         degerfors: shoot(&[("DIF_ORG_01.jpg", "06")]),
     };
     let mut app = open(&shoots.aik);
+    app.wait_until_every_photo_is_read();
     app.view_in_turn(&[&shoots.hammarby, &shoots.degerfors]);
     (shoots, app)
 }
@@ -50,8 +51,12 @@ impl Harness {
             self.runtime.update(|state, transaction| {
                 state.open_folder(folder.path(), transaction);
             });
-            self.wait_for_the_capture_facts();
+            self.wait_until_every_photo_is_read();
         }
+    }
+
+    fn wait_until_every_photo_is_read(&mut self) {
+        self.wait_until("every photo read", |state| state.has_read_every_photo());
     }
 
     fn row_of(&self, folder: &TempDir) -> String {
@@ -265,6 +270,29 @@ fn shift_click_views_the_run_of_rows_from_the_anchor_nested_rows_included() {
     expected.sort();
     assert_eq!(app.viewed(), expected);
     assert_eq!(app.state().image_count(), 3);
+}
+
+#[test]
+fn folders_read_before_sort_by_sidebar_order_the_moment_they_are_viewed_together() {
+    let (shoots, mut app) = three_shoots();
+    app.click_folder(&shoots.aik, command());
+    app.wait_until_every_photo_is_read();
+
+    let hammarby = canonical(shoots.hammarby.path());
+    app.runtime.update(|state, transaction| {
+        state.click_folder_row(&hammarby, command(), transaction);
+    });
+
+    assert_eq!(
+        app.visible_paths(),
+        [
+            in_folder(&shoots.hammarby, "_DSC0003.jpg"),
+            in_folder(&shoots.hammarby, "_DSC0001.jpg"),
+            in_folder(&shoots.aik, "_DSC0001.jpg"),
+            in_folder(&shoots.degerfors, "DIF_ORG_01.jpg"),
+            in_folder(&shoots.aik, "_DSC0002.jpg"),
+        ]
+    );
 }
 
 #[test]

@@ -539,8 +539,8 @@ impl State {
         self.forget_metadata_of_the_open_folder();
         self.move_the_open_folder_readings_into_the_session();
         let mut known = self.take_what_was_read_of(&folder.members, items);
-        self.replace_photos(items, &mut known);
         self.folder = folder;
+        self.replace_photos(items, &mut known);
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();
         self.remember_current_folder();
         self.read_metadata_of_the_new_photos(&mut known);
