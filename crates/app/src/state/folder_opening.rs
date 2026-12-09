@@ -12,6 +12,7 @@ use crate::folder_dialog::{
 use crate::folder_identity::ViewedFolders;
 use crate::inbox::Inbox;
 use crate::library;
+use crate::problem::Problem;
 
 const DIALOG_FAILED: &str = "Folder dialog failed";
 
@@ -264,8 +265,15 @@ impl State {
     }
 
     fn report_failed_folders(&mut self, failures: &[AppError]) {
-        for failure in failures {
-            self.report_problem("Cannot open folder", failure);
+        match failures {
+            [] => {}
+            [only] => self.report_problem("Cannot open folder", only),
+            several => {
+                let reasons: Vec<String> =
+                    several.iter().map(|failure| describe(failure)).collect();
+                let summary = format!("Cannot open {} folders", several.len());
+                self.show_failure(Problem::new(summary, reasons.join("\n")));
+            }
         }
     }
 
