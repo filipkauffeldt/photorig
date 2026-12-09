@@ -104,9 +104,10 @@ crates() {
 }
 
 tidy() {
+  # uutils cat -s, the default on newer Ubuntu runners, drops blank lines it reads from a pipe
   tr -d '\r' |
     sed -E -e 's/[[:space:]]+$//' -e "s/^$rule\$/$shortened_rule/" -e "s/^$section_marker\$/$rule/" |
-    cat -s
+    sed '/^$/N;/\n$/D'
 }
 
 notices() {
