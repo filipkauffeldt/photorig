@@ -53,6 +53,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("strip-largest", show_largest_filmstrip),
     ("sort-menu", show_sort_menu),
     ("general-settings", show_general_settings),
+    ("display-settings", show_display_settings),
+    ("display-settings-menu", show_switcher_limit_menu),
+    ("switcher-limit", show_switcher_limited_to_five),
     ("cropped", show_cropped_grid),
     ("cropped-single", show_cropped_single_view),
     ("metadata-settings", show_metadata_settings),
@@ -191,6 +194,41 @@ fn show_sort_menu(state: &mut State) {
 fn show_general_settings(state: &mut State) {
     state.settings.general.sort = SortOrder::Rating;
     state.open_settings(SettingsTab::General);
+}
+
+fn show_display_settings(state: &mut State) {
+    state.open_settings(SettingsTab::Display);
+}
+
+fn show_switcher_limit_menu(state: &mut State) {
+    show_display_settings(state);
+    state.settings_window.switcher_limit_open = true;
+}
+
+fn show_switcher_limited_to_five(state: &mut State) {
+    let shoots = [
+        "Hammarby – AIK",
+        "Degerfors – Mjällby",
+        "Djurgården – Malmö",
+        "Brommapojkarna – Sirius",
+        "Elfsborg – Häcken",
+        "Kalmar – Halmstad",
+        "Värnamo – Norrköping",
+    ];
+    for (shoot_index, shoot) in shoots.into_iter().enumerate() {
+        let folder = scene_card_folder(&format!("switcher-limit/{shoot}"));
+        write_scene_photos(&folder, shoot_index as u32 * 4);
+        state.open_folder(&folder, &mut Tx::default());
+    }
+    state.open_folder_switcher(SwitcherStep::Forward, &mut Tx::default());
+}
+
+fn write_scene_photos(folder: &std::path::Path, first_index: u32) {
+    for index in first_index..first_index + 4 {
+        let picture = crate::synthetic::landscape(index, 320, 213);
+        let jpeg = photorig_preview::encode_jpeg(&picture, 80).unwrap();
+        std::fs::write(folder.join(format!("_DSC{index:04}.jpg")), jpeg).unwrap();
+    }
 }
 
 fn show_cropped_grid(state: &mut State) {
