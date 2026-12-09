@@ -59,6 +59,7 @@ pub(crate) struct Refresh {
     started: u64,
     turns: u32,
     turned_at: Option<Instant>,
+    marks_shown_when_started: HashMap<PathBuf, Marks>,
 }
 
 impl Refresh {
@@ -76,6 +77,7 @@ impl Refresh {
 
     pub(super) fn cancel(&mut self) {
         self.running = None;
+        self.marks_shown_when_started.clear();
     }
 
     fn finish(&mut self, token: u64) -> bool {
@@ -111,6 +113,7 @@ impl State {
         let known_sizes = self.sizes_of_listed_photos_by_path();
         let read_at = self.folder.read_at;
         let (token, post) = self.refresh.begin();
+        self.refresh.marks_shown_when_started = self.marks_shown_by_path();
         let spawned = std::thread::Builder::new()
             .name("folder-refresh".into())
             .spawn(move || {
@@ -174,9 +177,14 @@ impl State {
             .into_iter()
             .map(|(path, index)| (path.to_owned(), index))
             .collect();
+        let shown_when_started = std::mem::take(&mut self.refresh.marks_shown_when_started);
         for photo in photos {
-            match unlisted.remove(&photo.item.path()) {
-                Some(index) => self.update_photo(index, photo, MarksAfterReread::ReadFromFile),
+            let path = photo.item.path();
+            match unlisted.remove(&path) {
+                Some(index) => {
+                    let marks = self.marks_after_refresh(index, shown_when_started.get(&path));
+                    self.update_photo(index, photo, marks);
+                }
                 None => self.add_photo(photo),
             }
         }
@@ -190,6 +198,20 @@ impl State {
         if let Some(reread) = photo.reread {
             self.show_reread(index, reread, MarksAfterReread::ReadFromFile);
         }
+    }
+
+    fn marks_after_refresh(&self, index: usize, shown_before: Option<&Marks>) -> MarksAfterReread {
+        match shown_before {
+            Some(&shown_before) => self.marks_after_reread(index, shown_before),
+            None => MarksAfterReread::ReadFromFile,
+        }
+    }
+
+    fn marks_shown_by_path(&self) -> HashMap<PathBuf, Marks> {
+        self.indices_of_listed_photos_by_path()
+            .into_iter()
+            .filter_map(|(path, index)| Some((path.to_owned(), self.marks_shown_of(index)?)))
+            .collect()
     }
 
     pub(super) fn marks_after_reread(&self, index: usize, shown_before: Marks) -> MarksAfterReread {
@@ -340,7 +362,10 @@ fn read_again(path: &Path) -> Reread {
 
 #[cfg(test)]
 mod tests {
+    use photorig_core::{Action, Rating};
+
     use super::*;
+    use crate::state::tests::five_column_state;
 
     fn stamp(size: u64, seconds_after_reading: Option<i64>, read_at: SystemTime) -> FileStamp {
         let modified = seconds_after_reading.map(|seconds| match seconds >= 0 {
@@ -421,5 +446,27 @@ mod tests {
             &stamp(10, Some(-1), read_at),
             read_at
         ));
+    }
+
+    fn rescan_of_every_photo_read_before(photo_count: u32) -> Rescan {
+        Rescan {
+            listed_at: SystemTime::UNIX_EPOCH,
+            photos: (0..photo_count)
+                .map(|number| inspect(Item::Synthetic(number), None, SystemTime::UNIX_EPOCH))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_rating_given_while_the_refresh_was_running_survives_its_result() {
+        let mut state = five_column_state(3);
+        state.refresh.marks_shown_when_started = state.marks_shown_by_path();
+        state.select(0);
+        state.apply(Action::Rate3, &mut Tx::default());
+        state.select(2);
+
+        state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
+
+        assert_eq!(state.records[0].rating, Rating(3));
     }
 }
