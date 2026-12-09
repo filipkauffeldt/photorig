@@ -54,7 +54,6 @@ pub(crate) const SCENES: &[Scene] = &[
     ("sort-menu", show_sort_menu),
     ("general-settings", show_general_settings),
     ("display-settings", show_display_settings),
-    ("display-settings-menu", show_switcher_limit_menu),
     ("switcher-limit", show_switcher_limited_to_five),
     ("cropped", show_cropped_grid),
     ("cropped-single", show_cropped_single_view),
@@ -198,11 +197,6 @@ fn show_general_settings(state: &mut State) {
 
 fn show_display_settings(state: &mut State) {
     state.open_settings(SettingsTab::Display);
-}
-
-fn show_switcher_limit_menu(state: &mut State) {
-    show_display_settings(state);
-    state.settings_window.switcher_limit_open = true;
 }
 
 fn show_switcher_limited_to_five(state: &mut State) {

@@ -482,53 +482,87 @@ impl MultipleFolders {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SwitcherLimit {
-    Three,
-    #[default]
-    Five,
-    Eight,
-    Ten,
-    Fifteen,
-    Twenty,
-    All,
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct SwitcherLimit(u8);
 
 impl SwitcherLimit {
-    pub(crate) const ALL: [SwitcherLimit; 7] = [
-        SwitcherLimit::Three,
-        SwitcherLimit::Five,
-        SwitcherLimit::Eight,
-        SwitcherLimit::Ten,
-        SwitcherLimit::Fifteen,
-        SwitcherLimit::Twenty,
-        SwitcherLimit::All,
-    ];
+    pub(crate) const FEWEST: u8 = 2;
+    pub(crate) const MOST: u8 = 10;
+    const DEFAULT: u8 = 5;
 
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            SwitcherLimit::Three => "3",
-            SwitcherLimit::Five => "5",
-            SwitcherLimit::Eight => "8",
-            SwitcherLimit::Ten => "10",
-            SwitcherLimit::Fifteen => "15",
-            SwitcherLimit::Twenty => "20",
-            SwitcherLimit::All => "All",
+    pub(crate) fn new(views: usize) -> Option<Self> {
+        let in_range = (usize::from(Self::FEWEST)..=usize::from(Self::MOST)).contains(&views);
+        in_range.then_some(Self(views as u8))
+    }
+
+    pub(crate) fn typed(text: &str) -> Option<Self> {
+        let digits = text.trim();
+        let is_a_whole_number =
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+        if !is_a_whole_number {
+            return None;
         }
+        Self::new(digits.parse().ok()?)
     }
 
     pub(crate) fn most_views(self) -> usize {
-        match self {
-            SwitcherLimit::Three => 3,
-            SwitcherLimit::Five => 5,
-            SwitcherLimit::Eight => 8,
-            SwitcherLimit::Ten => 10,
-            SwitcherLimit::Fifteen => 15,
-            SwitcherLimit::Twenty => 20,
-            SwitcherLimit::All => usize::MAX,
+        usize::from(self.0)
+    }
+
+    pub(crate) fn name(self) -> String {
+        self.0.to_string()
+    }
+
+    pub(crate) fn slider_position(self) -> f32 {
+        f32::from(self.0)
+    }
+
+    fn clamped(views: i64) -> Self {
+        let fewest = i64::from(Self::FEWEST);
+        let most = i64::from(Self::MOST);
+        Self(views.clamp(fewest, most) as u8)
+    }
+
+    pub(crate) fn at_slider_position(position: f32) -> Self {
+        let views = position
+            .round()
+            .clamp(f32::from(Self::FEWEST), f32::from(Self::MOST));
+        Self(views as u8)
+    }
+}
+
+impl Default for SwitcherLimit {
+    fn default() -> Self {
+        Self(Self::DEFAULT)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredSwitcherLimit {
+    Count(i64),
+    Named(String),
+}
+
+impl<'de> Deserialize<'de> for SwitcherLimit {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match StoredSwitcherLimit::deserialize(deserializer)? {
+            StoredSwitcherLimit::Count(views) => Ok(Self::clamped(views)),
+            StoredSwitcherLimit::Named(name) => limit_named_by_an_older_version(&name)
+                .ok_or_else(|| serde::de::Error::custom(format!("unknown switcher limit {name}"))),
         }
     }
+}
+
+fn limit_named_by_an_older_version(name: &str) -> Option<SwitcherLimit> {
+    let views = match name {
+        "three" => 3,
+        "five" => 5,
+        "eight" => 8,
+        "ten" | "fifteen" | "twenty" | "all" => 10,
+        _ => return None,
+    };
+    SwitcherLimit::new(views)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -938,6 +972,12 @@ mod tests {
         );
     }
 
+    fn limit_read_from(stored: &str) -> SwitcherLimit {
+        let settings: Settings =
+            toml::from_str(&format!("[general]\nfolders_in_switcher = {stored}\n")).unwrap();
+        settings.general.folders_in_switcher
+    }
+
     #[test]
     fn the_switcher_shows_five_folders_by_default_and_for_settings_files_written_before_it_existed()
     {
@@ -946,23 +986,51 @@ mod tests {
             5
         );
         let older: Settings = toml::from_str("[general]\nauto_advance = true\n").unwrap();
-        assert_eq!(older.general.folders_in_switcher, SwitcherLimit::Five);
+        assert_eq!(older.general.folders_in_switcher.most_views(), 5);
     }
 
     #[test]
-    fn the_switcher_limit_is_stored_by_its_number_or_all() {
+    fn the_switcher_limit_is_stored_as_its_number() {
         let mut settings = Settings::default();
-        settings.general.folders_in_switcher = SwitcherLimit::Fifteen;
+        settings.general.folders_in_switcher = SwitcherLimit::new(7).unwrap();
 
         let saved = settings.to_toml();
 
-        assert!(
-            saved.contains("folders_in_switcher = \"fifteen\""),
-            "{saved}"
-        );
-        let read_back: Settings = toml::from_str(&saved).unwrap();
-        assert_eq!(read_back.general.folders_in_switcher.most_views(), 15);
-        assert_eq!(SwitcherLimit::All.most_views(), usize::MAX);
+        assert!(saved.contains("folders_in_switcher = 7"), "{saved}");
+        assert_eq!(limit_read_from("7").most_views(), 7);
+    }
+
+    #[test]
+    fn switcher_limits_stored_by_name_in_the_first_version_load_as_their_number() {
+        assert_eq!(limit_read_from("\"three\"").most_views(), 3);
+        assert_eq!(limit_read_from("\"five\"").most_views(), 5);
+        assert_eq!(limit_read_from("\"eight\"").most_views(), 8);
+        assert_eq!(limit_read_from("\"ten\"").most_views(), 10);
+    }
+
+    #[test]
+    fn switcher_limits_above_the_cap_stored_in_the_first_version_load_as_ten() {
+        assert_eq!(limit_read_from("\"fifteen\"").most_views(), 10);
+        assert_eq!(limit_read_from("\"twenty\"").most_views(), 10);
+        assert_eq!(limit_read_from("\"all\"").most_views(), 10);
+    }
+
+    #[test]
+    fn a_stored_number_outside_two_to_ten_is_pulled_into_that_range() {
+        assert_eq!(limit_read_from("1").most_views(), 2);
+        assert_eq!(limit_read_from("35").most_views(), 10);
+    }
+
+    #[test]
+    fn only_whole_numbers_from_two_to_ten_are_accepted_when_typed() {
+        for accepted in ["2", "5", "10", " 7 "] {
+            assert!(SwitcherLimit::typed(accepted).is_some(), "{accepted}");
+        }
+        for refused in [
+            "", "0", "1", "11", "35", "all", "All", "5x", "-3", "+4", "2.5",
+        ] {
+            assert_eq!(SwitcherLimit::typed(refused), None, "{refused}");
+        }
     }
 
     #[test]

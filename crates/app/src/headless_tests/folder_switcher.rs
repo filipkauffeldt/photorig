@@ -336,7 +336,7 @@ fn eight_cards_with_their_mosaics_fit_inside_the_window() {
     let folders: Vec<TempDir> = (0..8).map(|_| photo_folder(PHOTOS)).collect();
     let mut app = open(&folders[0]);
     app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
-    app.limit_the_switcher_to(SwitcherLimit::All);
+    app.limit_the_switcher_to(limit(10));
 
     app.control_tab();
 
@@ -348,23 +348,23 @@ fn eight_cards_with_their_mosaics_fit_inside_the_window() {
 }
 
 #[test]
-fn control_tab_reaches_every_folder_and_scrolls_to_the_selected_card() {
-    let folders: Vec<TempDir> = (0..30).map(|_| photo_folder(PHOTOS)).collect();
+fn control_tab_reaches_every_card_and_all_of_them_stay_inside_the_panel() {
+    let folders: Vec<TempDir> = (0..10).map(|_| photo_folder(PHOTOS)).collect();
     let mut app = open(&folders[0]);
     app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
-    app.limit_the_switcher_to(SwitcherLimit::All);
+    app.limit_the_switcher_to(limit(10));
     app.hold_control();
     app.control_tab();
 
-    for _ in 2..30 {
+    for _ in 2..10 {
         app.control_tab();
     }
 
     let most_recent_first: Vec<&TempDir> = folders.iter().rev().collect();
     assert_eq!(app.switcher_folders(), canonical_paths(&most_recent_first));
-    assert_eq!(app.state().folder_switcher.selected, 29);
+    assert_eq!(app.state().folder_switcher.selected, 9);
     let [panel_left, _, panel_width, _] = rect_of(&app, "folder-switcher");
-    let [card_left, _, card_width, _] = rect_of(&app, "switch-folder29");
+    let [card_left, _, card_width, _] = rect_of(&app, "switch-folder9");
     assert!(card_left >= panel_left && card_left + card_width <= panel_left + panel_width);
     app.release_control();
     assert!(app.shows_open(&folders[0]));
@@ -720,6 +720,10 @@ fn most_recent_first(folders: &[TempDir]) -> Vec<ViewedFolders> {
     folders.iter().rev().map(one).collect()
 }
 
+fn limit(views: usize) -> SwitcherLimit {
+    SwitcherLimit::new(views).unwrap()
+}
+
 impl Harness {
     fn limit_the_switcher_to(&mut self, limit: SwitcherLimit) {
         self.runtime
@@ -750,7 +754,7 @@ fn folders_pushed_out_of_the_switcher_stay_open_in_the_sidebar() {
 #[test]
 fn a_higher_setting_shows_more_views() {
     let (folders, mut app) = opened_in_turn(9);
-    app.limit_the_switcher_to(SwitcherLimit::Eight);
+    app.limit_the_switcher_to(limit(8));
 
     app.control_tab();
 
@@ -760,7 +764,7 @@ fn a_higher_setting_shows_more_views() {
 #[test]
 fn a_lower_setting_shows_fewer_views() {
     let (folders, mut app) = opened_in_turn(7);
-    app.limit_the_switcher_to(SwitcherLimit::Three);
+    app.limit_the_switcher_to(limit(3));
 
     app.control_tab();
 
@@ -768,13 +772,13 @@ fn a_lower_setting_shows_fewer_views() {
 }
 
 #[test]
-fn all_shows_every_view() {
-    let (folders, mut app) = opened_in_turn(9);
-    app.limit_the_switcher_to(SwitcherLimit::All);
+fn ten_is_the_most_views_the_switcher_shows() {
+    let (folders, mut app) = opened_in_turn(12);
+    app.limit_the_switcher_to(limit(10));
 
     app.control_tab();
 
-    assert_eq!(app.switcher_cards(), most_recent_first(&folders));
+    assert_eq!(app.switcher_cards(), most_recent_first(&folders)[..10]);
 }
 
 #[test]
@@ -820,14 +824,14 @@ fn control_w_lets_the_next_older_view_in_the_next_time_the_switcher_opens() {
 #[test]
 fn the_switcher_limit_survives_a_restart() {
     let (folders, mut app) = opened_in_turn(7);
-    app.limit_the_switcher_to(SwitcherLimit::Three);
+    app.limit_the_switcher_to(limit(3));
 
     let mut restarted = restart(app);
     restarted.control_tab();
 
     assert_eq!(
         restarted.state().settings.general.folders_in_switcher,
-        SwitcherLimit::Three
+        limit(3)
     );
     assert_eq!(restarted.state().folder_switcher.cards.len(), 3);
     drop(folders);
