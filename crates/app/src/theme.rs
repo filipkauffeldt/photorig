@@ -338,6 +338,15 @@ pub(crate) mod size {
     pub(crate) const DIALOG_TABS: f32 = 172.0;
     pub(crate) const LICENCE_LIST: f32 = 200.0;
     pub(crate) const LICENCE_ROW: f32 = 44.0;
+    pub(crate) const UPDATE_CONTROLS: f32 = 300.0;
+    pub(crate) const RELEASE_NOTES: (f32, f32) = (480.0, 320.0);
+    // rune_kit's Toast hard-codes its look; the update notice needs its own body, so it copies it.
+    pub(crate) const TOAST: f32 = 320.0;
+    pub(crate) const TOAST_PADDING: f32 = 12.0;
+    pub(crate) const TOAST_RADIUS: f32 = 8.0;
+    pub(crate) const TOAST_TITLE_LINE: f32 = 20.0;
+    pub(crate) const TOAST_SPRING: (f32, f32) = (0.28, 0.0);
+    pub(crate) const UPDATE_QUESTION: f32 = 420.0;
     pub(crate) const SWITCHER_CARD: f32 = 148.0;
     pub(crate) const SWITCHER_RING: f32 = 1.5;
     pub(crate) const SWITCHER_MOSAIC_ASPECT: f32 = 1.5;

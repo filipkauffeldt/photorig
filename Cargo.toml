@@ -14,6 +14,7 @@ photorig-preview = { path = "crates/preview" }
 photorig-meta = { path = "crates/meta" }
 photorig-ingest = { path = "crates/ingest" }
 photorig-transfer = { path = "crates/transfer" }
+photorig-update = { path = "crates/update" }
 
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

@@ -25,6 +25,7 @@ mod name_cut;
 mod picture;
 mod problem;
 mod quit;
+mod release_notes;
 mod resize_control;
 mod resize_handle;
 pub(crate) mod send_options;
@@ -36,6 +37,9 @@ pub(crate) mod stops;
 mod template_editor;
 mod template_picker;
 mod toast;
+mod update_notice;
+mod update_question;
+pub(crate) mod update_status;
 mod upload_dialog;
 mod uploads_list;
 mod watermark_control;
@@ -133,6 +137,8 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::TemplatePicker => template_picker::template_dialog(state),
         Overlay::TemplateEditor => template_editor::editor_dialog(state, popups),
         Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),
+        Overlay::UpdateQuestion => update_question::update_question(),
+        Overlay::ReleaseNotes => release_notes::release_notes_sheet(state),
     };
     let scrim = el()
         .key("scrim")

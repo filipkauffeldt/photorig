@@ -38,6 +38,7 @@ mod notices;
 mod operating_system;
 mod options;
 mod problem;
+mod release_notes;
 mod sample;
 mod scenes;
 mod send;
@@ -53,6 +54,7 @@ mod synthetic;
 mod template_draft;
 mod template_name;
 mod theme;
+mod update_source;
 mod upload;
 mod view;
 mod view_text;
@@ -65,10 +67,24 @@ use std::process::ExitCode;
 use crate::error::{AppError, describe};
 
 fn main() -> ExitCode {
+    if let Some(self_test) = photorig_update::run_self_test_if_requested(env!("CARGO_PKG_VERSION"))
+    {
+        return exit_code_of_update_self_test(self_test);
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("photorig: {}", describe(&error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn exit_code_of_update_self_test(self_test: Result<(), photorig_update::UpdateError>) -> ExitCode {
+    match self_test {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("photorig: update self-test failed: {error}");
             ExitCode::FAILURE
         }
     }

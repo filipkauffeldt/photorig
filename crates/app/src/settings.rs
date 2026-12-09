@@ -43,6 +43,14 @@ pub(crate) struct Settings {
     pub(crate) ingest: IngestDefaults,
     pub(crate) uploads: UploadPreferences,
     pub(crate) dialog_folders: DialogFolders,
+    pub(crate) updates: UpdatePreferences,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct UpdatePreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) check_at_startup: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -832,6 +840,20 @@ mod tests {
                 .unwrap();
         assert_eq!(settings.uploads.options["agency"].resize_long_edge, None);
         assert!(Settings::default().uploads.options.is_empty());
+    }
+
+    #[test]
+    fn the_startup_update_check_stays_unanswered_until_chosen_and_then_survives_a_reload() {
+        let older: Settings = toml::from_str("[general]\nauto_advance = true\n").unwrap();
+        assert_eq!(older.updates.check_at_startup, None);
+        assert!(!older.to_toml().contains("check_at_startup"));
+
+        for answer in [true, false] {
+            let mut settings = Settings::default();
+            settings.updates.check_at_startup = Some(answer);
+            let reloaded: Settings = toml::from_str(&settings.to_toml()).unwrap();
+            assert_eq!(reloaded.updates.check_at_startup, Some(answer));
+        }
     }
 
     #[test]

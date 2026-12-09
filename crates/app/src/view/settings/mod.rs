@@ -6,6 +6,7 @@ mod general;
 mod ingest;
 mod keyboard;
 mod metadata;
+mod updates;
 mod upload;
 
 use rune::{El, Icon, Tx, col, el, row, spacer, text};

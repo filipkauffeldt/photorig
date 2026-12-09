@@ -38,6 +38,8 @@ pub(crate) enum Overlay {
     TemplatePicker,
     TemplateEditor,
     FolderSwitcher,
+    UpdateQuestion,
+    ReleaseNotes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -349,6 +351,10 @@ impl State {
     }
 
     pub(crate) fn close_overlay(&mut self) {
+        if self.overlay == Overlay::ReleaseNotes {
+            self.close_release_notes();
+            return;
+        }
         if self.overlay == Overlay::CodeViewer {
             self.return_focus_from_code_viewer();
         }

@@ -18,6 +18,7 @@ on:
       - '.cargo/**'
       - '.github/workflows/package.yml'
       - '.github/workflows/build-packages.yml'
+      - '.github/workflows/update-test.yml'
   push:
     branches: [main]
     paths:
@@ -32,6 +33,7 @@ on:
       - '.cargo/**'
       - '.github/workflows/package.yml'
       - '.github/workflows/build-packages.yml'
+      - '.github/workflows/update-test.yml'
   workflow_dispatch:
 
 concurrency:
@@ -60,3 +62,7 @@ jobs:
     uses: ./.github/workflows/build-packages.yml
     with:
       version: ${{ needs.version.outputs.version }}
+
+  update-test:
+    name: Update test
+    uses: ./.github/workflows/update-test.yml

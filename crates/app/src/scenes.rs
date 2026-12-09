@@ -18,12 +18,15 @@ use crate::ingest::{CardOrigin, CardRun, FailedFile, Media};
 use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
 };
+use crate::release_notes::readable_release_notes;
 use crate::settings::{IngestFileTypes, PanelEdge, SortOrder};
 use crate::state::{
     EditorStep, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab, ShownLicence, State,
-    SwitcherStep, TemplateChoice, TemplateSource, UploadJobView, UploadMark, UploadPhase,
+    SwitcherStep, TemplateChoice, TemplateSource, UpdateStatus, UploadJobView, UploadMark,
+    UploadPhase,
 };
 use crate::template_draft::EditorTab;
+use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
 use crate::upload::marks_file::{KeptMark, SendAttempt, SendDetails};
 
 type Scene = (&'static str, fn(&mut State));
@@ -96,6 +99,19 @@ pub(crate) const SCENES: &[Scene] = &[
     ("focus", show_focus_point),
     ("focus-points", show_several_focus_points),
     ("focus-zoom", show_zoom_on_focus_point),
+    ("update-question", show_update_question),
+    ("update-up-to-date", show_up_to_date),
+    ("update-available", show_available_update),
+    ("update-downloading", show_update_downloading),
+    ("update-ready", show_update_ready_to_restart),
+    ("update-failed", show_failed_update_check),
+    ("update-notice", show_notice_of_an_available_update),
+    ("update-notice-downloading", show_notice_while_downloading),
+    ("update-notice-ready", show_notice_ready_to_restart),
+    ("update-notice-failed", show_notice_of_a_failed_download),
+    ("update-notice-opened", show_notice_of_an_opened_disk_image),
+    ("update-whats-new", show_whats_new),
+    ("update-dev", show_about_in_a_development_build),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -1047,4 +1063,123 @@ fn show_clipped_highlights(state: &mut State) {
         Box::new(crate::histogram::Histogram::of_luminance(&picture)),
         crate::histogram::PictureKind::File,
     );
+}
+
+struct StillUpdates;
+
+impl UpdateSource for StillUpdates {
+    fn check(&self) -> Result<Option<UpdateOffer>, UpdateProblem> {
+        Ok(None)
+    }
+
+    fn download(
+        &self,
+        _: &std::sync::mpsc::Sender<photorig_update::DownloadProgress>,
+    ) -> Result<(), UpdateProblem> {
+        Ok(())
+    }
+
+    fn install_and_start_new_version(&self) -> Result<Installed, UpdateProblem> {
+        Err(UpdateProblem::NothingDownloaded)
+    }
+}
+
+fn sample_update_offer() -> UpdateOffer {
+    UpdateOffer {
+        version: "0.2.0".to_owned(),
+        notes: readable_release_notes(
+            "## What's Changed\n\
+             * Ingest skips cards it has already copied by @filipkauffeldt in https://github.com/filipkauffeldt/photorig/pull/118\n\
+             * Faster previews for Nikon Z 8 NEFs by @filipkauffeldt in https://github.com/filipkauffeldt/photorig/pull/123\n\
+             * Uploads resume after a restart by @filipkauffeldt in https://github.com/filipkauffeldt/photorig/pull/127\n\
+             * The About tab lists every licence by @filipkauffeldt in https://github.com/filipkauffeldt/photorig/pull/104\n\
+             \n\
+             **Full Changelog**: https://github.com/filipkauffeldt/photorig/compare/v0.1.0...v0.2.0",
+        ),
+    }
+}
+
+fn sample_download_progress() -> photorig_update::DownloadProgress {
+    photorig_update::DownloadProgress {
+        received_bytes: 23_400_000,
+        total_bytes: Some(61_800_000),
+    }
+}
+
+fn show_about_with_updates(state: &mut State, status: UpdateStatus) {
+    state.updates.use_source(Arc::new(StillUpdates));
+    state.settings.updates.check_at_startup = Some(true);
+    state.updates.status = status;
+    state.open_settings(SettingsTab::About);
+}
+
+fn show_update_notice(state: &mut State, status: UpdateStatus) {
+    mark_the_first_photos(state);
+    state.updates.use_source(Arc::new(StillUpdates));
+    state.updates.status = status;
+    state.updates.notice_shown = true;
+}
+
+fn show_update_question(state: &mut State) {
+    mark_the_first_photos(state);
+    state.updates.use_source(Arc::new(StillUpdates));
+    state.overlay = Overlay::UpdateQuestion;
+}
+
+fn show_up_to_date(state: &mut State) {
+    show_about_with_updates(state, UpdateStatus::UpToDate);
+}
+
+fn show_available_update(state: &mut State) {
+    show_about_with_updates(state, UpdateStatus::Available(sample_update_offer()));
+}
+
+fn show_update_downloading(state: &mut State) {
+    let offer = sample_update_offer();
+    let progress = sample_download_progress();
+    show_about_with_updates(state, UpdateStatus::Downloading { offer, progress });
+}
+
+fn show_update_ready_to_restart(state: &mut State) {
+    show_about_with_updates(state, UpdateStatus::ReadyToRestart(sample_update_offer()));
+}
+
+fn show_failed_update_check(state: &mut State) {
+    let message = "can't reach the update server: connection refused".to_owned();
+    show_about_with_updates(state, UpdateStatus::CheckFailed(message));
+}
+
+fn show_notice_of_an_available_update(state: &mut State) {
+    show_update_notice(state, UpdateStatus::Available(sample_update_offer()));
+}
+
+fn show_notice_while_downloading(state: &mut State) {
+    let offer = sample_update_offer();
+    let progress = sample_download_progress();
+    show_update_notice(state, UpdateStatus::Downloading { offer, progress });
+}
+
+fn show_notice_ready_to_restart(state: &mut State) {
+    show_update_notice(state, UpdateStatus::ReadyToRestart(sample_update_offer()));
+}
+
+fn show_notice_of_a_failed_download(state: &mut State) {
+    let offer = sample_update_offer();
+    let message = "the download's signature doesn't match, so it was discarded".to_owned();
+    show_update_notice(state, UpdateStatus::Failed { offer, message });
+}
+
+fn show_notice_of_an_opened_disk_image(state: &mut State) {
+    let offer = sample_update_offer();
+    let path = std::path::PathBuf::from("Downloads/photorig-0.2.0-mac-arm64.dmg");
+    show_update_notice(state, UpdateStatus::DiskImageOpened { offer, path });
+}
+
+fn show_whats_new(state: &mut State) {
+    show_notice_of_an_available_update(state);
+    state.open_release_notes();
+}
+
+fn show_about_in_a_development_build(state: &mut State) {
+    state.open_settings(SettingsTab::About);
 }

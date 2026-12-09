@@ -6,11 +6,31 @@ use super::DIALOG_CORNER;
 use super::copy_fields::COPY_FIELDS_CORNER;
 use super::folded_filters::FILTER_POPOVER_CORNER;
 use super::problem::details_button;
+use super::update_notice::update_notice;
 use crate::state::{Overlay, ProblemSource, State};
 use crate::theme::{kit, space};
 
 pub(super) fn toast(state: &State) -> Option<El> {
-    let shown = state.toast.as_ref()?;
+    let notices: Vec<El> = update_notice(state)
+        .into_iter()
+        .chain(state.toast.as_ref().map(passing_toast))
+        .collect();
+    if notices.is_empty() {
+        return None;
+    }
+    let region = (notices.into_iter())
+        .fold(ToastRegion::new(), ToastRegion::toast)
+        .build(kit());
+    let placed = match state.overlay {
+        Overlay::None | Overlay::FindReplace => region,
+        Overlay::CopyFields => pressable_beside_the_popover(region, COPY_FIELDS_CORNER),
+        Overlay::Filters => pressable_beside_the_popover(region, FILTER_POPOVER_CORNER),
+        _ => pressable_beside_the_dialog(region),
+    };
+    Some(placed)
+}
+
+fn passing_toast(shown: &crate::state::Toast) -> El {
     let mut toast = Toast::new("toast", shown.message.clone());
     if shown.detail.is_some() {
         toast = toast.lead(details_button(ProblemSource::Toast));
@@ -23,14 +43,7 @@ pub(super) fn toast(state: &State) -> Option<El> {
     if shown.copies_diagnostics {
         toast = toast.action(kit(), "Copy diagnostics", true, copy_diagnostics);
     }
-    let region = ToastRegion::new().toast(toast.build(kit())).build(kit());
-    let placed = match state.overlay {
-        Overlay::None | Overlay::FindReplace => region,
-        Overlay::CopyFields => pressable_beside_the_popover(region, COPY_FIELDS_CORNER),
-        Overlay::Filters => pressable_beside_the_popover(region, FILTER_POPOVER_CORNER),
-        _ => pressable_beside_the_dialog(region),
-    };
-    Some(placed)
+    toast.build(kit())
 }
 
 fn pressable_beside_the_dialog(region: El) -> El {

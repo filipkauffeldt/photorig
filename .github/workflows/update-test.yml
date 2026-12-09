@@ -1,0 +1,119 @@
+name: Update test
+
+# Updates a real installed PhotoRig on each OS. Each job builds the app twice, at an older and a
+# newer version, with photorig-update's test-feed feature, signs the newer packages with a
+# throwaway key made in the job, and serves them as a local feed. The older app then runs its
+# update self-test (PHOTORIG_UPDATE_SELF_TEST): check, download, verify, install and start the new
+# version, which reports back that it runs. Nothing here touches the release key or the real feed.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  OLDER: 0.0.1
+  NEWER: 0.0.2
+
+jobs:
+  macos:
+    name: macOS (app in place, dmg fallback)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install CMake and NASM
+        run: brew install cmake nasm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-update-test
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - name: Make a throwaway signing key
+        run: cargo packager signer generate --path "$RUNNER_TEMP/update-test.key" --ci
+      - name: Turn on the test feed
+        run: packaging/update-test/enable-test-feed.sh
+      - name: Build the newer version
+        run: packaging/update-test/build-packages.sh macos "$NEWER" "$RUNNER_TEMP/feed"
+      - name: Sign the newer version and write its feed
+        run: packaging/update-test/sign-feed.sh "$RUNNER_TEMP/feed" "$NEWER" "$RUNNER_TEMP/update-test.key"
+      - name: Build the older version
+        run: packaging/update-test/build-packages.sh macos "$OLDER" "$RUNNER_TEMP/older"
+      - name: Update the installed app
+        run: |
+          packaging/update-test/test-macos.sh "$RUNNER_TEMP/feed" \
+            "$RUNNER_TEMP/older/photorig-$OLDER-mac-arm64.dmg" "$OLDER" "$NEWER" "$RUNNER_TEMP/update-test.key.pub"
+
+  windows:
+    name: Windows (installer)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/setup-nasm@v1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-update-test
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - name: Make a throwaway signing key
+        run: cargo packager signer generate --path "$RUNNER_TEMP/update-test.key" --ci
+      - name: Turn on the test feed
+        run: packaging/update-test/enable-test-feed.sh
+      - name: Build the newer version
+        run: packaging/update-test/build-packages.sh windows "$NEWER" "$RUNNER_TEMP/feed"
+      - name: Sign the newer version and write its feed
+        run: packaging/update-test/sign-feed.sh "$RUNNER_TEMP/feed" "$NEWER" "$RUNNER_TEMP/update-test.key"
+      - name: Build the older version
+        run: packaging/update-test/build-packages.sh windows "$OLDER" "$RUNNER_TEMP/older"
+      - name: Update the installed app
+        run: |
+          packaging/update-test/test-windows.sh "$RUNNER_TEMP/feed" \
+            "$RUNNER_TEMP/older/photorig-$OLDER-win-x64.exe" "$OLDER" "$NEWER" "$RUNNER_TEMP/update-test.key.pub"
+
+  linux:
+    name: Linux (AppImage, rpm on Fedora)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake nasm libxkbcommon-dev libwayland-dev rpm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-update-test
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8,cargo-generate-rpm@0.21.1
+      - name: Fetch the AppImage tools
+        run: packaging/fetch-appimage-tools.sh
+      - name: Make a throwaway signing key
+        run: cargo packager signer generate --path "$RUNNER_TEMP/update-test.key" --ci
+      - name: Turn on the test feed
+        run: packaging/update-test/enable-test-feed.sh
+      - name: Build the newer version
+        run: packaging/update-test/build-packages.sh linux "$NEWER" "$RUNNER_TEMP/feed"
+      - name: Sign the newer version and write its feed
+        run: packaging/update-test/sign-feed.sh "$RUNNER_TEMP/feed" "$NEWER" "$RUNNER_TEMP/update-test.key"
+      - name: Build the older version
+        run: packaging/update-test/build-packages.sh linux "$OLDER" "$RUNNER_TEMP/older"
+      - name: Update the AppImage
+        # Extracting instead of mounting needs no FUSE on the runner.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          packaging/update-test/test-appimage.sh "$RUNNER_TEMP/feed" \
+            "$RUNNER_TEMP/older/photorig-$OLDER-linux-x86_64.AppImage" "$OLDER" "$NEWER" "$RUNNER_TEMP/update-test.key.pub"
+      - name: Update the rpm on Fedora
+        run: |
+          packaging/update-test/test-rpm.sh "$RUNNER_TEMP/feed" \
+            "$RUNNER_TEMP/older/photorig-$OLDER-linux-x86_64.rpm" "$OLDER" "$NEWER" "$RUNNER_TEMP/update-test.key.pub"
