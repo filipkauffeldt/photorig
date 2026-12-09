@@ -2,7 +2,7 @@ use photorig_core::Action;
 use rune::Key;
 
 use super::*;
-use crate::settings::{PairFile, SortOrder};
+use crate::settings::{PairFile, SortOrder, SwitcherLimit};
 use crate::state::{Capture, Overlay, SettingsTab};
 
 fn open_keyboard_tab(app: &mut Harness) {
@@ -187,4 +187,25 @@ fn the_keymap_editor_shortcut_opens_the_keyboard_tab() {
     app.settle();
 
     assert_eq!(app.state().settings_window.tab, SettingsTab::Keyboard);
+}
+
+#[test]
+fn choosing_an_option_in_display_settings_changes_the_switcher_limit() {
+    let mut app = synthetic(5);
+    app.command_key(',');
+    app.click("tab-display");
+    assert!(app.shows_text("Folders in switcher"));
+
+    app.click("switcher-limit-trigger");
+    app.click("switcher-limit-10");
+
+    assert_eq!(
+        app.state().settings.general.folders_in_switcher,
+        SwitcherLimit::Ten
+    );
+    assert!(!app.state().settings_window.switcher_limit_open);
+    assert!(
+        app.saved_settings()
+            .contains("folders_in_switcher = \"ten\"")
+    );
 }

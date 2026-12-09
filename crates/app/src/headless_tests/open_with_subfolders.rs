@@ -364,6 +364,7 @@ fn the_folder_switcher_offers_every_folder_of_a_large_tree() {
     app.open_tree(&tree.path(PARENT), 13);
 
     app.runtime.update(|state, transaction| {
+        state.limit_the_switcher(crate::settings::SwitcherLimit::All);
         state.open_folder_switcher(crate::state::SwitcherStep::Forward, transaction);
     });
     app.settle();

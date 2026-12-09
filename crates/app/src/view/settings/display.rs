@@ -4,7 +4,7 @@ use rune_kit::{Menu, MenuItem, Placement, Select, SelectAppearance};
 use super::super::metadata::info_preview;
 use super::super::name_cut::cut_to;
 use super::setting_row_with_label_width;
-use crate::settings::{MultipleFolders, NameKind, NameTruncation};
+use crate::settings::{MultipleFolders, NameKind, NameTruncation, SwitcherLimit};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::ringed;
@@ -26,6 +26,10 @@ pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
         .child(display_row(
             "Folder name truncation",
             truncation_choice(state, NameKind::Folder, popups),
+        ))
+        .child(display_row(
+            "Folders in switcher",
+            switcher_limit_choice(state, popups),
         ))
         .child(info_section(state))
 }
@@ -69,6 +73,52 @@ fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
         })
         .build(kit(), popups);
     ringed_while_closed(choice, state.settings_window.multiple_folders_open)
+}
+
+fn switcher_limit_choice(state: &State, popups: &mut Vec<El>) -> El {
+    let open = state.settings_window.switcher_limit_open;
+    let current = state.settings.general.folders_in_switcher;
+    let menu = Menu::new("switcher-limit-options")
+        .label("Folders in switcher")
+        .trigger(switcher_limit_trigger(current, open))
+        .open(open)
+        .min_width(size::SETTINGS_SELECT)
+        .placement(Placement::BottomStart)
+        .on_close_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_switcher_limit_menu();
+        });
+    SwitcherLimit::ALL
+        .into_iter()
+        .map(|limit| switcher_limit_option(limit, current))
+        .fold(menu, Menu::item)
+        .build(kit(), popups)
+}
+
+fn switcher_limit_trigger(current: SwitcherLimit, open: bool) -> El {
+    let options = SwitcherLimit::ALL.map(SwitcherLimit::name);
+    let trigger = Select::new("switcher-limit", &options)
+        .appearance(SelectAppearance::Field)
+        .width(size::SETTINGS_SELECT)
+        .current(Some(current.name()))
+        .label("Folders in switcher")
+        .open(open)
+        .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_switcher_limit_menu();
+        })
+        .trigger(kit());
+    ringed_while_closed(trigger, open)
+}
+
+fn switcher_limit_option(limit: SwitcherLimit, current: SwitcherLimit) -> MenuItem {
+    MenuItem::new(limit.name())
+        .key(format!("switcher-limit-{}", limit.name().to_lowercase()))
+        .checked(limit == current)
+        .on_select_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.limit_the_switcher(limit);
+        })
 }
 
 fn ringed_while_closed(trigger: El, open: bool) -> El {

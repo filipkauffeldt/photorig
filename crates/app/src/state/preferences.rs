@@ -4,7 +4,9 @@ use rune::Tx;
 
 use super::State;
 use crate::info_rows::InfoRow;
-use crate::settings::{MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, SortOrder};
+use crate::settings::{
+    MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, SortOrder, SwitcherLimit,
+};
 use crate::strip_geometry::StripMetrics;
 
 impl State {
@@ -101,6 +103,21 @@ impl State {
 
     pub(crate) fn close_multiple_folders_menu(&mut self) {
         self.settings_window.multiple_folders_open = false;
+    }
+
+    pub(crate) fn limit_the_switcher(&mut self, limit: SwitcherLimit) {
+        self.settings_window.switcher_limit_open = false;
+        self.settings.general.folders_in_switcher = limit;
+        self.save_settings();
+    }
+
+    pub(crate) fn toggle_switcher_limit_menu(&mut self) {
+        let open = &mut self.settings_window.switcher_limit_open;
+        *open = !*open;
+    }
+
+    pub(crate) fn close_switcher_limit_menu(&mut self) {
+        self.settings_window.switcher_limit_open = false;
     }
 
     pub(crate) fn truncate_names(&mut self, names: NameKind, truncation: NameTruncation) {

@@ -391,6 +391,7 @@ pub(crate) struct General {
     pub(crate) multiple_folders: MultipleFolders,
     pub(crate) file_name_truncation: NameTruncation,
     pub(crate) folder_name_truncation: NameTruncation,
+    pub(crate) folders_in_switcher: SwitcherLimit,
     pub(crate) hidden_info_rows: HiddenInfoRows,
 }
 
@@ -405,6 +406,7 @@ impl Default for General {
             multiple_folders: MultipleFolders::default(),
             file_name_truncation: NameTruncation::End,
             folder_name_truncation: NameTruncation::Start,
+            folders_in_switcher: SwitcherLimit::default(),
             hidden_info_rows: HiddenInfoRows::default(),
         }
     }
@@ -476,6 +478,55 @@ impl MultipleFolders {
         match self {
             MultipleFolders::Mixed => "Mixed",
             MultipleFolders::GroupedByFolder => "Grouped by folder",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SwitcherLimit {
+    Three,
+    #[default]
+    Five,
+    Eight,
+    Ten,
+    Fifteen,
+    Twenty,
+    All,
+}
+
+impl SwitcherLimit {
+    pub(crate) const ALL: [SwitcherLimit; 7] = [
+        SwitcherLimit::Three,
+        SwitcherLimit::Five,
+        SwitcherLimit::Eight,
+        SwitcherLimit::Ten,
+        SwitcherLimit::Fifteen,
+        SwitcherLimit::Twenty,
+        SwitcherLimit::All,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SwitcherLimit::Three => "3",
+            SwitcherLimit::Five => "5",
+            SwitcherLimit::Eight => "8",
+            SwitcherLimit::Ten => "10",
+            SwitcherLimit::Fifteen => "15",
+            SwitcherLimit::Twenty => "20",
+            SwitcherLimit::All => "All",
+        }
+    }
+
+    pub(crate) fn most_views(self) -> usize {
+        match self {
+            SwitcherLimit::Three => 3,
+            SwitcherLimit::Five => 5,
+            SwitcherLimit::Eight => 8,
+            SwitcherLimit::Ten => 10,
+            SwitcherLimit::Fifteen => 15,
+            SwitcherLimit::Twenty => 20,
+            SwitcherLimit::All => usize::MAX,
         }
     }
 }
@@ -885,6 +936,33 @@ mod tests {
             "{}",
             settings.to_toml()
         );
+    }
+
+    #[test]
+    fn the_switcher_shows_five_folders_by_default_and_for_settings_files_written_before_it_existed()
+    {
+        assert_eq!(
+            Settings::default().general.folders_in_switcher.most_views(),
+            5
+        );
+        let older: Settings = toml::from_str("[general]\nauto_advance = true\n").unwrap();
+        assert_eq!(older.general.folders_in_switcher, SwitcherLimit::Five);
+    }
+
+    #[test]
+    fn the_switcher_limit_is_stored_by_its_number_or_all() {
+        let mut settings = Settings::default();
+        settings.general.folders_in_switcher = SwitcherLimit::Fifteen;
+
+        let saved = settings.to_toml();
+
+        assert!(
+            saved.contains("folders_in_switcher = \"fifteen\""),
+            "{saved}"
+        );
+        let read_back: Settings = toml::from_str(&saved).unwrap();
+        assert_eq!(read_back.general.folders_in_switcher.most_views(), 15);
+        assert_eq!(SwitcherLimit::All.most_views(), usize::MAX);
     }
 
     #[test]

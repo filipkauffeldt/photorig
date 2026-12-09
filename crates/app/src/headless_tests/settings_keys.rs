@@ -1,7 +1,7 @@
 use rune::Key;
 
 use super::*;
-use crate::settings::{MultipleFolders, SortOrder};
+use crate::settings::{MultipleFolders, SortOrder, SwitcherLimit};
 use crate::state::{Overlay, SettingsTab};
 
 fn open_settings() -> Harness {
@@ -218,6 +218,25 @@ fn enter_opens_a_dropdown_that_keeps_its_own_keys() {
     app.press(Key::Enter);
 
     assert_ne!(mode(&app), before);
+    assert_eq!(app.state().overlay, Overlay::Settings);
+}
+
+#[test]
+fn the_arrow_keys_reach_the_switcher_limit_and_enter_opens_it_and_picks_an_option() {
+    let mut app = open_settings_on(SettingsTab::Display);
+    press_all(&mut app, &[Key::Right, Key::Down, Key::Down, Key::Down]);
+    assert!(ring_is_on(&app, "switcher-limit-trigger"));
+
+    app.press(Key::Enter);
+    assert!(app.state().settings_window.switcher_limit_open);
+    app.press(Key::Down);
+    app.press(Key::Enter);
+
+    assert_eq!(
+        app.state().settings.general.folders_in_switcher,
+        SwitcherLimit::Eight
+    );
+    assert!(!app.state().settings_window.switcher_limit_open);
     assert_eq!(app.state().overlay, Overlay::Settings);
 }
 
