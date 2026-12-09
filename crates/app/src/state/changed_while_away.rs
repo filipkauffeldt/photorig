@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use rune::{Tx, Waker};
 
 use super::State;
-use super::refresh::{MarksAfterReread, RescannedPhoto, inspect};
+use super::refresh::{RescannedPhoto, inspect};
 use super::session_readings::KnownReadings;
 use crate::error::AppError;
 use crate::inbox::Inbox;
