@@ -156,6 +156,7 @@ impl State {
         (self.settings.views_most_recently_opened_first().into_iter())
             .filter(|viewed| self.can_open(viewed))
             .filter(|viewed| !self.settings.hides_from_the_switcher(viewed))
+            .take(self.settings.general.folders_in_switcher.most_views())
             .collect()
     }
 

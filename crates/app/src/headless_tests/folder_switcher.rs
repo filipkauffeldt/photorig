@@ -6,6 +6,7 @@ use rune::{Chord, PhysicalKeyCode};
 use super::*;
 use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::loader::Loader;
+use crate::settings::SwitcherLimit;
 use crate::state::{Overlay, SwitcherCard, canonical};
 
 const PHOTOS: &[(&str, &str, &str)] = &[
@@ -335,6 +336,7 @@ fn eight_cards_with_their_mosaics_fit_inside_the_window() {
     let folders: Vec<TempDir> = (0..8).map(|_| photo_folder(PHOTOS)).collect();
     let mut app = open(&folders[0]);
     app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
+    app.limit_the_switcher_to(SwitcherLimit::All);
 
     app.control_tab();
 
@@ -350,6 +352,7 @@ fn control_tab_reaches_every_folder_and_scrolls_to_the_selected_card() {
     let folders: Vec<TempDir> = (0..30).map(|_| photo_folder(PHOTOS)).collect();
     let mut app = open(&folders[0]);
     app.open_in_turn(&folders[1..].iter().collect::<Vec<_>>());
+    app.limit_the_switcher_to(SwitcherLimit::All);
     app.hold_control();
     app.control_tab();
 
@@ -703,4 +706,152 @@ fn a_rebound_close_folder_key_removes_the_highlighted_card() {
 
     assert!(app.lists(&folders.b));
     assert_eq!(app.switcher_cards(), [one(&folders.c), one(&folders.a)]);
+}
+
+fn opened_in_turn(count: usize) -> (Vec<TempDir>, Harness) {
+    let folders: Vec<TempDir> = (0..count).map(|_| photo_folder(PHOTOS)).collect();
+    let mut app = open(&folders[0]);
+    let rest: Vec<&TempDir> = folders[1..].iter().collect();
+    app.open_in_turn(&rest);
+    (folders, app)
+}
+
+fn most_recent_first(folders: &[TempDir]) -> Vec<ViewedFolders> {
+    folders.iter().rev().map(one).collect()
+}
+
+impl Harness {
+    fn limit_the_switcher_to(&mut self, limit: SwitcherLimit) {
+        self.runtime
+            .update(|state, _| state.limit_the_switcher(limit));
+        self.settle();
+    }
+}
+
+#[test]
+fn the_switcher_shows_only_the_five_most_recent_views_by_default() {
+    let (folders, mut app) = opened_in_turn(7);
+
+    app.control_tab();
+
+    assert_eq!(app.switcher_cards(), most_recent_first(&folders)[..5]);
+}
+
+#[test]
+fn folders_pushed_out_of_the_switcher_stay_open_in_the_sidebar() {
+    let (folders, mut app) = opened_in_turn(7);
+
+    app.control_tab();
+
+    assert!(!app.switcher_cards().contains(&one(&folders[0])));
+    assert!(app.state().recent_folders.len() >= 7);
+}
+
+#[test]
+fn a_higher_setting_shows_more_views() {
+    let (folders, mut app) = opened_in_turn(9);
+    app.limit_the_switcher_to(SwitcherLimit::Eight);
+
+    app.control_tab();
+
+    assert_eq!(app.switcher_cards(), most_recent_first(&folders)[..8]);
+}
+
+#[test]
+fn a_lower_setting_shows_fewer_views() {
+    let (folders, mut app) = opened_in_turn(7);
+    app.limit_the_switcher_to(SwitcherLimit::Three);
+
+    app.control_tab();
+
+    assert_eq!(app.switcher_cards(), most_recent_first(&folders)[..3]);
+}
+
+#[test]
+fn all_shows_every_view() {
+    let (folders, mut app) = opened_in_turn(9);
+    app.limit_the_switcher_to(SwitcherLimit::All);
+
+    app.control_tab();
+
+    assert_eq!(app.switcher_cards(), most_recent_first(&folders));
+}
+
+#[test]
+fn the_open_views_card_counts_toward_the_limit() {
+    let (_folders, mut app) = opened_in_turn(7);
+
+    app.control_tab();
+
+    assert!(
+        app.state()
+            .is_the_open_view(&app.state().folder_switcher.cards[0])
+    );
+    assert_eq!(app.state().folder_switcher.cards.len(), 5);
+}
+
+#[test]
+fn removing_a_card_lets_the_next_older_view_in_the_next_time_the_switcher_opens() {
+    let (folders, mut app) = opened_in_turn(7);
+    app.control_tab();
+
+    app.remove_card(1);
+    assert_eq!(app.state().folder_switcher.cards.len(), 4);
+    app.press(Key::Escape);
+    app.control_tab();
+
+    let expected: Vec<ViewedFolders> = [6, 4, 3, 2, 1].map(|index| one(&folders[index])).into();
+    assert_eq!(app.switcher_cards(), expected);
+}
+
+#[test]
+fn control_w_lets_the_next_older_view_in_the_next_time_the_switcher_opens() {
+    let (folders, mut app) = opened_in_turn(7);
+    app.control_tab();
+
+    app.command_key('w');
+    app.press(Key::Escape);
+    app.control_tab();
+
+    assert!(app.switcher_cards().contains(&one(&folders[1])));
+    assert!(!app.switcher_cards().contains(&one(&folders[5])));
+}
+
+#[test]
+fn the_switcher_limit_survives_a_restart() {
+    let (folders, mut app) = opened_in_turn(7);
+    app.limit_the_switcher_to(SwitcherLimit::Three);
+
+    let mut restarted = restart(app);
+    restarted.control_tab();
+
+    assert_eq!(
+        restarted.state().settings.general.folders_in_switcher,
+        SwitcherLimit::Three
+    );
+    assert_eq!(restarted.state().folder_switcher.cards.len(), 3);
+    drop(folders);
+}
+
+#[test]
+fn a_settings_file_without_the_limit_loads_with_five() {
+    let (folders, mut app) = opened_in_turn(7);
+    app.runtime.state.save_before_closing();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    let settings_file = config.path().join("settings.toml");
+    let saved = std::fs::read_to_string(&settings_file).unwrap();
+    let without_the_limit: String = (saved.lines())
+        .filter(|line| !line.starts_with("folders_in_switcher"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(saved, without_the_limit);
+    std::fs::write(&settings_file, without_the_limit).unwrap();
+
+    let mut restarted = launch_with_config(Options::default(), config);
+    restarted.wait_for_the_capture_facts();
+    restarted.control_tab();
+
+    assert_eq!(restarted.state().folder_switcher.cards.len(), 5);
+    drop(folders);
 }
