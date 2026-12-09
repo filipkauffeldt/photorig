@@ -119,15 +119,6 @@ impl State {
             .collect()
     }
 
-    fn marks_after_reread(&self, changed: &ChangedPhoto) -> MarksAfterReread {
-        match self.marks_shown_of(changed.index) {
-            Some(shown) if shown != changed.marks_shown_when_checked => {
-                MarksAfterReread::KeepWhatIsShown(shown)
-            }
-            _ => MarksAfterReread::ReadFromFile,
-        }
-    }
-
     fn show_changes_found_while_away(&mut self, found: ChangesFound, transaction: &mut Tx) {
         self.folder.read_at = found.checked_since;
         if found.changed.is_empty() {
@@ -135,7 +126,7 @@ impl State {
         }
         let place = self.place_to_keep_while_refreshing();
         for changed in found.changed {
-            let marks = self.marks_after_reread(&changed);
+            let marks = self.marks_after_reread(changed.index, changed.marks_shown_when_checked);
             self.update_photo(changed.index, changed.rescanned, marks);
         }
         self.reorder(transaction);

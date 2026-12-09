@@ -192,6 +192,13 @@ impl State {
         }
     }
 
+    pub(super) fn marks_after_reread(&self, index: usize, shown_before: Marks) -> MarksAfterReread {
+        match self.marks_shown_of(index) {
+            Some(shown) if shown != shown_before => MarksAfterReread::KeepWhatIsShown(shown),
+            _ => MarksAfterReread::ReadFromFile,
+        }
+    }
+
     pub(super) fn update_photo(
         &mut self,
         index: usize,
