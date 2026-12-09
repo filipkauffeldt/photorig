@@ -1004,3 +1004,120 @@ fn the_cards_are_laid_out_as_the_fit_rule_says() {
         );
     }
 }
+
+impl Harness {
+    fn preview_views(&self) -> Vec<ViewedFolders> {
+        (self.state().settings_window.switcher_preview.iter())
+            .map(|card| card.folders.clone())
+            .collect()
+    }
+
+    fn preview_card_count(&self) -> usize {
+        (0..12)
+            .filter(|position| self.shows(&format!("preview-card{position}")))
+            .count()
+    }
+
+    fn placeholder_count(&self) -> usize {
+        (0..12)
+            .filter(|position| self.shows(&format!("preview-placeholder{position}")))
+            .count()
+    }
+}
+
+#[test]
+fn the_settings_preview_shows_the_views_the_switcher_would_show_in_the_same_order() {
+    let (_folders, mut app) = opened_in_turn(7);
+    app.limit_the_switcher_to(limit(4));
+
+    app.open_display_settings();
+    let in_the_preview = app.preview_views();
+    app.press(Key::Escape);
+    app.control_tab();
+
+    assert_eq!(in_the_preview.len(), 4);
+    assert_eq!(in_the_preview, app.switcher_cards());
+    assert!(
+        app.state()
+            .is_the_open_view(&app.state().folder_switcher.cards[0])
+    );
+}
+
+#[test]
+fn the_settings_preview_draws_one_card_for_each_shown_view_and_follows_the_maximum() {
+    let (_folders, mut app) = opened_in_turn(7);
+    app.open_display_settings();
+    assert_eq!(app.preview_card_count(), 5);
+
+    app.runtime
+        .update(|state, _| state.limit_the_switcher(limit(3)));
+    app.settle();
+
+    assert_eq!(app.preview_card_count(), 3);
+    assert_eq!(app.placeholder_count(), 0);
+}
+
+#[test]
+fn the_settings_preview_shows_as_many_grey_placeholders_as_the_maximum_when_there_are_no_views() {
+    let mut app = synthetic(5);
+    app.open_display_settings();
+    assert_eq!(app.placeholder_count(), 5);
+
+    app.runtime
+        .update(|state, _| state.limit_the_switcher(limit(8)));
+    app.settle();
+
+    assert_eq!(app.placeholder_count(), 8);
+    assert_eq!(app.preview_card_count(), 0);
+}
+
+#[test]
+fn the_settings_preview_stays_inside_its_box_at_every_maximum() {
+    let (_folders, mut app) = opened_in_turn(10);
+    app.open_display_settings();
+
+    for maximum in 2..=10 {
+        app.runtime
+            .update(|state, _| state.limit_the_switcher(limit(maximum)));
+        app.settle();
+
+        let frame = rect_of(&app, "switcher-preview-frame");
+        let preview = rect_of(&app, "switcher-preview");
+        assert!(inside(frame, preview), "{maximum}: {frame:?} {preview:?}");
+        assert_eq!(app.preview_card_count(), maximum);
+    }
+}
+
+#[test]
+fn the_settings_preview_loads_nothing_while_settings_is_closed_or_on_another_tab() {
+    let (_folders, mut app) = opened_in_turn(7);
+    assert!(app.preview_views().is_empty());
+
+    app.open_display_settings();
+    assert!(!app.preview_views().is_empty());
+    app.click(crate::state::SettingsTab::General.key());
+    assert!(app.preview_views().is_empty());
+    app.click(crate::state::SettingsTab::Display.key());
+    assert!(!app.preview_views().is_empty());
+    app.press(Key::Escape);
+    app.press(Key::Escape);
+
+    assert!(app.preview_views().is_empty());
+}
+
+#[test]
+fn the_settings_preview_wraps_ten_cards_into_two_rows_that_keep_their_names() {
+    let (_folders, mut app) = opened_in_turn(10);
+    app.limit_the_switcher_to(limit(10));
+    app.open_display_settings();
+
+    let [_, first_top, first_width, _] = rect_of(&app, "preview-card0");
+    let [_, second_row_top, ..] = rect_of(&app, "preview-card5");
+
+    assert!(second_row_top > first_top);
+    assert!(first_width >= crate::theme::size::SWITCHER_NARROWEST_NAMED_CARD);
+    assert!(inside(
+        rect_of(&app, "switcher-preview-frame"),
+        rect_of(&app, "switcher-preview")
+    ));
+}

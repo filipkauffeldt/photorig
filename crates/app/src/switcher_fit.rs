@@ -28,6 +28,16 @@ impl FitRules {
         }
     }
 
+    pub(crate) const fn preview() -> Self {
+        Self {
+            widest_card: size::SWITCHER_PREVIEW_CARD,
+            narrowest_card_before_wrapping: Some(
+                size::SWITCHER_NARROWEST_CARD * size::SWITCHER_PREVIEW_CARD / FULL_CARD_WIDTH,
+            ),
+            shows_counts: false,
+        }
+    }
+
     fn widest_scale(self) -> f32 {
         self.widest_card / FULL_CARD_WIDTH
     }
@@ -228,6 +238,51 @@ mod tests {
 
         assert!(fit.card_width() < size::SWITCHER_NARROWEST_CARD);
         assert!(fits_inside(&fit, low_window));
+    }
+
+    const PREVIEW_ROOM: Room = Room {
+        width: size::INFO_PREVIEW - 2.0 * space::L,
+        height: size::SWITCHER_PREVIEW_HEIGHT - 2.0 * space::L,
+    };
+
+    #[test]
+    fn names_drop_once_cards_are_too_narrow() {
+        let low = Room {
+            width: PREVIEW_ROOM.width,
+            height: 60.0,
+        };
+
+        let fit = fit_switcher(10, low, FitRules::preview());
+
+        assert!(fit.card_width() < size::SWITCHER_NARROWEST_NAMED_CARD);
+        assert!(!fit.shows_names() && !fit.shows_counts());
+    }
+
+    #[test]
+    fn the_preview_keeps_five_cards_in_one_row_with_names() {
+        let fit = fit_switcher(5, PREVIEW_ROOM, FitRules::preview());
+
+        assert_eq!((fit.rows, fit.per_row), (1, 5));
+        assert!(fit.shows_names() && !fit.shows_counts());
+    }
+
+    #[test]
+    fn the_preview_wraps_ten_cards_into_two_rows_of_five_with_names() {
+        let fit = fit_switcher(10, PREVIEW_ROOM, FitRules::preview());
+
+        assert_eq!((fit.rows, fit.per_row), (2, 5));
+        assert!(fit.shows_names());
+        assert!(fits_inside(&fit, PREVIEW_ROOM));
+    }
+
+    #[test]
+    fn the_preview_wraps_only_below_its_narrowest_card() {
+        for cards in 2..=10 {
+            let fit = fit_switcher(cards, PREVIEW_ROOM, FitRules::preview());
+
+            assert!(fits_inside(&fit, PREVIEW_ROOM), "{cards} cards");
+            assert!(fit.rows == 1 || fit.card_width() >= 49.9, "{cards} cards");
+        }
     }
 
     #[test]

@@ -129,6 +129,7 @@ impl State {
         }
         self.settings.general.folders_in_switcher = limit;
         self.save_settings();
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn truncate_names(&mut self, names: NameKind, truncation: NameTruncation) {

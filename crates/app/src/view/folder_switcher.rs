@@ -93,6 +93,31 @@ fn folder_card(
         })
 }
 
+pub(in crate::view) fn preview_card(
+    state: &State,
+    position: usize,
+    card: &SwitcherCard,
+    fit: &SwitcherFit,
+) -> El {
+    card_frame(fit, Color::TRANSPARENT)
+        .key(format!("preview-card{position}"))
+        .child(mosaic(&card.tiles.clone().unwrap_or_default()))
+        .children(fit.shows_names().then(|| card_name(state, card)))
+}
+
+pub(in crate::view) fn placeholder_card(position: usize, fit: &SwitcherFit) -> El {
+    let name = row().w_full().h(size::SWITCHER_NAME_LINE).center_y().child(
+        el().w_full()
+            .h(size::SWITCHER_NAME_LINE / 2.0)
+            .fill(colors().hover)
+            .radius(size::IMAGE_RADIUS),
+    );
+    card_frame(fit, Color::TRANSPARENT)
+        .key(format!("preview-placeholder{position}"))
+        .child(mosaic(&CoverTiles::default()))
+        .children(fit.shows_names().then_some(name))
+}
+
 fn card_frame(fit: &SwitcherFit, ring: Color) -> El {
     col()
         .w(fit.card_width())

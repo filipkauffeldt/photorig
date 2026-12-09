@@ -3,12 +3,12 @@ use photorig_transfer::{Protocol, ServerIdentity};
 use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
-use super::State;
 use super::about::AboutTab;
 use super::caption_start::caption_start_inputs;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
+use super::{State, SwitcherCard};
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::problem::Problem;
@@ -123,6 +123,7 @@ pub(crate) struct SettingsWindow {
     pub(crate) upload: UploadSettingsWindow,
     pub(crate) multiple_folders_open: bool,
     pub(crate) switcher_limit: TextEdit,
+    pub(crate) switcher_preview: Vec<SwitcherCard>,
     pub(crate) truncation_menu: Option<NameKind>,
     pub(crate) keys: SettingsKeys,
     pub(crate) about: AboutTab,
@@ -146,6 +147,7 @@ impl Default for SettingsWindow {
             upload: UploadSettingsWindow::default(),
             multiple_folders_open: false,
             switcher_limit: TextEdit::new(SwitcherLimit::default().name()),
+            switcher_preview: Vec::new(),
             truncation_menu: None,
             keys: SettingsKeys::InTheTabs,
             about: AboutTab::default(),
@@ -301,6 +303,7 @@ impl State {
             switcher_limit: TextEdit::new(self.settings.general.folders_in_switcher.name()),
             ..SettingsWindow::default()
         };
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn open_upload_dialog(&mut self) -> bool {
@@ -331,6 +334,7 @@ impl State {
         self.settings_window.tab = tab;
         self.settings_window.capture = Capture::Idle;
         self.reset_ingest_form();
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn open_copy_fields(&mut self) {
@@ -363,6 +367,7 @@ impl State {
         }
         self.overlay = Overlay::None;
         self.settings_window.capture = Capture::Idle;
+        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn is_recording_a_chord(&self) -> bool {

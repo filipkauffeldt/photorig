@@ -4,7 +4,7 @@ use photorig_core::path::display_path;
 use rune::Tx;
 
 use super::folder::{ALL_FOLDERS, names_of};
-use super::{FolderRow, Overlay, State};
+use super::{FolderRow, Overlay, SettingsTab, State};
 use crate::folder_identity::ViewedFolders;
 use crate::loader::{CoverRequest, CoverTiles};
 use crate::settings::SortOrder;
@@ -73,6 +73,23 @@ impl State {
 
     pub(crate) fn step_through_the_folder_switcher(&mut self, step: SwitcherStep) {
         self.folder_switcher.step(step);
+    }
+
+    pub(crate) fn refresh_the_switcher_preview(&mut self) {
+        let shown =
+            self.overlay == Overlay::Settings && self.settings_window.tab == SettingsTab::Display;
+        self.settings_window.switcher_preview = match shown {
+            true => self.cards_the_switcher_would_show_now(),
+            false => Vec::new(),
+        };
+    }
+
+    fn cards_the_switcher_would_show_now(&mut self) -> Vec<SwitcherCard> {
+        let views = self.views_the_switcher_would_show();
+        match views.len() < FEWEST_FOLDERS_TO_SWITCH_BETWEEN {
+            true => Vec::new(),
+            false => self.covered_switcher_cards(views),
+        }
     }
 
     fn views_the_switcher_would_show(&mut self) -> Vec<ViewedFolders> {
