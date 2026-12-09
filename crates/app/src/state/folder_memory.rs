@@ -137,8 +137,12 @@ impl State {
         self.pending_view.is_some()
     }
 
+    pub(crate) fn has_read_every_capture_fact(&self) -> bool {
+        self.facts_awaited == 0
+    }
+
     pub(crate) fn has_read_every_photo(&self) -> bool {
-        self.facts_awaited == 0 && self.marks_loaded
+        self.has_read_every_capture_fact() && self.marks_loaded
     }
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {
