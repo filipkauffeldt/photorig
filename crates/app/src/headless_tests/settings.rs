@@ -197,7 +197,7 @@ fn choosing_an_option_in_display_settings_changes_the_switcher_limit() {
     assert!(app.shows_text("Folders in switcher"));
 
     app.click("switcher-limit-trigger");
-    app.click_text("10");
+    app.click("switcher-limit-10");
 
     assert_eq!(
         app.state().settings.general.folders_in_switcher,

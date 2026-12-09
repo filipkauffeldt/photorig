@@ -76,31 +76,49 @@ fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
 }
 
 fn switcher_limit_choice(state: &State, popups: &mut Vec<El>) -> El {
-    let names = SwitcherLimit::ALL.map(SwitcherLimit::name);
-    let choice = Select::new("switcher-limit", &names)
+    let open = state.settings_window.switcher_limit_open;
+    let current = state.settings.general.folders_in_switcher;
+    let menu = Menu::new("switcher-limit-options")
+        .label("Folders in switcher")
+        .trigger(switcher_limit_trigger(current, open))
+        .open(open)
+        .min_width(size::SETTINGS_SELECT)
+        .placement(Placement::BottomStart)
+        .on_close_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.close_switcher_limit_menu();
+        });
+    SwitcherLimit::ALL
+        .into_iter()
+        .map(|limit| switcher_limit_option(limit, current))
+        .fold(menu, Menu::item)
+        .build(kit(), popups)
+}
+
+fn switcher_limit_trigger(current: SwitcherLimit, open: bool) -> El {
+    let options = SwitcherLimit::ALL.map(SwitcherLimit::name);
+    let trigger = Select::new("switcher-limit", &options)
         .appearance(SelectAppearance::Field)
         .width(size::SETTINGS_SELECT)
-        .menu_width(size::SETTINGS_SELECT)
-        .current(Some(state.settings.general.folders_in_switcher.name()))
+        .current(Some(current.name()))
         .label("Folders in switcher")
-        .open(state.settings_window.switcher_limit_open)
+        .open(open)
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.toggle_switcher_limit_menu();
         })
-        .on_close_tx(|state: &mut State, transaction: &mut Tx| {
+        .trigger(kit());
+    ringed_while_closed(trigger, open)
+}
+
+fn switcher_limit_option(limit: SwitcherLimit, current: SwitcherLimit) -> MenuItem {
+    MenuItem::new(limit.name())
+        .key(format!("switcher-limit-{}", limit.name().to_lowercase()))
+        .checked(limit == current)
+        .on_select_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.close_switcher_limit_menu();
+            state.limit_the_switcher(limit);
         })
-        .on_choose(|state: &mut State, chosen, transaction: &mut Tx| {
-            transaction.instant();
-            let picked = (SwitcherLimit::ALL.into_iter()).find(|limit| limit.name() == chosen);
-            if let Some(limit) = picked {
-                state.limit_the_switcher(limit);
-            }
-        })
-        .build(kit(), popups);
-    ringed_while_closed(choice, state.settings_window.switcher_limit_open)
 }
 
 fn ringed_while_closed(trigger: El, open: bool) -> El {
