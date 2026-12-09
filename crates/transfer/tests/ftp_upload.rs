@@ -266,9 +266,16 @@ impl ScriptedFtpServer {
         remote_path: &str,
         offset: u64,
     ) -> DataOutcome {
-        self.shared
+        let in_flight = self
+            .shared
             .concurrent_uploads
-            .fetch_add(1, Ordering::SeqCst);
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        if in_flight >= 2 {
+            self.shared
+                .two_concurrent_uploads_reached
+                .store(true, Ordering::SeqCst);
+        }
         if self.behavior.wait_for_two_concurrent_uploads
             && !self
                 .shared
@@ -276,13 +283,12 @@ impl ScriptedFtpServer {
                 .swap(true, Ordering::SeqCst)
         {
             let deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < deadline {
-                if self.shared.concurrent_uploads.load(Ordering::SeqCst) >= 2 {
-                    self.shared
-                        .two_concurrent_uploads_reached
-                        .store(true, Ordering::SeqCst);
-                    break;
-                }
+            while Instant::now() < deadline
+                && !self
+                    .shared
+                    .two_concurrent_uploads_reached
+                    .load(Ordering::SeqCst)
+            {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
