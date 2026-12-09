@@ -29,7 +29,7 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
 
 ## Rune
 - Pinned rev is in the root `Cargo.toml`. Its source is at
-  `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/502c90e/`: start from `examples/`, the examples
+  `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/<first 7 characters of the rev>/`: start from `examples/`, the examples
   `README.md` and `crates/rune/README.md`.
 - Rune apps render headless to PNG (`-- --snap out.png`); use that to check UI work.
 - `photorig-app` starts on the last opened folder, or empty. For made-up sample photos pass
