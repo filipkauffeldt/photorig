@@ -83,6 +83,18 @@ impl State {
         self.settings.general.hidden_info_rows.shows(row)
     }
 
+    pub(crate) fn toggle_cameras_in_sidebar(&mut self) {
+        self.settings.general.show_cameras_in_sidebar =
+            !self.settings.general.show_cameras_in_sidebar;
+        self.save_settings();
+    }
+
+    pub(crate) fn toggle_filters_in_sidebar(&mut self) {
+        self.settings.general.show_filters_in_sidebar =
+            !self.settings.general.show_filters_in_sidebar;
+        self.save_settings();
+    }
+
     pub(crate) fn sort_by(&mut self, sort: SortOrder, transaction: &mut Tx) {
         self.settings.general.sort = sort;
         self.save_settings();

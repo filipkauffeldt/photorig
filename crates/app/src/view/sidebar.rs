@@ -40,6 +40,7 @@ pub(super) fn sidebar(state: &State) -> El {
         .children(cards::card_section(state, section_title("Cards", None)))
         .children(folder_section(state))
         .children(camera_section(state))
+        .children(saved_filter_section(state))
         .child(spacer())
         .child(settings_row(state))
 }
@@ -379,6 +380,9 @@ fn close_button_slot(close: El, always_shown: bool) -> El {
 }
 
 fn camera_section(state: &State) -> Vec<El> {
+    if !state.settings.general.show_cameras_in_sidebar {
+        return Vec::new();
+    }
     let cameras = &state.counts.by_camera;
     if cameras.is_empty() {
         return Vec::new();
@@ -399,6 +403,28 @@ fn camera_section(state: &State) -> Vec<El> {
             highlighted(entry, chosen)
         });
     std::iter::once(section_title("Cameras", None))
+        .chain(rows)
+        .collect()
+}
+
+fn saved_filter_section(state: &State) -> Vec<El> {
+    if !state.settings.general.show_filters_in_sidebar || state.settings.saved_filters.is_empty() {
+        return Vec::new();
+    }
+    let rows = (state.settings.saved_filters.iter().enumerate()).map(|(position, saved)| {
+        let chosen = saved.matches_active(&state.filter);
+        let count = (state.counts.by_saved_filter.get(position))
+            .copied()
+            .unwrap_or_default();
+        let entry = navigation_row(&glyphs::FILTER, &saved.name, Some(photo_count(count)))
+            .key(format!("saved-filter{position}"))
+            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                state.apply_saved_filter(position, transaction);
+            });
+        highlighted(entry, chosen)
+    });
+    std::iter::once(section_title("Filters", None))
         .chain(rows)
         .collect()
 }

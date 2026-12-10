@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
 use photorig_core::ImageRecord;
-use rune::Tx;
+use rune::{TextEdit, Tx};
 
-use super::{MarkFilter, State, Uploads};
+use super::{MarkFilter, Search, State, Uploads};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SentFilter;
 
@@ -99,6 +99,38 @@ impl State {
     ) {
         change(&mut self.filter.marks);
         self.refresh_order(transaction);
+    }
+
+    pub(crate) fn apply_saved_filter(&mut self, position: usize, transaction: &mut Tx) {
+        let Some(saved) = self.settings.saved_filters.get(position) else {
+            return;
+        };
+        self.filter = match saved.matches_active(&self.filter) {
+            true => Filter::default(),
+            false => saved.to_filter(),
+        };
+        self.sync_search_field_with_filter(transaction);
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn clear_sent_filter(&mut self, transaction: &mut Tx) {
+        self.filter.sent = SentFilter::Any;
+        self.refresh_order(transaction);
+    }
+
+    fn sync_search_field_with_filter(&mut self, transaction: &mut Tx) {
+        match self.filter.searches() {
+            true => {
+                self.search = Search {
+                    open: true,
+                    edit: TextEdit::new(&self.filter.search_text),
+                };
+            }
+            false => {
+                self.search = Search::default();
+                transaction.blur();
+            }
+        }
     }
 }
 
