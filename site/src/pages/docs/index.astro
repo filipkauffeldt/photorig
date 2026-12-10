@@ -5,7 +5,7 @@ const sections = [
   {
     title: "Getting started",
     pages: [
-      { title: "Installation", href: "/docs/install", detail: "Install on Windows or build from source" },
+      { title: "Installation", href: "/docs/install", detail: "Install on Windows, macOS, or Linux, or build from source" },
       { title: "Switching from Photo Mechanic", href: "/docs/photo-mechanic", detail: "What carries over, differences, and current gaps" },
     ],
   },
@@ -13,7 +13,10 @@ const sections = [
     title: "Guides",
     pages: [
       { title: "Ingest", href: "/docs/ingest", detail: "Multi-card ingest, backups, renaming variables, and incremental ingest" },
-      { title: "Templates and code replacements", href: "/docs/templates-and-codes", detail: "XMP templates, apply modes, and tab-delimited .txt/.tsv code files" },
+      { title: "Browsing and culling", href: "/docs/browsing-and-culling", detail: "Folders, switcher, grid, single, compare views, marks, and filters" },
+      { title: "Captioning and metadata", href: "/docs/captioning-and-metadata", detail: "Sequence captioning, keywords, copy/paste, and find and replace" },
+      { title: "Templates and code replacements", href: "/docs/templates-and-codes", detail: "XMP templates, apply modes, caption start rules, and .txt/.tsv code files" },
+      { title: "File operations and export", href: "/docs/file-operations-and-export", detail: "Rename, move, delete, shift capture time, export, and drag out" },
       { title: "Transmit", href: "/docs/transmit", detail: "FTP, FTPS, and SFTP presets, credentials, and JPEG export options" },
       { title: "External editors", href: "/docs/external-editor", detail: "Configure Photoshop, Lightroom, darktable, or another editor" },
       { title: "Customizing shortcuts", href: "/docs/customizing-shortcuts", detail: "Remap keys in Settings or edit keymap.toml directly" },
@@ -21,7 +24,10 @@ const sections = [
   },
   {
     title: "Reference",
-    pages: [{ title: "Shortcuts", href: "/shortcuts", detail: "Default keyboard shortcuts for Windows, Linux, and macOS" }],
+    pages: [
+      { title: "Variables", href: "/docs/variables", detail: "All {variable} tokens for templates, captions, renaming, and export" },
+      { title: "Shortcuts", href: "/shortcuts", detail: "Default keyboard shortcuts for Windows, Linux, and macOS" },
+    ],
   },
 ];
 ---

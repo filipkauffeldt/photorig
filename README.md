@@ -62,10 +62,14 @@ Guides are on [PhotoRig.app/docs](https://photorig.app/docs):
 
 - [Switching from Photo Mechanic](https://photorig.app/docs/photo-mechanic)
 - [Ingest](https://photorig.app/docs/ingest)
+- [Browsing and culling](https://photorig.app/docs/browsing-and-culling)
+- [Captioning and metadata](https://photorig.app/docs/captioning-and-metadata)
 - [Templates and code replacements](https://photorig.app/docs/templates-and-codes)
+- [File operations and export](https://photorig.app/docs/file-operations-and-export)
 - [Transmit over FTP, FTPS, and SFTP](https://photorig.app/docs/transmit)
 - [External editors](https://photorig.app/docs/external-editor)
 - [Customizing shortcuts](https://photorig.app/docs/customizing-shortcuts)
+- [Variables](https://photorig.app/docs/variables)
 - [Default shortcuts](https://photorig.app/shortcuts)
 
 ## Building from source
