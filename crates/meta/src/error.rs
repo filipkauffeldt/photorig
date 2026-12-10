@@ -6,6 +6,8 @@ pub enum MetaError {
     Io(#[from] std::io::Error),
     #[error("cannot parse the XMP: {0}")]
     XmpParse(String),
+    #[error("cannot parse the XMP: elements are nested deeper than {limit} levels")]
+    XmpNestedTooDeeply { limit: usize },
     #[error("not a JPEG: {path}")]
     NotJpeg { path: String },
     #[error("damaged JPEG: {0}")]

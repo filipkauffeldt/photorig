@@ -329,6 +329,20 @@ mod tests {
     }
 
     #[test]
+    fn a_deeply_nested_sidecar_is_an_error_instead_of_a_crash() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("nested.NEF");
+        fs::write(&raw_path, b"not really a nef").unwrap();
+        let levels = 50_000;
+        let packet = format!("{}{}", "<a>".repeat(levels), "</a>".repeat(levels));
+        fs::write(directory.path().join("nested.xmp"), packet).unwrap();
+        assert!(matches!(
+            read_photo_metadata(&raw_path).unwrap_err(),
+            MetaError::XmpNestedTooDeeply { .. }
+        ));
+    }
+
+    #[test]
     fn a_missing_jpeg_is_reported_and_never_created() {
         let directory = tempfile::tempdir().unwrap();
         let jpeg_path = directory.path().join("missing.jpg");
