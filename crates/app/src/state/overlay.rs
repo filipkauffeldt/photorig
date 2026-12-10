@@ -8,7 +8,7 @@ use super::caption_start::caption_start_inputs;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
-use super::{State, SwitcherCard};
+use super::{SavedFilterEditor, State, SwitcherCard};
 use crate::chords::chord_from_event;
 use crate::keys::Keys;
 use crate::problem::Problem;
@@ -125,13 +125,16 @@ pub(crate) struct SettingsWindow {
     pub(crate) switcher_limit: TextEdit,
     pub(crate) switcher_preview: Vec<SwitcherCard>,
     pub(crate) truncation_menu: Option<NameKind>,
+    pub(crate) saved_filter_editor: SavedFilterEditor,
     pub(crate) keys: SettingsKeys,
     pub(crate) about: AboutTab,
 }
 
 impl SettingsWindow {
     pub(crate) fn has_an_open_menu(&self) -> bool {
-        self.multiple_folders_open || self.truncation_menu.is_some()
+        self.multiple_folders_open
+            || self.truncation_menu.is_some()
+            || self.saved_filter_editor.camera_open
     }
 }
 
@@ -149,6 +152,7 @@ impl Default for SettingsWindow {
             switcher_limit: TextEdit::new(SwitcherLimit::default().name()),
             switcher_preview: Vec::new(),
             truncation_menu: None,
+            saved_filter_editor: SavedFilterEditor::default(),
             keys: SettingsKeys::InTheTabs,
             about: AboutTab::default(),
         }
@@ -333,6 +337,7 @@ impl State {
     pub(crate) fn show_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_window.tab = tab;
         self.settings_window.capture = Capture::Idle;
+        self.settings_window.saved_filter_editor.camera_open = false;
         self.reset_ingest_form();
         self.refresh_the_switcher_preview();
     }
