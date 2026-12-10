@@ -3,6 +3,7 @@ pub mod known_hosts;
 
 mod destination;
 mod error;
+mod fingerprint;
 mod ftp;
 mod identity;
 mod job;
