@@ -127,6 +127,8 @@ impl XmlElement {
     }
 }
 
+const MAXIMUM_ELEMENT_DEPTH: usize = 256;
+
 pub fn parse_document(text: &str) -> Result<XmlElement> {
     let mut reader = Reader::from_str(text);
     let mut scopes: Vec<HashMap<String, String>> = Vec::new();
@@ -139,6 +141,7 @@ pub fn parse_document(text: &str) -> Result<XmlElement> {
             .map_err(|failure| MetaError::XmpParse(failure.to_string()))?;
         match event {
             Event::Start(start) => {
+                reject_nesting_beyond_limit(stack.len())?;
                 scopes.push(namespace_scope_of(&start));
                 stack.push(element_from_start(&start, &scopes));
             }
@@ -173,6 +176,15 @@ pub fn parse_document(text: &str) -> Result<XmlElement> {
     }
 
     root.ok_or_else(|| MetaError::XmpParse("no root element".to_owned()))
+}
+
+fn reject_nesting_beyond_limit(open_elements: usize) -> Result<()> {
+    if open_elements >= MAXIMUM_ELEMENT_DEPTH {
+        return Err(MetaError::XmpNestedTooDeeply {
+            limit: MAXIMUM_ELEMENT_DEPTH,
+        });
+    }
+    Ok(())
 }
 
 fn attach_element(stack: &mut [XmlElement], root: &mut Option<XmlElement>, element: XmlElement) {
@@ -404,6 +416,22 @@ mod tests {
             parse_document(&serialize_document(&document)).unwrap(),
             document
         );
+    }
+
+    #[test]
+    fn rejects_documents_nested_beyond_the_depth_limit_without_overflowing_the_stack() {
+        let levels = 100_000;
+        let document = format!("{}{}", "<a>".repeat(levels), "</a>".repeat(levels));
+        let failure = parse_document(&document).unwrap_err();
+        assert!(matches!(failure, MetaError::XmpNestedTooDeeply { .. }));
+    }
+
+    #[test]
+    fn parses_documents_nested_exactly_to_the_depth_limit() {
+        let levels = MAXIMUM_ELEMENT_DEPTH;
+        let document = format!("{}{}", "<a>".repeat(levels), "</a>".repeat(levels));
+        let parsed = parse_document(&document).unwrap();
+        assert_eq!(parsed.local, "a");
     }
 
     #[test]
