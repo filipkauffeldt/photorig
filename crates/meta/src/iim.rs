@@ -353,33 +353,53 @@ fn remember_iim_date(fields: &mut MetadataFields, date: &str) {
 }
 
 fn remember_iim_time(fields: &mut MetadataFields, time: &str) {
-    let Some(existing) = fields.date_created.clone() else {
+    let Some(date) = fields
+        .date_created
+        .as_deref()
+        .and_then(|created| created.get(..10))
+    else {
         return;
     };
-    if existing.len() < 10 {
+    let Some(iso_time) = iso_time_from_iim_time(time) else {
         return;
+    };
+    let date_with_time = format!("{date}T{iso_time}");
+    fields.date_created = Some(date_with_time);
+}
+
+fn iso_time_from_iim_time(time: &str) -> Option<String> {
+    if !time.is_ascii() {
+        return None;
     }
-    let digits: String = time.chars().filter(|c| c.is_ascii_digit()).collect();
-    if digits.len() < 6 {
-        return;
+    let (clock, zone) = match time.find(['+', '-']) {
+        Some(zone_start) => time.split_at(zone_start),
+        None => (time, ""),
+    };
+    let clock_digits: String = clock.chars().filter(char::is_ascii_digit).collect();
+    if clock_digits.len() < 6 {
+        return None;
     }
-    let mut iso_time = format!("{}:{}:{}", &digits[0..2], &digits[2..4], &digits[4..6]);
-    if let Some(zone_position) = time[6..].find(['+', '-']) {
-        let zone_digits: String = time[6 + zone_position + 1..]
-            .chars()
-            .filter(|c| c.is_ascii_digit())
-            .take(4)
-            .collect();
-        if zone_digits.len() == 4 {
-            iso_time.push_str(&format!(
-                "{}{}:{}",
-                &time[6 + zone_position..7 + zone_position],
-                &zone_digits[0..2],
-                &zone_digits[2..4]
-            ));
-        }
+    let clock_time = format!(
+        "{}:{}:{}",
+        &clock_digits[0..2],
+        &clock_digits[2..4],
+        &clock_digits[4..6]
+    );
+    let iso_zone = iso_zone_from_iim_zone(zone).unwrap_or_default();
+    Some(format!("{clock_time}{iso_zone}"))
+}
+
+fn iso_zone_from_iim_zone(zone: &str) -> Option<String> {
+    let sign = zone.chars().next()?;
+    let zone_digits: String = zone.chars().filter(char::is_ascii_digit).take(4).collect();
+    if zone_digits.len() < 4 {
+        return None;
     }
-    fields.date_created = Some(format!("{}T{iso_time}", &existing[..10]));
+    Some(format!(
+        "{sign}{}:{}",
+        &zone_digits[0..2],
+        &zone_digits[2..4]
+    ))
 }
 
 pub fn parse_datasets(block: &[u8]) -> Result<Vec<(u8, u8, Vec<u8>)>> {
@@ -623,6 +643,38 @@ mod tests {
         block.extend_from_slice(&latin1);
         let decoded = decode_iim(&block).unwrap();
         assert_eq!(decoded.keywords, ["ÅMÅL"]);
+    }
+
+    #[test]
+    fn a_time_created_with_a_non_ascii_byte_is_ignored_and_the_date_is_kept() {
+        let mut block = dataset(2, b"20261027", 55);
+        block.extend_from_slice(&dataset(2, b"20150\x80+0100", 60));
+        let decoded = decode_iim(&block).unwrap();
+        assert_eq!(decoded.date_created.as_deref(), Some("2026-10-27"));
+    }
+
+    #[test]
+    fn a_time_created_with_a_non_ascii_zone_is_ignored_and_the_date_is_kept() {
+        let mut block = dataset(2, b"20261027", 55);
+        block.extend_from_slice(&dataset(2, "201500\u{b1}0100".as_bytes(), 60));
+        let decoded = decode_iim(&block).unwrap();
+        assert_eq!(decoded.date_created.as_deref(), Some("2026-10-27"));
+    }
+
+    #[test]
+    fn a_time_created_without_a_zone_is_added_to_the_date() {
+        let mut block = dataset(2, b"20261027", 55);
+        block.extend_from_slice(&dataset(2, b"201504", 60));
+        let decoded = decode_iim(&block).unwrap();
+        assert_eq!(decoded.date_created.as_deref(), Some("2026-10-27T20:15:04"));
+    }
+
+    #[test]
+    fn a_time_created_with_an_incomplete_zone_keeps_the_time_without_a_zone() {
+        let mut block = dataset(2, b"20261027", 55);
+        block.extend_from_slice(&dataset(2, b"201504+01", 60));
+        let decoded = decode_iim(&block).unwrap();
+        assert_eq!(decoded.date_created.as_deref(), Some("2026-10-27T20:15:04"));
     }
 
     #[test]
