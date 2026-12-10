@@ -189,7 +189,7 @@ fn option_cell(key: &str, content: El, checked: bool, name: &str, count: usize) 
         .hover_fill(colors().raised)
 }
 
-fn label_mark(option: LabelOption) -> El {
+pub(super) fn label_mark(option: LabelOption) -> El {
     match option {
         LabelOption::Label(label) => label_dot(label),
         LabelOption::NoLabel => el()
@@ -199,7 +199,7 @@ fn label_mark(option: LabelOption) -> El {
     }
 }
 
-fn label_key_and_name(option: LabelOption) -> (&'static str, &'static str) {
+pub(super) fn label_key_and_name(option: LabelOption) -> (&'static str, &'static str) {
     match option {
         LabelOption::Label(ColorLabel::Red) => ("filter-red", "Red"),
         LabelOption::Label(ColorLabel::Yellow) => ("filter-yellow", "Yellow"),

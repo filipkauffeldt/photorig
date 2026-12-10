@@ -40,6 +40,8 @@ fn print_recount(harness: &Harness) {
             &state.placeholders,
             &state.filter,
             &state.metadata,
+            &state.uploads,
+            &state.settings.saved_filters,
         );
         times.push(milliseconds(started.elapsed()));
         std::hint::black_box(counts);

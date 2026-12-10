@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use photorig_core::ImageRecord;
 
 use super::mark_filter::{LabelOption, MOST_STARS};
-use super::{Filter, Placeholders, State};
+use super::{Filter, Placeholders, State, Uploads};
 use crate::metadata::EditedPhotos;
+use crate::saved_filters::SavedFilter;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LibraryCounts {
@@ -15,6 +16,7 @@ pub(crate) struct LibraryCounts {
     pub(crate) by_label: [usize; LabelOption::ALL.len()],
     pub(crate) tagged: usize,
     pub(crate) by_camera: BTreeMap<String, usize>,
+    pub(crate) by_saved_filter: Vec<usize>,
     pub(crate) by_folder: HashMap<PathBuf, usize>,
 }
 
@@ -24,18 +26,32 @@ impl LibraryCounts {
         placeholders: &Placeholders,
         filter: &Filter,
         metadata: &EditedPhotos,
+        uploads: &Uploads,
+        saved_filters: &[SavedFilter],
     ) -> Self {
-        let mut counts = Self::default();
+        let compiled_saved: Vec<Filter> =
+            saved_filters.iter().map(SavedFilter::to_filter).collect();
+        let mut counts = Self {
+            by_saved_filter: vec![0; compiled_saved.len()],
+            ..Self::default()
+        };
         for (index, record) in records.iter().enumerate() {
             counts.tagged += usize::from(record.tagged);
             if let Some(model) = &record.camera.model {
                 counts.count_camera(model);
             }
-            if !placeholders.is_withdrawn(index) && filter.is_in_scope(record, metadata) {
-                counts.in_scope += 1;
-                counts.tagged_in_scope += usize::from(record.tagged);
-                counts.by_stars[usize::from(record.rating.0).min(MOST_STARS)] += 1;
-                counts.by_label[LabelOption::of(record.label).position()] += 1;
+            if !placeholders.is_withdrawn(index) {
+                for (slot, saved) in counts.by_saved_filter.iter_mut().zip(&compiled_saved) {
+                    if saved.matches(record, metadata, uploads) {
+                        *slot += 1;
+                    }
+                }
+                if filter.is_in_scope(record, metadata, uploads) {
+                    counts.in_scope += 1;
+                    counts.tagged_in_scope += usize::from(record.tagged);
+                    counts.by_stars[usize::from(record.rating.0).min(MOST_STARS)] += 1;
+                    counts.by_label[LabelOption::of(record.label).position()] += 1;
+                }
             }
         }
         counts
@@ -86,6 +102,8 @@ impl State {
             &self.placeholders,
             &self.filter,
             &self.metadata,
+            &self.uploads,
+            &self.settings.saved_filters,
         );
         self.counts = match self.folder.is_several() {
             true => counts.count_by_folder(&self.records, &self.placeholders),
@@ -116,12 +134,15 @@ mod tests {
             camera: Some("NIKON D5".into()),
             ..Filter::default()
         };
+        let saved = [SavedFilter::from_filter("D5".to_owned(), &only_d5)];
 
         let counts = LibraryCounts::of(
             &records,
             &Placeholders::default(),
             &only_d5,
             &EditedPhotos::new(MemoryStore::default()),
+            &Uploads::new(),
+            &saved,
         );
 
         assert_eq!((counts.in_scope, counts.tagged_in_scope), (1, 1));
@@ -131,5 +152,6 @@ mod tests {
         assert_eq!(counts.tagged, 1);
         assert_eq!(counts.by_camera["NIKON D5"], 1);
         assert_eq!(counts.by_camera["NIKON Z 6"], 1);
+        assert_eq!(counts.by_saved_filter, [1]);
     }
 }

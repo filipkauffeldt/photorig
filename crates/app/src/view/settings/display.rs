@@ -3,7 +3,7 @@ use rune_kit::{Menu, MenuItem, Placement, Select, SelectAppearance};
 
 use super::super::metadata::info_preview;
 use super::super::name_cut::cut_to;
-use super::{setting_row_with_label_width, switcher};
+use super::{setting_row_with_label_width, sidebar, switcher};
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
@@ -34,6 +34,7 @@ pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
             truncation_choice(state, NameKind::Folder, popups),
         ))
         .child(switcher::switcher_section(state))
+        .child(sidebar::sidebar_section(state, popups))
         .child(info_section(state))
 }
 
@@ -81,7 +82,7 @@ fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
     ringed_while_closed(choice, state.settings_window.multiple_folders_open)
 }
 
-fn ringed_while_closed(trigger: El, open: bool) -> El {
+pub(super) fn ringed_while_closed(trigger: El, open: bool) -> El {
     match open {
         true => trigger,
         false => ringed(trigger),

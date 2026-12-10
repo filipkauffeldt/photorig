@@ -37,8 +37,19 @@ impl State {
         for notice in notices {
             self.apply_upload_notice(notice, transaction);
         }
+        if changed {
+            self.refresh_after_upload_change(transaction);
+        }
         self.save_the_upload_queue();
         changed
+    }
+
+    fn refresh_after_upload_change(&mut self, transaction: &mut Tx) {
+        if self.filter.filters_sent() {
+            self.refresh_order(transaction);
+        } else if !self.settings.saved_filters.is_empty() {
+            self.refresh_counts();
+        }
     }
 
     fn apply_upload_notice(&mut self, notice: WorkNotice, transaction: &mut Tx) {

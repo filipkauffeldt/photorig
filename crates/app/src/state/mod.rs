@@ -53,6 +53,7 @@ mod refresh;
 mod resize_choice;
 mod rotation;
 mod running_scans;
+mod saved_filters;
 mod saved_folder_views;
 mod search;
 mod selection;
@@ -126,7 +127,10 @@ use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
-pub(crate) use mark_filter::{LabelOption, MOST_STARS, MarkFilter, TagOption};
+pub(crate) use mark_filter::{
+    CheckGroup, LABEL_OPTIONS, LabelOption, MOST_STARS, MarkFilter, STAR_OPTIONS, TAG_OPTIONS,
+    TagOption,
+};
 pub(crate) use metadata_commands::CopiedMetadata;
 use missing_folders::FolderPresenceChecks;
 pub(crate) use order::{GridSection, Order, compare_in_sort_order};
@@ -140,6 +144,7 @@ pub(crate) use problem_details::ProblemSource;
 pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
+pub(crate) use saved_filters::SavedFilterEditor;
 use saved_folder_views::SavingSchedule;
 pub(crate) use search::Search;
 pub(crate) use selection::Selection;
@@ -598,6 +603,7 @@ impl State {
             &self.placeholders,
             &self.filter,
             &self.metadata,
+            &self.uploads,
             self.settings.general.sort,
             &self.folder_ranks(),
         )

@@ -6,6 +6,7 @@ mod general;
 mod ingest;
 mod keyboard;
 mod metadata;
+mod sidebar;
 mod switcher;
 mod updates;
 mod upload;

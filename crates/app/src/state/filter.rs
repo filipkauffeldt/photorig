@@ -1,25 +1,39 @@
 use std::borrow::Cow;
 
 use photorig_core::ImageRecord;
-use rune::Tx;
+use rune::{TextEdit, Tx};
 
-use super::{MarkFilter, State};
+use super::{MarkFilter, Search, State, Uploads};
 use crate::metadata::EditedPhotos;
+use crate::saved_filters::SentFilter;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Filter {
     pub(crate) marks: MarkFilter,
+    pub(crate) sent: SentFilter,
     pub(crate) camera: Option<String>,
     pub(crate) search_text: String,
 }
 
 impl Filter {
-    pub(crate) fn matches(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
-        self.is_in_scope(record, metadata) && self.marks.shows(record)
+    pub(crate) fn matches(
+        &self,
+        record: &ImageRecord,
+        metadata: &EditedPhotos,
+        uploads: &Uploads,
+    ) -> bool {
+        self.is_in_scope(record, metadata, uploads) && self.marks.shows(record)
     }
 
-    pub(crate) fn is_in_scope(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
-        self.is_from_chosen_camera(record) && self.matches_search(record, metadata)
+    pub(crate) fn is_in_scope(
+        &self,
+        record: &ImageRecord,
+        metadata: &EditedPhotos,
+        uploads: &Uploads,
+    ) -> bool {
+        self.is_from_chosen_camera(record)
+            && self.matches_search(record, metadata)
+            && self.sent.matches(uploads.mark_of(&record.path))
     }
 
     pub(crate) fn searches(&self) -> bool {
@@ -30,8 +44,19 @@ impl Filter {
         self.marks.hides_something()
     }
 
+    pub(crate) fn filters_sent(&self) -> bool {
+        !self.sent.is_any()
+    }
+
     pub(crate) fn clear_mark_filters(&mut self) {
         self.marks = MarkFilter::default();
+    }
+
+    pub(crate) fn same_effect(&self, other: &Self) -> bool {
+        self.marks.same_effect(&other.marks)
+            && self.sent == other.sent
+            && self.camera == other.camera
+            && self.search_text == other.search_text
     }
 
     pub(crate) fn toggle_camera(&mut self, camera: &str) {
@@ -75,6 +100,38 @@ impl State {
         change(&mut self.filter.marks);
         self.refresh_order(transaction);
     }
+
+    pub(crate) fn apply_saved_filter(&mut self, position: usize, transaction: &mut Tx) {
+        let Some(saved) = self.settings.saved_filters.get(position) else {
+            return;
+        };
+        self.filter = match saved.matches_active(&self.filter) {
+            true => Filter::default(),
+            false => saved.to_filter(),
+        };
+        self.sync_search_field_with_filter(transaction);
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn clear_sent_filter(&mut self, transaction: &mut Tx) {
+        self.filter.sent = SentFilter::Any;
+        self.refresh_order(transaction);
+    }
+
+    fn sync_search_field_with_filter(&mut self, transaction: &mut Tx) {
+        match self.filter.searches() {
+            true => {
+                self.search = Search {
+                    open: true,
+                    edit: TextEdit::new(&self.filter.search_text),
+                };
+            }
+            false => {
+                self.search = Search::default();
+                transaction.blur();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +140,7 @@ mod tests {
     use photorig_core::ImageId;
 
     use crate::metadata::MemoryStore;
+    use crate::state::UploadMark;
     use crate::state::tests::record_named;
 
     #[test]
@@ -93,14 +151,16 @@ mod tests {
         };
 
         let metadata = EditedPhotos::new(MemoryStore::default());
+        let uploads = Uploads::new();
 
-        assert!(filter.matches(&record_named("DSC_1234.NEF"), &metadata));
-        assert!(!filter.matches(&record_named("DSC_2234.NEF"), &metadata));
+        assert!(filter.matches(&record_named("DSC_1234.NEF"), &metadata, &uploads));
+        assert!(!filter.matches(&record_named("DSC_2234.NEF"), &metadata, &uploads));
     }
 
     #[test]
     fn searches_the_caption_and_keywords_of_open_and_scanned_photos() {
         let mut metadata = EditedPhotos::new(MemoryStore::default());
+        let uploads = Uploads::new();
         let mut captioned = record_named("a.NEF");
         captioned.id = ImageId(1);
         metadata.open(captioned.id, &captioned.path, None).unwrap();
@@ -124,9 +184,41 @@ mod tests {
             ..Filter::default()
         };
 
-        assert!(by_caption.matches(&captioned, &metadata));
-        assert!(!by_caption.matches(&keyworded, &metadata));
-        assert!(by_keyword.matches(&keyworded, &metadata));
-        assert!(!by_keyword.matches(&captioned, &metadata));
+        assert!(by_caption.matches(&captioned, &metadata, &uploads));
+        assert!(!by_caption.matches(&keyworded, &metadata, &uploads));
+        assert!(by_keyword.matches(&keyworded, &metadata, &uploads));
+        assert!(!by_keyword.matches(&captioned, &metadata, &uploads));
+    }
+
+    #[test]
+    fn filters_photos_by_sent_status() {
+        let metadata = EditedPhotos::new(MemoryStore::default());
+        let mut uploads = Uploads::new();
+        let sent_photo = record_named("sent.NEF");
+        let failed_photo = record_named("failed.NEF");
+        let unsent_photo = record_named("unsent.NEF");
+        uploads.set_mark(sent_photo.path.clone(), UploadMark::Sent);
+        uploads.set_mark(failed_photo.path.clone(), UploadMark::Failed);
+
+        let sent_only = Filter {
+            sent: SentFilter::Sent,
+            ..Filter::default()
+        };
+        let unsent_only = Filter {
+            sent: SentFilter::Unsent,
+            ..Filter::default()
+        };
+        let failed_only = Filter {
+            sent: SentFilter::Failed,
+            ..Filter::default()
+        };
+
+        assert!(sent_only.matches(&sent_photo, &metadata, &uploads));
+        assert!(!sent_only.matches(&unsent_photo, &metadata, &uploads));
+        assert!(unsent_only.matches(&unsent_photo, &metadata, &uploads));
+        assert!(unsent_only.matches(&failed_photo, &metadata, &uploads));
+        assert!(!unsent_only.matches(&sent_photo, &metadata, &uploads));
+        assert!(failed_only.matches(&failed_photo, &metadata, &uploads));
+        assert!(!failed_only.matches(&sent_photo, &metadata, &uploads));
     }
 }

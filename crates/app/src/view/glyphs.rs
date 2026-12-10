@@ -59,3 +59,9 @@ pub(super) static STACKED_FOLDERS: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M1.5 13.5V5.5H5L7 7.5H12.5V13.5H1.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/><path d="M3.5 5.5V2.5H6.5L8.5 4.5H14.5V11.5H12.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
 };
+
+pub(super) static FILTER: Icon = Icon {
+    name: "filter",
+    view: 16.0,
+    body: r#"<path d="M2.5 3.5H13.5L9.4 8.3V12.2L6.6 13.5V8.3L2.5 3.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};

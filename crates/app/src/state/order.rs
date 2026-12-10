@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDateTime;
 use photorig_core::{ColorLabel, ImageRecord};
 
-use super::{Filter, Placeholders};
+use super::{Filter, Placeholders, Uploads};
 use crate::metadata::EditedPhotos;
 use crate::settings::SortOrder;
 
@@ -71,12 +71,14 @@ impl Order {
         placeholders: &Placeholders,
         filter: &Filter,
         metadata: &EditedPhotos,
+        uploads: &Uploads,
         sort: SortOrder,
         folders: &FolderRanks,
     ) -> Self {
         let mut grid: Vec<usize> = (0..records.len())
             .filter(|&index| {
-                !placeholders.is_withdrawn(index) && filter.matches(&records[index], metadata)
+                !placeholders.is_withdrawn(index)
+                    && filter.matches(&records[index], metadata, uploads)
             })
             .collect();
         let ranks = folders.ranks_of(records);
@@ -376,6 +378,7 @@ mod tests {
             &Placeholders::default(),
             &everything,
             &no_metadata(),
+            &Uploads::new(),
             SortOrder::CaptureTime,
             &FolderRanks::default(),
         );
@@ -384,6 +387,7 @@ mod tests {
             &Placeholders::default(),
             &everything,
             &no_metadata(),
+            &Uploads::new(),
             SortOrder::Filename,
             &FolderRanks::default(),
         );
@@ -398,6 +402,7 @@ mod tests {
             &Placeholders::default(),
             &Filter::default(),
             &no_metadata(),
+            &Uploads::new(),
             sort,
             &FolderRanks::default(),
         )
@@ -482,6 +487,7 @@ mod tests {
             &Placeholders::default(),
             &Filter::default(),
             &no_metadata(),
+            &Uploads::new(),
             sort,
             folders,
         )
@@ -573,6 +579,7 @@ mod tests {
             &Placeholders::default(),
             &Filter::default(),
             &no_metadata(),
+            &Uploads::new(),
             SortOrder::Filename,
             &FolderRanks::default(),
         );
@@ -587,6 +594,7 @@ mod tests {
             &Placeholders::default(),
             &tagged,
             &no_metadata(),
+            &Uploads::new(),
             SortOrder::Filename,
             &FolderRanks::default(),
         );

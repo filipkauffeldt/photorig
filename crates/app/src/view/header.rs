@@ -90,6 +90,7 @@ fn title_area(state: &State) -> El {
         .clip_rounded(0.0)
         .child(title)
         .child(spacer())
+        .children(sent_filter(state))
         .children(camera_filter(state))
 }
 
@@ -261,6 +262,19 @@ pub(super) fn pill(label: &str, count: Option<usize>, active: bool) -> Button {
                         .color(colors().dim)
                 }))
         })
+}
+
+fn sent_filter(state: &State) -> Option<El> {
+    if !state.filter.filters_sent() {
+        return None;
+    }
+    let chip = removable_pill(state.filter.sent.name())
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.clear_sent_filter(transaction);
+        })
+        .build(kit());
+    Some(chip.key("filter-sent").shrink())
 }
 
 fn camera_filter(state: &State) -> Option<El> {
