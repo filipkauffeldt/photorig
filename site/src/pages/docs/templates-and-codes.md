@@ -27,11 +27,41 @@ Each field in a template has an apply mode controlling how it interacts with exi
 | Fill empty | Writes the value only when the field is currently empty. |
 | Append | Appends to existing text, or merges into list fields like Keywords without duplicating entries. |
 
-Templates can also optionally set a star rating, color label, or tag mark, and can contain variables and code replacement tokens that expand when the template is applied.
+Templates can also optionally set a star rating, color label, or tag mark, and can contain [variables](/docs/variables) and code replacement tokens that expand when the template is applied.
 
 ### Caption start rules
 
-In **Settings → Metadata → Caption start**, you can add **Text** or **Pattern** rules that match standard datelines or boilerplate prefixes at the start of a caption. When you focus the caption box (<kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="I" data-mac="I">I</kbd>), PhotoRig places the cursor right after the matched prefix so you can start typing immediately.
+When you focus the caption box (<kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="I" data-mac="I">I</kbd>) or step into the next photo's caption (<kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="→" data-mac="→">→</kbd>), PhotoRig skips matching prefixes at the start of the caption and places the cursor after them.
+
+Add and edit rules in **Settings → Metadata → Caption start**. Each rule is either **Text** or **Pattern**.
+
+| Kind | Behavior |
+| --- | --- |
+| Text | Matches exact, case-sensitive literal text at the start of the caption. Special characters match literally. |
+| Pattern | Matches a regular expression (Rust `regex` syntax) anchored to the start of the caption. You do not need to write `^`, and multiline flags like `(?m)^` still only match at the start. |
+
+PhotoRig ships with one default **Pattern** rule:
+
+```text
+\d{6}(\d{2})?
+```
+
+In this regex, `\d{6}` matches six consecutive digits (such as `261201`), and `(\d{2})?` matches two optional extra digits so eight-digit dates (such as `20261201`) also match. PhotoRig skips any spaces, tabs, or line breaks after the match. For `20261201 Fans arrive`, the cursor lands right before `Fans`.
+
+A few matching rules keep prefixes from matching mid-word:
+
+- A match only counts when whitespace or the end of the caption follows it, unless the rule ends with whitespace, punctuation, or a symbol. A **Text** rule for `EXCLUSIVE` skips the prefix in `EXCLUSIVE Fans` (landing the cursor before `Fans`), but does not match `EXCLUSIVELY` or `EXCLUSIVE: Fans`. A rule for `EXCLUSIVE:` skips the prefix in both `EXCLUSIVE: Fans` and `EXCLUSIVE:Fans`, landing the cursor before `Fans` in each.
+- Rules stack in any order and repeat until nothing else matches. With both `\d{6}(\d{2})?` and `EXCLUSIVE:`, both `20261201 EXCLUSIVE: Fans` and `EXCLUSIVE: 20261201 Fans` place the cursor before `Fans`.
+- When several rules match at the same spot, the longest match wins regardless of row order.
+- Settings shows a live preview of where the cursor lands on the current photo's caption. If a regex pattern is invalid, PhotoRig flags that row and skips it while running the remaining rules.
+
+| Kind | Value | Skips |
+| --- | --- | --- |
+| Pattern | `\d{6}(\d{2})?` | `261201 ` or `20261201 ` |
+| Pattern | `\d{4}-\d{2}-\d{2}` | ISO dates like `2026-12-01 ` |
+| Text | `EXCLUSIVE:` | Exact `EXCLUSIVE:` prefix |
+| Pattern | `(?i)(exclusive\|embargo):` | Case-insensitive `EXCLUSIVE:` or `Embargo:` |
+| Pattern | `[A-ZÅÄÖ ,]+ -` | Wire datelines like `STOCKHOLM, SWEDEN - ` |
 
 ## Code replacements
 
@@ -58,10 +88,14 @@ Open **Settings → Metadata** and click **Add** next to **Code files** to attac
 
 ### Expanding codes
 
-Wrap a code in the delimiter (`=` by default) while typing in any metadata field:
+Wrap a code in the delimiter (`=` by default) while typing in a metadata field:
 
 - `=23=` expands to the first replacement column: `Jane Doe (23)`
 - `=23#2=` selects the second replacement column: `Jane Doe`
 - `=23#3=` selects the third replacement column: `#23 Jane Doe`
 
-Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> to expand codes in the active field, or press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> to open the code replacements viewer and inspect loaded entries.
+In the **Caption** field, known codes expand as soon as you type the closing `=`. Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd> right after an expansion to remove the replacement and collapse any doubled space.
+
+In any metadata field, press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> or leave the field to expand codes and [variables](/docs/variables). Codes expand before variables, so a replacement can contain `{variable}` tokens. PhotoRig leaves unresolved codes or variables in place and lists them below the field.
+
+Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> to open the code replacements viewer and inspect loaded entries.
