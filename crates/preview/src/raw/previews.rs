@@ -15,6 +15,7 @@ const JPEG: u32 = 7;
 const BLACK_IS_ZERO: u32 = 1;
 const RGB: u32 = 2;
 const Y_CB_CR: u32 = 6;
+const BYTES_PER_RGB_PIXEL: u64 = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct JpegTags {
@@ -249,8 +250,16 @@ fn describes_single_strip_8_bit_rgb(
 }
 
 fn holds_all_its_pixels(source: &impl Source, preview: &Preview) -> bool {
-    let pixel_bytes = u64::from(preview.width) * u64::from(preview.height) * 3;
+    let Some(pixel_bytes) = rgb_pixel_byte_length(preview) else {
+        return false;
+    };
     pixel_bytes > 0
         && pixel_bytes <= preview.byte_length
         && source.contains(preview.file_offset, preview.byte_length)
+}
+
+fn rgb_pixel_byte_length(preview: &Preview) -> Option<u64> {
+    u64::from(preview.width)
+        .checked_mul(u64::from(preview.height))?
+        .checked_mul(BYTES_PER_RGB_PIXEL)
 }

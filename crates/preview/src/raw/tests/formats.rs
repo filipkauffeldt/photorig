@@ -6,6 +6,8 @@ const REDUCED_RESOLUTION: u32 = 1;
 const FULL_RESOLUTION: u32 = 0;
 const OLD_STYLE_JPEG: u16 = 6;
 const JPEG: u16 = 7;
+const UNCOMPRESSED: u16 = 1;
+const RGB: u16 = 2;
 const SEMANTIC_MASK_COMPRESSION: u16 = 34892;
 const COLOR_FILTER_ARRAY: u16 = 32803;
 const SEMANTIC_MASK: u16 = 52527;
@@ -108,6 +110,43 @@ fn reads_a_jpeg_preview_stored_as_a_strip_and_skips_lossless_sensor_data() {
         info.capture_time,
         Some(capture_time_on_fixture_day(18, 13, 16, 0))
     );
+}
+
+#[test]
+fn ignores_an_uncompressed_preview_whose_pixel_count_overflows() {
+    let mut writer = TiffWriter::new(Little);
+    let strip_offset = writer.append(&[7; 3]);
+    let main_ifd = writer.append_ifd(
+        vec![
+            (tag::IMAGE_WIDTH, TagValue::Long(vec![u32::MAX])),
+            (tag::IMAGE_HEIGHT, TagValue::Long(vec![u32::MAX])),
+            (tag::BITS_PER_SAMPLE, TagValue::Short(vec![8])),
+            (tag::COMPRESSION, TagValue::Short(vec![UNCOMPRESSED])),
+            (tag::PHOTOMETRIC, TagValue::Short(vec![RGB])),
+            (tag::SAMPLES_PER_PIXEL, TagValue::Short(vec![3])),
+            (tag::STRIP_OFFSETS, TagValue::Long(vec![strip_offset])),
+            (tag::STRIP_BYTE_COUNTS, TagValue::Long(vec![3])),
+        ],
+        0,
+    );
+
+    let info = RawInfo::from_bytes(&writer.finish(main_ifd)).unwrap();
+
+    assert!(info.previews.is_empty());
+}
+
+#[test]
+fn refuses_to_expand_an_uncompressed_preview_whose_pixel_count_overflows() {
+    let preview = Preview {
+        kind: PreviewKind::SubIfdPreview,
+        format: PreviewFormat::UncompressedRgb,
+        file_offset: 0,
+        byte_length: 0,
+        width: u32::MAX,
+        height: u32::MAX,
+    };
+
+    assert!(preview.decode(&[], Some(8)).is_err());
 }
 
 fn dng(byte_order: ByteOrder) -> Vec<u8> {
