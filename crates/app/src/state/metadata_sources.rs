@@ -94,7 +94,12 @@ impl State {
         for found in scanned {
             self.show_scanned_photo(found);
         }
-        if marks_arrived {
+        let saved_filter_searches = self
+            .settings
+            .saved_filters
+            .iter()
+            .any(|saved| !saved.search_text.is_empty());
+        if marks_arrived || (fields_read && saved_filter_searches) {
             self.counts_stale = true;
         }
         let marks_changed = self.counts_stale;

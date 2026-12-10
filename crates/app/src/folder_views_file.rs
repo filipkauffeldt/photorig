@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::saved_filters::SentFilter;
+
 const FORMAT_VERSION: u32 = 1;
 const BAD_EXTENSION: &str = "toml.bad";
 
@@ -77,6 +79,8 @@ pub(crate) struct SavedFolderView {
     pub(crate) stars: SavedChecks,
     #[serde(default)]
     pub(crate) labels: SavedChecks,
+    #[serde(default, skip_serializing_if = "SentFilter::is_any")]
+    pub(crate) sent: SentFilter,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) camera: Option<String>,
     #[serde(default)]
@@ -91,7 +95,7 @@ fn is_unset(path: &Path) -> bool {
     path.as_os_str().is_empty()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SavedChecks {
     pub(crate) enabled: bool,
     pub(crate) checked: Vec<bool>,

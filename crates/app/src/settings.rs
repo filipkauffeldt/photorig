@@ -12,6 +12,7 @@ use crate::folder_identity::{
 };
 use crate::info_rows::HiddenInfoRows;
 use crate::metadata::CaptionStartRules;
+use crate::saved_filters::SavedFilter;
 use crate::send::SendOptions;
 use crate::theme::size;
 
@@ -44,6 +45,8 @@ pub(crate) struct Settings {
     pub(crate) uploads: UploadPreferences,
     pub(crate) dialog_folders: DialogFolders,
     pub(crate) updates: UpdatePreferences,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) saved_filters: Vec<SavedFilter>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -393,6 +396,8 @@ pub(crate) struct General {
     pub(crate) folder_name_truncation: NameTruncation,
     pub(crate) folders_in_switcher: SwitcherLimit,
     pub(crate) hidden_info_rows: HiddenInfoRows,
+    pub(crate) show_cameras_in_sidebar: bool,
+    pub(crate) show_filters_in_sidebar: bool,
 }
 
 impl Default for General {
@@ -408,6 +413,8 @@ impl Default for General {
             folder_name_truncation: NameTruncation::Start,
             folders_in_switcher: SwitcherLimit::default(),
             hidden_info_rows: HiddenInfoRows::default(),
+            show_cameras_in_sidebar: true,
+            show_filters_in_sidebar: false,
         }
     }
 }

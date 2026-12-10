@@ -111,8 +111,16 @@ impl<const OPTIONS: usize> CheckGroup<OPTIONS> {
         !self.shows(option)
     }
 
-    fn hides_something(&self) -> bool {
+    pub(crate) fn hides_something(&self) -> bool {
         self.enabled && self.checked.iter().any(|&checked| !checked)
+    }
+
+    pub(crate) fn same_effect(&self, other: &Self) -> bool {
+        match (self.hides_something(), other.hides_something()) {
+            (false, false) => true,
+            (true, true) => self.checked == other.checked,
+            _ => false,
+        }
     }
 }
 
@@ -188,6 +196,12 @@ impl MarkFilter {
 
     pub(crate) fn is_label_checked(&self, option: LabelOption) -> bool {
         self.labels.is_checked(option.position())
+    }
+
+    pub(crate) fn same_effect(&self, other: &Self) -> bool {
+        self.tags.same_effect(&other.tags)
+            && self.stars.same_effect(&other.stars)
+            && self.labels.same_effect(&other.labels)
     }
 }
 

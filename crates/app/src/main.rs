@@ -40,6 +40,7 @@ mod options;
 mod problem;
 mod release_notes;
 mod sample;
+mod saved_filters;
 mod scenes;
 mod send;
 mod settings;
