@@ -1,0 +1,70 @@
+---
+layout: ../../layouts/Doc.astro
+title: Browsing and culling
+description: Open folders, switch views, compare frames side by side, and filter photos with tags, ratings, and color labels.
+---
+
+PhotoRig browses folders directly on disk with no catalog import. Open one or more folders to start culling.
+
+## Folders
+
+Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="O" data-mac="O">O</kbd> or click **+** next to **Folders** in the left sidebar. On Windows and Linux, you can select several folders at once and tick **Include subfolders** to also list every subfolder that contains photos, nested under its parent.
+
+Click a folder row to view it alone. Hold <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> and click folders to view several together, or <kbd data-windows="Shift" data-mac="⇧">Shift</kbd>-click to select a range. When two or more folders are listed, an **All** row appears at the top to show every open folder at once. In **Settings → Display**, choose whether multi-folder views appear **Mixed** or **Grouped by folder**.
+
+Folders behave like tabs. Closing a folder removes it from the sidebar without touching files on disk. Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="W" data-mac="W">W</kbd>, middle-click a row, click **✕**, or right-click a folder for **Remove from list** or **Remove with subfolders**.
+
+## Folder switcher
+
+Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> (or <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> backwards) to cycle through your recent folders and multi-folder views with thumbnail previews. Release <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd>, press <kbd data-windows="Enter" data-mac="↵">Enter</kbd>, or click a card to switch to it.
+
+While the switcher is open, press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="W" data-mac="W">W</kbd>, press <kbd data-windows="Delete" data-mac="⌫">Delete</kbd>, or click **✕** on any card other than the currently open view to hide it from the switcher without removing the folder from the sidebar. You can set how many views the switcher displays (2 to 10) in **Settings → Display → Switcher**.
+
+## Views and panels
+
+| View | Shortcut | Behavior |
+| --- | --- | --- |
+| Grid | <kbd data-windows="G" data-mac="G">G</kbd> | Uncropped thumbnail grid. Scale thumbnails with the footer slider, <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel, trackpad pinch, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="=" data-mac="=">=</kbd> / <kbd data-windows="-" data-mac="-">-</kbd>. |
+| Single | <kbd data-windows="E" data-mac="E">E</kbd> or <kbd data-windows="Enter" data-mac="↵">Enter</kbd> | Full-stage preview with a filmstrip below. Scroll the mouse wheel or use mouse Back and Forward buttons to move between photos. |
+| Compare | <kbd data-windows="V" data-mac="V">V</kbd> | Shows up to four selected photos side by side, or the current photo paired with its neighbor when only one is selected. Zoom and pan stay synchronized across panes. |
+
+Press <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> to hide or restore both sidebars. Toggle them individually with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (left) and <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (metadata). Drag the edge of either sidebar or the filmstrip to resize it, and double-click the handle to reset.
+
+### Zoom, focus point, crop, and voice memos
+
+Press <kbd data-windows="Z" data-mac="Z">Z</kbd> in Single or Compare view (or double-click in Single view) to toggle 100% zoom. In Compare view, double-clicking a pane opens that photo in Single view. Use <kbd data-windows="+" data-mac="+">+</kbd> and <kbd data-windows="-" data-mac="-">-</kbd> in either view, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel and pinch in Single view, to zoom up to 400%. Drag or trackpad-scroll to pan. Moving to the next photo keeps the current zoom level and position.
+
+On Nikon NEF files with AF point data, pressing <kbd data-windows="Z" data-mac="Z">Z</kbd> centers 100% zoom on the active focus point. Turn on the focus point overlay in **Settings → General → Show focus point**.
+
+When an XMP sidecar contains Lightroom or Camera Raw crop settings (`crs:`), PhotoRig previews the crop by default. Toggle this in **Settings → General → Show crop**.
+
+Photos with a matching camera `.wav` voice memo display a speaker icon. Press <kbd data-windows="P" data-mac="P">P</kbd> or click the play button in the **Memo** row of the metadata sidebar to listen while continuing to cull.
+
+## Tagging, ratings, and color labels
+
+Marks write immediately to XMP sidecars for RAW files and embed in JPEGs using Photo Mechanic conventions. Every mark supports undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
+
+| Action | Shortcut |
+| --- | --- |
+| Tag / Untag | <kbd data-windows="T" data-mac="T">T</kbd> |
+| Star rating (0 clears) | <kbd data-windows="0" data-mac="0">0</kbd> to <kbd data-windows="5" data-mac="5">5</kbd> |
+| Rate while typing in a metadata field | <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> + <kbd data-windows="0" data-mac="0">0</kbd> to <kbd data-windows="5" data-mac="5">5</kbd> |
+| Color label (Red, Yellow, Green, Blue, Purple) | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="1" data-mac="1">1</kbd> to <kbd data-windows="5" data-mac="5">5</kbd> |
+| Clear color label | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="0" data-mac="0">0</kbd> |
+| Rotate left / right | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="←" data-mac="←">←</kbd> / <kbd data-windows="→" data-mac="→">→</kbd> |
+
+Turn on **Auto-advance** in the footer or in **Settings → General → Auto-advance** to step to the next photo automatically after tagging, rating, or labeling a single photo.
+
+## Filtering, sorting, and search
+
+The header filter bar has three groups: **Tags**, **Stars** (0 to 5), and **Color labels** (including unlabelled). PhotoRig shows photos that match the checked options across all active groups. Click a group's icon to disable that group temporarily without losing its checkboxes.
+
+Quick filter shortcuts:
+
+- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="T" data-mac="T">T</kbd> shows tagged photos only
+- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="R" data-mac="R">R</kbd> shows rated photos only
+- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> turns all mark filters off
+
+Click any camera model under **Cameras** in the left sidebar to filter to that body, and click again to clear. Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="F" data-mac="F">F</kbd> to filter the view by filename, caption, or keywords (case-insensitive).
+
+Change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) from the header sort menu or **Settings → General**.
