@@ -429,6 +429,16 @@ fn write_generated_file(directory: &Path, name: &str, size: usize) -> PathBuf {
     target
 }
 
+fn assert_no_part_files_in(directory: &Path) {
+    let leftovers: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".part"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover part files: {leftovers:?}");
+}
+
 #[test]
 fn uploads_a_file_through_a_part_name_then_a_rename() {
     let temp = tempfile::tempdir().unwrap();
@@ -452,8 +462,7 @@ fn uploads_a_file_through_a_part_name_then_a_rename() {
         .join("incoming")
         .join(source.file_name().unwrap());
     assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
-    let leftover_part = format!("{}.part", source.file_name().unwrap().to_string_lossy());
-    assert!(!temp.path().join("incoming").join(leftover_part).exists());
+    assert_no_part_files_in(&temp.path().join("incoming"));
 }
 
 #[test]
@@ -820,7 +829,7 @@ fn skips_a_file_the_server_already_has_without_sending_it() {
         std::fs::read(temp.path().join("incoming/photo.jpg")).unwrap(),
         b"old"
     );
-    assert!(!temp.path().join("incoming/photo.jpg.part").exists());
+    assert_no_part_files_in(&temp.path().join("incoming"));
 }
 
 #[test]

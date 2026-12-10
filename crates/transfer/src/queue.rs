@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::fingerprint::SourceFingerprint;
 use crate::job::{JobId, UploadEvent, UploadJob};
 use crate::placement::{Placement, choose_placement};
 use crate::transport::{Transport, connect_transport};
@@ -149,6 +150,7 @@ struct JobEntry {
     job: UploadJob,
     file_name: String,
     destination_key: String,
+    remote_target_key: String,
     state: JobState,
 }
 
@@ -157,6 +159,7 @@ struct Dispatcher {
     entries: HashMap<JobId, JobEntry>,
     pending: VecDeque<JobId>,
     running_counts: HashMap<String, usize>,
+    running_remote_targets: HashSet<String>,
     cancel_flags: HashMap<JobId, Arc<AtomicBool>>,
     worker_threads: Vec<JoinHandle<()>>,
     events: Sender<UploadEvent>,
@@ -175,6 +178,7 @@ fn dispatch_commands(
         entries: HashMap::new(),
         pending: VecDeque::new(),
         running_counts: HashMap::new(),
+        running_remote_targets: HashSet::new(),
         cancel_flags: HashMap::new(),
         worker_threads: Vec::new(),
         events,
@@ -281,31 +285,37 @@ impl Dispatcher {
         if let Some(running) = self.running_counts.get_mut(&entry.destination_key) {
             *running = running.saturating_sub(1);
         }
+        self.running_remote_targets.remove(&entry.remote_target_key);
     }
 
     fn start_ready_jobs(&mut self) {
-        let parallel_limit = self.options.parallel_uploads_per_destination;
         let mut index = 0;
         while index < self.pending.len() {
             let job_id = self.pending[index];
-            let destination_key = self
-                .entries
-                .get(&job_id)
-                .expect("a pending job has an entry")
-                .destination_key
-                .clone();
-            let running = self
-                .running_counts
-                .get(&destination_key)
-                .copied()
-                .unwrap_or(0);
-            if running < parallel_limit {
+            if self.can_start(job_id) {
                 self.pending.remove(index);
                 self.spawn_worker(job_id);
             } else {
                 index += 1;
             }
         }
+    }
+
+    fn can_start(&self, job_id: JobId) -> bool {
+        let entry = self
+            .entries
+            .get(&job_id)
+            .expect("a pending job has an entry");
+        let running = self
+            .running_counts
+            .get(&entry.destination_key)
+            .copied()
+            .unwrap_or(0);
+        let under_parallel_limit = running < self.options.parallel_uploads_per_destination;
+        let remote_name_is_free = !self
+            .running_remote_targets
+            .contains(&entry.remote_target_key);
+        under_parallel_limit && remote_name_is_free
     }
 
     fn spawn_worker(&mut self, job_id: JobId) {
@@ -317,9 +327,11 @@ impl Dispatcher {
         let job = entry.job.clone();
         let file_name = entry.file_name.clone();
         let destination_key = entry.destination_key.clone();
+        let remote_target_key = entry.remote_target_key.clone();
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.cancel_flags.insert(job_id, cancel_flag.clone());
         *self.running_counts.entry(destination_key).or_insert(0) += 1;
+        self.running_remote_targets.insert(remote_target_key);
         let events = self.events.clone();
         let options = self.options.clone();
         let completions = self.completions.clone();
@@ -363,12 +375,24 @@ fn entry_for(job: UploadJob, state: JobState) -> JobEntry {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| job.local_path.display().to_string());
     let destination_key = job.destination.connection_key();
+    let remote_target_key = remote_target_key_of(&job, &file_name);
     JobEntry {
         job,
         file_name,
         destination_key,
+        remote_target_key,
         state,
     }
+}
+
+fn remote_target_key_of(job: &UploadJob, local_file_name: &str) -> String {
+    let wanted_file_name = job.remote_file_name.as_deref().unwrap_or(local_file_name);
+    format!(
+        "{}|{}|{}",
+        job.destination.connection_key(),
+        job.destination.remote_directory.trim_end_matches('/'),
+        wanted_file_name
+    )
 }
 
 fn run_upload(
@@ -444,6 +468,7 @@ fn upload_with_retries(
             })?;
     let total_bytes = source_metadata.len();
     let wanted_file_name = remote_file_name_of(&job.local_path, job.remote_file_name.as_deref())?;
+    let source_fingerprint = SourceFingerprint::of_content(&source)?;
     let mut progress = ProgressReporter {
         job_id,
         events: events.clone(),
@@ -457,6 +482,7 @@ fn upload_with_retries(
         let attempt_input = AttemptInput {
             job,
             wanted_file_name: &wanted_file_name,
+            source_fingerprint: &source_fingerprint,
             total_bytes,
             cancel_flag,
             options,
@@ -483,6 +509,7 @@ fn upload_with_retries(
 struct AttemptInput<'a> {
     job: &'a UploadJob,
     wanted_file_name: &'a str,
+    source_fingerprint: &'a SourceFingerprint,
     total_bytes: u64,
     cancel_flag: &'a AtomicBool,
     options: &'a QueueOptions,
@@ -505,6 +532,7 @@ fn attempt_upload(
         &destination.remote_directory,
         input.wanted_file_name,
         input.job.if_exists,
+        input.source_fingerprint,
     )?;
     let Some(placement) = placement else {
         return Ok(Delivery::Skipped);

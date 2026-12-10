@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::fingerprint::SourceFingerprint;
 use crate::transport::Transport;
 use crate::{IfExists, Result, TransferError};
 
@@ -33,8 +34,9 @@ pub(crate) fn choose_placement(
     remote_directory: &str,
     wanted_file_name: &str,
     if_exists: IfExists,
+    source: &SourceFingerprint,
 ) -> Result<Option<Placement>> {
-    let wanted = placement_named(remote_directory, wanted_file_name);
+    let wanted = placement_named(remote_directory, wanted_file_name, source);
     let exists = transport.remote_file_size(&wanted.final_path)?.is_some();
     match (exists, if_exists) {
         (false, _) => Ok(Some(wanted)),
@@ -44,7 +46,7 @@ pub(crate) fn choose_placement(
         })),
         (true, IfExists::Skip) => Ok(None),
         (true, IfExists::RenameUniquely) => {
-            first_unused_placement(transport, remote_directory, wanted_file_name).map(Some)
+            first_unused_placement(transport, remote_directory, wanted_file_name, source).map(Some)
         }
     }
 }
@@ -53,11 +55,13 @@ fn first_unused_placement(
     transport: &mut dyn Transport,
     remote_directory: &str,
     wanted_file_name: &str,
+    source: &SourceFingerprint,
 ) -> Result<Placement> {
     for attempt in 1..=MOST_UNIQUE_NAME_ATTEMPTS {
         let candidate = placement_named(
             remote_directory,
             &numbered_file_name(wanted_file_name, attempt),
+            source,
         );
         if transport.remote_file_size(&candidate.final_path)?.is_none() {
             return Ok(candidate);
@@ -68,8 +72,12 @@ fn first_unused_placement(
     })
 }
 
-fn placement_named(remote_directory: &str, file_name: &str) -> Placement {
-    let (part_path, final_path) = remote_paths(remote_directory, file_name);
+fn placement_named(
+    remote_directory: &str,
+    file_name: &str,
+    source: &SourceFingerprint,
+) -> Placement {
+    let (part_path, final_path) = remote_paths(remote_directory, file_name, source);
     Placement {
         file_name: file_name.to_owned(),
         part_path,
@@ -78,7 +86,11 @@ fn placement_named(remote_directory: &str, file_name: &str) -> Placement {
     }
 }
 
-pub(crate) fn remote_paths(remote_directory: &str, remote_file_name: &str) -> (String, String) {
+pub(crate) fn remote_paths(
+    remote_directory: &str,
+    remote_file_name: &str,
+    source: &SourceFingerprint,
+) -> (String, String) {
     let directory = remote_directory.trim_end_matches('/');
     let prefix = match (directory.is_empty(), remote_directory.is_empty()) {
         (false, _) => format!("{directory}/"),
@@ -86,7 +98,7 @@ pub(crate) fn remote_paths(remote_directory: &str, remote_file_name: &str) -> (S
         (true, false) => "/".to_owned(),
     };
     let final_path = format!("{prefix}{remote_file_name}");
-    (format!("{final_path}.part"), final_path)
+    (format!("{final_path}.{}.part", source.as_str()), final_path)
 }
 
 #[cfg(test)]
@@ -95,6 +107,14 @@ mod tests {
     use std::fs::File;
 
     use super::*;
+
+    fn first_card() -> SourceFingerprint {
+        SourceFingerprint::of_content(&b"first card"[..]).unwrap()
+    }
+
+    fn other_card() -> SourceFingerprint {
+        SourceFingerprint::of_content(&b"other card"[..]).unwrap()
+    }
 
     struct ServerWithFiles(HashSet<String>);
 
@@ -135,7 +155,7 @@ mod tests {
         let mut server = server_holding(&[]);
 
         for policy in [IfExists::Replace, IfExists::Skip, IfExists::RenameUniquely] {
-            let placement = choose_placement(&mut server, "/in", "a.jpg", policy)
+            let placement = choose_placement(&mut server, "/in", "a.jpg", policy, &first_card())
                 .unwrap()
                 .unwrap();
             assert_eq!(placement.final_path, "/in/a.jpg");
@@ -147,9 +167,15 @@ mod tests {
     fn replace_marks_the_existing_file_for_removal() {
         let mut server = server_holding(&["/in/a.jpg"]);
 
-        let placement = choose_placement(&mut server, "/in", "a.jpg", IfExists::Replace)
-            .unwrap()
-            .unwrap();
+        let placement = choose_placement(
+            &mut server,
+            "/in",
+            "a.jpg",
+            IfExists::Replace,
+            &first_card(),
+        )
+        .unwrap()
+        .unwrap();
 
         assert_eq!(placement.final_path, "/in/a.jpg");
         assert!(placement.replaces_existing_file);
@@ -159,7 +185,8 @@ mod tests {
     fn skip_places_nothing_when_the_file_is_there() {
         let mut server = server_holding(&["/in/a.jpg"]);
 
-        let placement = choose_placement(&mut server, "/in", "a.jpg", IfExists::Skip).unwrap();
+        let placement =
+            choose_placement(&mut server, "/in", "a.jpg", IfExists::Skip, &first_card()).unwrap();
 
         assert_eq!(placement, None);
     }
@@ -168,33 +195,61 @@ mod tests {
     fn rename_uniquely_takes_the_first_numbered_name_that_is_free() {
         let mut server = server_holding(&["/in/a.jpg", "/in/a_1.jpg"]);
 
-        let placement = choose_placement(&mut server, "/in", "a.jpg", IfExists::RenameUniquely)
-            .unwrap()
-            .unwrap();
+        let placement = choose_placement(
+            &mut server,
+            "/in",
+            "a.jpg",
+            IfExists::RenameUniquely,
+            &first_card(),
+        )
+        .unwrap()
+        .unwrap();
 
         assert_eq!(placement.file_name, "a_2.jpg");
-        assert_eq!(placement.part_path, "/in/a_2.jpg.part");
+        assert_eq!(
+            placement.part_path,
+            format!("/in/a_2.jpg.{}.part", first_card().as_str())
+        );
     }
 
     #[test]
     fn remote_paths_put_the_file_in_the_remote_directory_with_a_part_suffix() {
-        let (part_path, final_path) = remote_paths("/incoming/2026", "photo.NEF");
-        assert_eq!(part_path, "/incoming/2026/photo.NEF.part");
+        let (part_path, final_path) = remote_paths("/incoming/2026", "photo.NEF", &first_card());
+        assert_eq!(
+            part_path,
+            format!("/incoming/2026/photo.NEF.{}.part", first_card().as_str())
+        );
         assert_eq!(final_path, "/incoming/2026/photo.NEF");
 
-        let (relative_part, relative_final) = remote_paths("incoming/2026", "photo.NEF");
-        assert_eq!(relative_part, "incoming/2026/photo.NEF.part");
+        let (relative_part, relative_final) =
+            remote_paths("incoming/2026", "photo.NEF", &first_card());
+        assert_eq!(
+            relative_part,
+            format!("incoming/2026/photo.NEF.{}.part", first_card().as_str())
+        );
         assert_eq!(relative_final, "incoming/2026/photo.NEF");
 
-        let (bare_part, bare_final) = remote_paths("", "photo.NEF");
-        assert_eq!(bare_part, "photo.NEF.part");
+        let (bare_part, bare_final) = remote_paths("", "photo.NEF", &first_card());
+        assert_eq!(
+            bare_part,
+            format!("photo.NEF.{}.part", first_card().as_str())
+        );
         assert_eq!(bare_final, "photo.NEF");
     }
 
     #[test]
+    fn the_part_name_differs_between_sources_that_share_a_remote_name() {
+        let (first_part, first_final) = remote_paths("/incoming", "DSC_0001.NEF", &first_card());
+        let (other_part, other_final) = remote_paths("/incoming", "DSC_0001.NEF", &other_card());
+
+        assert_ne!(first_part, other_part);
+        assert_eq!(first_final, other_final);
+    }
+
+    #[test]
     fn the_server_root_stays_the_root_and_an_empty_directory_stays_the_login_directory() {
-        let (_, in_the_root) = remote_paths("/", "photo.NEF");
-        let (_, in_the_login_directory) = remote_paths("", "photo.NEF");
+        let (_, in_the_root) = remote_paths("/", "photo.NEF", &first_card());
+        let (_, in_the_login_directory) = remote_paths("", "photo.NEF", &first_card());
 
         assert_eq!(in_the_root, "/photo.NEF");
         assert_eq!(in_the_login_directory, "photo.NEF");
@@ -202,8 +257,11 @@ mod tests {
 
     #[test]
     fn a_trailing_slash_in_the_remote_directory_is_ignored() {
-        let (part_path, _) = remote_paths("/incoming/", "photo.NEF");
-        assert_eq!(part_path, "/incoming/photo.NEF.part");
+        let (part_path, _) = remote_paths("/incoming/", "photo.NEF", &first_card());
+        assert_eq!(
+            part_path,
+            format!("/incoming/photo.NEF.{}.part", first_card().as_str())
+        );
     }
 
     #[test]

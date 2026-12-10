@@ -492,15 +492,29 @@ fn upload_source_file(directory: &Path) -> PathBuf {
 }
 
 fn write_generated_file(directory: &Path, name: &str, size: usize) -> PathBuf {
+    write_generated_file_from_seed(directory, name, size, 0x5A)
+}
+
+fn write_generated_file_from_seed(directory: &Path, name: &str, size: usize, seed: u8) -> PathBuf {
     let target = directory.join(name);
     let mut bytes = Vec::with_capacity(size);
-    let mut value = 0x5Au8;
+    let mut value = seed;
     for _ in 0..size {
         bytes.push(value);
         value = value.wrapping_mul(31).wrapping_add(17);
     }
     std::fs::write(&target, bytes).expect("writing a generated file");
     target
+}
+
+fn assert_no_part_files_in(directory: &Path) {
+    let leftovers: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".part"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover part files: {leftovers:?}");
 }
 
 #[test]
@@ -539,8 +553,7 @@ fn uploads_a_file_through_a_part_name_then_a_rename() {
         "expected an RNTO to the final name in {commands:?}"
     );
     drop(commands);
-    let leftover_part = format!("{}.part", source.file_name().unwrap().to_string_lossy());
-    assert!(!server_root.join("incoming").join(leftover_part).exists());
+    assert_no_part_files_in(&server_root.join("incoming"));
 }
 
 #[test]
@@ -1168,5 +1181,155 @@ fn renames_uniquely_around_files_the_server_already_has() {
     assert_eq!(
         std::fs::read(incoming.join("photo_1.jpg")).unwrap(),
         b"older"
+    );
+}
+
+fn same_named_file_on_card(temp: &Path, card: &str, seed: u8) -> PathBuf {
+    let card_directory = temp.join(card);
+    std::fs::create_dir_all(&card_directory).unwrap();
+    write_generated_file_from_seed(&card_directory, "DSC_0001.NEF", 512 * 1024, seed)
+}
+
+#[test]
+fn does_not_resume_the_partial_upload_of_a_different_file_with_the_same_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        drop_after_bytes: Some(20 * 1024),
+        ..ServerBehavior::default()
+    };
+    let (address, _) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let first_card_file = same_named_file_on_card(temp.path(), "card0", 0x11);
+    let second_card_file = same_named_file_on_card(temp.path(), "card1", 0x77);
+    let options = QueueOptions {
+        max_attempts: 1,
+        ..quick_options()
+    };
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, options);
+    let destination = ftp_destination(address, "/incoming");
+    let interrupted_job = queue.enqueue(upload_job(&first_card_file, destination.clone()));
+    let interrupted = collect_events_until_settled(&event_receiver, 1);
+    let second_card_job = queue.enqueue(upload_job(&second_card_file, destination));
+    let second_card = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_failed_with(&interrupted, interrupted_job, "");
+    assert_succeeded(&second_card, second_card_job);
+    let uploaded = server_root.join("incoming/DSC_0001.NEF");
+    assert!(
+        std::fs::read(&uploaded).unwrap() == std::fs::read(&second_card_file).unwrap(),
+        "the published file must hold the second card's bytes and nothing of the first card's"
+    );
+}
+
+fn succeeded_remote_names(events: &[UploadEvent]) -> Vec<(JobId, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            UploadEvent::Succeeded {
+                job,
+                remote_file_name,
+                ..
+            } => Some((*job, remote_file_name.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn two_same_named_jobs_at_once(
+    temp: &Path,
+    if_exists: IfExists,
+) -> (PathBuf, [(JobId, PathBuf); 2], Vec<UploadEvent>) {
+    let (server_root, address, _) = server_holding_files_slowly(
+        temp,
+        &[("DSC_0001.NEF", b"already there")],
+        Duration::from_millis(5),
+    );
+    let first_card_file = same_named_file_on_card(temp, "card0", 0x11);
+    let second_card_file = same_named_file_on_card(temp, "card1", 0x77);
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let destination = ftp_destination(address, "/incoming");
+    let enqueue = |source: &Path| {
+        queue.enqueue(UploadJob {
+            if_exists,
+            ..upload_job(source, destination.clone())
+        })
+    };
+    let second_card_job = enqueue(&second_card_file);
+    let first_card_job = enqueue(&first_card_file);
+    let collected = collect_events_until_settled(&event_receiver, 2);
+    queue.shutdown();
+    (
+        server_root,
+        [
+            (first_card_job, first_card_file),
+            (second_card_job, second_card_file),
+        ],
+        collected,
+    )
+}
+
+fn server_holding_files_slowly(
+    temp: &Path,
+    existing: &[(&str, &[u8])],
+    read_delay: Duration,
+) -> (PathBuf, SocketAddr, Arc<SharedState>) {
+    let server_root = temp.join("remote");
+    std::fs::create_dir_all(server_root.join("incoming")).unwrap();
+    for (name, bytes) in existing {
+        std::fs::write(server_root.join("incoming").join(name), bytes).unwrap();
+    }
+    let behavior = ServerBehavior {
+        read_delay,
+        ..ServerBehavior::default()
+    };
+    let (address, shared) = ScriptedFtpServer::spawn(&server_root, behavior);
+    (server_root, address, shared)
+}
+
+#[test]
+fn two_simultaneous_unique_renames_of_the_same_name_get_different_names() {
+    let temp = tempfile::tempdir().unwrap();
+
+    let (server_root, jobs, collected) =
+        two_same_named_jobs_at_once(temp.path(), IfExists::RenameUniquely);
+
+    let names = succeeded_remote_names(&collected);
+    assert_eq!(names.len(), 2, "both uploads should succeed: {collected:?}");
+    for (job, source) in &jobs {
+        let (_, remote_name) = names
+            .iter()
+            .find(|(succeeded, _)| succeeded == job)
+            .expect("each job reports its remote name");
+        assert!(
+            std::fs::read(server_root.join("incoming").join(remote_name)).unwrap()
+                == std::fs::read(source).unwrap(),
+            "{remote_name} must hold the bytes of the file the job reported it for"
+        );
+    }
+    assert_ne!(names[0].1, names[1].1);
+}
+
+#[test]
+fn two_simultaneous_replacements_of_the_same_name_leave_one_whole_file() {
+    let temp = tempfile::tempdir().unwrap();
+
+    let (server_root, jobs, collected) =
+        two_same_named_jobs_at_once(temp.path(), IfExists::Replace);
+
+    assert_eq!(
+        succeeded_remote_names(&collected).len(),
+        2,
+        "both uploads should succeed: {collected:?}"
+    );
+    let published = std::fs::read(server_root.join("incoming/DSC_0001.NEF")).unwrap();
+    assert!(
+        jobs.iter()
+            .any(|(_, source)| std::fs::read(source).unwrap() == published),
+        "the published file must be exactly one of the two sources"
     );
 }
