@@ -1,0 +1,174 @@
+---
+import Doc from "../../layouts/Doc.astro";
+import { allActionReferences } from "../../lib/keymap";
+
+const actions = allActionReferences();
+const exampleToml = `[bindings]
+"t" = "toggle_tag"
+"mod+g" = "ingest"
+"mod+u" = "upload_to_default_destination"
+"mod+shift+c" = "copy_metadata_default"
+"alt+right" = "save_and_next_image"`;
+---
+
+<Doc title="Customizing shortcuts" description="Rebind keyboard shortcuts in Settings or edit keymap.toml directly.">
+  <p>Every action in PhotoRig can be bound to the keys you prefer. See the <a href="/shortcuts">Shortcuts</a> reference for the full list of default bindings.</p>
+
+  <h2>Remap shortcuts in Settings</h2>
+
+  <p>
+    Open <strong>Settings → Keyboard</strong> (<kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="," data-mac=",">,</kbd>).
+  </p>
+
+  <ol>
+    <li>Use <strong>Search actions</strong> to filter by action name or current key.</li>
+    <li>Click the key binding next to an action until it shows <strong>Press keys</strong>.</li>
+    <li>Press the new shortcut combination.</li>
+    <li>If that shortcut is already assigned to another action, choose <strong>Replace</strong> to move it.</li>
+  </ol>
+
+  <p>Click <strong>Reset to defaults</strong> at any time to restore the built-in keymap.</p>
+
+  <h2>Editing <code>keymap.toml</code> directly</h2>
+
+  <p>
+    For sharing a keymap between machines or managing bindings in version control, PhotoRig stores custom shortcuts in <code>keymap.toml</code> inside your configuration directory:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Platform</th>
+        <th>Path</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Windows</td>
+        <td><code>%APPDATA%\photorig\keymap.toml</code></td>
+      </tr>
+      <tr>
+        <td>macOS</td>
+        <td><code>~/Library/Application Support/photorig/keymap.toml</code></td>
+      </tr>
+      <tr>
+        <td>Linux</td>
+        <td><code>~/.config/photorig/keymap.toml</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>You can also point PhotoRig at a separate configuration folder on launch with <code>--config &lt;dir&gt;</code>.</p>
+
+  <h3>File format</h3>
+
+  <p>
+    <code>keymap.toml</code> contains a <code>[bindings]</code> table mapping lowercase key chords to <code>snake_case</code> action names:
+  </p>
+
+  <pre><code>{exampleToml}</code></pre>
+
+  <h3>Modifiers and key names</h3>
+
+  <ul>
+    <li><strong><code>mod</code></strong> maps to <code>Ctrl</code> on Windows and Linux, and <code>⌘</code> (Command) on macOS.</li>
+    <li><strong><code>ctrl</code></strong>, <strong><code>shift</code></strong>, and <strong><code>alt</code></strong> map to their platform modifier keys (<code>⌃</code>, <code>⇧</code>, <code>⌥</code> on macOS).</li>
+    <li>Named keys include <code>right</code>, <code>left</code>, <code>up</code>, <code>down</code>, <code>pagedown</code>, <code>pageup</code>, <code>home</code>, <code>end</code>, <code>enter</code>, <code>escape</code>, <code>tab</code>, <code>space</code>, <code>backspace</code>, <code>delete</code>, and function keys <code>f1</code> to <code>f12</code>.</li>
+  </ul>
+
+  <p>
+    When you change shortcuts in <strong>Settings → Keyboard</strong>, PhotoRig writes the updated file automatically. Before overwriting an existing <code>keymap.toml</code> on reset, PhotoRig saves a backup copy as <code>keymap.toml.bak</code>.
+  </p>
+
+  <h2 id="action-names">Action names</h2>
+
+  <p>
+    All valid <code>snake_case</code> action names accepted in <code>keymap.toml</code>, generated from the app's action list. Actions with an empty default column are unbound by default.
+  </p>
+
+  <div class="action-filter">
+    <input type="search" placeholder="Filter actions" aria-label="Filter action names" data-action-filter />
+  </div>
+
+  <table class="actions-table" data-action-table>
+    <thead>
+      <tr>
+        <th>Action</th>
+        <th>Label</th>
+        <th>Default</th>
+      </tr>
+    </thead>
+    <tbody>
+      {actions.map((action) => (
+        <tr data-action-row data-search={`${action.id} ${action.name} ${action.defaultChords.join(" ")}`.toLowerCase()}>
+          <td><code>{action.id}</code></td>
+          <td>{action.name}</td>
+          <td>
+            {action.defaultChords.map((chord, index) => (
+              <>
+                {index > 0 && ", "}
+                <code>{chord}</code>
+              </>
+            ))}
+          </td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <p class="no-matches" hidden data-action-nothing>No matching actions.</p>
+</Doc>
+
+<script>
+  const filter = document.querySelector<HTMLInputElement>("[data-action-filter]")!;
+  const table = document.querySelector<HTMLElement>("[data-action-table]")!;
+  const nothing = document.querySelector<HTMLElement>("[data-action-nothing]")!;
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-action-row]")];
+
+  filter.addEventListener("input", () => {
+    const query = filter.value.trim().toLowerCase();
+    let shown = 0;
+    for (const row of rows) {
+      const matches = row.dataset.search!.includes(query);
+      row.hidden = !matches;
+      if (matches) shown += 1;
+    }
+    table.hidden = shown === 0;
+    nothing.hidden = shown > 0;
+  });
+</script>
+
+<style>
+  .action-filter {
+    margin: 14px 0 6px;
+  }
+
+  .action-filter input {
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    background: var(--sheet);
+    border: 1px solid var(--line);
+    border-radius: var(--control-radius);
+    color: var(--text);
+    font: 14px var(--sans);
+    outline: none;
+  }
+
+  .action-filter input:focus {
+    border-color: var(--faint);
+  }
+
+  .actions-table {
+    width: 100%;
+  }
+
+  .actions-table tr[hidden],
+  .actions-table[hidden],
+  .no-matches[hidden] {
+    display: none;
+  }
+
+  .no-matches {
+    margin-top: 16px;
+  }
+</style>

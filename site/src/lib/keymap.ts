@@ -5,6 +5,7 @@ export type Chord = KeyLabel[];
 export type Binding = { first: Chord; last?: Chord };
 export type Shortcut = { name: string; bindings: Binding[] };
 export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
+export type ActionReference = { id: string; name: string; defaultChords: string[] };
 
 const groupedActions: Record<string, string[]> = {
   Navigation: [
@@ -86,6 +87,19 @@ function isInsideCollapsedRun(action: string): boolean {
 
 export function defaultChordsFor(action: string): Chord[] {
   return (defaultChordsByAction().get(action) ?? []).map(parseChord);
+}
+
+export function allActionReferences(): ActionReference[] {
+  const chordsByAction = defaultChordsByAction();
+  return Object.entries(appData.actionNames).map(([variant, name]) => ({
+    id: toSnakeCase(variant),
+    name,
+    defaultChords: chordsByAction.get(variant) ?? [],
+  }));
+}
+
+function toSnakeCase(variant: string): string {
+  return variant.replace(/(?!^)[A-Z]/g, (letter) => `_${letter}`).toLowerCase();
 }
 
 function defaultChordsByAction(): Map<string, string[]> {
