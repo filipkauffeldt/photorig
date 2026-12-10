@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -354,12 +354,26 @@ fn append_lines(path: &Path, lines: &str) -> std::io::Result<()> {
     }
     let mut file = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(path)?;
     if file.metadata()?.len() == 0 {
         writeln!(file, "{HEADER}")?;
+    } else if ends_mid_line(&mut file)? {
+        writeln!(file)?;
     }
     file.write_all(lines.as_bytes())
+}
+
+fn ends_mid_line(file: &mut std::fs::File) -> std::io::Result<bool> {
+    let length = file.metadata()?.len();
+    if length == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last_byte = [0u8; 1];
+    file.read_exact(&mut last_byte)?;
+    Ok(last_byte[0] != b'\n')
 }
 
 fn rewrite_through_a_part_file(
@@ -588,6 +602,36 @@ mod tests {
                     PathBuf::from("/a/3.NEF"),
                     attempt(KeptMark::Sent, 1_765_117_920, "TT Bild FTP")
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_cut_short_by_a_crash_does_not_swallow_the_next_mark() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-marks.txt");
+        let complete = sent("/photos/DSC_0001.NEF");
+        let fragment = "sent 1765117999 TT Bi";
+        let text = format!("{}{fragment}", journal_of(&[complete]));
+        std::fs::write(&path, text).unwrap();
+        let new_mark = change(
+            "/photos/DSC_0002.NEF",
+            attempt(KeptMark::Sent, 1_765_118_000, "Agency Dropbox"),
+        );
+
+        {
+            let journal = MarksJournal::start(path.clone()).unwrap();
+            journal.record(new_mark.clone());
+        }
+
+        assert_eq!(
+            load(&path).unwrap().unwrap().oldest_first,
+            [
+                (
+                    PathBuf::from("/photos/DSC_0001.NEF"),
+                    attempt(KeptMark::Sent, 1_765_117_920, "TT Bild FTP")
+                ),
+                (new_mark.photo, new_mark.attempt.unwrap()),
             ]
         );
     }
