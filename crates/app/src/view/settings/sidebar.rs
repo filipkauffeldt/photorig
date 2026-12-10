@@ -144,7 +144,6 @@ fn preview_entry(glyph: &'static Icon, label: &str, count: usize, struck: bool) 
     row()
         .w_full()
         .h(size::INFO_PREVIEW_ROW)
-        .px(space::S)
         .gap(space::L)
         .center_y()
         .child(icon(glyph, size::ICON).color(colors().muted))
@@ -165,6 +164,7 @@ fn saved_filters_header() -> El {
         .on_press_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_new_saved_filter();
+            transaction.scroll_into_view("saved-filter-editor");
         })
         .build(kit());
     let add = ringed(add).key("saved-filter-add");
@@ -190,6 +190,7 @@ fn saved_filter_row(state: &State, position: usize, saved: &SavedFilter) -> El {
         .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_editing_saved_filter(position);
+            transaction.scroll_into_view("saved-filter-editor");
         })
         .build(kit());
     let edit = ringed(edit).key(format!("saved-filter-edit{position}"));

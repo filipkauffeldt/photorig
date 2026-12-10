@@ -19,11 +19,12 @@ use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
 };
 use crate::release_notes::readable_release_notes;
+use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::settings::{IngestFileTypes, PanelEdge, SortOrder, SwitcherLimit};
 use crate::state::{
-    EditorStep, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab, ShownLicence, State,
-    SwitcherStep, TemplateChoice, TemplateSource, UpdateStatus, UploadJobView, UploadMark,
-    UploadPhase,
+    EditorStep, Filter, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab,
+    ShownLicence, State, SwitcherStep, TagOption, TemplateChoice, TemplateSource, UpdateStatus,
+    UploadJobView, UploadMark, UploadPhase,
 };
 use crate::template_draft::EditorTab;
 use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
@@ -54,6 +55,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("sort-menu", show_sort_menu),
     ("general-settings", show_general_settings),
     ("display-settings", show_display_settings),
+    ("sidebar-filters", show_sidebar_saved_filters),
+    ("sidebar-cameras-hidden", show_sidebar_without_cameras),
+    ("saved-filters-settings", show_saved_filters_settings),
     ("switcher-setting-5", show_switcher_setting_at_five),
     ("switcher-setting-10", show_switcher_setting_at_ten),
     ("switcher-10", show_switcher_with_ten_views),
@@ -199,6 +203,59 @@ fn show_general_settings(state: &mut State) {
 
 fn show_display_settings(state: &mut State) {
     state.open_settings(SettingsTab::Display);
+}
+
+fn sample_saved_filters(state: &mut State) {
+    mark_the_first_photos(state);
+    for (index, record) in state.records.iter_mut().enumerate().take(6) {
+        if index == 0 || index == 4 {
+            record.tagged = true;
+            record.rating = Rating(5);
+        }
+    }
+    for (index, record) in state.records.iter().enumerate().take(6) {
+        if index % 2 == 0 {
+            state
+                .uploads
+                .set_mark(record.path.clone(), UploadMark::Sent);
+        }
+    }
+    let mut picks = Filter::default();
+    picks.marks.toggle_tag(TagOption::Untagged);
+    for stars in 0..=3 {
+        picks.marks.stars.toggle(stars);
+    }
+    let mut to_send = Filter::default();
+    to_send.marks.toggle_tag(TagOption::Untagged);
+    to_send.sent = SentFilter::Unsent;
+    let mut z6_keepers = Filter::default();
+    for stars in 0..=3 {
+        z6_keepers.marks.stars.toggle(stars);
+    }
+    z6_keepers.camera = Some("NIKON Z 6".to_owned());
+    state.settings.saved_filters = vec![
+        SavedFilter::from_filter("Picks".to_owned(), &picks),
+        SavedFilter::from_filter("To send".to_owned(), &to_send),
+        SavedFilter::from_filter("Z 6 · 4–5★".to_owned(), &z6_keepers),
+    ];
+    state.settings.general.show_filters_in_sidebar = true;
+    state.refresh_counts();
+}
+
+fn show_sidebar_saved_filters(state: &mut State) {
+    sample_saved_filters(state);
+    state.apply_saved_filter(1, &mut Tx::default());
+}
+
+fn show_sidebar_without_cameras(state: &mut State) {
+    sample_saved_filters(state);
+    state.settings.general.show_cameras_in_sidebar = false;
+}
+
+fn show_saved_filters_settings(state: &mut State) {
+    sample_saved_filters(state);
+    state.open_settings(SettingsTab::Display);
+    state.start_editing_saved_filter(1);
 }
 
 const SCENE_SHOOTS: [&str; 12] = [
