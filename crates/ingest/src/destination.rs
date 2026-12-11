@@ -171,6 +171,44 @@ fn remove_files_created_here(created: &Mutex<Vec<PathBuf>>) {
     }
 }
 
+pub(crate) fn names_in_directory(directory: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+        .collect()
+}
+
+pub(crate) fn stem_is_taken_among(
+    lowercase_names: &[String],
+    stem: &str,
+    extension: &str,
+    is_photo: bool,
+) -> bool {
+    let is_present = |candidate_extension: &str| {
+        lowercase_names.contains(&lowercase_file_name(stem, candidate_extension))
+    };
+    let has_related_file = || {
+        RAW_EXTENSIONS
+            .iter()
+            .chain(COMPANION_EXTENSIONS)
+            .any(|related_extension| is_present(related_extension))
+    };
+    is_present(extension) || (is_photo && has_related_file())
+}
+
+fn lowercase_file_name(stem: &str, extension: &str) -> String {
+    file_path(
+        Path::new(""),
+        &stem.to_lowercase(),
+        &extension.to_lowercase(),
+    )
+    .to_string_lossy()
+    .into_owned()
+}
+
 pub(crate) fn file_path(directory: &Path, stem: &str, extension: &str) -> PathBuf {
     match extension {
         "" => directory.join(stem),
