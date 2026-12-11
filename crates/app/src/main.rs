@@ -41,6 +41,7 @@ mod problem;
 mod release_notes;
 mod sample;
 mod saved_filters;
+mod saved_path;
 mod scenes;
 mod send;
 mod settings;

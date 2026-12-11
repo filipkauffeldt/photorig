@@ -23,20 +23,34 @@ const MOST_RECENT_TEMPLATES: usize = 8;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
+    #[serde(with = "crate::saved_path::list")]
     pub(crate) code_replacement_files: Vec<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) metadata_template: Option<PathBuf>,
     pub(crate) caption_start: CaptionStartRules,
     pub(crate) copy_fields: CopyFields,
+    #[serde(with = "crate::saved_path::list")]
     pub(crate) recent_templates: Vec<PathBuf>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        with = "crate::saved_path::list"
+    )]
     forgotten_templates: Vec<PathBuf>,
+    #[serde(with = "crate::saved_path::list")]
     pub(crate) recent_folders: Vec<PathBuf>,
+    #[serde(with = "crate::saved_path::list")]
     pub(crate) folders_by_recency: Vec<PathBuf>,
     pub(crate) views_by_recency: Vec<ViewedFolders>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     views_hidden_from_the_switcher: Vec<ViewedFolders>,
-    #[serde(rename = "last_opened_folder", skip_serializing)]
+    #[serde(
+        rename = "last_opened_folder",
+        skip_serializing,
+        with = "crate::saved_path::option"
+    )]
     retired_last_opened_folder: Option<PathBuf>,
     pub(crate) general: General,
     pub(crate) panels: Panels,
@@ -59,9 +73,15 @@ pub(crate) struct UpdatePreferences {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct DialogFolders {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) folders: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) setup_files: Option<PathBuf>,
 }
 
@@ -144,6 +164,7 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
         .with_recent_folders_deduplicated()
         .with_views_ranked_like_the_folders_when_none_were_kept()
         .with_one_active_template()
+        .with_send_size_limits_in_range()
         .with_the_filmstrip_off_its_old_default())
 }
 
@@ -156,6 +177,14 @@ impl Settings {
         self
     }
 
+    fn with_send_size_limits_in_range(mut self) -> Self {
+        self.uploads.options = std::mem::take(&mut self.uploads.options)
+            .into_iter()
+            .map(|(destination, options)| (destination, options.with_size_limit_in_range()))
+            .collect();
+        self
+    }
+
     fn with_one_active_template(mut self) -> Self {
         if let Some(ingest_choice) = self.ingest.retired_ingest_template.take() {
             self.metadata_template = Some(ingest_choice);
@@ -163,8 +192,8 @@ impl Settings {
         self
     }
 
-    pub(crate) fn to_toml(&self) -> String {
-        toml::to_string_pretty(self).expect("settings serialize")
+    pub(crate) fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
     }
 
     pub(crate) fn remember_template(&mut self, template: PathBuf) {
@@ -803,9 +832,15 @@ pub(crate) enum IngestLocks {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct IngestDefaults {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) destination: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) backup: Option<PathBuf>,
     pub(crate) folder_template: String,
     pub(crate) file_name_template: String,
@@ -816,7 +851,11 @@ pub(crate) struct IngestDefaults {
     pub(crate) verify: bool,
     pub(crate) eject_when_done: bool,
     pub(crate) apply_template: bool,
-    #[serde(rename = "template", skip_serializing)]
+    #[serde(
+        rename = "template",
+        skip_serializing,
+        with = "crate::saved_path::option"
+    )]
     pub(crate) retired_ingest_template: Option<PathBuf>,
 }
 
@@ -873,6 +912,83 @@ mod tests {
     use crate::metadata::{CaptionStartRule, RuleKind};
     use crate::send::{GridPosition, PairedFiles, Transmit, Watermark, WatermarkMark};
 
+    fn loaded_from(toml_text: &str) -> Settings {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.toml");
+        std::fs::write(&file, toml_text).unwrap();
+        load(&file).unwrap()
+    }
+
+    #[test]
+    fn settings_with_ordinary_paths_load_unchanged_and_save_the_same_bytes() {
+        let mut settings = Settings::default();
+        settings.ingest.destination = Some(PathBuf::from("/photos/ingest"));
+        settings.ingest.backup = Some(PathBuf::from("/backup"));
+        settings.metadata_template = Some(PathBuf::from("/templates/web.toml"));
+        settings.code_replacement_files = vec![PathBuf::from("/codes.txt")];
+        settings.remember_template(PathBuf::from("/templates/web.toml"));
+        settings.remember_folder(PathBuf::from("/photos/derby"));
+        let saved = settings.to_toml().unwrap();
+
+        let reloaded = loaded_from(&saved);
+
+        assert!(
+            saved.contains("destination = \"/photos/ingest\""),
+            "{saved}"
+        );
+        assert!(
+            saved.contains("code_replacement_files = [\"/codes.txt\"]"),
+            "{saved}"
+        );
+        assert_eq!(reloaded, settings);
+        assert_eq!(reloaded.to_toml().unwrap(), saved);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paths_that_are_not_utf8_save_and_load_back_with_the_same_bytes() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let awkward =
+            |name: &[u8]| PathBuf::from(std::ffi::OsString::from_vec([b"/photos/", name].concat()));
+        let mut settings = Settings::default();
+        settings.ingest.destination = Some(awkward(b"caf\xe9"));
+        settings.ingest.backup = Some(awkward(b"\xff\xfe"));
+        settings.metadata_template = Some(awkward(b"template\xc3.toml"));
+        settings.code_replacement_files = vec![awkward(b"codes\x80.txt"), PathBuf::from("/plain")];
+        settings.remember_folder(awkward(b"derby\xe9"));
+        settings.dialog_folders.folders = Some(awkward(b"last\xe9"));
+        settings.uploads.options.insert(
+            "agency".into(),
+            SendOptions {
+                upload_log_folder: Some(awkward(b"logs\xe9")),
+                watermark: Some(Watermark {
+                    mark: WatermarkMark::Logo {
+                        file: awkward(b"logo\xe9.png"),
+                    },
+                    position: GridPosition::TopRight,
+                    size_percent: 25,
+                    opacity_percent: 70,
+                }),
+                ..SendOptions::default()
+            },
+        );
+
+        let reloaded = loaded_from(&settings.to_toml().unwrap());
+
+        assert_eq!(reloaded, settings);
+    }
+
+    #[test]
+    fn a_size_limit_beyond_what_the_field_allows_is_clamped_on_loading() {
+        let settings = loaded_from("[uploads.options.agency]\nsize_limit_megabytes = 1e30\n");
+
+        let options = &settings.uploads.options["agency"];
+
+        assert_eq!(options.size_limit_megabytes, Some(100.0));
+        assert_eq!(options.size_limit_bytes(), Some(100_000_000));
+    }
+
     #[test]
     fn send_options_survive_a_trip_through_settings_toml() {
         let mut settings = Settings::default();
@@ -904,7 +1020,7 @@ mod tests {
             },
         );
 
-        let reloaded: Settings = toml::from_str(&settings.to_toml()).unwrap();
+        let reloaded: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
         assert_eq!(reloaded, settings);
     }
@@ -938,12 +1054,12 @@ mod tests {
     fn the_startup_update_check_stays_unanswered_until_chosen_and_then_survives_a_reload() {
         let older: Settings = toml::from_str("[general]\nauto_advance = true\n").unwrap();
         assert_eq!(older.updates.check_at_startup, None);
-        assert!(!older.to_toml().contains("check_at_startup"));
+        assert!(!older.to_toml().unwrap().contains("check_at_startup"));
 
         for answer in [true, false] {
             let mut settings = Settings::default();
             settings.updates.check_at_startup = Some(answer);
-            let reloaded: Settings = toml::from_str(&settings.to_toml()).unwrap();
+            let reloaded: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
             assert_eq!(reloaded.updates.check_at_startup, Some(answer));
         }
     }
@@ -973,9 +1089,9 @@ mod tests {
         settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
 
         assert!(
-            (settings.to_toml()).contains("multiple_folders = \"grouped_by_folder\""),
+            (settings.to_toml().unwrap()).contains("multiple_folders = \"grouped_by_folder\""),
             "{}",
-            settings.to_toml()
+            settings.to_toml().unwrap()
         );
     }
 
@@ -1001,7 +1117,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.general.folders_in_switcher = SwitcherLimit::new(7).unwrap();
 
-        let saved = settings.to_toml();
+        let saved = settings.to_toml().unwrap();
 
         assert!(saved.contains("folders_in_switcher = 7"), "{saved}");
         assert_eq!(limit_read_from("7").most_views(), 7);
@@ -1054,7 +1170,7 @@ mod tests {
         settings.general.file_name_truncation = NameTruncation::Middle;
         settings.general.folder_name_truncation = NameTruncation::End;
 
-        let saved = settings.to_toml();
+        let saved = settings.to_toml().unwrap();
 
         assert!(
             saved.contains("file_name_truncation = \"middle\""),
@@ -1090,7 +1206,7 @@ mod tests {
         settings.ingest.locks = IngestLocks::Unlocked;
         settings.ingest.skip_ingested = false;
 
-        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+        let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
         assert_eq!(read_back, settings);
     }
@@ -1146,7 +1262,7 @@ mod tests {
             ..Settings::default()
         };
 
-        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+        let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
         assert_eq!(read_back, settings);
         assert_eq!(
@@ -1164,10 +1280,10 @@ mod tests {
             ..Settings::default()
         };
 
-        std::fs::write(&path, settings.to_toml()).unwrap();
+        std::fs::write(&path, settings.to_toml().unwrap()).unwrap();
         let read_back = load(&path).unwrap();
 
-        assert!(settings.to_toml().contains("caption_start = []"));
+        assert!(settings.to_toml().unwrap().contains("caption_start = []"));
         assert_eq!(read_back.caption_start, CaptionStartRules::new([]));
     }
 
@@ -1187,7 +1303,10 @@ mod tests {
             settings.metadata_template,
             Some(PathBuf::from("/templates/ingest.toml"))
         );
-        assert_eq!(settings.to_toml().matches("ingest.toml").count(), 1);
+        assert_eq!(
+            settings.to_toml().unwrap().matches("ingest.toml").count(),
+            1
+        );
         assert_eq!(
             settings.ingest_template(),
             settings.metadata_template.as_ref()
@@ -1373,7 +1492,7 @@ mod tests {
             settings.folders_most_recently_opened_first(),
             [a, b].map(|folder| crate::state::canonical(&folder))
         );
-        assert!(!settings.to_toml().contains("last_opened_folder"));
+        assert!(!settings.to_toml().unwrap().contains("last_opened_folder"));
     }
 
     #[test]
@@ -1572,7 +1691,7 @@ mod tests {
             copy_fields: CopyFields::none(),
             ..Settings::default()
         };
-        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+        let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
         assert!(fields.contains(FieldName::Headline) && !fields.contains(FieldName::City));
         assert_eq!(read_back.copy_fields, CopyFields::none());
@@ -1600,7 +1719,7 @@ mod tests {
         settings.remember_template("/t/b.toml".into());
 
         settings.forget_template(Path::new("/t/a.toml"));
-        let read_back: Settings = toml::from_str(&settings.to_toml()).unwrap();
+        let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
         assert_eq!(read_back.recent_templates, [PathBuf::from("/t/b.toml")]);
         assert!(read_back.has_forgotten_template(Path::new("/t/a.toml")));

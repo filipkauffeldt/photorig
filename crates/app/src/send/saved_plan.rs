@@ -13,6 +13,7 @@ use super::watermark::Watermark;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SavedPlannedFile {
+    #[serde(with = "crate::saved_path")]
     source: PathBuf,
     remote_file_name: String,
     content: SavedContent,
@@ -37,6 +38,7 @@ enum SavedContent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SavedTemplate {
+    #[serde(with = "crate::saved_path")]
     path: PathBuf,
     expansion: SavedExpansion,
 }

@@ -63,15 +63,25 @@ impl QueueFile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SavedJob {
+    #[serde(with = "crate::saved_path")]
     pub(crate) photo: PathBuf,
     pub(crate) planned: SavedPlannedFile,
     pub(crate) destination_name: String,
     pub(crate) destination: SavedDestination,
     pub(crate) if_exists: IfExists,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) log_folder: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) copy_folder: Option<PathBuf>,
+    #[serde(with = "crate::saved_path")]
     pub(crate) local_path: PathBuf,
     #[serde(default)]
     pub(crate) is_temporary: bool,
@@ -107,13 +117,19 @@ pub(crate) struct SavedDestination {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 enum SavedCredential {
-    Keychain { account: String },
-    KeyFile { path: PathBuf },
+    Keychain {
+        account: String,
+    },
+    KeyFile {
+        #[serde(with = "crate::saved_path")]
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SentRecord {
     pub(crate) destination: String,
+    #[serde(with = "crate::saved_path")]
     pub(crate) photo: PathBuf,
 }
 
@@ -262,6 +278,69 @@ mod tests {
 
         assert_eq!(load(&path).unwrap(), Some(file));
         assert!(!path.with_extension(PART_EXTENSION).exists());
+    }
+
+    #[cfg(unix)]
+    fn a_path_that_is_not_utf8(name: &[u8]) -> PathBuf {
+        use std::os::unix::ffi::OsStringExt;
+
+        PathBuf::from(std::ffi::OsString::from_vec([b"/photos/", name].concat()))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_queue_with_photos_that_are_not_utf8_reads_back_with_the_same_bytes() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        let awkward = a_path_that_is_not_utf8(b"caf\xe9/\xffa.NEF");
+        let mut job = a_saved_job(SavedPhase::Retrying);
+        job.photo = awkward.clone();
+        job.local_path = awkward.clone();
+        job.copy_folder = Some(awkward.clone());
+        job.log_folder = Some(awkward.clone());
+        let file = QueueFile::new(
+            vec![job],
+            vec![SentRecord {
+                destination: "agency".into(),
+                photo: awkward,
+            }],
+        );
+
+        save(&path, &file).unwrap();
+
+        assert_eq!(load(&path).unwrap(), Some(file));
+    }
+
+    #[test]
+    fn a_queue_with_an_enormous_size_limit_still_saves() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        let options = crate::send::SendOptions {
+            size_limit_megabytes: Some(1e30),
+            ..crate::send::SendOptions::default()
+        };
+        let planned = PlannedFile {
+            source: PathBuf::from("/photos/a.NEF"),
+            content: crate::send::Content::Rendered {
+                spec: crate::send::RenderSpec {
+                    quality: 85,
+                    size_limit_bytes: options.size_limit_bytes(),
+                    crop: None,
+                    long_edge: None,
+                    watermark: None,
+                    orientation: photorig_core::Orientation::default(),
+                },
+                template: None,
+            },
+            remote_file_name: "a.jpg".into(),
+        };
+        let mut job = a_saved_job(SavedPhase::Queued);
+        job.planned = save_planned_file(&planned);
+        let file = QueueFile::new(vec![job], Vec::new());
+
+        save(&path, &file).unwrap();
+
+        assert_eq!(load(&path).unwrap(), Some(file));
     }
 
     #[test]

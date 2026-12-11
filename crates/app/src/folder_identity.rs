@@ -19,7 +19,11 @@ pub(crate) enum ViewedFolders {
 struct SavedViewedFolders {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     all: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "crate::saved_path::list"
+    )]
     folders: Vec<PathBuf>,
 }
 
