@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use chrono::format::strftime::StrftimeItems;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
@@ -131,7 +133,7 @@ fn resolved_token_value(raw: &str, context: &ExpansionContext) -> Option<String>
     }
     if lowered.starts_with("date:") {
         let pattern = &trimmed["date:".len()..];
-        return Some(format_capture_date(resolve_date_parts(context), pattern));
+        return format_capture_date(resolve_date_parts(context), pattern);
     }
     resolve_variable(&lowered, context)
 }
@@ -284,22 +286,33 @@ fn resolve_variable(name: &str, context: &ExpansionContext) -> Option<String> {
     }
 }
 
-fn format_capture_date(parts: DateParts, pattern: &str) -> String {
+fn format_capture_date(parts: DateParts, pattern: &str) -> Option<String> {
     if pattern.is_empty() {
-        return format!("{:04}-{:02}-{:02}", parts.year, parts.month, parts.day);
+        return Some(format!(
+            "{:04}-{:02}-{:02}",
+            parts.year, parts.month, parts.day
+        ));
     }
     if pattern.contains('%') {
-        let date_time = NaiveDateTime::new(
-            chrono::NaiveDate::from_ymd_opt(parts.year as i32, parts.month, parts.day)
-                .unwrap_or_default(),
-            chrono::NaiveTime::from_hms_opt(parts.hour, parts.minute, parts.second)
-                .unwrap_or_default(),
-        );
-        return date_time
-            .format_with_items(StrftimeItems::new(pattern))
-            .to_string();
+        return format_with_strftime(parts, pattern);
     }
-    replace_photo_mechanic_date_tokens(parts, pattern)
+    Some(replace_photo_mechanic_date_tokens(parts, pattern))
+}
+
+fn format_with_strftime(parts: DateParts, pattern: &str) -> Option<String> {
+    let date_time = NaiveDateTime::new(
+        chrono::NaiveDate::from_ymd_opt(parts.year as i32, parts.month, parts.day)
+            .unwrap_or_default(),
+        chrono::NaiveTime::from_hms_opt(parts.hour, parts.minute, parts.second).unwrap_or_default(),
+    );
+    let mut formatted = String::new();
+    write!(
+        formatted,
+        "{}",
+        date_time.format_with_items(StrftimeItems::new(pattern))
+    )
+    .ok()?;
+    Some(formatted)
 }
 
 fn replace_photo_mechanic_date_tokens(parts: DateParts, pattern: &str) -> String {
@@ -901,6 +914,35 @@ mod tests {
         let expansion = expand_variables("{nope} {also-nope} {city}", &ExpansionContext::default());
         assert_eq!(expansion.text, "{nope} {also-nope} ");
         assert_eq!(expansion.unknown_variables, ["nope", "also-nope"]);
+    }
+
+    #[test]
+    fn date_formats_chrono_cannot_render_are_left_verbatim_and_reported() {
+        let context = ExpansionContext {
+            capture_time: Some("2024-05-06T19:08:09".to_owned()),
+            ..ExpansionContext::default()
+        };
+        for pattern in ["%z", "%Z", "%:z", "%#z", "%Q", "%", "%Y-%"] {
+            let token = format!("{{date:{pattern}}}");
+            let expansion = expand_variables(&token, &context);
+            assert_eq!(expansion.text, token, "{pattern}");
+            assert_eq!(
+                expansion.unknown_variables,
+                [format!("date:{pattern}")],
+                "{pattern}"
+            );
+            assert!(expansion.edits.is_empty(), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_bad_date_format_does_not_disturb_the_rest_of_the_text() {
+        let context = ExpansionContext {
+            capture_time: Some("2024-05-06T19:08:09".to_owned()),
+            ..ExpansionContext::default()
+        };
+        let expansion = expand_variables("{date:%z} {date:%Y-%m-%d}", &context);
+        assert_eq!(expansion.text, "{date:%z} 2024-05-06");
     }
 
     #[test]
