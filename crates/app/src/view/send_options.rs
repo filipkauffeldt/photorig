@@ -9,7 +9,7 @@ use rune_theme_opencode::icons;
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
 use super::stops::{ringed, segment_stops, switch_stop, typing_stop};
 use super::watermark_control::watermark_rows;
-use crate::send::{LOWEST_JPEG_QUALITY, PairedFiles, Transmit};
+use crate::send::{LOWEST_JPEG_QUALITY, PairedFiles, SIZE_LIMIT_MEGABYTES, Transmit};
 use crate::state::{DraftSlot, SendOptionsDraft, State};
 use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, type_};
@@ -182,8 +182,8 @@ fn size_limit_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     let field = draft.limit_size.then(|| {
         let input = NumberField::new(&draft.size_limit)
             .label("Size limit")
-            .min(0.1)
-            .max(100.0)
+            .min(*SIZE_LIMIT_MEGABYTES.start())
+            .max(*SIZE_LIMIT_MEGABYTES.end())
             .decimals(1)
             .suffix("MB")
             .width(Some(size::LIMIT_FIELD))

@@ -22,6 +22,8 @@ pub(crate) enum AppError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("cannot encode the settings")]
+    EncodeSettings { source: toml::ser::Error },
     #[error("cannot start {program}")]
     StartEditor {
         program: String,

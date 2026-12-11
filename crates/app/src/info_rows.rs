@@ -106,7 +106,7 @@ mod tests {
         settings.general.hidden_info_rows.toggle(InfoRow::Histogram);
         settings.general.hidden_info_rows.toggle(InfoRow::Size);
 
-        let saved = settings.to_toml();
+        let saved = settings.to_toml().unwrap();
         let read_back: Settings = toml::from_str(&saved).unwrap();
 
         let size_at = saved.find("\"size\"").expect("size is saved by name");

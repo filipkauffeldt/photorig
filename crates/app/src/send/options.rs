@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use photorig_transfer::IfExists;
@@ -8,10 +9,12 @@ use super::watermark::Watermark;
 pub(crate) const DEFAULT_JPEG_QUALITY: u8 = 90;
 pub(crate) const LOWEST_JPEG_QUALITY: u8 = 40;
 pub(crate) const DEFAULT_SIZE_LIMIT_MEGABYTES: f64 = 2.0;
+pub(crate) const SIZE_LIMIT_MEGABYTES: RangeInclusive<f64> = 0.1..=100.0;
 pub(crate) const DEFAULT_COPY_SUBFOLDER: &str = "sent";
 pub(crate) const FIRST_SEQUENCE_NUMBER: u32 = 1;
 
 const BYTES_PER_MEGABYTE: f64 = 1_000_000.0;
+const LARGEST_SAVEABLE_BYTES: u64 = i64::MAX as u64;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -45,13 +48,19 @@ pub(crate) struct SendOptions {
     pub(crate) resize_long_edge: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) watermark: Option<Watermark>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) metadata_template: Option<PathBuf>,
     pub(crate) rename_template: String,
     pub(crate) next_sequence: u32,
     pub(crate) save_copy: bool,
     pub(crate) save_copy_folder: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
     pub(crate) upload_log_folder: Option<PathBuf>,
 }
 
@@ -89,7 +98,17 @@ impl SendOptions {
 
     pub(crate) fn size_limit_bytes(&self) -> Option<u64> {
         let megabytes = self.size_limit_megabytes.filter(|limit| *limit > 0.0)?;
-        Some((megabytes * BYTES_PER_MEGABYTE) as u64)
+        let bytes = (megabytes * BYTES_PER_MEGABYTE) as u64;
+        Some(bytes.min(LARGEST_SAVEABLE_BYTES))
+    }
+
+    pub(crate) fn with_size_limit_in_range(mut self) -> Self {
+        self.size_limit_megabytes = (self.size_limit_megabytes)
+            .filter(|megabytes| !megabytes.is_nan())
+            .map(|megabytes| {
+                megabytes.clamp(*SIZE_LIMIT_MEGABYTES.start(), *SIZE_LIMIT_MEGABYTES.end())
+            });
+        self
     }
 
     pub(crate) fn jpeg_quality_in_range(&self) -> u8 {
@@ -111,6 +130,34 @@ mod tests {
         assert!(!options.voice_memos);
         assert_eq!(options.resize_long_edge, None);
         assert_eq!(options.watermark, None);
+    }
+
+    #[test]
+    fn an_absurd_size_limit_stays_within_what_a_saved_file_can_hold() {
+        let options = SendOptions {
+            size_limit_megabytes: Some(1e30),
+            ..SendOptions::default()
+        };
+
+        assert_eq!(options.size_limit_bytes(), Some(i64::MAX as u64));
+    }
+
+    #[test]
+    fn a_size_limit_outside_what_the_field_allows_is_brought_into_range() {
+        let limited = |megabytes| {
+            SendOptions {
+                size_limit_megabytes: Some(megabytes),
+                ..SendOptions::default()
+            }
+            .with_size_limit_in_range()
+            .size_limit_megabytes
+        };
+
+        assert_eq!(limited(1e30), Some(100.0));
+        assert_eq!(limited(f64::INFINITY), Some(100.0));
+        assert_eq!(limited(-4.0), Some(0.1));
+        assert_eq!(limited(2.5), Some(2.5));
+        assert_eq!(limited(f64::NAN), None);
     }
 
     #[test]

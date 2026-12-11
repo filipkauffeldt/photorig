@@ -51,8 +51,13 @@ impl GridPosition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum WatermarkMark {
-    Logo { file: PathBuf },
-    Text { text: String },
+    Logo {
+        #[serde(with = "crate::saved_path")]
+        file: PathBuf,
+    },
+    Text {
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

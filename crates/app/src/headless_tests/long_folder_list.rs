@@ -23,7 +23,11 @@ fn listing_with_last_opened(folders: &[TempDir], last: &TempDir, window: (f32, f
         .map(|folder| canonical(folder.path()))
         .collect();
     settings.folders_by_recency = vec![canonical(last.path())];
-    std::fs::write(config.path().join("settings.toml"), settings.to_toml()).unwrap();
+    std::fs::write(
+        config.path().join("settings.toml"),
+        settings.to_toml().unwrap(),
+    )
+    .unwrap();
     let mut app = launch_in_a_window(Options::default(), config, window);
     app.wait_for_the_capture_facts();
     app

@@ -59,7 +59,10 @@ impl ConfigFiles {
     }
 
     pub(crate) fn save_settings(&self, settings: &Settings) -> Result<(), AppError> {
-        self.write(self.settings.as_deref(), &settings.to_toml())
+        let settings_toml = settings
+            .to_toml()
+            .map_err(|source| AppError::EncodeSettings { source })?;
+        self.write(self.settings.as_deref(), &settings_toml)
     }
 
     pub(crate) fn load_upload_presets(

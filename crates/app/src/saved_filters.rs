@@ -233,7 +233,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.saved_filters.push(saved_filter.clone());
 
-        let toml_text = settings.to_toml();
+        let toml_text = settings.to_toml().unwrap();
         let read_back: Settings = toml::from_str(&toml_text).unwrap();
 
         assert_eq!(read_back.saved_filters, vec![saved_filter.clone()]);

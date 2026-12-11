@@ -12,7 +12,11 @@ fn start_remembering(recent_folders: &[&std::path::Path]) -> Harness {
     for folder in recent_folders {
         settings.remember_folder(folder.to_path_buf());
     }
-    std::fs::write(config.path().join("settings.toml"), settings.to_toml()).unwrap();
+    std::fs::write(
+        config.path().join("settings.toml"),
+        settings.to_toml().unwrap(),
+    )
+    .unwrap();
     launch_with_config(Options::default(), config)
 }
 
