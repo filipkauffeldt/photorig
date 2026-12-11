@@ -121,7 +121,7 @@ fn restart(mut app: Harness) -> Harness {
     let Harness { runtime, config } = app;
     drop(runtime);
     let mut reopened = launch_with_config(Options::default(), config);
-    reopened.wait_for_the_capture_facts();
+    reopened.wait_until_the_folder_is_shown();
     reopened
 }
 
