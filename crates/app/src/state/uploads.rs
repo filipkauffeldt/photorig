@@ -183,6 +183,7 @@ pub(crate) struct Uploads {
     sent: VecDeque<SentRecord>,
     queue_file: Option<PathBuf>,
     unsaved_changes: bool,
+    failed_save_was_reported: bool,
     waker: Option<Waker>,
 }
 
@@ -208,6 +209,7 @@ impl Uploads {
             sent: VecDeque::new(),
             queue_file: None,
             unsaved_changes: false,
+            failed_save_was_reported: false,
             waker: None,
         }
     }
@@ -657,8 +659,18 @@ impl Uploads {
         let Some(path) = self.queue_file.clone().filter(|_| self.unsaved_changes) else {
             return Ok(());
         };
-        self.unsaved_changes = false;
-        queue_file::save(&path, &self.to_queue_file())
+        match queue_file::save(&path, &self.to_queue_file()) {
+            Ok(()) => {
+                self.unsaved_changes = false;
+                self.failed_save_was_reported = false;
+                Ok(())
+            }
+            Err(_) if self.failed_save_was_reported => Ok(()),
+            Err(failure) => {
+                self.failed_save_was_reported = true;
+                Err(failure)
+            }
+        }
     }
 
     fn to_queue_file(&self) -> QueueFile {
@@ -916,6 +928,43 @@ mod tests {
         (uploads.sends_newest_first(Path::new(photo)))
             .map(|attempt| attempt.outcome)
             .collect()
+    }
+
+    fn an_unwritable_queue_path(folder: &Path) -> PathBuf {
+        let blocker = folder.join("blocker");
+        std::fs::write(&blocker, "a file where a folder is needed").unwrap();
+        blocker.join("queue.toml")
+    }
+
+    #[test]
+    fn a_failed_queue_save_is_retried_until_it_succeeds() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut uploads = Uploads::new();
+        uploads.keep_the_queue_in(an_unwritable_queue_path(folder.path()));
+        uploads.enqueue(queued_send_of("/photos/1.NEF", "agency"));
+        assert!(uploads.save_the_queue_if_changed().is_err());
+
+        std::fs::remove_file(folder.path().join("blocker")).unwrap();
+        let queue_path = folder.path().join("blocker").join("queue.toml");
+        uploads.keep_the_queue_in(queue_path.clone());
+        uploads.save_the_queue_if_changed().unwrap();
+
+        let saved = queue_file::load(&queue_path)
+            .unwrap()
+            .expect("a saved queue");
+        assert_eq!(saved.jobs.len(), 1);
+    }
+
+    #[test]
+    fn a_failing_queue_save_is_reported_once_while_it_keeps_failing() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut uploads = Uploads::new();
+        uploads.keep_the_queue_in(an_unwritable_queue_path(folder.path()));
+        uploads.enqueue(queued_send_of("/photos/1.NEF", "agency"));
+
+        assert!(uploads.save_the_queue_if_changed().is_err());
+        assert!(uploads.save_the_queue_if_changed().is_ok());
+        assert!(uploads.unsaved_changes);
     }
 
     #[test]
