@@ -56,6 +56,59 @@ fn about_shows_the_version_the_copyright_and_the_gpl_first() {
     assert!(text_of(&app, "licence-text-body").starts_with("GNU GENERAL PUBLIC LICENSE"));
 }
 
+fn source_link_is_focused(app: &Harness) -> bool {
+    (app.runtime.elements().iter())
+        .any(|element| element.key.as_deref() == Some("about-source-code") && element.focused)
+}
+
+fn tab_to_the_source_link(app: &mut Harness) {
+    for _ in 0..40 {
+        if source_link_is_focused(app) {
+            return;
+        }
+        app.press(Key::Tab);
+    }
+    panic!("tab never reached the source code link");
+}
+
+#[test]
+fn about_shows_a_source_code_link_under_the_licence() {
+    let app = open_about();
+
+    let link = (app.runtime.elements().into_iter())
+        .find(|element| element.key.as_deref() == Some("about-source-code"))
+        .expect("the source code link");
+    assert_eq!(link.role, "link");
+    assert_eq!(link.label.as_deref(), Some("Source code"));
+    assert!(app.shows_text("Source code"));
+    assert!(rect(&app, "about-source-code")[1] > app.position("about-version").1);
+}
+
+#[test]
+fn clicking_the_source_code_link_asks_to_open_this_builds_commit() {
+    let mut app = open_about();
+
+    app.click("about-source-code");
+
+    assert_eq!(
+        app.runtime.take_url_requests(),
+        [build_info::source_code_url()]
+    );
+}
+
+#[test]
+fn the_source_code_link_opens_from_the_keyboard() {
+    let mut app = open_about();
+
+    tab_to_the_source_link(&mut app);
+    app.press(Key::Enter);
+
+    assert_eq!(
+        app.runtime.take_url_requests(),
+        [build_info::source_code_url()]
+    );
+}
+
 #[test]
 fn about_is_the_last_tab_and_down_reaches_it() {
     let mut app = synthetic(5);
