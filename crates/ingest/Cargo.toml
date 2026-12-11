@@ -14,7 +14,7 @@ thiserror.workspace = true
 dirs = "7"
 fs4 = "0.13"
 rusqlite = { version = "0.43", features = ["bundled"] }
-sysinfo = { version = "0.40", default-features = false, features = ["disk"] }
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

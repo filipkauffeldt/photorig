@@ -3,10 +3,10 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use photorig_core::FileTiming;
-use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::capture::CaptureFacts;
-use crate::claim::{claim_free_stem, stem_key};
+use crate::claim::{claim_free_stem, retry_while_name_is_taken, stem_key};
 use crate::copy::{CopyContext, DestinationName, PendingShot, destination_name};
 use crate::destination::{Content, PartFiles, WritePhases, inspect_file_name};
 use crate::{Card, IngestError};
@@ -27,18 +27,17 @@ pub(crate) fn copy_streamed_file(
 ) -> Result<FileTiming, IngestError> {
     let name = destination_name(context, card, pending, &CaptureFacts::default());
     let roots = &context.settings.roots;
-    let mut parts = PartFiles::create(
-        roots,
-        &name.folder,
-        &part_name_unique_to_source(&name, pending),
-    )?;
+    let final_file_name = format!("{}.{}", name.wanted_stem, pending.shot.primary.extension());
+    let mut parts = PartFiles::create(roots, &name.folder, &final_file_name)?;
     let streamed = write_every_chunk(&mut parts, chunks, pending)?;
     let durable = parts.make_durable(
         pending.shot.primary.modified,
         context.settings.verify,
         streamed.content,
     )?;
-    let published = publish_under_a_free_name(context, pending, &parts, &name, streamed.content)?;
+    let published = retry_while_name_is_taken(|| {
+        publish_under_a_free_name(context, pending, &parts, &name, streamed.content)
+    })?;
     Ok(FileTiming {
         bytes: pending.shot.total_bytes(),
         read: streamed.read,
@@ -47,12 +46,6 @@ pub(crate) fn copy_streamed_file(
         verify: durable.verify,
         metadata: Duration::ZERO,
     })
-}
-
-fn part_name_unique_to_source(name: &DestinationName, pending: &PendingShot) -> String {
-    let fingerprint = xxh3_64(pending.keys[0].fingerprint().as_bytes());
-    let extension = pending.shot.primary.extension();
-    format!("{}.{extension}.{fingerprint:016x}.part", name.wanted_stem)
 }
 
 struct StreamedFile {
@@ -121,7 +114,7 @@ fn publish_under_a_free_name(
         },
     )?;
     let published = parts
-        .publish_where_missing(roots, &name.folder, &claim.stem, &extension)
+        .publish_where_missing(roots, &name.folder, &claim.stem, &extension, content)
         .and_then(|phases| {
             let hashed_keys = [(pending.keys[0].clone(), content.hash)];
             context

@@ -140,7 +140,7 @@ impl Ledger {
         skip_ingested: bool,
     ) -> Result<Vec<Enlistment>, IngestError> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut enlistments = Vec::with_capacity(shots.len());
         for shot in shots {
             let enlistment = enlist_shot(
