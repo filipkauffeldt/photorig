@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, spacer, text};
-use rune_kit::TextInput;
+use rune_kit::{Link, LinkUnderline, LinkVariant, TextInput};
 
 use super::updates::update_controls;
 use crate::build_info;
@@ -13,6 +13,7 @@ use crate::view::stops::{ringed, typing_stop};
 
 const COPYRIGHT: &str = "Copyright © 2026 Filip Kauffeldt";
 const LICENSED_UNDER: &str = "Licensed under GPL-3.0-or-later";
+const SOURCE_CODE: &str = "Source code";
 
 pub(super) fn about_settings(state: &State) -> El {
     col()
@@ -54,6 +55,20 @@ fn identity() -> El {
                 .font(type_::SECONDARY)
                 .color(colors().muted),
         )
+        .child(source_code_link())
+}
+
+fn source_code_link() -> El {
+    let link = Link::new(SOURCE_CODE)
+        .variant(LinkVariant::Neutral)
+        .underline(LinkUnderline::Always)
+        .font(type_::SECONDARY)
+        .color(colors().text)
+        .on_press_tx(|_: &mut State, transaction: &mut Tx| {
+            let _ = transaction.open_url(&build_info::source_code_url());
+        })
+        .build(kit());
+    ringed(link).key("about-source-code").keyboard_focus_only()
 }
 
 fn licences(state: &State) -> El {
