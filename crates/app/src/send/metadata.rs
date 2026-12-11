@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use photorig_core::Orientation;
 use photorig_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, PhotoMetadata, apply_template,
     embed_metadata, encode_iim, load_template, packet_for, read_photo_metadata,
@@ -46,13 +47,17 @@ fn apply_the_template(
     Ok(metadata_after_template(current, applied))
 }
 
-pub(crate) fn embed_in_jpeg(
+pub(crate) fn embed_in_upright_jpeg(
     encoded: &[u8],
     metadata: &PhotoMetadata,
 ) -> Result<Vec<u8>, photorig_meta::MetaError> {
+    let upright = PhotoMetadata {
+        orientation: Some(Orientation::Normal),
+        ..metadata.clone()
+    };
     let embed = JpegMetadataEmbed {
-        xmp_packet: packet_for(metadata).into_bytes(),
-        iim_block: encode_iim(&metadata.fields).unwrap_or_default(),
+        xmp_packet: packet_for(&upright).into_bytes(),
+        iim_block: encode_iim(&upright.fields).unwrap_or_default(),
     };
     let mut embedded = Vec::with_capacity(encoded.len() + embed.xmp_packet.len());
     embed_metadata(&mut &encoded[..], &mut embedded, &embed)?;

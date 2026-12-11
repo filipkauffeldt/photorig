@@ -10,9 +10,9 @@ use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
-use crate::facts::{is_jpeg, jpeg_exif};
+use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
-use crate::send::{PlannedFile, embed_in_jpeg, prepare_file, save_copy};
+use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, save_copy};
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
@@ -92,6 +92,7 @@ pub(crate) struct PrepareUpload {
 pub(crate) struct ExportEntry {
     pub(crate) source: PathBuf,
     pub(crate) record: ImageRecord,
+    pub(crate) orientation: Orientation,
     pub(crate) rename: Option<String>,
     pub(crate) resize: Option<u32>,
 }
@@ -163,7 +164,7 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     let wanted_name = exported_name(entry);
     match entry.resize {
         Some(long_edge) => {
-            let jpeg = resized_jpeg_with_metadata(&entry.source, long_edge)?;
+            let jpeg = resized_jpeg_with_metadata(&entry.source, entry.orientation, long_edge)?;
             let (file, target) = create_without_overwriting(folder, &wanted_name)?;
             write_all_or_remove(file, &target, |file| file.write_all(&jpeg))
         }
@@ -250,8 +251,12 @@ pub(crate) fn file_name_of(path: &Path) -> String {
         .into_owned()
 }
 
-fn resized_jpeg_with_metadata(source: &Path, long_edge: u32) -> Result<Vec<u8>, String> {
-    let pixels = upright_pixels(source, long_edge)?;
+fn resized_jpeg_with_metadata(
+    source: &Path,
+    orientation: Orientation,
+    long_edge: u32,
+) -> Result<Vec<u8>, String> {
+    let pixels = upright_pixels(source, orientation, long_edge)?;
     let encoded =
         photorig_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
             format!(
@@ -260,23 +265,52 @@ fn resized_jpeg_with_metadata(source: &Path, long_edge: u32) -> Result<Vec<u8>, 
             )
         })?;
     let metadata = read_photo_metadata(source).unwrap_or_default();
-    embed_in_jpeg(&encoded, &metadata)
+    embed_in_upright_jpeg(&encoded, &metadata)
         .map_err(|failure| format!("cannot embed metadata: {failure}"))
 }
 
-fn upright_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
+fn upright_pixels(
+    source: &Path,
+    orientation: Orientation,
+    long_edge: u32,
+) -> Result<RgbaImage, String> {
+    let stored = stored_pixels(source, long_edge)?;
+    Ok(orient(stored, orientation))
+}
+
+fn stored_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
     if is_jpeg(source) {
         let bytes =
             std::fs::read(source).map_err(|failure| read_failure(source, failure.to_string()))?;
-        let orientation = jpeg_exif(&bytes).map_or(Orientation::Normal, |info| info.orientation);
-        let stored = decode_jpeg(&bytes, Some(long_edge))
-            .map_err(|failure| read_failure(source, failure.to_string()))?;
-        return Ok(orient(stored, orientation));
+        return decode_jpeg(&bytes, Some(long_edge))
+            .map_err(|failure| read_failure(source, failure.to_string()));
     }
     let mut file =
         RawFile::open(source).map_err(|failure| read_failure(source, failure.to_string()))?;
-    file.render(long_edge)
-        .map_err(|failure| read_failure(source, failure.to_string()))
+    let preferred = *file
+        .info
+        .preview_for(long_edge)
+        .ok_or_else(|| read_failure(source, "it has no preview".to_owned()))?;
+    let mut candidates = vec![preferred];
+    candidates.extend(
+        file.info
+            .previews
+            .iter()
+            .rev()
+            .filter(|fallback| **fallback != preferred)
+            .copied(),
+    );
+    let mut last_failure = String::new();
+    for preview in candidates {
+        let decoded = file
+            .read(&preview)
+            .and_then(|bytes| preview.decode(&bytes, Some(long_edge)));
+        match decoded {
+            Ok(stored) => return Ok(stored),
+            Err(failure) => last_failure = failure.to_string(),
+        }
+    }
+    Err(read_failure(source, last_failure))
 }
 
 fn read_failure(path: &Path, message: String) -> String {
@@ -363,12 +397,14 @@ mod tests {
                 ExportEntry {
                     source: source.clone(),
                     record: crate::state::tests::record_named("a"),
+                    orientation: Orientation::Normal,
                     rename: Some("{filenamebase}-copy".into()),
                     resize: None,
                 },
                 ExportEntry {
                     source: source.clone(),
                     record: crate::state::tests::record_named("a"),
+                    orientation: Orientation::Normal,
                     rename: None,
                     resize: Some(24),
                 },
@@ -407,6 +443,7 @@ mod tests {
         ExportEntry {
             source: source.to_owned(),
             record: crate::state::tests::record_named("a"),
+            orientation: Orientation::Normal,
             rename: None,
             resize: None,
         }
@@ -455,5 +492,44 @@ mod tests {
 
         assert_eq!(std::fs::read(request.folder.join("a.jpg")).unwrap(), first);
         assert!(request.folder.join("a_1.jpg").is_file());
+    }
+
+    fn exported_resize_of(orientation: Orientation, resize: u32) -> Vec<u8> {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        let entry = ExportEntry {
+            orientation,
+            resize: Some(resize),
+            ..copy_entry(&source)
+        };
+        let request = ExportRequest {
+            folder: folder.path().join("out"),
+            entries: vec![entry],
+        };
+        export_each_entry(&request).unwrap();
+        std::fs::read(request.folder.join("a.jpg")).unwrap()
+    }
+
+    fn orientation_written_in(jpeg: &[u8]) -> Option<Orientation> {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("exported.jpg");
+        std::fs::write(&file, jpeg).unwrap();
+        read_photo_metadata(&file).unwrap().orientation
+    }
+
+    #[test]
+    fn a_resized_export_is_turned_the_way_the_photo_is_shown() {
+        let resized = exported_resize_of(Orientation::Rotate90, 24);
+
+        let decoded = decode_jpeg(&resized, None).unwrap();
+
+        assert_eq!((decoded.width, decoded.height), (16, 24));
+    }
+
+    #[test]
+    fn a_resized_export_does_not_ask_viewers_to_turn_it_again() {
+        let resized = exported_resize_of(Orientation::Rotate90, 24);
+
+        assert_eq!(orientation_written_in(&resized), Some(Orientation::Normal));
     }
 }
