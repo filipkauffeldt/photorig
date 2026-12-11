@@ -129,6 +129,32 @@ fn f5_reads_a_sidecar_that_another_program_changed_beside_a_raw_file() {
     assert_eq!(app.state().records[0].rating, Rating(2));
 }
 
+fn caption_saved_beside(folder: &TempDir, name: &str) -> Option<String> {
+    read_photo_metadata(&folder.path().join(name))
+        .unwrap_or_default()
+        .fields
+        .description
+}
+
+#[test]
+fn undo_after_a_refresh_took_back_the_edited_photo_restores_it_and_its_sidecar() {
+    let folder = photo_folder(PHOTOS);
+    let mut app = open(&folder);
+    app.command_key('i');
+    app.type_text("Fans arrive");
+    app.press(Key::Escape);
+    app.click("c1");
+    app.runtime.state.metadata.wait_for_saves();
+    app.refresh_with_f5();
+    assert!(!app.state().metadata.is_open(app.state().records[0].id));
+
+    app.command_key('z');
+
+    assert_eq!(super::undo_marks::caption_of(&app, 0), "");
+    app.runtime.state.metadata.wait_for_saves();
+    assert_eq!(caption_saved_beside(&folder, "a.jpg"), None);
+}
+
 #[test]
 fn f5_reads_a_file_that_was_replaced_by_another_program() {
     let folder = photo_folder(PHOTOS);
