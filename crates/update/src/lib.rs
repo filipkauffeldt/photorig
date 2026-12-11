@@ -12,6 +12,7 @@ mod manifest;
 mod rpm;
 mod self_test;
 mod signature;
+mod staging;
 mod version;
 mod windows_installer;
 
