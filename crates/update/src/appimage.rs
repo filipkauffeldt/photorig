@@ -5,12 +5,14 @@ use tempfile::NamedTempFile;
 
 use crate::UpdateError;
 use crate::install::{folder_write_failure, parent_folder};
+use crate::staging::{STAGING_PREFIX, remove_stale_staging_entries_in};
 
 pub(crate) fn replace_appimage_file(
     new_appimage: &Path,
     installed: &Path,
 ) -> Result<(), UpdateError> {
     let folder = parent_folder(installed)?;
+    remove_stale_staging_entries_in(folder);
     let permissions = std::fs::metadata(installed)
         .map_err(|error| folder_write_failure(error, folder))?
         .permissions();
@@ -26,7 +28,7 @@ pub(crate) fn replace_appimage_file(
 fn copy_into_hidden_file_in(source: &Path, folder: &Path) -> Result<NamedTempFile, UpdateError> {
     let write_failure = |error| folder_write_failure(error, folder);
     let mut staged = tempfile::Builder::new()
-        .prefix(".photorig-update-")
+        .prefix(STAGING_PREFIX)
         .tempfile_in(folder)
         .map_err(write_failure)?;
     let mut source_file = File::open(source).map_err(write_failure)?;
@@ -91,6 +93,17 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o750);
+        assert_eq!(folder_entries(&install.folder), ["PhotoRig.AppImage"]);
+    }
+
+    #[test]
+    fn staging_left_by_a_crashed_update_is_removed_before_the_next_one() {
+        let install = installed_appimage();
+        let crashed_copy = install.folder.join(".photorig-update-Crashed");
+        std::fs::write(&crashed_copy, b"half of an AppImage").expect("write the leftover");
+
+        replace_appimage_file(&install.new_appimage, &install.appimage).expect("replaced");
+
         assert_eq!(folder_entries(&install.folder), ["PhotoRig.AppImage"]);
     }
 

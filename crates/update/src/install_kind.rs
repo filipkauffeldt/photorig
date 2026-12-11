@@ -122,16 +122,24 @@ fn enclosing_app_bundle(executable: &Path) -> Option<PathBuf> {
     is_bundle_layout.then(|| bundle.to_path_buf())
 }
 
+const DELETED_EXECUTABLE_SUFFIX: &str = " (deleted)";
+
+fn without_deleted_marker(executable: &Path) -> PathBuf {
+    executable
+        .to_str()
+        .and_then(|text| text.strip_suffix(DELETED_EXECUTABLE_SUFFIX))
+        .map_or_else(|| executable.to_path_buf(), PathBuf::from)
+}
+
 fn linux_install_kind(running: RunningProgram) -> InstallKind {
+    let executable = without_deleted_marker(running.executable);
     match (running.appimage, running.appdir) {
-        (Some(appimage), Some(appdir)) if is_strictly_inside(running.executable, appdir) => {
+        (Some(appimage), Some(appdir)) if is_strictly_inside(&executable, appdir) => {
             InstallKind::AppImage {
                 file: appimage.to_path_buf(),
             }
         }
-        _ => InstallKind::Rpm {
-            executable: running.executable.to_path_buf(),
-        },
+        _ => InstallKind::Rpm { executable },
     }
 }
 
@@ -270,6 +278,48 @@ mod tests {
             ),
             Some(InstallKind::Rpm { .. })
         ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_rpm_replaced_while_running_still_relaunches_the_installed_path() {
+        assert_eq!(
+            linux(None, None, "/usr/bin/photorig (deleted)"),
+            Some(InstallKind::Rpm {
+                executable: PathBuf::from("/usr/bin/photorig")
+            })
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_appimage_replaced_while_running_is_still_recognised() {
+        assert_eq!(
+            linux(
+                Some("/home/me/Apps/photorig.AppImage"),
+                Some("/tmp/.mount_photorABC"),
+                "/tmp/.mount_photorABC/usr/bin/photorig (deleted)"
+            ),
+            Some(InstallKind::AppImage {
+                file: PathBuf::from("/home/me/Apps/photorig.AppImage")
+            })
+        );
+    }
+
+    #[test]
+    fn the_deleted_marker_is_removed_only_from_the_end_of_a_path() {
+        assert_eq!(
+            without_deleted_marker(Path::new("/usr/bin/photorig (deleted)")),
+            PathBuf::from("/usr/bin/photorig")
+        );
+        assert_eq!(
+            without_deleted_marker(Path::new("/opt/photo (deleted)/photorig")),
+            PathBuf::from("/opt/photo (deleted)/photorig")
+        );
+        assert_eq!(
+            without_deleted_marker(Path::new("/usr/bin/photorig")),
+            PathBuf::from("/usr/bin/photorig")
+        );
     }
 
     #[test]

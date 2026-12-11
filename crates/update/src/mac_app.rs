@@ -8,12 +8,14 @@ use tempfile::TempDir;
 
 use crate::UpdateError;
 use crate::install::{folder_write_failure, install_failure, parent_folder};
+use crate::staging::{STAGING_PREFIX, remove_stale_staging_entries_in};
 
 const UNPACKED_FOLDER: &str = "unpacked";
 const PREVIOUS_BUNDLE: &str = "previous.app";
 
 pub(crate) fn replace_app_bundle(archive: &Path, bundle: &Path) -> Result<(), UpdateError> {
     let folder = parent_folder(bundle)?;
+    remove_stale_staging_entries_in(folder);
     let staging = create_staging_folder_beside(folder)?;
     let new_bundle = unpack_app_archive(archive, staging.path())?;
     let previous_bundle = staging.path().join(PREVIOUS_BUNDLE);
@@ -26,7 +28,7 @@ pub(crate) fn replace_app_bundle(archive: &Path, bundle: &Path) -> Result<(), Up
 
 fn create_staging_folder_beside(folder: &Path) -> Result<TempDir, UpdateError> {
     tempfile::Builder::new()
-        .prefix(".photorig-update-")
+        .prefix(STAGING_PREFIX)
         .tempdir_in(folder)
         .map_err(|error| folder_write_failure(error, folder))
 }
@@ -185,6 +187,20 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o111, 0o111);
+        assert_eq!(applications.entries(), ["PhotoRig.app"]);
+    }
+
+    #[test]
+    fn staging_left_by_a_crashed_update_is_removed_before_the_next_one() {
+        let applications = installed_old_version();
+        let crashed_unpack = applications
+            .folder()
+            .join(".photorig-update-Crashed/unpacked/PhotoRig.app/Contents");
+        std::fs::create_dir_all(&crashed_unpack).expect("create the leftover");
+        let archive = app_archive(applications.root.path(), "PhotoRig.app");
+
+        replace_app_bundle(&archive, &applications.bundle).expect("the bundle is replaced");
+
         assert_eq!(applications.entries(), ["PhotoRig.app"]);
     }
 
