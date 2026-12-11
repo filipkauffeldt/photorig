@@ -57,6 +57,20 @@ struct OpenPhoto {
     metadata: PhotoMetadata,
 }
 
+struct ForgottenPhoto {
+    path: PathBuf,
+    companion: Option<PathBuf>,
+}
+
+impl ForgottenPhoto {
+    fn of(open: OpenPhoto) -> Self {
+        Self {
+            path: open.path,
+            companion: open.companion.map(|companion| companion.path),
+        }
+    }
+}
+
 struct ScannedText {
     search_text: String,
     fields: MetadataFields,
@@ -65,6 +79,7 @@ struct ScannedText {
 pub(crate) struct EditedPhotos {
     store: Box<dyn MetadataStore>,
     open: HashMap<ImageId, OpenPhoto>,
+    forgotten: HashMap<ImageId, ForgottenPhoto>,
     scanned: HashMap<ImageId, ScannedText>,
     reading_in_background: HashSet<ImageId>,
     background_reads: Inbox<FieldsRead>,
@@ -76,6 +91,7 @@ impl EditedPhotos {
         Self {
             store: Box::new(store),
             open: HashMap::new(),
+            forgotten: HashMap::new(),
             scanned: HashMap::new(),
             reading_in_background: HashSet::new(),
             background_reads: Inbox::default(),
@@ -101,6 +117,7 @@ impl EditedPhotos {
             })?;
         let companion = companion.and_then(|jpeg| self.read_companion(jpeg));
         let path = path.to_owned();
+        self.forgotten.remove(&photo);
         self.open.insert(
             photo,
             OpenPhoto {
@@ -113,7 +130,9 @@ impl EditedPhotos {
     }
 
     pub(crate) fn forget_what_was_read_of(&mut self, photo: ImageId) {
-        self.open.remove(&photo);
+        if let Some(open) = self.open.remove(&photo) {
+            self.forgotten.insert(photo, ForgottenPhoto::of(open));
+        }
         self.scanned.remove(&photo);
     }
 
@@ -363,6 +382,7 @@ impl EditedPhotos {
 
     fn replay(&mut self, step: &Step, direction: Direction) {
         for change in &step.changes {
+            self.reopen_if_forgotten(change.photo);
             self.restore_side(change, direction);
             if let Some((before, after)) = &change.fields {
                 let (expected, replacement) = direction.pick(after, before);
@@ -371,6 +391,16 @@ impl EditedPhotos {
                 }
             }
             self.save(change.photo);
+        }
+    }
+
+    fn reopen_if_forgotten(&mut self, photo: ImageId) {
+        let Some(forgotten) = self.forgotten.get(&photo) else {
+            return;
+        };
+        let (path, companion) = (forgotten.path.clone(), forgotten.companion.clone());
+        if let Err(error) = self.open(photo, &path, companion.as_deref()) {
+            eprintln!("metadata: {error}; the history step cannot reach it");
         }
     }
 
@@ -708,6 +738,84 @@ mod tests {
         photos.write(vec![(SECOND, in_city("Kiel"))]);
 
         assert!(photos.redo_latest().is_none());
+    }
+
+    fn forgetting(photos: &mut EditedPhotos, forgotten: &[ImageId]) {
+        for &photo in forgotten {
+            photos.forget_what_was_read_of(photo);
+        }
+    }
+
+    fn saved_city(photos: &EditedPhotos, photo: ImageId) -> Option<String> {
+        let path = PathBuf::from(format!("{}.NEF", photo.0));
+        photos.store.load(&path).unwrap().fields.city
+    }
+
+    #[test]
+    fn undoing_an_edit_of_a_photo_forgotten_since_restores_it_and_its_sidecar() {
+        let mut photos = three_photos();
+        photos.write(vec![(FIRST, in_city("Bonn"))]);
+        forgetting(&mut photos, &[FIRST]);
+
+        let undone = photos.undo_latest();
+
+        assert!(undone.is_some());
+        assert_eq!(city_of(&photos, FIRST), None);
+        assert_eq!(saved_city(&photos, FIRST), None);
+    }
+
+    #[test]
+    fn undoing_a_batch_edit_restores_every_photo_even_those_forgotten_since() {
+        let mut photos = three_photos();
+        let pasted = [FIRST, SECOND, THIRD].map(|photo| (photo, in_city("Leipzig")));
+        photos.write(pasted.to_vec());
+        forgetting(&mut photos, &[SECOND, THIRD]);
+
+        photos.undo_latest();
+
+        for photo in [FIRST, SECOND, THIRD] {
+            assert_eq!(city_of(&photos, photo), None);
+            assert_eq!(saved_city(&photos, photo), None);
+        }
+    }
+
+    #[test]
+    fn redoing_an_edit_of_a_photo_forgotten_since_applies_it_again() {
+        let mut photos = three_photos();
+        photos.write(vec![(FIRST, in_city("Bonn")), (SECOND, in_city("Bonn"))]);
+        photos.undo_latest();
+        forgetting(&mut photos, &[FIRST, SECOND]);
+
+        photos.redo_latest();
+
+        for photo in [FIRST, SECOND] {
+            assert_eq!(city_of(&photos, photo), Some("Bonn"));
+            assert_eq!(saved_city(&photos, photo).as_deref(), Some("Bonn"));
+        }
+    }
+
+    #[test]
+    fn undoing_marks_of_a_photo_forgotten_since_restores_them() {
+        let mut photos = three_photos();
+        photos.save_marks(vec![(FIRST, rated(4)), (SECOND, rated(4))]);
+        forgetting(&mut photos, &[FIRST]);
+
+        photos.undo_latest();
+
+        let ratings = [FIRST, SECOND].map(|photo| photos.marks(photo).unwrap().rating);
+        assert_eq!(ratings, [Rating(0), Rating(0)]);
+    }
+
+    #[test]
+    fn undoing_only_replaces_values_still_unchanged_in_a_photo_forgotten_since() {
+        let mut photos = three_photos();
+        let bonn = photos.write(vec![(FIRST, in_city("Bonn"))]).unwrap();
+        photos.write(vec![(FIRST, in_city("Kiel"))]);
+        forgetting(&mut photos, &[FIRST]);
+
+        photos.undo_step(bonn.step);
+
+        assert_eq!(city_of(&photos, FIRST), Some("Kiel"));
     }
 
     struct UnreadableStore;
