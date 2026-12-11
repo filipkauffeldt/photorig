@@ -15,6 +15,12 @@ use super::watermark::Watermark;
 pub(crate) struct SavedPlannedFile {
     #[serde(with = "crate::saved_path")]
     source: PathBuf,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
+    metadata_source: Option<PathBuf>,
     remote_file_name: String,
     content: SavedContent,
 }
@@ -97,6 +103,7 @@ struct SavedCrop {
 pub(crate) fn save_planned_file(planned: &PlannedFile) -> SavedPlannedFile {
     SavedPlannedFile {
         source: planned.source.clone(),
+        metadata_source: planned.metadata_source.clone(),
         remote_file_name: planned.remote_file_name.clone(),
         content: save_content(&planned.content),
     }
@@ -108,6 +115,7 @@ pub(crate) fn restore_planned_file(
 ) -> PlannedFile {
     PlannedFile {
         source: saved.source,
+        metadata_source: saved.metadata_source,
         remote_file_name: saved.remote_file_name,
         content: restore_content(saved.content, codes),
     }
@@ -259,7 +267,8 @@ mod tests {
 
     fn a_rendered_jpeg() -> PlannedFile {
         PlannedFile {
-            source: PathBuf::from("/photos/a.NEF"),
+            source: PathBuf::from("/photos/a.JPG"),
+            metadata_source: Some(PathBuf::from("/photos/a.NEF")),
             remote_file_name: "match-0007.jpg".into(),
             content: Content::Rendered {
                 spec: RenderSpec {
@@ -301,6 +310,7 @@ mod tests {
         let restored = through_toml(&planned);
 
         assert_eq!(restored.source, planned.source);
+        assert_eq!(restored.metadata_source, planned.metadata_source);
         assert_eq!(restored.remote_file_name, planned.remote_file_name);
         let (
             Content::Rendered { spec, template },
@@ -323,6 +333,7 @@ mod tests {
     fn an_original_and_a_templated_sidecar_survive_a_file_too() {
         let original = PlannedFile {
             source: PathBuf::from("/photos/a.NEF"),
+            metadata_source: None,
             remote_file_name: "a.NEF".into(),
             content: Content::Original,
         };

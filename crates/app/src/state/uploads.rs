@@ -124,6 +124,7 @@ impl QueuedUpload {
     ) -> Self {
         let planned = PlannedFile {
             source: job.local_path.clone(),
+            metadata_source: None,
             content: crate::send::Content::Original,
             remote_file_name: remote_file_name.to_owned(),
         };

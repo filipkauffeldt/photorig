@@ -31,6 +31,20 @@ pub(crate) fn metadata_to_transmit(
     }
 }
 
+pub(crate) fn with_orientation_of_file(
+    metadata: PhotoMetadata,
+    file: &Path,
+) -> Result<PhotoMetadata, SendError> {
+    let own = read_photo_metadata(file).map_err(|failure| SendError::MetadataUnusable {
+        path: file.to_owned(),
+        message: failure.to_string(),
+    })?;
+    Ok(PhotoMetadata {
+        orientation: own.orientation,
+        ..metadata
+    })
+}
+
 fn apply_the_template(
     current: PhotoMetadata,
     template: &TemplateUse,

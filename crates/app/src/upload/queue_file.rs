@@ -229,6 +229,7 @@ mod tests {
     fn a_saved_job(phase: SavedPhase) -> SavedJob {
         let planned = PlannedFile {
             source: PathBuf::from("/photos/a.NEF"),
+            metadata_source: None,
             content: crate::send::Content::Original,
             remote_file_name: "a.NEF".into(),
         };
@@ -321,6 +322,7 @@ mod tests {
         };
         let planned = PlannedFile {
             source: PathBuf::from("/photos/a.NEF"),
+            metadata_source: None,
             content: crate::send::Content::Rendered {
                 spec: crate::send::RenderSpec {
                     quality: 85,
