@@ -456,7 +456,13 @@ impl State {
     }
 
     fn report_unreadable_upload_presets(&mut self, failure: &photorig_transfer::TransferError) {
-        let detail = match self.config.set_aside_unreadable_upload_presets() {
+        let set_aside = match failure {
+            photorig_transfer::TransferError::PresetFileInvalid { .. } => {
+                self.config.set_aside_unreadable_upload_presets()
+            }
+            _ => None,
+        };
+        let detail = match set_aside {
             Some(Ok(bad)) => format!(
                 "{}. The file was kept as {}.",
                 describe(failure),
