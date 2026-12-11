@@ -84,7 +84,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     state.config = config;
     state.settings = settings;
     state.folder_opening = folder_opening;
-    state.upload_presets = load_upload_presets(&state.config);
+    state.restore_the_upload_presets();
     state.loupe.prefetch = options.loupe_prefetch;
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
@@ -105,16 +105,6 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
         is_headless_run || options.bench,
     ));
     state
-}
-
-fn load_upload_presets(config: &ConfigFiles) -> photorig_transfer::PresetFile {
-    match config.load_upload_presets() {
-        Ok(presets) => presets,
-        Err(error) => {
-            eprintln!("upload presets: {error}");
-            photorig_transfer::PresetFile::default()
-        }
-    }
 }
 
 fn open_initial_folder(state: &mut State, options: &Options) {

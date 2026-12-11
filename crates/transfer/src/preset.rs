@@ -1,5 +1,6 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher as _, Hasher as _};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -174,6 +175,14 @@ pub fn is_sha256_fingerprint(fingerprint: &str) -> bool {
     fingerprint.len() == 64 && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn replace_file_through_part_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    let part_file = path.with_extension("toml.part");
+    let mut file = std::fs::File::create(&part_file)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&part_file, path)
+}
+
 fn passive_mode_by_default() -> bool {
     true
 }
@@ -251,7 +260,7 @@ impl PresetFile {
     pub fn save(&self, path: &Path) -> Result<()> {
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent)?;
-        std::fs::write(path, self.to_toml())?;
+        replace_file_through_part_file(path, &self.to_toml())?;
         Ok(())
     }
 
@@ -368,6 +377,37 @@ mod tests {
             .map(|preset| preset.name.as_str())
             .collect();
         assert_eq!(names, ["renamed"]);
+    }
+
+    #[test]
+    fn saving_presets_leaves_no_part_file_and_reads_back_the_same() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("nested/upload-presets.toml");
+        let file = PresetFile {
+            presets: vec![wire_preset()],
+        };
+
+        file.save(&path).unwrap();
+
+        assert_eq!(PresetFile::load(&path).unwrap(), file);
+        assert!(!path.with_extension("toml.part").exists());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_previous_presets_file_intact() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-presets.toml");
+        let original = PresetFile {
+            presets: vec![wire_preset()],
+        };
+        original.save(&path).unwrap();
+        std::fs::create_dir(path.with_extension("toml.part")).unwrap();
+        let replacement = PresetFile::default();
+
+        let failure = replacement.save(&path);
+
+        assert!(failure.is_err());
+        assert_eq!(PresetFile::load(&path).unwrap(), original);
     }
 
     #[test]

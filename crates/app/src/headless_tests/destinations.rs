@@ -437,3 +437,23 @@ fn a_failed_connection_test_reads_short_with_the_whole_reason_behind_the_icon() 
 
     assert_eq!(shown_details(&app).as_deref(), Some(reason));
 }
+
+#[test]
+fn an_unreadable_presets_file_is_kept_as_bad_and_reported() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("upload-presets.toml"),
+        "[[preset]\nname = \"acme",
+    )
+    .unwrap();
+
+    let app = synthetic_with_config(5, config);
+
+    assert!(app.state().upload_presets.presets.is_empty());
+    assert!(app.shows_text("Upload destinations could not be read"));
+    assert!(!app.config_file("upload-presets.toml").exists());
+    assert_eq!(
+        std::fs::read_to_string(app.config_file("upload-presets.toml.bad")).unwrap(),
+        "[[preset]\nname = \"acme"
+    );
+}

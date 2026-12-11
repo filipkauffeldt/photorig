@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::config_files;
 use crate::metadata::FoldedGroup;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,11 +21,8 @@ pub(crate) fn load_or_default(path: &Path) -> SidebarLayout {
 }
 
 pub(crate) fn save(path: &Path, layout: &SidebarLayout) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
     let toml_text = toml::to_string_pretty(layout).map_err(io::Error::other)?;
-    std::fs::write(path, toml_text)
+    config_files::replace_file(path, &toml_text)
 }
 
 #[cfg(test)]
@@ -42,5 +40,31 @@ mod tests {
         save(&path, &layout).unwrap();
 
         assert_eq!(load_or_default(&path), layout);
+    }
+
+    #[test]
+    fn saving_the_layout_leaves_no_part_file_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sidebar.toml");
+
+        save(&path, &SidebarLayout::default()).unwrap();
+
+        assert!(!path.with_extension("toml.part").exists());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_previous_layout_intact() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sidebar.toml");
+        let original = SidebarLayout {
+            open_groups: BTreeSet::from([FoldedGroup::Location]),
+        };
+        save(&path, &original).unwrap();
+        std::fs::create_dir(path.with_extension("toml.part")).unwrap();
+
+        let failure = save(&path, &SidebarLayout::default());
+
+        assert!(failure.is_err());
+        assert_eq!(load_or_default(&path), original);
     }
 }
