@@ -16,6 +16,8 @@ pub enum Error {
     NoPreview,
     #[error("JPEG decode failed: {0}")]
     Decode(String),
+    #[error("JPEG is too large to decode: {width}x{height} pixels")]
+    ImageTooLarge { width: usize, height: usize },
     #[error("JPEG encode failed: {0}")]
     Encode(String),
     #[error("the {0} decoder was not compiled in")]
