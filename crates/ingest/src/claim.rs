@@ -7,6 +7,7 @@ use crate::copy::CopyContext;
 use crate::ledger::FileKey;
 
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
+const MAX_NAME_TAKEN_RETRIES: u32 = 100;
 
 #[derive(Debug, Default)]
 pub(crate) struct ReservedStems(Mutex<HashSet<String>>);
@@ -47,6 +48,20 @@ pub(crate) fn stem_key(primary_root: &Path, folder: &Path, stem: &str) -> String
         .join(stem)
         .to_string_lossy()
         .to_lowercase()
+}
+
+pub(crate) fn retry_while_name_is_taken<T>(
+    mut claim_and_publish: impl FnMut() -> Result<T, IngestError>,
+) -> Result<T, IngestError> {
+    let mut retries = 0;
+    loop {
+        match claim_and_publish() {
+            Err(IngestError::NameTakenMeanwhile(_)) if retries < MAX_NAME_TAKEN_RETRIES => {
+                retries += 1;
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 pub(crate) fn claim_free_stem<T>(

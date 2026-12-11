@@ -1095,3 +1095,79 @@ fn the_same_card_ingested_to_a_new_destination_is_copied_there() {
     assert_eq!(files_below(&second_destination).len(), 3);
     assert_eq!(again_to_the_first.totals(), (0, 3, 0));
 }
+
+const CONCURRENT_SESSION_TRIALS: usize = 20;
+
+fn ingest_in_its_own_session(plan: IngestPlan, card: Card, start_together: &Barrier) -> Run {
+    let (sender, receiver) = mpsc::sync_channel(0);
+    let collector = thread::spawn(move || receiver.into_iter().collect::<Vec<_>>());
+    let mut session = IngestSession::start(plan, sender).unwrap();
+    start_together.wait();
+    let rejected = session.add_cards(vec![card]);
+    assert!(
+        rejected.is_empty(),
+        "{:?}",
+        rejected
+            .iter()
+            .map(|card| card.reason.to_string())
+            .collect::<Vec<_>>()
+    );
+    let summaries = session.finish();
+    Run {
+        events: collector.join().unwrap(),
+        summaries,
+    }
+}
+
+#[test]
+fn two_sessions_into_one_destination_never_lose_a_shot() {
+    for trial in 0..CONCURRENT_SESSION_TRIALS {
+        let root = TempDir::new().unwrap();
+        let jpeg_only = root.path().join("A");
+        write_file(
+            &jpeg_only.join("DCIM/100NCZ_6/DSC_0001.JPG"),
+            b"jpeg from A",
+        );
+        let raw_and_jpeg = root.path().join("B");
+        write_file(
+            &raw_and_jpeg.join("DCIM/100NCZ_6/DSC_0001.NEF"),
+            b"raw from B",
+        );
+        write_file(
+            &raw_and_jpeg.join("DCIM/100NCZ_6/DSC_0001.JPG"),
+            b"jpeg from B",
+        );
+        let start_together = Barrier::new(2);
+        ingest(plan_in(root.path()), Vec::new());
+
+        let runs: Vec<Run> = thread::scope(|scope| {
+            let sessions: Vec<_> = [&jpeg_only, &raw_and_jpeg]
+                .into_iter()
+                .map(|card| {
+                    let start_together = &start_together;
+                    let plan = plan_in(root.path());
+                    scope.spawn(move || ingest_in_its_own_session(plan, open(card), start_together))
+                })
+                .collect();
+            sessions
+                .into_iter()
+                .map(|run| run.join().unwrap())
+                .collect()
+        });
+
+        let failed: u32 = runs.iter().map(|run| run.totals().2).sum();
+        let destination = files_below(&root.path().join("destination"));
+        let contents = sorted_contents(&destination);
+        for expected in [&b"jpeg from A"[..], b"raw from B", b"jpeg from B"] {
+            assert!(
+                contents.iter().any(|content| content == expected),
+                "trial {trial}: {} is missing from {:?}",
+                String::from_utf8_lossy(expected),
+                destination.keys().collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(failed, 0, "trial {trial}");
+        assert_eq!(destination, files_below(&root.path().join("backup")));
+        assert!(destination.keys().all(|name| !name.ends_with(".part")));
+    }
+}

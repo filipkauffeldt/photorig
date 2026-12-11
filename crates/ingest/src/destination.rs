@@ -1,11 +1,15 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::thread;
 use std::time::SystemTime;
 
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::IngestError;
@@ -15,6 +19,17 @@ use crate::listing::RAW_EXTENSIONS;
 const HASHING_CHUNK_BYTES: usize = 4 << 20;
 pub(crate) const SIDECAR_EXTENSION: &str = "xmp";
 const COMPANION_EXTENSIONS: &[&str] = &["xmp", "jpg", "jpeg", "wav"];
+const PART_SUFFIX: &str = ".part";
+
+static NEXT_PART_NUMBER: AtomicU64 = AtomicU64::new(0);
+static FOLDERS_SWEPT_FOR_ABANDONED_PARTS: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(Mutex::default);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Publication {
+    Created,
+    AlreadyThere,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Content {
@@ -111,23 +126,49 @@ pub(crate) fn publish_missing_files(
     sidecar: Option<&OutputFile>,
     verify: bool,
 ) -> Result<WritePhases, IngestError> {
-    on_each_in_parallel(roots, |root| {
+    let created = Mutex::new(Vec::new());
+    let published = on_each_in_parallel(roots, |root| {
         let directory = root.join(folder);
-        let mut phases = WritePhases::default();
-        create_directory(&directory)?;
-        for output in outputs {
-            let path = file_path(&directory, stem, &output.extension);
-            publish_unless_present(&path, output, verify, &mut phases)?;
+        prepare_directory(&directory)?;
+        publish_outputs_into(&directory, stem, outputs, sidecar, verify, &created)
+    });
+    if published.is_err() {
+        remove_files_created_here(&created);
+    }
+    published
+}
+
+fn publish_outputs_into(
+    directory: &Path,
+    stem: &str,
+    outputs: &[OutputFile],
+    sidecar: Option<&OutputFile>,
+    verify: bool,
+    created: &Mutex<Vec<PathBuf>>,
+) -> Result<WritePhases, IngestError> {
+    let mut phases = WritePhases::default();
+    for output in outputs.iter().chain(sidecar) {
+        let path = file_path(directory, stem, &output.extension);
+        if publish_unless_present(&path, output, verify, &mut phases)? == Publication::Created {
+            lock_created(created).push(path);
         }
-        if let Some(sidecar) = sidecar {
-            let path = file_path(&directory, stem, &sidecar.extension);
-            publish_unless_present(&path, sidecar, verify, &mut phases)?;
-        }
-        let sync_started = std::time::Instant::now();
-        sync_directory(&directory)?;
-        phases.durability += sync_started.elapsed();
-        Ok(phases)
-    })
+    }
+    let sync_started = std::time::Instant::now();
+    sync_directory(directory)?;
+    phases.durability += sync_started.elapsed();
+    Ok(phases)
+}
+
+fn lock_created(created: &Mutex<Vec<PathBuf>>) -> MutexGuard<'_, Vec<PathBuf>> {
+    created
+        .lock()
+        .expect("no thread panics while holding the created files")
+}
+
+fn remove_files_created_here(created: &Mutex<Vec<PathBuf>>) {
+    for path in lock_created(created).iter() {
+        let _ = fs::remove_file(path);
+    }
 }
 
 pub(crate) fn file_path(directory: &Path, stem: &str, extension: &str) -> PathBuf {
@@ -145,13 +186,13 @@ impl PartFiles {
     pub(crate) fn create(
         roots: &[PathBuf],
         folder: &Path,
-        part_name: &str,
+        final_file_name: &str,
     ) -> Result<Self, IngestError> {
         let mut created = Self { parts: Vec::new() };
         for root in roots {
             let directory = root.join(folder);
-            create_directory(&directory)?;
-            let part = directory.join(part_name);
+            prepare_directory(&directory)?;
+            let part = directory.join(unique_part_name(final_file_name));
             let file = create_fresh_file(&part)?;
             created.parts.push((part, file));
         }
@@ -194,18 +235,30 @@ impl PartFiles {
         folder: &Path,
         stem: &str,
         extension: &str,
+        content: Content,
     ) -> Result<WritePhases, IngestError> {
         let mut phases = WritePhases::default();
-        for (root, (part, _)) in roots.iter().zip(&self.parts) {
-            let directory = root.join(folder);
-            let final_path = file_path(&directory, stem, extension);
+        let final_paths: Vec<PathBuf> = roots
+            .iter()
+            .map(|root| file_path(&root.join(folder), stem, extension))
+            .collect();
+        let still_to_publish_in_each_root = final_paths
+            .iter()
+            .map(|final_path| is_still_to_publish(final_path, content))
+            .collect::<Result<Vec<bool>, IngestError>>()?;
+        for ((final_path, (part, _)), still_to_publish) in final_paths
+            .iter()
+            .zip(&self.parts)
+            .zip(still_to_publish_in_each_root)
+        {
             let write_started = std::time::Instant::now();
-            if !exists(&final_path)? {
-                rename_without_clobbering(part, &final_path)?;
+            if still_to_publish {
+                rename_without_clobbering(part, final_path)?;
             }
             phases.write += write_started.elapsed();
+            let directory = final_path.parent().expect("a final path has a folder");
             let durability_started = std::time::Instant::now();
-            sync_directory(&directory)?;
+            sync_directory(directory)?;
             phases.durability += durability_started.elapsed();
         }
         Ok(phases)
@@ -269,9 +322,76 @@ fn inspect_path(path: &Path, content: Content) -> Result<StemState, IngestError>
     })
 }
 
-fn part_path(final_path: &Path) -> PathBuf {
+fn is_still_to_publish(final_path: &Path, content: Content) -> Result<bool, IngestError> {
+    match inspect_path(final_path, content)? {
+        StemState::Vacant => Ok(true),
+        StemState::HoldsSameContent => Ok(false),
+        StemState::Occupied => Err(IngestError::NameTakenMeanwhile(final_path.to_owned())),
+    }
+}
+
+fn unique_part_name(final_file_name: &str) -> String {
+    let process_id = std::process::id();
+    let part_number = NEXT_PART_NUMBER.fetch_add(1, Ordering::Relaxed);
+    format!("{final_file_name}.{process_id}-{part_number}{PART_SUFFIX}")
+}
+
+fn process_that_wrote_part(file_name: &str) -> Option<u32> {
+    let writer_and_number = file_name.strip_suffix(PART_SUFFIX)?.rsplit_once('.')?.1;
+    let (process_id, part_number) = writer_and_number.split_once('-')?;
+    part_number.parse::<u64>().ok()?;
+    process_id.parse().ok()
+}
+
+fn is_process_running(process_id: u32) -> bool {
+    let process = Pid::from_u32(process_id);
+    let Ok(mut system) = System::new() else {
+        return true;
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[process]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system.process(process).is_some()
+}
+
+fn is_abandoned_part(file_name: &str) -> bool {
+    match process_that_wrote_part(file_name) {
+        Some(process_id) => process_id != std::process::id() && !is_process_running(process_id),
+        None => false,
+    }
+}
+
+fn prepare_directory(directory: &Path) -> Result<(), IngestError> {
+    create_directory(directory)?;
+    if first_visit_to(directory) {
+        remove_abandoned_parts(directory);
+    }
+    Ok(())
+}
+
+fn first_visit_to(directory: &Path) -> bool {
+    FOLDERS_SWEPT_FOR_ABANDONED_PARTS
+        .lock()
+        .expect("no thread panics while holding the swept folders")
+        .insert(directory.to_owned())
+}
+
+fn remove_abandoned_parts(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if is_abandoned_part(&entry.file_name().to_string_lossy()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn part_left_by_an_older_version(final_path: &Path) -> PathBuf {
     let mut name = OsString::from(final_path);
-    name.push(".part");
+    name.push(PART_SUFFIX);
     PathBuf::from(name)
 }
 
@@ -305,16 +425,29 @@ fn publish_unless_present(
     output: &OutputFile,
     verify: bool,
     phases: &mut WritePhases,
-) -> Result<(), IngestError> {
-    let part = part_path(final_path);
-    if exists(final_path)? {
-        return remove_stale_part(&part);
+) -> Result<Publication, IngestError> {
+    match inspect_path(final_path, output.content())? {
+        StemState::HoldsSameContent => return Ok(Publication::AlreadyThere),
+        StemState::Occupied => {
+            return Err(IngestError::NameTakenMeanwhile(final_path.to_owned()));
+        }
+        StemState::Vacant => {}
     }
+    remove_stale_part(&part_left_by_an_older_version(final_path))?;
+    let part = unique_part_path(final_path);
     let published = write_verify_and_rename(&part, final_path, output, verify, phases);
     if published.is_err() {
         let _ = fs::remove_file(&part);
     }
-    published
+    published.map(|()| Publication::Created)
+}
+
+fn unique_part_path(final_path: &Path) -> PathBuf {
+    let directory = final_path.parent().expect("a final path has a folder");
+    let file_name = final_path
+        .file_name()
+        .expect("a final path has a file name");
+    directory.join(unique_part_name(&file_name.to_string_lossy()))
 }
 
 fn write_verify_and_rename(
@@ -465,13 +598,10 @@ mod tests {
     #[test]
     fn publishing_replaces_a_leftover_part_and_never_an_existing_file() {
         let root = tempfile::tempdir().unwrap();
-        let roots = [root.path().to_owned()];
         fs::write(root.path().join("shot.NEF.part"), b"half").unwrap();
 
-        publish_missing_files(&roots, Path::new(""), "shot", &[output(b"new")], None, true)
-            .unwrap();
-        publish_missing_files(&roots, Path::new(""), "shot", &[output(b"two")], None, true)
-            .unwrap();
+        publish_one(root.path(), b"new").unwrap();
+        publish_one(root.path(), b"two").unwrap_err();
 
         assert_eq!(fs::read(root.path().join("shot.NEF")).unwrap(), b"new");
         assert!(!root.path().join("shot.NEF.part").exists());
@@ -482,12 +612,178 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let roots = [root.path().join("primary"), root.path().join("backup")];
 
-        let mut parts = PartFiles::create(&roots, Path::new("day"), "clip.MOV.part").unwrap();
+        let mut parts = PartFiles::create(&roots, Path::new("day"), "clip.MOV").unwrap();
         parts.append(b"half a clip").unwrap();
         drop(parts);
 
         for destination in roots {
             assert_eq!(fs::read_dir(destination.join("day")).unwrap().count(), 0);
         }
+    }
+
+    fn publish_one(root: &Path, content: &'static [u8]) -> Result<WritePhases, IngestError> {
+        let roots = [root.to_owned()];
+        publish_missing_files(
+            &roots,
+            Path::new(""),
+            "shot",
+            &[output(content)],
+            None,
+            true,
+        )
+    }
+
+    fn names_in(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_different_file_at_the_final_path_is_not_taken_for_the_shot() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("shot.NEF"), b"someone else's").unwrap();
+
+        let published = publish_one(root.path(), b"new");
+
+        assert!(matches!(published, Err(IngestError::NameTakenMeanwhile(_))));
+        assert_eq!(
+            fs::read(root.path().join("shot.NEF")).unwrap(),
+            b"someone else's"
+        );
+        assert_eq!(names_in(root.path()), ["shot.NEF"]);
+    }
+
+    #[test]
+    fn a_file_of_the_same_length_but_other_content_is_not_taken_for_the_shot() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("shot.NEF"), b"old").unwrap();
+
+        let published = publish_one(root.path(), b"new");
+
+        assert!(matches!(published, Err(IngestError::NameTakenMeanwhile(_))));
+        assert_eq!(fs::read(root.path().join("shot.NEF")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_file_with_the_same_content_at_the_final_path_counts_as_already_copied() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("shot.NEF"), b"new").unwrap();
+
+        publish_one(root.path(), b"new").unwrap();
+
+        assert_eq!(names_in(root.path()), ["shot.NEF"]);
+    }
+
+    #[test]
+    fn files_written_before_a_name_clash_are_taken_back() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("shot.JPG"), b"someone else's").unwrap();
+        let roots = [root.path().to_owned()];
+        let jpeg = OutputFile {
+            extension: "JPG".to_owned(),
+            ..output(b"jpeg")
+        };
+
+        let published = publish_missing_files(
+            &roots,
+            Path::new(""),
+            "shot",
+            &[output(b"raw"), jpeg],
+            None,
+            true,
+        );
+
+        assert!(matches!(published, Err(IngestError::NameTakenMeanwhile(_))));
+        assert_eq!(names_in(root.path()), ["shot.JPG"]);
+    }
+
+    #[test]
+    fn two_writers_of_one_file_never_share_a_part_name() {
+        let first = unique_part_name("shot.NEF");
+        let second = unique_part_name("shot.NEF");
+
+        assert_ne!(first, second);
+        assert!(first.starts_with("shot.NEF.") && first.ends_with(".part"));
+    }
+
+    #[test]
+    fn the_writing_process_is_read_back_from_a_part_name() {
+        assert_eq!(process_that_wrote_part("shot.NEF.4242-7.part"), Some(4242));
+        assert_eq!(process_that_wrote_part("shot.NEF.part"), None);
+        assert_eq!(process_that_wrote_part("movie.part"), None);
+        assert_eq!(process_that_wrote_part("shot.NEF.4242-7"), None);
+        assert_eq!(process_that_wrote_part("shot.NEF.abc-7.part"), None);
+    }
+
+    #[test]
+    fn parts_of_dead_processes_are_swept_but_live_writers_and_other_files_are_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let dead_process = u32::MAX - 1;
+        let own_part = unique_part_name("live.NEF");
+        for name in [
+            format!("crashed.NEF.{dead_process}-0.part"),
+            own_part.clone(),
+            "download.part".to_owned(),
+            "keep.NEF".to_owned(),
+        ] {
+            fs::write(root.path().join(name), b"x").unwrap();
+        }
+
+        remove_abandoned_parts(root.path());
+
+        assert_eq!(
+            names_in(root.path()),
+            vec!["download.part".to_owned(), "keep.NEF".to_owned(), own_part]
+        );
+    }
+
+    fn stream_clip_into(root: &Path, clip: &[u8]) -> Result<WritePhases, IngestError> {
+        let roots = [root.to_owned()];
+        let mut parts = PartFiles::create(&roots, Path::new(""), "clip.MOV").unwrap();
+        parts.append(clip).unwrap();
+        let content = Content {
+            length: clip.len() as u64,
+            hash: xxh3_64(clip),
+        };
+        parts.publish_where_missing(&roots, Path::new(""), "clip", "MOV", content)
+    }
+
+    #[test]
+    fn a_streamed_file_never_replaces_a_different_file_at_its_final_path() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("clip.MOV"), b"someone else's").unwrap();
+
+        let published = stream_clip_into(root.path(), b"my clip");
+
+        assert!(matches!(published, Err(IngestError::NameTakenMeanwhile(_))));
+        assert_eq!(
+            fs::read(root.path().join("clip.MOV")).unwrap(),
+            b"someone else's"
+        );
+        assert_eq!(names_in(root.path()), ["clip.MOV"]);
+    }
+
+    #[test]
+    fn a_streamed_file_already_published_with_the_same_content_counts_as_copied() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("clip.MOV"), b"my clip").unwrap();
+
+        stream_clip_into(root.path(), b"my clip").unwrap();
+
+        assert_eq!(names_in(root.path()), ["clip.MOV"]);
+    }
+
+    #[test]
+    fn a_streamed_file_is_published_when_nothing_is_in_the_way() {
+        let root = tempfile::tempdir().unwrap();
+
+        stream_clip_into(root.path(), b"my clip").unwrap();
+
+        assert_eq!(fs::read(root.path().join("clip.MOV")).unwrap(), b"my clip");
+        assert_eq!(names_in(root.path()), ["clip.MOV"]);
     }
 }

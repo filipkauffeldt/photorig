@@ -7,7 +7,7 @@ use photorig_core::{FileTiming, ImageId, ImageRecord, Rating, SourceInfo};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::capture::{CaptureFacts, read_capture_facts};
-use crate::claim::{Claim, ReservedStems, claim_free_stem, stem_key};
+use crate::claim::{Claim, ReservedStems, claim_free_stem, retry_while_name_is_taken, stem_key};
 use crate::destination::{
     OutputFile, SIDECAR_EXTENSION, WritePhases, file_path, inspect_stem, publish_missing_files,
 };
@@ -106,8 +106,10 @@ pub(crate) fn copy_shot(
 ) -> Result<CopiedShot, IngestError> {
     let shot = read_shot_facts(context, card, pending, bytes_per_file);
     let name = destination_name(context, card, pending, &shot.facts);
-    let claim = claim_name_for_shot(&shot, &name)?;
-    let timing = write_claimed_name(&shot, &name.folder, claim, read)?;
+    let timing = retry_while_name_is_taken(|| {
+        let claim = claim_name_for_shot(&shot, &name)?;
+        write_claimed_name(&shot, &name.folder, claim, read)
+    })?;
     Ok(CopiedShot {
         record: timing.0,
         preview_jpeg: shot.facts.preview_jpeg,
