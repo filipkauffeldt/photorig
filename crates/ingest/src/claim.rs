@@ -71,8 +71,7 @@ pub(crate) fn claim_free_stem<T>(
     key_for: impl Fn(&str) -> String,
     mut inspect: impl FnMut(&str) -> Result<(StemState, T), IngestError>,
 ) -> Result<Claim<T>, IngestError> {
-    for attempt in 0..MAX_NAME_ATTEMPTS {
-        let stem = stem_for_attempt(wanted_stem, attempt);
+    for stem in candidate_stems(wanted_stem) {
         let key = key_for(&stem);
         if !context.reserved_stems.try_reserve(&key) {
             continue;
@@ -126,6 +125,10 @@ fn is_left_over_from_an_interrupted_run(
         .ledger
         .is_stem_owned_by_other_files(stem_key, own_files)?;
     Ok(!is_owned_by_another_file)
+}
+
+pub(crate) fn candidate_stems(wanted_stem: &str) -> impl Iterator<Item = String> + '_ {
+    (0..MAX_NAME_ATTEMPTS).map(|attempt| stem_for_attempt(wanted_stem, attempt))
 }
 
 fn stem_for_attempt(wanted_stem: &str, attempt: u32) -> String {

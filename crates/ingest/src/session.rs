@@ -13,7 +13,7 @@ use crate::card_slots::CardSlots;
 use crate::claim::ReservedStems;
 use crate::copy::{CopyContext, CopySettings, PendingShot};
 use crate::filters::IngestFilters;
-use crate::ledger::{Enlistment, FileKey, Ledger, ShotToEnlist};
+use crate::ledger::{Enlistment, FIRST_SEQUENCE_NUMBER, FileKey, Ledger, ShotToEnlist};
 use crate::listing::{Shot, list_shots_in_filename_order};
 use crate::{Card, IngestError, Layout, MetadataWriter};
 
@@ -78,7 +78,7 @@ impl IngestSession {
             Some(requested) => requested,
             None => ledger
                 .highest_sequence_number()?
-                .map_or(1, |highest| highest + 1),
+                .map_or(FIRST_SEQUENCE_NUMBER, |highest| highest + 1),
         };
         let settings = CopySettings {
             roots,

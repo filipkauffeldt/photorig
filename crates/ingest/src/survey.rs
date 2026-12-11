@@ -3,7 +3,9 @@ use std::path::PathBuf;
 
 use crate::filters::{CardFileCount, IngestFilters, ShotKind, shot_is_locked};
 use crate::first_file::FirstFile;
-use crate::ledger::{FileKey, read_which_shots_are_ingested};
+use crate::ledger::{
+    FIRST_SEQUENCE_NUMBER, FileKey, read_next_sequence_number, read_which_shots_are_ingested,
+};
 use crate::listing::{Shot, list_shots_in_filename_order};
 use crate::session::{file_keys, resolved_path};
 use crate::{Card, IngestError};
@@ -76,7 +78,8 @@ pub fn survey_card(
     let shots = list_shots_in_filename_order(card.root())?;
     let already_ingested = find_already_ingested(card, &shots, history)?;
     let mut surveyed = describe_shots(&shots, already_ingested);
-    read_first_file_of_each_filterable_group(card, &shots, &mut surveyed);
+    let next_sequence_number = find_next_sequence_number(history)?;
+    read_first_file_of_each_filterable_group(card, &shots, next_sequence_number, &mut surveyed);
     Ok(CardSurvey::of_shots_in_filename_order(surveyed))
 }
 
@@ -94,6 +97,13 @@ fn find_already_ingested(
         &resolved_path(&history.destination)?,
         &keys,
     )
+}
+
+fn find_next_sequence_number(history: Option<&IngestHistory>) -> Result<u32, IngestError> {
+    match history.filter(|history| history.ledger_path.exists()) {
+        Some(history) => read_next_sequence_number(&history.ledger_path),
+        None => Ok(FIRST_SEQUENCE_NUMBER),
+    }
 }
 
 fn describe_shots(shots: &[Shot], already_ingested: Vec<bool>) -> Vec<SurveyedShot> {
@@ -114,20 +124,25 @@ fn describe_shots(shots: &[Shot], already_ingested: Vec<bool>) -> Vec<SurveyedSh
 fn read_first_file_of_each_filterable_group(
     card: &Card,
     shots: &[Shot],
+    next_sequence_number: u32,
     surveyed: &mut [SurveyedShot],
 ) {
     let mut groups_seen = HashSet::new();
     for (shot, described) in shots.iter().zip(surveyed) {
         let group = (described.kind, described.locked, described.already_ingested);
         if groups_seen.insert(group) {
-            described.first_file = Some(FirstFile::read_from(shot, card.label()));
+            described.first_file = Some(FirstFile::read_from(
+                shot,
+                card.label(),
+                next_sequence_number,
+            ));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc;
 
     use super::*;
@@ -276,6 +291,81 @@ mod tests {
             landing,
             Path::new("/photos").join(card.label()).join("DSC_0001.NEF")
         );
+    }
+
+    fn landing_of_first_file(survey: &CardSurvey, layout: &Layout, destination: &Path) -> PathBuf {
+        survey
+            .first_file(&IngestFilters::default())
+            .unwrap()
+            .destination_in(layout, destination)
+    }
+
+    fn numbered_layout() -> Layout {
+        Layout::new("", "{seq}_{filename}").unwrap()
+    }
+
+    #[test]
+    fn the_first_file_starts_the_sequence_at_one_without_any_earlier_ingest() {
+        let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
+        let survey = survey_card(&card, None).unwrap();
+
+        let landing = landing_of_first_file(&survey, &numbered_layout(), Path::new("/photos"));
+
+        assert_eq!(landing, Path::new("/photos/0001_DSC_0001.NEF"));
+    }
+
+    #[test]
+    fn the_first_file_continues_the_sequence_after_an_earlier_ingest() {
+        let (earlier_root, earlier_card) = card_with(&[("DSC_0001.NEF", 1), ("DSC_0002.NEF", 2)]);
+        let (_root, card) = card_with(&[("DSC_0003.NEF", 3)]);
+        let output = tempfile::tempdir().unwrap();
+        let history = IngestHistory {
+            ledger_path: output.path().join("ledger.sqlite"),
+            destination: output.path().join("match"),
+        };
+        ingest(&earlier_card, &history);
+        drop(earlier_root);
+
+        let survey = survey_card(&card, Some(&history)).unwrap();
+
+        let landing = landing_of_first_file(&survey, &numbered_layout(), &history.destination);
+        assert_eq!(landing, history.destination.join("0003_DSC_0003.NEF"));
+    }
+
+    #[test]
+    fn the_first_file_takes_the_next_free_name_when_the_destination_holds_a_clash() {
+        let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
+        let destination = tempfile::tempdir().unwrap();
+        std::fs::write(destination.path().join("DSC_0001.NEF"), b"another shoot").unwrap();
+        std::fs::write(destination.path().join("DSC_0001_1.JPG"), b"another shoot").unwrap();
+        let survey = survey_card(&card, None).unwrap();
+
+        let landing = landing_of_first_file(&survey, &Layout::default(), destination.path());
+
+        assert_eq!(landing, destination.path().join("DSC_0001_2.NEF"));
+    }
+
+    #[test]
+    fn a_clash_in_the_names_of_the_template_moves_the_first_file_to_the_next_free_name() {
+        let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
+        let destination = tempfile::tempdir().unwrap();
+        std::fs::write(destination.path().join("0001_DSC_0001.NEF"), b"another").unwrap();
+        let survey = survey_card(&card, None).unwrap();
+
+        let landing = landing_of_first_file(&survey, &numbered_layout(), destination.path());
+
+        assert_eq!(landing, destination.path().join("0001_DSC_0001_1.NEF"));
+    }
+
+    #[test]
+    fn the_prediction_creates_nothing_in_the_destination() {
+        let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
+        let destination = tempfile::tempdir().unwrap();
+        let survey = survey_card(&card, None).unwrap();
+
+        landing_of_first_file(&survey, &Layout::default(), destination.path());
+
+        assert_eq!(std::fs::read_dir(destination.path()).unwrap().count(), 0);
     }
 
     #[test]

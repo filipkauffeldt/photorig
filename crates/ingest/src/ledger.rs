@@ -9,6 +9,7 @@ use crate::IngestError;
 use crate::listing::SourceFile;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const FIRST_SEQUENCE_NUMBER: u32 = 1;
 
 const LEGACY_DESTINATION: &str = "";
 const FILES_BEFORE_DESTINATIONS: &str = "files_before_destinations";
@@ -37,20 +38,38 @@ pub(crate) fn read_which_shots_are_ingested(
     destination: &Path,
     shots: &[Vec<FileKey>],
 ) -> Result<Vec<bool>, IngestError> {
-    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
-    if file_columns(&connection)?.is_empty() {
+    let Some(mut connection) = open_existing_ledger(path)? else {
         return Ok(vec![false; shots.len()]);
-    }
-    if has_files_before_destinations(&connection)? {
-        keep_files_per_destination(&mut connection)?;
-    }
+    };
     let destination = destination.to_string_lossy();
     let transaction = connection.transaction()?;
     shots
         .iter()
         .map(|keys| is_every_file_ingested(&transaction, &destination, keys))
         .collect()
+}
+
+pub(crate) fn read_next_sequence_number(path: &Path) -> Result<u32, IngestError> {
+    let Some(connection) = open_existing_ledger(path)? else {
+        return Ok(FIRST_SEQUENCE_NUMBER);
+    };
+    let highest: Option<u32> =
+        connection.query_row("SELECT MAX(sequence_number) FROM files", [], |row| {
+            row.get(0)
+        })?;
+    Ok(highest.map_or(FIRST_SEQUENCE_NUMBER, |highest| highest + 1))
+}
+
+fn open_existing_ledger(path: &Path) -> Result<Option<Connection>, IngestError> {
+    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    if file_columns(&connection)?.is_empty() {
+        return Ok(None);
+    }
+    if has_files_before_destinations(&connection)? {
+        keep_files_per_destination(&mut connection)?;
+    }
+    Ok(Some(connection))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
