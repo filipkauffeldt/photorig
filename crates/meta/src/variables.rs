@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use chrono::format::strftime::StrftimeItems;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
@@ -131,7 +133,7 @@ fn resolved_token_value(raw: &str, context: &ExpansionContext) -> Option<String>
     }
     if lowered.starts_with("date:") {
         let pattern = &trimmed["date:".len()..];
-        return Some(format_capture_date(resolve_date_parts(context), pattern));
+        return format_capture_date(resolve_date_parts(context), pattern);
     }
     resolve_variable(&lowered, context)
 }
@@ -284,9 +286,12 @@ fn resolve_variable(name: &str, context: &ExpansionContext) -> Option<String> {
     }
 }
 
-fn format_capture_date(parts: DateParts, pattern: &str) -> String {
+fn format_capture_date(parts: DateParts, pattern: &str) -> Option<String> {
     if pattern.is_empty() {
-        return format!("{:04}-{:02}-{:02}", parts.year, parts.month, parts.day);
+        return Some(format!(
+            "{:04}-{:02}-{:02}",
+            parts.year, parts.month, parts.day
+        ));
     }
     if pattern.contains('%') {
         let date_time = NaiveDateTime::new(
@@ -295,11 +300,20 @@ fn format_capture_date(parts: DateParts, pattern: &str) -> String {
             chrono::NaiveTime::from_hms_opt(parts.hour, parts.minute, parts.second)
                 .unwrap_or_default(),
         );
-        return date_time
-            .format_with_items(StrftimeItems::new(pattern))
-            .to_string();
+        return strftime_without_timezone(date_time, pattern);
     }
-    replace_photo_mechanic_date_tokens(parts, pattern)
+    Some(replace_photo_mechanic_date_tokens(parts, pattern))
+}
+
+fn strftime_without_timezone(date_time: NaiveDateTime, pattern: &str) -> Option<String> {
+    let mut formatted = String::new();
+    write!(
+        formatted,
+        "{}",
+        date_time.format_with_items(StrftimeItems::new(pattern))
+    )
+    .ok()?;
+    Some(formatted)
 }
 
 fn replace_photo_mechanic_date_tokens(parts: DateParts, pattern: &str) -> String {
@@ -951,6 +965,37 @@ mod tests {
             expand_variables("{date:YYYY at HHmm}", &context).text,
             "2024 at 1908"
         );
+    }
+
+    #[test]
+    fn date_patterns_needing_a_timezone_or_invalid_are_left_unexpanded_and_reported() {
+        let context = ExpansionContext {
+            capture_time: Some("2024-05-06T19:08:09".to_owned()),
+            ..ExpansionContext::default()
+        };
+        for token in [
+            "{date:%z}",
+            "{date:%Z}",
+            "{date:%:z}",
+            "{date:%#z}",
+            "{date:%Q}",
+            "{date:%}",
+            "{date:%Y-%m-%d %z}",
+        ] {
+            let expansion = expand_variables(token, &context);
+            assert_eq!(expansion.text, token);
+            assert_eq!(
+                expansion.unknown_variables,
+                [token.trim_matches(['{', '}'])]
+            );
+            assert!(expansion.edits.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_bad_date_pattern_does_not_stop_other_variables_from_expanding() {
+        let expansion = expand_variables("{date:%z} {city}", &sample_context());
+        assert_eq!(expansion.text, "{date:%z} Göteborg");
     }
 
     #[test]
