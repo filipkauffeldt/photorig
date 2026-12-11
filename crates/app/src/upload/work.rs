@@ -12,9 +12,7 @@ use rune::Waker;
 
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
-use crate::send::{
-    PlannedFile, embed_in_upright_jpeg, prepare_file, save_copy, without_path_separators,
-};
+use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, save_copy};
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
@@ -212,7 +210,7 @@ fn exported_name(entry: &ExportEntry) -> String {
             let fields = fields_of(&entry.source);
             let expanded =
                 expand_variables(template, &expansion_context(&entry.record, &fields)).text;
-            usable_file_name(&without_path_separators(&expanded))
+            usable_file_name(&with_only_file_name_characters(&expanded))
                 .unwrap_or_else(|| file_name_of(&entry.source))
         }
         None => file_name_of(&entry.source),
@@ -221,6 +219,21 @@ fn exported_name(entry: &ExportEntry) -> String {
         Some(_) => as_jpeg_name(&base),
         None => with_extension(&base, &source_extension(&entry.source)),
     }
+}
+
+const CHARACTERS_NO_FILE_NAME_MAY_HOLD: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+
+fn with_only_file_name_characters(name: &str) -> String {
+    name.chars()
+        .map(|character| match is_forbidden_in_file_names(character) {
+            true => '_',
+            false => character,
+        })
+        .collect()
+}
+
+fn is_forbidden_in_file_names(character: char) -> bool {
+    character.is_control() || CHARACTERS_NO_FILE_NAME_MAY_HOLD.contains(&character)
 }
 
 fn usable_file_name(name: &str) -> Option<String> {
@@ -560,6 +573,14 @@ mod tests {
 
         assert!(!name.contains(['/', '\\']));
         assert!(name.ends_with("-a.jpg"));
+    }
+
+    #[test]
+    fn a_rename_holding_a_drive_letter_becomes_a_plain_file_name() {
+        assert_eq!(
+            with_only_file_name_characters("C:\\Users\\me/out*?.jpg"),
+            "C__Users_me_out__.jpg"
+        );
     }
 
     #[test]

@@ -177,7 +177,7 @@ fn remote_name(request: &SendRequest, source: &Path, output_extension: &str) -> 
     name_with_extension(&base, &extension_of(source), output_extension)
 }
 
-pub(crate) fn without_path_separators(name: &str) -> String {
+fn without_path_separators(name: &str) -> String {
     name.replace(['/', '\\'], "_")
 }
 
