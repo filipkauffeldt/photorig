@@ -55,6 +55,7 @@ fn cut_rotated(
     width: u32,
     height: u32,
 ) -> RgbaImage {
+    let (width, height) = within_diagonal(picture, width, height);
     let (sin, cos) = rectangle.clockwise_degrees.to_radians().sin_cos();
     let mut pixels = Vec::with_capacity(width as usize * height as usize * BYTES_PER_PIXEL);
     for row in 0..height {
@@ -71,6 +72,11 @@ fn cut_rotated(
         height,
         pixels,
     }
+}
+
+fn within_diagonal(picture: &RgbaImage, width: u32, height: u32) -> (u32, u32) {
+    let diagonal = (picture.width as f32).hypot(picture.height as f32).ceil() as u32;
+    (width.min(diagonal), height.min(diagonal))
 }
 
 fn bilinear_pixel(picture: &RgbaImage, x: f32, y: f32) -> [u8; BYTES_PER_PIXEL] {
@@ -154,5 +160,19 @@ mod tests {
         let first_row_last_pixel = &cut.pixels[(cut.width as usize - 1) * 4..][..4];
         assert!(first_row_last_pixel[0] <= 60 && first_row_last_pixel[0] >= 58);
         assert!(first_row_last_pixel[1] >= 69);
+    }
+
+    #[test]
+    fn a_rotated_crop_far_larger_than_the_picture_is_limited_to_the_pictures_diagonal() {
+        let picture = picture_where_each_pixel_is_its_position(20, 10);
+        let diagonal = 20.0_f32.hypot(10.0).ceil() as u32;
+
+        let cut = cut_out(&picture, rectangle((10.0, 5.0), (4.3e9, 4.3e9), 1.0)).unwrap();
+
+        assert!(cut.width <= diagonal && cut.height <= diagonal);
+        assert_eq!(
+            cut.pixels.len(),
+            cut.width as usize * cut.height as usize * 4
+        );
     }
 }

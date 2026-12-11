@@ -42,8 +42,14 @@ fn crop_rectangle_on_sensor(
     sensor_width: f32,
     sensor_height: f32,
 ) -> Option<CropRectangle> {
-    let (left, right) = (crop.left * sensor_width, crop.right * sensor_width);
-    let (top, bottom) = (crop.top * sensor_height, crop.bottom * sensor_height);
+    let (left, right) = (
+        crop.left.clamp(0.0, 1.0) * sensor_width,
+        crop.right.clamp(0.0, 1.0) * sensor_width,
+    );
+    let (top, bottom) = (
+        crop.top.clamp(0.0, 1.0) * sensor_height,
+        crop.bottom.clamp(0.0, 1.0) * sensor_height,
+    );
     let (half_width, half_height) = unrotated(
         (right - left) / 2.0,
         (bottom - top) / 2.0,
@@ -242,6 +248,21 @@ mod tests {
             crop_rectangle_in_picture(crop, Orientation::FlipH, sensor.0, sensor.1).unwrap();
 
         assert_rectangle(rectangle, [200.0, 100.0, 240.0, 120.0, -10.0]);
+    }
+
+    #[test]
+    fn a_crop_reaching_far_outside_the_picture_is_limited_to_the_picture() {
+        let crop = Crop {
+            left: -1e30,
+            top: -1e30,
+            right: 1e30,
+            bottom: 1e30,
+            angle_degrees: 1.0,
+        };
+
+        let rectangle = crop_rectangle_in_picture(crop, Orientation::Normal, 400.0, 200.0).unwrap();
+
+        assert_rectangle(rectangle, [200.0, 100.0, 403.43, 192.989, 1.0]);
     }
 
     #[test]
