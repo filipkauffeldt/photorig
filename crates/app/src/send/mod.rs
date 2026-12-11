@@ -20,7 +20,7 @@ pub(crate) use options::{
 };
 #[cfg(test)]
 pub(crate) use plan::Content;
-pub(crate) use plan::{PlannedFile, SendRequest, plan_files};
+pub(crate) use plan::{PlannedFile, SendRequest, plan_files, without_path_separators};
 pub(crate) use prepare::prepare_file;
 #[cfg(test)]
 pub(crate) use render::RenderSpec;
