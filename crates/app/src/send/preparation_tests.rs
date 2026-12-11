@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use photorig_core::{Orientation, Rating};
 use photorig_meta::fields::{self, FieldName};
 use photorig_meta::{
     CodeReplacementSet, ExpansionContext, FieldMode, MetadataTemplate, PhotoMetadata,
@@ -10,6 +11,7 @@ use photorig_meta::{
 use super::metadata::TemplateUse;
 use super::plan::{Content, PlannedFile};
 use super::prepare::{discard, prepare_file};
+use super::render::RenderSpec;
 
 fn template_setting_the_creator(folder: &Path) -> TemplateUse {
     template_setting(folder, FieldMode::Replace)
@@ -50,6 +52,7 @@ fn jpeg_in(folder: &Path) -> PathBuf {
 fn planned(source: PathBuf, content: Content, name: &str) -> PlannedFile {
     PlannedFile {
         source,
+        metadata_source: None,
         content,
         remote_file_name: name.into(),
     }
@@ -165,4 +168,134 @@ fn a_template_that_cannot_be_read_fails_without_leaving_a_temporary_file() {
     .unwrap_err();
 
     assert!(failure.to_string().contains("template"));
+}
+
+struct RawPair {
+    raw: PathBuf,
+    companion: PathBuf,
+}
+
+fn raw_pair_whose_sidecar_holds_the_edits(folder: &Path) -> RawPair {
+    let raw = folder.join("a.NEF");
+    std::fs::write(&raw, b"not really a raw file").unwrap();
+    let mut edited = PhotoMetadata::default();
+    edited.fields.creator = Some("SIDECAR CREATOR".into());
+    edited.rating = Rating(4);
+    edited.orientation = Some(Orientation::Rotate270);
+    write_photo_metadata(&raw, &edited).unwrap();
+    RawPair {
+        raw,
+        companion: jpeg_in(folder),
+    }
+}
+
+fn plan_of_the_companion(pair: &RawPair, content: Content) -> PlannedFile {
+    PlannedFile {
+        metadata_source: Some(pair.raw.clone()),
+        ..planned(pair.companion.clone(), content, "a.jpg")
+    }
+}
+
+fn plain_render() -> Content {
+    Content::Rendered {
+        spec: RenderSpec {
+            quality: 90,
+            size_limit_bytes: None,
+            crop: None,
+            long_edge: None,
+            watermark: None,
+            orientation: Orientation::Normal,
+        },
+        template: None,
+    }
+}
+
+#[test]
+fn a_companion_rendered_as_jpeg_carries_the_metadata_edited_on_its_raw() {
+    let folder = tempfile::tempdir().unwrap();
+    let pair = raw_pair_whose_sidecar_holds_the_edits(folder.path());
+
+    let prepared = prepare_file(&plan_of_the_companion(&pair, plain_render())).unwrap();
+
+    let sent = read_photo_metadata(&prepared.local_path).unwrap();
+    assert_eq!(sent.fields.creator.as_deref(), Some("SIDECAR CREATOR"));
+    assert_eq!(sent.rating, Rating(4));
+    discard(&prepared);
+}
+
+#[test]
+fn a_template_reads_the_byline_from_the_raws_sidecar_when_rendering_the_companion() {
+    let folder = tempfile::tempdir().unwrap();
+    let pair = raw_pair_whose_sidecar_holds_the_edits(folder.path());
+    let template = MetadataTemplate {
+        entries: vec![TemplateEntry {
+            field: FieldName::Headline,
+            mode: FieldMode::Replace,
+            value: TemplateValue::Text("Photo: {byline}".into()),
+        }],
+        ..MetadataTemplate::default()
+    };
+    let template_path = folder.path().join("headline.toml");
+    std::fs::write(&template_path, template.to_toml().unwrap()).unwrap();
+    let Content::Rendered { spec, .. } = plain_render() else {
+        unreachable!("plain_render builds a rendered file");
+    };
+    let content = Content::Rendered {
+        spec,
+        template: Some(TemplateUse {
+            path: template_path,
+            expansion: ExpansionContext::default(),
+            codes: Arc::new(CodeReplacementSet::empty(None)),
+        }),
+    };
+
+    let prepared = prepare_file(&plan_of_the_companion(&pair, content)).unwrap();
+
+    let sent = read_photo_metadata(&prepared.local_path).unwrap();
+    assert_eq!(
+        sent.fields.headline.as_deref(),
+        Some("Photo: SIDECAR CREATOR")
+    );
+    discard(&prepared);
+}
+
+#[test]
+fn a_templated_copy_of_the_companion_carries_the_raws_edits_and_its_own_orientation() {
+    let folder = tempfile::tempdir().unwrap();
+    let pair = raw_pair_whose_sidecar_holds_the_edits(folder.path());
+    let own = PhotoMetadata {
+        orientation: Some(Orientation::Rotate90),
+        ..PhotoMetadata::default()
+    };
+    write_photo_metadata(&pair.companion, &own).unwrap();
+    let template = template_setting(folder.path(), FieldMode::FillEmpty);
+
+    let prepared = prepare_file(&plan_of_the_companion(
+        &pair,
+        Content::TemplatedCopy(template),
+    ))
+    .unwrap();
+
+    let sent = read_photo_metadata(&prepared.local_path).unwrap();
+    assert_eq!(sent.fields.creator.as_deref(), Some("SIDECAR CREATOR"));
+    assert_eq!(sent.rating, Rating(4));
+    assert_eq!(sent.orientation, Some(Orientation::Rotate90));
+    discard(&prepared);
+}
+
+#[test]
+fn a_jpeg_without_a_raw_keeps_sending_the_metadata_embedded_in_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let original = jpeg_in(folder.path());
+    let mut existing = PhotoMetadata::default();
+    existing.fields.creator = Some("Embedded Creator".into());
+    write_photo_metadata(&original, &existing).unwrap();
+
+    let prepared = prepare_file(&planned(original, plain_render(), "a.jpg")).unwrap();
+
+    assert_eq!(
+        creator_of(&prepared.local_path).as_deref(),
+        Some("Embedded Creator")
+    );
+    discard(&prepared);
 }

@@ -37,11 +37,16 @@ pub(crate) enum Content {
 #[derive(Debug, Clone)]
 pub(crate) struct PlannedFile {
     pub(crate) source: PathBuf,
+    pub(crate) metadata_source: Option<PathBuf>,
     pub(crate) content: Content,
     pub(crate) remote_file_name: String,
 }
 
 impl PlannedFile {
+    pub(crate) fn metadata_path(&self) -> &Path {
+        self.metadata_source.as_deref().unwrap_or(&self.source)
+    }
+
     pub(crate) fn is_sent_as_it_is(&self) -> bool {
         matches!(self.content, Content::Original)
     }
@@ -86,6 +91,7 @@ fn rendered_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
         orientation: request.orientation,
     };
     PlannedFile {
+        metadata_source: pair_metadata_source(request.record, &source),
         remote_file_name: remote_name(request, &source, "jpg"),
         content: Content::Rendered {
             spec,
@@ -101,10 +107,16 @@ fn original_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
         None => Content::Original,
     };
     PlannedFile {
+        metadata_source: pair_metadata_source(request.record, &source),
         remote_file_name: remote_name(request, &source, &extension_of(&source)),
         content,
         source,
     }
+}
+
+fn pair_metadata_source(record: &ImageRecord, planned_source: &Path) -> Option<PathBuf> {
+    let is_the_companion = record.companion.as_deref() == Some(planned_source);
+    is_the_companion.then(|| record.path.clone())
 }
 
 fn raw_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
@@ -112,17 +124,20 @@ fn raw_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFi
     let sidecar = match (template_use(request), request.include_sidecar) {
         (Some(template), _) => Some(PlannedFile {
             source: source.clone(),
+            metadata_source: None,
             content: Content::TemplatedSidecar(template),
             remote_file_name: sidecar_name,
         }),
         (None, true) if sidecar_path_for(&source).is_file() => Some(PlannedFile {
             source: sidecar_path_for(&source),
+            metadata_source: None,
             content: Content::Original,
             remote_file_name: sidecar_name,
         }),
         _ => None,
     };
     let raw = PlannedFile {
+        metadata_source: None,
         remote_file_name: remote_name(request, &source, &extension_of(&source)),
         content: Content::Original,
         source,
@@ -133,6 +148,7 @@ fn raw_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFi
 fn plan_voice_memo(request: &SendRequest) -> Option<PlannedFile> {
     let memo = request.record.voice_memo.as_ref()?;
     request.options.voice_memos.then(|| PlannedFile {
+        metadata_source: None,
         remote_file_name: remote_name(request, memo, &extension_of(memo)),
         content: Content::Original,
         source: memo.clone(),
@@ -270,6 +286,72 @@ mod tests {
             contents.as_slice(),
             [Content::Rendered { spec, .. }] if spec.watermark == Some(a_watermark())
         ));
+    }
+
+    fn planned_metadata_sources(scenario: &Scenario) -> Vec<(PathBuf, Option<PathBuf>)> {
+        let fields = MetadataFields::default();
+        let codes = Arc::new(CodeReplacementSet::empty(None));
+        let request = SendRequest {
+            record: &scenario.record,
+            fields: &fields,
+            orientation: Orientation::Normal,
+            crop: None,
+            options: &scenario.options,
+            sequence: scenario.sequence,
+            include_sidecar: scenario.include_sidecar,
+            codes: &codes,
+        };
+        plan_files(&request)
+            .into_iter()
+            .map(|planned| (planned.source, planned.metadata_source))
+            .collect()
+    }
+
+    #[test]
+    fn a_companion_saved_as_jpeg_takes_its_metadata_from_the_raw() {
+        let mut pair = paired(scenario());
+        pair.options.transmit = Transmit::SavedAsJpeg;
+
+        assert_eq!(
+            planned_metadata_sources(&pair),
+            [(
+                PathBuf::from("/photos/DSC_0001.JPG"),
+                Some(PathBuf::from("/photos/DSC_0001.NEF"))
+            )]
+        );
+    }
+
+    #[test]
+    fn a_companion_sent_with_a_template_takes_its_metadata_from_the_raw() {
+        let mut pair = paired(scenario());
+        pair.options.metadata_template = Some(PathBuf::from("/templates/caption.toml"));
+
+        let sources = planned_metadata_sources(&pair);
+
+        assert!(sources.contains(&(
+            PathBuf::from("/photos/DSC_0001.JPG"),
+            Some(PathBuf::from("/photos/DSC_0001.NEF"))
+        )));
+        assert!(
+            sources
+                .iter()
+                .filter(|(source, _)| source
+                    .extension()
+                    .is_some_and(|extension| extension == "NEF"))
+                .all(|(_, metadata_source)| metadata_source.is_none())
+        );
+    }
+
+    #[test]
+    fn a_jpeg_without_a_raw_takes_its_metadata_from_itself() {
+        let mut jpeg_only = scenario();
+        jpeg_only.record.path = PathBuf::from("/photos/DSC_0001.JPG");
+        jpeg_only.options.transmit = Transmit::SavedAsJpeg;
+
+        assert_eq!(
+            planned_metadata_sources(&jpeg_only),
+            [(PathBuf::from("/photos/DSC_0001.JPG"), None)]
+        );
     }
 
     fn planned_names(scenario: &Scenario) -> Vec<String> {

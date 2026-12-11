@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use photorig_meta::write_photo_metadata;
 
 use super::error::SendError;
-use super::metadata::{TemplateUse, metadata_to_transmit};
+use super::metadata::{TemplateUse, metadata_to_transmit, with_orientation_of_file};
 use super::plan::{Content, PlannedFile};
 use super::render::{RenderSpec, render_jpeg};
 use super::scratch::new_scratch_file;
@@ -27,22 +27,32 @@ pub(crate) fn prepare_file(planned: &PlannedFile) -> Result<PreparedFile, SendEr
             local_path: planned.source.clone(),
             is_temporary: false,
         }),
-        Content::TemplatedCopy(template) => templated_copy(&planned.source, template),
-        Content::TemplatedSidecar(template) => templated_sidecar(&planned.source, template),
-        Content::Rendered { spec, template } => {
-            rendered_jpeg(&planned.source, spec, template.as_ref())
+        Content::TemplatedCopy(template) => {
+            templated_copy(&planned.source, planned.metadata_path(), template)
         }
+        Content::TemplatedSidecar(template) => templated_sidecar(&planned.source, template),
+        Content::Rendered { spec, template } => rendered_jpeg(
+            &planned.source,
+            planned.metadata_path(),
+            spec,
+            template.as_ref(),
+        ),
     }
 }
 
-fn templated_copy(source: &Path, template: &TemplateUse) -> Result<PreparedFile, SendError> {
+fn templated_copy(
+    source: &Path,
+    metadata_source: &Path,
+    template: &TemplateUse,
+) -> Result<PreparedFile, SendError> {
     let extension = source
         .extension()
         .map(|extension| extension.to_string_lossy().into_owned())
         .unwrap_or_default();
     write_scratch_file(&extension, |copy| {
         std::fs::copy(source, copy).map_err(|failure| SendError::unreadable(source, failure))?;
-        let metadata = metadata_to_transmit(source, Some(template))?;
+        let shown = metadata_to_transmit(metadata_source, Some(template))?;
+        let metadata = with_orientation_of_file(shown, copy)?;
         write_photo_metadata(copy, &metadata).map_err(|failure| SendError::MetadataUnusable {
             path: copy.to_owned(),
             message: failure.to_string(),
@@ -67,11 +77,12 @@ fn templated_sidecar(raw: &Path, template: &TemplateUse) -> Result<PreparedFile,
 
 fn rendered_jpeg(
     source: &Path,
+    metadata_source: &Path,
     spec: &RenderSpec,
     template: Option<&TemplateUse>,
 ) -> Result<PreparedFile, SendError> {
     write_scratch_file("jpg", |target| {
-        let metadata = metadata_to_transmit(source, template)?;
+        let metadata = metadata_to_transmit(metadata_source, template)?;
         let jpeg = render_jpeg(source, spec, &metadata)?;
         std::fs::write(target, jpeg).map_err(|failure| SendError::unwritable(target, failure))
     })
