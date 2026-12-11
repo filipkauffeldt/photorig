@@ -36,11 +36,11 @@ impl LibraryCounts {
             ..Self::default()
         };
         for (index, record) in records.iter().enumerate() {
-            counts.tagged += usize::from(record.tagged);
-            if let Some(model) = &record.camera.model {
-                counts.count_camera(model);
-            }
             if !placeholders.is_withdrawn(index) {
+                counts.tagged += usize::from(record.tagged);
+                if let Some(model) = &record.camera.model {
+                    counts.count_camera(model);
+                }
                 for (slot, saved) in counts.by_saved_filter.iter_mut().zip(&compiled_saved) {
                     if saved.matches(record, metadata, uploads) {
                         *slot += 1;
@@ -119,6 +119,7 @@ mod tests {
 
     use super::*;
     use crate::metadata::MemoryStore;
+    use crate::state::Placeholder;
     use crate::state::tests::record_named;
 
     #[test]
@@ -153,5 +154,28 @@ mod tests {
         assert_eq!(counts.by_camera["NIKON D5"], 1);
         assert_eq!(counts.by_camera["NIKON Z 6"], 1);
         assert_eq!(counts.by_saved_filter, [1]);
+    }
+
+    #[test]
+    fn photos_withdrawn_from_disk_count_toward_no_camera_and_no_tag() {
+        let mut gone = record_named("a.NEF");
+        gone.tagged = true;
+        gone.camera.model = Some("NIKON D5".into());
+        let mut kept = record_named("b.NEF");
+        kept.camera.model = Some("NIKON Z 6".into());
+        let mut placeholders = Placeholders::default();
+        placeholders.set(0, Placeholder::Withdrawn);
+
+        let counts = LibraryCounts::of(
+            &[gone, kept],
+            &placeholders,
+            &Filter::default(),
+            &EditedPhotos::new(MemoryStore::default()),
+            &Uploads::new(),
+            &[],
+        );
+
+        assert_eq!(counts.tagged, 0);
+        assert_eq!(counts.by_camera.keys().collect::<Vec<_>>(), ["NIKON Z 6"]);
     }
 }
