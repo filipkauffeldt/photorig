@@ -13,7 +13,7 @@ mod watermark;
 
 pub(crate) use copies::{copy_folder_for, create_without_overwriting, save_copy};
 pub(crate) use log::{LogLine, append_to_upload_log, format_log_line, result_of};
-pub(crate) use metadata::embed_in_jpeg;
+pub(crate) use metadata::embed_in_upright_jpeg;
 pub(crate) use options::{
     DEFAULT_SIZE_LIMIT_MEGABYTES, LOWEST_JPEG_QUALITY, PairedFiles, SendOptions, Transmit,
 };

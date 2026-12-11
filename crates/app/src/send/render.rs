@@ -6,7 +6,7 @@ use photorig_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, res
 
 use super::crop_pixels::cut_out;
 use super::error::SendError;
-use super::metadata::embed_in_jpeg;
+use super::metadata::embed_in_upright_jpeg;
 use super::options::LOWEST_JPEG_QUALITY;
 use super::watermark::{Watermark, apply_watermark};
 use crate::crop_geometry::crop_rectangle_in_picture;
@@ -193,7 +193,7 @@ fn encode_with_metadata(
     };
     let encoded =
         encode_jpeg(image, quality).map_err(|failure| unencodable(failure.to_string()))?;
-    embed_in_jpeg(&encoded, metadata).map_err(|failure| unencodable(failure.to_string()))
+    embed_in_upright_jpeg(&encoded, metadata).map_err(|failure| unencodable(failure.to_string()))
 }
 
 #[cfg(test)]
@@ -463,5 +463,79 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(failure, SendError::CannotFitSizeLimit { .. }));
+    }
+
+    fn metadata_written_in(jpeg: &[u8]) -> PhotoMetadata {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("rendered.jpg");
+        std::fs::write(&file, jpeg).unwrap();
+        photorig_meta::read_photo_metadata(&file).unwrap()
+    }
+
+    fn rotated_metadata() -> PhotoMetadata {
+        PhotoMetadata {
+            orientation: Some(Orientation::Rotate90),
+            ..PhotoMetadata::default()
+        }
+    }
+
+    fn rotated_landscape_source(folder: &Path) -> std::path::PathBuf {
+        let source = folder.join("landscape.jpg");
+        let encoded = encode_jpeg(&noisy_picture(100, 50), 95).unwrap();
+        std::fs::write(&source, encoded).unwrap();
+        source
+    }
+
+    #[test]
+    fn a_rotated_photo_is_rendered_upright_without_asking_viewers_to_rotate_it_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = rotated_landscape_source(folder.path());
+        let spec = RenderSpec {
+            orientation: Orientation::Rotate90,
+            ..spec()
+        };
+
+        let jpeg = render_jpeg(&source, &spec, &rotated_metadata()).unwrap();
+
+        assert_eq!(decoded_size(&jpeg), (50, 100));
+        assert_eq!(
+            metadata_written_in(&jpeg).orientation,
+            Some(Orientation::Normal)
+        );
+    }
+
+    #[test]
+    fn a_mirrored_photo_is_rendered_without_a_mirroring_orientation() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = rotated_landscape_source(folder.path());
+        let spec = RenderSpec {
+            orientation: Orientation::FlipH,
+            ..spec()
+        };
+        let metadata = PhotoMetadata {
+            orientation: Some(Orientation::FlipH),
+            ..PhotoMetadata::default()
+        };
+
+        let jpeg = render_jpeg(&source, &spec, &metadata).unwrap();
+
+        assert_eq!(
+            metadata_written_in(&jpeg).orientation,
+            Some(Orientation::Normal)
+        );
+    }
+
+    #[test]
+    fn rendering_keeps_the_rest_of_the_metadata() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = rotated_landscape_source(folder.path());
+        let metadata = PhotoMetadata {
+            rating: photorig_core::Rating(4),
+            ..rotated_metadata()
+        };
+
+        let jpeg = render_jpeg(&source, &spec(), &metadata).unwrap();
+
+        assert_eq!(metadata_written_in(&jpeg).rating, metadata.rating);
     }
 }

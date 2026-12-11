@@ -383,6 +383,7 @@ impl State {
                 Some(ExportEntry {
                     source: source_for_pair(record, pair_file),
                     record: record.clone(),
+                    orientation: self.orientation_of(photo),
                     rename: rename.clone(),
                     resize,
                 })
