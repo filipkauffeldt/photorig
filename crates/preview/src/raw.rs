@@ -149,7 +149,10 @@ impl Preview {
     }
 
     fn expand_rgb_to_rgba(&self, rgb_bytes: &[u8]) -> Result<RgbaImage> {
-        let rgb_length = (self.width as usize) * (self.height as usize) * 3;
+        let rgb_length = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|pixel_count| pixel_count.checked_mul(3))
+            .ok_or(Error::Corrupt("thumbnail dimensions overflow"))?;
         let Some(rgb_pixels) = rgb_bytes.get(..rgb_length) else {
             return Err(Error::Corrupt("thumbnail is truncated"));
         };
