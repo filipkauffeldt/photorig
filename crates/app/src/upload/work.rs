@@ -208,7 +208,10 @@ fn exported_name(entry: &ExportEntry) -> String {
     let base = match template {
         Some(template) => {
             let fields = fields_of(&entry.source);
-            expand_variables(template, &expansion_context(&entry.record, &fields)).text
+            let expanded =
+                expand_variables(template, &expansion_context(&entry.record, &fields)).text;
+            usable_file_name(&with_only_file_name_characters(&expanded))
+                .unwrap_or_else(|| file_name_of(&entry.source))
         }
         None => file_name_of(&entry.source),
     };
@@ -216,6 +219,27 @@ fn exported_name(entry: &ExportEntry) -> String {
         Some(_) => as_jpeg_name(&base),
         None => with_extension(&base, &source_extension(&entry.source)),
     }
+}
+
+const CHARACTERS_NO_FILE_NAME_MAY_HOLD: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+
+fn with_only_file_name_characters(name: &str) -> String {
+    name.chars()
+        .map(|character| match is_forbidden_in_file_names(character) {
+            true => '_',
+            false => character,
+        })
+        .collect()
+}
+
+fn is_forbidden_in_file_names(character: char) -> bool {
+    character.is_control() || CHARACTERS_NO_FILE_NAME_MAY_HOLD.contains(&character)
+}
+
+fn usable_file_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    let refers_to_a_folder = matches!(trimmed, "" | "." | "..");
+    (!refers_to_a_folder).then(|| trimmed.to_owned())
 }
 
 pub(crate) fn source_extension(path: &Path) -> String {
@@ -531,5 +555,63 @@ mod tests {
         let resized = exported_resize_of(Orientation::Rotate90, 24);
 
         assert_eq!(orientation_written_in(&resized), Some(Orientation::Normal));
+    }
+
+    fn entry_renamed(source: &Path, rename: &str) -> ExportEntry {
+        ExportEntry {
+            rename: Some(rename.to_owned()),
+            ..copy_entry(source)
+        }
+    }
+
+    #[test]
+    fn a_rename_with_path_separators_stays_one_file_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+
+        let name = exported_name(&entry_renamed(&source, "{date:%Y/%m/%d}-{filenamebase}"));
+
+        assert!(!name.contains(['/', '\\']));
+        assert!(name.ends_with("-a.jpg"));
+    }
+
+    #[test]
+    fn a_rename_holding_a_drive_letter_becomes_a_plain_file_name() {
+        assert_eq!(
+            with_only_file_name_characters("C:\\Users\\me/out*?.jpg"),
+            "C__Users_me_out__.jpg"
+        );
+    }
+
+    #[test]
+    fn a_rename_expanding_to_a_folder_path_still_exports_into_the_export_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        let mut entry = entry_renamed(&source, "{folderpath}");
+        entry.record.path = source.clone();
+        let out = folder.path().join("out");
+        let request = ExportRequest {
+            folder: out.clone(),
+            entries: vec![entry],
+        };
+
+        export_each_entry(&request).unwrap();
+
+        let exported_files = std::fs::read_dir(&out).unwrap().count();
+        assert_eq!(exported_files, 1);
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn an_empty_rename_expansion_falls_back_to_the_source_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+
+        assert_eq!(
+            exported_name(&entry_renamed(&source, "{photofolder}")),
+            "a.jpg"
+        );
+        assert_eq!(exported_name(&entry_renamed(&source, "..")), "a.jpg");
+        assert_eq!(exported_name(&entry_renamed(&source, ".")), "a.jpg");
     }
 }
