@@ -86,14 +86,14 @@ impl ParsedUrl {
         if host_port.contains('[') {
             return Err(invalid("IPv6 addresses are not supported yet".into()));
         }
-        let (host, port) = match host_port.rsplit_once(':') {
-            Some((host, port)) => {
+        let (host, port) = match split_host_and_port(host_port) {
+            (host, Some(port)) => {
                 let port = port
                     .parse::<u16>()
                     .map_err(|_| invalid(format!("invalid port {port:?}")))?;
                 (host.into(), port)
             }
-            None => (host_port.into(), protocol.default_port()),
+            (host, None) => (host.into(), protocol.default_port()),
         };
         let (username, password) = match user_info.split_once(':') {
             Some((username, password)) => (username.into(), Some(password.into())),
@@ -107,6 +107,19 @@ impl ParsedUrl {
             password,
             remote_directory: path,
         })
+    }
+}
+
+pub(crate) fn split_host_and_port(host_port: &str) -> (&str, Option<&str>) {
+    if let Some(bracketed) = host_port.strip_prefix('[') {
+        return match bracketed.split_once(']') {
+            Some((host, after_host)) => (host, after_host.strip_prefix(':')),
+            None => (bracketed, None),
+        };
+    }
+    match host_port.split_once(':') {
+        Some((host, port)) if !port.contains(':') => (host, Some(port)),
+        _ => (host_port, None),
     }
 }
 
