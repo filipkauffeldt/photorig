@@ -11,6 +11,7 @@ use rune::Tx;
 use rune_kit::NumberFieldState;
 
 use super::{DialogPlace, State};
+use crate::error::describe;
 use crate::problem::Problem;
 use crate::send::{
     LogLine, PlannedFile, SendOptions, SendRequest, append_to_upload_log, copy_folder_for,
@@ -24,6 +25,7 @@ use crate::upload::work::{
     ExportEntry, ExportRequest, PrepareUpload, UploadTarget, WorkNotice, fields_of, run_export,
 };
 
+const UNREADABLE_PRESETS: &str = "Upload destinations could not be read";
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn upload_failure(file_name: &str, reason: &str) -> Problem {
@@ -444,6 +446,25 @@ impl State {
     pub(crate) fn toggle_preset_sidecar(&mut self) {
         let draft = &mut self.settings_window.upload.draft;
         draft.include_xmp_sidecar = !draft.include_xmp_sidecar;
+    }
+
+    pub(crate) fn restore_the_upload_presets(&mut self) {
+        match self.config.load_upload_presets() {
+            Ok(presets) => self.upload_presets = presets,
+            Err(failure) => self.report_unreadable_upload_presets(&failure),
+        }
+    }
+
+    fn report_unreadable_upload_presets(&mut self, failure: &photorig_transfer::TransferError) {
+        let detail = match self.config.set_aside_unreadable_upload_presets() {
+            Some(Ok(bad)) => format!(
+                "{}. The file was kept as {}.",
+                describe(failure),
+                photorig_core::path::display_path(&bad)
+            ),
+            Some(Err(_)) | None => describe(failure),
+        };
+        self.show_failure(Problem::new(UNREADABLE_PRESETS, detail));
     }
 
     pub(crate) fn save_preset_draft(&mut self) {

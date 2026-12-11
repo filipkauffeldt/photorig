@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use photorig_transfer::PresetFile;
@@ -71,6 +72,11 @@ impl ConfigFiles {
         }
     }
 
+    pub(crate) fn set_aside_unreadable_upload_presets(&self) -> Option<std::io::Result<PathBuf>> {
+        let path = self.upload_presets.as_deref().filter(|_| self.writable)?;
+        Some(set_aside_as_bad(path))
+    }
+
     pub(crate) fn save_upload_presets(&self, presets: &PresetFile) -> Result<(), AppError> {
         self.write(self.upload_presets.as_deref(), &presets.to_toml())
     }
@@ -124,11 +130,19 @@ pub(crate) fn default_directory() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("photorig"))
 }
 
-fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
+pub(crate) fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
     let partial = path.with_extension("toml.part");
-    std::fs::write(&partial, contents)?;
+    let mut file = std::fs::File::create(&partial)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
     std::fs::rename(&partial, path)
+}
+
+pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
+    let bad = path.with_extension("toml.bad");
+    std::fs::rename(path, &bad)?;
+    Ok(bad)
 }
