@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::destination::split_host_and_port;
 use crate::{Credential, ResolvedDestination, Result, TransferError, keychain};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,10 +73,11 @@ pub struct DestinationPreset {
 
 impl DestinationPreset {
     pub fn validate(&self) -> Result<()> {
+        let typed_host = read_typed_host(&self.host);
         for (field, value) in [
-            ("name", &self.name),
-            ("host", &self.host),
-            ("user", &self.user),
+            ("name", self.name.as_str()),
+            ("host", typed_host.host.as_str()),
+            ("user", self.user_name(&typed_host)),
         ] {
             if value.trim().is_empty() {
                 return Err(TransferError::PresetIncomplete {
@@ -100,6 +102,13 @@ impl DestinationPreset {
         Ok(())
     }
 
+    fn user_name<'a>(&'a self, typed_host: &'a TypedHost) -> &'a str {
+        match self.user.trim().is_empty() {
+            true => &typed_host.user,
+            false => &self.user,
+        }
+    }
+
     pub fn keychain_account(&self) -> &str {
         match self.id.is_empty() {
             true => &self.name,
@@ -109,6 +118,7 @@ impl DestinationPreset {
 
     pub fn resolve(&self) -> Result<ResolvedDestination> {
         self.validate()?;
+        let typed_host = read_typed_host(&self.host);
         let credential = match &self.auth {
             AuthMethod::Password => Credential::Keychain {
                 account: self.keychain_account().to_owned(),
@@ -119,9 +129,12 @@ impl DestinationPreset {
         };
         Ok(ResolvedDestination {
             protocol: self.protocol,
-            host: bare_host_name(&self.host).to_owned(),
-            port: self.port.unwrap_or_else(|| self.protocol.default_port()),
-            username: self.user.clone(),
+            port: self
+                .port
+                .or(typed_host.port)
+                .unwrap_or_else(|| self.protocol.default_port()),
+            username: self.user_name(&typed_host).to_owned(),
+            host: typed_host.host,
             remote_directory: self.remote_directory.clone(),
             passive_mode: self.passive_mode,
             credential,
@@ -130,10 +143,23 @@ impl DestinationPreset {
     }
 }
 
-fn bare_host_name(typed: &str) -> &str {
+struct TypedHost {
+    host: String,
+    user: String,
+    port: Option<u16>,
+}
+
+fn read_typed_host(typed: &str) -> TypedHost {
     let trimmed = typed.trim();
     let without_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
-    without_scheme.split('/').next().unwrap_or(without_scheme)
+    let authority = without_scheme.split('/').next().unwrap_or(without_scheme);
+    let (user_info, host_and_port) = authority.rsplit_once('@').unwrap_or(("", authority));
+    let (host, port) = split_host_and_port(host_and_port);
+    TypedHost {
+        host: host.to_owned(),
+        user: user_info.split(':').next().unwrap_or_default().to_owned(),
+        port: port.and_then(|digits| digits.parse().ok()),
+    }
 }
 
 pub fn fresh_preset_id() -> String {
@@ -392,6 +418,129 @@ mod tests {
 
             assert_eq!(
                 destination.host, "u472918-sub1.your-storagebox.de",
+                "{typed:?}"
+            );
+        }
+    }
+
+    fn resolved_with(host: &str, user: &str, port: Option<u16>) -> ResolvedDestination {
+        DestinationPreset {
+            host: host.into(),
+            user: user.into(),
+            port,
+            ..wire_preset()
+        }
+        .resolve()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pasted_user_name_is_dropped_from_the_host_and_used_when_the_user_field_is_empty() {
+        let destination = resolved_with("sftp://photographer@ftp.example.com/incoming", "", None);
+
+        assert_eq!(destination.host, "ftp.example.com");
+        assert_eq!(destination.username, "photographer");
+    }
+
+    #[test]
+    fn a_pasted_port_is_dropped_from_the_host_and_used_when_the_port_field_is_empty() {
+        let destination = resolved_with("ftp.example.com:2222", "photographer", None);
+
+        assert_eq!(destination.host, "ftp.example.com");
+        assert_eq!(destination.port, 2222);
+    }
+
+    #[test]
+    fn a_pasted_user_and_port_both_come_out_of_a_full_address() {
+        let destination = resolved_with(
+            "sftp://photographer@ftp.example.com:2222/incoming",
+            "",
+            None,
+        );
+
+        assert_eq!(destination.host, "ftp.example.com");
+        assert_eq!(destination.username, "photographer");
+        assert_eq!(destination.port, 2222);
+    }
+
+    #[test]
+    fn a_pasted_password_is_never_kept_in_the_host_or_the_user() {
+        let destination = resolved_with("sftp://photographer:secret@ftp.example.com", "", None);
+
+        assert_eq!(destination.host, "ftp.example.com");
+        assert_eq!(destination.username, "photographer");
+    }
+
+    #[test]
+    fn the_user_and_port_fields_win_over_the_ones_pasted_into_the_host() {
+        let destination = resolved_with(
+            "sftp://pasted@ftp.example.com:2222/incoming",
+            "typed",
+            Some(2200),
+        );
+
+        assert_eq!(destination.host, "ftp.example.com");
+        assert_eq!(destination.username, "typed");
+        assert_eq!(destination.port, 2200);
+    }
+
+    #[test]
+    fn a_bracketed_ipv6_address_loses_its_brackets_and_keeps_its_port() {
+        let destination = resolved_with("[::1]:2222", "photographer", None);
+
+        assert_eq!(destination.host, "::1");
+        assert_eq!(destination.port, 2222);
+    }
+
+    #[test]
+    fn an_ipv6_address_typed_without_brackets_is_left_whole() {
+        for typed in ["::1", "2001:db8::2", "[2001:db8::2]"] {
+            let destination = resolved_with(typed, "photographer", None);
+
+            assert_eq!(
+                destination.host,
+                typed.trim_matches(['[', ']']),
+                "{typed:?}"
+            );
+            assert_eq!(destination.port, 21, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_host_resolves_unchanged_with_the_users_fields() {
+        let destination = resolved_with("ftp.example.com", "photographer", Some(2121));
+
+        assert_eq!(destination.host, "ftp.example.com");
+        assert_eq!(destination.username, "photographer");
+        assert_eq!(destination.port, 2121);
+    }
+
+    #[test]
+    fn a_user_pasted_in_the_host_satisfies_the_required_user() {
+        DestinationPreset {
+            host: "sftp://photographer@ftp.example.com".into(),
+            user: String::new(),
+            ..wire_preset()
+        }
+        .validate()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_host_that_is_only_a_scheme_or_a_user_is_reported_as_missing() {
+        for typed in ["sftp://", "photographer@", "sftp:///incoming"] {
+            let failure = DestinationPreset {
+                host: typed.into(),
+                ..wire_preset()
+            }
+            .validate()
+            .unwrap_err();
+
+            assert!(
+                matches!(
+                    failure,
+                    TransferError::PresetIncomplete { field: "host", .. }
+                ),
                 "{typed:?}"
             );
         }
