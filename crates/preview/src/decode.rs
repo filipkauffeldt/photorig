@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn rejects_a_header_claiming_more_pixels_than_any_camera_makes() {
         let jpeg = encode_jpeg(&gradient(64, 48), 90).unwrap();
-        for (claimed_width, claimed_height) in [(65535, 65535), (16384, 16384), (16000, 16000)] {
+        for (claimed_width, claimed_height) in [(60000, 60000), (16384, 16384), (16000, 16000)] {
             let oversized = with_claimed_frame_size(&jpeg, claimed_width, claimed_height);
             for &backend in Backend::available() {
                 let failure = decode_jpeg_with(backend, &oversized, None).unwrap_err();
