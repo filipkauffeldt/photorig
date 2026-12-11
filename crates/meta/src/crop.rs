@@ -40,10 +40,10 @@ pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
         return None;
     }
     let crop = Crop {
-        left: number_of(document, CROP_LEFT_PROPERTY)?,
-        top: number_of(document, CROP_TOP_PROPERTY)?,
-        right: number_of(document, CROP_RIGHT_PROPERTY)?,
-        bottom: number_of(document, CROP_BOTTOM_PROPERTY)?,
+        left: edge_of(document, CROP_LEFT_PROPERTY)?,
+        top: edge_of(document, CROP_TOP_PROPERTY)?,
+        right: edge_of(document, CROP_RIGHT_PROPERTY)?,
+        bottom: edge_of(document, CROP_BOTTOM_PROPERTY)?,
         angle_degrees: number_of(document, CROP_ANGLE_PROPERTY).unwrap_or(0.0),
     };
     (crop.has_two_distinct_corners() && !crop.is_the_whole_frame()).then_some(crop)
@@ -53,6 +53,10 @@ fn crop_is_switched_off(document: &XmlElement) -> bool {
     property_texts(document, HAS_CROP_PROPERTY)
         .first()
         .is_some_and(|text| matches!(text.trim().to_lowercase().as_str(), "false" | "0"))
+}
+
+fn edge_of(document: &XmlElement, property: PropertySpec) -> Option<f32> {
+    number_of(document, property).map(|edge| edge.clamp(0.0, 1.0))
 }
 
 fn number_of(document: &XmlElement, property: PropertySpec) -> Option<f32> {
@@ -160,6 +164,44 @@ mod tests {
         );
 
         assert!(crop_of(&document).is_some());
+    }
+
+    #[test]
+    fn edges_far_outside_the_frame_are_clamped_to_the_frame() {
+        let document = sidecar(
+            r#"crs:CropLeft="-1e30" crs:CropTop="-1e30" crs:CropRight="1e30" crs:CropBottom="1e30" crs:CropAngle="30""#,
+        );
+
+        assert_eq!(
+            crop_of(&document),
+            Some(Crop {
+                left: 0.0,
+                top: 0.0,
+                right: 1.0,
+                bottom: 1.0,
+                angle_degrees: 30.0
+            })
+        );
+    }
+
+    #[test]
+    fn edges_swapped_by_clamping_into_one_point_mean_no_crop() {
+        let document = sidecar(
+            r#"crs:CropLeft="1e30" crs:CropTop="1e30" crs:CropRight="2e30" crs:CropBottom="2e30""#,
+        );
+
+        assert_eq!(crop_of(&document), None);
+    }
+
+    #[test]
+    fn an_edge_slightly_outside_the_frame_is_pulled_onto_it() {
+        let document = sidecar(
+            r#"crs:CropLeft="-0.2" crs:CropTop="0.1" crs:CropRight="0.5" crs:CropBottom="1.3""#,
+        );
+
+        let crop = crop_of(&document).unwrap();
+
+        assert_eq!((crop.left, crop.bottom), (0.0, 1.0));
     }
 
     fn cropped_packet(orientation: u16) -> String {
