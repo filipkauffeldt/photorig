@@ -48,6 +48,9 @@ impl Backend {
     }
 }
 
+const MAX_DECODED_EDGE: usize = 1 << 14;
+const MAX_DECODED_PIXELS: usize = 200_000_000;
+
 pub fn decode_jpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
     decode_jpeg_with(Backend::preferred(), jpeg, max_edge)
 }
@@ -97,13 +100,27 @@ fn decode_failure(failure: impl Display) -> Error {
     Error::Decode(failure.to_string())
 }
 
+fn reject_oversized_image(width: usize, height: usize) -> Result<()> {
+    let too_wide_or_tall = width.max(height) > MAX_DECODED_EDGE;
+    let too_many_pixels = width.saturating_mul(height) > MAX_DECODED_PIXELS;
+    if too_wide_or_tall || too_many_pixels {
+        return Err(Error::ImageTooLarge { width, height });
+    }
+    Ok(())
+}
+
 fn decode_with_zune(jpeg: &[u8]) -> Result<RgbaImage> {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGBA)
+        .set_max_width(usize::from(u16::MAX))
+        .set_max_height(usize::from(u16::MAX));
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
-    let pixels = decoder.decode().map_err(decode_failure)?;
+    decoder.decode_headers().map_err(decode_failure)?;
     let Some((width, height)) = decoder.dimensions() else {
         return Err(decode_failure("no dimensions"));
     };
+    reject_oversized_image(width, height)?;
+    let pixels = decoder.decode().map_err(decode_failure)?;
     if pixels.len() != width * height * 4 {
         return Err(decode_failure("unsupported colour format"));
     }
@@ -115,16 +132,11 @@ fn decode_with_zune(jpeg: &[u8]) -> Result<RgbaImage> {
 }
 
 #[cfg(feature = "turbojpeg")]
-const MAX_TURBOJPEG_OUTPUT_EDGE: usize = 1 << 14;
-
-#[cfg(feature = "turbojpeg")]
 fn decode_with_turbojpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
     let mut decompressor = turbojpeg::Decompressor::new().map_err(decode_failure)?;
     let full_size = decompressor.read_header(jpeg).map_err(decode_failure)?;
     let output_size = apply_smallest_covering_scale(&mut decompressor, full_size, max_edge)?;
-    if output_size.width.max(output_size.height) > MAX_TURBOJPEG_OUTPUT_EDGE {
-        return Err(decode_failure("image too large"));
-    }
+    reject_oversized_image(output_size.width, output_size.height)?;
     decompress_to_rgba(&mut decompressor, jpeg, output_size)
 }
 
@@ -255,6 +267,90 @@ mod tests {
                     "{backend:?}: {actual} vs {wanted}"
                 );
             }
+        }
+    }
+
+    fn with_claimed_frame_size(jpeg: &[u8], width: u16, height: u16) -> Vec<u8> {
+        const START_OF_FRAME_BASELINE: [u8; 2] = [0xFF, 0xC0];
+        let marker_start = jpeg
+            .windows(2)
+            .position(|bytes| bytes == START_OF_FRAME_BASELINE)
+            .expect("the encoder writes a baseline frame header");
+        let height_start = marker_start + 5;
+        let mut patched = jpeg.to_vec();
+        patched[height_start..height_start + 2].copy_from_slice(&height.to_be_bytes());
+        patched[height_start + 2..height_start + 4].copy_from_slice(&width.to_be_bytes());
+        patched
+    }
+
+    fn sample_raw_paths() -> Vec<std::path::PathBuf> {
+        let mut paths = Vec::new();
+        for variable in ["PHOTORIG_SAMPLES", "PHOTORIG_RAW_SAMPLES"] {
+            if let Some(directory) = std::env::var_os(variable) {
+                collect_readable_raw_files(std::path::Path::new(&directory), &mut paths);
+            }
+        }
+        paths.sort();
+        paths
+    }
+
+    fn collect_readable_raw_files(
+        directory: &std::path::Path,
+        found: &mut Vec<std::path::PathBuf>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_readable_raw_files(&path, found);
+            } else if crate::is_readable_raw(&path) {
+                found.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_a_header_claiming_more_pixels_than_any_camera_makes() {
+        let jpeg = encode_jpeg(&gradient(64, 48), 90).unwrap();
+        for (claimed_width, claimed_height) in [(65535, 65535), (16384, 16384), (16000, 16000)] {
+            let oversized = with_claimed_frame_size(&jpeg, claimed_width, claimed_height);
+            for &backend in Backend::available() {
+                let failure = decode_jpeg_with(backend, &oversized, None).unwrap_err();
+                assert!(
+                    matches!(failure, Error::ImageTooLarge { width, height }
+                        if (width, height) == (usize::from(claimed_width), usize::from(claimed_height))),
+                    "{backend:?} {claimed_width}x{claimed_height}: {failure}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_a_header_claiming_an_extreme_edge_even_with_few_pixels() {
+        let jpeg = encode_jpeg(&gradient(64, 48), 90).unwrap();
+        let oversized = with_claimed_frame_size(&jpeg, 40000, 4);
+        for &backend in Backend::available() {
+            let failure = decode_jpeg_with(backend, &oversized, None).unwrap_err();
+            assert!(matches!(failure, Error::ImageTooLarge { .. }), "{failure}");
+        }
+    }
+
+    #[test]
+    fn still_decodes_a_header_at_the_edge_of_the_allowed_size() {
+        assert!(reject_oversized_image(14204, 10652).is_ok());
+        assert!(reject_oversized_image(11648, 8736).is_ok());
+        assert!(reject_oversized_image(MAX_DECODED_EDGE, 1).is_ok());
+        assert!(reject_oversized_image(MAX_DECODED_EDGE + 1, 1).is_err());
+    }
+
+    #[test]
+    fn decodes_the_previews_of_every_sample_raw_file() {
+        for path in sample_raw_paths() {
+            let mut raw_file = crate::RawFile::open(&path).unwrap();
+            let rendered = raw_file.render(100_000);
+            assert!(rendered.is_ok(), "{}: {:?}", path.display(), rendered.err());
         }
     }
 
