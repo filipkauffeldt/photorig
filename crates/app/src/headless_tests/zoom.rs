@@ -352,7 +352,7 @@ fn fit_and_actual_size_are_bindable_actions() {
     let path = keymap.path().join("keymap.toml");
     std::fs::write(
         &path,
-        "[bindings]\n\"f\" = \"zoom_fit\"\n\"a\" = \"zoom_actual_size\"\n",
+        "[actions]\nzoom_fit = [\"f\"]\nzoom_actual_size = [\"a\"]\n",
     )
     .unwrap();
     let mut app = single_view_with_keymap(Some(path));

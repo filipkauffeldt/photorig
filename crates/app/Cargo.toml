@@ -25,6 +25,7 @@ chrono.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+toml_edit = "0.22"
 ab_glyph = "0.2"
 dirs = "7"
 fast_image_resize = "6"

@@ -82,6 +82,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
         .use_timing_log_folder(config.ingest_log_folder());
     state.ingest.watches_volumes = options.watches_for_cards && !is_headless_run;
     state.config = config;
+    state.note_the_keymap_file_as_seen();
     state.settings = settings;
     state.folder_opening = folder_opening;
     state.restore_the_upload_presets();
@@ -254,6 +255,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let changes_found_while_away = state.apply_changes_found_while_away(transaction);
     let playback_failed = state.report_playback_failures();
     let updates_changed = state.apply_update_messages(transaction);
+    let keymap_reloaded = state.reload_the_keymap_when_its_file_changed(now);
     let toast_expired = state.expire_toast(now, transaction);
     state.save_the_folder_views_when_due(now, transaction);
     state.check_folder_presence_when_due(now, transaction);
@@ -272,6 +274,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || changes_found_while_away
         || playback_failed
         || updates_changed
+        || keymap_reloaded
         || toast_expired
         || details_vanished
 }

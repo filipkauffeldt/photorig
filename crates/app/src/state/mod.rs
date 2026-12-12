@@ -34,6 +34,7 @@ mod histograms;
 mod ingest_messages;
 mod ingest_sheet;
 mod inspector;
+mod keymap;
 mod loupe;
 mod mark_filter;
 mod marking;
@@ -199,6 +200,7 @@ pub(crate) struct State {
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
     pub(crate) keymap_problems: Vec<String>,
+    keymap_file_watch: keymap::KeymapFileWatch,
     pub(crate) settings: Settings,
     pub(crate) config: ConfigFiles,
     pub(crate) filter: Filter,
@@ -291,6 +293,7 @@ impl State {
             facts_gate: WorkGate::default(),
             thumbnails: ThumbnailCache::default(),
             keymap_problems: keys.problems.clone(),
+            keymap_file_watch: keymap::KeymapFileWatch::default(),
             keys,
             settings: Settings::default(),
             config: ConfigFiles::default(),
