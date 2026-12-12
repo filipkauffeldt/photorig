@@ -5,12 +5,18 @@ import { bakedRelease, releaseVersion } from "../lib/release";
 
 interface Props {
   title?: string;
+  fullTitle?: string;
   description?: string;
   current?: "overview" | "docs" | "shortcuts" | "download";
 }
 
-const { title, description = "Fast photo ingest, culling, IPTC captioning, and FTP delivery.", current } = Astro.props;
-const pageTitle = title ? `${title} · PhotoRig` : "PhotoRig";
+const {
+  title,
+  fullTitle,
+  description = "PhotoRig ingests memory cards, culls RAW previews, writes IPTC captions to XMP sidecars, and transmits over FTP or SFTP on Windows, macOS, and Linux.",
+  current,
+} = Astro.props;
+const pageTitle = fullTitle ?? (title ? `${title} · PhotoRig` : "PhotoRig");
 const version = releaseVersion(bakedRelease);
 const canonicalPath = Astro.url.pathname.replace(/\.html$/, "").replace(/\/index$/, "/");
 const canonicalUrl = new URL(canonicalPath, Astro.site).href;
@@ -50,6 +56,7 @@ const navigation = [
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <slot name="head" />
   </head>
   <body data-release-version={version}>
     <header class="site-header">
