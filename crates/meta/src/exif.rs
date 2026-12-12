@@ -359,12 +359,21 @@ fn push_altitude(entries: &mut Vec<Entry>, altitude_metres: Option<f64>) {
     let Some(altitude) = altitude_metres.filter(|metres| metres.is_finite()) else {
         return;
     };
-    let ratio = unsigned_ratio(altitude.abs()).unwrap_or((0, 1));
+    let Some(ratio) = altitude_ratio(altitude.abs()) else {
+        return;
+    };
     entries.push(entry(
         tag::GPS_ALTITUDE_REF,
         Value::Byte(vec![u8::from(altitude < 0.0)]),
     ));
     entries.push(entry(tag::GPS_ALTITUDE, Value::Rational(vec![ratio])));
+}
+
+fn altitude_ratio(metres_from_sea_level: f64) -> Option<(u32, u32)> {
+    match metres_from_sea_level == 0.0 {
+        true => Some((0, 1)),
+        false => unsigned_ratio(metres_from_sea_level),
+    }
 }
 
 fn time_of_day_ratios(time: chrono::NaiveTime) -> Vec<(u32, u32)> {

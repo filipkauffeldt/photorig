@@ -139,6 +139,47 @@ fn a_fix_with_only_a_position_writes_only_the_position() {
 }
 
 #[test]
+fn an_altitude_that_does_not_fit_a_rational_is_left_out_instead_of_written_as_zero() {
+    for altitude_metres in [1e12, -1e12, f64::MAX] {
+        let facts = ExifFacts {
+            gps: Some(GpsFix {
+                altitude_metres: Some(altitude_metres),
+                ..stockholm()
+            }),
+            ..bare_facts()
+        };
+        let tiff = encode_exif_tiff(&facts, ExifByteOrder::LittleEndian);
+        let first_ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+        let gps_ifd = tag_value(&tiff, first_ifd, 0x8825).unwrap() as usize;
+
+        assert_eq!(entry_start(&tiff, gps_ifd, 0x0005), None);
+        assert_eq!(entry_start(&tiff, gps_ifd, 0x0006), None);
+        assert_eq!(
+            read_back(&facts, ExifByteOrder::LittleEndian)
+                .gps
+                .unwrap()
+                .altitude_metres,
+            None
+        );
+    }
+}
+
+#[test]
+fn sea_level_is_written_as_zero_metres() {
+    let facts = ExifFacts {
+        gps: Some(GpsFix {
+            altitude_metres: Some(0.0),
+            ..stockholm()
+        }),
+        ..bare_facts()
+    };
+
+    let fix = read_back(&facts, ExifByteOrder::LittleEndian).gps.unwrap();
+
+    assert_eq!(fix.altitude_metres, Some(0.0));
+}
+
+#[test]
 fn a_photo_without_a_fix_has_no_gps_directory() {
     let tiff = encode_exif_tiff(&bare_facts(), ExifByteOrder::LittleEndian);
 
