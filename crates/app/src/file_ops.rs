@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
 
+use crate::durable_copy::{self, DurableCopyError};
+
+type MoveFile = fn(&Path, &Path) -> Result<(), FileOpError>;
+
 pub(crate) type TrashFiles = fn(&[PathBuf]) -> std::io::Result<()>;
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +34,8 @@ pub(crate) enum FileOpError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("{} appeared while it was being copied", .path.display())]
+    NameTakenMeanwhile { path: PathBuf },
     #[error("{path}: {reason}")]
     RejectedName { path: PathBuf, reason: &'static str },
 }
@@ -87,30 +93,45 @@ pub(crate) fn rename_photo(
     let files = file_set_of(record);
     let folder = folder_of(&record.path);
     let base = first_base_free_in(&folder, new_base, &files)?;
-    move_files_to_base(&files, &folder, &base)
+    move_files_to_base(&files, &folder, &base, move_file)
 }
 
 pub(crate) fn move_photo(
     record: &ImageRecord,
     destination: &Path,
 ) -> Result<Vec<MovedFile>, FileOpError> {
+    move_photo_using(record, destination, move_file)
+}
+
+fn move_photo_using(
+    record: &ImageRecord,
+    destination: &Path,
+    move_one: MoveFile,
+) -> Result<Vec<MovedFile>, FileOpError> {
     let files = file_set_of(record);
     let base = first_base_free_in(destination, &base_name_of(&record.path), &[])?;
-    move_files_to_base(&files, destination, &base)
+    move_files_to_base(&files, destination, &base, move_one)
 }
 
 pub(crate) fn copy_photo(record: &ImageRecord, destination: &Path) -> Result<usize, FileOpError> {
     let files = file_set_of(record);
     let base = first_base_free_in(destination, &base_name_of(&record.path), &[])?;
+    let mut copies = Vec::new();
     for from in &files {
         let target = destination.join(file_name_of(&with_base(from, &base)));
-        std::fs::copy(from, &target).map_err(|source| FileOpError::Copy {
-            from: from.clone(),
-            to: target.clone(),
-            source,
-        })?;
+        if let Err(failure) = durable_copy::copy_durably(from, &target) {
+            remove_copies(&copies);
+            return Err(copy_error(from, &target, failure));
+        }
+        copies.push(target);
     }
     Ok(files.len())
+}
+
+fn remove_copies(copies: &[PathBuf]) {
+    for copy in copies {
+        durable_copy::remove_copy(copy);
+    }
 }
 
 pub(crate) fn delete_photo(record: &ImageRecord, trash: TrashFiles) -> Result<(), FileOpError> {
@@ -132,11 +153,15 @@ fn move_files_to_base(
     files: &[PathBuf],
     destination: &Path,
     base: &str,
+    move_one: MoveFile,
 ) -> Result<Vec<MovedFile>, FileOpError> {
     let mut moves = Vec::new();
     for from in files {
         let target = destination.join(file_name_of(&with_base(from, base)));
-        move_file(from, &target)?;
+        if let Err(failure) = move_one(from, &target) {
+            let _ = rename_back(&moves);
+            return Err(failure);
+        }
         moves.push(MovedFile {
             from: from.clone(),
             to: target,
@@ -196,17 +221,42 @@ fn move_file(from: &Path, to: &Path) -> Result<(), FileOpError> {
     if from == to {
         return Ok(());
     }
-    let move_error = |source| FileOpError::Move {
-        from: from.to_owned(),
-        to: to.to_owned(),
-        source,
-    };
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),
-        Err(source) if source.kind() == ErrorKind::CrossesDevices => std::fs::copy(from, to)
-            .and_then(|_| std::fs::remove_file(from))
-            .map_err(move_error),
-        Err(source) => Err(move_error(source)),
+        Err(source) if source.kind() == ErrorKind::CrossesDevices => {
+            move_file_across_drives(from, to)
+        }
+        Err(source) => Err(FileOpError::Move {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            source,
+        }),
+    }
+}
+
+fn move_file_across_drives(from: &Path, to: &Path) -> Result<(), FileOpError> {
+    durable_copy::move_durably(from, to).map_err(|failure| move_error(from, to, failure))
+}
+
+fn move_error(from: &Path, to: &Path, failure: DurableCopyError) -> FileOpError {
+    match failure {
+        DurableCopyError::NameTakenMeanwhile(path) => FileOpError::NameTakenMeanwhile { path },
+        DurableCopyError::Failed(source) => FileOpError::Move {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            source,
+        },
+    }
+}
+
+fn copy_error(from: &Path, to: &Path, failure: DurableCopyError) -> FileOpError {
+    match failure {
+        DurableCopyError::NameTakenMeanwhile(path) => FileOpError::NameTakenMeanwhile { path },
+        DurableCopyError::Failed(source) => FileOpError::Copy {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            source,
+        },
     }
 }
 
@@ -615,5 +665,200 @@ mod tests {
             sorted_names(destination.path()),
             ["DSC_0001.JPG", "DSC_0001_1.NEF", "DSC_0001_1.xmp"]
         );
+    }
+
+    fn set_modified_long_ago(path: &Path) {
+        let long_ago =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1e9 as u64);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_cross_drive_move_lands_the_same_bytes_and_time_and_removes_the_original() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let from = folder.path().join("a.NEF");
+        std::fs::write(&from, b"raw bytes").unwrap();
+        set_modified_long_ago(&from);
+        let modified_before = std::fs::metadata(&from).unwrap().modified().unwrap();
+        let to = destination.path().join("a.NEF");
+
+        move_file_across_drives(&from, &to).unwrap();
+
+        assert_eq!(std::fs::read(&to).unwrap(), b"raw bytes");
+        assert_eq!(
+            std::fs::metadata(&to).unwrap().modified().unwrap(),
+            modified_before
+        );
+        assert!(!from.exists());
+        assert_eq!(sorted_names(destination.path()), ["a.NEF"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_drive_move_keeps_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let from = folder.path().join("a.NEF");
+        std::fs::write(&from, b"raw").unwrap();
+        std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let to = destination.path().join("a.NEF");
+
+        move_file_across_drives(&from, &to).unwrap();
+
+        let mode = std::fs::metadata(&to).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+
+    #[test]
+    fn a_cross_drive_move_that_cannot_copy_keeps_the_original_and_leaves_no_partial_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let from = folder.path().join("a.NEF");
+        std::fs::write(&from, b"raw bytes").unwrap();
+        let missing_folder = folder.path().join("no-such-folder");
+        let to = missing_folder.join("a.NEF");
+
+        let failure = move_file_across_drives(&from, &to).unwrap_err();
+
+        assert!(matches!(failure, FileOpError::Move { .. }));
+        assert_eq!(std::fs::read(&from).unwrap(), b"raw bytes");
+        assert!(!missing_folder.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_drive_move_into_a_read_only_folder_keeps_the_original_and_leaves_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let from = folder.path().join("a.NEF");
+        std::fs::write(&from, b"raw bytes").unwrap();
+        let read_only = std::fs::Permissions::from_mode(0o555);
+        std::fs::set_permissions(destination.path(), read_only).unwrap();
+        let running_as_root = std::fs::write(destination.path().join("probe"), b"").is_ok();
+
+        let outcome = move_file_across_drives(&from, &destination.path().join("a.NEF"));
+
+        std::fs::set_permissions(destination.path(), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        if running_as_root {
+            return;
+        }
+        assert!(outcome.is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"raw bytes");
+        assert!(sorted_names(destination.path()).is_empty());
+    }
+
+    #[test]
+    fn a_cross_drive_move_never_overwrites_a_file_that_appeared_at_the_final_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let from = folder.path().join("a.NEF");
+        std::fs::write(&from, b"mine").unwrap();
+        let to = destination.path().join("a.NEF");
+        std::fs::write(&to, b"appeared meanwhile").unwrap();
+
+        let failure = move_file_across_drives(&from, &to).unwrap_err();
+
+        assert!(matches!(failure, FileOpError::NameTakenMeanwhile { .. }));
+        assert_eq!(std::fs::read(&to).unwrap(), b"appeared meanwhile");
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        assert_eq!(sorted_names(destination.path()), ["a.NEF"]);
+    }
+
+    #[test]
+    fn a_copy_that_fails_leaves_no_file_at_the_final_name() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let record = photo_with_companions(folder.path(), "a");
+        std::fs::remove_file(folder.path().join("a.WAV")).unwrap();
+        let destination = tempfile::tempdir().unwrap();
+
+        let failure = copy_photo(&record, destination.path()).unwrap_err();
+
+        assert!(matches!(failure, FileOpError::Copy { .. }));
+        assert!(sorted_names(destination.path()).is_empty());
+    }
+
+    #[test]
+    fn a_copy_matches_the_original_byte_for_byte() {
+        let folder = tempfile::tempdir().unwrap();
+        let content: Vec<u8> = (0..200_000u32).map(|number| number as u8).collect();
+        std::fs::write(folder.path().join("a.NEF"), &content).unwrap();
+        let record = photo_in(folder.path(), "a.NEF");
+        let destination = tempfile::tempdir().unwrap();
+
+        copy_photo(&record, destination.path()).unwrap();
+
+        assert_eq!(
+            std::fs::read(destination.path().join("a.NEF")).unwrap(),
+            content
+        );
+        assert_eq!(sorted_names(destination.path()), ["a.NEF"]);
+    }
+
+    fn move_across_drives_but_fail_on_the_sidecar(
+        from: &Path,
+        to: &Path,
+    ) -> Result<(), FileOpError> {
+        match from.extension().is_some_and(|extension| extension == "xmp") {
+            true => Err(FileOpError::Move {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                source: std::io::Error::other("the drive was unplugged"),
+            }),
+            false => move_file_across_drives(from, to),
+        }
+    }
+
+    #[test]
+    fn a_cross_drive_move_of_a_set_that_fails_on_the_last_file_puts_the_whole_set_back() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let record = photo_with_companions(folder.path(), "a");
+        let destination = tempfile::tempdir().unwrap();
+        let names_before = sorted_names(folder.path());
+
+        let failure = move_photo_using(
+            &record,
+            destination.path(),
+            move_across_drives_but_fail_on_the_sidecar,
+        )
+        .unwrap_err();
+
+        assert!(matches!(failure, FileOpError::Move { .. }));
+        assert_eq!(sorted_names(folder.path()), names_before);
+        assert!(sorted_names(destination.path()).is_empty());
+        assert_eq!(std::fs::read(folder.path().join("a.NEF")).unwrap(), b"raw");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_drive_move_of_a_set_whose_originals_cannot_be_deleted_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let record = photo_with_companions(folder.path(), "a");
+        let destination = tempfile::tempdir().unwrap();
+        let names_before = sorted_names(folder.path());
+        let read_only = std::fs::Permissions::from_mode(0o555);
+        std::fs::set_permissions(folder.path(), read_only).unwrap();
+        let running_as_root = std::fs::write(folder.path().join("probe"), b"").is_ok();
+
+        let outcome = move_photo_using(&record, destination.path(), move_file_across_drives);
+
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        if running_as_root {
+            return;
+        }
+        assert!(outcome.is_err());
+        assert_eq!(sorted_names(folder.path()), names_before);
+        assert!(sorted_names(destination.path()).is_empty());
     }
 }
