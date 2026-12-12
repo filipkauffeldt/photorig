@@ -131,13 +131,11 @@ fn a_jpeg_with_a_huge_photoshop_resource_keeps_every_resource_after_a_rating() {
 fn a_jpeg_with_extended_xmp_keeps_its_extension_chunks_and_the_link_to_them() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("extended.jpg");
-    let main_packet = format!(
-        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+    let main_packet = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
          <rdf:Description rdf:about=\"\" xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" \
          xmpNote:HasExtendedXMP=\"0123456789ABCDEF0123456789ABCDEF\"/></rdf:RDF></x:xmpmeta>\n\
-         <?xpacket end=\"w\"?>"
-    );
+         <?xpacket end=\"w\"?>";
     let mut main_payload = XMP_APP1_SIGNATURE.to_vec();
     main_payload.extend_from_slice(main_packet.as_bytes());
     let mut extension_payload = EXTENSION_APP1_SIGNATURE.to_vec();
