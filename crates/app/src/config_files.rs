@@ -178,11 +178,10 @@ pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
     Ok(bad)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn replacing_a_symlinked_file_writes_through_the_link() {
         let folder = tempfile::tempdir().unwrap();
