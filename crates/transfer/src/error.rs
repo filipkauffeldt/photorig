@@ -57,9 +57,7 @@ pub enum TransferError {
         presented_fingerprint: String,
         presented_key: String,
     },
-    #[error(
-        "another host key for {host} is already remembered: {remembered_fingerprint}, not the shown {presented_fingerprint}"
-    )]
+    #[error("a different host key is already saved for {host} ({remembered_fingerprint})")]
     OtherHostKeyRemembered {
         host: String,
         remembered_fingerprint: String,

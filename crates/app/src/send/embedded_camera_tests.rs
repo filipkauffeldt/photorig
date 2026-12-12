@@ -712,7 +712,7 @@ fn a_source_with_an_unreadable_exif_block_fails_the_render() {
     let failure = render_jpeg(&source, &spec(), &PhotoMetadata::default()).unwrap_err();
 
     assert!(
-        matches!(&failure, SendError::MetadataUnusable { message, .. } if message.contains("Exif block")),
+        matches!(&failure, SendError::MetadataUnusable { message, .. } if message.contains("EXIF")),
         "{failure}"
     );
 }

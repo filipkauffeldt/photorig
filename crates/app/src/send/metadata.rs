@@ -66,11 +66,11 @@ fn apply_the_template(
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum EmbedError {
-    #[error("the picture has no readable size to record in its EXIF")]
+    #[error("cannot read JPEG dimensions for EXIF")]
     UnreadableFrameSize,
-    #[error("the IPTC metadata cannot be encoded: {0}")]
+    #[error("cannot encode IPTC metadata: {0}")]
     IptcUnencodable(#[source] MetaError),
-    #[error("the metadata cannot be written into the JPEG: {0}")]
+    #[error("cannot write metadata into JPEG: {0}")]
     JpegUnwritable(#[source] MetaError),
 }
 

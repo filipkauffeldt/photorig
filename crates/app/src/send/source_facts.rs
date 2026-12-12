@@ -57,11 +57,11 @@ pub(super) fn largest_embedded_preview(info: &RawInfo) -> Option<Preview> {
 
 pub(super) fn facts_in_jpeg(source: &Path, jpeg: impl Read) -> Result<SourceFacts, SendError> {
     let header = read_jpeg_segments(jpeg).map_err(|failure| {
-        SendError::metadata_unusable(source, format!("its JPEG header is damaged: {failure}"))
+        SendError::metadata_unusable(source, format!("damaged JPEG header: {failure}"))
     })?;
     let info = match header.exif_tiff() {
         Some(tiff) => RawInfo::from_bytes(tiff).map_err(|failure| {
-            SendError::metadata_unusable(source, format!("its Exif block is damaged: {failure}"))
+            SendError::metadata_unusable(source, format!("damaged EXIF data: {failure}"))
         })?,
         None => RawInfo::default(),
     };
@@ -82,7 +82,7 @@ pub(super) fn facts_of_raw(
             .map_err(|failure| {
                 SendError::metadata_unusable(
                     source,
-                    format!("the preview inside it has a damaged JPEG header: {failure}"),
+                    format!("embedded JPEG preview has a damaged header: {failure}"),
                 )
             })?
             .icc_profile(),
