@@ -61,6 +61,11 @@ fn an_srgb_profile_is_srgb_whatever_it_is_called() {
 }
 
 #[test]
+fn the_generated_srgb_profile_is_srgb() {
+    assert!(icc_profile_is_srgb(&srgb_compatible_profile()));
+}
+
+#[test]
 fn an_srgb_profile_with_a_sampled_curve_is_srgb() {
     let profile = matrix_profile_of(SRGB_PRIMARIES, TransferCurve::SampledSrgb, "sampled");
 

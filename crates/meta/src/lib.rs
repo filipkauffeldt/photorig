@@ -46,7 +46,9 @@ pub use expand::{
     ExpansionOutcome, expand_codes_then_variables, map_caret_through_expansion, token_ranges,
 };
 pub use fields::{FieldName, FieldSelection, FieldValue};
-pub use icc_profile::{adobe_rgb_1998_compatible_profile, icc_profile_is_srgb};
+pub use icc_profile::{
+    adobe_rgb_1998_compatible_profile, icc_profile_is_srgb, srgb_compatible_profile,
+};
 pub use iim::{
     ImageResource, PHOTOSHOP_SIGNATURE, UTF8_MARKER, app13_payload, decode_iim, encode_iim,
     encode_iim_merged, encode_irb, iim_resource, iptc_resources, parse_datasets, parse_irb,
