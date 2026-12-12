@@ -32,8 +32,34 @@ fn write_part_file_then_rename(
     copy_permissions_of_existing_file(&part_file, target)?;
     part_file.sync_all()?;
     drop(part_file);
-    fs::rename(part_path, target)?;
-    Ok(())
+    rename_over_target(part_path, target)
+}
+
+#[cfg(not(windows))]
+fn rename_over_target(part_path: &Path, target: &Path) -> Result<()> {
+    Ok(fs::rename(part_path, target)?)
+}
+
+// Windows refuses to rename over a read-only file; the part file already carries the flag
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn rename_over_target(part_path: &Path, target: &Path) -> Result<()> {
+    let original_permissions = fs::metadata(target)
+        .ok()
+        .map(|existing| existing.permissions());
+    if let Some(permissions) = original_permissions
+        .as_ref()
+        .filter(|found| found.readonly())
+    {
+        let mut writable = permissions.clone();
+        writable.set_readonly(false);
+        fs::set_permissions(target, writable)?;
+    }
+    let renamed = fs::rename(part_path, target);
+    if let (Err(_), Some(permissions)) = (&renamed, original_permissions) {
+        let _ = fs::set_permissions(target, permissions);
+    }
+    Ok(renamed?)
 }
 
 fn copy_permissions_of_existing_file(part_file: &File, target: &Path) -> Result<()> {
