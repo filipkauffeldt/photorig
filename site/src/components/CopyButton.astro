@@ -1,0 +1,11 @@
+---
+import { copyButtonHtml } from "../lib/copyable-tables";
+
+interface Props {
+  value: string;
+}
+
+const { value } = Astro.props;
+---
+
+<Fragment set:html={copyButtonHtml(value)} />

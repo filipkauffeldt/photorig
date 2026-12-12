@@ -27,7 +27,9 @@ Default ingest settings are remembered between sessions and can also be edited i
 
 ## Subfolder and filename variables
 
-Both **Subfolder** and **Rename** accept variables wrapped in curly braces:
+Both **Subfolder** and **Rename** accept variables wrapped in curly braces. Hover a row and click the icon on the right to copy one.
+
+<div data-copy-column="0">
 
 | Variable | Output | Example |
 | --- | --- | --- |
@@ -38,6 +40,8 @@ Both **Subfolder** and **Rename** accept variables wrapped in curly braces:
 | `{seq}` | Four-digit sequence number | `0007` |
 | `{seq:WIDTH}` | Zero-padded sequence number (up to 12 digits) | `{seq:6}` → `000007` |
 | `{filename}` | Original filename without extension | `_DSC0001` |
+
+</div>
 
 For example, setting **Subfolder** to `{date:%Y}/{date}/{camera}` and **Rename** to `{date:%Y%m%d}_{seq}_{filename}` places files at:
 

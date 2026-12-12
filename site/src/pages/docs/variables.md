@@ -4,7 +4,7 @@ title: Variables
 description: Reference of all {variable} tokens supported in templates, captions, renaming, export, and ingest.
 ---
 
-Variables insert file, date, camera, exposure, and IPTC values wrapped in curly braces, such as `{date}` or `{camera}`.
+Variables insert file, date, camera, exposure, and IPTC values wrapped in curly braces, such as `{date}` or `{camera}`. Hover a row and click the icon on the right to copy a variable.
 
 ## Where variables work
 
@@ -16,6 +16,8 @@ When expanding a field or template, PhotoRig expands code replacements before va
 
 ## File and folder
 
+<div data-copy-column="0">
+
 | Variable | Aliases | Example output |
 | --- | --- | --- |
 | `{filename}` | `{file}` | `DSC_0001.NEF` |
@@ -25,9 +27,13 @@ When expanding a field or template, PhotoRig expands code replacements before va
 | `{photofolder}` | | Parent folder name (`day1`) |
 | `{path}` | | `/photos/day1/DSC_0001.NEF` |
 
+</div>
+
 ## Date and time
 
 Capture date variables read the photo's capture time, including any [capture time shift](/docs/file-operations-and-export#shift-capture-time). When a file has no capture time, PhotoRig falls back to the file modified time and then the current local time.
+
+<div data-copy-column="0">
 
 | Variable | Aliases | Example output |
 | --- | --- | --- |
@@ -62,6 +68,8 @@ Capture date variables read the photo's capture time, including any [capture tim
 | `{iptcdate}` | `{idat}` | `20261201` (from IPTC Date created) |
 | `{iptctime}` | `{itim}` | `190809` (from IPTC Date created) |
 
+</div>
+
 ### Custom date formats
 
 `{date:FORMAT}` accepts either `strftime` tokens (when the format contains `%`) or Photo Mechanic date tokens:
@@ -71,6 +79,8 @@ Capture date variables read the photo's capture time, including any [capture tim
 - `{date:YYYY-MM-DD HH:mm}` produces `2026-12-01 19:08` (supports `YYYY`, `MM`, `DD`, `HH`, `mm`, and `ss`)
 
 ## Camera and exposure
+
+<div data-copy-column="0">
 
 | Variable | Aliases | Example output |
 | --- | --- | --- |
@@ -83,9 +93,13 @@ Capture date variables read the photo's capture time, including any [capture tim
 | `{focallength}` | `{lens}` | `35` |
 | `{lenstype}` | `{lt}` | `NIKKOR Z 24-70mm f/2.8 S` |
 
+</div>
+
 Following Photo Mechanic's convention, `{lens}` expands to the focal length (`35`), while `{lenstype}` or `{lt}` expands to the lens model name.
 
 ## IPTC metadata fields
+
+<div data-copy-column="0">
 
 | Variable | Aliases | Field |
 | --- | --- | --- |
@@ -108,9 +122,13 @@ Following Photo Mechanic's convention, `{lens}` expands to the focal length (`35
 | `{instructions}` | `{inst}` | Instructions |
 | `{captionwriter}` | `{cwrt}` | Caption writer |
 
+</div>
+
 ## Sequence and whitespace
 
 Sequence variables expand where a counter is active: ingest templates, batch rename, and upload rename.
+
+<div data-copy-column="0">
 
 | Variable | Aliases | Output |
 | --- | --- | --- |
@@ -118,3 +136,5 @@ Sequence variables expand where a counter is active: ingest templates, batch ren
 | `{seq:WIDTH}` | | Zero-padded sequence number, width 1 to 20 (`{seq:4}` becomes `0007`) |
 | `{nl}` | | Newline |
 | `{tab}` | | Tab |
+
+</div>
