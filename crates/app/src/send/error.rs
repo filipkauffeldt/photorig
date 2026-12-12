@@ -28,6 +28,23 @@ pub(crate) enum SendError {
 }
 
 impl SendError {
+    pub(crate) fn metadata_unusable(
+        path: &std::path::Path,
+        failure: impl std::fmt::Display,
+    ) -> Self {
+        Self::MetadataUnusable {
+            path: path.to_owned(),
+            message: failure.to_string(),
+        }
+    }
+
+    pub(crate) fn undecodable(path: &std::path::Path, failure: impl std::fmt::Display) -> Self {
+        Self::Undecodable {
+            path: path.to_owned(),
+            message: failure.to_string(),
+        }
+    }
+
     pub(crate) fn unreadable(path: &std::path::Path, failure: impl std::fmt::Display) -> Self {
         Self::Unreadable {
             path: path.to_owned(),

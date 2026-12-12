@@ -3,8 +3,13 @@ mod capture_time;
 mod codes;
 mod crop;
 mod error;
+mod exif;
+#[cfg(test)]
+mod exif_tests;
 mod expand;
 pub mod fields;
+mod icc;
+mod icc_profile;
 mod iim;
 mod jpeg;
 #[cfg(test)]
@@ -36,18 +41,22 @@ pub use codes::{
 };
 pub use crop::{CAMERA_RAW_NAMESPACE, Crop};
 pub use error::{MetaError, Result};
+pub use exif::{ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff};
 pub use expand::{
     ExpansionOutcome, expand_codes_then_variables, map_caret_through_expansion, token_ranges,
 };
 pub use fields::{FieldName, FieldSelection, FieldValue};
+pub use icc_profile::{
+    adobe_rgb_1998_compatible_profile, icc_profile_is_srgb, srgb_compatible_profile,
+};
 pub use iim::{
     ImageResource, PHOTOSHOP_SIGNATURE, UTF8_MARKER, app13_payload, decode_iim, encode_iim,
     encode_iim_merged, encode_irb, iim_resource, iptc_resources, parse_datasets, parse_irb,
     split_date_created,
 };
 pub use jpeg::{
-    JpegMetadataEmbed, JpegSegment, JpegSegments, XMP_APP1_SIGNATURE, embed_metadata,
-    read_jpeg_segments,
+    JpegCameraEmbed, JpegMetadataEmbed, JpegSegment, JpegSegments, XMP_APP1_SIGNATURE,
+    embed_metadata, embed_metadata_with_camera_parts, read_jpeg_segments,
 };
 pub use paste::{PasteOutcome, copy_metadata, paste_metadata};
 pub use paths::{

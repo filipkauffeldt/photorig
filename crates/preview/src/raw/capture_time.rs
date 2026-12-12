@@ -27,6 +27,35 @@ pub(super) fn read_capture_time(
     }
 }
 
+pub(super) fn read_capture_offset(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<Option<String>> {
+    let Some(exif) = &directories.exif else {
+        return Ok(None);
+    };
+    let offset = exif
+        .tiff
+        .read_text(source, &exif.ifd, tag::OFFSET_TIME_ORIGINAL)?;
+    Ok(offset.filter(|offset| is_utc_offset(offset)))
+}
+
+fn is_utc_offset(text: &str) -> bool {
+    let Some((sign, clock)) = text.split_at_checked(1) else {
+        return false;
+    };
+    let Some((hours, minutes)) = clock.split_once(':') else {
+        return false;
+    };
+    matches!(sign, "+" | "-")
+        && hours.len() == 2
+        && minutes.len() == 2
+        && hours
+            .bytes()
+            .chain(minutes.bytes())
+            .all(|digit| digit.is_ascii_digit())
+}
+
 fn read_exif_capture_time(
     source: &mut impl Source,
     tiff: Tiff,

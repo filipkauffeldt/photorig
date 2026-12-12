@@ -3897,6 +3897,7 @@ version = "0.0.0-dev"
 dependencies = [
  "chrono",
  "photorig-core",
+ "photorig-preview",
  "quick-xml 0.38.4",
  "serde",
  "tempfile",
