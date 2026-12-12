@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
 use suppaftp::rustls::pki_types::PrivateKeyDer;
+use suppaftp::rustls::server::{ClientHello, ResolvesServerCert};
+use suppaftp::rustls::sign::CertifiedKey;
 use suppaftp::rustls::{ServerConfig, ServerConnection, StreamOwned};
 
 use photorig_transfer::{
@@ -22,8 +24,15 @@ struct TestCertificate {
 }
 
 fn generate_certificate() -> TestCertificate {
-    let certified_key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])
-        .expect("generating a self-signed certificate");
+    certificate_served_by(&generate_self_signed())
+}
+
+fn generate_self_signed() -> rcgen::CertifiedKey<rcgen::KeyPair> {
+    rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])
+        .expect("generating a self-signed certificate")
+}
+
+fn certificate_served_by(certified_key: &rcgen::CertifiedKey<rcgen::KeyPair>) -> TestCertificate {
     let certificate = certified_key.cert.der().clone();
     let private_key = PrivateKeyDer::Pkcs8(certified_key.signing_key.serialize_der().into());
     let server_config = ServerConfig::builder()
@@ -32,6 +41,36 @@ fn generate_certificate() -> TestCertificate {
         .expect("building the test server config");
     TestCertificate {
         fingerprint: sha256_hex(certificate.as_ref()),
+        server_config: Arc::new(server_config),
+    }
+}
+
+#[derive(Debug)]
+struct StolenCertificateWithForeignKey {
+    certified_key: Arc<CertifiedKey>,
+}
+
+impl ResolvesServerCert for StolenCertificateWithForeignKey {
+    fn resolve(&self, _client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(self.certified_key.clone())
+    }
+}
+
+fn generate_impostor_presenting(genuine: &rcgen::CertifiedKey<rcgen::KeyPair>) -> TestCertificate {
+    let impostor_key = rcgen::KeyPair::generate().expect("generating the impostor's own key");
+    let impostor_signing_key = suppaftp::rustls::crypto::ring::default_provider()
+        .key_provider
+        .load_private_key(PrivateKeyDer::Pkcs8(impostor_key.serialize_der().into()))
+        .expect("loading the impostor's key");
+    let stolen_certificate = genuine.cert.der().clone();
+    let certified_key = CertifiedKey::new(vec![stolen_certificate.clone()], impostor_signing_key);
+    let server_config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(StolenCertificateWithForeignKey {
+            certified_key: Arc::new(certified_key),
+        }));
+    TestCertificate {
+        fingerprint: sha256_hex(stolen_certificate.as_ref()),
         server_config: Arc::new(server_config),
     }
 }
@@ -515,4 +554,42 @@ fn a_certificate_that_changed_after_pinning_is_reported_as_changed() {
         refusal.trust_problem(),
         Some(TrustProblem::CertificateChanged)
     );
+}
+
+#[test]
+fn a_server_presenting_the_pinned_certificate_without_its_key_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let genuine = generate_self_signed();
+    let pinned_fingerprint = certificate_served_by(&genuine).fingerprint;
+    let impostor = generate_impostor_presenting(&genuine);
+    assert_eq!(impostor.fingerprint, pinned_fingerprint);
+    let address = spawn_ftps_server(directory.path(), &impostor);
+    let source = upload_source_file(directory.path());
+
+    let (collected, _job) = run_one_upload(
+        &source,
+        ftps_destination(address.port(), Some(pinned_fingerprint)),
+    );
+
+    assert!(
+        collected
+            .iter()
+            .any(|event| matches!(event, UploadEvent::Failed { .. })),
+        "the impostor must not receive the upload: {collected:?}"
+    );
+    assert!(!directory.path().join("incoming").exists());
+}
+
+#[test]
+fn a_server_presenting_a_certificate_without_its_key_cannot_have_its_identity_fetched() {
+    let directory = tempfile::tempdir().unwrap();
+    let impostor = generate_impostor_presenting(&generate_self_signed());
+    let address = spawn_ftps_server(directory.path(), &impostor);
+
+    let fetched = ftps_server_identity(
+        &ftps_destination(address.port(), None),
+        Duration::from_secs(10),
+    );
+
+    assert!(fetched.is_err(), "unexpectedly fetched {fetched:?}");
 }
