@@ -2,6 +2,37 @@
 import Base from "../layouts/Base.astro";
 import Chord from "../components/Chord.astro";
 import { defaultChordsFor } from "../lib/keymap";
+import { bakedRelease, releaseVersion } from "../lib/release";
+
+const homeTitle = "PhotoRig · Fast photo ingest, culling, captioning, and delivery";
+const homeDescription = "PhotoRig ingests memory cards, culls RAW previews, writes IPTC captions to XMP sidecars, and transmits over FTP or SFTP on Windows, macOS, and Linux.";
+const siteUrl = new URL("/", Astro.site).href;
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      name: "PhotoRig",
+      url: siteUrl,
+    },
+    {
+      "@type": "SoftwareApplication",
+      name: "PhotoRig",
+      applicationCategory: "MultimediaApplication",
+      operatingSystem: "Windows, macOS, Linux",
+      url: siteUrl,
+      downloadUrl: new URL("/download", Astro.site).href,
+      softwareVersion: releaseVersion(bakedRelease),
+      license: "https://www.gnu.org/licenses/gpl-3.0.html",
+      description: homeDescription,
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "USD",
+      },
+    },
+  ],
+};
 
 type Feature = { title: string; detail: string; actions: string[]; leaderLength: number; highlighted?: boolean };
 
@@ -38,7 +69,8 @@ function firstChordOf(action: string) {
 }
 ---
 
-<Base current="overview">
+<Base fullTitle={homeTitle} description={homeDescription} current="overview">
+  <script slot="head" type="application/ld+json" is:inline set:html={JSON.stringify(structuredData)} />
   <div class="hero">
   <section class="intro wrap">
     <h1>PhotoRig</h1>
@@ -66,7 +98,7 @@ function firstChordOf(action: string) {
       ))}
     </div>
   </section>
-  <a class="scroll-hint" href="#why">
+  <a class="scroll-hint" href="#why" data-nosnippet>
     <span>Why PhotoRig</span>
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
   </a>
