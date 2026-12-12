@@ -344,16 +344,19 @@ fn has_related_file(directory: &Path, stem: &str) -> Result<bool, IngestError> {
 }
 
 fn inspect_path(path: &Path, content: Content) -> Result<StemState, IngestError> {
-    if !exists(path)? {
-        return Ok(StemState::Vacant);
-    }
-    let length = fs::metadata(path).map_err(write_failure(path))?.len();
+    let length = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(StemState::Vacant),
+        Err(failure) => return Err(write_failure(path)(failure)),
+    };
     if length != content.length {
         return Ok(StemState::Occupied);
     }
-    let hash = File::open(path)
-        .and_then(hash_to_end)
-        .map_err(write_failure(path))?;
+    let hash = match File::open(path).and_then(hash_to_end) {
+        Ok(hash) => hash,
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(StemState::Vacant),
+        Err(failure) => return Err(write_failure(path)(failure)),
+    };
     Ok(match hash == content.hash {
         true => StemState::HoldsSameContent,
         false => StemState::Occupied,
@@ -587,6 +590,8 @@ fn sync_directory(_directory: &Path) -> Result<(), IngestError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use xxhash_rust::xxh3::xxh3_64;
 
     use super::*;
@@ -631,6 +636,31 @@ mod tests {
                 "{raw_name}"
             );
         }
+    }
+
+    #[test]
+    fn a_name_that_vanishes_while_being_inspected_is_not_a_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("shot.NEF");
+        let content = Content {
+            length: 3,
+            hash: xxh3_64(b"new"),
+        };
+        let stop = AtomicBool::new(false);
+        let failures = thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = fs::write(&path, b"old");
+                    let _ = fs::remove_file(&path);
+                }
+            });
+            let failures: Vec<IngestError> = (0..20_000)
+                .filter_map(|_| inspect_path(&path, content).err())
+                .collect();
+            stop.store(true, Ordering::Relaxed);
+            failures
+        });
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     #[test]
