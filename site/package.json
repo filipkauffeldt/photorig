@@ -4,9 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/app-data.mjs write && astro dev",
-    "build": "node scripts/app-data.mjs check && astro build && node scripts/sitemap.mjs",
+    "build": "node scripts/app-data.mjs check && node scripts/latest-release.mjs && astro build && node scripts/sitemap.mjs",
     "preview": "astro preview",
     "app-data": "node scripts/app-data.mjs write",
+    "release-data": "node scripts/latest-release.mjs",
     "share-images": "node scripts/share-images.mjs"
   },
   "dependencies": {
