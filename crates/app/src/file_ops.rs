@@ -861,4 +861,38 @@ mod tests {
         assert_eq!(sorted_names(folder.path()), names_before);
         assert!(sorted_names(destination.path()).is_empty());
     }
+
+    fn move_across_drives_but_fail_to_sync_the_sidecar_folder(
+        from: &Path,
+        to: &Path,
+    ) -> Result<(), FileOpError> {
+        let sync_folder: durable_copy::SyncFolder =
+            match from.extension().is_some_and(|extension| extension == "xmp") {
+                true => |_| Err(std::io::Error::other("the drive stopped answering").into()),
+                false => |_| Ok(()),
+            };
+        durable_copy::move_durably_syncing_with(from, to, sync_folder)
+            .map_err(|failure| move_error(from, to, failure))
+    }
+
+    #[test]
+    fn a_cross_drive_move_of_a_set_whose_last_folder_sync_fails_puts_the_whole_set_back() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let record = photo_with_companions(folder.path(), "a");
+        let destination = tempfile::tempdir().unwrap();
+        let names_before = sorted_names(folder.path());
+
+        let failure = move_photo_using(
+            &record,
+            destination.path(),
+            move_across_drives_but_fail_to_sync_the_sidecar_folder,
+        )
+        .unwrap_err();
+
+        assert!(failure.to_string().contains("cannot move"));
+        assert_eq!(sorted_names(folder.path()), names_before);
+        assert!(sorted_names(destination.path()).is_empty());
+        assert_eq!(std::fs::read(folder.path().join("a.NEF")).unwrap(), b"raw");
+    }
 }

@@ -17,7 +17,21 @@ pub(crate) enum DurableCopyError {
     Failed(#[from] io::Error),
 }
 
+pub(crate) type SyncFolder = fn(&Path) -> Result<(), DurableCopyError>;
+
 pub(crate) fn copy_durably(from: &Path, to: &Path) -> Result<(), DurableCopyError> {
+    copy_durably_syncing_with(from, to, sync_folder_of)
+}
+
+pub(crate) fn move_durably(from: &Path, to: &Path) -> Result<(), DurableCopyError> {
+    move_durably_syncing_with(from, to, sync_folder_of)
+}
+
+pub(crate) fn copy_durably_syncing_with(
+    from: &Path,
+    to: &Path,
+    sync_folder: SyncFolder,
+) -> Result<(), DurableCopyError> {
     let part = unique_part_path_beside(to);
     let part_written =
         write_part_file(from, &part).and_then(|()| publish_without_clobbering(&part, to));
@@ -25,15 +39,19 @@ pub(crate) fn copy_durably(from: &Path, to: &Path) -> Result<(), DurableCopyErro
         let _ = remove_even_if_read_only(&part);
         return part_written;
     }
-    let made_durable = sync_folder_of(to);
+    let made_durable = sync_folder(to);
     if made_durable.is_err() {
         let _ = remove_even_if_read_only(to);
     }
     made_durable
 }
 
-pub(crate) fn move_durably(from: &Path, to: &Path) -> Result<(), DurableCopyError> {
-    copy_durably(from, to)?;
+pub(crate) fn move_durably_syncing_with(
+    from: &Path,
+    to: &Path,
+    sync_folder: SyncFolder,
+) -> Result<(), DurableCopyError> {
+    copy_durably_syncing_with(from, to, sync_folder)?;
     let original_removed = remove_even_if_read_only(from);
     if original_removed.is_err() {
         let _ = remove_even_if_read_only(to);
@@ -323,5 +341,51 @@ mod tests {
         assert!(matches!(outcome, Err(DurableCopyError::Failed(_))));
         assert_eq!(fs::read(&from).unwrap(), b"mine");
         assert!(names_in(destination.path()).is_empty());
+    }
+
+    fn folder_sync_that_fails(_path: &Path) -> Result<(), DurableCopyError> {
+        Err(io::Error::other("the drive stopped answering").into())
+    }
+
+    #[test]
+    fn a_copy_whose_folder_sync_fails_removes_the_published_copy_and_returns_the_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let from = source_file(folder.path(), b"mine");
+        let to = destination.path().join("copy.NEF");
+
+        let failure = copy_durably_syncing_with(&from, &to, folder_sync_that_fails).unwrap_err();
+
+        assert!(failure.to_string().contains("the drive stopped answering"));
+        assert_eq!(fs::read(&from).unwrap(), b"mine");
+        assert!(names_in(destination.path()).is_empty());
+    }
+
+    #[test]
+    fn a_move_whose_folder_sync_fails_keeps_the_original_and_leaves_nothing_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let from = source_file(folder.path(), b"mine");
+        let to = destination.path().join("moved.NEF");
+
+        let failure = move_durably_syncing_with(&from, &to, folder_sync_that_fails).unwrap_err();
+
+        assert!(matches!(failure, DurableCopyError::Failed(_)));
+        assert_eq!(fs::read(&from).unwrap(), b"mine");
+        assert!(names_in(destination.path()).is_empty());
+    }
+
+    #[test]
+    fn a_failed_folder_sync_does_not_remove_a_file_someone_else_put_at_the_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let from = source_file(folder.path(), b"mine");
+        let to = destination.path().join("taken.NEF");
+        fs::write(&to, b"someone else's").unwrap();
+
+        let failure = copy_durably_syncing_with(&from, &to, folder_sync_that_fails).unwrap_err();
+
+        assert!(matches!(failure, DurableCopyError::NameTakenMeanwhile(_)));
+        assert_eq!(fs::read(&to).unwrap(), b"someone else's");
     }
 }
