@@ -98,6 +98,11 @@ export function allActionReferences(): ActionReference[] {
   }));
 }
 
+export function defaultTomlEntry(action: ActionReference): string {
+  const chords = action.defaultChords.map((chord) => JSON.stringify(chord)).join(", ");
+  return `${action.id} = [${chords}]`;
+}
+
 function toSnakeCase(variant: string): string {
   return variant.replace(/(?!^)[A-Z]/g, (letter) => `_${letter}`).toLowerCase();
 }
