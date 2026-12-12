@@ -157,7 +157,7 @@ fn open_unbuffered(part: &Path) -> io::Result<File> {
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
 
-    const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_NO_BUFFERING;
 
     OpenOptions::new()
         .read(true)
