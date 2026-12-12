@@ -370,3 +370,20 @@ fn an_srgb_photo_reads_back_as_srgb_and_an_uncalibrated_one_as_uncalibrated() {
         Some(photorig_preview::CameraColorSpace::Uncalibrated)
     );
 }
+
+#[test]
+fn the_tags_a_jpeg_exif_block_must_have_are_written() {
+    let tiff = encode_exif_tiff(&bare_facts(), ExifByteOrder::LittleEndian);
+    let first_ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+    let exif_ifd = tag_value(&tiff, first_ifd, 0x8769).unwrap() as usize;
+
+    assert_eq!(tag_value(&tiff, first_ifd, 0x0213), Some(1));
+    assert_eq!(
+        tag_value(&tiff, exif_ifd, 0x9000),
+        Some(u32::from_le_bytes(*b"0231"))
+    );
+    assert_eq!(
+        tag_value(&tiff, exif_ifd, 0x9101),
+        Some(u32::from_le_bytes([1, 2, 3, 0]))
+    );
+}

@@ -7,7 +7,9 @@ const TIFF_HEADER_BYTES: u32 = 8;
 const ENTRY_BYTES: usize = 12;
 const INLINE_VALUE_BYTES: usize = 4;
 const UPRIGHT_ORIENTATION: u16 = 1;
-const EXIF_VERSION: &[u8] = b"0230";
+const EXIF_VERSION: &[u8] = b"0231";
+const COMPONENTS_CONFIGURATION_Y_CB_CR: [u8; 4] = [1, 2, 3, 0];
+const Y_CB_CR_POSITIONING_CENTERED: u16 = 1;
 const SRGB_COLOR_SPACE: u16 = 1;
 const UNCALIBRATED_COLOR_SPACE: u16 = 0xFFFF;
 const OPTION_FILE_INDEX: &str = "R03";
@@ -28,6 +30,7 @@ mod tag {
     pub(super) const MODEL: u16 = 0x0110;
     pub(super) const ORIENTATION: u16 = 0x0112;
     pub(super) const SOFTWARE: u16 = 0x0131;
+    pub(super) const Y_CB_CR_POSITIONING: u16 = 0x0213;
     pub(super) const EXIF_IFD: u16 = 0x8769;
     pub(super) const GPS_IFD: u16 = 0x8825;
     pub(super) const INTEROPERABILITY_IFD: u16 = 0xA005;
@@ -40,6 +43,7 @@ mod tag {
     pub(super) const ISO_SPEED: u16 = 0x8833;
     pub(super) const EXIF_VERSION: u16 = 0x9000;
     pub(super) const DATE_TIME_ORIGINAL: u16 = 0x9003;
+    pub(super) const COMPONENTS_CONFIGURATION: u16 = 0x9101;
     pub(super) const OFFSET_TIME_ORIGINAL: u16 = 0x9011;
     pub(super) const EXPOSURE_BIAS: u16 = 0x9204;
     pub(super) const FOCAL_LENGTH: u16 = 0x920A;
@@ -157,6 +161,10 @@ fn entry(tag: u16, value: Value) -> Entry {
 fn main_ifd_entries(facts: &ExifFacts, exif_start: u32, gps_start: Option<u32>) -> Vec<Entry> {
     let mut entries = vec![
         entry(tag::ORIENTATION, Value::Short(UPRIGHT_ORIENTATION)),
+        entry(
+            tag::Y_CB_CR_POSITIONING,
+            Value::Short(Y_CB_CR_POSITIONING_CENTERED),
+        ),
         entry(tag::EXIF_IFD, Value::Long(exif_start)),
     ];
     if let Some(gps_start) = gps_start {
@@ -171,6 +179,10 @@ fn main_ifd_entries(facts: &ExifFacts, exif_start: u32, gps_start: Option<u32>) 
 fn exif_ifd_entries(facts: &ExifFacts, interoperability_start: Option<u32>) -> Vec<Entry> {
     let mut entries = vec![
         entry(tag::EXIF_VERSION, Value::Undefined(EXIF_VERSION.to_vec())),
+        entry(
+            tag::COMPONENTS_CONFIGURATION,
+            Value::Undefined(COMPONENTS_CONFIGURATION_Y_CB_CR.to_vec()),
+        ),
         entry(tag::COLOR_SPACE, Value::Short(color_space_code(facts))),
         entry(tag::PIXEL_X_DIMENSION, Value::Long(facts.pixel_size.0)),
         entry(tag::PIXEL_Y_DIMENSION, Value::Long(facts.pixel_size.1)),
