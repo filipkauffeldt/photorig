@@ -57,6 +57,12 @@ pub enum TransferError {
         presented_fingerprint: String,
         presented_key: String,
     },
+    #[error("the host key of {host} is not trusted")]
+    HostKeyNotTrusted {
+        host: String,
+        presented_fingerprint: String,
+        presented_key: String,
+    },
     #[error("cannot read the known-hosts file {path}: {message}")]
     KnownHostsUnreadable { path: String, message: String },
     #[error("invalid known-hosts file {path}: {message}")]
@@ -97,6 +103,7 @@ impl TransferError {
         match self {
             Self::CertificateNotTrusted { .. } => Some(TrustProblem::CertificateNotTrusted),
             Self::PinnedCertificateMismatch { .. } => Some(TrustProblem::CertificateChanged),
+            Self::HostKeyNotTrusted { .. } => Some(TrustProblem::HostKeyNotTrusted),
             Self::HostKeyChanged { .. } => Some(TrustProblem::HostKeyChanged),
             _ => None,
         }

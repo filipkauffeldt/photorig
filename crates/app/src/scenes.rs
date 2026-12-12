@@ -88,6 +88,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("taken-shifted", show_shifted_taken_row),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
+    ("upload-host-key-untrusted", show_untrusted_sftp_host_key),
+    ("upload-host-key-trusted", show_trusted_sftp_host_key),
     ("upload-dialog", show_upload_dialog),
     ("upload-watermark", show_upload_watermark),
     ("uploads", show_uploads_mid_send),
@@ -937,6 +939,43 @@ fn show_upload_settings(state: &mut State) {
     sample_upload_presets(state);
     state.open_settings(SettingsTab::Upload);
     state.start_editing_preset(0);
+}
+
+const SCENE_HOST_KEY_FINGERPRINT: &str = "SHA256:k3Qv9TfA2mXcLp0eHs7WbN4ryG1uZq8dEj5oVt6i";
+
+fn edit_the_sftp_destination_of_a_desk(state: &mut State) {
+    sample_upload_presets(state);
+    state.upload_presets.presets[1].host = "ftp.example-desk.com".into();
+    state.open_settings(SettingsTab::Upload);
+    state.start_editing_preset(1);
+}
+
+fn scene_host_key() -> photorig_transfer::ServerIdentity {
+    photorig_transfer::ServerIdentity {
+        fingerprint: SCENE_HOST_KEY_FINGERPRINT.to_owned(),
+        subject: None,
+        issuer: None,
+    }
+}
+
+fn show_untrusted_sftp_host_key(state: &mut State) {
+    edit_the_sftp_destination_of_a_desk(state);
+    state.settings_window.upload.draft.test =
+        crate::state::ConnectionTest::Untrusted(crate::upload::connection_test::TrustPrompt {
+            problem: photorig_transfer::TrustProblem::HostKeyNotTrusted,
+            identity: scene_host_key(),
+            action: crate::upload::connection_test::TrustAction::RememberHostKey {
+                host: "ftp.example-desk.com".into(),
+                port: 22,
+                key: String::new(),
+            },
+        });
+}
+
+fn show_trusted_sftp_host_key(state: &mut State) {
+    edit_the_sftp_destination_of_a_desk(state);
+    state.settings_window.upload.draft.test =
+        crate::state::ConnectionTest::Connected(Some(scene_host_key()));
 }
 
 fn show_upload_dialog(state: &mut State) {

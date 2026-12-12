@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::Duration;
 
 use russh::keys::Algorithm;
@@ -265,6 +265,21 @@ impl russh_sftp::server::Handler for TestSftpHandler {
     }
 }
 
+static SERVER_HOST_KEYS: LazyLock<Mutex<HashMap<u16, russh::keys::ssh_key::PublicKey>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn store_trusting_server(port: u16, directory: &Path) -> PathBuf {
+    let store = directory.join("known_hosts");
+    let host_key = SERVER_HOST_KEYS
+        .lock()
+        .unwrap()
+        .get(&port)
+        .cloned()
+        .expect("the test server registered its host key");
+    known_hosts::remember_host_key(&store, "127.0.0.1", port, &host_key).unwrap();
+    store
+}
+
 fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
     let mut server = TestSshServer { state };
     let (port_sender, port_receiver) = mpsc::channel();
@@ -278,14 +293,17 @@ fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
                 .local_addr()
                 .expect("reading the test SSH listener address")
                 .port();
+            let host_key = russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+                .expect("generating a host key");
+            SERVER_HOST_KEYS
+                .lock()
+                .unwrap()
+                .insert(port, host_key.public_key().clone());
             let _ = port_sender.send(port);
             let config = russh::server::Config {
                 auth_rejection_time: Duration::from_secs(1),
                 auth_rejection_time_initial: Some(Duration::ZERO),
-                keys: vec![
-                    russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
-                        .expect("generating a host key"),
-                ],
+                keys: vec![host_key],
                 ..Default::default()
             };
             server
@@ -448,7 +466,10 @@ fn uploads_a_file_through_a_part_name_then_a_rename() {
     let source_bytes = std::fs::read(&source).unwrap();
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
+    let queue = UploadQueue::start_with(
+        events,
+        quick_options(&store_trusting_server(port, temp.path())),
+    );
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", password_credential()),
@@ -473,7 +494,10 @@ fn reports_login_refused_for_a_wrong_password() {
     let source = upload_source_file(temp.path());
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
+    let queue = UploadQueue::start_with(
+        events,
+        quick_options(&store_trusting_server(port, temp.path())),
+    );
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", Credential::Password("wrong".into())),
@@ -493,7 +517,10 @@ fn creates_missing_nested_remote_directories() {
     let source = upload_source_file(temp.path());
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
+    let queue = UploadQueue::start_with(
+        events,
+        quick_options(&store_trusting_server(port, temp.path())),
+    );
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming/2026-12-01", password_credential()),
@@ -520,7 +547,10 @@ fn an_empty_remote_directory_uploads_into_the_login_directory() {
     let source = upload_source_file(&local_folder);
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
+    let queue = UploadQueue::start_with(
+        events,
+        quick_options(&store_trusting_server(port, temp.path())),
+    );
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "", password_credential()),
@@ -545,7 +575,10 @@ fn resumes_a_dropped_connection_mid_file() {
     assert!(source_bytes.len() as u64 > 128 * 1024);
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
+    let queue = UploadQueue::start_with(
+        events,
+        quick_options(&store_trusting_server(port, temp.path())),
+    );
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", password_credential()),
@@ -580,7 +613,10 @@ fn authenticates_with_a_private_key_file() {
     let source = upload_source_file(temp.path());
 
     let (events, event_receiver) = mpsc::channel();
-    let queue = UploadQueue::start_with(events, quick_options(&temp.path().join("known_hosts")));
+    let queue = UploadQueue::start_with(
+        events,
+        quick_options(&store_trusting_server(port, temp.path())),
+    );
     let job = queue.enqueue(upload_job(
         &source,
         sftp_destination(port, "/incoming", Credential::KeyFile { path: key_path }),
@@ -634,7 +670,7 @@ fn run_one_upload(port: u16, source: &Path, known_hosts_store: &Path) -> (Vec<Up
 }
 
 #[test]
-fn the_first_connection_is_trusted_and_records_the_host_key() {
+fn an_unknown_host_key_is_refused_without_retrying_and_nothing_is_remembered() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(password_state(temp.path()));
     let port = spawn_test_sftp_server(state);
@@ -643,15 +679,79 @@ fn the_first_connection_is_trusted_and_records_the_host_key() {
 
     let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
 
-    assert_succeeded(&collected, job);
-    let recorded = std::fs::read_to_string(&known_hosts_store).expect("the store was created");
+    assert_failed_with(&collected, job, "host key of 127.0.0.1 is not trusted");
+    assert_eq!(count_retrying_events(&collected), 0);
     assert!(
-        recorded.contains(&format!("[127.0.0.1]:{port}")),
-        "{recorded}"
+        known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port)
+            .unwrap()
+            .is_empty()
     );
-    assert!(recorded.contains("ssh-ed25519"), "{recorded}");
-    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
-    assert_eq!(remembered.len(), 1);
+    assert!(!temp.path().join("incoming").exists());
+}
+
+#[test]
+fn an_unknown_host_key_names_the_presented_fingerprint_and_is_a_trust_problem() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let known_hosts_store = temp.path().join("known_hosts");
+    let destination = sftp_destination(port, "/incoming", password_credential());
+
+    let refusal = test_connection_with_store(&destination, &known_hosts_store);
+
+    let TransferError::HostKeyNotTrusted {
+        presented_fingerprint,
+        presented_key,
+        ..
+    } = &refusal
+    else {
+        panic!("expected an untrusted host key, got {refusal:?}");
+    };
+    assert_eq!(
+        refusal.trust_problem(),
+        Some(TrustProblem::HostKeyNotTrusted)
+    );
+    assert!(
+        presented_fingerprint.starts_with("SHA256:"),
+        "{presented_fingerprint}"
+    );
+    assert!(presented_key.starts_with("ssh-ed25519 "), "{presented_key}");
+}
+
+#[test]
+fn the_same_upload_succeeds_after_the_presented_host_key_is_remembered() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(password_state(temp.path()));
+    let port = spawn_test_sftp_server(state);
+    let source = upload_source_file(temp.path());
+    let known_hosts_store = temp.path().join("known_hosts");
+    let destination = sftp_destination(port, "/incoming", password_credential());
+    let refusal = test_connection_with_store(&destination, &known_hosts_store);
+    let TransferError::HostKeyNotTrusted {
+        presented_fingerprint,
+        presented_key,
+        ..
+    } = refusal
+    else {
+        panic!("expected an untrusted host key, got {refusal:?}");
+    };
+
+    known_hosts::remember_presented_key(
+        Some(&known_hosts_store),
+        "127.0.0.1",
+        port,
+        &presented_key,
+    )
+    .unwrap();
+    let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
+
+    assert_succeeded(&collected, job);
+    assert_eq!(
+        known_hosts::trusted_fingerprint(Some(&known_hosts_store), "127.0.0.1", port)
+            .unwrap()
+            .as_deref(),
+        Some(presented_fingerprint.as_str())
+    );
 }
 
 #[test]
@@ -661,7 +761,7 @@ fn a_later_connection_with_the_same_host_key_is_accepted() {
     let port = spawn_test_sftp_server(state);
     let source = upload_source_file(temp.path());
     let second_source = write_generated_file(temp.path(), "_DSC0002.NEF", 64 * 1024);
-    let known_hosts_store = temp.path().join("known_hosts");
+    let known_hosts_store = store_trusting_server(port, temp.path());
 
     let (first_run, first_job) = run_one_upload(port, &source, &known_hosts_store);
     let (second_run, second_job) = run_one_upload(port, &second_source, &known_hosts_store);
@@ -723,37 +823,20 @@ fn a_changed_host_key_names_the_presented_fingerprint_and_can_be_trusted_after_r
 }
 
 #[test]
-fn the_first_connection_leaves_its_trusted_fingerprint_to_show() {
+fn forgetting_the_host_key_makes_the_next_connection_ask_again() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(password_state(temp.path()));
     let port = spawn_test_sftp_server(state);
-    let known_hosts_store = temp.path().join("known_hosts");
+    let known_hosts_store = store_trusting_server(port, temp.path());
     let destination = sftp_destination(port, "/incoming", password_credential());
 
-    try_connect_with_store(&destination, &known_hosts_store).unwrap();
-
-    let fingerprint = known_hosts::trusted_fingerprint(Some(&known_hosts_store), "127.0.0.1", port)
-        .unwrap()
-        .expect("the first connection recorded the key");
-    assert!(fingerprint.starts_with("SHA256:"), "{fingerprint}");
-}
-
-#[test]
-fn forgetting_the_host_key_lets_the_next_connection_record_the_new_one() {
-    let temp = tempfile::tempdir().unwrap();
-    let state = Arc::new(password_state(temp.path()));
-    let port = spawn_test_sftp_server(state);
-    let source = upload_source_file(temp.path());
-    let known_hosts_store = temp.path().join("known_hosts");
-    known_hosts::remember_host_key(&known_hosts_store, "127.0.0.1", port, &unrelated_host_key())
-        .unwrap();
-
     assert!(known_hosts::forget_host(&known_hosts_store, "127.0.0.1", port).unwrap());
-    let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
+    let refusal = test_connection_with_store(&destination, &known_hosts_store);
 
-    assert_succeeded(&collected, job);
-    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
-    assert_eq!(remembered.len(), 1);
+    assert!(
+        matches!(refusal, TransferError::HostKeyNotTrusted { .. }),
+        "{refusal:?}"
+    );
 }
 
 fn send_named_with_policy(
@@ -794,7 +877,7 @@ fn replaces_a_file_the_server_already_has() {
 
     let (events, job) = send_named_with_policy(
         port,
-        &temp.path().join("known_hosts"),
+        &store_trusting_server(port, temp.path()),
         &source,
         "photo.jpg",
         IfExists::Replace,
@@ -815,7 +898,7 @@ fn skips_a_file_the_server_already_has_without_sending_it() {
 
     let (events, job) = send_named_with_policy(
         port,
-        &temp.path().join("known_hosts"),
+        &store_trusting_server(port, temp.path()),
         &source,
         "photo.jpg",
         IfExists::Skip,
@@ -843,7 +926,7 @@ fn renames_uniquely_around_files_the_server_already_has() {
 
     let (events, job) = send_named_with_policy(
         port,
-        &temp.path().join("known_hosts"),
+        &store_trusting_server(port, temp.path()),
         &source,
         "photo.jpg",
         IfExists::RenameUniquely,
