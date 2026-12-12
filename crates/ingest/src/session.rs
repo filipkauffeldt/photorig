@@ -73,6 +73,15 @@ struct CardWorker {
 
 impl IngestSession {
     pub fn start(plan: IngestPlan, events: SyncSender<IngestEvent>) -> Result<Self, IngestError> {
+        let verification = Verification::when(plan.verify);
+        Self::start_verifying(plan, events, verification)
+    }
+
+    fn start_verifying(
+        plan: IngestPlan,
+        events: SyncSender<IngestEvent>,
+        verification: Verification,
+    ) -> Result<Self, IngestError> {
         let roots = destination_roots(&plan)?;
         let ledger = Ledger::open(&plan.ledger_path, &roots[0])?;
         let next_sequence_number = match plan.first_sequence_number {
@@ -84,7 +93,7 @@ impl IngestSession {
         let settings = CopySettings {
             roots,
             layout: plan.layout,
-            verification: Verification::when(plan.verify),
+            verification,
             metadata: plan.metadata,
             preview_long_edge: plan.preview_long_edge,
             filters: plan.filters,
@@ -271,4 +280,65 @@ pub(crate) fn file_keys(card: &Card, shot: &Shot) -> Vec<FileKey> {
 
 pub(crate) fn image_id(primary_key: &FileKey) -> ImageId {
     ImageId(xxh3_64(primary_key.fingerprint().as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::thread;
+
+    use super::*;
+    use crate::read_back::open_through_the_cache;
+
+    fn card_with_a_photo_and_a_clip(root: &Path) -> Card {
+        let folder = root.join("card/DCIM/100NCZ_6");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("_DSC0001.NEF"), vec![1; 100_000]).unwrap();
+        fs::write(folder.join("_DSC0002.MOV"), vec![2; 300_000]).unwrap();
+        Card::open(&root.join("card")).unwrap()
+    }
+
+    fn files_verified_from_cache_when(verify: bool, verification: Verification) -> u32 {
+        let root = tempfile::tempdir().unwrap();
+        let card = card_with_a_photo_and_a_clip(root.path());
+        let plan = IngestPlan {
+            verify,
+            ..IngestPlan::new(
+                root.path().join("destination"),
+                root.path().join("ledger.sqlite"),
+            )
+        };
+        let (sender, receiver) = mpsc::sync_channel(0);
+        let collector = thread::spawn(move || receiver.into_iter().count());
+        let mut session = IngestSession::start_verifying(plan, sender, verification).unwrap();
+        assert!(session.add_cards(vec![card]).is_empty());
+        let summaries = session.finish();
+        collector.join().unwrap();
+        assert_eq!(summaries[0].files_copied, 2);
+        summaries[0].files_verified_from_cache
+    }
+
+    #[test]
+    fn a_verified_run_counts_no_file_when_the_cache_was_bypassed() {
+        let verification = Verification::when(true);
+
+        assert_eq!(files_verified_from_cache_when(true, verification), 0);
+    }
+
+    #[test]
+    fn counts_each_copied_file_whose_cache_bypass_was_refused() {
+        let verification = Verification::ReadBack(open_through_the_cache);
+
+        assert_eq!(files_verified_from_cache_when(true, verification), 2);
+    }
+
+    #[test]
+    fn a_run_without_verification_counts_no_file() {
+        assert_eq!(
+            files_verified_from_cache_when(false, Verification::Skipped),
+            0
+        );
+    }
 }
