@@ -83,6 +83,7 @@ pub(crate) fn adobe_rgb_profile() -> Vec<u8> {
 
 fn profile_padded_to(mut profile: Vec<u8>, total_bytes: usize) -> Vec<u8> {
     profile.resize(total_bytes, 0x5A);
+    profile[..4].copy_from_slice(&(total_bytes as u32).to_be_bytes());
     profile
 }
 
