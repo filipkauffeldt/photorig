@@ -83,6 +83,11 @@ const sections = [
   </div>
 </Base>
 
+<script>
+  import { wireCopyButtons } from "../lib/copy";
+  wireCopyButtons();
+</script>
+
 <style>
   .docs {
     display: grid;
@@ -192,6 +197,73 @@ const sections = [
     border-bottom: 1px solid var(--line);
   }
 
+  article :global(table[data-copy-table]) {
+    width: 100%;
+  }
+
+  article :global(table[data-copy-table] tbody tr:hover) {
+    background: var(--sheet);
+  }
+
+  article :global(table[data-copy-table] th:first-child),
+  article :global(table[data-copy-table] td:first-child) {
+    padding-left: 8px;
+  }
+
+  article :global(table[data-copy-table] .copy-column),
+  article :global(table[data-copy-table] .copy-cell) {
+    width: 36px;
+    padding: 2px 4px 2px 0;
+    text-align: right;
+    vertical-align: middle;
+  }
+
+  article :global(.copy-entry) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s, background-color 0.12s, color 0.12s;
+  }
+
+  article :global(table[data-copy-table] tbody tr:hover .copy-entry),
+  article :global(table[data-copy-table] tbody tr:focus-within .copy-entry),
+  article :global(.copy-entry.copied) {
+    opacity: 1;
+  }
+
+  article :global(.copy-entry:hover) {
+    background: var(--raised);
+    color: var(--text);
+  }
+
+  article :global(.copy-entry:focus-visible) {
+    outline: 1px solid var(--faint);
+    outline-offset: 1px;
+  }
+
+  article :global(.copy-entry.copied),
+  article :global(.copy-entry.copied:hover) {
+    background: transparent;
+    color: var(--text);
+  }
+
+  article :global(.copied-icon),
+  article :global(.copy-entry.copied .copy-icon) {
+    display: none;
+  }
+
+  article :global(.copy-entry.copied .copied-icon) {
+    display: block;
+  }
+
   .docs-menu {
     display: none;
   }
@@ -276,6 +348,12 @@ const sections = [
     article :global(table) {
       display: block;
       overflow-x: auto;
+    }
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    article :global(.copy-entry) {
+      opacity: 0.6;
     }
   }
 </style>
