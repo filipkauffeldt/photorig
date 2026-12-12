@@ -1,4 +1,4 @@
-use photorig_transfer::known_hosts;
+use photorig_transfer::{TransferError, known_hosts};
 
 use super::{ConnectionTest, SettingsTab, State};
 use crate::upload::connection_test::TrustAction;
@@ -23,11 +23,12 @@ impl State {
                 known_hosts::trust_presented_key(store, &host, port, &key)
             }
         };
-        if let Err(error) = stored {
-            self.report_problem("Host key not trusted", &error);
-            return;
+        match stored {
+            Ok(()) | Err(TransferError::OtherHostKeyRemembered { .. }) => {
+                self.test_preset_connection();
+            }
+            Err(error) => self.report_problem("Host key not trusted", &error),
         }
-        self.test_preset_connection();
     }
 
     pub(crate) fn forget_pinned_certificate(&mut self) {
