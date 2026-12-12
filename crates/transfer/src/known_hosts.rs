@@ -42,7 +42,22 @@ pub fn remembered_keys(store: &Path, host: &str, port: u16) -> Result<Vec<Public
 
 pub fn remember_host_key(store: &Path, host: &str, port: u16, key: &PublicKey) -> Result<()> {
     let _write_guard = lock_store_writes()?;
-    append_host_key(store, host, port, key)
+    let remembered = remembered_keys(store, host, port)?;
+    match remembered.first() {
+        None => append_host_key(store, host, port, key),
+        Some(_) if holds_exactly(&remembered, key) => Ok(()),
+        Some(other_key) => Err(TransferError::OtherHostKeyRemembered {
+            host: host.to_owned(),
+            remembered_fingerprint: fingerprint_of(other_key),
+            presented_fingerprint: fingerprint_of(key),
+        }),
+    }
+}
+
+fn holds_exactly(remembered: &[PublicKey], key: &PublicKey) -> bool {
+    remembered
+        .iter()
+        .any(|remembered_key| remembered_key.key_data() == key.key_data())
 }
 
 pub fn trusted_fingerprint(store: Option<&Path>, host: &str, port: u16) -> Result<Option<String>> {
@@ -275,6 +290,97 @@ mod tests {
         assert_eq!(
             remembered_keys(&store, "shoot.example", 2222).unwrap(),
             [key]
+        );
+    }
+
+    #[test]
+    fn remembering_into_an_empty_store_stores_the_key() {
+        let (_directory, store) = write_store("");
+        let key = test_key(1);
+
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+
+        assert_eq!(remembered_keys(&store, "shoot.example", 22).unwrap(), [key]);
+    }
+
+    #[test]
+    fn remembering_the_same_key_twice_leaves_one_line() {
+        let (_directory, store) = write_store("");
+        let key = test_key(1);
+
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+
+        let text = fs::read_to_string(&store).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert_eq!(remembered_keys(&store, "shoot.example", 22).unwrap(), [key]);
+    }
+
+    #[test]
+    fn remembering_the_same_key_under_another_comment_leaves_one_line() {
+        let (_directory, store) = write_store("");
+        let key = test_key(1);
+        let recommented = PublicKey::new(key.key_data().clone(), "another comment");
+
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+        remember_host_key(&store, "shoot.example", 22, &recommented).unwrap();
+
+        assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn remembering_a_different_key_stores_nothing_and_reports_it() {
+        let (_directory, store) = write_store("");
+        let stored_key = test_key(1);
+        let shown_key = test_key(2);
+        remember_host_key(&store, "shoot.example", 22, &stored_key).unwrap();
+
+        let failure = remember_host_key(&store, "shoot.example", 22, &shown_key).unwrap_err();
+
+        let TransferError::OtherHostKeyRemembered {
+            remembered_fingerprint,
+            presented_fingerprint,
+            ..
+        } = failure
+        else {
+            panic!("expected another key to be reported, got {failure:?}");
+        };
+        assert_eq!(remembered_fingerprint, fingerprint_of(&stored_key));
+        assert_eq!(presented_fingerprint, fingerprint_of(&shown_key));
+        assert_eq!(
+            remembered_keys(&store, "shoot.example", 22).unwrap(),
+            [stored_key]
+        );
+        assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn remembering_a_key_for_a_host_covered_by_a_wildcard_entry_with_another_key_stores_nothing() {
+        let wildcard_key = test_key(1);
+        let (_directory, store) = write_store(&format!(
+            "*.example {}\n",
+            wildcard_key.to_openssh().unwrap()
+        ));
+
+        let failure = remember_host_key(&store, "shoot.example", 22, &test_key(2)).unwrap_err();
+
+        assert!(matches!(
+            failure,
+            TransferError::OtherHostKeyRemembered { .. }
+        ));
+        assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn remembering_a_key_for_one_port_ignores_keys_stored_for_another() {
+        let (_directory, store) = write_store("");
+        remember_host_key(&store, "shoot.example", 22, &test_key(1)).unwrap();
+
+        remember_host_key(&store, "shoot.example", 2222, &test_key(2)).unwrap();
+
+        assert_eq!(
+            remembered_keys(&store, "shoot.example", 2222).unwrap(),
+            [test_key(2)]
         );
     }
 
