@@ -45,7 +45,10 @@ winresource = "0.1"
 
 [dev-dependencies]
 photorig-transfer = { workspace = true, features = ["in-memory-keychain"] }
+rand = "0.10"
+russh = { version = "0.65", default-features = false, features = ["ring"] }
 tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 
 # The folder dialog with a checkbox; the versions must be the ones Rune pulls in.
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -1,9 +1,11 @@
 use photorig_transfer::{
     AuthMethod, DestinationPreset, Protocol, ServerIdentity, TransferError, TrustProblem, keychain,
 };
+use rune_kit::NumberFieldState;
 
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
 use super::problem_details::shown_details;
+use super::ssh_server::HostKeyOnlySshServer;
 use super::*;
 use crate::problem::Problem;
 use crate::state::{ConnectionTest, QueuedUpload};
@@ -406,6 +408,70 @@ fn trusting_an_unknown_sftp_host_key_remembers_it_and_tests_again() {
     assert!(app.shows_text("connected"));
     assert!(app.shows_text("Host key"));
     assert!(app.runtime.find("preset-trust").is_none());
+}
+
+fn app_shown_the_host_key_of(server: &HostKeyOnlySshServer) -> Harness {
+    let mut app = app_editing_an_sftp_destination_on_an_unknown_host();
+    let port = server.port;
+    let key = server.host_key_in_openssh_form.clone();
+    app.runtime.update(move |state, _| {
+        state.settings_window.upload.draft.port = NumberFieldState::new(Some(f64::from(port)));
+        if let ConnectionTest::Untrusted(prompt) = &mut state.settings_window.upload.draft.test {
+            prompt.action = TrustAction::RememberHostKey {
+                host: "127.0.0.1".to_owned(),
+                port,
+                key,
+            };
+        }
+    });
+    app.settle();
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+    app
+}
+
+#[test]
+fn trusting_a_key_that_is_already_stored_leaves_one_line_and_reports_no_problem() {
+    let server = HostKeyOnlySshServer::spawn();
+    let mut app = app_shown_the_host_key_of(&server);
+    let known_hosts = app.config_file("known_hosts");
+    let stored_line = format!(
+        "[127.0.0.1]:{} {}\n",
+        server.port, server.host_key_in_openssh_form
+    );
+    std::fs::write(&known_hosts, &stored_line).unwrap();
+
+    app.click("preset-trust");
+    wait_for_the_test_to_finish(&mut app);
+
+    assert_eq!(std::fs::read_to_string(known_hosts).unwrap(), stored_line);
+    assert!(!app.shows("toast"));
+}
+
+#[test]
+fn trusting_a_key_when_another_is_stored_keeps_the_stored_one_and_shows_the_changed_key() {
+    let server = HostKeyOnlySshServer::spawn();
+    let mut app = app_shown_the_host_key_of(&server);
+    let known_hosts = app.config_file("known_hosts");
+    let stored_line = format!("[127.0.0.1]:{} {OPENSSH_KEY}\n", server.port);
+    std::fs::write(&known_hosts, &stored_line).unwrap();
+
+    app.click("preset-trust");
+    wait_for_the_test_to_finish(&mut app);
+
+    assert_eq!(std::fs::read_to_string(known_hosts).unwrap(), stored_line);
+    assert!(!app.shows("toast"));
+    let ConnectionTest::Untrusted(prompt) = test_result(&app) else {
+        panic!("expected the changed host key, got {:?}", test_result(&app));
+    };
+    assert_eq!(prompt.problem, TrustProblem::HostKeyChanged);
+    assert_eq!(
+        prompt.action,
+        TrustAction::ReplaceHostKey {
+            host: "127.0.0.1".to_owned(),
+            port: server.port,
+            key: server.host_key_in_openssh_form.clone(),
+        }
+    );
 }
 
 #[test]

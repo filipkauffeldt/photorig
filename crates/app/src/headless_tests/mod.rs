@@ -48,6 +48,7 @@ mod settings;
 mod settings_keys;
 mod sidebar_marks;
 mod sort;
+mod ssh_server;
 mod startup;
 mod steady_order;
 mod switcher_limit;
