@@ -1,5 +1,5 @@
 use photorig_core::Action;
-use rune::Key;
+use rune::{Chord, Key};
 
 use super::*;
 use crate::settings::{PairFile, SortOrder};
@@ -72,7 +72,7 @@ fn rebinding_a_key_applies_at_once_and_is_saved() {
 
     assert!(app.state().records[0].tagged);
     let saved = std::fs::read_to_string(app.config_file("keymap.toml")).unwrap();
-    assert!(saved.contains("j = \"toggle_tag\""), "{saved}");
+    assert!(saved.contains("toggle_tag = [\"j\"]"), "{saved}");
     let config = app.config;
     let mut reopened = synthetic_with_config(5, config);
     reopened.type_text("j");
@@ -128,6 +128,124 @@ fn escape_cancels_recording_and_reset_restores_the_defaults() {
     app.type_text("t");
 
     assert!(app.state().records[0].tagged);
+}
+
+#[test]
+fn edits_to_the_keymap_file_apply_while_settings_are_open() {
+    let mut app = synthetic(5);
+    open_keyboard_tab(&mut app);
+
+    std::fs::write(
+        app.config_file("keymap.toml"),
+        "[actions]\ntoggle_tag = [\"j\"]\n",
+    )
+    .unwrap();
+    app.wait_until("the keymap to reload", |state| {
+        state.keys.action_with(Chord::parse("j").unwrap()) == Some(Action::ToggleTag)
+    });
+    app.click("close-settings");
+    app.type_text("j");
+
+    assert!(app.state().records[0].tagged);
+}
+
+#[test]
+fn edits_to_the_keymap_file_wait_while_settings_are_closed() {
+    let mut app = synthetic(5);
+
+    std::fs::write(
+        app.config_file("keymap.toml"),
+        "[actions]\ntoggle_tag = [\"j\"]\n",
+    )
+    .unwrap();
+    for _ in 0..100 {
+        app.settle();
+    }
+    let chord = Chord::parse("j").unwrap();
+    assert_eq!(app.state().keys.action_with(chord), None);
+    open_keyboard_tab(&mut app);
+    app.wait_until("the keymap to reload", |state| {
+        state.keys.action_with(chord) == Some(Action::ToggleTag)
+    });
+}
+
+#[test]
+fn rebinding_in_settings_changes_only_its_own_lines_in_a_hand_edited_file() {
+    let hand_edited = "\
+# synced from my dotfiles
+[actions]
+rate5 = [\"Q\"]  # right hand
+teleport = [\"k\"]
+show_shortcuts = []
+";
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(config.path().join("keymap.toml"), hand_edited).unwrap();
+    let mut app = synthetic_with_config(5, config);
+    open_keyboard_tab(&mut app);
+    narrow_the_list_to(&mut app, "Tag");
+
+    app.click("bind-ToggleTag");
+    app.type_text("j");
+
+    let saved = std::fs::read_to_string(app.config_file("keymap.toml")).unwrap();
+    assert_eq!(saved, format!("{hand_edited}toggle_tag = [\"j\"]\n"));
+    for _ in 0..100 {
+        app.settle();
+    }
+    assert!(!app.shows_text("Reloaded keyboard shortcuts"));
+    let config = app.config;
+    let mut reopened = synthetic_with_config(5, config);
+    reopened.type_text("q");
+    reopened.type_text("j");
+    assert_eq!(reopened.state().records[0].rating.0, 5);
+    assert!(reopened.state().records[0].tagged);
+}
+
+#[cfg(unix)]
+#[test]
+fn rebinding_in_settings_writes_through_a_symlinked_dotfile() {
+    let dotfiles = tempfile::tempdir().unwrap();
+    let dotfile = dotfiles.path().join("keymap.toml");
+    std::fs::write(&dotfile, "[actions]\nrate5 = [\"q\"]\n").unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let link = config.path().join("keymap.toml");
+    std::os::unix::fs::symlink(&dotfile, &link).unwrap();
+    let mut app = synthetic_with_config(5, config);
+    open_keyboard_tab(&mut app);
+    narrow_the_list_to(&mut app, "Tag");
+
+    app.click("bind-ToggleTag");
+    app.type_text("j");
+
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&dotfile).unwrap(),
+        "[actions]\nrate5 = [\"q\"]\ntoggle_tag = [\"j\"]\n"
+    );
+}
+
+#[test]
+fn the_keyboard_tab_names_a_default_that_lost_its_key() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("keymap.toml"),
+        "[actions]\nrate5 = [\"mod+g\"]\n",
+    )
+    .unwrap();
+    let mut app = synthetic_with_config(5, config);
+
+    open_keyboard_tab(&mut app);
+
+    assert!(app.shows("keymap-notes"));
+    assert!(app.shows_text(&format!(
+        "Ingest has no shortcut: {} is used by 5 stars",
+        Chord::parse("mod+g").unwrap().label()
+    )));
 }
 
 #[test]

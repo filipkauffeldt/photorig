@@ -287,7 +287,7 @@ fn the_refresh_button_is_labelled_and_sits_right_after_the_folder_name() {
 fn a_remapped_key_refreshes_the_folder() {
     let keymap = tempfile::tempdir().unwrap();
     let path = keymap.path().join("keymap.toml");
-    std::fs::write(&path, "[bindings]\n\"r\" = \"refresh_folder\"\n").unwrap();
+    std::fs::write(&path, "[actions]\nrefresh_folder = [\"r\"]\n").unwrap();
     let folder = photo_folder(PHOTOS);
     let mut app = launch(Options {
         folder: Some(folder.path().to_owned()),
