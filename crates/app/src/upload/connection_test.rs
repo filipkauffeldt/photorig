@@ -11,6 +11,11 @@ use crate::problem::Problem;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TrustAction {
     PinCertificate,
+    RememberHostKey {
+        host: String,
+        port: u16,
+        key: String,
+    },
     ReplaceHostKey {
         host: String,
         port: u16,
@@ -61,23 +66,32 @@ pub(crate) fn outcome_of_failure(
         return TestOutcome::Failed(failure_problem(error));
     };
     match error {
-        TransferError::HostKeyChanged {
+        TransferError::HostKeyNotTrusted {
             presented_fingerprint,
             presented_key,
             ..
-        } => TestOutcome::Untrusted(TrustPrompt {
+        } => TestOutcome::Untrusted(host_key_prompt(
             problem,
-            identity: ServerIdentity {
-                fingerprint: presented_fingerprint.clone(),
-                subject: None,
-                issuer: None,
-            },
-            action: TrustAction::ReplaceHostKey {
+            presented_fingerprint,
+            TrustAction::RememberHostKey {
                 host: destination.host.clone(),
                 port: destination.port,
                 key: presented_key.clone(),
             },
-        }),
+        )),
+        TransferError::HostKeyChanged {
+            presented_fingerprint,
+            presented_key,
+            ..
+        } => TestOutcome::Untrusted(host_key_prompt(
+            problem,
+            presented_fingerprint,
+            TrustAction::ReplaceHostKey {
+                host: destination.host.clone(),
+                port: destination.port,
+                key: presented_key.clone(),
+            },
+        )),
         _ => match fetch_certificate() {
             Ok(identity) => TestOutcome::Untrusted(TrustPrompt {
                 problem,
@@ -86,6 +100,22 @@ pub(crate) fn outcome_of_failure(
             }),
             Err(fetch_failure) => TestOutcome::Failed(failure_problem(&fetch_failure)),
         },
+    }
+}
+
+fn host_key_prompt(
+    problem: TrustProblem,
+    presented_fingerprint: &str,
+    action: TrustAction,
+) -> TrustPrompt {
+    TrustPrompt {
+        problem,
+        identity: ServerIdentity {
+            fingerprint: presented_fingerprint.to_owned(),
+            subject: None,
+            issuer: None,
+        },
+        action,
     }
 }
 
@@ -99,6 +129,7 @@ fn failure_summary(error: &TransferError) -> &'static str {
         TransferError::KeychainUnavailable { .. } => "Keychain unavailable",
         TransferError::CertificateNotTrusted { .. } => "Certificate not trusted",
         TransferError::PinnedCertificateMismatch { .. } => "Certificate changed",
+        TransferError::HostKeyNotTrusted { .. } => "Host key not trusted",
         TransferError::HostKeyChanged { .. } => "Host key changed",
         TransferError::LoginRefused { .. } => "Login refused",
         TransferError::HostUnreachable { .. } => "Host unreachable",
@@ -181,6 +212,37 @@ mod tests {
         };
         assert_eq!(prompt.problem, TrustProblem::CertificateChanged);
         assert_eq!(prompt.action, TrustAction::PinCertificate);
+    }
+
+    #[test]
+    fn an_unknown_host_key_offers_to_remember_the_one_the_server_presented() {
+        let error = TransferError::HostKeyNotTrusted {
+            host: "sftp.example".into(),
+            presented_fingerprint: "SHA256:new".into(),
+            presented_key: "ssh-ed25519 AAAA".into(),
+        };
+        let sftp = ResolvedDestination {
+            protocol: Protocol::Sftp,
+            host: "sftp.example".into(),
+            port: 2222,
+            ..destination()
+        };
+
+        let outcome = outcome_of_failure(&error, &sftp, || unreachable!("no certificate for SFTP"));
+
+        let TestOutcome::Untrusted(prompt) = outcome else {
+            panic!("expected a trust prompt, got {outcome:?}");
+        };
+        assert_eq!(prompt.problem, TrustProblem::HostKeyNotTrusted);
+        assert_eq!(prompt.identity.fingerprint, "SHA256:new");
+        assert_eq!(
+            prompt.action,
+            TrustAction::RememberHostKey {
+                host: "sftp.example".into(),
+                port: 2222,
+                key: "ssh-ed25519 AAAA".into(),
+            }
+        );
     }
 
     #[test]

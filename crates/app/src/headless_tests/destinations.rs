@@ -350,6 +350,64 @@ fn trusting_a_changed_host_key_replaces_the_remembered_one() {
     assert!(remembered.contains("127.0.0.1 ssh-ed25519"), "{remembered}");
 }
 
+fn app_editing_an_sftp_destination_on_an_unknown_host() -> Harness {
+    let mut app = app_editing_a_pinned_ftps_destination();
+    app.runtime.update(|state, _| {
+        state.set_preset_protocol(Protocol::Sftp);
+        state.settings_window.upload.draft.test = ConnectionTest::Untrusted(TrustPrompt {
+            problem: TrustProblem::HostKeyNotTrusted,
+            identity: ServerIdentity {
+                fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
+                subject: None,
+                issuer: None,
+            },
+            action: TrustAction::RememberHostKey {
+                host: "127.0.0.1".to_owned(),
+                port: 22,
+                key: OPENSSH_KEY.to_owned(),
+            },
+        });
+    });
+    app.settle();
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+    app
+}
+
+#[test]
+fn an_unknown_sftp_host_key_shows_its_fingerprint_and_a_trust_button() {
+    let app = app_editing_an_sftp_destination_on_an_unknown_host();
+
+    assert!(app.shows_text("Host key not trusted"));
+    assert!(app.shows_text("Fingerprint"));
+    assert!(app.shows_text("abcd efgh ijkl mnop qrst uvwx yz01 2345"));
+    assert!(app.runtime.find("preset-trust").is_some());
+}
+
+#[test]
+fn trusting_an_unknown_sftp_host_key_remembers_it_and_tests_again() {
+    let mut app = app_editing_an_sftp_destination_on_an_unknown_host();
+    let known_hosts = app.config_file("known_hosts");
+
+    app.click("preset-trust");
+
+    let remembered = std::fs::read_to_string(known_hosts).unwrap();
+    assert!(remembered.contains("127.0.0.1 ssh-ed25519"), "{remembered}");
+    assert_ne!(test_result(&app), ConnectionTest::Idle);
+    wait_for_the_test_to_finish(&mut app);
+    app.runtime.update(|state, _| {
+        state.settings_window.upload.draft.test = ConnectionTest::Connected(Some(ServerIdentity {
+            fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
+            subject: None,
+            issuer: None,
+        }));
+    });
+    app.settle();
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+    assert!(app.shows_text("connected"));
+    assert!(app.shows_text("Host key"));
+    assert!(app.runtime.find("preset-trust").is_none());
+}
+
 #[test]
 fn a_connected_sftp_test_shows_the_host_key_that_was_trusted() {
     let mut app = app_editing_a_pinned_ftps_destination();
@@ -368,8 +426,11 @@ fn a_connected_sftp_test_shows_the_host_key_that_was_trusted() {
     assert!(app.runtime.find("preset-trust").is_none());
 }
 
-#[test]
-fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
+fn assert_a_refused_upload_opens_its_destination_for_review(
+    protocol: Protocol,
+    reason: &str,
+    trust_problem: TrustProblem,
+) {
     let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
     let mut app = open(&folder);
     let source = folder.path().join("a.jpg");
@@ -377,7 +438,7 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
         state.upload_presets.presets = vec![DestinationPreset {
             id: "agency-id".into(),
             name: "agency".into(),
-            protocol: Protocol::Ftps,
+            protocol,
             host: "127.0.0.1".into(),
             port: Some(9),
             user: "photographer".into(),
@@ -404,8 +465,8 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
         let refusal = photorig_transfer::UploadEvent::Failed {
             job,
             file_name: "a.jpg".to_owned(),
-            reason: "the certificate of 127.0.0.1 is not trusted".to_owned(),
-            trust_problem: Some(TrustProblem::CertificateNotTrusted),
+            reason: reason.to_owned(),
+            trust_problem: Some(trust_problem),
         };
         state
             .uploads
@@ -419,6 +480,24 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
     });
 
     assert_eq!(app.state().overlay, crate::state::Overlay::Settings);
+}
+
+#[test]
+fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
+    assert_a_refused_upload_opens_its_destination_for_review(
+        Protocol::Ftps,
+        "the certificate of 127.0.0.1 is not trusted",
+        TrustProblem::CertificateNotTrusted,
+    );
+}
+
+#[test]
+fn an_upload_refused_for_its_host_key_opens_that_destination_for_review() {
+    assert_a_refused_upload_opens_its_destination_for_review(
+        Protocol::Sftp,
+        "the host key of 127.0.0.1 is not trusted",
+        TrustProblem::HostKeyNotTrusted,
+    );
 }
 
 #[test]

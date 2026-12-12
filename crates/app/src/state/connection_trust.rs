@@ -9,15 +9,23 @@ impl State {
         else {
             return;
         };
-        match prompt.action {
-            TrustAction::PinCertificate => self.pin_certificate(prompt.identity.fingerprint),
+        let stored = match prompt.action {
+            TrustAction::PinCertificate => {
+                self.pin_certificate(prompt.identity.fingerprint);
+                Ok(())
+            }
+            TrustAction::RememberHostKey { host, port, key } => {
+                let store = self.config.known_hosts.as_deref();
+                known_hosts::remember_presented_key(store, &host, port, &key)
+            }
             TrustAction::ReplaceHostKey { host, port, key } => {
                 let store = self.config.known_hosts.as_deref();
-                if let Err(error) = known_hosts::trust_presented_key(store, &host, port, &key) {
-                    self.report_problem("Host key not trusted", &error);
-                    return;
-                }
+                known_hosts::trust_presented_key(store, &host, port, &key)
             }
+        };
+        if let Err(error) = stored {
+            self.report_problem("Host key not trusted", &error);
+            return;
         }
         self.test_preset_connection();
     }

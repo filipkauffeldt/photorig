@@ -353,6 +353,7 @@ fn trust_headline(problem: TrustProblem) -> &'static str {
     match problem {
         TrustProblem::CertificateNotTrusted => "Certificate not trusted",
         TrustProblem::CertificateChanged => "Certificate changed",
+        TrustProblem::HostKeyNotTrusted => "Host key not trusted",
         TrustProblem::HostKeyChanged => "Host key changed",
     }
 }
