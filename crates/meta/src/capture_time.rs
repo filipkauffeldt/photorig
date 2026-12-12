@@ -1,9 +1,9 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 
+use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::error::Result;
 use crate::jpeg::{self, JpegMetadataEmbed};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
@@ -151,7 +151,7 @@ fn sidecar_is_as_the_shift_left_it(path: &Path, shift: &CaptureTimeShift) -> boo
 fn restore_sidecar_as_it_was(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
     let sidecar = sidecar_of(path);
     match &shift.sidecar_before {
-        Some(text) => write_bytes_atomically(&sidecar, text.as_bytes()),
+        Some(text) => replace_file_with_bytes(&sidecar, text.as_bytes()),
         None => Ok(fs::remove_file(&sidecar)?),
     }
 }
@@ -190,7 +190,7 @@ fn write_dates_in_sidecar(path: &Path, dates: &StoredCaptureDates) -> Result<()>
         false => new_document(),
     };
     dates.write_to(&mut document);
-    write_bytes_atomically(&sidecar, serialize_packet(&document).as_bytes())
+    replace_file_with_bytes(&sidecar, serialize_packet(&document).as_bytes())
 }
 
 fn remove_the_sidecar_if_blank(path: &Path) -> Result<()> {
@@ -225,13 +225,10 @@ fn write_dates_in_jpeg(
         iim_block: crate::iim::encode_iim_merged(&metadata.fields, &concatenated_iim(&segments)?)?,
     };
     let modified = fs::File::open(path)?.metadata()?.modified()?;
-    let part_path = part_path_for(path);
-    {
-        let mut sink = fs::File::create(&part_path)?;
-        jpeg::embed_metadata(&mut &bytes[..], &mut sink, &embed)?;
-        sink.flush()?;
-    }
-    fs::rename(&part_path, path)?;
+    replace_file_with(path, |part_file| {
+        jpeg::embed_metadata(&mut &bytes[..], part_file, &embed)?;
+        Ok(())
+    })?;
     restore_modified_time(path, modified);
     Ok(())
 }
@@ -410,26 +407,6 @@ fn exif_payload_range(bytes: &[u8]) -> Option<(usize, usize)> {
         cursor += 2 + length;
     }
     None
-}
-
-fn part_path_for(path: &Path) -> PathBuf {
-    path.with_file_name(format!(
-        "{}.part",
-        path.file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default()
-    ))
-}
-
-fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    let part_path = part_path_for(path);
-    {
-        let mut sink = fs::File::create(&part_path)?;
-        sink.write_all(bytes)?;
-        sink.flush()?;
-    }
-    fs::rename(&part_path, path)?;
-    Ok(())
 }
 
 fn restore_modified_time(path: &Path, modified: std::time::SystemTime) {

@@ -1,3 +1,4 @@
+mod atomic_replace;
 mod capture_time;
 mod codes;
 mod crop;

@@ -1,9 +1,9 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use photorig_core::MetadataFields;
 
+use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim_merged, iptc_resources};
@@ -74,7 +74,7 @@ fn write_xmp_file_metadata(
     let mut merged = document;
     merge_metadata(&mut merged, metadata);
     merge_preserved_xmp_into(&mut merged, preserved_xmp)?;
-    write_bytes_atomically(path, serialize_packet(&merged).as_bytes())
+    replace_file_with_bytes(path, serialize_packet(&merged).as_bytes())
 }
 
 fn merge_preserved_xmp_into(
@@ -138,15 +138,10 @@ fn write_jpeg_metadata(
         xmp_packet: serialize_packet(&document).into_bytes(),
         iim_block: encode_iim_merged(&metadata.fields, &existing_iim)?,
     };
-    let part_path = part_path_for(path);
-    {
-        let source = fs::File::open(path)?;
-        let mut sink = fs::File::create(&part_path)?;
-        embed_metadata(source, &mut sink, &embed)?;
-        sink.flush()?;
-    }
-    fs::rename(&part_path, path)?;
-    Ok(())
+    replace_file_with(path, |part_file| {
+        embed_metadata(fs::File::open(path)?, part_file, &embed)?;
+        Ok(())
+    })
 }
 
 fn existing_packet_document(segments: &crate::jpeg::JpegSegments) -> crate::xml::XmlElement {
@@ -162,26 +157,6 @@ fn concatenated_iim_blocks(segments: &crate::jpeg::JpegSegments) -> Result<Vec<u
         iim_blocks.extend(resource_data.iter().copied());
     }
     Ok(iim_blocks)
-}
-
-fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    let part_path = part_path_for(path);
-    {
-        let mut sink = fs::File::create(&part_path)?;
-        sink.write_all(bytes)?;
-        sink.flush()?;
-    }
-    fs::rename(&part_path, path)?;
-    Ok(())
-}
-
-fn part_path_for(path: &Path) -> PathBuf {
-    path.with_file_name(format!(
-        "{}.part",
-        path.file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default()
-    ))
 }
 
 #[cfg(test)]
