@@ -55,7 +55,7 @@ A few matching rules keep prefixes from matching mid-word:
 - When several rules match at the same spot, the longest match wins regardless of row order.
 - Settings shows a live preview of where the cursor lands on the current photo's caption. If a regex pattern is invalid, PhotoRig flags that row and skips it while running the remaining rules.
 
-Hover a row and click the copy icon to copy a rule value, then paste it into **Settings → Metadata → Caption start**:
+Hover a row and click the icon on the right to copy a rule value, then paste it into **Settings → Metadata → Caption start**.
 
 <div data-copy-column="1">
 

@@ -27,7 +27,7 @@ Default ingest settings are remembered between sessions and can also be edited i
 
 ## Subfolder and filename variables
 
-Both **Subfolder** and **Rename** accept variables wrapped in curly braces. Hover a row and click the copy icon to copy a variable:
+Both **Subfolder** and **Rename** accept variables wrapped in curly braces. Hover a row and click the icon on the right to copy one.
 
 <div data-copy-column="0">
 

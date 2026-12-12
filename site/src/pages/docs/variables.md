@@ -4,7 +4,7 @@ title: Variables
 description: Reference of all {variable} tokens supported in templates, captions, renaming, export, and ingest.
 ---
 
-Variables insert file, date, camera, exposure, and IPTC values wrapped in curly braces, such as `{date}` or `{camera}`. Hover a row and click the copy icon to copy a variable, then paste it into a template, caption, or rename pattern.
+Variables insert file, date, camera, exposure, and IPTC values wrapped in curly braces, such as `{date}` or `{camera}`. Hover a row and click the icon on the right to copy a variable.
 
 ## Where variables work
 
