@@ -39,10 +39,10 @@ pub struct JpegMetadataEmbed {
     pub iim_block: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct JpegCameraEmbed {
-    pub exif_tiff: Option<Vec<u8>>,
-    pub icc_profile: Option<Vec<u8>>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct JpegCameraEmbed<'a> {
+    pub exif_tiff: Option<&'a [u8]>,
+    pub icc_profile: Option<&'a [u8]>,
 }
 
 impl JpegSegments {
@@ -114,7 +114,7 @@ pub fn embed_metadata_with_camera_parts<R: Read, W: Write>(
     mut source: R,
     sink: W,
     embed: &JpegMetadataEmbed,
-    camera_parts: &JpegCameraEmbed,
+    camera_parts: &JpegCameraEmbed<'_>,
 ) -> Result<u64> {
     let header = read_jpeg_segments(&mut source)?;
     let new_segments = NewSegments {
@@ -145,8 +145,8 @@ struct NewSegments {
     photoshop: Vec<JpegSegment>,
 }
 
-fn exif_segment_for(camera_parts: &JpegCameraEmbed) -> Option<JpegSegment> {
-    camera_parts.exif_tiff.as_ref().map(|tiff| {
+fn exif_segment_for(camera_parts: &JpegCameraEmbed<'_>) -> Option<JpegSegment> {
+    camera_parts.exif_tiff.map(|tiff| {
         let mut payload = EXIF_APP1_SIGNATURE.to_vec();
         payload.extend_from_slice(tiff);
         JpegSegment {
@@ -156,12 +156,8 @@ fn exif_segment_for(camera_parts: &JpegCameraEmbed) -> Option<JpegSegment> {
     })
 }
 
-fn icc_segments_for(camera_parts: &JpegCameraEmbed) -> Result<Option<Vec<JpegSegment>>> {
-    camera_parts
-        .icc_profile
-        .as_deref()
-        .map(icc_app2_segments)
-        .transpose()
+fn icc_segments_for(camera_parts: &JpegCameraEmbed<'_>) -> Result<Option<Vec<JpegSegment>>> {
+    camera_parts.icc_profile.map(icc_app2_segments).transpose()
 }
 
 fn xmp_segment_for(xmp_packet: &[u8]) -> Result<JpegSegment> {

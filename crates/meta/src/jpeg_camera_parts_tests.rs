@@ -12,16 +12,16 @@ fn embed() -> JpegMetadataEmbed {
     }
 }
 
-fn embedded(jpeg: &[u8], camera_parts: &JpegCameraEmbed) -> Result<Vec<u8>> {
+fn embedded(jpeg: &[u8], camera_parts: &JpegCameraEmbed<'_>) -> Result<Vec<u8>> {
     let mut sink = Vec::new();
     embed_metadata_with_camera_parts(&mut &jpeg[..], &mut sink, &embed(), camera_parts)?;
     Ok(sink)
 }
 
-fn parts(exif_tiff: &[u8], profile: &[u8]) -> JpegCameraEmbed {
+fn parts<'a>(exif_tiff: &'a [u8], profile: &'a [u8]) -> JpegCameraEmbed<'a> {
     JpegCameraEmbed {
-        exif_tiff: Some(exif_tiff.to_vec()),
-        icc_profile: Some(profile.to_vec()),
+        exif_tiff: Some(exif_tiff),
+        icc_profile: Some(profile),
     }
 }
 
@@ -125,7 +125,7 @@ fn a_profile_over_one_segment_survives_as_a_chunk_sequence() {
 #[test]
 fn a_photo_without_a_profile_gets_no_profile_segments() {
     let camera_parts = JpegCameraEmbed {
-        exif_tiff: Some(SOME_TIFF.to_vec()),
+        exif_tiff: Some(SOME_TIFF),
         icc_profile: None,
     };
 
@@ -200,7 +200,7 @@ fn the_image_data_after_the_header_is_copied_unchanged() {
 #[test]
 fn an_exif_block_too_large_for_one_segment_is_refused() {
     let camera_parts = JpegCameraEmbed {
-        exif_tiff: Some(vec![0; 70_000]),
+        exif_tiff: Some(&[0; 70_000]),
         icc_profile: None,
     };
 
