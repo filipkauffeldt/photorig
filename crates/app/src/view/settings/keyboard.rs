@@ -18,6 +18,7 @@ pub(super) fn keyboard_settings(state: &State) -> El {
         .min_h(0.0)
         .gap(space::M)
         .child(toolbar(state))
+        .children(keymap_notes(state))
         .child(
             col()
                 .key("bindings")
@@ -54,12 +55,49 @@ fn toolbar(state: &State) -> El {
             state.reset_keymap();
         })
         .build(kit());
+    let edit_file = Button::new("Edit keymap.toml")
+        .variant(ButtonVariant::Neutral)
+        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.open_keymap_file(transaction);
+        })
+        .build(kit());
     row()
         .w_full()
         .gap(space::M)
         .center_y()
         .child(typing_stop("action-search", search).grow(1.0))
+        .child(ringed(edit_file).key("edit-keymap-file"))
         .child(ringed(reset).key("reset-keymap"))
+}
+
+fn keymap_notes(state: &State) -> Option<El> {
+    let problems = state
+        .keymap_problems
+        .iter()
+        .map(|problem| format!("keymap.toml: {problem}"));
+    let displaced = state.keys.displaced_defaults.iter().map(|displaced| {
+        format!(
+            "{} has no key: {} is used by {}",
+            action_name(displaced.action),
+            displaced.chord.label(),
+            action_name(displaced.holder)
+        )
+    });
+    let lines: Vec<String> = problems.chain(displaced).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let notes = lines
+        .into_iter()
+        .map(|line| text(line).font(type_::SECONDARY).color(colors().muted));
+    Some(
+        col()
+            .key("keymap-notes")
+            .w_full()
+            .gap(space::XS)
+            .children(notes),
+    )
 }
 
 fn binding_row(state: &State, action: Action, name: &'static str) -> El {

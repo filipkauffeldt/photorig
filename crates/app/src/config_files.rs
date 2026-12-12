@@ -1,9 +1,11 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use photorig_transfer::PresetFile;
 
 use crate::error::AppError;
+use crate::keymap_file::starter_keymap_toml;
 use crate::settings::{self, Settings, SettingsError};
 
 const SETTINGS_FILE: &str = "settings.toml";
@@ -88,8 +90,28 @@ impl ConfigFiles {
         self.write(self.folder_views.as_deref(), folder_views_toml)
     }
 
+    pub(crate) fn read_keymap(&self) -> Option<String> {
+        std::fs::read_to_string(self.keymap.as_deref()?).ok()
+    }
+
+    pub(crate) fn keymap_modified_at(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.keymap.as_deref()?)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    }
+
     pub(crate) fn save_keymap(&self, keymap_toml: &str) -> Result<(), AppError> {
         self.write(self.keymap.as_deref(), keymap_toml)
+    }
+
+    pub(crate) fn keymap_ready_to_edit(&self) -> Result<Option<PathBuf>, AppError> {
+        let Some(path) = self.keymap.clone() else {
+            return Ok(None);
+        };
+        if !path.exists() {
+            self.write(Some(&path), starter_keymap_toml())?;
+        }
+        Ok(Some(path))
     }
 
     pub(crate) fn back_up_keymap(&self) -> Result<(), AppError> {
@@ -134,6 +156,7 @@ pub(crate) fn default_directory() -> Option<PathBuf> {
 }
 
 pub(crate) fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    let path = file_behind_any_symlink(path);
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
@@ -141,11 +164,41 @@ pub(crate) fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
     let mut file = std::fs::File::create(&partial)?;
     file.write_all(contents.as_bytes())?;
     file.sync_all()?;
-    std::fs::rename(&partial, path)
+    std::fs::rename(&partial, &path)
+}
+
+// Dotfile managers link config files into a repository; renaming over the link would cut it.
+fn file_behind_any_symlink(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
 pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
     let bad = path.with_extension("toml.bad");
     std::fs::rename(path, &bad)?;
     Ok(bad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_symlinked_file_writes_through_the_link() {
+        let folder = tempfile::tempdir().unwrap();
+        let dotfile = folder.path().join("dotfiles-keymap.toml");
+        let link = folder.path().join("keymap.toml");
+        std::fs::write(&dotfile, "old").unwrap();
+        std::os::unix::fs::symlink(&dotfile, &link).unwrap();
+
+        replace_file(&link, "new").unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&dotfile).unwrap(), "new");
+    }
 }

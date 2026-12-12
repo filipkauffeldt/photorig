@@ -280,7 +280,7 @@ fn a_trackpad_pans_every_zoomed_pane_and_a_mouse_wheel_does_not() {
 fn zoom_steps_and_fit_apply_to_every_pane() {
     let keymap = tempfile::tempdir().unwrap();
     let path = keymap.path().join("keymap.toml");
-    std::fs::write(&path, "[bindings]\n\"f\" = \"zoom_fit\"\n").unwrap();
+    std::fs::write(&path, "[actions]\nzoom_fit = [\"f\"]\n").unwrap();
     let mut app = compare_with_keymap(2, Some(path));
     let every_pane_is_shown_at = |app: &Harness, level: f32| {
         zoomed_panes(app)

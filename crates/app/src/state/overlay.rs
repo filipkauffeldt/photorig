@@ -10,7 +10,6 @@ use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
 use super::{SavedFilterEditor, State, SwitcherCard};
 use crate::chords::chord_from_event;
-use crate::keys::Keys;
 use crate::problem::Problem;
 use crate::send::SendOptions;
 use crate::settings::{CopyFields, NameKind, SwitcherLimit};
@@ -414,31 +413,6 @@ impl State {
     pub(crate) fn replace_conflicting_binding(&mut self) {
         if let Capture::Conflict { action, chord, .. } = self.settings_window.capture {
             self.bind(action, chord);
-        }
-    }
-
-    pub(crate) fn reset_keymap(&mut self) {
-        self.settings_window.capture = Capture::Idle;
-        self.keys = Keys::new(None);
-        self.save_keymap();
-    }
-
-    fn bind(&mut self, action: Action, chord: Chord) {
-        self.settings_window.capture = Capture::Idle;
-        self.keys = self.keys.rebound(action, chord);
-        self.save_keymap();
-    }
-
-    fn save_keymap(&mut self) {
-        if !self.keymap_problems.is_empty()
-            && let Err(error) = self.config.back_up_keymap()
-        {
-            self.report_problem("Keymap not saved", &error);
-            return;
-        }
-        self.keymap_problems.clear();
-        if let Err(error) = self.config.save_keymap(&self.keys.user_toml()) {
-            self.report_problem("Keymap not saved", &error);
         }
     }
 }
