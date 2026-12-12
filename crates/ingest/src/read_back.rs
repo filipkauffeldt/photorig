@@ -111,7 +111,54 @@ fn open_unbuffered(part: &Path) -> io::Result<File> {
         .open(part)
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+fn open_bypassing_cache(part: &Path) -> io::Result<File> {
+    let file = File::open(part)?;
+    // F_NOCACHE alone still serves pages the write left cached, so they are invalidated first.
+    discard_cached_pages(&file);
+    stop_caching_reads(&file);
+    Ok(file)
+}
+
+#[cfg(target_os = "macos")]
+fn stop_caching_reads(file: &File) {
+    use std::os::fd::AsRawFd;
+
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) };
+}
+
+#[cfg(target_os = "macos")]
+fn discard_cached_pages(file: &File) {
+    use std::os::fd::AsRawFd;
+    use std::ptr;
+
+    let Ok(length) = file.metadata().map(|metadata| metadata.len()) else {
+        return;
+    };
+    let Ok(length) = usize::try_from(length) else {
+        return;
+    };
+    if length == 0 {
+        return;
+    }
+    unsafe {
+        let mapping = libc::mmap(
+            ptr::null_mut(),
+            length,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            file.as_raw_fd(),
+            0,
+        );
+        if mapping == libc::MAP_FAILED {
+            return;
+        }
+        libc::msync(mapping, length, libc::MS_INVALIDATE);
+        libc::munmap(mapping, length);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn open_bypassing_cache(part: &Path) -> io::Result<File> {
     File::open(part)
 }
