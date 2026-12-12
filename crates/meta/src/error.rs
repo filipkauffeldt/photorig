@@ -6,30 +6,24 @@ pub enum MetaError {
     Io(#[from] std::io::Error),
     #[error("cannot parse the XMP: {0}")]
     XmpParse(String),
-    #[error("cannot parse the XMP: elements are nested deeper than {limit} levels")]
+    #[error("cannot parse XMP: nesting exceeds {limit} levels")]
     XmpNestedTooDeeply { limit: usize },
     #[error("not a JPEG: {path}")]
     NotJpeg { path: String },
     #[error("damaged JPEG: {0}")]
     JpegCorrupt(String),
-    #[error(
-        "the XMP packet is {packet_bytes} bytes, more than the {limit_bytes} bytes a JPEG can hold in one standard XMP segment"
-    )]
+    #[error("XMP metadata is too large for JPEG ({packet_bytes} bytes, max {limit_bytes})")]
     XmpPacketTooLargeForJpeg {
         packet_bytes: usize,
         limit_bytes: usize,
     },
-    #[error(
-        "a JPEG segment ({marker:#04x}) of {payload_bytes} bytes is more than the {limit_bytes} bytes the format allows"
-    )]
+    #[error("JPEG segment {marker:#04x} is too large ({payload_bytes} bytes, max {limit_bytes})")]
     JpegSegmentTooLarge {
         marker: u8,
         payload_bytes: usize,
         limit_bytes: usize,
     },
-    #[error(
-        "the ICC profile is {profile_bytes} bytes, more than the {limit_bytes} bytes a JPEG can hold"
-    )]
+    #[error("ICC profile is too large for JPEG ({profile_bytes} bytes, max {limit_bytes})")]
     IccProfileTooLargeForJpeg {
         profile_bytes: usize,
         limit_bytes: usize,

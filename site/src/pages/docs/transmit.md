@@ -28,7 +28,7 @@ Click **Test** to verify the connection before saving.
 ## Security and credentials
 
 - **Passwords** are saved in Windows Credential Manager, macOS Keychain, or the Linux Secret Service.
-- **SFTP host keys** are verified against PhotoRig's `known_hosts` file in your configuration directory. The first time you connect to a server, **Test** shows its fingerprint and a **Trust** button, and nothing is sent until you press it. An upload to a host you haven't trusted fails and points you to **Test** in the destination's settings. If a trusted server later presents a different key, PhotoRig refuses it the same way and asks again.
+- **SFTP host keys** are verified against PhotoRig's `known_hosts` file in your configuration directory. Before the first upload, click **Test** in the destination settings to inspect the server fingerprint and choose **Trust**. If a server later presents a different key, PhotoRig refuses the connection until you review and trust the new fingerprint.
 - **FTPS certificates** can be pinned by SHA-256 fingerprint when connecting to servers with self-signed or private certificates.
 
 ## Sending options
