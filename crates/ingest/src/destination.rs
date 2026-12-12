@@ -17,6 +17,7 @@ use crate::claim::StemState;
 use crate::delete_pending::{ProbeFailure, inspect_name};
 use crate::listing::RAW_EXTENSIONS;
 use crate::name_probe::{length_of, open_for_reading};
+use crate::no_replace_rename::rename_without_replacing;
 use crate::read_back::{CacheBypass, Verification, verify_part_file};
 
 pub(crate) const HASHING_CHUNK_BYTES: usize = 4 << 20;
@@ -578,8 +579,12 @@ fn rename_without_clobbering(part: &Path, final_path: &Path) -> Result<(), Inges
         Ok(()) => fs::remove_file(part).map_err(write_failure(part)),
         Err(failure) if failure.kind() == io::ErrorKind::AlreadyExists => Err(name_taken()),
         // exFAT and some network shares have no hard links.
-        Err(_) if exists(final_path)? => Err(name_taken()),
-        Err(_) => fs::rename(part, final_path).map_err(write_failure(final_path)),
+        Err(_) => {
+            rename_without_replacing(part, final_path).map_err(|failure| match failure.kind() {
+                io::ErrorKind::AlreadyExists => name_taken(),
+                _ => write_failure(final_path)(failure),
+            })
+        }
     }
 }
 

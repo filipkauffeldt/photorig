@@ -14,6 +14,7 @@ mod detail_region;
 mod diagnostics;
 mod dispatch;
 mod drag_files;
+mod durable_copy;
 mod error;
 mod external_editor;
 mod facts;
