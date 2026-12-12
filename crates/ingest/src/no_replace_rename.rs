@@ -44,22 +44,31 @@ fn rename_asking_the_system_not_to_replace(from: &Path, to: &Path) -> io::Result
 
 #[cfg(windows)]
 fn rename_asking_the_system_not_to_replace(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
-    let null_terminated =
-        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
-    let moved = unsafe {
-        MoveFileExW(
-            null_terminated(from).as_ptr(),
-            null_terminated(to).as_ptr(),
-            0,
-        )
-    };
+    let from_wide = null_terminated_wide_path(from)?;
+    let to_wide = null_terminated_wide_path(to)?;
+    let moved = unsafe { MoveFileExW(from_wide.as_ptr(), to_wide.as_ptr(), 0) };
     match moved {
         0 => Err(io::Error::last_os_error()),
         _ => Ok(()),
     }
+}
+
+#[cfg(windows)]
+fn null_terminated_wide_path(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+
+    use crate::verbatim_path::with_verbatim_prefix_when_long;
+
+    let absolute = std::path::absolute(path)?;
+    let wide: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let mut prefixed_when_long = with_verbatim_prefix_when_long(&wide);
+    prefixed_when_long.push(0);
+    Ok(prefixed_when_long)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -121,5 +130,50 @@ mod tests {
 
         assert_eq!(fs::read(&to).unwrap(), b"new");
         assert!(!from.exists());
+    }
+
+    #[cfg(windows)]
+    fn verbatim(path: &Path) -> std::path::PathBuf {
+        Path::new(r"\\?\").join(path)
+    }
+
+    #[cfg(windows)]
+    fn folder_over_three_hundred_characters() -> (tempfile::TempDir, std::path::PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let mut deep = root.path().to_owned();
+        while deep.as_os_str().len() < 300 {
+            deep.push("a_folder_with_a_long_name_to_pass_the_legacy_limit");
+        }
+        fs::create_dir_all(verbatim(&deep)).unwrap();
+        (root, deep)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn renames_within_a_folder_whose_path_is_over_three_hundred_characters() {
+        let (_root, deep) = folder_over_three_hundred_characters();
+        let from = deep.join("from.part");
+        let to = deep.join("to.NEF");
+        fs::write(verbatim(&from), b"new").unwrap();
+
+        rename_without_replacing(&from, &to).unwrap();
+
+        assert_eq!(fs::read(verbatim(&to)).unwrap(), b"new");
+        assert!(!verbatim(&from).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_an_existing_target_in_a_folder_whose_path_is_over_three_hundred_characters() {
+        let (_root, deep) = folder_over_three_hundred_characters();
+        let from = deep.join("from.part");
+        let to = deep.join("to.NEF");
+        fs::write(verbatim(&from), b"new").unwrap();
+        fs::write(verbatim(&to), b"someone else's").unwrap();
+
+        let failure = rename_without_replacing(&from, &to).unwrap_err();
+
+        assert_eq!(failure.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(verbatim(&to)).unwrap(), b"someone else's");
     }
 }
