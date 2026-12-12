@@ -12,7 +12,7 @@ use rune::Waker;
 
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
-use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, save_copy};
+use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, read_source_facts, save_copy};
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
@@ -289,7 +289,8 @@ fn resized_jpeg_with_metadata(
             )
         })?;
     let metadata = read_photo_metadata(source).unwrap_or_default();
-    embed_in_upright_jpeg(&encoded, &metadata)
+    let source_facts = read_source_facts(source).map_err(|failure| failure.to_string())?;
+    embed_in_upright_jpeg(&encoded, &metadata, &source_facts)
         .map_err(|failure| format!("cannot embed metadata: {failure}"))
 }
 
@@ -450,6 +451,37 @@ mod tests {
                 .unwrap()
                 .xmp_packet()
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn a_resized_export_keeps_the_exif_and_the_profile_of_its_source() {
+        use crate::send::embedded_camera_tests as camera;
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.jpg");
+        std::fs::write(
+            &source,
+            camera::jpeg_from_a_camera_with_an_adobe_rgb_profile(),
+        )
+        .unwrap();
+        let request = ExportRequest {
+            folder: folder.path().join("out"),
+            entries: vec![ExportEntry {
+                resize: Some(48),
+                ..copy_entry(&source)
+            }],
+        };
+
+        export_each_entry(&request).unwrap();
+
+        let resized = std::fs::read(request.folder.join("a.jpg")).unwrap();
+        let written = camera::exif_of(&resized);
+        assert_eq!(written.camera.model.as_deref(), Some("NIKON Z 6"));
+        assert_eq!(written.capture_time, Some(camera::capture_time()));
+        assert_eq!(written.orientation, Orientation::Normal);
+        assert_eq!(
+            camera::profile_of(&resized),
+            Some(camera::adobe_rgb_profile())
         );
     }
 
