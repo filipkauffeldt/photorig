@@ -51,6 +51,18 @@ pub fn trusted_fingerprint(store: Option<&Path>, host: &str, port: u16) -> Resul
     Ok(keys.first().map(fingerprint_of))
 }
 
+pub fn remember_presented_key(
+    store: Option<&Path>,
+    host: &str,
+    port: u16,
+    presented_key_in_openssh_form: &str,
+) -> Result<()> {
+    let store = store_or_default(store)?;
+    let key = PublicKey::from_openssh(presented_key_in_openssh_form)
+        .map_err(|failure| invalid_store(&store, failure))?;
+    remember_host_key(&store, host, port, &key)
+}
+
 pub fn trust_presented_key(
     store: Option<&Path>,
     host: &str,

@@ -13,6 +13,7 @@ pub struct ServerIdentity {
 pub enum TrustProblem {
     CertificateNotTrusted,
     CertificateChanged,
+    HostKeyNotTrusted,
     HostKeyChanged,
 }
 

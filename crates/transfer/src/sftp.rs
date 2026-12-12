@@ -58,7 +58,7 @@ impl russh::client::Handler for HostKeyCheckingHandler {
                 key: presented.clone(),
             }
         };
-        let trusted = !matches!(verdict, HostKeyCheck::Changed { .. });
+        let trusted = matches!(verdict, HostKeyCheck::Matched);
         *lock_verdict(&self.outcome) = verdict;
         Ok(trusted)
     }
@@ -109,13 +109,8 @@ impl SftpTransport {
             .await
             .map_err(|_| TransferError::HostUnreachable { host: host.clone() })?
             .map_err(|_| host_key_failure(&outcome, &host))?;
-            match &*lock_verdict(&outcome) {
-                HostKeyCheck::FirstUse { key } => {
-                    known_hosts::remember_host_key(&store, &host, port, key)?;
-                }
-                HostKeyCheck::Matched => {}
-                HostKeyCheck::Changed { .. } => return Err(host_key_failure(&outcome, &host)),
-                HostKeyCheck::Pending => return Err(TransferError::HostUnreachable { host }),
+            if !matches!(&*lock_verdict(&outcome), HostKeyCheck::Matched) {
+                return Err(host_key_failure(&outcome, &host));
             }
             authenticate(&mut session, &username, &credential, &host).await?;
             let channel = session
@@ -149,7 +144,14 @@ fn host_key_failure(outcome: &Arc<StdMutex<HostKeyCheck>>, host: &str) -> Transf
             presented_fingerprint: known_hosts::fingerprint_of(presented),
             presented_key: presented.to_openssh().unwrap_or_default(),
         },
-        _ => TransferError::HostUnreachable { host: host.into() },
+        HostKeyCheck::FirstUse { key } => TransferError::HostKeyNotTrusted {
+            host: host.into(),
+            presented_fingerprint: known_hosts::fingerprint_of(key),
+            presented_key: key.to_openssh().unwrap_or_default(),
+        },
+        HostKeyCheck::Matched | HostKeyCheck::Pending => {
+            TransferError::HostUnreachable { host: host.into() }
+        }
     }
 }
 
