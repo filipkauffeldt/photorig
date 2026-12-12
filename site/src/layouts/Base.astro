@@ -1,6 +1,7 @@
 ---
 import "../styles/global.css";
-import { githubUrl, issuesUrl, releasesUrl, workspaceVersion } from "../lib/repository";
+import { githubUrl, issuesUrl, releasesUrl } from "../lib/repository";
+import { bakedRelease, releaseVersion } from "../lib/release";
 
 interface Props {
   title?: string;
@@ -10,7 +11,7 @@ interface Props {
 
 const { title, description = "Fast photo ingest, culling, IPTC captioning, and FTP delivery.", current } = Astro.props;
 const pageTitle = title ? `${title} · PhotoRig` : "PhotoRig";
-const version = workspaceVersion();
+const version = releaseVersion(bakedRelease);
 const canonicalPath = Astro.url.pathname.replace(/\.html$/, "").replace(/\/index$/, "/");
 const canonicalUrl = new URL(canonicalPath, Astro.site).href;
 const shareImageUrl = new URL("/og.png", Astro.site).href;
@@ -50,7 +51,7 @@ const navigation = [
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   </head>
-  <body>
+  <body data-release-version={version}>
     <header class="site-header">
       <div class="bar header-row">
         <a class="logo" href="/"><img src="/favicon.svg" alt="" width="26" height="26" />PhotoRig</a>

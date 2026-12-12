@@ -1,11 +1,11 @@
+import { isNewerRelease, releaseVersion } from "./release";
+import type { Release } from "./release";
+
 const latestReleaseApi = "https://api.github.com/repos/filipkauffeldt/photorig/releases/latest";
 const keyPlatformStorageKey = "photorig-key-platform";
 
 export type Platform = "windows" | "mac" | "linux";
 export type KeyPlatform = "windows" | "mac";
-
-export type ReleaseAsset = { name: string; size: number; browser_download_url: string };
-export type Release = { tag_name: string; published_at: string; html_url: string; assets: ReleaseAsset[] };
 
 export function visitorPlatform(): Platform {
   const userAgent = navigator.userAgent;
@@ -51,10 +51,14 @@ export function fetchLatestRelease(): Promise<Release | null> {
   return latestRelease;
 }
 
+export function bakedReleaseVersion(): string {
+  return document.body.dataset.releaseVersion ?? "";
+}
+
 export async function showLatestReleaseVersion() {
   const release = await fetchLatestRelease();
-  if (!release) return;
+  if (!release || !isNewerRelease(release, bakedReleaseVersion())) return;
   for (const element of document.querySelectorAll("[data-latest-version]")) {
-    element.textContent = release.tag_name.replace(/^v/, "");
+    element.textContent = releaseVersion(release);
   }
 }

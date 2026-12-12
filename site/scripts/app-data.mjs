@@ -6,7 +6,6 @@ const siteRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(siteRoot, "..");
 const appDataPath = resolve(siteRoot, "src/data/app.json");
 const sources = {
-  cargoToml: "Cargo.toml",
   keymap: "crates/core/src/keymap.rs",
   actionNames: "crates/app/src/action_names.rs",
 };
@@ -40,17 +39,9 @@ function readSource(name) {
 
 function readAppData() {
   return {
-    version: workspaceVersion(readSource("cargoToml")),
     defaultBindings: defaultBindings(readSource("keymap")),
     actionNames: actionNames(readSource("actionNames")),
   };
-}
-
-function workspaceVersion(cargoToml) {
-  const workspacePackage = cargoToml.split("[workspace.package]")[1] ?? "";
-  const version = workspacePackage.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-  if (!version) throw new Error("No version under [workspace.package] in Cargo.toml");
-  return version;
 }
 
 function defaultBindings(keymapSource) {

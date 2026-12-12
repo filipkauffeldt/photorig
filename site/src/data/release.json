@@ -1,0 +1,72 @@
+{
+  "tag_name": "v0.1.3",
+  "published_at": "2026-12-11T09:59:54Z",
+  "html_url": "https://github.com/filipkauffeldt/photorig/releases/tag/v0.1.3",
+  "assets": [
+    {
+      "name": "latest.json",
+      "size": 6552,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/latest.json"
+    },
+    {
+      "name": "photorig-0.1.3-linux-x86_64.AppImage",
+      "size": 31164920,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-linux-x86_64.AppImage"
+    },
+    {
+      "name": "photorig-0.1.3-linux-x86_64.AppImage.sig",
+      "size": 440,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-linux-x86_64.AppImage.sig"
+    },
+    {
+      "name": "photorig-0.1.3-linux-x86_64.rpm",
+      "size": 24597932,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-linux-x86_64.rpm"
+    },
+    {
+      "name": "photorig-0.1.3-linux-x86_64.rpm.sig",
+      "size": 436,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-linux-x86_64.rpm.sig"
+    },
+    {
+      "name": "photorig-0.1.3-mac-arm64.app.tar.gz",
+      "size": 24234626,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-mac-arm64.app.tar.gz"
+    },
+    {
+      "name": "photorig-0.1.3-mac-arm64.app.tar.gz.sig",
+      "size": 440,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-mac-arm64.app.tar.gz.sig"
+    },
+    {
+      "name": "photorig-0.1.3-mac-arm64.dmg",
+      "size": 24224145,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-mac-arm64.dmg"
+    },
+    {
+      "name": "photorig-0.1.3-mac-arm64.dmg.sig",
+      "size": 432,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-mac-arm64.dmg.sig"
+    },
+    {
+      "name": "photorig-0.1.3-win-x64.exe",
+      "size": 17699517,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-win-x64.exe"
+    },
+    {
+      "name": "photorig-0.1.3-win-x64.exe.sig",
+      "size": 428,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/photorig-0.1.3-win-x64.exe.sig"
+    },
+    {
+      "name": "SHA256SUMS",
+      "size": 491,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/SHA256SUMS"
+    },
+    {
+      "name": "SHA256SUMS.minisig",
+      "size": 304,
+      "browser_download_url": "https://github.com/filipkauffeldt/photorig/releases/download/v0.1.3/SHA256SUMS.minisig"
+    }
+  ]
+}

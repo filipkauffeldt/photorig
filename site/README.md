@@ -11,16 +11,25 @@ pnpm build    # writes dist/
 
 ## Data from the app
 
-The version, the default shortcuts and their names come from the app's source:
-`Cargo.toml`, `crates/core/src/keymap.rs` and `crates/app/src/action_names.rs`. `pnpm app-data`
-copies them into `src/data/app.json`, which is committed so the site builds from this folder
-alone.
+The default shortcuts and their names come from the app's source: `crates/core/src/keymap.rs`
+and `crates/app/src/action_names.rs`. `pnpm app-data` copies them into `src/data/app.json`,
+which is committed so the site builds from this folder alone.
 
 `pnpm dev` refreshes that file. `pnpm build` fails when it is out of date, so run `pnpm app-data`
-and commit the result after changing the keymap or bumping the version. The build also fails if a
-bound action is missing from a group in `src/lib/keymap.ts`.
+and commit the result after changing the keymap. The build also fails if a bound action is missing
+from a group in `src/lib/keymap.ts`.
 
-In the browser, the version is replaced by the latest GitHub release when there is one.
+## Release data
+
+The version and the download links come from the latest GitHub release. `pnpm build` runs
+`scripts/latest-release.mjs`, which fetches it (using `GITHUB_TOKEN` if set) and writes
+`src/data/release.json`. When the fetch fails, the build keeps using the committed snapshot, so
+the pages always show a real version and direct downloads without JavaScript.
+
+Run `pnpm release-data` to refresh the snapshot after a release and commit the result.
+
+In the browser, the version and links are replaced when GitHub reports a newer release than the
+committed snapshot.
 
 ## Deploy
 
