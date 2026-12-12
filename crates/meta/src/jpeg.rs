@@ -2,6 +2,8 @@ use std::borrow::Cow;
 use std::io::{Read, Write};
 
 use crate::error::{MetaError, Result};
+use crate::exif::EXIF_APP1_SIGNATURE;
+use crate::icc::{icc_app2_segments, is_icc_app2, joined_icc_profile};
 use crate::iim::{ImageResource, PHOTOSHOP_SIGNATURE};
 use crate::xmp::{parse_xmp, serialize_packet};
 
@@ -14,8 +16,7 @@ const APP1_MARKER: u8 = 0xe1;
 const APP13_MARKER: u8 = 0xed;
 const IPTC_RESOURCE_ID: u16 = 0x0404;
 const IPTC_DIGEST_RESOURCE_ID: u16 = 0x0425;
-const EXIF_APP1_SIGNATURE: &[u8] = b"Exif\x00\x00";
-const MAX_SEGMENT_PAYLOAD_BYTES: usize = u16::MAX as usize - 2;
+pub(crate) const MAX_SEGMENT_PAYLOAD_BYTES: usize = u16::MAX as usize - 2;
 const MAX_XMP_PACKET_BYTES: usize = MAX_SEGMENT_PAYLOAD_BYTES - XMP_APP1_SIGNATURE.len();
 const MAX_IRB_BYTES_PER_APP13: usize = (MAX_SEGMENT_PAYLOAD_BYTES - PHOTOSHOP_SIGNATURE.len()) & !1;
 const READ_CHUNK: usize = 64 * 1024;
@@ -38,7 +39,24 @@ pub struct JpegMetadataEmbed {
     pub iim_block: Vec<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct JpegCameraEmbed {
+    pub exif_tiff: Option<Vec<u8>>,
+    pub icc_profile: Option<Vec<u8>>,
+}
+
 impl JpegSegments {
+    pub fn exif_tiff(&self) -> Option<&[u8]> {
+        self.segments
+            .iter()
+            .find(|segment| is_exif_app1(segment))
+            .map(|segment| &segment.payload[EXIF_APP1_SIGNATURE.len()..])
+    }
+
+    pub fn icc_profile(&self) -> Option<Vec<u8>> {
+        joined_icc_profile(&self.segments)
+    }
+
     pub fn xmp_packet(&self) -> Option<&[u8]> {
         self.segments
             .iter()
@@ -85,15 +103,27 @@ pub fn read_jpeg_segments<R: Read>(mut source: R) -> Result<JpegSegments> {
 }
 
 pub fn embed_metadata<R: Read, W: Write>(
-    mut source: R,
+    source: R,
     sink: W,
     embed: &JpegMetadataEmbed,
 ) -> Result<u64> {
+    embed_metadata_with_camera_parts(source, sink, embed, &JpegCameraEmbed::default())
+}
+
+pub fn embed_metadata_with_camera_parts<R: Read, W: Write>(
+    mut source: R,
+    sink: W,
+    embed: &JpegMetadataEmbed,
+    camera_parts: &JpegCameraEmbed,
+) -> Result<u64> {
     let header = read_jpeg_segments(&mut source)?;
-    let xmp_segment = xmp_segment_for(&embed.xmp_packet)?;
-    let photoshop_segments = photoshop_segments_for(&header, &embed.iim_block)?;
-    let segments_in_file_order =
-        place_metadata_segments(&header.segments, &xmp_segment, &photoshop_segments);
+    let new_segments = NewSegments {
+        exif: exif_segment_for(camera_parts),
+        icc: icc_segments_for(camera_parts)?,
+        xmp: xmp_segment_for(&embed.xmp_packet)?,
+        photoshop: photoshop_segments_for(&header, &embed.iim_block)?,
+    };
+    let segments_in_file_order = place_metadata_segments(&header.segments, &new_segments);
     let mut sink = CountingSink::new(sink);
     sink.write_all(&[0xff, SOI_MARKER])?;
     for segment in segments_in_file_order {
@@ -106,6 +136,32 @@ pub fn embed_metadata<R: Read, W: Write>(
     let bytes_written = sink.bytes_written;
     sink.inner.flush()?;
     Ok(bytes_written)
+}
+
+struct NewSegments {
+    exif: Option<JpegSegment>,
+    icc: Option<Vec<JpegSegment>>,
+    xmp: JpegSegment,
+    photoshop: Vec<JpegSegment>,
+}
+
+fn exif_segment_for(camera_parts: &JpegCameraEmbed) -> Option<JpegSegment> {
+    camera_parts.exif_tiff.as_ref().map(|tiff| {
+        let mut payload = EXIF_APP1_SIGNATURE.to_vec();
+        payload.extend_from_slice(tiff);
+        JpegSegment {
+            marker: APP1_MARKER,
+            payload,
+        }
+    })
+}
+
+fn icc_segments_for(camera_parts: &JpegCameraEmbed) -> Result<Option<Vec<JpegSegment>>> {
+    camera_parts
+        .icc_profile
+        .as_deref()
+        .map(icc_app2_segments)
+        .transpose()
 }
 
 fn xmp_segment_for(xmp_packet: &[u8]) -> Result<JpegSegment> {
@@ -178,24 +234,84 @@ fn app13_segment_around(resource_block: Vec<u8>) -> JpegSegment {
 
 fn place_metadata_segments<'a>(
     existing: &'a [JpegSegment],
-    xmp_segment: &'a JpegSegment,
-    photoshop_segments: &'a [JpegSegment],
+    new_segments: &'a NewSegments,
 ) -> Vec<&'a JpegSegment> {
-    let (xmp_anchor, photoshop_anchor) = metadata_anchors(existing);
-    let mut placed = Vec::with_capacity(existing.len() + 1 + photoshop_segments.len());
+    let placements = placements_in_order(existing, new_segments);
+    let mut placed = Vec::with_capacity(existing.len() + placements.len());
     for index in 0..=existing.len() {
-        if index == xmp_anchor {
-            placed.push(xmp_segment);
-        }
-        if index == photoshop_anchor {
-            placed.extend(photoshop_segments);
+        for placement in placements
+            .iter()
+            .filter(|placement| placement.anchor == index)
+        {
+            placed.extend(&placement.segments);
         }
         match existing.get(index) {
-            Some(segment) if !is_xmp_app1(segment) && !is_app13(segment) => placed.push(segment),
+            Some(segment) if is_kept(segment, new_segments) => placed.push(segment),
             _ => {}
         }
     }
     placed
+}
+
+struct Placement<'a> {
+    anchor: usize,
+    segments: Vec<&'a JpegSegment>,
+}
+
+fn placements_in_order<'a>(
+    existing: &[JpegSegment],
+    new_segments: &'a NewSegments,
+) -> Vec<Placement<'a>> {
+    let (xmp_anchor, photoshop_anchor) = metadata_anchors(existing);
+    let exif_anchor = exif_anchor(existing);
+    let mut placements = Vec::new();
+    if let Some(exif) = &new_segments.exif {
+        placements.push(Placement {
+            anchor: exif_anchor,
+            segments: vec![exif],
+        });
+    }
+    if let Some(icc) = &new_segments.icc {
+        placements.push(Placement {
+            anchor: icc_anchor(existing, new_segments.exif.is_some(), exif_anchor),
+            segments: icc.iter().collect(),
+        });
+    }
+    placements.push(Placement {
+        anchor: xmp_anchor,
+        segments: vec![&new_segments.xmp],
+    });
+    placements.push(Placement {
+        anchor: photoshop_anchor,
+        segments: new_segments.photoshop.iter().collect(),
+    });
+    placements
+}
+
+fn is_kept(segment: &JpegSegment, new_segments: &NewSegments) -> bool {
+    let replaced = is_xmp_app1(segment)
+        || is_app13(segment)
+        || (new_segments.exif.is_some() && is_exif_app1(segment))
+        || (new_segments.icc.is_some() && is_icc_app2(segment));
+    !replaced
+}
+
+fn exif_anchor(existing: &[JpegSegment]) -> usize {
+    existing
+        .iter()
+        .position(is_exif_app1)
+        .unwrap_or_else(|| count_leading_segments(existing, is_jfif_app0))
+}
+
+fn icc_anchor(existing: &[JpegSegment], exif_is_new: bool, exif_anchor: usize) -> usize {
+    if exif_is_new {
+        return exif_anchor;
+    }
+    existing.iter().position(is_icc_app2).unwrap_or_else(|| {
+        count_leading_segments(existing, |segment| {
+            is_jfif_app0(segment) || is_exif_app1(segment)
+        })
+    })
 }
 
 fn metadata_anchors(existing: &[JpegSegment]) -> (usize, usize) {
@@ -206,16 +322,23 @@ fn metadata_anchors(existing: &[JpegSegment]) -> (usize, usize) {
         (Some(xmp), None) => (xmp, xmp),
         (None, Some(photoshop)) => (photoshop, photoshop),
         (None, None) => {
-            let after_camera_headers = count_leading_jfif_and_exif_segments(existing);
+            let after_camera_headers = count_leading_segments(existing, is_camera_header);
             (after_camera_headers, after_camera_headers)
         }
     }
 }
 
-fn count_leading_jfif_and_exif_segments(segments: &[JpegSegment]) -> usize {
+fn is_camera_header(segment: &JpegSegment) -> bool {
+    is_jfif_app0(segment) || is_exif_app1(segment) || is_icc_app2(segment)
+}
+
+fn count_leading_segments(
+    segments: &[JpegSegment],
+    is_wanted: impl Fn(&JpegSegment) -> bool,
+) -> usize {
     segments
         .iter()
-        .take_while(|segment| is_jfif_app0(segment) || is_exif_app1(segment))
+        .take_while(|segment| is_wanted(segment))
         .count()
 }
 
@@ -423,6 +546,10 @@ pub(crate) mod tests_support {
 #[cfg(test)]
 #[path = "jpeg_safety_tests.rs"]
 mod safety_tests;
+
+#[cfg(test)]
+#[path = "jpeg_camera_parts_tests.rs"]
+mod camera_parts_tests;
 
 #[cfg(test)]
 mod tests {

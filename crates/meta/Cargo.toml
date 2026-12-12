@@ -15,4 +15,5 @@ thiserror.workspace = true
 quick-xml = "0.38"
 
 [dev-dependencies]
+photorig-preview.workspace = true
 tempfile = "3"

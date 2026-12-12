@@ -27,6 +27,13 @@ pub enum MetaError {
         payload_bytes: usize,
         limit_bytes: usize,
     },
+    #[error(
+        "the ICC profile is {profile_bytes} bytes, more than the {limit_bytes} bytes a JPEG can hold"
+    )]
+    IccProfileTooLargeForJpeg {
+        profile_bytes: usize,
+        limit_bytes: usize,
+    },
     #[error("damaged IPTC-IIM block: {0}")]
     IimCorrupt(String),
     #[error("invalid date created {text:?}: expected an ISO 8601 date or date-time")]
