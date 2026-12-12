@@ -4,7 +4,8 @@ use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use photorig_core::{CameraInfo, GpsFix, MetadataFields, Orientation, ShootingData};
 use photorig_meta::{
     ExifByteOrder, ExifColorSpace, ExifFacts, JpegCameraEmbed, JpegMetadataEmbed, PhotoMetadata,
-    embed_metadata_with_camera_parts, encode_exif_tiff, packet_for, read_jpeg_segments,
+    adobe_rgb_1998_compatible_profile, embed_metadata_with_camera_parts, encode_exif_tiff,
+    packet_for, read_jpeg_segments, srgb_compatible_profile,
 };
 use photorig_preview::{RawFile, RawInfo, RgbaImage, decode_jpeg, encode_jpeg};
 
@@ -76,25 +77,13 @@ fn camera_facts(gps: Option<GpsFix>) -> ExifFacts {
     }
 }
 
-fn profile_described_as(description: &str, total_bytes: usize) -> Vec<u8> {
-    let mut description_data = b"desc\0\0\0\0".to_vec();
-    description_data.extend((description.len() as u32 + 1).to_be_bytes());
-    description_data.extend(description.as_bytes());
-    description_data.push(0);
-    let data_start = 128 + 4 + 12;
-    let mut profile = vec![0u8; 128];
-    profile[36..40].copy_from_slice(b"acsp");
-    profile.extend(1u32.to_be_bytes());
-    profile.extend(b"desc");
-    profile.extend((data_start as u32).to_be_bytes());
-    profile.extend((description_data.len() as u32).to_be_bytes());
-    profile.extend(description_data);
-    profile.resize(total_bytes.max(profile.len()), 0x5A);
-    profile
+pub(crate) fn adobe_rgb_profile() -> Vec<u8> {
+    adobe_rgb_1998_compatible_profile()
 }
 
-pub(crate) fn adobe_rgb_profile() -> Vec<u8> {
-    profile_described_as("Adobe RGB (1998)", 560)
+fn profile_padded_to(mut profile: Vec<u8>, total_bytes: usize) -> Vec<u8> {
+    profile.resize(total_bytes, 0x5A);
+    profile
 }
 
 fn jpeg_with_camera_parts(
@@ -411,7 +400,7 @@ fn an_adobe_rgb_profile_is_copied_into_the_rendered_jpeg_unchanged() {
 #[test]
 fn a_profile_in_several_chunks_comes_out_as_a_correct_chunk_sequence() {
     let folder = tempfile::tempdir().unwrap();
-    let profile = profile_described_as("Adobe RGB (1998)", 140_000);
+    let profile = profile_padded_to(adobe_rgb_profile(), 140_000);
     let bytes = jpeg_with_camera_parts(&camera_facts(None), Some(&profile), &gradient(64, 48));
     let source = write_source(folder.path(), "big-profile.jpg", &bytes);
 
@@ -460,10 +449,7 @@ fn the_color_space_is_srgb_without_a_profile_or_with_an_srgb_one_and_uncalibrate
     };
 
     let without = render_with_profile("none.jpg", None);
-    let srgb = render_with_profile(
-        "srgb.jpg",
-        Some(profile_described_as("sRGB IEC61966-2.1", 3144)),
-    );
+    let srgb = render_with_profile("srgb.jpg", Some(srgb_compatible_profile()));
     let adobe = render_with_profile("adobe.jpg", Some(adobe_rgb_profile()));
 
     assert_eq!(color_space_of(&without), 1);
@@ -504,7 +490,7 @@ fn no_gps_is_written_when_the_source_has_none() {
 #[test]
 fn the_size_limit_counts_the_profile_that_gets_embedded() {
     let folder = tempfile::tempdir().unwrap();
-    let profile = profile_described_as("Adobe RGB (1998)", 20_000);
+    let profile = profile_padded_to(adobe_rgb_profile(), 20_000);
     let bytes = jpeg_with_camera_parts(&camera_facts(None), Some(&profile), &gradient(640, 480));
     let source = write_source(folder.path(), "profiled.jpg", &bytes);
     let unlimited = rendered(&source, &spec());
@@ -571,6 +557,55 @@ fn an_iptc_block_that_cannot_be_encoded_fails_the_render_instead_of_dropping_the
 
     assert!(
         matches!(&failure, SendError::Unencodable { message, .. } if message.contains("IPTC")),
+        "{failure}"
+    );
+}
+
+fn jpeg_with_a_stray_temporary_marker_in_its_header() -> Vec<u8> {
+    let valid = encode_jpeg(&gradient(64, 48), 90).unwrap();
+    let mut damaged = valid[..2].to_vec();
+    damaged.extend([0xff, 0x01]);
+    damaged.extend(&valid[2..]);
+    damaged
+}
+
+fn jpeg_with_an_unreadable_exif_block() -> Vec<u8> {
+    let valid = encode_jpeg(&gradient(64, 48), 90).unwrap();
+    let garbage = b"Exif\0\0this is not a TIFF header";
+    let mut damaged = valid[..2].to_vec();
+    damaged.extend([0xff, 0xe1]);
+    damaged.extend((garbage.len() as u16 + 2).to_be_bytes());
+    damaged.extend(garbage);
+    damaged.extend(&valid[2..]);
+    damaged
+}
+
+#[test]
+fn a_source_whose_pixels_decode_but_whose_header_cannot_be_read_fails_the_render() {
+    let folder = tempfile::tempdir().unwrap();
+    let bytes = jpeg_with_a_stray_temporary_marker_in_its_header();
+    assert!(decode_jpeg(&bytes, None).is_ok());
+    let source = write_source(folder.path(), "stray.jpg", &bytes);
+
+    let failure = render_jpeg(&source, &spec(), &PhotoMetadata::default()).unwrap_err();
+
+    assert!(
+        matches!(&failure, SendError::MetadataUnusable { message, .. } if message.contains("JPEG header")),
+        "{failure}"
+    );
+}
+
+#[test]
+fn a_source_with_an_unreadable_exif_block_fails_the_render() {
+    let folder = tempfile::tempdir().unwrap();
+    let bytes = jpeg_with_an_unreadable_exif_block();
+    assert!(decode_jpeg(&bytes, None).is_ok());
+    let source = write_source(folder.path(), "garbled.jpg", &bytes);
+
+    let failure = render_jpeg(&source, &spec(), &PhotoMetadata::default()).unwrap_err();
+
+    assert!(
+        matches!(&failure, SendError::MetadataUnusable { message, .. } if message.contains("Exif block")),
         "{failure}"
     );
 }

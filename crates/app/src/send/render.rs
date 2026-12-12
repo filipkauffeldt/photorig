@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use photorig_core::Orientation;
-use photorig_meta::{Crop, PhotoMetadata, read_jpeg_segments};
+use photorig_meta::{Crop, PhotoMetadata};
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
 
 use super::crop_pixels::cut_out;
@@ -9,7 +9,7 @@ use super::error::SendError;
 use super::metadata::embed_in_upright_jpeg;
 use super::options::LOWEST_JPEG_QUALITY;
 use super::source_facts::{
-    SourceFacts, facts_in_jpeg_header, facts_of_raw, largest_embedded_preview,
+    SourceFacts, facts_in_jpeg, facts_of_raw, is_jpeg_preview, largest_embedded_preview,
 };
 use super::watermark::{Watermark, apply_watermark};
 use crate::crop_geometry::crop_rectangle_in_picture;
@@ -54,11 +54,7 @@ fn decode_jpeg_file(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError
     let bytes = std::fs::read(source).map_err(|failure| SendError::unreadable(source, failure))?;
     let pixels =
         decode_jpeg(&bytes, None).map_err(|failure| SendError::undecodable(source, failure))?;
-    let facts = match read_jpeg_segments(&bytes[..]) {
-        Ok(header) => facts_in_jpeg_header(&header),
-        Err(_) => SourceFacts::default(),
-    };
-    Ok((pixels, facts))
+    Ok((pixels, facts_in_jpeg(source, &bytes[..])?))
 }
 
 fn decode_largest_embedded_jpeg(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError> {
@@ -72,7 +68,8 @@ fn decode_largest_embedded_jpeg(source: &Path) -> Result<(RgbaImage, SourceFacts
     let pixels = preview
         .decode(&bytes, None)
         .map_err(|failure| SendError::undecodable(source, failure))?;
-    Ok((pixels, facts_of_raw(source, file.info, Some(&bytes))))
+    let jpeg_bytes = is_jpeg_preview(&preview).then_some(&bytes[..]);
+    Ok((pixels, facts_of_raw(source, file.info, jpeg_bytes)?))
 }
 
 fn crop_if_asked(upright: RgbaImage, spec: &RenderSpec) -> RgbaImage {

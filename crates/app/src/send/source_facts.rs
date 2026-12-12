@@ -1,10 +1,10 @@
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 use chrono::NaiveDateTime;
 use photorig_meta::{
-    ExifByteOrder, ExifColorSpace, ExifFacts, JpegSegments, encode_exif_tiff, icc_profile_is_srgb,
+    ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, icc_profile_is_srgb,
     read_jpeg_segments, sidecar_capture_time,
 };
 use photorig_preview::{Preview, PreviewFormat, RawFile, RawInfo};
@@ -29,10 +29,7 @@ pub(crate) fn read_source_facts(source: &Path) -> Result<SourceFacts, SendError>
 
 fn read_jpeg_source_facts(source: &Path) -> Result<SourceFacts, SendError> {
     let file = File::open(source).map_err(|failure| SendError::unreadable(source, failure))?;
-    Ok(match read_jpeg_segments(BufReader::new(file)) {
-        Ok(header) => facts_in_jpeg_header(&header),
-        Err(_) => SourceFacts::default(),
-    })
+    facts_in_jpeg(source, BufReader::new(file))
 }
 
 fn read_raw_source_facts(source: &Path) -> Result<SourceFacts, SendError> {
@@ -46,10 +43,10 @@ fn read_raw_source_facts(source: &Path) -> Result<SourceFacts, SendError> {
         ),
         None => None,
     };
-    Ok(facts_of_raw(source, file.info, preview_bytes.as_deref()))
+    facts_of_raw(source, file.info, preview_bytes.as_deref())
 }
 
-fn is_jpeg_preview(preview: &Preview) -> bool {
+pub(super) fn is_jpeg_preview(preview: &Preview) -> bool {
     preview.format == PreviewFormat::Jpeg
 }
 
@@ -57,31 +54,44 @@ pub(super) fn largest_embedded_preview(info: &RawInfo) -> Option<Preview> {
     info.full_jpeg().or(info.previews.last()).copied()
 }
 
-pub(super) fn facts_in_jpeg_header(header: &JpegSegments) -> SourceFacts {
-    let info = header
-        .exif_tiff()
-        .and_then(|tiff| RawInfo::from_bytes(tiff).ok())
-        .unwrap_or_default();
-    SourceFacts {
+pub(super) fn facts_in_jpeg(source: &Path, jpeg: impl Read) -> Result<SourceFacts, SendError> {
+    let header = read_jpeg_segments(jpeg).map_err(|failure| {
+        SendError::metadata_unusable(source, format!("its JPEG header is damaged: {failure}"))
+    })?;
+    let info = match header.exif_tiff() {
+        Some(tiff) => RawInfo::from_bytes(tiff).map_err(|failure| {
+            SendError::metadata_unusable(source, format!("its Exif block is damaged: {failure}"))
+        })?,
+        None => RawInfo::default(),
+    };
+    Ok(SourceFacts {
         capture_time: info.capture_time,
         info,
         icc_profile: header.icc_profile(),
-    }
+    })
 }
 
 pub(super) fn facts_of_raw(
     source: &Path,
     info: RawInfo,
     largest_preview_jpeg: Option<&[u8]>,
-) -> SourceFacts {
-    let icc_profile = largest_preview_jpeg
-        .and_then(|bytes| read_jpeg_segments(bytes).ok())
-        .and_then(|header| header.icc_profile());
-    SourceFacts {
+) -> Result<SourceFacts, SendError> {
+    let icc_profile = match largest_preview_jpeg {
+        Some(jpeg) => read_jpeg_segments(jpeg)
+            .map_err(|failure| {
+                SendError::metadata_unusable(
+                    source,
+                    format!("the preview inside it has a damaged JPEG header: {failure}"),
+                )
+            })?
+            .icc_profile(),
+        None => None,
+    };
+    Ok(SourceFacts {
         capture_time: sidecar_capture_time(source).or(info.capture_time),
         info,
         icc_profile,
-    }
+    })
 }
 
 pub(super) fn exif_tiff_for(facts: &SourceFacts, output_size: (u32, u32)) -> Vec<u8> {
