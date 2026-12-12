@@ -5,6 +5,7 @@ mod card_reader;
 mod card_slots;
 mod claim;
 mod copy;
+mod denied_access;
 mod destination;
 mod detect;
 mod error;
