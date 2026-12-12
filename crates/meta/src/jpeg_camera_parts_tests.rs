@@ -1,6 +1,6 @@
 use super::tests_support as support;
 use super::*;
-use crate::icc::tests_support::profile_described_as;
+use crate::icc_profile::{adobe_rgb_1998_compatible_profile, srgb_profile_described_as};
 use crate::xmp::{PhotoMetadata, packet_for};
 
 const SOME_TIFF: &[u8] = b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00";
@@ -67,7 +67,7 @@ fn camera_jpeg_with_exif_and_profile(profile: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_rendered_jpeg_gets_exif_then_icc_then_xmp_then_photoshop_after_jfif() {
-    let profile = profile_described_as("Adobe RGB (1998)", false);
+    let profile = adobe_rgb_1998_compatible_profile();
 
     let jpeg = embedded(&encoder_output(), &parts(SOME_TIFF, &profile)).unwrap();
 
@@ -96,7 +96,7 @@ fn the_exif_block_is_the_given_tiff_after_the_exif_signature() {
 
 #[test]
 fn the_profile_is_copied_byte_for_byte() {
-    let profile = profile_described_as("Adobe RGB (1998)", false);
+    let profile = adobe_rgb_1998_compatible_profile();
 
     let jpeg = embedded(&encoder_output(), &parts(SOME_TIFF, &profile)).unwrap();
 
@@ -106,7 +106,7 @@ fn the_profile_is_copied_byte_for_byte() {
 
 #[test]
 fn a_profile_over_one_segment_survives_as_a_chunk_sequence() {
-    let mut profile = profile_described_as("Adobe RGB (1998)", false);
+    let mut profile = adobe_rgb_1998_compatible_profile();
     profile.resize(150_000, 7);
 
     let jpeg = embedded(&encoder_output(), &parts(SOME_TIFF, &profile)).unwrap();
@@ -139,8 +139,8 @@ fn a_photo_without_a_profile_gets_no_profile_segments() {
 
 #[test]
 fn new_exif_and_profile_replace_the_old_ones_where_they_stood() {
-    let old_profile = profile_described_as("Display P3", true);
-    let new_profile = profile_described_as("sRGB IEC61966-2.1", false);
+    let old_profile = srgb_profile_described_as("Old profile");
+    let new_profile = srgb_profile_described_as("sRGB IEC61966-2.1");
 
     let jpeg = embedded(
         &camera_jpeg_with_exif_and_profile(&old_profile),
@@ -167,7 +167,7 @@ fn new_exif_and_profile_replace_the_old_ones_where_they_stood() {
 
 #[test]
 fn writing_only_xmp_and_iptc_leaves_the_exif_and_profile_untouched() {
-    let profile = profile_described_as("Adobe RGB (1998)", false);
+    let profile = adobe_rgb_1998_compatible_profile();
     let camera_jpeg = camera_jpeg_with_exif_and_profile(&profile);
     let mut sink = Vec::new();
 
