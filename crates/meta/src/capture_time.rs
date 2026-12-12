@@ -569,6 +569,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_jpeg_shift_keeps_the_modified_time_the_file_had() {
+        let folder = tempfile::tempdir().unwrap();
+        let jpeg_path = folder.path().join("photo.jpg");
+        std::fs::write(
+            &jpeg_path,
+            jpeg_with_exif(&sample_tiff_with_capture_time(Endian::Little)),
+        )
+        .unwrap();
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        restore_modified_time(&jpeg_path, long_ago);
+
+        shift_capture_time(&jpeg_path, at("2026-12-01 17:42:08"), 3600)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            fs::metadata(&jpeg_path).unwrap().modified().unwrap(),
+            long_ago
+        );
+    }
+
     fn at(text: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap()
     }

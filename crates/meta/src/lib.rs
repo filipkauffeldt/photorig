@@ -7,6 +7,8 @@ mod expand;
 pub mod fields;
 mod iim;
 mod jpeg;
+#[cfg(test)]
+mod jpeg_file_write_tests;
 mod paste;
 mod paths;
 mod photo;

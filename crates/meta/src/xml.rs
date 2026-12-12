@@ -462,4 +462,17 @@ mod tests {
     fn rejects_documents_without_a_root_element() {
         assert!(parse_document("<!-- only a comment -->").is_err());
     }
+
+    #[test]
+    fn dropping_indentation_keeps_text_leaves_and_every_element() {
+        let source = "<a xmlns=\"urn:a\">\n  <b>  </b>\n  <c>text <d/> more</c>\n</a>";
+        let document = parse_document(source).unwrap();
+
+        let compact = serialize_document(&document.without_indentation());
+
+        assert_eq!(
+            compact,
+            "<a xmlns=\"urn:a\"><b>  </b><c>text <d/> more</c></a>"
+        );
+    }
 }
