@@ -55,6 +55,10 @@ A few matching rules keep prefixes from matching mid-word:
 - When several rules match at the same spot, the longest match wins regardless of row order.
 - Settings shows a live preview of where the cursor lands on the current photo's caption. If a regex pattern is invalid, PhotoRig flags that row and skips it while running the remaining rules.
 
+Hover a row and click the copy icon to copy a rule value, then paste it into **Settings → Metadata → Caption start**:
+
+<div data-copy-column="1">
+
 | Kind | Value | Skips |
 | --- | --- | --- |
 | Pattern | `\d{6}(\d{2})?` | `261201 ` or `20261201 ` |
@@ -62,6 +66,8 @@ A few matching rules keep prefixes from matching mid-word:
 | Text | `EXCLUSIVE:` | Exact `EXCLUSIVE:` prefix |
 | Pattern | `(?i)(exclusive\|embargo):` | Case-insensitive `EXCLUSIVE:` or `Embargo:` |
 | Pattern | `[A-ZÅÄÖ ,]+ -` | Wire datelines like `STOCKHOLM, SWEDEN - ` |
+
+</div>
 
 ## Code replacements
 
