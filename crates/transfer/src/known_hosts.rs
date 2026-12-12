@@ -422,6 +422,72 @@ mod tests {
     }
 
     #[test]
+    fn two_threads_remembering_different_first_use_keys_store_exactly_one() {
+        for _ in 0..200 {
+            let directory = tempfile::tempdir().unwrap();
+            let store = directory.path().join("known_hosts");
+            let start_together = std::sync::Barrier::new(2);
+
+            let outcomes: Vec<Result<()>> = std::thread::scope(|scope| {
+                let racers: Vec<_> = [test_key(1), test_key(2)]
+                    .into_iter()
+                    .map(|key| {
+                        let (store, start_together) = (&store, &start_together);
+                        scope.spawn(move || {
+                            start_together.wait();
+                            remember_host_key(store, "shoot.example", 22, &key)
+                        })
+                    })
+                    .collect();
+                racers
+                    .into_iter()
+                    .map(|racer| racer.join().unwrap())
+                    .collect()
+            });
+
+            let stored = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
+            let refused = outcomes
+                .iter()
+                .filter(|outcome| {
+                    matches!(outcome, Err(TransferError::OtherHostKeyRemembered { .. }))
+                })
+                .count();
+            assert_eq!((stored, refused), (1, 1), "{outcomes:?}");
+            assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+        }
+    }
+
+    #[test]
+    fn remembering_a_key_after_a_line_without_a_newline_keeps_the_lines_apart() {
+        let other_key = test_key(1);
+        let (_directory, store) = write_store(&format!(
+            "other.example {}",
+            other_key.to_openssh().unwrap()
+        ));
+
+        remember_host_key(&store, "shoot.example", 22, &test_key(2)).unwrap();
+
+        assert_eq!(
+            remembered_keys(&store, "other.example", 22).unwrap(),
+            [other_key]
+        );
+        assert_eq!(
+            remembered_keys(&store, "shoot.example", 22).unwrap(),
+            [test_key(2)]
+        );
+    }
+
+    #[test]
+    fn writing_the_store_leaves_no_staging_file_behind() {
+        let (directory, store) = write_store("");
+        remember_host_key(&store, "shoot.example", 22, &test_key(1)).unwrap();
+        replace_host_key(&store, "shoot.example", 22, &test_key(2)).unwrap();
+        forget_host(&store, "shoot.example", 22).unwrap();
+
+        assert!(!directory.path().join("known_hosts.tmp").exists());
+    }
+
+    #[test]
     fn a_remembered_key_matches_only_its_host_and_port() {
         let (_directory, store) = write_store("");
         let key = test_key(1);
