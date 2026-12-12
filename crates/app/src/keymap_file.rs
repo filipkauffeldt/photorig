@@ -15,9 +15,9 @@ const STARTER_KEYMAP_TOML: &str = "\
 #   toggle_tag = [\"t\", \"mod+shift+x\"]
 #   show_shortcuts = []
 #
-# \"mod\" is Cmd on macOS and Ctrl elsewhere. PhotoRig rereads this file when it changes, and
-# its keyboard settings edit only the lines they change. Action names and key names:
-# https://photorig.app/docs/customizing-shortcuts
+# \"mod\" is Cmd on macOS and Ctrl elsewhere. PhotoRig reads this file at start and rereads it
+# while Settings is open; its keyboard settings edit only the lines they change. Action names
+# and key names: https://photorig.app/docs/customizing-shortcuts
 
 [actions]
 ";

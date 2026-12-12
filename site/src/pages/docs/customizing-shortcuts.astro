@@ -29,7 +29,7 @@ show_shortcuts = []`;
   <p>Click <strong>Reset to defaults</strong> at any time to restore the built-in keymap.</p>
 
   <p>
-    Click <strong>Edit keymap.toml</strong> to open the file in your default text editor. PhotoRig creates it with a short explanation if it doesn't exist yet. If the file has errors, or an update gave an action a default key that one of your own bindings already uses, the list appears above the actions.
+    Click <strong>Edit keymap.toml</strong> to open the file in your default text editor. Your saved changes apply while Settings stays open. PhotoRig creates it with a short explanation if it doesn't exist yet. If the file has errors, or an update gave an action a default key that one of your own bindings already uses, the list appears above the actions.
   </p>
 
   <h2>Editing <code>keymap.toml</code> directly</h2>
@@ -74,6 +74,7 @@ show_shortcuts = []`;
   <ul>
     <li>A listed action uses exactly the chords you give and loses all of its built-in keys.</li>
     <li>An empty list (<code>[]</code>) leaves the action without a key, and it stays that way after updates.</li>
+    <li>An action you set, in the file or in Settings, stays in the file even if a later update makes your keys its default. A future change to that default can't move it. <strong>Reset to defaults</strong> removes your actions from the file again.</li>
     <li>An action you don't list keeps its built-in keys, including any new defaults that come with updates.</li>
     <li>If an update gives a new action a key you already use, your binding wins. The new action shows as unbound in <strong>Settings → Keyboard</strong>, where you can pick a key for it.</li>
     <li>An unknown action name, such as one from a newer version of PhotoRig, is skipped with a warning. The rest of the file still applies, and PhotoRig leaves that line in place.</li>
@@ -94,7 +95,7 @@ show_shortcuts = []`;
   <h3>Settings and the file together</h3>
 
   <p>
-    When you change a shortcut in <strong>Settings → Keyboard</strong>, PhotoRig edits only the lines for the actions you changed. Your comments, the order of entries and any lines it doesn't recognise stay as they are. PhotoRig rereads <code>keymap.toml</code> about once a second while it runs, so edits from a text editor or a sync tool apply without a restart.
+    When you change a shortcut in <strong>Settings → Keyboard</strong>, PhotoRig edits only the lines for the action you changed and, if you used <strong>Replace</strong>, the action that gave up its key. Your comments, the order of entries and any lines it doesn't recognise stay as they are. PhotoRig reads <code>keymap.toml</code> when it starts, and rereads it about once a second while Settings is open. Keep Settings open while you edit the file and your changes apply without a restart. Changes made while Settings is closed, for example by a sync tool, apply the next time you open Settings or restart PhotoRig.
   </p>
 
   <p>

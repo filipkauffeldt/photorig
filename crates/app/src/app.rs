@@ -255,7 +255,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let changes_found_while_away = state.apply_changes_found_while_away(transaction);
     let playback_failed = state.report_playback_failures();
     let updates_changed = state.apply_update_messages(transaction);
-    let keymap_reloaded = state.reload_the_keymap_when_its_file_changed(now);
+    let keymap_reloaded = state.reload_the_keymap_while_settings_are_open(now, transaction);
     let toast_expired = state.expire_toast(now, transaction);
     state.save_the_folder_views_when_due(now, transaction);
     state.check_folder_presence_when_due(now, transaction);

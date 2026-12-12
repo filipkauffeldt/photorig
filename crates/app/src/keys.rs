@@ -5,7 +5,7 @@ use std::path::Path;
 use photorig_core::{Action, Keymap};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Tx};
 
-use crate::keymap_file::{ChordsByAction, keymap_toml_with, read_keymap_entries};
+use crate::keymap_file::{keymap_toml_with, read_keymap_entries};
 
 pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool {
     match action {
@@ -47,6 +47,7 @@ fn is_text_editing_command(event: &KeyEvent) -> bool {
 
 type Bindings = Vec<(Chord, Action)>;
 type UserChords = Vec<(Action, Vec<Chord>)>;
+type UserSpellings = BTreeMap<Action, Vec<String>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DisplacedDefault {
@@ -57,16 +58,15 @@ pub(crate) struct DisplacedDefault {
 
 pub(crate) struct Keys {
     bindings: Bindings,
+    user_spellings: UserSpellings,
+    defaults: Keymap,
     pub(crate) problems: Vec<String>,
     pub(crate) displaced_defaults: Vec<DisplacedDefault>,
 }
 
 impl Keys {
     pub(crate) fn new(user_toml: Option<&str>) -> Self {
-        let entries = user_toml.map(read_keymap_entries).unwrap_or_default();
-        let mut problems = entries.problems;
-        let user_chords = parse_user_chords(&entries.chords_by_action, &mut problems);
-        Self::with_user_chords(&user_chords, problems)
+        Self::over_defaults(user_toml, Keymap::default_bindings())
     }
 
     pub(crate) fn load(path: Option<&Path>) -> Self {
@@ -98,28 +98,17 @@ impl Keys {
     }
 
     pub(crate) fn rebound(&self, action: Action, chord: Chord) -> Self {
-        let mut bindings: Bindings = self
-            .bindings
-            .iter()
-            .filter(|(other, bound)| {
-                *bound != action && !other.same_keys(&chord, KeyPlatform::current())
-            })
-            .copied()
-            .collect();
-        bindings.push((chord, action));
-        Self::with_user_chords(
-            &user_chords_that_differ_from_defaults(&bindings),
-            Vec::new(),
-        )
+        let holder = self.action_with(chord).filter(|&holder| holder != action);
+        let bindings = bindings_with_chord_moved_to(&self.bindings, action, chord);
+        let mut user_spellings = self.user_spellings.clone();
+        for touched in std::iter::once(action).chain(holder) {
+            user_spellings.insert(touched, spellings_bound_to(&bindings, touched));
+        }
+        Self::from_spellings(user_spellings, self.defaults.clone(), Vec::new())
     }
 
     pub(crate) fn saved_toml(&self, existing_toml: Option<&str>) -> String {
-        let wanted: BTreeMap<Action, Vec<String>> =
-            user_chords_that_differ_from_defaults(&self.bindings)
-                .into_iter()
-                .map(|(action, chords)| (action, chords.iter().map(Chord::to_string).collect()))
-                .collect();
-        keymap_toml_with(existing_toml, &wanted, spell_the_same_keys)
+        keymap_toml_with(existing_toml, &self.user_spellings, spell_the_same_keys)
     }
 
     pub(crate) fn action(&self, event: &KeyEvent, transaction: &Tx) -> Option<Action> {
@@ -129,12 +118,29 @@ impl Keys {
             .map(|(_, action)| *action)
     }
 
-    fn with_user_chords(user_chords: &UserChords, mut problems: Vec<String>) -> Self {
-        let mut bindings = bind_user_chords(user_chords, &mut problems);
-        let displaced_defaults =
-            add_defaults_for_actions_the_user_left_alone(&mut bindings, user_chords, &mut problems);
+    fn over_defaults(user_toml: Option<&str>, defaults: Keymap) -> Self {
+        let entries = user_toml.map(read_keymap_entries).unwrap_or_default();
+        let user_spellings = entries.chords_by_action.into_iter().collect();
+        Self::from_spellings(user_spellings, defaults, entries.problems)
+    }
+
+    fn from_spellings(
+        user_spellings: UserSpellings,
+        defaults: Keymap,
+        mut problems: Vec<String>,
+    ) -> Self {
+        let user_chords = parse_user_chords(&user_spellings, &mut problems);
+        let mut bindings = bind_user_chords(&user_chords, &mut problems);
+        let displaced_defaults = add_defaults_for_actions_the_user_left_alone(
+            &mut bindings,
+            &user_chords,
+            &defaults,
+            &mut problems,
+        );
         Self {
             bindings,
+            user_spellings,
+            defaults,
             problems,
             displaced_defaults,
         }
@@ -148,26 +154,28 @@ fn chords_bound_to(bindings: &Bindings, action: Action) -> impl Iterator<Item = 
         .map(|(chord, _)| *chord)
 }
 
-fn user_chords_that_differ_from_defaults(bindings: &Bindings) -> UserChords {
-    let defaults = Keys::new(None).bindings;
-    let spelled = |bindings: &Bindings, action| -> BTreeSet<String> {
-        chords_bound_to(bindings, action)
-            .map(|chord| chord.to_string())
-            .collect()
-    };
-    let every_action: BTreeSet<Action> = bindings
-        .iter()
-        .chain(&defaults)
-        .map(|(_, action)| *action)
-        .collect();
-    every_action
-        .into_iter()
-        .filter(|&action| spelled(bindings, action) != spelled(&defaults, action))
-        .map(|action| (action, chords_bound_to(bindings, action).collect()))
+fn spellings_bound_to(bindings: &Bindings, action: Action) -> Vec<String> {
+    chords_bound_to(bindings, action)
+        .map(|chord| chord.to_string())
         .collect()
 }
 
+fn bindings_with_chord_moved_to(bindings: &Bindings, action: Action, chord: Chord) -> Bindings {
+    let mut moved: Bindings = bindings
+        .iter()
+        .filter(|(other, bound)| {
+            *bound != action && !other.same_keys(&chord, KeyPlatform::current())
+        })
+        .copied()
+        .collect();
+    moved.push((chord, action));
+    moved
+}
+
 fn spell_the_same_keys(left: &[String], right: &[String]) -> bool {
+    if left == right {
+        return true;
+    }
     let parse_all = |spellings: &[String]| -> Option<Vec<Chord>> {
         spellings
             .iter()
@@ -187,9 +195,9 @@ fn spell_the_same_keys(left: &[String], right: &[String]) -> bool {
     covers(&left, &right) && covers(&right, &left)
 }
 
-fn parse_user_chords(chords_by_action: &ChordsByAction, problems: &mut Vec<String>) -> UserChords {
+fn parse_user_chords(user_spellings: &UserSpellings, problems: &mut Vec<String>) -> UserChords {
     let mut user_chords = UserChords::new();
-    for (action, spellings) in chords_by_action {
+    for (action, spellings) in user_spellings {
         let chords: Result<Vec<Chord>, _> = spellings
             .iter()
             .map(|spelling| Chord::parse(spelling))
@@ -222,15 +230,16 @@ fn bind_user_chords(user_chords: &UserChords, problems: &mut Vec<String>) -> Bin
 fn add_defaults_for_actions_the_user_left_alone(
     bindings: &mut Bindings,
     user_chords: &UserChords,
+    defaults: &Keymap,
     problems: &mut Vec<String>,
 ) -> Vec<DisplacedDefault> {
     let user_actions: BTreeSet<Action> = user_chords.iter().map(|(action, _)| *action).collect();
     let mut displaced = Vec::new();
-    for (text, action) in Keymap::default_bindings().bindings {
+    for (text, &action) in &defaults.bindings {
         if user_actions.contains(&action) {
             continue;
         }
-        let Some(chord) = parse_chord(&text, problems) else {
+        let Some(chord) = parse_chord(text, problems) else {
             continue;
         };
         match action_bound_to(bindings, &chord) {
@@ -388,6 +397,126 @@ mod tests {
             rebound.saved_toml(Some(existing)),
             "# synced\n[actions]\nteleport = [\"x\"]\nrate5 = [\"Q\"]   # mine\nrate4 = [\"y\"]\n"
         );
+    }
+
+    fn defaults_after_an_update(change: impl FnOnce(&mut Keymap)) -> Keymap {
+        let mut defaults = Keymap::default_bindings();
+        change(&mut defaults);
+        defaults
+    }
+
+    fn after_update(user_toml: &str, defaults: Keymap) -> Keys {
+        Keys::over_defaults(Some(user_toml), defaults)
+    }
+
+    #[test]
+    fn your_binding_survives_an_update_that_moves_the_actions_default() {
+        let update = defaults_after_an_update(|defaults| {
+            defaults.unbind("t");
+            defaults.bind("y", Action::ToggleTag);
+        });
+
+        let keys = after_update("[actions]\ntoggle_tag = [\"p\"]\n", update);
+
+        assert_eq!(type_text(&keys, "p"), Some(Action::ToggleTag));
+        assert_eq!(type_text(&keys, "y"), None);
+        assert_eq!(type_text(&keys, "t"), None);
+    }
+
+    #[test]
+    fn an_action_you_left_alone_follows_its_new_default() {
+        let update = defaults_after_an_update(|defaults| {
+            defaults.unbind("5");
+            defaults.bind("6", Action::Rate5);
+        });
+
+        let keys = after_update("[actions]\ntoggle_tag = [\"p\"]\n", update);
+
+        assert_eq!(type_text(&keys, "6"), Some(Action::Rate5));
+        assert_eq!(type_text(&keys, "5"), None);
+    }
+
+    #[test]
+    fn a_new_default_on_a_key_you_use_leaves_your_binding_and_reports_the_new_action() {
+        let update = defaults_after_an_update(|defaults| {
+            defaults.bind("q", Action::ZoomFit);
+        });
+
+        let keys = after_update("[actions]\nrate5 = [\"q\"]\n", update);
+
+        assert_eq!(type_text(&keys, "q"), Some(Action::Rate5));
+        assert_eq!(keys.problems, Vec::<String>::new());
+        assert_eq!(
+            keys.displaced_defaults,
+            [DisplacedDefault {
+                action: Action::ZoomFit,
+                chord: Chord::parse("q").unwrap(),
+                holder: Action::Rate5,
+            }]
+        );
+    }
+
+    #[test]
+    fn an_action_you_unbound_stays_unbound_when_its_default_changes() {
+        let update = defaults_after_an_update(|defaults| {
+            defaults.unbind("f1");
+            defaults.unbind("shift+/");
+            defaults.bind("f3", Action::ShowShortcuts);
+        });
+
+        let keys = after_update("[actions]\nshow_shortcuts = []\n", update);
+
+        assert_eq!(keys.chords_of(Action::ShowShortcuts).count(), 0);
+    }
+
+    #[test]
+    fn a_binding_that_matches_a_later_default_stays_yours_through_the_next_change() {
+        let file = "[actions]\ntoggle_tag = [\"y\"]\n";
+        let default_becomes_y = defaults_after_an_update(|defaults| {
+            defaults.unbind("t");
+            defaults.bind("y", Action::ToggleTag);
+        });
+        let default_becomes_x = defaults_after_an_update(|defaults| {
+            defaults.unbind("t");
+            defaults.bind("x", Action::ToggleTag);
+        });
+
+        let saved = after_update(file, default_becomes_y)
+            .rebound(Action::Rate4, Chord::parse("q").unwrap())
+            .saved_toml(Some(file));
+        let keys = after_update(&saved, default_becomes_x);
+
+        assert_eq!(saved, "[actions]\ntoggle_tag = [\"y\"]\nrate4 = [\"q\"]\n");
+        assert_eq!(type_text(&keys, "y"), Some(Action::ToggleTag));
+        assert_eq!(type_text(&keys, "x"), None);
+    }
+
+    #[test]
+    fn a_rebinding_leaves_lines_it_did_not_touch_even_broken_ones() {
+        let existing = "\
+# synced from my dotfiles
+[actions]
+rate5 = [\"nonsense+q\"]
+toggle_tag = [\"x\"]  # tag on the left hand
+zoom_fit = [\"x\"]
+teleport = [\"k\"]
+";
+        let keys = Keys::new(Some(existing));
+
+        let saved = keys
+            .rebound(Action::Rate4, Chord::parse("y").unwrap())
+            .saved_toml(Some(existing));
+
+        assert_eq!(saved, format!("{existing}rate4 = [\"y\"]\n"));
+    }
+
+    #[test]
+    fn reset_removes_your_actions_but_keeps_comments_and_unknown_ones() {
+        let existing = "# mine\n[actions]\ntoggle_tag = [\"p\"]\nteleport = [\"k\"]\n";
+
+        let saved = Keys::new(None).saved_toml(Some(existing));
+
+        assert_eq!(saved, "# mine\n[actions]\nteleport = [\"k\"]\n");
     }
 
     #[test]

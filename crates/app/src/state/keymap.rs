@@ -1,10 +1,10 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use photorig_core::Action;
 use rune::{Chord, Tx};
 
 use super::State;
-use super::overlay::Capture;
+use super::overlay::{Capture, Overlay};
 use crate::keys::Keys;
 
 const SECONDS_BETWEEN_KEYMAP_CHECKS: f64 = 1.0;
@@ -13,6 +13,7 @@ const SECONDS_BETWEEN_KEYMAP_CHECKS: f64 = 1.0;
 pub(crate) struct KeymapFileWatch {
     modified_at: Option<SystemTime>,
     next_check_at: f64,
+    wake_is_pending: bool,
 }
 
 impl State {
@@ -47,11 +48,29 @@ impl State {
         self.keymap_file_watch.modified_at = self.config.keymap_modified_at();
     }
 
-    pub(crate) fn reload_the_keymap_when_its_file_changed(&mut self, now: f64) -> bool {
+    pub(crate) fn reload_the_keymap_while_settings_are_open(
+        &mut self,
+        now: f64,
+        transaction: &mut Tx,
+    ) -> bool {
+        if self.overlay != Overlay::Settings {
+            self.keymap_file_watch.next_check_at = 0.0;
+            return false;
+        }
         if now < self.keymap_file_watch.next_check_at {
+            self.wake_for_the_next_keymap_check(
+                self.keymap_file_watch.next_check_at - now,
+                transaction,
+            );
             return false;
         }
         self.keymap_file_watch.next_check_at = now + SECONDS_BETWEEN_KEYMAP_CHECKS;
+        self.keymap_file_watch.wake_is_pending = false;
+        self.wake_for_the_next_keymap_check(SECONDS_BETWEEN_KEYMAP_CHECKS, transaction);
+        self.reload_the_keymap_if_its_file_changed()
+    }
+
+    fn reload_the_keymap_if_its_file_changed(&mut self) -> bool {
         let modified_at = self.config.keymap_modified_at();
         if modified_at == self.keymap_file_watch.modified_at {
             return false;
@@ -61,6 +80,14 @@ impl State {
         self.keymap_problems = self.keys.problems.clone();
         self.show_notice("Reloaded keyboard shortcuts".into());
         true
+    }
+
+    fn wake_for_the_next_keymap_check(&mut self, wait: f64, transaction: &mut Tx) {
+        if self.keymap_file_watch.wake_is_pending {
+            return;
+        }
+        self.keymap_file_watch.wake_is_pending = true;
+        transaction.wake_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 
     fn save_keymap(&mut self) {
