@@ -12,6 +12,21 @@ pub enum MetaError {
     NotJpeg { path: String },
     #[error("damaged JPEG: {0}")]
     JpegCorrupt(String),
+    #[error(
+        "the XMP packet is {packet_bytes} bytes, more than the {limit_bytes} bytes a JPEG can hold in one standard XMP segment"
+    )]
+    XmpPacketTooLargeForJpeg {
+        packet_bytes: usize,
+        limit_bytes: usize,
+    },
+    #[error(
+        "a JPEG segment ({marker:#04x}) of {payload_bytes} bytes is more than the {limit_bytes} bytes the format allows"
+    )]
+    JpegSegmentTooLarge {
+        marker: u8,
+        payload_bytes: usize,
+        limit_bytes: usize,
+    },
     #[error("damaged IPTC-IIM block: {0}")]
     IimCorrupt(String),
     #[error("invalid date created {text:?}: expected an ISO 8601 date or date-time")]

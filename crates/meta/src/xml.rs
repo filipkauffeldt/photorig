@@ -55,6 +55,26 @@ impl XmlElement {
         self
     }
 
+    pub fn without_indentation(&self) -> XmlElement {
+        let has_child_elements = self
+            .content
+            .iter()
+            .any(|item| matches!(item, XmlContent::Element(_)));
+        let content = self
+            .content
+            .iter()
+            .filter(|item| !(has_child_elements && is_blank_text(item)))
+            .map(|item| match item {
+                XmlContent::Element(child) => XmlContent::Element(child.without_indentation()),
+                XmlContent::Text(text) => XmlContent::Text(text.clone()),
+            })
+            .collect();
+        XmlElement {
+            content,
+            ..self.clone()
+        }
+    }
+
     pub fn with_child(mut self, child: XmlElement) -> Self {
         self.content.push(XmlContent::Element(child));
         self
@@ -285,6 +305,10 @@ fn split_qualified_name(raw: &str) -> (String, String) {
         Some((prefix, local)) => (prefix.to_owned(), local.to_owned()),
         None => (String::new(), raw.to_owned()),
     }
+}
+
+fn is_blank_text(item: &XmlContent) -> bool {
+    matches!(item, XmlContent::Text(text) if text.trim().is_empty())
 }
 
 pub fn serialize_document(root: &XmlElement) -> String {

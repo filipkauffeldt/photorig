@@ -1,16 +1,23 @@
+use std::borrow::Cow;
 use std::io::{Read, Write};
 
 use crate::error::{MetaError, Result};
 use crate::iim::{ImageResource, PHOTOSHOP_SIGNATURE};
+use crate::xmp::{parse_xmp, serialize_packet};
 
 pub const XMP_APP1_SIGNATURE: &[u8] = b"http://ns.adobe.com/xap/1.0/\x00";
 const SOI_MARKER: u8 = 0xd8;
 const EOI_MARKER: u8 = 0xd9;
 const SOS_MARKER: u8 = 0xda;
+const APP0_MARKER: u8 = 0xe0;
 const APP1_MARKER: u8 = 0xe1;
 const APP13_MARKER: u8 = 0xed;
 const IPTC_RESOURCE_ID: u16 = 0x0404;
 const IPTC_DIGEST_RESOURCE_ID: u16 = 0x0425;
+const EXIF_APP1_SIGNATURE: &[u8] = b"Exif\x00\x00";
+const MAX_SEGMENT_PAYLOAD_BYTES: usize = u16::MAX as usize - 2;
+const MAX_XMP_PACKET_BYTES: usize = MAX_SEGMENT_PAYLOAD_BYTES - XMP_APP1_SIGNATURE.len();
+const MAX_IRB_BYTES_PER_APP13: usize = (MAX_SEGMENT_PAYLOAD_BYTES - PHOTOSHOP_SIGNATURE.len()) & !1;
 const READ_CHUNK: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,12 +47,13 @@ impl JpegSegments {
     }
 
     pub fn photoshop_resources(&self) -> Result<Vec<ImageResource>> {
-        let mut resources = Vec::new();
-        for segment in self.segments.iter().filter(|segment| is_app13(segment)) {
-            let after_signature = &segment.payload[PHOTOSHOP_SIGNATURE.len()..];
-            resources.extend(crate::iim::parse_irb(after_signature)?);
-        }
-        Ok(resources)
+        let joined_resource_blocks: Vec<u8> = self
+            .segments
+            .iter()
+            .filter(|segment| is_app13(segment))
+            .flat_map(|segment| segment.payload[PHOTOSHOP_SIGNATURE.len()..].iter().copied())
+            .collect();
+        crate::iim::parse_irb(&joined_resource_blocks)
     }
 }
 
@@ -82,41 +90,14 @@ pub fn embed_metadata<R: Read, W: Write>(
     embed: &JpegMetadataEmbed,
 ) -> Result<u64> {
     let header = read_jpeg_segments(&mut source)?;
-    let preserved_resources = preserved_photoshop_resources(&header)?;
-    let mut new_resources = vec![crate::iim::iim_resource(&embed.iim_block)];
-    new_resources.extend(preserved_resources);
-    let new_segments = vec![
-        JpegSegment {
-            marker: APP1_MARKER,
-            payload: xmp_app1_payload(&embed.xmp_packet),
-        },
-        JpegSegment {
-            marker: APP13_MARKER,
-            payload: crate::iim::app13_payload(&new_resources),
-        },
-    ];
+    let xmp_segment = xmp_segment_for(&embed.xmp_packet)?;
+    let photoshop_segments = photoshop_segments_for(&header, &embed.iim_block)?;
+    let segments_in_file_order =
+        place_metadata_segments(&header.segments, &xmp_segment, &photoshop_segments);
     let mut sink = CountingSink::new(sink);
     sink.write_all(&[0xff, SOI_MARKER])?;
-    let insertion_index = header
-        .segments
-        .iter()
-        .position(|segment| is_xmp_app1(segment) || is_app13(segment))
-        .unwrap_or(0);
-    for (index, segment) in header.segments.iter().enumerate() {
-        if index == insertion_index {
-            for new_segment in &new_segments {
-                write_segment(&mut sink, new_segment)?;
-            }
-        }
-        if is_xmp_app1(segment) || is_app13(segment) {
-            continue;
-        }
+    for segment in segments_in_file_order {
         write_segment(&mut sink, segment)?;
-    }
-    if insertion_index == header.segments.len() {
-        for new_segment in &new_segments {
-            write_segment(&mut sink, new_segment)?;
-        }
     }
     if header.ended_at_eoi {
         sink.write_all(&[0xff, EOI_MARKER])?;
@@ -127,6 +108,117 @@ pub fn embed_metadata<R: Read, W: Write>(
     Ok(bytes_written)
 }
 
+fn xmp_segment_for(xmp_packet: &[u8]) -> Result<JpegSegment> {
+    let packet_that_fits = xmp_packet_that_fits_one_segment(xmp_packet)?;
+    let mut payload = XMP_APP1_SIGNATURE.to_vec();
+    payload.extend_from_slice(&packet_that_fits);
+    Ok(JpegSegment {
+        marker: APP1_MARKER,
+        payload,
+    })
+}
+
+fn xmp_packet_that_fits_one_segment(xmp_packet: &[u8]) -> Result<Cow<'_, [u8]>> {
+    if xmp_packet.len() <= MAX_XMP_PACKET_BYTES {
+        return Ok(Cow::Borrowed(xmp_packet));
+    }
+    let too_large = || MetaError::XmpPacketTooLargeForJpeg {
+        packet_bytes: xmp_packet.len(),
+        limit_bytes: MAX_XMP_PACKET_BYTES,
+    };
+    let text = std::str::from_utf8(xmp_packet).map_err(|_| too_large())?;
+    let document = parse_xmp(text).map_err(|_| too_large())?;
+    let compact = serialize_packet(&document.without_indentation()).into_bytes();
+    match compact.len() <= MAX_XMP_PACKET_BYTES {
+        true => Ok(Cow::Owned(compact)),
+        false => Err(MetaError::XmpPacketTooLargeForJpeg {
+            packet_bytes: compact.len(),
+            limit_bytes: MAX_XMP_PACKET_BYTES,
+        }),
+    }
+}
+
+fn photoshop_segments_for(header: &JpegSegments, iim_block: &[u8]) -> Result<Vec<JpegSegment>> {
+    let mut resources = vec![crate::iim::iim_resource(iim_block)];
+    resources.extend(preserved_photoshop_resources(header)?);
+    Ok(split_into_app13_segments(&resources))
+}
+
+fn split_into_app13_segments(resources: &[ImageResource]) -> Vec<JpegSegment> {
+    let mut blocks: Vec<Vec<u8>> = Vec::new();
+    let mut current_block: Vec<u8> = Vec::new();
+    for resource in resources {
+        let encoded = crate::iim::encode_irb(std::slice::from_ref(resource));
+        let starts_a_new_block = current_block.len() + encoded.len() > MAX_IRB_BYTES_PER_APP13;
+        if starts_a_new_block && !current_block.is_empty() {
+            blocks.push(std::mem::take(&mut current_block));
+        }
+        let mut pieces = encoded.chunks(MAX_IRB_BYTES_PER_APP13).peekable();
+        while let Some(piece) = pieces.next() {
+            current_block.extend_from_slice(piece);
+            if pieces.peek().is_some() {
+                blocks.push(std::mem::take(&mut current_block));
+            }
+        }
+    }
+    if !current_block.is_empty() {
+        blocks.push(current_block);
+    }
+    blocks.into_iter().map(app13_segment_around).collect()
+}
+
+fn app13_segment_around(resource_block: Vec<u8>) -> JpegSegment {
+    let mut payload = PHOTOSHOP_SIGNATURE.to_vec();
+    payload.extend(resource_block);
+    JpegSegment {
+        marker: APP13_MARKER,
+        payload,
+    }
+}
+
+fn place_metadata_segments<'a>(
+    existing: &'a [JpegSegment],
+    xmp_segment: &'a JpegSegment,
+    photoshop_segments: &'a [JpegSegment],
+) -> Vec<&'a JpegSegment> {
+    let (xmp_anchor, photoshop_anchor) = metadata_anchors(existing);
+    let mut placed = Vec::with_capacity(existing.len() + 1 + photoshop_segments.len());
+    for index in 0..=existing.len() {
+        if index == xmp_anchor {
+            placed.push(xmp_segment);
+        }
+        if index == photoshop_anchor {
+            placed.extend(photoshop_segments);
+        }
+        match existing.get(index) {
+            Some(segment) if !is_xmp_app1(segment) && !is_app13(segment) => placed.push(segment),
+            _ => {}
+        }
+    }
+    placed
+}
+
+fn metadata_anchors(existing: &[JpegSegment]) -> (usize, usize) {
+    let xmp_position = existing.iter().position(is_xmp_app1);
+    let photoshop_position = existing.iter().position(is_app13);
+    match (xmp_position, photoshop_position) {
+        (Some(xmp), Some(photoshop)) => (xmp, photoshop),
+        (Some(xmp), None) => (xmp, xmp),
+        (None, Some(photoshop)) => (photoshop, photoshop),
+        (None, None) => {
+            let after_camera_headers = count_leading_jfif_and_exif_segments(existing);
+            (after_camera_headers, after_camera_headers)
+        }
+    }
+}
+
+fn count_leading_jfif_and_exif_segments(segments: &[JpegSegment]) -> usize {
+    segments
+        .iter()
+        .take_while(|segment| is_jfif_app0(segment) || is_exif_app1(segment))
+        .count()
+}
+
 fn preserved_photoshop_resources(header: &JpegSegments) -> Result<Vec<ImageResource>> {
     Ok(header
         .photoshop_resources()?
@@ -135,12 +227,6 @@ fn preserved_photoshop_resources(header: &JpegSegments) -> Result<Vec<ImageResou
             resource.id != IPTC_RESOURCE_ID && resource.id != IPTC_DIGEST_RESOURCE_ID
         })
         .collect())
-}
-
-fn xmp_app1_payload(xmp_packet: &[u8]) -> Vec<u8> {
-    let mut payload = XMP_APP1_SIGNATURE.to_vec();
-    payload.extend_from_slice(xmp_packet);
-    payload
 }
 
 fn read_marker<R: Read>(source: &mut R) -> Result<u8> {
@@ -184,11 +270,22 @@ fn is_standalone_marker(marker: u8) -> bool {
 }
 
 fn write_segment<W: Write>(sink: &mut CountingSink<W>, segment: &JpegSegment) -> Result<()> {
+    let length = segment_length_field(segment)?;
     sink.write_all(&[0xff, segment.marker])?;
-    let length = (segment.payload.len() + 2) as u16;
     sink.write_all(&length.to_be_bytes())?;
     sink.write_all(&segment.payload)?;
     Ok(())
+}
+
+fn segment_length_field(segment: &JpegSegment) -> Result<u16> {
+    match segment.payload.len() <= MAX_SEGMENT_PAYLOAD_BYTES {
+        true => Ok((segment.payload.len() + 2) as u16),
+        false => Err(MetaError::JpegSegmentTooLarge {
+            marker: segment.marker,
+            payload_bytes: segment.payload.len(),
+            limit_bytes: MAX_SEGMENT_PAYLOAD_BYTES,
+        }),
+    }
 }
 
 fn stream_remaining<R: Read, W: Write>(source: &mut R, sink: &mut CountingSink<W>) -> Result<()> {
@@ -232,6 +329,14 @@ impl<W: Write> CountingSink<W> {
 
 fn is_xmp_app1(segment: &JpegSegment) -> bool {
     segment.marker == APP1_MARKER && segment.payload.starts_with(XMP_APP1_SIGNATURE)
+}
+
+fn is_jfif_app0(segment: &JpegSegment) -> bool {
+    segment.marker == APP0_MARKER
+}
+
+fn is_exif_app1(segment: &JpegSegment) -> bool {
+    segment.marker == APP1_MARKER && segment.payload.starts_with(EXIF_APP1_SIGNATURE)
 }
 
 fn is_app13(segment: &JpegSegment) -> bool {

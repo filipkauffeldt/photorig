@@ -558,7 +558,10 @@ mod tests {
 
         assert_eq!(shift.after.to_string(), "2026-12-01 18:42:08");
         let written = fs::read(&jpeg_path).unwrap();
-        assert!(written.ends_with(b"2026:12:01 18:42:08\0\xff\xd9"));
+        let segments = jpeg::read_jpeg_segments(&mut &written[..]).unwrap();
+        let exif_segment = &segments.segments[0];
+        assert!(exif_segment.payload.ends_with(b"2026:12:01 18:42:08\0"));
+        assert!(written.ends_with(&[0xff, 0xd9]));
         let metadata = read_photo_metadata(&jpeg_path).unwrap();
         assert_eq!(
             metadata.fields.date_created.as_deref(),
