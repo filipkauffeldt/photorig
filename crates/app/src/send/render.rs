@@ -1,13 +1,16 @@
 use std::path::Path;
 
 use photorig_core::Orientation;
-use photorig_meta::{Crop, PhotoMetadata};
+use photorig_meta::{Crop, PhotoMetadata, read_jpeg_segments};
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
 
 use super::crop_pixels::cut_out;
 use super::error::SendError;
 use super::metadata::embed_in_upright_jpeg;
 use super::options::LOWEST_JPEG_QUALITY;
+use super::source_facts::{
+    SourceFacts, facts_in_jpeg_header, facts_of_raw, largest_embedded_preview,
+};
 use super::watermark::{Watermark, apply_watermark};
 use crate::crop_geometry::crop_rectangle_in_picture;
 use crate::facts::is_jpeg;
@@ -32,46 +35,44 @@ pub(crate) fn render_jpeg(
     spec: &RenderSpec,
     metadata: &PhotoMetadata,
 ) -> Result<Vec<u8>, SendError> {
-    let stored = decode_stored_pixels(source)?;
+    let (stored, source_facts) = decode_stored_pixels(source)?;
     let upright = orient(stored, spec.orientation);
     let cropped = crop_if_asked(upright, spec);
     let sized = shrink_to_long_edge(cropped, spec.long_edge, source)?;
     let marked = watermark_if_asked(sized, spec, source)?;
-    encode_to_fit(source, marked, spec, metadata)
+    encode_to_fit(source, marked, spec, metadata, &source_facts)
 }
 
-fn decode_stored_pixels(source: &Path) -> Result<RgbaImage, SendError> {
+fn decode_stored_pixels(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError> {
     match is_jpeg(source) {
         true => decode_jpeg_file(source),
         false => decode_largest_embedded_jpeg(source),
     }
 }
 
-fn decode_jpeg_file(source: &Path) -> Result<RgbaImage, SendError> {
+fn decode_jpeg_file(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError> {
     let bytes = std::fs::read(source).map_err(|failure| SendError::unreadable(source, failure))?;
-    decode_jpeg(&bytes, None).map_err(|failure| undecodable(source, failure))
+    let pixels =
+        decode_jpeg(&bytes, None).map_err(|failure| SendError::undecodable(source, failure))?;
+    let facts = match read_jpeg_segments(&bytes[..]) {
+        Ok(header) => facts_in_jpeg_header(&header),
+        Err(_) => SourceFacts::default(),
+    };
+    Ok((pixels, facts))
 }
 
-fn decode_largest_embedded_jpeg(source: &Path) -> Result<RgbaImage, SendError> {
-    let mut file = RawFile::open(source).map_err(|failure| undecodable(source, failure))?;
-    let preview = *file
-        .info
-        .full_jpeg()
-        .or(file.info.previews.last())
-        .ok_or_else(|| undecodable(source, "it has no preview"))?;
+fn decode_largest_embedded_jpeg(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError> {
+    let mut file =
+        RawFile::open(source).map_err(|failure| SendError::undecodable(source, failure))?;
+    let preview = largest_embedded_preview(&file.info)
+        .ok_or_else(|| SendError::undecodable(source, "it has no preview"))?;
     let bytes = file
         .read(&preview)
         .map_err(|failure| SendError::unreadable(source, failure))?;
-    preview
+    let pixels = preview
         .decode(&bytes, None)
-        .map_err(|failure| undecodable(source, failure))
-}
-
-fn undecodable(source: &Path, failure: impl std::fmt::Display) -> SendError {
-    SendError::Undecodable {
-        path: source.to_owned(),
-        message: failure.to_string(),
-    }
+        .map_err(|failure| SendError::undecodable(source, failure))?;
+    Ok((pixels, facts_of_raw(source, file.info, Some(&bytes))))
 }
 
 fn crop_if_asked(upright: RgbaImage, spec: &RenderSpec) -> RgbaImage {
@@ -96,9 +97,8 @@ fn shrink_to_long_edge(
     source: &Path,
 ) -> Result<RgbaImage, SendError> {
     match long_edge {
-        Some(long_edge) => {
-            resize_to_fit(image, long_edge).map_err(|failure| undecodable(source, failure))
-        }
+        Some(long_edge) => resize_to_fit(image, long_edge)
+            .map_err(|failure| SendError::undecodable(source, failure)),
         None => Ok(image),
     }
 }
@@ -122,9 +122,11 @@ fn encode_to_fit(
     image: RgbaImage,
     spec: &RenderSpec,
     metadata: &PhotoMetadata,
+    source_facts: &SourceFacts,
 ) -> Result<Vec<u8>, SendError> {
-    let encode =
-        |image: &RgbaImage, quality: u8| encode_with_metadata(source, image, quality, metadata);
+    let encode = |image: &RgbaImage, quality: u8| {
+        encode_with_metadata(source, image, quality, metadata, source_facts)
+    };
     let Some(limit) = spec.size_limit_bytes else {
         return encode(&image, spec.quality);
     };
@@ -178,7 +180,7 @@ fn one_step_smaller(image: RgbaImage, source: &Path, limit: u64) -> Result<RgbaI
             megabytes: limit as f64 / BYTES_PER_MEGABYTE,
         });
     }
-    resize_to_fit(image, smaller_edge).map_err(|failure| undecodable(source, failure))
+    resize_to_fit(image, smaller_edge).map_err(|failure| SendError::undecodable(source, failure))
 }
 
 fn encode_with_metadata(
@@ -186,6 +188,7 @@ fn encode_with_metadata(
     image: &RgbaImage,
     quality: u8,
     metadata: &PhotoMetadata,
+    source_facts: &SourceFacts,
 ) -> Result<Vec<u8>, SendError> {
     let unencodable = |failure: String| SendError::Unencodable {
         path: source.to_owned(),
@@ -193,7 +196,8 @@ fn encode_with_metadata(
     };
     let encoded =
         encode_jpeg(image, quality).map_err(|failure| unencodable(failure.to_string()))?;
-    embed_in_upright_jpeg(&encoded, metadata).map_err(|failure| unencodable(failure.to_string()))
+    embed_in_upright_jpeg(&encoded, metadata, source_facts)
+        .map_err(|failure| unencodable(failure.to_string()))
 }
 
 #[cfg(test)]
