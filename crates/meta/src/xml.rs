@@ -55,6 +55,26 @@ impl XmlElement {
         self
     }
 
+    pub fn without_indentation(&self) -> XmlElement {
+        let has_child_elements = self
+            .content
+            .iter()
+            .any(|item| matches!(item, XmlContent::Element(_)));
+        let content = self
+            .content
+            .iter()
+            .filter(|item| !(has_child_elements && is_blank_text(item)))
+            .map(|item| match item {
+                XmlContent::Element(child) => XmlContent::Element(child.without_indentation()),
+                XmlContent::Text(text) => XmlContent::Text(text.clone()),
+            })
+            .collect();
+        XmlElement {
+            content,
+            ..self.clone()
+        }
+    }
+
     pub fn with_child(mut self, child: XmlElement) -> Self {
         self.content.push(XmlContent::Element(child));
         self
@@ -287,6 +307,10 @@ fn split_qualified_name(raw: &str) -> (String, String) {
     }
 }
 
+fn is_blank_text(item: &XmlContent) -> bool {
+    matches!(item, XmlContent::Text(text) if text.trim().is_empty())
+}
+
 pub fn serialize_document(root: &XmlElement) -> String {
     let mut writer = Writer::new(Vec::new());
     write_element(&mut writer, root);
@@ -437,5 +461,18 @@ mod tests {
     #[test]
     fn rejects_documents_without_a_root_element() {
         assert!(parse_document("<!-- only a comment -->").is_err());
+    }
+
+    #[test]
+    fn dropping_indentation_keeps_text_leaves_and_every_element() {
+        let source = "<a xmlns=\"urn:a\">\n  <b>  </b>\n  <c>text <d/> more</c>\n</a>";
+        let document = parse_document(source).unwrap();
+
+        let compact = serialize_document(&document.without_indentation());
+
+        assert_eq!(
+            compact,
+            "<a xmlns=\"urn:a\"><b>  </b><c>text <d/> more</c></a>"
+        );
     }
 }

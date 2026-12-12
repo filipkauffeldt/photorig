@@ -1,6 +1,6 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::atomic_replace::replace_file_with_bytes;
 use crate::error::{MetaError, Result};
 use crate::paths::is_xmp_path;
 use crate::photomechanic::photomechanic_template_packet;
@@ -37,24 +37,17 @@ pub fn save_template(
         false => template.to_toml(),
     }
     .map_err(unwritable)?;
-    replace_file_contents(path, &contents).map_err(|failure| unwritable(failure.into()))?;
+    replace_file_contents(path, &contents).map_err(unwritable)?;
     Ok(contents)
 }
 
-fn replace_file_contents(path: &Path, contents: &str) -> std::io::Result<()> {
+fn replace_file_contents(path: &Path, contents: &str) -> Result<()> {
     let folder = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
     std::fs::create_dir_all(folder)?;
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let mut partial_name = target.file_name().unwrap_or_default().to_owned();
-    partial_name.push(".part");
-    let partial = target.with_file_name(partial_name);
-    let mut file = std::fs::File::create(&partial)?;
-    file.write_all(contents.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&partial, &target)
+    replace_file_with_bytes(path, contents.as_bytes())
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 
+use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::error::Result;
 use crate::jpeg::{self, JpegMetadataEmbed};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
@@ -151,7 +151,7 @@ fn sidecar_is_as_the_shift_left_it(path: &Path, shift: &CaptureTimeShift) -> boo
 fn restore_sidecar_as_it_was(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
     let sidecar = sidecar_of(path);
     match &shift.sidecar_before {
-        Some(text) => write_bytes_atomically(&sidecar, text.as_bytes()),
+        Some(text) => replace_file_with_bytes(&sidecar, text.as_bytes()),
         None => Ok(fs::remove_file(&sidecar)?),
     }
 }
@@ -190,7 +190,7 @@ fn write_dates_in_sidecar(path: &Path, dates: &StoredCaptureDates) -> Result<()>
         false => new_document(),
     };
     dates.write_to(&mut document);
-    write_bytes_atomically(&sidecar, serialize_packet(&document).as_bytes())
+    replace_file_with_bytes(&sidecar, serialize_packet(&document).as_bytes())
 }
 
 fn remove_the_sidecar_if_blank(path: &Path) -> Result<()> {
@@ -225,13 +225,10 @@ fn write_dates_in_jpeg(
         iim_block: crate::iim::encode_iim_merged(&metadata.fields, &concatenated_iim(&segments)?)?,
     };
     let modified = fs::File::open(path)?.metadata()?.modified()?;
-    let part_path = part_path_for(path);
-    {
-        let mut sink = fs::File::create(&part_path)?;
-        jpeg::embed_metadata(&mut &bytes[..], &mut sink, &embed)?;
-        sink.flush()?;
-    }
-    fs::rename(&part_path, path)?;
+    replace_file_with(path, |part_file| {
+        jpeg::embed_metadata(&mut &bytes[..], part_file, &embed)?;
+        Ok(())
+    })?;
     restore_modified_time(path, modified);
     Ok(())
 }
@@ -412,26 +409,6 @@ fn exif_payload_range(bytes: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-fn part_path_for(path: &Path) -> PathBuf {
-    path.with_file_name(format!(
-        "{}.part",
-        path.file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default()
-    ))
-}
-
-fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    let part_path = part_path_for(path);
-    {
-        let mut sink = fs::File::create(&part_path)?;
-        sink.write_all(bytes)?;
-        sink.flush()?;
-    }
-    fs::rename(&part_path, path)?;
-    Ok(())
-}
-
 fn restore_modified_time(path: &Path, modified: std::time::SystemTime) {
     if let Ok(file) = fs::File::options().write(true).open(path) {
         let _ = file.set_times(
@@ -581,11 +558,36 @@ mod tests {
 
         assert_eq!(shift.after.to_string(), "2026-12-01 18:42:08");
         let written = fs::read(&jpeg_path).unwrap();
-        assert!(written.ends_with(b"2026:12:01 18:42:08\0\xff\xd9"));
+        let segments = jpeg::read_jpeg_segments(&mut &written[..]).unwrap();
+        let exif_segment = &segments.segments[0];
+        assert!(exif_segment.payload.ends_with(b"2026:12:01 18:42:08\0"));
+        assert!(written.ends_with(&[0xff, 0xd9]));
         let metadata = read_photo_metadata(&jpeg_path).unwrap();
         assert_eq!(
             metadata.fields.date_created.as_deref(),
             Some("2026-12-01T18:42:08")
+        );
+    }
+
+    #[test]
+    fn a_jpeg_shift_keeps_the_modified_time_the_file_had() {
+        let folder = tempfile::tempdir().unwrap();
+        let jpeg_path = folder.path().join("photo.jpg");
+        std::fs::write(
+            &jpeg_path,
+            jpeg_with_exif(&sample_tiff_with_capture_time(Endian::Little)),
+        )
+        .unwrap();
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        restore_modified_time(&jpeg_path, long_ago);
+
+        shift_capture_time(&jpeg_path, at("2026-12-01 17:42:08"), 3600)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            fs::metadata(&jpeg_path).unwrap().modified().unwrap(),
+            long_ago
         );
     }
 
