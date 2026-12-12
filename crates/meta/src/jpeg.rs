@@ -376,6 +376,20 @@ pub(crate) mod tests_support {
         jpeg
     }
 
+    pub const JFIF_APP0_PAYLOAD: &[u8] = b"JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00";
+    pub const EXIF_APP1_PAYLOAD: &[u8] = b"Exif\x00\x00II*\x00\x08\x00\x00\x00\x00\x00\x00\x00";
+    pub const SCAN_AND_IMAGE_DATA: &[u8] = &[0x12, 0x34, 0x56, 0x78, 0xff, 0xd9];
+
+    pub fn camera_jpeg_without_metadata() -> Vec<u8> {
+        let mut jpeg = vec![0xff, 0xd8];
+        push_segment(&mut jpeg, 0xe0, JFIF_APP0_PAYLOAD);
+        push_segment(&mut jpeg, 0xe1, EXIF_APP1_PAYLOAD);
+        push_segment(&mut jpeg, 0xdb, &[1, 2, 3, 4, 5]);
+        push_segment(&mut jpeg, 0xda, &[0, 4, 1, 0x3f, 0x00]);
+        jpeg.extend_from_slice(SCAN_AND_IMAGE_DATA);
+        jpeg
+    }
+
     pub fn build_app13(resources: &[ImageResource]) -> Vec<u8> {
         let mut payload = PHOTOSHOP_SIGNATURE.to_vec();
         payload.extend(crate::iim::encode_irb(resources));
@@ -405,6 +419,10 @@ pub(crate) mod tests_support {
         stripped
     }
 }
+
+#[cfg(test)]
+#[path = "jpeg_safety_tests.rs"]
+mod safety_tests;
 
 #[cfg(test)]
 mod tests {
