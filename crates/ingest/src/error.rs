@@ -17,6 +17,8 @@ pub enum IngestError {
     VerificationFailed(PathBuf),
     #[error("{} appeared while it was being written", .0.display())]
     NameTakenMeanwhile(PathBuf),
+    #[error("{} is still being deleted by another program", .0.display())]
+    StillBeingDeleted(PathBuf),
     #[error("no free file name for {0}")]
     NoFreeName(String),
     #[error("destination {} is on the card at {}", destination.display(), card.display())]

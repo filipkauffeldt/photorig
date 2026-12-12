@@ -14,7 +14,9 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::IngestError;
 use crate::claim::StemState;
+use crate::delete_pending::{ProbeFailure, inspect_name};
 use crate::listing::RAW_EXTENSIONS;
+use crate::name_probe::{length_of, open_for_reading};
 
 const HASHING_CHUNK_BYTES: usize = 4 << 20;
 pub(crate) const SIDECAR_EXTENSION: &str = "xmp";
@@ -344,23 +346,31 @@ fn has_related_file(directory: &Path, stem: &str) -> Result<bool, IngestError> {
 }
 
 fn inspect_path(path: &Path, content: Content) -> Result<StemState, IngestError> {
-    let length = match fs::metadata(path) {
-        Ok(metadata) => metadata.len(),
-        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(StemState::Vacant),
-        Err(failure) => return Err(name_inspection_failure(path)(failure)),
+    inspect_name(path, || inspect_path_once(path, content))
+}
+
+fn inspect_path_once(path: &Path, content: Content) -> Result<StemState, ProbeFailure> {
+    let length = match length_of(path) {
+        Ok(length) => length,
+        Err(failure) if failure.is_not_found() => return Ok(StemState::Vacant),
+        Err(failure) => return Err(failure),
     };
     if length != content.length {
         return Ok(StemState::Occupied);
     }
-    let hash = match File::open(path).and_then(hash_to_end) {
+    let hash = match open_for_reading(path).and_then(hash_whole_file) {
         Ok(hash) => hash,
-        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(StemState::Vacant),
-        Err(failure) => return Err(name_inspection_failure(path)(failure)),
+        Err(failure) if failure.is_not_found() => return Ok(StemState::Vacant),
+        Err(failure) => return Err(failure),
     };
     Ok(match hash == content.hash {
         true => StemState::HoldsSameContent,
         false => StemState::Occupied,
     })
+}
+
+fn hash_whole_file(file: File) -> Result<u64, ProbeFailure> {
+    hash_to_end(file).map_err(ProbeFailure::without_status)
 }
 
 fn is_still_to_publish(final_path: &Path, content: Content) -> Result<bool, IngestError> {
@@ -441,17 +451,12 @@ fn write_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
     move |source| IngestError::WriteDestination { path, source }
 }
 
-fn name_inspection_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
-    let path = path.to_owned();
-    move |source| match (cfg!(windows), source.kind()) {
-        // Windows answers "access denied" for a file another session deleted while a handle was still open.
-        (true, io::ErrorKind::PermissionDenied) => IngestError::NameTakenMeanwhile(path),
-        _ => IngestError::WriteDestination { path, source },
-    }
-}
-
 fn exists(path: &Path) -> Result<bool, IngestError> {
-    path.try_exists().map_err(name_inspection_failure(path))
+    inspect_name(path, || match length_of(path) {
+        Ok(_) => Ok(true),
+        Err(failure) if failure.is_not_found() => Ok(false),
+        Err(failure) => Err(failure),
+    })
 }
 
 fn hash_to_end(mut reader: impl Read) -> io::Result<u64> {
@@ -648,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_vanishes_while_being_inspected_is_never_a_hard_failure() {
+    fn a_name_that_vanishes_while_being_inspected_is_not_a_failure() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("shot.NEF");
         let content = Content {
@@ -656,21 +661,69 @@ mod tests {
             hash: xxh3_64(b"new"),
         };
         let stop = AtomicBool::new(false);
-        let hard_failures = thread::scope(|scope| {
+        let failures = thread::scope(|scope| {
             scope.spawn(|| {
                 while !stop.load(Ordering::Relaxed) {
                     let _ = fs::write(&path, b"old");
                     let _ = fs::remove_file(&path);
                 }
             });
-            let hard_failures: Vec<IngestError> = (0..20_000)
+            let failures: Vec<IngestError> = (0..20_000)
                 .filter_map(|_| inspect_path(&path, content).err())
-                .filter(|failure| !matches!(failure, IngestError::NameTakenMeanwhile(_)))
                 .collect();
             stop.store(true, Ordering::Relaxed);
-            hard_failures
+            failures
         });
-        assert!(hard_failures.is_empty(), "{hard_failures:?}");
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_destination_file_is_reported_as_the_real_access_error_at_once() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("day");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("shot.NEF"), b"old").unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        let can_still_read = fs::metadata(folder.join("shot.NEF")).is_ok();
+
+        let roots = [root.path().to_owned()];
+        let inspected = inspect_stem(&roots, Path::new("day"), "shot", &[output(b"new")]);
+
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        if can_still_read {
+            return;
+        }
+        let Err(IngestError::WriteDestination { path, source }) = inspected else {
+            panic!("expected the real access error, got {inspected:?}");
+        };
+        assert!(path.starts_with(&folder));
+        assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_name_being_deleted_for_a_long_time_is_a_free_name_once_it_is_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("shot.NEF");
+        fs::write(&path, b"old").unwrap();
+        let held = crate::name_probe::windows::mark_for_deletion_while_held_open(&path);
+        let content = Content {
+            length: 3,
+            hash: xxh3_64(b"new"),
+        };
+
+        let state = thread::scope(|scope| {
+            scope.spawn(move || {
+                thread::sleep(std::time::Duration::from_millis(600));
+                drop(held);
+            });
+            inspect_path(&path, content)
+        });
+
+        assert_eq!(state.unwrap(), StemState::Vacant);
     }
 
     #[test]
