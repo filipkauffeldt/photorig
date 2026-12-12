@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
 
 use crate::IngestError;
 use crate::copy::CopyContext;
@@ -8,6 +10,7 @@ use crate::ledger::FileKey;
 
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
 const MAX_NAME_TAKEN_RETRIES: u32 = 100;
+const LONGEST_PAUSE_BEFORE_RETRY_MILLIS: u64 = 10;
 
 #[derive(Debug, Default)]
 pub(crate) struct ReservedStems(Mutex<HashSet<String>>);
@@ -58,10 +61,16 @@ pub(crate) fn retry_while_name_is_taken<T>(
         match claim_and_publish() {
             Err(IngestError::NameTakenMeanwhile(_)) if retries < MAX_NAME_TAKEN_RETRIES => {
                 retries += 1;
+                pause_before_retry(retries);
             }
             outcome => return outcome,
         }
     }
+}
+
+fn pause_before_retry(retries: u32) {
+    let pause_millis = u64::from(retries).min(LONGEST_PAUSE_BEFORE_RETRY_MILLIS);
+    thread::sleep(Duration::from_millis(pause_millis));
 }
 
 pub(crate) fn claim_free_stem<T>(
