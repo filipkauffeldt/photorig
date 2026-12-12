@@ -1,7 +1,6 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use russh::keys::ssh_key::known_hosts::{Entry, HostPatterns, KnownHosts as ParsedKnownHosts};
 use russh::keys::ssh_key::{HashAlg, PublicKey};
@@ -9,8 +8,6 @@ use russh::keys::ssh_key::{HashAlg, PublicKey};
 use crate::{Result, TransferError};
 
 const STANDARD_SSH_PORT: u16 = 22;
-
-static STORE_WRITES: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 pub fn path_in_config_directory() -> Option<PathBuf> {
     dirs::config_dir().map(|config_directory| config_directory.join("photorig").join("known_hosts"))
@@ -30,8 +27,12 @@ pub fn fingerprint_of(key: &PublicKey) -> String {
 
 pub fn remembered_keys(store: &Path, host: &str, port: u16) -> Result<Vec<PublicKey>> {
     let text = read_store_or_empty(store)?;
+    keys_remembered_in(&text, store, host, port)
+}
+
+fn keys_remembered_in(text: &str, store: &Path, host: &str, port: u16) -> Result<Vec<PublicKey>> {
     let mut keys = Vec::new();
-    for parsed in ParsedKnownHosts::new(&text) {
+    for parsed in ParsedKnownHosts::new(text) {
         let entry = parsed.map_err(|failure| invalid_store(store, failure))?;
         if entry_matches_host(&entry, host, port) {
             keys.push(entry.public_key().clone());
@@ -41,8 +42,27 @@ pub fn remembered_keys(store: &Path, host: &str, port: u16) -> Result<Vec<Public
 }
 
 pub fn remember_host_key(store: &Path, host: &str, port: u16, key: &PublicKey) -> Result<()> {
-    let _write_guard = lock_store_writes()?;
-    append_host_key(store, host, port, key)
+    let _write_lock = lock_store_writes(store)?;
+    let text = read_store_or_empty(store)?;
+    let remembered = keys_remembered_in(&text, store, host, port)?;
+    match remembered.first() {
+        None => write_store_atomically(
+            store,
+            &with_host_key_appended(store, &text, host, port, key)?,
+        ),
+        Some(_) if holds_exactly(&remembered, key) => Ok(()),
+        Some(other_key) => Err(TransferError::OtherHostKeyRemembered {
+            host: host.to_owned(),
+            remembered_fingerprint: fingerprint_of(other_key),
+            presented_fingerprint: fingerprint_of(key),
+        }),
+    }
+}
+
+fn holds_exactly(remembered: &[PublicKey], key: &PublicKey) -> bool {
+    remembered
+        .iter()
+        .any(|remembered_key| remembered_key.key_data() == key.key_data())
 }
 
 pub fn trusted_fingerprint(store: Option<&Path>, host: &str, port: u16) -> Result<Option<String>> {
@@ -83,34 +103,44 @@ fn store_or_default(store: Option<&Path>) -> Result<PathBuf> {
 }
 
 pub fn forget_host(store: &Path, host: &str, port: u16) -> Result<bool> {
-    let _write_guard = lock_store_writes()?;
-    remove_entries_for(store, host, port)
+    let _write_lock = lock_store_writes(store)?;
+    let text = read_store_or_empty(store)?;
+    let Some(without_host) = without_entries_for(&text, host, port) else {
+        return Ok(false);
+    };
+    write_store_atomically(store, &without_host)?;
+    Ok(true)
 }
 
 pub fn replace_host_key(store: &Path, host: &str, port: u16, key: &PublicKey) -> Result<()> {
-    let _write_guard = lock_store_writes()?;
-    remove_entries_for(store, host, port)?;
-    append_host_key(store, host, port, key)
+    let _write_lock = lock_store_writes(store)?;
+    let text = read_store_or_empty(store)?;
+    let without_host = without_entries_for(&text, host, port).unwrap_or(text);
+    write_store_atomically(
+        store,
+        &with_host_key_appended(store, &without_host, host, port, key)?,
+    )
 }
 
-fn append_host_key(store: &Path, host: &str, port: u16, key: &PublicKey) -> Result<()> {
-    if let Some(parent) = store.parent() {
-        fs::create_dir_all(parent)?;
-    }
+fn with_host_key_appended(
+    store: &Path,
+    text: &str,
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+) -> Result<String> {
     let key_line = key
         .to_openssh()
-        .map_err(|failure| unwritable(store, failure.to_string()))?;
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(store)
-        .map_err(|failure| unwritable(store, failure.to_string()))?;
-    writeln!(file, "{} {}", host_entry_name(host, port), key_line)
-        .map_err(|failure| unwritable(store, failure.to_string()))
+        .map_err(|failure| invalid_store(store, failure))?;
+    let mut appended = text.to_owned();
+    if !appended.is_empty() && !appended.ends_with('\n') {
+        appended.push('\n');
+    }
+    appended.push_str(&format!("{} {}\n", host_entry_name(host, port), key_line));
+    Ok(appended)
 }
 
-fn remove_entries_for(store: &Path, host: &str, port: u16) -> Result<bool> {
-    let text = read_store_or_empty(store)?;
+fn without_entries_for(text: &str, host: &str, port: u16) -> Option<String> {
     let mut kept_lines = Vec::new();
     let mut removed_any = false;
     for line in text.lines() {
@@ -121,18 +151,32 @@ fn remove_entries_for(store: &Path, host: &str, port: u16) -> Result<bool> {
         if removed {
             removed_any = true;
         } else {
-            kept_lines.push(line.to_owned());
+            kept_lines.push(line);
         }
     }
     if !removed_any {
-        return Ok(false);
+        return None;
     }
     let mut rewritten = kept_lines.join("\n");
     if !rewritten.is_empty() {
         rewritten.push('\n');
     }
-    fs::write(store, rewritten).map_err(|failure| unwritable(store, failure.to_string()))?;
-    Ok(true)
+    Some(rewritten)
+}
+
+fn write_store_atomically(store: &Path, text: &str) -> Result<()> {
+    let staged = store.with_added_extension("tmp");
+    let staged_and_renamed = stage_synced(&staged, text).and_then(|()| fs::rename(&staged, store));
+    staged_and_renamed.map_err(|failure| {
+        let _ = fs::remove_file(&staged);
+        unwritable(store, failure)
+    })
+}
+
+fn stage_synced(staged: &Path, text: &str) -> std::io::Result<()> {
+    let mut file = File::create(staged)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 fn read_store_or_empty(store: &Path) -> Result<String> {
@@ -146,13 +190,21 @@ fn read_store_or_empty(store: &Path) -> Result<String> {
     }
 }
 
-fn lock_store_writes() -> Result<MutexGuard<'static, ()>> {
-    STORE_WRITES
+fn lock_store_writes(store: &Path) -> Result<File> {
+    if let Some(parent) = store.parent() {
+        fs::create_dir_all(parent).map_err(|failure| unwritable(store, failure))?;
+    }
+    let lock_path = store.with_added_extension("lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|failure| unwritable(&lock_path, failure))?;
+    lock_file
         .lock()
-        .map_err(|_| TransferError::KnownHostsUnwritable {
-            path: String::new(),
-            message: "an earlier known-hosts write panicked".into(),
-        })
+        .map_err(|failure| unwritable(&lock_path, failure))?;
+    Ok(lock_file)
 }
 
 fn invalid_store(store: &Path, failure: russh::keys::ssh_key::Error) -> TransferError {
@@ -162,10 +214,10 @@ fn invalid_store(store: &Path, failure: russh::keys::ssh_key::Error) -> Transfer
     }
 }
 
-fn unwritable(store: &Path, message: String) -> TransferError {
+fn unwritable(path: &Path, failure: std::io::Error) -> TransferError {
     TransferError::KnownHostsUnwritable {
-        path: store.display().to_string(),
-        message,
+        path: path.display().to_string(),
+        message: failure.to_string(),
     }
 }
 
@@ -276,6 +328,163 @@ mod tests {
             remembered_keys(&store, "shoot.example", 2222).unwrap(),
             [key]
         );
+    }
+
+    #[test]
+    fn remembering_into_an_empty_store_stores_the_key() {
+        let (_directory, store) = write_store("");
+        let key = test_key(1);
+
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+
+        assert_eq!(remembered_keys(&store, "shoot.example", 22).unwrap(), [key]);
+    }
+
+    #[test]
+    fn remembering_the_same_key_twice_leaves_one_line() {
+        let (_directory, store) = write_store("");
+        let key = test_key(1);
+
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+
+        let text = fs::read_to_string(&store).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert_eq!(remembered_keys(&store, "shoot.example", 22).unwrap(), [key]);
+    }
+
+    #[test]
+    fn remembering_the_same_key_under_another_comment_leaves_one_line() {
+        let (_directory, store) = write_store("");
+        let key = test_key(1);
+        let recommented = PublicKey::new(key.key_data().clone(), "another comment");
+
+        remember_host_key(&store, "shoot.example", 22, &key).unwrap();
+        remember_host_key(&store, "shoot.example", 22, &recommented).unwrap();
+
+        assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn remembering_a_different_key_stores_nothing_and_reports_it() {
+        let (_directory, store) = write_store("");
+        let stored_key = test_key(1);
+        let shown_key = test_key(2);
+        remember_host_key(&store, "shoot.example", 22, &stored_key).unwrap();
+
+        let failure = remember_host_key(&store, "shoot.example", 22, &shown_key).unwrap_err();
+
+        let TransferError::OtherHostKeyRemembered {
+            remembered_fingerprint,
+            presented_fingerprint,
+            ..
+        } = failure
+        else {
+            panic!("expected another key to be reported, got {failure:?}");
+        };
+        assert_eq!(remembered_fingerprint, fingerprint_of(&stored_key));
+        assert_eq!(presented_fingerprint, fingerprint_of(&shown_key));
+        assert_eq!(
+            remembered_keys(&store, "shoot.example", 22).unwrap(),
+            [stored_key]
+        );
+        assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn remembering_a_key_for_a_host_covered_by_a_wildcard_entry_with_another_key_stores_nothing() {
+        let wildcard_key = test_key(1);
+        let (_directory, store) = write_store(&format!(
+            "*.example {}\n",
+            wildcard_key.to_openssh().unwrap()
+        ));
+
+        let failure = remember_host_key(&store, "shoot.example", 22, &test_key(2)).unwrap_err();
+
+        assert!(matches!(
+            failure,
+            TransferError::OtherHostKeyRemembered { .. }
+        ));
+        assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn remembering_a_key_for_one_port_ignores_keys_stored_for_another() {
+        let (_directory, store) = write_store("");
+        remember_host_key(&store, "shoot.example", 22, &test_key(1)).unwrap();
+
+        remember_host_key(&store, "shoot.example", 2222, &test_key(2)).unwrap();
+
+        assert_eq!(
+            remembered_keys(&store, "shoot.example", 2222).unwrap(),
+            [test_key(2)]
+        );
+    }
+
+    #[test]
+    fn two_threads_remembering_different_first_use_keys_store_exactly_one() {
+        for _ in 0..200 {
+            let directory = tempfile::tempdir().unwrap();
+            let store = directory.path().join("known_hosts");
+            let start_together = std::sync::Barrier::new(2);
+
+            let outcomes: Vec<Result<()>> = std::thread::scope(|scope| {
+                let racers: Vec<_> = [test_key(1), test_key(2)]
+                    .into_iter()
+                    .map(|key| {
+                        let (store, start_together) = (&store, &start_together);
+                        scope.spawn(move || {
+                            start_together.wait();
+                            remember_host_key(store, "shoot.example", 22, &key)
+                        })
+                    })
+                    .collect();
+                racers
+                    .into_iter()
+                    .map(|racer| racer.join().unwrap())
+                    .collect()
+            });
+
+            let stored = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
+            let refused = outcomes
+                .iter()
+                .filter(|outcome| {
+                    matches!(outcome, Err(TransferError::OtherHostKeyRemembered { .. }))
+                })
+                .count();
+            assert_eq!((stored, refused), (1, 1), "{outcomes:?}");
+            assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 1);
+        }
+    }
+
+    #[test]
+    fn remembering_a_key_after_a_line_without_a_newline_keeps_the_lines_apart() {
+        let other_key = test_key(1);
+        let (_directory, store) = write_store(&format!(
+            "other.example {}",
+            other_key.to_openssh().unwrap()
+        ));
+
+        remember_host_key(&store, "shoot.example", 22, &test_key(2)).unwrap();
+
+        assert_eq!(
+            remembered_keys(&store, "other.example", 22).unwrap(),
+            [other_key]
+        );
+        assert_eq!(
+            remembered_keys(&store, "shoot.example", 22).unwrap(),
+            [test_key(2)]
+        );
+    }
+
+    #[test]
+    fn writing_the_store_leaves_no_staging_file_behind() {
+        let (directory, store) = write_store("");
+        remember_host_key(&store, "shoot.example", 22, &test_key(1)).unwrap();
+        replace_host_key(&store, "shoot.example", 22, &test_key(2)).unwrap();
+        forget_host(&store, "shoot.example", 22).unwrap();
+
+        assert!(!directory.path().join("known_hosts.tmp").exists());
     }
 
     #[test]
