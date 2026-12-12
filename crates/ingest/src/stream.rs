@@ -7,7 +7,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::capture::CaptureFacts;
 use crate::claim::{claim_free_stem, retry_while_name_is_taken, stem_key};
-use crate::copy::{CopyContext, DestinationName, PendingShot, destination_name};
+use crate::copy::{CopyContext, CopyMeasures, DestinationName, PendingShot, destination_name};
 use crate::destination::{Content, PartFiles, WritePhases, inspect_file_name};
 use crate::{Card, IngestError};
 
@@ -24,7 +24,7 @@ pub(crate) fn copy_streamed_file(
     card: &Card,
     pending: &PendingShot,
     chunks: Chunks,
-) -> Result<FileTiming, IngestError> {
+) -> Result<CopyMeasures, IngestError> {
     let name = destination_name(context, card, pending, &CaptureFacts::default());
     let roots = &context.settings.roots;
     let final_file_name = format!("{}.{}", name.wanted_stem, pending.shot.primary.extension());
@@ -32,19 +32,22 @@ pub(crate) fn copy_streamed_file(
     let streamed = write_every_chunk(&mut parts, chunks, pending)?;
     let durable = parts.make_durable(
         pending.shot.primary.modified,
-        context.settings.verify,
+        context.settings.verification,
         streamed.content,
     )?;
     let published = retry_while_name_is_taken(|| {
         publish_under_a_free_name(context, pending, &parts, &name, streamed.content)
     })?;
-    Ok(FileTiming {
-        bytes: pending.shot.total_bytes(),
-        read: streamed.read,
-        write: streamed.write + published.write,
-        durability: durable.durability + published.durability,
-        verify: durable.verify,
-        metadata: Duration::ZERO,
+    Ok(CopyMeasures {
+        timing: FileTiming {
+            bytes: pending.shot.total_bytes(),
+            read: streamed.read,
+            write: streamed.write + published.write,
+            durability: durable.durability + published.durability,
+            verify: durable.verify,
+            metadata: Duration::ZERO,
+        },
+        files_verified_from_cache: durable.files_verified_from_cache(),
     })
 }
 

@@ -3876,6 +3876,7 @@ dependencies = [
  "chrono",
  "dirs",
  "fs4",
+ "libc",
  "photorig-core",
  "photorig-preview",
  "rusqlite",

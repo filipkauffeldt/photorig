@@ -17,8 +17,9 @@ use crate::claim::StemState;
 use crate::delete_pending::{ProbeFailure, inspect_name};
 use crate::listing::RAW_EXTENSIONS;
 use crate::name_probe::{length_of, open_for_reading};
+use crate::read_back::{CacheBypass, Verification, verify_part_file};
 
-const HASHING_CHUNK_BYTES: usize = 4 << 20;
+pub(crate) const HASHING_CHUNK_BYTES: usize = 4 << 20;
 pub(crate) const SIDECAR_EXTENSION: &str = "xmp";
 const COMPANION_EXTENSIONS: &[&str] = &["xmp", "jpg", "jpeg", "wav"];
 const PART_SUFFIX: &str = ".part";
@@ -110,6 +111,13 @@ pub(crate) struct WritePhases {
     pub(crate) write: std::time::Duration,
     pub(crate) durability: std::time::Duration,
     pub(crate) verify: std::time::Duration,
+    copies_verified_from_cache: u32,
+}
+
+impl WritePhases {
+    pub(crate) fn files_verified_from_cache(&self) -> u32 {
+        u32::from(self.copies_verified_from_cache > 0)
+    }
 }
 
 impl std::ops::AddAssign for WritePhases {
@@ -117,6 +125,7 @@ impl std::ops::AddAssign for WritePhases {
         self.write += other.write;
         self.durability += other.durability;
         self.verify += other.verify;
+        self.copies_verified_from_cache += other.copies_verified_from_cache;
     }
 }
 
@@ -126,13 +135,13 @@ pub(crate) fn publish_missing_files(
     stem: &str,
     outputs: &[OutputFile],
     sidecar: Option<&OutputFile>,
-    verify: bool,
+    verification: Verification,
 ) -> Result<WritePhases, IngestError> {
     let created = Mutex::new(Vec::new());
     let published = on_each_in_parallel(roots, |root| {
         let directory = root.join(folder);
         prepare_directory(&directory)?;
-        publish_outputs_into(&directory, stem, outputs, sidecar, verify, &created)
+        publish_outputs_into(&directory, stem, outputs, sidecar, verification, &created)
     });
     if published.is_err() {
         remove_files_created_here(&created);
@@ -145,13 +154,14 @@ fn publish_outputs_into(
     stem: &str,
     outputs: &[OutputFile],
     sidecar: Option<&OutputFile>,
-    verify: bool,
+    verification: Verification,
     created: &Mutex<Vec<PathBuf>>,
 ) -> Result<WritePhases, IngestError> {
     let mut phases = WritePhases::default();
     for output in outputs.iter().chain(sidecar) {
         let path = file_path(directory, stem, &output.extension);
-        if publish_unless_present(&path, output, verify, &mut phases)? == Publication::Created {
+        if publish_unless_present(&path, output, verification, &mut phases)? == Publication::Created
+        {
             lock_created(created).push(path);
         }
     }
@@ -250,7 +260,7 @@ impl PartFiles {
     pub(crate) fn make_durable(
         &self,
         modified: SystemTime,
-        verify: bool,
+        verification: Verification,
         content: Content,
     ) -> Result<WritePhases, IngestError> {
         on_each_in_parallel(&self.parts, |(part, file)| {
@@ -260,11 +270,7 @@ impl PartFiles {
                 .and_then(|()| file.sync_all())
                 .map_err(write_failure(part))?;
             phases.durability = durability_started.elapsed();
-            if verify {
-                let verify_started = std::time::Instant::now();
-                verify_part_file(part, content.hash)?;
-                phases.verify = verify_started.elapsed();
-            }
+            verify_written_part(verification, part, content.hash, &mut phases)?;
             Ok(phases)
         })
     }
@@ -446,7 +452,7 @@ fn part_left_by_an_older_version(final_path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn write_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
+pub(crate) fn write_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
     let path = path.to_owned();
     move |source| IngestError::WriteDestination { path, source }
 }
@@ -459,7 +465,7 @@ fn exists(path: &Path) -> Result<bool, IngestError> {
     })
 }
 
-fn hash_to_end(mut reader: impl Read) -> io::Result<u64> {
+pub(crate) fn hash_to_end(mut reader: impl Read) -> io::Result<u64> {
     let mut hasher = Xxh3Default::new();
     let mut chunk = vec![0; HASHING_CHUNK_BYTES];
     loop {
@@ -478,7 +484,7 @@ fn create_directory(directory: &Path) -> Result<(), IngestError> {
 fn publish_unless_present(
     final_path: &Path,
     output: &OutputFile,
-    verify: bool,
+    verification: Verification,
     phases: &mut WritePhases,
 ) -> Result<Publication, IngestError> {
     match inspect_path(final_path, output.content())? {
@@ -490,7 +496,7 @@ fn publish_unless_present(
     }
     remove_stale_part(&part_left_by_an_older_version(final_path))?;
     let part = unique_part_path(final_path);
-    let published = write_verify_and_rename(&part, final_path, output, verify, phases);
+    let published = write_verify_and_rename(&part, final_path, output, verification, phases);
     if published.is_err() {
         let _ = fs::remove_file(&part);
     }
@@ -509,7 +515,7 @@ fn write_verify_and_rename(
     part: &Path,
     final_path: &Path,
     output: &OutputFile,
-    verify: bool,
+    verification: Verification,
     phases: &mut WritePhases,
 ) -> Result<(), IngestError> {
     let write_started = std::time::Instant::now();
@@ -523,16 +529,28 @@ fn write_verify_and_rename(
     file.sync_all().map_err(write_failure(part))?;
     phases.durability += durability_started.elapsed();
 
-    if verify {
-        let verify_started = std::time::Instant::now();
-        verify_part_file(part, output.hash)?;
-        phases.verify += verify_started.elapsed();
-    }
+    verify_written_part(verification, part, output.hash, phases)?;
 
     let rename_started = std::time::Instant::now();
     let renamed = rename_without_clobbering(part, final_path);
     phases.write += rename_started.elapsed();
     renamed
+}
+
+fn verify_written_part(
+    verification: Verification,
+    part: &Path,
+    written_hash: u64,
+    phases: &mut WritePhases,
+) -> Result<(), IngestError> {
+    let Verification::ReadBack(open) = verification else {
+        return Ok(());
+    };
+    let verify_started = std::time::Instant::now();
+    let bypass = verify_part_file(part, written_hash, open)?;
+    phases.verify += verify_started.elapsed();
+    phases.copies_verified_from_cache += u32::from(bypass == CacheBypass::Refused);
+    Ok(())
 }
 
 fn remove_stale_part(part: &Path) -> Result<(), IngestError> {
@@ -552,31 +570,6 @@ fn create_fresh_file(part: &Path) -> Result<File, IngestError> {
         .create_new(true)
         .open(part)
         .map_err(write_failure(part))
-}
-
-fn verify_part_file(part: &Path, written_hash: u64) -> Result<(), IngestError> {
-    let read_back_hash = File::open(part)
-        .and_then(|file| {
-            evict_from_page_cache(&file)?;
-            hash_to_end(file)
-        })
-        .map_err(write_failure(part))?;
-    if read_back_hash != written_hash {
-        return Err(IngestError::VerificationFailed(part.to_owned()));
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn evict_from_page_cache(file: &File) -> io::Result<()> {
-    // Without this the read-back is served from RAM and says nothing about the disk.
-    rustix::fs::fadvise(file, 0, None, rustix::fs::Advice::DontNeed)?;
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn evict_from_page_cache(_file: &File) -> io::Result<()> {
-    Ok(())
 }
 
 fn rename_without_clobbering(part: &Path, final_path: &Path) -> Result<(), IngestError> {
@@ -609,6 +602,10 @@ mod tests {
     use xxhash_rust::xxh3::xxh3_64;
 
     use super::*;
+    use crate::read_back::{
+        OpenForReadBack, open_bypassing_the_cache_everywhere, open_through_the_cache,
+        open_through_the_cache_inside_backup,
+    };
 
     fn output(content: &'static [u8]) -> OutputFile<'static> {
         OutputFile {
@@ -760,8 +757,58 @@ mod tests {
             "shot",
             &[output(content)],
             None,
-            true,
+            Verification::when(true),
         )
+    }
+
+    fn publish_one_verified_through_the_cache(root: &Path) -> Result<WritePhases, IngestError> {
+        let roots = [root.to_owned()];
+        publish_missing_files(
+            &roots,
+            Path::new(""),
+            "shot",
+            &[output(b"raw")],
+            None,
+            Verification::ReadBack(open_through_the_cache),
+        )
+    }
+
+    #[test]
+    fn a_published_file_read_back_past_the_cache_is_not_counted_as_cached() {
+        let root = tempfile::tempdir().unwrap();
+
+        let phases = publish_one(root.path(), b"raw").unwrap();
+
+        assert_eq!(phases.files_verified_from_cache(), 0);
+    }
+
+    #[test]
+    fn a_published_file_whose_cache_bypass_was_refused_is_counted() {
+        let root = tempfile::tempdir().unwrap();
+
+        let phases = publish_one_verified_through_the_cache(root.path()).unwrap();
+
+        assert_eq!(phases.files_verified_from_cache(), 1);
+        assert_eq!(names_in(root.path()), ["shot.NEF"]);
+    }
+
+    #[test]
+    fn a_file_published_without_verification_is_not_counted() {
+        let root = tempfile::tempdir().unwrap();
+        let roots = [root.path().to_owned()];
+
+        let phases = publish_missing_files(
+            &roots,
+            Path::new(""),
+            "shot",
+            &[output(b"raw")],
+            None,
+            Verification::Skipped,
+        )
+        .unwrap();
+
+        assert_eq!(phases.files_verified_from_cache(), 0);
+        assert_eq!(phases.verify, std::time::Duration::ZERO);
     }
 
     fn names_in(root: &Path) -> Vec<String> {
@@ -771,6 +818,45 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    fn verified_streamed_copies(open: OpenForReadBack) -> WritePhases {
+        let root = tempfile::tempdir().unwrap();
+        let roots = [root.path().join("destination"), root.path().join("backup")];
+        let mut parts = PartFiles::create(&roots, Path::new(""), "clip.MOV").unwrap();
+        parts.append(b"my clip").unwrap();
+        let content = Content {
+            length: 7,
+            hash: xxh3_64(b"my clip"),
+        };
+        parts
+            .make_durable(
+                SystemTime::UNIX_EPOCH,
+                Verification::ReadBack(open),
+                content,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_streamed_file_cached_in_both_copies_is_counted_once() {
+        let phases = verified_streamed_copies(open_through_the_cache);
+
+        assert_eq!(phases.files_verified_from_cache(), 1);
+    }
+
+    #[test]
+    fn a_streamed_file_cached_only_in_its_backup_copy_is_counted_once() {
+        let phases = verified_streamed_copies(open_through_the_cache_inside_backup);
+
+        assert_eq!(phases.files_verified_from_cache(), 1);
+    }
+
+    #[test]
+    fn a_streamed_file_bypassing_the_cache_in_every_copy_is_not_counted() {
+        let phases = verified_streamed_copies(open_bypassing_the_cache_everywhere);
+
+        assert_eq!(phases.files_verified_from_cache(), 0);
     }
 
     #[test]
@@ -825,7 +911,7 @@ mod tests {
             "shot",
             &[output(b"raw"), jpeg],
             None,
-            true,
+            Verification::when(true),
         );
 
         assert!(matches!(published, Err(IngestError::NameTakenMeanwhile(_))));

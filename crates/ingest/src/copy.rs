@@ -14,12 +14,13 @@ use crate::destination::{
 use crate::ledger::{FileKey, Ledger};
 use crate::listing::{FileKind, Shot, SourceFile};
 use crate::naming::{Layout, NameValues};
+use crate::read_back::Verification;
 use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
 
 pub(crate) struct CopySettings {
     pub(crate) roots: Vec<PathBuf>,
     pub(crate) layout: Layout,
-    pub(crate) verify: bool,
+    pub(crate) verification: Verification,
     pub(crate) metadata: Option<MetadataWriter>,
     pub(crate) preview_long_edge: u32,
     pub(crate) filters: crate::filters::IngestFilters,
@@ -41,11 +42,17 @@ pub(crate) struct PendingShot {
     pub(crate) already_ingested: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CopyMeasures {
+    pub(crate) timing: FileTiming,
+    pub(crate) files_verified_from_cache: u32,
+}
+
 #[derive(Debug)]
 pub(crate) struct CopiedShot {
     pub(crate) record: ImageRecord,
     pub(crate) preview_jpeg: Option<Vec<u8>>,
-    pub(crate) timing: FileTiming,
+    pub(crate) measures: CopyMeasures,
 }
 
 pub(crate) struct DestinationName {
@@ -106,14 +113,14 @@ pub(crate) fn copy_shot(
 ) -> Result<CopiedShot, IngestError> {
     let shot = read_shot_facts(context, card, pending, bytes_per_file);
     let name = destination_name(context, card, pending, &shot.facts);
-    let timing = retry_while_name_is_taken(|| {
+    let written = retry_while_name_is_taken(|| {
         let claim = claim_name_for_shot(&shot, &name)?;
         write_claimed_name(&shot, &name.folder, claim, read)
     })?;
     Ok(CopiedShot {
-        record: timing.0,
+        record: written.0,
         preview_jpeg: shot.facts.preview_jpeg,
-        timing: timing.1,
+        measures: written.1,
     })
 }
 
@@ -301,7 +308,7 @@ fn write_claimed_name(
     folder: &Path,
     claim: Claim<PreparedOutputs>,
     read: Duration,
-) -> Result<(ImageRecord, FileTiming), IngestError> {
+) -> Result<(ImageRecord, CopyMeasures), IngestError> {
     let hashed_keys: Vec<(FileKey, u64)> = shot
         .pending
         .keys
@@ -315,7 +322,7 @@ fn write_claimed_name(
         &claim.stem,
         &claim.prepared.files,
         claim.prepared.sidecar.as_ref(),
-        shot.context.settings.verify,
+        shot.context.settings.verification,
     )
     .and_then(|phases: WritePhases| {
         shot.context
@@ -329,13 +336,16 @@ fn write_claimed_name(
     let phases = written?;
     Ok((
         claim.prepared.record,
-        FileTiming {
-            bytes: shot.pending.shot.total_bytes(),
-            read,
-            write: phases.write,
-            durability: phases.durability,
-            verify: phases.verify,
-            metadata: claim.prepared.metadata_time,
+        CopyMeasures {
+            timing: FileTiming {
+                bytes: shot.pending.shot.total_bytes(),
+                read,
+                write: phases.write,
+                durability: phases.durability,
+                verify: phases.verify,
+                metadata: claim.prepared.metadata_time,
+            },
+            files_verified_from_cache: phases.files_verified_from_cache(),
         },
     ))
 }

@@ -580,6 +580,11 @@ fn a_run_that_records_timings_reports_one_per_copied_file() {
             .iter()
             .all(|(_, timing)| timing.verify > Duration::ZERO)
     );
+    assert!(
+        run.summaries
+            .iter()
+            .all(|summary| summary.files_verified_from_cache == 0)
+    );
     let totals = run
         .summaries
         .iter()
