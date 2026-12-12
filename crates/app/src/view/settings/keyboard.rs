@@ -78,7 +78,7 @@ fn keymap_notes(state: &State) -> Option<El> {
         .map(|problem| format!("keymap.toml: {problem}"));
     let displaced = state.keys.displaced_defaults.iter().map(|displaced| {
         format!(
-            "{} has no key: {} is used by {}",
+            "{} has no shortcut: {} is used by {}",
             action_name(displaced.action),
             displaced.chord.label(),
             action_name(displaced.holder)

@@ -243,7 +243,7 @@ fn the_keyboard_tab_names_a_default_that_lost_its_key() {
 
     assert!(app.shows("keymap-notes"));
     assert!(app.shows_text(&format!(
-        "Ingest has no key: {} is used by 5 stars",
+        "Ingest has no shortcut: {} is used by 5 stars",
         Chord::parse("mod+g").unwrap().label()
     )));
 }

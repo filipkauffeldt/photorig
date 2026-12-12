@@ -6,18 +6,18 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 const ACTIONS_TABLE: &str = "actions";
 const LEGACY_BINDINGS_TABLE: &str = "bindings";
 const STARTER_KEYMAP_TOML: &str = "\
-# PhotoRig keyboard shortcuts.
+# PhotoRig keyboard shortcuts
 #
-# List only the actions you want to change; every other action keeps its built-in keys, and
-# new actions from updates arrive with theirs. Each action takes a list of chords, which
-# replaces all of its built-in keys. An empty list leaves the action without a key.
+# List only the actions you want to customize. Unlisted actions keep their defaults.
+# Each action takes a list of key chords that replaces its default shortcuts.
+# Use an empty list to unbind an action:
 #
 #   toggle_tag = [\"t\", \"mod+shift+x\"]
 #   show_shortcuts = []
 #
-# \"mod\" is Cmd on macOS and Ctrl elsewhere. PhotoRig reads this file at start and rereads it
-# while Settings is open; its keyboard settings edit only the lines they change. Action names
-# and key names: https://photorig.app/docs/customizing-shortcuts
+# \"mod\" is Cmd on macOS and Ctrl on Windows and Linux.
+# Changes saved here apply while Settings is open, or on next launch.
+# Action and key names: https://photorig.app/docs/customizing-shortcuts
 
 [actions]
 ";
@@ -39,9 +39,7 @@ pub(crate) fn read_keymap_entries(keymap_toml: &str) -> KeymapEntries {
     let document = match keymap_toml.parse::<toml::Table>() {
         Ok(document) => document,
         Err(error) => {
-            entries
-                .problems
-                .push(format!("invalid keymap TOML: {error}"));
+            entries.problems.push(format!("invalid TOML: {error}"));
             return entries;
         }
     };
@@ -51,7 +49,7 @@ pub(crate) fn read_keymap_entries(keymap_toml: &str) -> KeymapEntries {
             (LEGACY_BINDINGS_TABLE, Some(bindings)) => read_legacy_bindings(bindings, &mut entries),
             _ => entries
                 .problems
-                .push(format!("unknown keymap section {section:?}, ignored")),
+                .push(format!("unknown section {section:?}, ignored")),
         }
     }
     entries
@@ -91,7 +89,7 @@ fn read_actions_table(actions: &toml::Table, entries: &mut KeymapEntries) {
         };
         let Some(chords) = list_of_strings(chords) else {
             entries.problems.push(format!(
-                "{name} needs a list of chords, like [\"t\"], ignored"
+                "{name} must be a list of shortcuts, such as [\"t\"]"
             ));
             continue;
         };
@@ -106,7 +104,7 @@ fn read_legacy_bindings(bindings: &toml::Table, entries: &mut KeymapEntries) {
             Some(action) => grouped.entry(action).or_default().push(chord.clone()),
             None => entries
                 .problems
-                .push(format!("{chord:?} is bound to an unknown action, ignored")),
+                .push(format!("unknown action for {chord:?}, ignored")),
         }
     }
     entries.chords_by_action.extend(grouped);
@@ -251,7 +249,7 @@ mod tests {
     fn a_new_file_starts_from_the_explained_starter() {
         let saved = keymap_toml_with(None, &wanting(&[(Action::Rate5, &["z"])]), spelled_alike);
 
-        assert!(saved.starts_with("# PhotoRig keyboard shortcuts."));
+        assert!(saved.starts_with("# PhotoRig keyboard shortcuts\n"));
         assert!(saved.ends_with("[actions]\nrate5 = [\"z\"]\n"));
         assert_eq!(
             read_keymap_entries(&saved).chords_by_action,

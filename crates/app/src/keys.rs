@@ -5,6 +5,7 @@ use std::path::Path;
 use photorig_core::{Action, Keymap};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Tx};
 
+use crate::action_names::action_name;
 use crate::keymap_file::{keymap_toml_with, read_keymap_entries};
 
 pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool {
@@ -78,7 +79,7 @@ impl Keys {
             Err(error) if error.kind() == ErrorKind::NotFound => Self::new(None),
             Err(error) => {
                 let mut keys = Self::new(None);
-                keys.problems.push(format!("{}: {error}", path.display()));
+                keys.problems.push(format!("cannot read file: {error}"));
                 keys
             }
         }
@@ -204,7 +205,10 @@ fn parse_user_chords(user_spellings: &UserSpellings, problems: &mut Vec<String>)
             .collect();
         match chords {
             Ok(chords) => user_chords.push((*action, chords)),
-            Err(error) => problems.push(format!("{action:?} keeps its default keys: {error}")),
+            Err(error) => problems.push(format!(
+                "invalid shortcut for {}: {error}",
+                action_name(*action)
+            )),
         }
     }
     user_chords
@@ -217,8 +221,10 @@ fn bind_user_chords(user_chords: &UserChords, problems: &mut Vec<String>) -> Bin
             match action_bound_to(&bindings, &chord) {
                 Some(other) if other == *action => {}
                 Some(other) => problems.push(format!(
-                    "{:?} is bound to both {other:?} and {action:?}",
-                    chord.to_string()
+                    "{} is assigned to both {} and {}",
+                    chord.label(),
+                    action_name(other),
+                    action_name(*action)
                 )),
                 None => bindings.push((chord, *action)),
             }
