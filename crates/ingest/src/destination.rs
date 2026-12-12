@@ -344,16 +344,19 @@ fn has_related_file(directory: &Path, stem: &str) -> Result<bool, IngestError> {
 }
 
 fn inspect_path(path: &Path, content: Content) -> Result<StemState, IngestError> {
-    if !exists(path)? {
-        return Ok(StemState::Vacant);
-    }
-    let length = fs::metadata(path).map_err(write_failure(path))?.len();
+    let length = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(StemState::Vacant),
+        Err(failure) => return Err(name_inspection_failure(path)(failure)),
+    };
     if length != content.length {
         return Ok(StemState::Occupied);
     }
-    let hash = File::open(path)
-        .and_then(hash_to_end)
-        .map_err(write_failure(path))?;
+    let hash = match File::open(path).and_then(hash_to_end) {
+        Ok(hash) => hash,
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(StemState::Vacant),
+        Err(failure) => return Err(name_inspection_failure(path)(failure)),
+    };
     Ok(match hash == content.hash {
         true => StemState::HoldsSameContent,
         false => StemState::Occupied,
@@ -438,8 +441,17 @@ fn write_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
     move |source| IngestError::WriteDestination { path, source }
 }
 
+fn name_inspection_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
+    let path = path.to_owned();
+    move |source| match (cfg!(windows), source.kind()) {
+        // Windows answers "access denied" for a file another session deleted while a handle was still open.
+        (true, io::ErrorKind::PermissionDenied) => IngestError::NameTakenMeanwhile(path),
+        _ => IngestError::WriteDestination { path, source },
+    }
+}
+
 fn exists(path: &Path) -> Result<bool, IngestError> {
-    path.try_exists().map_err(write_failure(path))
+    path.try_exists().map_err(name_inspection_failure(path))
 }
 
 fn hash_to_end(mut reader: impl Read) -> io::Result<u64> {
@@ -587,6 +599,8 @@ fn sync_directory(_directory: &Path) -> Result<(), IngestError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use xxhash_rust::xxh3::xxh3_64;
 
     use super::*;
@@ -631,6 +645,32 @@ mod tests {
                 "{raw_name}"
             );
         }
+    }
+
+    #[test]
+    fn a_name_that_vanishes_while_being_inspected_is_never_a_hard_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("shot.NEF");
+        let content = Content {
+            length: 3,
+            hash: xxh3_64(b"new"),
+        };
+        let stop = AtomicBool::new(false);
+        let hard_failures = thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = fs::write(&path, b"old");
+                    let _ = fs::remove_file(&path);
+                }
+            });
+            let hard_failures: Vec<IngestError> = (0..20_000)
+                .filter_map(|_| inspect_path(&path, content).err())
+                .filter(|failure| !matches!(failure, IngestError::NameTakenMeanwhile(_)))
+                .collect();
+            stop.store(true, Ordering::Relaxed);
+            hard_failures
+        });
+        assert!(hard_failures.is_empty(), "{hard_failures:?}");
     }
 
     #[test]
