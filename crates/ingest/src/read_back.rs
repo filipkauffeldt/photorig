@@ -93,7 +93,25 @@ fn drop_cached_pages(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn open_bypassing_cache(part: &Path) -> io::Result<File> {
+    open_unbuffered(part).or_else(|_| File::open(part))
+}
+
+#[cfg(windows)]
+fn open_unbuffered(part: &Path) -> io::Result<File> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_NO_BUFFERING)
+        .open(part)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn open_bypassing_cache(part: &Path) -> io::Result<File> {
     File::open(part)
 }
