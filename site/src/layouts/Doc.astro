@@ -1,5 +1,6 @@
 ---
 import Base from "./Base.astro";
+import { addCopyButtonsToMarkedTables } from "../lib/copyable-tables";
 
 interface Props {
   frontmatter?: { title: string; description?: string };
@@ -11,6 +12,7 @@ interface Props {
 const title = Astro.props.frontmatter?.title ?? Astro.props.title ?? "Docs";
 const description = Astro.props.frontmatter?.description ?? Astro.props.description;
 const currentPath = Astro.url.pathname.replace(/\.html$/, "");
+const bodyHtml = addCopyButtonsToMarkedTables(await Astro.slots.render("default"));
 
 const currentPageTitle = (sections: { pages: { title: string; href: string }[] }[]) =>
   sections.flatMap((section) => section.pages).find((page) => page.href === currentPath)?.title ?? "Overview";
@@ -78,7 +80,7 @@ const sections = [
         </nav>
       </details>
       <h1>{title}</h1>
-      <slot />
+      <Fragment set:html={bodyHtml} />
     </article>
   </div>
 </Base>
