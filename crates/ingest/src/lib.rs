@@ -17,6 +17,7 @@ mod listing;
 mod metadata;
 mod name_probe;
 mod naming;
+mod read_back;
 mod session;
 mod source;
 mod stream;

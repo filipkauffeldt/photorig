@@ -17,8 +17,9 @@ use crate::claim::StemState;
 use crate::delete_pending::{ProbeFailure, inspect_name};
 use crate::listing::RAW_EXTENSIONS;
 use crate::name_probe::{length_of, open_for_reading};
+use crate::read_back::verify_part_file;
 
-const HASHING_CHUNK_BYTES: usize = 4 << 20;
+pub(crate) const HASHING_CHUNK_BYTES: usize = 4 << 20;
 pub(crate) const SIDECAR_EXTENSION: &str = "xmp";
 const COMPANION_EXTENSIONS: &[&str] = &["xmp", "jpg", "jpeg", "wav"];
 const PART_SUFFIX: &str = ".part";
@@ -446,7 +447,7 @@ fn part_left_by_an_older_version(final_path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn write_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
+pub(crate) fn write_failure(path: &Path) -> impl FnOnce(io::Error) -> IngestError {
     let path = path.to_owned();
     move |source| IngestError::WriteDestination { path, source }
 }
@@ -459,7 +460,7 @@ fn exists(path: &Path) -> Result<bool, IngestError> {
     })
 }
 
-fn hash_to_end(mut reader: impl Read) -> io::Result<u64> {
+pub(crate) fn hash_to_end(mut reader: impl Read) -> io::Result<u64> {
     let mut hasher = Xxh3Default::new();
     let mut chunk = vec![0; HASHING_CHUNK_BYTES];
     loop {
@@ -552,31 +553,6 @@ fn create_fresh_file(part: &Path) -> Result<File, IngestError> {
         .create_new(true)
         .open(part)
         .map_err(write_failure(part))
-}
-
-fn verify_part_file(part: &Path, written_hash: u64) -> Result<(), IngestError> {
-    let read_back_hash = File::open(part)
-        .and_then(|file| {
-            evict_from_page_cache(&file)?;
-            hash_to_end(file)
-        })
-        .map_err(write_failure(part))?;
-    if read_back_hash != written_hash {
-        return Err(IngestError::VerificationFailed(part.to_owned()));
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn evict_from_page_cache(file: &File) -> io::Result<()> {
-    // Without this the read-back is served from RAM and says nothing about the disk.
-    rustix::fs::fadvise(file, 0, None, rustix::fs::Advice::DontNeed)?;
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn evict_from_page_cache(_file: &File) -> io::Result<()> {
-    Ok(())
 }
 
 fn rename_without_clobbering(part: &Path, final_path: &Path) -> Result<(), IngestError> {
