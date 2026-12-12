@@ -222,6 +222,7 @@ struct SyntheticNef {
     maker_note_lens_info: Option<[(u32, u32); 4]>,
     maker_note_serial: &'static str,
     exif_extra_tags: Vec<(u16, TagValue)>,
+    gps_tags: Vec<(u16, TagValue)>,
     maker_note_extra_tags: Vec<(u16, TagValue)>,
     sensor_data_length: usize,
 }
@@ -238,6 +239,7 @@ impl Default for SyntheticNef {
             maker_note_lens_info: None,
             maker_note_serial: "NO= 3009999",
             exif_extra_tags: Vec::new(),
+            gps_tags: Vec::new(),
             maker_note_extra_tags: Vec::new(),
             sensor_data_length: 0,
         }
@@ -308,6 +310,10 @@ impl SyntheticNef {
             (tag::SUB_IFDS, TagValue::Long(vec![full_ifd, middle_ifd])),
             (tag::EXIF_IFD, TagValue::Long(vec![exif_ifd])),
         ];
+        if !self.gps_tags.is_empty() {
+            let gps_ifd = writer.append_ifd(self.gps_tags.clone(), 0);
+            main_tags.push((tag::GPS_IFD, TagValue::Long(vec![gps_ifd])));
+        }
         if let Some(packet) = &self.xmp_packet {
             main_tags.push((
                 tag::XMP_PACKET,
@@ -777,3 +783,130 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
 mod camera_data;
 mod canon_cr3;
 mod formats;
+
+const LATITUDE_REF: u16 = 0x0001;
+const LATITUDE: u16 = 0x0002;
+const LONGITUDE_REF: u16 = 0x0003;
+const LONGITUDE: u16 = 0x0004;
+const ALTITUDE_REF: u16 = 0x0005;
+const ALTITUDE: u16 = 0x0006;
+const TIME_STAMP: u16 = 0x0007;
+const GPS_STATUS: u16 = 0x0009;
+const DATE_STAMP: u16 = 0x001D;
+
+fn info_with_gps(gps_tags: Vec<(u16, TagValue)>) -> RawInfo {
+    let nef = SyntheticNef {
+        gps_tags,
+        ..SyntheticNef::default()
+    };
+    RawInfo::from_bytes(&nef.build()).unwrap()
+}
+
+fn stockholm_gps_tags() -> Vec<(u16, TagValue)> {
+    vec![
+        (LATITUDE_REF, TagValue::Ascii("N")),
+        (
+            LATITUDE,
+            TagValue::Rational(vec![(59, 1), (19, 1), (3000, 100)]),
+        ),
+        (LONGITUDE_REF, TagValue::Ascii("W")),
+        (LONGITUDE, TagValue::Rational(vec![(18, 1), (3, 1), (0, 1)])),
+        (
+            ALTITUDE_REF,
+            TagValue::Stored {
+                value_type: 1,
+                count: 1,
+                offset: 1,
+            },
+        ),
+        (ALTITUDE, TagValue::Rational(vec![(125, 10)])),
+        (
+            TIME_STAMP,
+            TagValue::Rational(vec![(14, 1), (5, 1), (9500, 1000)]),
+        ),
+        (DATE_STAMP, TagValue::Ascii("2026:10:03")),
+    ]
+}
+
+#[test]
+fn reads_the_position_altitude_and_utc_time_of_a_gps_fix() {
+    let fix = info_with_gps(stockholm_gps_tags()).gps.unwrap();
+
+    assert!((fix.latitude_degrees - (59.0 + 19.0 / 60.0 + 30.0 / 3600.0)).abs() < 1e-9);
+    assert!((fix.longitude_degrees + (18.0 + 3.0 / 60.0)).abs() < 1e-9);
+    assert_eq!(fix.altitude_metres, Some(-12.5));
+    assert_eq!(fix.utc_date, NaiveDate::from_ymd_opt(2026, 10, 3));
+    assert_eq!(
+        fix.utc_time,
+        chrono::NaiveTime::from_hms_milli_opt(14, 5, 9, 500)
+    );
+}
+
+#[test]
+fn a_photo_without_a_gps_directory_has_no_fix() {
+    assert_eq!(info_with_gps(Vec::new()).gps, None);
+}
+
+#[test]
+fn a_fix_the_camera_marked_void_is_no_fix() {
+    let mut tags = stockholm_gps_tags();
+    tags.push((GPS_STATUS, TagValue::Ascii("V")));
+
+    assert_eq!(info_with_gps(tags).gps, None);
+}
+
+#[test]
+fn coordinates_without_a_usable_position_are_no_fix() {
+    let unusable = vec![
+        (LATITUDE_REF, TagValue::Ascii("N")),
+        (LATITUDE, TagValue::Rational(vec![(0, 0), (0, 0), (0, 0)])),
+        (LONGITUDE_REF, TagValue::Ascii("E")),
+        (
+            LONGITUDE,
+            TagValue::Rational(vec![(200, 1), (0, 1), (0, 1)]),
+        ),
+    ];
+
+    assert_eq!(info_with_gps(unusable).gps, None);
+}
+
+#[test]
+fn a_fix_may_lack_altitude_and_time() {
+    let tags = stockholm_gps_tags()
+        .into_iter()
+        .filter(|(tag, _)| ![ALTITUDE_REF, ALTITUDE, TIME_STAMP, DATE_STAMP].contains(tag))
+        .collect();
+
+    let fix = info_with_gps(tags).gps.unwrap();
+
+    assert_eq!(
+        (fix.altitude_metres, fix.utc_date, fix.utc_time),
+        (None, None, None)
+    );
+}
+
+fn info_with_offset(offset: &'static str) -> RawInfo {
+    let nef = SyntheticNef {
+        exif_extra_tags: vec![(tag::OFFSET_TIME_ORIGINAL, TagValue::Ascii(offset))],
+        ..SyntheticNef::default()
+    };
+    RawInfo::from_bytes(&nef.build()).unwrap()
+}
+
+#[test]
+fn reads_the_utc_offset_of_the_capture_time() {
+    assert_eq!(
+        info_with_offset("+02:00").capture_offset.as_deref(),
+        Some("+02:00")
+    );
+    assert_eq!(
+        info_with_offset("-09:30").capture_offset.as_deref(),
+        Some("-09:30")
+    );
+}
+
+#[test]
+fn a_utc_offset_that_is_not_hours_and_minutes_is_ignored() {
+    assert_eq!(info_with_offset("   :  ").capture_offset, None);
+    assert_eq!(info_with_offset("+2").capture_offset, None);
+}

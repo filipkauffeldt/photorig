@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use chrono::NaiveDateTime;
-use photorig_core::{CameraInfo, ImageRecord, Orientation, Rating, ShootingData};
+use photorig_core::{CameraInfo, GpsFix, ImageRecord, Orientation, Rating, ShootingData};
 
 use crate::decode::resize_to_optional_edge;
 use crate::tiff::{
@@ -13,7 +13,8 @@ use crate::tiff::{
 use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 
 use canon_cr3::{is_canon_cr3, read_canon_cr3};
-use capture_time::read_capture_time;
+use capture_time::{read_capture_offset, read_capture_time};
+use gps::read_gps_fix;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
 use nikon::{read_focus_points, read_in_camera_rating};
@@ -25,6 +26,7 @@ pub use nikon::{FocusArea, FocusPoints};
 
 mod canon_cr3;
 mod capture_time;
+mod gps;
 mod jpeg_markers;
 mod maker_note;
 mod nikon;
@@ -59,8 +61,10 @@ mod tag {
     pub(super) const JPEG_OFFSET: u16 = 0x0201;
     pub(super) const JPEG_LENGTH: u16 = 0x0202;
     pub(super) const EXIF_IFD: u16 = 0x8769;
+    pub(super) const GPS_IFD: u16 = 0x8825;
     pub(super) const DATE_TIME_ORIGINAL: u16 = 0x9003;
     pub(super) const MAKER_NOTE: u16 = 0x927C;
+    pub(super) const OFFSET_TIME_ORIGINAL: u16 = 0x9011;
     pub(super) const SUBSEC_TIME_ORIGINAL: u16 = 0x9291;
     pub(super) const PIXEL_X_DIMENSION: u16 = 0xA002;
     pub(super) const PIXEL_Y_DIMENSION: u16 = 0xA003;
@@ -173,6 +177,8 @@ impl Preview {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RawInfo {
     pub capture_time: Option<NaiveDateTime>,
+    pub capture_offset: Option<String>,
+    pub gps: Option<GpsFix>,
     pub camera_make: Option<String>,
     pub camera: CameraInfo,
     pub orientation: Orientation,
@@ -222,6 +228,8 @@ impl RawInfo {
         let lens = self.lens.or(fallback.lens);
         RawInfo {
             capture_time: self.capture_time.or(fallback.capture_time),
+            capture_offset: self.capture_offset.or(fallback.capture_offset),
+            gps: self.gps.or(fallback.gps),
             camera_make: self.camera_make.or(fallback.camera_make),
             camera: CameraInfo {
                 model: self.camera.model.or(fallback.camera.model),
@@ -373,6 +381,8 @@ fn describe(
     let lens = read_lens(source, directories, camera.model.as_deref())?;
     Ok(RawInfo {
         capture_time: read_capture_time(source, directories)?,
+        capture_offset: read_capture_offset(source, directories)?,
+        gps: read_gps_fix(source, directories)?,
         orientation: read_orientation(source, directories)?,
         shooting: read_shooting_data(source, directories, lens.clone())?,
         focus: read_focus_points(source, directories.nikon_note())?,
