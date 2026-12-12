@@ -10,7 +10,7 @@ use photorig_meta::{
 use photorig_preview::jpeg_frame_size;
 
 use super::error::SendError;
-use super::source_facts::{SourceFacts, exif_tiff_for};
+use super::source_facts::{SourceFacts, exif_tiff_for, profile_to_embed};
 use crate::metadata::metadata_after_template;
 
 #[derive(Debug, Clone)]
@@ -89,9 +89,10 @@ pub(crate) fn embed_in_upright_jpeg(
         iim_block: encode_iim(&upright.fields).map_err(EmbedError::IptcUnencodable)?,
     };
     let exif_tiff = exif_tiff_for(source, output_size);
+    let profile = profile_to_embed(source);
     let camera_parts = JpegCameraEmbed {
         exif_tiff: Some(&exif_tiff),
-        icc_profile: source.icc_profile.as_deref(),
+        icc_profile: profile.as_deref(),
     };
     let mut embedded = Vec::with_capacity(encoded.len() + embed.xmp_packet.len());
     embed_metadata_with_camera_parts(&mut &encoded[..], &mut embedded, &embed, &camera_parts)

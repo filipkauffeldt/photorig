@@ -1,13 +1,14 @@
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
 use chrono::NaiveDateTime;
 use photorig_meta::{
-    ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, icc_profile_is_srgb,
-    read_jpeg_segments, sidecar_capture_time,
+    ExifByteOrder, ExifColorSpace, ExifFacts, adobe_rgb_1998_compatible_profile, encode_exif_tiff,
+    icc_profile_is_srgb, read_jpeg_segments, sidecar_capture_time,
 };
-use photorig_preview::{Preview, PreviewFormat, RawFile, RawInfo};
+use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawFile, RawInfo};
 
 use super::error::SendError;
 use crate::build_info::VERSION;
@@ -94,6 +95,16 @@ pub(super) fn facts_of_raw(
     })
 }
 
+pub(super) fn profile_to_embed(facts: &SourceFacts) -> Option<Cow<'_, [u8]>> {
+    match (&facts.icc_profile, facts.info.color_space) {
+        (Some(profile), _) => Some(Cow::Borrowed(profile)),
+        (None, Some(CameraColorSpace::AdobeRgb)) => {
+            Some(Cow::Owned(adobe_rgb_1998_compatible_profile()))
+        }
+        (None, _) => None,
+    }
+}
+
 pub(super) fn exif_tiff_for(facts: &SourceFacts, output_size: (u32, u32)) -> Vec<u8> {
     encode_exif_tiff(
         &exif_facts_for(facts, output_size),
@@ -111,14 +122,17 @@ fn exif_facts_for(facts: &SourceFacts, output_size: (u32, u32)) -> ExifFacts {
         capture_offset: info.capture_offset.clone(),
         shooting: info.shooting.clone(),
         pixel_size: output_size,
-        color_space: color_space_of(facts.icc_profile.as_deref()),
+        color_space: color_space_of(facts),
         gps: info.gps,
     }
 }
 
-fn color_space_of(icc_profile: Option<&[u8]>) -> ExifColorSpace {
-    match icc_profile {
-        Some(profile) if !icc_profile_is_srgb(profile) => ExifColorSpace::Uncalibrated,
-        _ => ExifColorSpace::Srgb,
+fn color_space_of(facts: &SourceFacts) -> ExifColorSpace {
+    match (&facts.icc_profile, facts.info.color_space) {
+        (Some(profile), _) if icc_profile_is_srgb(profile) => ExifColorSpace::Srgb,
+        (Some(_), _) => ExifColorSpace::Uncalibrated,
+        (None, Some(CameraColorSpace::AdobeRgb)) => ExifColorSpace::AdobeRgb,
+        (None, Some(CameraColorSpace::Uncalibrated)) => ExifColorSpace::Uncalibrated,
+        (None, Some(CameraColorSpace::Srgb) | None) => ExifColorSpace::Srgb,
     }
 }

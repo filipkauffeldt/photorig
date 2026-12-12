@@ -7,7 +7,7 @@ use photorig_meta::{
     adobe_rgb_1998_compatible_profile, embed_metadata_with_camera_parts, encode_exif_tiff,
     packet_for, read_jpeg_segments, srgb_compatible_profile,
 };
-use photorig_preview::{RawFile, RawInfo, RgbaImage, decode_jpeg, encode_jpeg};
+use photorig_preview::{CameraColorSpace, RawFile, RawInfo, RgbaImage, decode_jpeg, encode_jpeg};
 
 use super::error::SendError;
 use super::render::{RenderSpec, render_jpeg};
@@ -559,6 +559,111 @@ fn an_iptc_block_that_cannot_be_encoded_fails_the_render_instead_of_dropping_the
         matches!(&failure, SendError::Unencodable { message, .. } if message.contains("IPTC")),
         "{failure}"
     );
+}
+
+fn camera_facts_in(color_space: ExifColorSpace) -> ExifFacts {
+    ExifFacts {
+        color_space,
+        ..camera_facts(None)
+    }
+}
+
+fn rendered_jpeg_source_in(
+    color_space: ExifColorSpace,
+    profile: Option<&[u8]>,
+    folder: &Path,
+) -> Vec<u8> {
+    let bytes = jpeg_with_camera_parts(&camera_facts_in(color_space), profile, &gradient(64, 48));
+    rendered(&write_source(folder, "source.jpg", &bytes), &spec())
+}
+
+#[test]
+fn an_adobe_rgb_jpeg_without_a_profile_gets_a_generated_adobe_rgb_profile_and_the_r03_marker() {
+    let folder = tempfile::tempdir().unwrap();
+
+    let jpeg = rendered_jpeg_source_in(ExifColorSpace::AdobeRgb, None, folder.path());
+
+    assert_eq!(profile_of(&jpeg), Some(adobe_rgb_1998_compatible_profile()));
+    assert_eq!(color_space_of(&jpeg), 0xFFFF);
+    assert_eq!(exif_of(&jpeg).color_space, Some(CameraColorSpace::AdobeRgb));
+}
+
+#[test]
+fn an_adobe_rgb_raw_without_a_profile_gets_the_same() {
+    let folder = tempfile::tempdir().unwrap();
+    let facts = ExifFacts {
+        pixel_size: (6048, 4024),
+        ..camera_facts_in(ExifColorSpace::AdobeRgb)
+    };
+    let preview = jpeg_without_exif(None, &gradient(480, 320));
+    let source = write_source(
+        folder.path(),
+        "adobe.nef",
+        &raw_with_preview(&facts, &preview),
+    );
+
+    let jpeg = rendered(&source, &spec());
+
+    assert_eq!(profile_of(&jpeg), Some(adobe_rgb_1998_compatible_profile()));
+    assert_eq!(color_space_of(&jpeg), 0xFFFF);
+    assert_eq!(exif_of(&jpeg).color_space, Some(CameraColorSpace::AdobeRgb));
+}
+
+#[test]
+fn an_srgb_source_without_a_profile_stays_untagged_and_srgb() {
+    let folder = tempfile::tempdir().unwrap();
+
+    let jpeg = rendered_jpeg_source_in(ExifColorSpace::Srgb, None, folder.path());
+
+    assert_eq!(profile_of(&jpeg), None);
+    assert_eq!(color_space_of(&jpeg), 1);
+    assert_eq!(exif_of(&jpeg).color_space, Some(CameraColorSpace::Srgb));
+}
+
+#[test]
+fn an_uncalibrated_source_without_a_profile_or_marker_stays_uncalibrated_and_untagged() {
+    let folder = tempfile::tempdir().unwrap();
+
+    let jpeg = rendered_jpeg_source_in(ExifColorSpace::Uncalibrated, None, folder.path());
+
+    assert_eq!(profile_of(&jpeg), None);
+    assert_eq!(color_space_of(&jpeg), 0xFFFF);
+    assert_eq!(
+        exif_of(&jpeg).color_space,
+        Some(CameraColorSpace::Uncalibrated)
+    );
+}
+
+#[test]
+fn a_profile_the_source_carries_wins_over_the_adobe_rgb_marker() {
+    let folder = tempfile::tempdir().unwrap();
+    let own_profile = srgb_compatible_profile();
+
+    let jpeg = rendered_jpeg_source_in(ExifColorSpace::AdobeRgb, Some(&own_profile), folder.path());
+
+    assert_eq!(profile_of(&jpeg), Some(own_profile));
+    assert_eq!(color_space_of(&jpeg), 1);
+}
+
+#[test]
+fn a_real_nef_gets_the_profile_of_the_color_space_it_was_shot_in() {
+    let Some(sample) = first_sample_nef() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let nef = folder.path().join("copy.NEF");
+    std::fs::copy(&sample, &nef).unwrap();
+    let shot_in = RawFile::open(&nef).unwrap().info.color_space;
+
+    let jpeg = rendered(&nef, &spec());
+
+    match shot_in {
+        Some(CameraColorSpace::AdobeRgb) => {
+            assert_eq!(profile_of(&jpeg), Some(adobe_rgb_1998_compatible_profile()));
+            assert_eq!(color_space_of(&jpeg), 0xFFFF);
+        }
+        _ => assert_eq!(profile_of(&jpeg), None),
+    }
 }
 
 fn jpeg_with_a_stray_temporary_marker_in_its_header() -> Vec<u8> {
