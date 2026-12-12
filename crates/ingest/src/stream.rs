@@ -47,7 +47,7 @@ pub(crate) fn copy_streamed_file(
             verify: durable.verify,
             metadata: Duration::ZERO,
         },
-        files_verified_from_cache: durable.files_verified_from_cache,
+        files_verified_from_cache: durable.files_verified_from_cache(),
     })
 }
 

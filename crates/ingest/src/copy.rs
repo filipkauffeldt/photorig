@@ -345,7 +345,7 @@ fn write_claimed_name(
                 verify: phases.verify,
                 metadata: claim.prepared.metadata_time,
             },
-            files_verified_from_cache: phases.files_verified_from_cache,
+            files_verified_from_cache: phases.files_verified_from_cache(),
         },
     ))
 }

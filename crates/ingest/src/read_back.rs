@@ -231,6 +231,22 @@ pub(crate) fn open_through_the_cache(part: &Path) -> io::Result<ReadBackFile> {
 }
 
 #[cfg(test)]
+pub(crate) fn open_bypassing_the_cache_everywhere(part: &Path) -> io::Result<ReadBackFile> {
+    Ok(ReadBackFile::new(File::open(part)?, CacheBypass::Held))
+}
+
+#[cfg(test)]
+pub(crate) fn open_through_the_cache_inside_backup(part: &Path) -> io::Result<ReadBackFile> {
+    let inside_backup = part
+        .components()
+        .any(|component| component.as_os_str() == "backup");
+    match inside_backup {
+        true => open_through_the_cache(part),
+        false => open_bypassing_the_cache_everywhere(part),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::io::Write;
     use std::path::PathBuf;

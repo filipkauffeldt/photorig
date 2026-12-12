@@ -111,7 +111,13 @@ pub(crate) struct WritePhases {
     pub(crate) write: std::time::Duration,
     pub(crate) durability: std::time::Duration,
     pub(crate) verify: std::time::Duration,
-    pub(crate) files_verified_from_cache: u32,
+    copies_verified_from_cache: u32,
+}
+
+impl WritePhases {
+    pub(crate) fn files_verified_from_cache(&self) -> u32 {
+        u32::from(self.copies_verified_from_cache > 0)
+    }
 }
 
 impl std::ops::AddAssign for WritePhases {
@@ -119,7 +125,7 @@ impl std::ops::AddAssign for WritePhases {
         self.write += other.write;
         self.durability += other.durability;
         self.verify += other.verify;
-        self.files_verified_from_cache += other.files_verified_from_cache;
+        self.copies_verified_from_cache += other.copies_verified_from_cache;
     }
 }
 
@@ -543,7 +549,7 @@ fn verify_written_part(
     let verify_started = std::time::Instant::now();
     let bypass = verify_part_file(part, written_hash, open)?;
     phases.verify += verify_started.elapsed();
-    phases.files_verified_from_cache += u32::from(bypass == CacheBypass::Refused);
+    phases.copies_verified_from_cache += u32::from(bypass == CacheBypass::Refused);
     Ok(())
 }
 
@@ -596,7 +602,10 @@ mod tests {
     use xxhash_rust::xxh3::xxh3_64;
 
     use super::*;
-    use crate::read_back::open_through_the_cache;
+    use crate::read_back::{
+        OpenForReadBack, open_bypassing_the_cache_everywhere, open_through_the_cache,
+        open_through_the_cache_inside_backup,
+    };
 
     fn output(content: &'static [u8]) -> OutputFile<'static> {
         OutputFile {
@@ -770,7 +779,7 @@ mod tests {
 
         let phases = publish_one(root.path(), b"raw").unwrap();
 
-        assert_eq!(phases.files_verified_from_cache, 0);
+        assert_eq!(phases.files_verified_from_cache(), 0);
     }
 
     #[test]
@@ -779,7 +788,7 @@ mod tests {
 
         let phases = publish_one_verified_through_the_cache(root.path()).unwrap();
 
-        assert_eq!(phases.files_verified_from_cache, 1);
+        assert_eq!(phases.files_verified_from_cache(), 1);
         assert_eq!(names_in(root.path()), ["shot.NEF"]);
     }
 
@@ -798,31 +807,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(phases.files_verified_from_cache, 0);
+        assert_eq!(phases.files_verified_from_cache(), 0);
         assert_eq!(phases.verify, std::time::Duration::ZERO);
-    }
-
-    #[test]
-    fn every_copy_of_a_streamed_file_read_back_through_the_cache_is_counted() {
-        let first = tempfile::tempdir().unwrap();
-        let second = tempfile::tempdir().unwrap();
-        let roots = [first.path().to_owned(), second.path().to_owned()];
-        let mut parts = PartFiles::create(&roots, Path::new(""), "clip.MOV").unwrap();
-        parts.append(b"my clip").unwrap();
-        let content = Content {
-            length: 7,
-            hash: xxh3_64(b"my clip"),
-        };
-
-        let phases = parts
-            .make_durable(
-                SystemTime::UNIX_EPOCH,
-                Verification::ReadBack(open_through_the_cache),
-                content,
-            )
-            .unwrap();
-
-        assert_eq!(phases.files_verified_from_cache, 2);
     }
 
     fn names_in(root: &Path) -> Vec<String> {
@@ -832,6 +818,45 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    fn verified_streamed_copies(open: OpenForReadBack) -> WritePhases {
+        let root = tempfile::tempdir().unwrap();
+        let roots = [root.path().join("destination"), root.path().join("backup")];
+        let mut parts = PartFiles::create(&roots, Path::new(""), "clip.MOV").unwrap();
+        parts.append(b"my clip").unwrap();
+        let content = Content {
+            length: 7,
+            hash: xxh3_64(b"my clip"),
+        };
+        parts
+            .make_durable(
+                SystemTime::UNIX_EPOCH,
+                Verification::ReadBack(open),
+                content,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_streamed_file_cached_in_both_copies_is_counted_once() {
+        let phases = verified_streamed_copies(open_through_the_cache);
+
+        assert_eq!(phases.files_verified_from_cache(), 1);
+    }
+
+    #[test]
+    fn a_streamed_file_cached_only_in_its_backup_copy_is_counted_once() {
+        let phases = verified_streamed_copies(open_through_the_cache_inside_backup);
+
+        assert_eq!(phases.files_verified_from_cache(), 1);
+    }
+
+    #[test]
+    fn a_streamed_file_bypassing_the_cache_in_every_copy_is_not_counted() {
+        let phases = verified_streamed_copies(open_bypassing_the_cache_everywhere);
+
+        assert_eq!(phases.files_verified_from_cache(), 0);
     }
 
     #[test]

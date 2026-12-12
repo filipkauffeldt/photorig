@@ -300,11 +300,16 @@ mod tests {
         Card::open(&root.join("card")).unwrap()
     }
 
-    fn files_verified_from_cache_when(verify: bool, verification: Verification) -> u32 {
+    fn files_verified_from_cache_when(
+        verify: bool,
+        verification: Verification,
+        with_backup: bool,
+    ) -> u32 {
         let root = tempfile::tempdir().unwrap();
         let card = card_with_a_photo_and_a_clip(root.path());
         let plan = IngestPlan {
             verify,
+            backup: with_backup.then(|| root.path().join("backup")),
             ..IngestPlan::new(
                 root.path().join("destination"),
                 root.path().join("ledger.sqlite"),
@@ -324,20 +329,27 @@ mod tests {
     fn a_verified_run_counts_no_file_when_the_cache_was_bypassed() {
         let verification = Verification::when(true);
 
-        assert_eq!(files_verified_from_cache_when(true, verification), 0);
+        assert_eq!(files_verified_from_cache_when(true, verification, false), 0);
     }
 
     #[test]
     fn counts_each_copied_file_whose_cache_bypass_was_refused() {
         let verification = Verification::ReadBack(open_through_the_cache);
 
-        assert_eq!(files_verified_from_cache_when(true, verification), 2);
+        assert_eq!(files_verified_from_cache_when(true, verification, false), 2);
+    }
+
+    #[test]
+    fn a_file_copied_to_a_backup_too_is_counted_once() {
+        let verification = Verification::ReadBack(open_through_the_cache);
+
+        assert_eq!(files_verified_from_cache_when(true, verification, true), 2);
     }
 
     #[test]
     fn a_run_without_verification_counts_no_file() {
         assert_eq!(
-            files_verified_from_cache_when(false, Verification::Skipped),
+            files_verified_from_cache_when(false, Verification::Skipped, false),
             0
         );
     }
