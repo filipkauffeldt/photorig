@@ -10,6 +10,8 @@ const UPRIGHT_ORIENTATION: u16 = 1;
 const EXIF_VERSION: &[u8] = b"0230";
 const SRGB_COLOR_SPACE: u16 = 1;
 const UNCALIBRATED_COLOR_SPACE: u16 = 0xFFFF;
+const OPTION_FILE_INDEX: &str = "R03";
+const INTEROPERABILITY_VERSION: &[u8] = b"0100";
 const ISO_SPEED_SENSITIVITY_TYPE: u16 = 3;
 const LONGEST_SENSITIVITY_IN_ONE_SHORT: u32 = u16::MAX as u32;
 const GPS_VERSION: [u8; 4] = [2, 3, 0, 0];
@@ -28,6 +30,9 @@ mod tag {
     pub(super) const SOFTWARE: u16 = 0x0131;
     pub(super) const EXIF_IFD: u16 = 0x8769;
     pub(super) const GPS_IFD: u16 = 0x8825;
+    pub(super) const INTEROPERABILITY_IFD: u16 = 0xA005;
+    pub(super) const INTEROPERABILITY_INDEX: u16 = 0x0001;
+    pub(super) const INTEROPERABILITY_VERSION: u16 = 0x0002;
     pub(super) const EXPOSURE_TIME: u16 = 0x829A;
     pub(super) const F_NUMBER: u16 = 0x829D;
     pub(super) const ISO: u16 = 0x8827;
@@ -59,6 +64,7 @@ mod tag {
 pub enum ExifColorSpace {
     Srgb,
     Uncalibrated,
+    AdobeRgb,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,18 +87,37 @@ pub struct ExifFacts {
 }
 
 pub fn encode_exif_tiff(facts: &ExifFacts, byte_order: ExifByteOrder) -> Vec<u8> {
-    let exif_entries = exif_ifd_entries(facts);
-    let gps_entries = gps_ifd_entries(facts);
-    let placeholder_main = main_ifd_entries(facts, 0, gps_entries.as_ref().map(|_| 0));
-    let exif_start = TIFF_HEADER_BYTES + ifd_block_length(&placeholder_main, byte_order);
-    let gps_start = gps_entries
-        .as_ref()
-        .map(|_| exif_start + ifd_block_length(&exif_entries, byte_order));
-    let main_entries = main_ifd_entries(facts, exif_start, gps_start);
+    let has_gps = facts.gps.is_some();
+    let has_interoperability = facts.color_space == ExifColorSpace::AdobeRgb;
+    let main_length = ifd_block_length(
+        &main_ifd_entries(facts, 0, has_gps.then_some(0)),
+        byte_order,
+    );
+    let exif_length = ifd_block_length(
+        &exif_ifd_entries(facts, has_interoperability.then_some(0)),
+        byte_order,
+    );
+    let exif_start = TIFF_HEADER_BYTES + main_length;
+    let after_exif = exif_start + exif_length;
+    let interoperability_start = has_interoperability.then_some(after_exif);
+    let interoperability_length = match has_interoperability {
+        true => ifd_block_length(&interoperability_ifd_entries(), byte_order),
+        false => 0,
+    };
+    let gps_start = has_gps.then_some(after_exif + interoperability_length);
     let mut tiff = tiff_header(byte_order);
+    let main_entries = main_ifd_entries(facts, exif_start, gps_start);
     tiff.extend(ifd_block(&main_entries, TIFF_HEADER_BYTES, byte_order));
+    let exif_entries = exif_ifd_entries(facts, interoperability_start);
     tiff.extend(ifd_block(&exif_entries, exif_start, byte_order));
-    if let (Some(entries), Some(start)) = (gps_entries, gps_start) {
+    if let Some(start) = interoperability_start {
+        tiff.extend(ifd_block(
+            &interoperability_ifd_entries(),
+            start,
+            byte_order,
+        ));
+    }
+    if let (Some(entries), Some(start)) = (gps_ifd_entries(facts), gps_start) {
         tiff.extend(ifd_block(&entries, start, byte_order));
     }
     tiff
@@ -143,13 +168,16 @@ fn main_ifd_entries(facts: &ExifFacts, exif_start: u32, gps_start: Option<u32>) 
     entries
 }
 
-fn exif_ifd_entries(facts: &ExifFacts) -> Vec<Entry> {
+fn exif_ifd_entries(facts: &ExifFacts, interoperability_start: Option<u32>) -> Vec<Entry> {
     let mut entries = vec![
         entry(tag::EXIF_VERSION, Value::Undefined(EXIF_VERSION.to_vec())),
         entry(tag::COLOR_SPACE, Value::Short(color_space_code(facts))),
         entry(tag::PIXEL_X_DIMENSION, Value::Long(facts.pixel_size.0)),
         entry(tag::PIXEL_Y_DIMENSION, Value::Long(facts.pixel_size.1)),
     ];
+    if let Some(start) = interoperability_start {
+        entries.push(entry(tag::INTEROPERABILITY_IFD, Value::Long(start)));
+    }
     push_capture_time(&mut entries, facts);
     push_exposure(&mut entries, &facts.shooting);
     push_text(
@@ -165,10 +193,23 @@ fn exif_ifd_entries(facts: &ExifFacts) -> Vec<Entry> {
     entries
 }
 
+fn interoperability_ifd_entries() -> Vec<Entry> {
+    vec![
+        entry(
+            tag::INTEROPERABILITY_INDEX,
+            Value::Ascii(OPTION_FILE_INDEX.to_owned()),
+        ),
+        entry(
+            tag::INTEROPERABILITY_VERSION,
+            Value::Undefined(INTEROPERABILITY_VERSION.to_vec()),
+        ),
+    ]
+}
+
 fn color_space_code(facts: &ExifFacts) -> u16 {
     match facts.color_space {
         ExifColorSpace::Srgb => SRGB_COLOR_SPACE,
-        ExifColorSpace::Uncalibrated => UNCALIBRATED_COLOR_SPACE,
+        ExifColorSpace::Uncalibrated | ExifColorSpace::AdobeRgb => UNCALIBRATED_COLOR_SPACE,
     }
 }
 

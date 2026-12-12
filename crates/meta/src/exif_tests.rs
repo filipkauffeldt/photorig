@@ -283,3 +283,90 @@ fn text_with_a_nul_in_it_is_written_without_it() {
 
     assert_eq!(info.camera_make.as_deref(), Some("NIKON"));
 }
+
+fn adobe_rgb_facts() -> ExifFacts {
+    ExifFacts {
+        color_space: ExifColorSpace::AdobeRgb,
+        ..full_facts()
+    }
+}
+
+fn interoperability_index_of(tiff: &[u8]) -> Option<String> {
+    let first_ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+    let exif_ifd = tag_value(tiff, first_ifd, 0x8769)? as usize;
+    let interoperability_ifd = tag_value(tiff, exif_ifd, 0xA005)? as usize;
+    let entry = entry_start(tiff, interoperability_ifd, 0x0001)?;
+    Some(String::from_utf8_lossy(&tiff[entry + 8..entry + 11]).into_owned())
+}
+
+fn entry_start(tiff: &[u8], ifd_start: usize, wanted: u16) -> Option<usize> {
+    let count = u16::from_le_bytes([tiff[ifd_start], tiff[ifd_start + 1]]) as usize;
+    (0..count)
+        .map(|index| ifd_start + 2 + index * 12)
+        .find(|entry| u16::from_le_bytes([tiff[*entry], tiff[*entry + 1]]) == wanted)
+}
+
+fn tag_value(tiff: &[u8], ifd_start: usize, wanted: u16) -> Option<u32> {
+    let entry = entry_start(tiff, ifd_start, wanted)?;
+    Some(u32::from_le_bytes(
+        tiff[entry + 8..entry + 12].try_into().unwrap(),
+    ))
+}
+
+#[test]
+fn an_adobe_rgb_photo_is_marked_uncalibrated_with_the_r03_option_file_index() {
+    let tiff = encode_exif_tiff(&adobe_rgb_facts(), ExifByteOrder::LittleEndian);
+    let first_ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+    let exif_ifd = tag_value(&tiff, first_ifd, 0x8769).unwrap() as usize;
+
+    assert_eq!(tag_value(&tiff, exif_ifd, 0xA001), Some(0xFFFF));
+    assert_eq!(interoperability_index_of(&tiff).as_deref(), Some("R03"));
+}
+
+#[test]
+fn the_other_color_spaces_write_no_interoperability_directory() {
+    for color_space in [ExifColorSpace::Srgb, ExifColorSpace::Uncalibrated] {
+        let facts = ExifFacts {
+            color_space,
+            ..full_facts()
+        };
+
+        let tiff = encode_exif_tiff(&facts, ExifByteOrder::LittleEndian);
+
+        assert_eq!(interoperability_index_of(&tiff), None);
+    }
+}
+
+#[test]
+fn an_adobe_rgb_photo_with_gps_still_reads_back_whole_in_either_byte_order() {
+    for byte_order in BOTH_BYTE_ORDERS {
+        let info = read_back(&adobe_rgb_facts(), byte_order);
+
+        assert_eq!(
+            info.color_space,
+            Some(photorig_preview::CameraColorSpace::AdobeRgb)
+        );
+        assert_eq!(info.capture_time, Some(capture_time()));
+        assert_eq!(info.gps.map(|fix| fix.altitude_metres), Some(Some(-12.5)));
+    }
+}
+
+#[test]
+fn an_srgb_photo_reads_back_as_srgb_and_an_uncalibrated_one_as_uncalibrated() {
+    let color_space_of = |color_space| {
+        let facts = ExifFacts {
+            color_space,
+            ..bare_facts()
+        };
+        read_back(&facts, ExifByteOrder::LittleEndian).color_space
+    };
+
+    assert_eq!(
+        color_space_of(ExifColorSpace::Srgb),
+        Some(photorig_preview::CameraColorSpace::Srgb)
+    );
+    assert_eq!(
+        color_space_of(ExifColorSpace::Uncalibrated),
+        Some(photorig_preview::CameraColorSpace::Uncalibrated)
+    );
+}
