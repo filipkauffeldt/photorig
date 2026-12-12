@@ -173,20 +173,20 @@ impl ServerCertVerifier for RecordingCertificateVerifier {
 
     fn verify_tls12_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
-        Ok(HandshakeSignatureValid::assertion())
+        verify_tls12_signature_with_ring(message, cert, dss)
     }
 
     fn verify_tls13_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
-        Ok(HandshakeSignatureValid::assertion())
+        verify_tls13_signature_with_ring(message, cert, dss)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -263,20 +263,20 @@ impl ServerCertVerifier for PinnedCertificateVerifier {
 
     fn verify_tls12_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
-        Ok(HandshakeSignatureValid::assertion())
+        verify_tls12_signature_with_ring(message, cert, dss)
     }
 
     fn verify_tls13_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
-        Ok(HandshakeSignatureValid::assertion())
+        verify_tls13_signature_with_ring(message, cert, dss)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -302,9 +302,38 @@ fn ring_provider() -> Arc<suppaftp::rustls::crypto::CryptoProvider> {
     suppaftp::rustls::crypto::ring::default_provider().into()
 }
 
+fn ring_signature_algorithms() -> suppaftp::rustls::crypto::WebPkiSupportedAlgorithms {
+    suppaftp::rustls::crypto::ring::default_provider().signature_verification_algorithms
+}
+
+fn verify_tls12_signature_with_ring(
+    message: &[u8],
+    certificate: &CertificateDer<'_>,
+    signature: &DigitallySignedStruct,
+) -> std::result::Result<HandshakeSignatureValid, TlsError> {
+    suppaftp::rustls::crypto::verify_tls12_signature(
+        message,
+        certificate,
+        signature,
+        &ring_signature_algorithms(),
+    )
+}
+
+fn verify_tls13_signature_with_ring(
+    message: &[u8],
+    certificate: &CertificateDer<'_>,
+    signature: &DigitallySignedStruct,
+) -> std::result::Result<HandshakeSignatureValid, TlsError> {
+    suppaftp::rustls::crypto::verify_tls13_signature(
+        message,
+        certificate,
+        signature,
+        &ring_signature_algorithms(),
+    )
+}
+
 fn provider_verify_schemes() -> Vec<SignatureScheme> {
-    suppaftp::rustls::crypto::ring::default_provider()
-        .signature_verification_algorithms
+    ring_signature_algorithms()
         .mapping
         .iter()
         .map(|(scheme, _)| *scheme)
