@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -60,6 +60,7 @@ pub(crate) struct Refresh {
     turns: u32,
     turned_at: Option<Instant>,
     marks_shown_when_started: HashMap<PathBuf, Marks>,
+    paths_listed_when_started: HashSet<PathBuf>,
 }
 
 impl Refresh {
@@ -78,6 +79,7 @@ impl Refresh {
     pub(super) fn cancel(&mut self) {
         self.running = None;
         self.marks_shown_when_started.clear();
+        self.paths_listed_when_started.clear();
     }
 
     fn finish(&mut self, token: u64) -> bool {
@@ -113,7 +115,7 @@ impl State {
         let known_sizes = self.sizes_of_listed_photos_by_path();
         let read_at = self.folder.read_at;
         let (token, post) = self.refresh.begin();
-        self.refresh.marks_shown_when_started = self.marks_shown_by_path();
+        self.remember_what_is_shown_as_the_refresh_starts();
         let spawned = std::thread::Builder::new()
             .name("folder-refresh".into())
             .spawn(move || {
@@ -178,6 +180,7 @@ impl State {
             .map(|(path, index)| (path.to_owned(), index))
             .collect();
         let shown_when_started = std::mem::take(&mut self.refresh.marks_shown_when_started);
+        let listed_when_started = std::mem::take(&mut self.refresh.paths_listed_when_started);
         for photo in photos {
             let path = photo.item.path();
             match unlisted.remove(&path) {
@@ -188,7 +191,11 @@ impl State {
                 None => self.add_photo(photo),
             }
         }
-        unlisted.into_values().collect()
+        unlisted
+            .into_iter()
+            .filter(|(path, _)| listed_when_started.contains(path))
+            .map(|(_, index)| index)
+            .collect()
     }
 
     fn add_photo(&mut self, photo: RescannedPhoto) {
@@ -211,6 +218,17 @@ impl State {
         self.indices_of_listed_photos_by_path()
             .into_iter()
             .filter_map(|(path, index)| Some((path.to_owned(), self.marks_shown_of(index)?)))
+            .collect()
+    }
+
+    fn remember_what_is_shown_as_the_refresh_starts(&mut self) {
+        self.refresh.marks_shown_when_started = self.marks_shown_by_path();
+        self.refresh.paths_listed_when_started = self.paths_of_listed_photos();
+    }
+
+    fn paths_of_listed_photos(&self) -> HashSet<PathBuf> {
+        (self.indices_of_listed_photos_by_path().into_keys())
+            .map(Path::to_owned)
             .collect()
     }
 
@@ -460,7 +478,7 @@ mod tests {
     #[test]
     fn a_rating_given_while_the_refresh_was_running_survives_its_result() {
         let mut state = five_column_state(3);
-        state.refresh.marks_shown_when_started = state.marks_shown_by_path();
+        state.remember_what_is_shown_as_the_refresh_starts();
         state.select(0);
         state.apply(Action::Rate3, &mut Tx::default());
         state.select(2);
@@ -468,5 +486,54 @@ mod tests {
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
         assert_eq!(state.records[0].rating, Rating(3));
+    }
+
+    #[test]
+    fn a_photo_that_landed_while_the_refresh_was_running_stays_listed() {
+        let mut state = five_column_state(3);
+        state.remember_what_is_shown_as_the_refresh_starts();
+        let landed = state.append_record(unculled_record(3, &Item::Synthetic(3)));
+
+        state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
+
+        assert!(!state.placeholders.contains(landed));
+        assert_eq!(state.photo_count(), 4);
+    }
+
+    #[test]
+    fn the_refresh_after_a_photo_landed_during_the_previous_one_does_not_list_it_twice() {
+        let mut state = five_column_state(3);
+        state.remember_what_is_shown_as_the_refresh_starts();
+        state.append_record(unculled_record(3, &Item::Synthetic(3)));
+        state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
+
+        state.remember_what_is_shown_as_the_refresh_starts();
+        state.show_rescan(rescan_of_every_photo_read_before(4), &mut Tx::default());
+
+        assert_eq!(state.records.len(), 4);
+        assert_eq!(state.photo_count(), 4);
+    }
+
+    #[test]
+    fn a_photo_removed_while_the_refresh_was_running_is_withdrawn() {
+        let mut state = five_column_state(3);
+        state.remember_what_is_shown_as_the_refresh_starts();
+
+        state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
+
+        assert!(state.placeholders.is_withdrawn(2));
+        assert_eq!(state.photo_count(), 2);
+    }
+
+    #[test]
+    fn a_photo_still_copying_when_the_refresh_started_keeps_copying() {
+        let mut state = five_column_state(2);
+        let copying = state.append_record(unculled_record(2, &Item::Synthetic(2)));
+        state.placeholders.set(copying, Placeholder::Copying);
+        state.remember_what_is_shown_as_the_refresh_starts();
+
+        state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
+
+        assert_eq!(state.placeholders.get(copying), Some(Placeholder::Copying));
     }
 }
