@@ -5,73 +5,97 @@ use std::time::Duration;
 
 use crate::IngestError;
 
-const MAX_PAUSES_FOR_A_DELETE_PENDING_NAME: u32 = 25;
-const PAUSE_FOR_A_DELETE_PENDING_NAME: Duration = Duration::from_millis(10);
+pub(crate) const STATUS_DELETE_PENDING: u32 = 0xC000_0056;
+const LONGEST_WAIT_FOR_A_DELETE_PENDING_NAME: Duration = Duration::from_secs(30);
+const SHORTEST_PAUSE: Duration = Duration::from_millis(1);
+const LONGEST_PAUSE: Duration = Duration::from_millis(100);
+const PAUSE_FRACTION_OF_WAIT_SO_FAR: u32 = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Platform {
-    Windows,
-    Other,
+#[derive(Debug)]
+pub(crate) struct ProbeFailure {
+    pub(crate) source: io::Error,
+    pub(crate) nt_status: Option<u32>,
 }
 
-impl Platform {
-    pub(crate) fn current() -> Self {
-        match cfg!(windows) {
-            true => Self::Windows,
-            false => Self::Other,
+impl ProbeFailure {
+    pub(crate) fn without_status(source: io::Error) -> Self {
+        Self {
+            source,
+            nt_status: None,
         }
     }
+
+    pub(crate) fn is_not_found(&self) -> bool {
+        self.source.kind() == io::ErrorKind::NotFound
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FailureClass {
+    DeletePending,
+    Real,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NextStep {
     PauseThenInspectAgain(Duration),
+    GiveUpOnDeletePending,
     ReportFailure,
 }
 
-pub(crate) fn next_step_after_failure(
-    platform: Platform,
-    failure: io::ErrorKind,
-    pauses_so_far: u32,
-) -> NextStep {
-    match (platform, failure) {
-        (Platform::Windows, io::ErrorKind::PermissionDenied)
-            if pauses_so_far < MAX_PAUSES_FOR_A_DELETE_PENDING_NAME =>
-        {
-            NextStep::PauseThenInspectAgain(PAUSE_FOR_A_DELETE_PENDING_NAME)
-        }
-        _ => NextStep::ReportFailure,
+pub(crate) fn classify_failure(nt_status: Option<u32>) -> FailureClass {
+    match nt_status {
+        Some(STATUS_DELETE_PENDING) => FailureClass::DeletePending,
+        _ => FailureClass::Real,
     }
+}
+
+pub(crate) fn next_step_after_failure(class: FailureClass, waited_so_far: Duration) -> NextStep {
+    match class {
+        FailureClass::Real => NextStep::ReportFailure,
+        FailureClass::DeletePending if waited_so_far >= LONGEST_WAIT_FOR_A_DELETE_PENDING_NAME => {
+            NextStep::GiveUpOnDeletePending
+        }
+        FailureClass::DeletePending => {
+            NextStep::PauseThenInspectAgain(pause_after_waiting(waited_so_far))
+        }
+    }
+}
+
+fn pause_after_waiting(waited_so_far: Duration) -> Duration {
+    (waited_so_far / PAUSE_FRACTION_OF_WAIT_SO_FAR).clamp(SHORTEST_PAUSE, LONGEST_PAUSE)
 }
 
 pub(crate) fn inspect_name<T>(
     path: &Path,
-    inspect_once: impl FnMut() -> io::Result<T>,
+    inspect_once: impl FnMut() -> Result<T, ProbeFailure>,
 ) -> Result<T, IngestError> {
-    inspect_name_on(Platform::current(), path, inspect_once, thread::sleep)
+    inspect_name_pausing_with(path, inspect_once, thread::sleep)
 }
 
-fn inspect_name_on<T>(
-    platform: Platform,
+fn inspect_name_pausing_with<T>(
     path: &Path,
-    mut inspect_once: impl FnMut() -> io::Result<T>,
+    mut inspect_once: impl FnMut() -> Result<T, ProbeFailure>,
     mut pause: impl FnMut(Duration),
 ) -> Result<T, IngestError> {
-    let mut pauses_so_far = 0;
+    let mut waited_so_far = Duration::ZERO;
     loop {
-        let source = match inspect_once() {
+        let failure = match inspect_once() {
             Ok(inspected) => return Ok(inspected),
-            Err(source) => source,
+            Err(failure) => failure,
         };
-        match next_step_after_failure(platform, source.kind(), pauses_so_far) {
+        match next_step_after_failure(classify_failure(failure.nt_status), waited_so_far) {
             NextStep::PauseThenInspectAgain(duration) => {
-                pauses_so_far += 1;
+                waited_so_far += duration;
                 pause(duration);
+            }
+            NextStep::GiveUpOnDeletePending => {
+                return Err(IngestError::StillBeingDeleted(path.to_owned()));
             }
             NextStep::ReportFailure => {
                 return Err(IngestError::WriteDestination {
                     path: path.to_owned(),
-                    source,
+                    source: failure.source,
                 });
             }
         }
@@ -81,106 +105,148 @@ fn inspect_name_on<T>(
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::path::PathBuf;
 
     use crate::claim::StemState;
 
     use super::*;
 
-    fn access_denied() -> io::Error {
-        io::Error::from(io::ErrorKind::PermissionDenied)
+    const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
+
+    fn delete_pending() -> ProbeFailure {
+        ProbeFailure {
+            source: io::Error::from(io::ErrorKind::PermissionDenied),
+            nt_status: Some(STATUS_DELETE_PENDING),
+        }
     }
 
-    fn total_wait_when_access_stays_denied() -> Duration {
-        (0..)
-            .map_while(|pauses_so_far| {
-                match next_step_after_failure(
-                    Platform::Windows,
-                    io::ErrorKind::PermissionDenied,
-                    pauses_so_far,
-                ) {
-                    NextStep::PauseThenInspectAgain(duration) => Some(duration),
-                    NextStep::ReportFailure => None,
-                }
-            })
-            .sum()
+    fn access_denied() -> ProbeFailure {
+        ProbeFailure {
+            source: io::Error::from(io::ErrorKind::PermissionDenied),
+            nt_status: Some(STATUS_ACCESS_DENIED),
+        }
     }
 
     #[test]
-    fn windows_waits_for_a_denied_name_to_clear() {
+    fn only_the_delete_pending_status_marks_a_name_as_being_deleted() {
         assert_eq!(
-            next_step_after_failure(Platform::Windows, io::ErrorKind::PermissionDenied, 0),
-            NextStep::PauseThenInspectAgain(PAUSE_FOR_A_DELETE_PENDING_NAME)
+            classify_failure(Some(STATUS_DELETE_PENDING)),
+            FailureClass::DeletePending
+        );
+        assert_eq!(
+            classify_failure(Some(STATUS_ACCESS_DENIED)),
+            FailureClass::Real
+        );
+        assert_eq!(classify_failure(None), FailureClass::Real);
+    }
+
+    #[test]
+    fn a_delete_pending_name_is_waited_for_with_pauses_that_grow_to_a_cap() {
+        let pause_after = |seconds| {
+            next_step_after_failure(FailureClass::DeletePending, Duration::from_secs(seconds))
+        };
+
+        assert_eq!(
+            next_step_after_failure(FailureClass::DeletePending, Duration::ZERO),
+            NextStep::PauseThenInspectAgain(SHORTEST_PAUSE)
+        );
+        assert_eq!(
+            pause_after(1),
+            NextStep::PauseThenInspectAgain(LONGEST_PAUSE)
+        );
+        assert_eq!(
+            pause_after(29),
+            NextStep::PauseThenInspectAgain(LONGEST_PAUSE)
         );
     }
 
     #[test]
-    fn windows_stops_waiting_once_the_pauses_are_used_up() {
+    fn a_name_still_delete_pending_after_the_longest_wait_is_given_up_on() {
         assert_eq!(
             next_step_after_failure(
-                Platform::Windows,
-                io::ErrorKind::PermissionDenied,
-                MAX_PAUSES_FOR_A_DELETE_PENDING_NAME
+                FailureClass::DeletePending,
+                LONGEST_WAIT_FOR_A_DELETE_PENDING_NAME
             ),
-            NextStep::ReportFailure
+            NextStep::GiveUpOnDeletePending
         );
     }
 
     #[test]
-    fn the_wait_for_a_denied_name_is_short_but_not_instant() {
-        let total_wait = total_wait_when_access_stays_denied();
-
-        assert!(total_wait >= Duration::from_millis(100), "{total_wait:?}");
-        assert!(total_wait <= Duration::from_millis(250), "{total_wait:?}");
-    }
-
-    #[test]
-    fn other_platforms_report_denied_access_immediately() {
-        assert_eq!(
-            next_step_after_failure(Platform::Other, io::ErrorKind::PermissionDenied, 0),
-            NextStep::ReportFailure
-        );
-    }
-
-    #[test]
-    fn failures_other_than_denied_access_are_never_waited_for() {
-        for failure in [io::ErrorKind::TimedOut, io::ErrorKind::Other] {
+    fn a_real_failure_is_reported_at_once_however_little_has_been_waited() {
+        for waited in [Duration::ZERO, Duration::from_secs(60)] {
             assert_eq!(
-                next_step_after_failure(Platform::Windows, failure, 0),
-                NextStep::ReportFailure,
-                "{failure:?}"
+                next_step_after_failure(FailureClass::Real, waited),
+                NextStep::ReportFailure
             );
         }
     }
 
     #[test]
-    fn denied_access_that_persists_is_reported_as_the_real_error_for_the_path() {
-        let path = PathBuf::from("day/shot.NEF");
-        let pauses = Cell::new(0);
+    fn a_delete_pending_name_that_clears_after_a_long_time_is_a_free_name() {
+        let waited = Cell::new(Duration::ZERO);
+        let time_until_gone = Duration::from_secs(5);
 
-        let inspected = inspect_name_on(
-            Platform::Windows,
-            &path,
-            || Err::<StemState, _>(access_denied()),
-            |_| pauses.set(pauses.get() + 1),
+        let inspected = inspect_name_pausing_with(
+            Path::new("day/shot.NEF"),
+            || match waited.get() < time_until_gone {
+                true => Err(delete_pending()),
+                false => Ok(StemState::Vacant),
+            },
+            |duration| waited.set(waited.get() + duration),
         );
 
-        let Err(IngestError::WriteDestination {
-            path: reported_path,
-            source,
-        }) = inspected
-        else {
-            panic!("expected the real access error, got {inspected:?}");
-        };
-        assert_eq!(reported_path, path);
-        assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(pauses.get(), MAX_PAUSES_FOR_A_DELETE_PENDING_NAME);
+        assert_eq!(inspected.unwrap(), StemState::Vacant);
+        assert!(waited.get() >= time_until_gone);
     }
 
     #[test]
-    fn the_reported_error_names_the_path_and_the_denial() {
-        let inspected = inspect_name_on(
-            Platform::Windows,
+    fn a_name_that_stays_delete_pending_is_reported_as_still_being_deleted() {
+        let waited = Cell::new(Duration::ZERO);
+
+        let inspected = inspect_name_pausing_with(
+            Path::new("day/shot.NEF"),
+            || Err::<StemState, _>(delete_pending()),
+            |duration| waited.set(waited.get() + duration),
+        );
+
+        let failure = inspected.unwrap_err();
+        assert!(
+            matches!(&failure, IngestError::StillBeingDeleted(path) if path == Path::new("day/shot.NEF"))
+        );
+        assert_eq!(
+            failure.to_string(),
+            "day/shot.NEF is still being deleted by another program"
+        );
+        assert!(waited.get() >= LONGEST_WAIT_FOR_A_DELETE_PENDING_NAME);
+    }
+
+    #[test]
+    fn access_denied_that_is_not_a_pending_delete_is_reported_at_once_as_the_real_error() {
+        for nt_status in [Some(STATUS_ACCESS_DENIED), None] {
+            let pauses = Cell::new(0);
+
+            let inspected = inspect_name_pausing_with(
+                Path::new("day/shot.NEF"),
+                || {
+                    Err::<StemState, _>(ProbeFailure {
+                        source: io::Error::from(io::ErrorKind::PermissionDenied),
+                        nt_status,
+                    })
+                },
+                |_| pauses.set(pauses.get() + 1),
+            );
+
+            let Err(IngestError::WriteDestination { path, source }) = inspected else {
+                panic!("expected the real access error, got {inspected:?}");
+            };
+            assert_eq!(path, Path::new("day/shot.NEF"));
+            assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(pauses.get(), 0);
+        }
+    }
+
+    #[test]
+    fn the_real_error_names_the_path_and_never_claims_a_name_collision() {
+        let inspected = inspect_name_pausing_with(
             Path::new("day/shot.NEF"),
             || Err::<StemState, _>(access_denied()),
             |_| {},
@@ -195,52 +261,10 @@ mod tests {
     }
 
     #[test]
-    fn denied_access_that_clears_because_the_name_is_gone_counts_as_a_free_name() {
-        let inspections = Cell::new(0);
-        let pauses = Cell::new(0);
-
-        let inspected = inspect_name_on(
-            Platform::Windows,
-            Path::new("day/shot.NEF"),
-            || {
-                inspections.set(inspections.get() + 1);
-                match inspections.get() {
-                    1..=3 => Err(access_denied()),
-                    _ => Ok(StemState::Vacant),
-                }
-            },
-            |_| pauses.set(pauses.get() + 1),
-        );
-
-        assert_eq!(inspected.unwrap(), StemState::Vacant);
-        assert_eq!(pauses.get(), 3);
-    }
-
-    #[test]
-    fn denied_access_on_other_platforms_is_reported_without_any_wait() {
-        let pauses = Cell::new(0);
-
-        let inspected = inspect_name_on(
-            Platform::Other,
-            Path::new("day/shot.NEF"),
-            || Err::<StemState, _>(access_denied()),
-            |_| pauses.set(pauses.get() + 1),
-        );
-
-        assert!(matches!(
-            inspected,
-            Err(IngestError::WriteDestination { source, .. })
-                if source.kind() == io::ErrorKind::PermissionDenied
-        ));
-        assert_eq!(pauses.get(), 0);
-    }
-
-    #[test]
     fn a_name_that_inspects_cleanly_is_never_waited_for() {
         let pauses = Cell::new(0);
 
-        let inspected = inspect_name_on(
-            Platform::Windows,
+        let inspected = inspect_name_pausing_with(
             Path::new("day/shot.NEF"),
             || Ok(StemState::Occupied),
             |_| pauses.set(pauses.get() + 1),

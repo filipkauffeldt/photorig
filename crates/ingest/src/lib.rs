@@ -5,7 +5,7 @@ mod card_reader;
 mod card_slots;
 mod claim;
 mod copy;
-mod denied_access;
+mod delete_pending;
 mod destination;
 mod detect;
 mod error;
@@ -15,11 +15,14 @@ mod free_space;
 mod ledger;
 mod listing;
 mod metadata;
+mod name_probe;
 mod naming;
 mod session;
 mod source;
 mod stream;
 mod survey;
+#[cfg(any(windows, test))]
+mod verbatim_path;
 
 pub use card::Card;
 pub use card_job::{CardOutcome, CardSummary};
