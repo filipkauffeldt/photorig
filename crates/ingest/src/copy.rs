@@ -14,12 +14,13 @@ use crate::destination::{
 use crate::ledger::{FileKey, Ledger};
 use crate::listing::{FileKind, Shot, SourceFile};
 use crate::naming::{Layout, NameValues};
+use crate::read_back::Verification;
 use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
 
 pub(crate) struct CopySettings {
     pub(crate) roots: Vec<PathBuf>,
     pub(crate) layout: Layout,
-    pub(crate) verify: bool,
+    pub(crate) verification: Verification,
     pub(crate) metadata: Option<MetadataWriter>,
     pub(crate) preview_long_edge: u32,
     pub(crate) filters: crate::filters::IngestFilters,
@@ -315,7 +316,7 @@ fn write_claimed_name(
         &claim.stem,
         &claim.prepared.files,
         claim.prepared.sidecar.as_ref(),
-        shot.context.settings.verify,
+        shot.context.settings.verification,
     )
     .and_then(|phases: WritePhases| {
         shot.context

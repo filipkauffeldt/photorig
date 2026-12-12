@@ -15,6 +15,7 @@ use crate::copy::{CopyContext, CopySettings, PendingShot};
 use crate::filters::IngestFilters;
 use crate::ledger::{Enlistment, FIRST_SEQUENCE_NUMBER, FileKey, Ledger, ShotToEnlist};
 use crate::listing::{Shot, list_shots_in_filename_order};
+use crate::read_back::Verification;
 use crate::{Card, IngestError, Layout, MetadataWriter};
 
 pub const MAX_CONCURRENT_CARDS: usize = 5;
@@ -83,7 +84,7 @@ impl IngestSession {
         let settings = CopySettings {
             roots,
             layout: plan.layout,
-            verify: plan.verify,
+            verification: Verification::when(plan.verify),
             metadata: plan.metadata,
             preview_long_edge: plan.preview_long_edge,
             filters: plan.filters,

@@ -9,18 +9,60 @@ use crate::destination::{HASHING_CHUNK_BYTES, write_failure};
 
 const SECTOR_ALIGNMENT_BYTES: usize = 64 << 10;
 
-pub(crate) fn verify_part_file(part: &Path, written_hash: u64) -> Result<(), IngestError> {
-    let read_back_hash = hash_part_file_from_disk(part).map_err(write_failure(part))?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CacheBypass {
+    Held,
+    Refused,
+}
+
+impl CacheBypass {
+    fn held_when(succeeded: bool) -> Self {
+        match succeeded {
+            true => Self::Held,
+            false => Self::Refused,
+        }
+    }
+}
+
+pub(crate) struct ReadBackFile {
+    file: File,
+    bypass: CacheBypass,
+}
+
+pub(crate) type OpenForReadBack = fn(&Path) -> io::Result<ReadBackFile>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Verification {
+    Skipped,
+    ReadBack(OpenForReadBack),
+}
+
+impl Verification {
+    pub(crate) fn when(verify: bool) -> Self {
+        match verify {
+            true => Self::ReadBack(open_bypassing_cache),
+            false => Self::Skipped,
+        }
+    }
+}
+
+pub(crate) fn verify_part_file(
+    part: &Path,
+    written_hash: u64,
+    open: OpenForReadBack,
+) -> Result<CacheBypass, IngestError> {
+    let (read_back_hash, bypass) =
+        hash_part_file_from_disk(part, open).map_err(write_failure(part))?;
     if read_back_hash != written_hash {
         return Err(IngestError::VerificationFailed(part.to_owned()));
     }
-    Ok(())
+    Ok(bypass)
 }
 
-fn hash_part_file_from_disk(part: &Path) -> io::Result<u64> {
-    let file = open_bypassing_cache(part)?;
+fn hash_part_file_from_disk(part: &Path, open: OpenForReadBack) -> io::Result<(u64, CacheBypass)> {
+    let ReadBackFile { file, bypass } = open(part)?;
     let length = file.metadata()?.len();
-    hash_in_whole_sectors(file, length)
+    Ok((hash_in_whole_sectors(file, length)?, bypass))
 }
 
 fn hash_in_whole_sectors(mut reader: impl Read, length: u64) -> io::Result<u64> {
@@ -58,6 +100,12 @@ fn read_whole_sectors(
     Ok(filled.min(wanted))
 }
 
+impl ReadBackFile {
+    fn new(file: File, bypass: CacheBypass) -> Self {
+        Self { file, bypass }
+    }
+}
+
 struct AlignedBuffer {
     storage: Vec<u8>,
     start: usize,
@@ -81,10 +129,13 @@ impl AlignedBuffer {
 }
 
 #[cfg(target_os = "linux")]
-fn open_bypassing_cache(part: &Path) -> io::Result<File> {
+fn open_bypassing_cache(part: &Path) -> io::Result<ReadBackFile> {
     let file = File::open(part)?;
-    drop_cached_pages(&file)?;
-    Ok(file)
+    let dropped = drop_cached_pages(&file);
+    Ok(ReadBackFile::new(
+        file,
+        CacheBypass::held_when(dropped.is_ok()),
+    ))
 }
 
 #[cfg(target_os = "linux")]
@@ -94,8 +145,11 @@ fn drop_cached_pages(file: &File) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn open_bypassing_cache(part: &Path) -> io::Result<File> {
-    open_unbuffered(part).or_else(|_| File::open(part))
+fn open_bypassing_cache(part: &Path) -> io::Result<ReadBackFile> {
+    let unbuffered = open_unbuffered(part);
+    let bypass = CacheBypass::held_when(unbuffered.is_ok());
+    let file = unbuffered.or_else(|_| File::open(part))?;
+    Ok(ReadBackFile::new(file, bypass))
 }
 
 #[cfg(windows)]
@@ -112,34 +166,32 @@ fn open_unbuffered(part: &Path) -> io::Result<File> {
 }
 
 #[cfg(target_os = "macos")]
-fn open_bypassing_cache(part: &Path) -> io::Result<File> {
+fn open_bypassing_cache(part: &Path) -> io::Result<ReadBackFile> {
     let file = File::open(part)?;
     // F_NOCACHE alone still serves pages the write left cached, so they are invalidated first.
-    discard_cached_pages(&file);
-    stop_caching_reads(&file);
-    Ok(file)
+    let discarded = discard_cached_pages(&file);
+    let stopped = stop_caching_reads(&file);
+    let bypass = CacheBypass::held_when(discarded.is_ok() && stopped.is_ok());
+    Ok(ReadBackFile::new(file, bypass))
 }
 
 #[cfg(target_os = "macos")]
-fn stop_caching_reads(file: &File) {
+fn stop_caching_reads(file: &File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
 
-    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) };
+    let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) };
+    last_os_error_when(result == -1)
 }
 
 #[cfg(target_os = "macos")]
-fn discard_cached_pages(file: &File) {
+fn discard_cached_pages(file: &File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     use std::ptr;
 
-    let Ok(length) = file.metadata().map(|metadata| metadata.len()) else {
-        return;
-    };
-    let Ok(length) = usize::try_from(length) else {
-        return;
-    };
+    let length = usize::try_from(file.metadata()?.len())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     if length == 0 {
-        return;
+        return Ok(());
     }
     unsafe {
         let mapping = libc::mmap(
@@ -151,21 +203,37 @@ fn discard_cached_pages(file: &File) {
             0,
         );
         if mapping == libc::MAP_FAILED {
-            return;
+            return Err(io::Error::last_os_error());
         }
-        libc::msync(mapping, length, libc::MS_INVALIDATE);
+        let invalidated = libc::msync(mapping, length, libc::MS_INVALIDATE);
+        let failure = last_os_error_when(invalidated == -1);
         libc::munmap(mapping, length);
+        failure
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn last_os_error_when(failed: bool) -> io::Result<()> {
+    match failed {
+        true => Err(io::Error::last_os_error()),
+        false => Ok(()),
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn open_bypassing_cache(part: &Path) -> io::Result<File> {
-    File::open(part)
+fn open_bypassing_cache(part: &Path) -> io::Result<ReadBackFile> {
+    Ok(ReadBackFile::new(File::open(part)?, CacheBypass::Refused))
+}
+
+#[cfg(test)]
+pub(crate) fn open_through_the_cache(part: &Path) -> io::Result<ReadBackFile> {
+    Ok(ReadBackFile::new(File::open(part)?, CacheBypass::Refused))
 }
 
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+    use std::path::PathBuf;
 
     use xxhash_rust::xxh3::xxh3_64;
 
@@ -273,31 +341,61 @@ mod tests {
             file.write_all(&content).unwrap();
             file.sync_all().unwrap();
 
-            let hash = hash_part_file_from_disk(&part).unwrap();
+            let (hash, _) = hash_part_file_from_disk(&part, open_bypassing_cache).unwrap();
 
             assert_eq!(hash, xxh3_64(&content), "length {length}");
         }
     }
 
+    fn part_file_with(directory: &Path, content: &[u8]) -> PathBuf {
+        let part = directory.join("shot.part");
+        std::fs::write(&part, content).unwrap();
+        part
+    }
+
     #[test]
     fn accepts_a_part_file_that_reads_back_as_written() {
         let directory = tempfile::tempdir().unwrap();
-        let part = directory.path().join("shot.part");
         let content = sample_bytes(3 * SECTOR_ALIGNMENT_BYTES + 7);
-        std::fs::write(&part, &content).unwrap();
+        let part = part_file_with(directory.path(), &content);
 
-        assert!(verify_part_file(&part, xxh3_64(&content)).is_ok());
+        let outcome = verify_part_file(&part, xxh3_64(&content), open_bypassing_cache);
+
+        assert!(outcome.is_ok());
     }
 
     #[test]
     fn rejects_a_part_file_that_reads_back_differently() {
         let directory = tempfile::tempdir().unwrap();
-        let part = directory.path().join("shot.part");
         let content = sample_bytes(3 * SECTOR_ALIGNMENT_BYTES + 7);
-        std::fs::write(&part, &content).unwrap();
+        let part = part_file_with(directory.path(), &content);
 
-        let outcome = verify_part_file(&part, xxh3_64(&content) ^ 1);
+        let outcome = verify_part_file(&part, xxh3_64(&content) ^ 1, open_bypassing_cache);
 
         assert!(matches!(outcome, Err(IngestError::VerificationFailed(_))));
+    }
+
+    #[test]
+    fn a_read_back_that_bypasses_the_cache_says_so() {
+        let directory = tempfile::tempdir().unwrap();
+        let content = sample_bytes(3 * SECTOR_ALIGNMENT_BYTES + 7);
+        let part = part_file_with(directory.path(), &content);
+
+        let bypass = verify_part_file(&part, xxh3_64(&content), open_bypassing_cache).unwrap();
+
+        assert_eq!(bypass, CacheBypass::Held);
+    }
+
+    #[test]
+    fn a_read_back_through_the_cache_says_so_and_still_checks_the_hash() {
+        let directory = tempfile::tempdir().unwrap();
+        let content = sample_bytes(3 * SECTOR_ALIGNMENT_BYTES + 7);
+        let part = part_file_with(directory.path(), &content);
+
+        let bypass = verify_part_file(&part, xxh3_64(&content), open_through_the_cache).unwrap();
+        let mismatch = verify_part_file(&part, xxh3_64(&content) ^ 1, open_through_the_cache);
+
+        assert_eq!(bypass, CacheBypass::Refused);
+        assert!(matches!(mismatch, Err(IngestError::VerificationFailed(_))));
     }
 }

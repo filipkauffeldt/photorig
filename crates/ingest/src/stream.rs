@@ -32,7 +32,7 @@ pub(crate) fn copy_streamed_file(
     let streamed = write_every_chunk(&mut parts, chunks, pending)?;
     let durable = parts.make_durable(
         pending.shot.primary.modified,
-        context.settings.verify,
+        context.settings.verification,
         streamed.content,
     )?;
     let published = retry_while_name_is_taken(|| {
