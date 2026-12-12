@@ -14,6 +14,7 @@ use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 
 use canon_cr3::{is_canon_cr3, read_canon_cr3};
 use capture_time::{read_capture_offset, read_capture_time};
+use color_space::read_color_space;
 use gps::read_gps_fix;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
@@ -22,10 +23,12 @@ use pixel_size::read_pixel_size;
 use previews::read_previews;
 use shooting::read_shooting_data;
 
+pub use color_space::CameraColorSpace;
 pub use nikon::{FocusArea, FocusPoints};
 
 mod canon_cr3;
 mod capture_time;
+mod color_space;
 mod gps;
 mod jpeg_markers;
 mod maker_note;
@@ -62,6 +65,9 @@ mod tag {
     pub(super) const JPEG_LENGTH: u16 = 0x0202;
     pub(super) const EXIF_IFD: u16 = 0x8769;
     pub(super) const GPS_IFD: u16 = 0x8825;
+    pub(super) const INTEROPERABILITY_IFD: u16 = 0xA005;
+    pub(super) const INTEROPERABILITY_INDEX: u16 = 0x0001;
+    pub(super) const COLOR_SPACE: u16 = 0xA001;
     pub(super) const DATE_TIME_ORIGINAL: u16 = 0x9003;
     pub(super) const MAKER_NOTE: u16 = 0x927C;
     pub(super) const OFFSET_TIME_ORIGINAL: u16 = 0x9011;
@@ -79,6 +85,7 @@ mod tag {
     pub(super) const NIKON_LENS_TYPE: u16 = 0x0083;
     pub(super) const NIKON_LENS_INFO: u16 = 0x0084;
     pub(super) const NIKON_SERIAL: u16 = 0x001D;
+    pub(super) const NIKON_COLOR_SPACE: u16 = 0x001E;
     pub(super) const NIKON_SHUTTER_COUNT: u16 = 0x00A7;
     pub(super) const NIKON_LENS_DATA: u16 = 0x0098;
     pub(super) const NIKON_AF_INFO_2: u16 = 0x00B7;
@@ -179,6 +186,7 @@ pub struct RawInfo {
     pub capture_time: Option<NaiveDateTime>,
     pub capture_offset: Option<String>,
     pub gps: Option<GpsFix>,
+    pub color_space: Option<CameraColorSpace>,
     pub camera_make: Option<String>,
     pub camera: CameraInfo,
     pub orientation: Orientation,
@@ -230,6 +238,7 @@ impl RawInfo {
             capture_time: self.capture_time.or(fallback.capture_time),
             capture_offset: self.capture_offset.or(fallback.capture_offset),
             gps: self.gps.or(fallback.gps),
+            color_space: self.color_space.or(fallback.color_space),
             camera_make: self.camera_make.or(fallback.camera_make),
             camera: CameraInfo {
                 model: self.camera.model.or(fallback.camera.model),
@@ -383,6 +392,7 @@ fn describe(
         capture_time: read_capture_time(source, directories)?,
         capture_offset: read_capture_offset(source, directories)?,
         gps: read_gps_fix(source, directories)?,
+        color_space: read_color_space(source, directories)?,
         orientation: read_orientation(source, directories)?,
         shooting: read_shooting_data(source, directories, lens.clone())?,
         focus: read_focus_points(source, directories.nikon_note())?,

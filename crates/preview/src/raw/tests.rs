@@ -223,6 +223,7 @@ struct SyntheticNef {
     maker_note_serial: &'static str,
     exif_extra_tags: Vec<(u16, TagValue)>,
     gps_tags: Vec<(u16, TagValue)>,
+    interoperability_index: Option<&'static str>,
     maker_note_extra_tags: Vec<(u16, TagValue)>,
     sensor_data_length: usize,
 }
@@ -240,6 +241,7 @@ impl Default for SyntheticNef {
             maker_note_serial: "NO= 3009999",
             exif_extra_tags: Vec::new(),
             gps_tags: Vec::new(),
+            interoperability_index: None,
             maker_note_extra_tags: Vec::new(),
             sensor_data_length: 0,
         }
@@ -282,6 +284,16 @@ impl SyntheticNef {
         }
         if let Some(lens_model) = self.exif_lens_model {
             exif_tags.push((tag::LENS_MODEL, TagValue::Ascii(lens_model)));
+        }
+        if let Some(index) = self.interoperability_index {
+            let interoperability_ifd = writer.append_ifd(
+                vec![(tag::INTEROPERABILITY_INDEX, TagValue::Ascii(index))],
+                0,
+            );
+            exif_tags.push((
+                tag::INTEROPERABILITY_IFD,
+                TagValue::Long(vec![interoperability_ifd]),
+            ));
         }
         exif_tags.extend(self.exif_extra_tags.clone());
         let exif_ifd = writer.append_ifd(exif_tags, 0);
@@ -909,4 +921,79 @@ fn reads_the_utc_offset_of_the_capture_time() {
 fn a_utc_offset_that_is_not_hours_and_minutes_is_ignored() {
     assert_eq!(info_with_offset("   :  ").capture_offset, None);
     assert_eq!(info_with_offset("+2").capture_offset, None);
+}
+
+fn color_space_of(nef: SyntheticNef) -> Option<CameraColorSpace> {
+    RawInfo::from_bytes(&nef.build()).unwrap().color_space
+}
+
+fn exif_color_space(value: u16) -> Vec<(u16, TagValue)> {
+    vec![(tag::COLOR_SPACE, TagValue::Short(vec![value]))]
+}
+
+#[test]
+fn exif_color_space_one_is_srgb() {
+    let nef = SyntheticNef {
+        exif_extra_tags: exif_color_space(1),
+        ..SyntheticNef::default()
+    };
+
+    assert_eq!(color_space_of(nef), Some(CameraColorSpace::Srgb));
+}
+
+#[test]
+fn uncalibrated_with_the_r03_option_file_index_is_adobe_rgb() {
+    let nef = SyntheticNef {
+        exif_extra_tags: exif_color_space(0xFFFF),
+        interoperability_index: Some("R03"),
+        ..SyntheticNef::default()
+    };
+
+    assert_eq!(color_space_of(nef), Some(CameraColorSpace::AdobeRgb));
+}
+
+#[test]
+fn uncalibrated_without_an_interoperability_index_stays_uncalibrated() {
+    let nef = SyntheticNef {
+        exif_extra_tags: exif_color_space(0xFFFF),
+        ..SyntheticNef::default()
+    };
+
+    assert_eq!(color_space_of(nef), Some(CameraColorSpace::Uncalibrated));
+}
+
+#[test]
+fn the_r98_index_alone_says_srgb() {
+    let nef = SyntheticNef {
+        interoperability_index: Some("R98"),
+        ..SyntheticNef::default()
+    };
+
+    assert_eq!(color_space_of(nef), Some(CameraColorSpace::Srgb));
+}
+
+#[test]
+fn a_nikon_maker_note_naming_adobe_rgb_decides_when_exif_says_nothing() {
+    let nef = SyntheticNef {
+        maker_note_extra_tags: vec![(tag::NIKON_COLOR_SPACE, TagValue::Short(vec![2]))],
+        ..SyntheticNef::default()
+    };
+
+    assert_eq!(color_space_of(nef), Some(CameraColorSpace::AdobeRgb));
+}
+
+#[test]
+fn a_nikon_maker_note_names_the_space_an_uncalibrated_exif_leaves_open() {
+    let nef = SyntheticNef {
+        exif_extra_tags: exif_color_space(0xFFFF),
+        maker_note_extra_tags: vec![(tag::NIKON_COLOR_SPACE, TagValue::Short(vec![2]))],
+        ..SyntheticNef::default()
+    };
+
+    assert_eq!(color_space_of(nef), Some(CameraColorSpace::AdobeRgb));
+}
+
+#[test]
+fn a_file_that_names_no_color_space_has_none() {
+    assert_eq!(color_space_of(SyntheticNef::default()), None);
 }

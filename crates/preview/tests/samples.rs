@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use photorig_core::Rating;
-use photorig_preview::{PreviewFormat, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
+use photorig_preview::{
+    CameraColorSpace, PreviewFormat, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE,
+};
 
 fn sample_directory() -> Option<PathBuf> {
     std::env::var_os("PHOTORIG_SAMPLES").map(PathBuf::from)
@@ -135,4 +137,21 @@ fn at_least_three_in_four_samples_say_where_the_camera_focused() {
         .count();
 
     assert!(paths.is_empty() || focused * 4 >= paths.len() * 3);
+}
+
+#[test]
+fn every_sample_says_which_color_space_it_was_shot_in() {
+    for path in sample_nef_paths() {
+        let info = RawFile::open(&path).unwrap().info;
+
+        assert!(
+            matches!(
+                info.color_space,
+                Some(CameraColorSpace::Srgb | CameraColorSpace::AdobeRgb)
+            ),
+            "{}: {:?}",
+            path.display(),
+            info.color_space
+        );
+    }
 }
