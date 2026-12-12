@@ -667,11 +667,10 @@ fn a_real_nef_gets_the_profile_of_the_color_space_it_was_shot_in() {
     }
 }
 
-fn jpeg_with_a_stray_temporary_marker_in_its_header() -> Vec<u8> {
-    let valid = encode_jpeg(&gradient(64, 48), 90).unwrap();
-    let mut damaged = valid[..2].to_vec();
-    damaged.extend([0xff, 0x01]);
-    damaged.extend(&valid[2..]);
+fn with_a_stray_marker_after_soi(jpeg: &[u8], marker: u8) -> Vec<u8> {
+    let mut damaged = jpeg[..2].to_vec();
+    damaged.extend([0xff, marker]);
+    damaged.extend(&jpeg[2..]);
     damaged
 }
 
@@ -687,18 +686,20 @@ fn jpeg_with_an_unreadable_exif_block() -> Vec<u8> {
 }
 
 #[test]
-fn a_source_whose_pixels_decode_but_whose_header_cannot_be_read_fails_the_render() {
+fn a_source_with_stray_parameterless_markers_in_its_header_renders_with_its_exif_and_profile() {
     let folder = tempfile::tempdir().unwrap();
-    let bytes = jpeg_with_a_stray_temporary_marker_in_its_header();
-    assert!(decode_jpeg(&bytes, None).is_ok());
-    let source = write_source(folder.path(), "stray.jpg", &bytes);
+    let profile = adobe_rgb_profile();
+    let clean = jpeg_with_camera_parts(&camera_facts(None), Some(&profile), &gradient(64, 48));
+    for marker in [0x01, 0xd0, 0xd7] {
+        let bytes = with_a_stray_marker_after_soi(&clean, marker);
+        assert!(decode_jpeg(&bytes, None).is_ok());
+        let source = write_source(folder.path(), "stray.jpg", &bytes);
 
-    let failure = render_jpeg(&source, &spec(), &PhotoMetadata::default()).unwrap_err();
+        let jpeg = rendered(&source, &spec());
 
-    assert!(
-        matches!(&failure, SendError::MetadataUnusable { message, .. } if message.contains("JPEG header")),
-        "{failure}"
-    );
+        assert_eq!(exif_of(&jpeg).camera.model.as_deref(), Some("NIKON Z 6"));
+        assert_eq!(profile_of(&jpeg), Some(profile.clone()));
+    }
 }
 
 #[test]
