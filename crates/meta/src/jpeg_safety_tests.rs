@@ -329,3 +329,44 @@ fn extended_xmp_segments_stay_byte_identical_and_in_place() {
             .any(|segment| segment.payload == extension_payload)
     );
 }
+
+const PARAMETERLESS_MARKERS: [u8; 9] = [0x01, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7];
+
+fn with_a_parameterless_marker_after_soi(jpeg: &[u8], marker: u8) -> Vec<u8> {
+    let mut stray = jpeg[..2].to_vec();
+    stray.extend([0xff, marker]);
+    stray.extend(&jpeg[2..]);
+    stray
+}
+
+#[test]
+fn parameterless_markers_in_the_header_are_skipped_when_reading() {
+    let clean = support::sample_jpeg_bytes();
+    let expected = read_jpeg_segments(&clean[..]).unwrap();
+
+    for marker in PARAMETERLESS_MARKERS {
+        let stray = with_a_parameterless_marker_after_soi(&clean, marker);
+
+        assert_eq!(
+            read_jpeg_segments(&stray[..]).unwrap(),
+            expected,
+            "{marker:#04x}"
+        );
+    }
+}
+
+#[test]
+fn embedding_into_a_jpeg_with_parameterless_markers_in_its_header_writes_a_parsable_file_without_them()
+ {
+    let clean = support::sample_jpeg_bytes();
+    let expected = embed_with(&clean, small_packet(), Vec::new()).unwrap();
+
+    for marker in PARAMETERLESS_MARKERS {
+        let stray = with_a_parameterless_marker_after_soi(&clean, marker);
+
+        let written = embed_with(&stray, small_packet(), Vec::new()).unwrap();
+
+        assert_eq!(written, expected, "{marker:#04x}");
+        assert!(read_jpeg_segments(&written[..]).is_ok());
+    }
+}

@@ -91,6 +91,9 @@ pub fn read_jpeg_segments<R: Read>(mut source: R) -> Result<JpegSegments> {
             ended_at_eoi = true;
             break;
         }
+        if is_parameterless_marker(marker) {
+            continue;
+        }
         segments.push(read_segment_payload(&mut source, marker)?);
         if marker == SOS_MARKER {
             break;
@@ -366,11 +369,6 @@ fn read_marker<R: Read>(source: &mut R) -> Result<u8> {
 }
 
 fn read_segment_payload<R: Read>(source: &mut R, marker: u8) -> Result<JpegSegment> {
-    if is_standalone_marker(marker) {
-        return Err(MetaError::jpeg_corrupt(format!(
-            "unexpected standalone marker {marker:#04x} in the header"
-        )));
-    }
     let mut length_bytes = [0u8; 2];
     read_exact(source, &mut length_bytes)?;
     let length = u16::from_be_bytes(length_bytes);
@@ -384,7 +382,7 @@ fn read_segment_payload<R: Read>(source: &mut R, marker: u8) -> Result<JpegSegme
     Ok(JpegSegment { marker, payload })
 }
 
-fn is_standalone_marker(marker: u8) -> bool {
+fn is_parameterless_marker(marker: u8) -> bool {
     marker == 0x01 || (0xd0..=0xd7).contains(&marker)
 }
 
