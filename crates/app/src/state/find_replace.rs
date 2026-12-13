@@ -16,6 +16,7 @@ struct Place {
     offset: usize,
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct FindReplace {
     pub(crate) find: TextEdit,
     pub(crate) replacement: TextEdit,
@@ -38,6 +39,15 @@ impl Default for FindReplace {
     }
 }
 
+impl FindReplace {
+    fn opened_at(resume_at: Place) -> Self {
+        Self {
+            resume_at,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FindTargets {
     Selected(usize),
@@ -48,6 +58,13 @@ struct FoundMatch {
     record: usize,
     place: Place,
     occurrence: Occurrence,
+}
+
+struct MatchToReplace {
+    record: usize,
+    occurrence: Occurrence,
+    place: Place,
+    replacement: String,
 }
 
 struct FindReport {
@@ -71,6 +88,7 @@ pub(crate) struct FindPreview {
     pub(crate) replaced: Excerpt,
 }
 
+#[derive(Default)]
 pub(crate) struct FindOverview {
     pub(crate) scope_line: String,
     pub(crate) preview: Option<FindPreview>,
@@ -84,19 +102,72 @@ impl FindOverview {
 
 impl State {
     pub(crate) fn open_find_replace(&mut self, transaction: &mut Tx) -> bool {
-        if !matches!(self.overlay, Overlay::FindReplace) {
+        if !matches!(self.overlay, Overlay::FindReplace(_)) {
             self.commit_open_field();
-            self.find_replace = FindReplace::default();
-            self.find_replace.resume_at = self.place_of_the_cursor();
-            self.overlay = Overlay::FindReplace;
+            let resume_at = self.place_of_the_cursor();
+            self.overlay = Overlay::FindReplace(Box::new(FindReplace::opened_at(resume_at)));
         }
-        self.find_replace.find.focused = true;
+        self.focus_the_find_field();
         self.read_unknown_photos_in_background();
         self.settle_on_current_match(transaction);
         true
     }
 
+    pub(crate) fn find_text_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::FindReplace(dialog) => Some(&mut dialog.find),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn replacement_text_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::FindReplace(dialog) => Some(&mut dialog.replacement),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn choose_find_scope(&mut self, scope: FindIn) {
+        if let Overlay::FindReplace(dialog) = &mut self.overlay {
+            dialog.scope = scope;
+        }
+    }
+
+    pub(crate) fn toggle_find_match_case(&mut self) {
+        if let Overlay::FindReplace(dialog) = &mut self.overlay {
+            dialog.match_case = !dialog.match_case;
+        }
+    }
+
+    pub(crate) fn toggle_find_whole_word(&mut self) {
+        if let Overlay::FindReplace(dialog) = &mut self.overlay {
+            dialog.whole_word = !dialog.whole_word;
+        }
+    }
+
+    fn focus_the_find_field(&mut self) {
+        if let Overlay::FindReplace(dialog) = &mut self.overlay {
+            dialog.find.focused = true;
+        }
+    }
+
+    fn find_dialog(&self) -> Option<&FindReplace> {
+        match &self.overlay {
+            Overlay::FindReplace(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn write_find_resume_at(&mut self, resume_at: Place) {
+        if let Overlay::FindReplace(dialog) = &mut self.overlay {
+            dialog.resume_at = resume_at;
+        }
+    }
+
     pub(crate) fn find_inputs_changed(&mut self, transaction: &mut Tx) {
+        if self.find_dialog().is_none() {
+            return;
+        }
         self.read_unknown_photos_in_background();
         self.settle_on_current_match(transaction);
     }
@@ -107,64 +178,61 @@ impl State {
 
     pub(crate) fn find_next_match(&mut self, transaction: &mut Tx) {
         self.commit_typing();
-        let report = self.find_report();
-        let Some(current) = report.current_match() else {
+        let Some(resume_at) = self.place_after_the_current_match() else {
             return;
         };
-        self.find_replace.resume_at = Place {
-            offset: current.occurrence.range.end,
-            ..current.place
-        };
+        self.write_find_resume_at(resume_at);
         self.settle_on_current_match(transaction);
     }
 
     pub(crate) fn replace_current_match(&mut self, transaction: &mut Tx) {
         self.commit_typing();
-        let Some(record) = self.find_report().current_match().map(|found| found.record) else {
+        let Some(record) = self.current_match_position().map(|(_, record)| record) else {
             return;
         };
         self.open_fields_of(record);
-        let report = self.find_report();
-        let Some(current) = report.current_match() else {
+        let Some(current) = self.current_match_to_replace() else {
             return;
         };
-        let replacement = self.find_replace.replacement.text.clone();
         let photo = self.records[current.record].id;
         let Some(before) = self.metadata.fields(photo) else {
             return;
         };
-        let after = replacing_one(before, &current.occurrence, &replacement);
+        let after = replacing_one(before, &current.occurrence, &current.replacement);
         let emptied_its_text = item_text(before, current.occurrence.field, current.occurrence.item)
             .is_some_and(|text| {
-                text.len() == current.occurrence.range.len() && replacement.is_empty()
+                text.len() == current.occurrence.range.len() && current.replacement.is_empty()
             });
         let resume_offset = match emptied_its_text {
             true => 0,
-            false => current.occurrence.range.start + replacement.len(),
+            false => current.occurrence.range.start + current.replacement.len(),
         };
         let resume_at = Place {
             offset: resume_offset,
             ..current.place
         };
         self.write_found_text(vec![(photo, after)]);
-        self.find_replace.resume_at = resume_at;
+        self.write_find_resume_at(resume_at);
         self.settle_on_current_match(transaction);
     }
 
     pub(crate) fn replace_every_match(&mut self) {
         self.commit_typing();
         self.open_photos_with_matches();
-        let report = self.find_report();
+        let Some(find) = self.find_dialog() else {
+            return;
+        };
+        let report = self.find_report(find);
         if report.matches.is_empty() {
             return;
         }
-        let replacement = self.find_replace.replacement.text.clone();
-        let find = self.find_replace.find.text.clone();
-        let scope = self.find_replace.scope;
+        let find_text = find.find.text.clone();
+        let replacement = find.replacement.text.clone();
+        let scope = find.scope;
         let needle = Needle {
-            text: &find,
-            match_case: self.find_replace.match_case,
-            whole_word: self.find_replace.whole_word,
+            text: &find_text,
+            match_case: find.match_case,
+            whole_word: find.whole_word,
         };
         let writes = self
             .records_with_matches(&report)
@@ -190,10 +258,13 @@ impl State {
     }
 
     pub(crate) fn find_overview(&self) -> FindOverview {
-        let report = self.find_report();
+        let Some(find) = self.find_dialog() else {
+            return FindOverview::default();
+        };
+        let report = self.find_report(find);
         FindOverview {
-            scope_line: self.scope_line(&report),
-            preview: self.preview_of_current_match(&report),
+            scope_line: self.scope_line(find, &report),
+            preview: self.preview_of_current_match(find, &report),
         }
     }
 
@@ -228,8 +299,11 @@ impl State {
     }
 
     fn open_photos_with_matches(&mut self) {
-        let report = self.find_report();
-        for record in self.records_with_matches(&report) {
+        let Some(find) = self.find_dialog() else {
+            return;
+        };
+        let records = self.records_with_matches(&self.find_report(find));
+        for record in records {
             self.open_fields_of(record);
         }
     }
@@ -242,9 +316,8 @@ impl State {
         }
     }
 
-    fn find_report(&self) -> FindReport {
+    fn find_report(&self, find: &FindReplace) -> FindReport {
         let (targets, photos) = self.find_targets();
-        let find = &self.find_replace;
         let needle = Needle {
             text: &find.find.text,
             match_case: find.match_case,
@@ -286,13 +359,41 @@ impl State {
         }
     }
 
+    fn current_match_position(&self) -> Option<(Place, usize)> {
+        let find = self.find_dialog()?;
+        let report = self.find_report(find);
+        let current = report.current_match()?;
+        Some((current.place, current.record))
+    }
+
+    fn current_match_to_replace(&self) -> Option<MatchToReplace> {
+        let find = self.find_dialog()?;
+        let report = self.find_report(find);
+        let current = report.current_match()?;
+        Some(MatchToReplace {
+            record: current.record,
+            occurrence: current.occurrence.clone(),
+            place: current.place,
+            replacement: find.replacement.text.clone(),
+        })
+    }
+
+    fn place_after_the_current_match(&self) -> Option<Place> {
+        let find = self.find_dialog()?;
+        let report = self.find_report(find);
+        let current = report.current_match()?;
+        Some(Place {
+            offset: current.occurrence.range.end,
+            ..current.place
+        })
+    }
+
     fn settle_on_current_match(&mut self, transaction: &mut Tx) {
-        let report = self.find_report();
-        let Some(current) = report.current_match() else {
+        let Some((resume_at, record)) = self.current_match_position() else {
             return;
         };
-        self.find_replace.resume_at = current.place;
-        self.show_photo_of_match(current.record, transaction);
+        self.write_find_resume_at(resume_at);
+        self.show_photo_of_match(record, transaction);
     }
 
     fn show_photo_of_match(&mut self, record: usize, transaction: &mut Tx) {
@@ -313,12 +414,12 @@ impl State {
         }
     }
 
-    fn scope_line(&self, report: &FindReport) -> String {
+    fn scope_line(&self, find: &FindReplace, report: &FindReport) -> String {
         let scope = match report.targets {
             FindTargets::Selected(count) => counted(count, "selected photo"),
             FindTargets::WholeFolder => "Whole folder".to_owned(),
         };
-        if self.find_replace.find.text.is_empty() {
+        if find.find.text.is_empty() {
             return scope;
         }
         let found = match report.matches.len() {
@@ -335,13 +436,17 @@ impl State {
         }
     }
 
-    fn preview_of_current_match(&self, report: &FindReport) -> Option<FindPreview> {
+    fn preview_of_current_match(
+        &self,
+        find: &FindReplace,
+        report: &FindReport,
+    ) -> Option<FindPreview> {
         let current = report.current_match()?;
         let record = self.records.get(current.record)?;
         let fields = self.metadata.searchable_fields(record.id)?;
         let occurrence = &current.occurrence;
         let text = item_text(fields, occurrence.field, occurrence.item)?;
-        let replacement = &self.find_replace.replacement.text;
+        let replacement = &find.replacement.text;
         let mut replaced_text = text.clone();
         replaced_text.replace_range(occurrence.range.clone(), replacement);
         let replaced_start = occurrence.range.start;
@@ -378,7 +483,9 @@ mod tests {
     }
 
     fn type_into_find(state: &mut State, text: &str) {
-        state.find_replace.find.text = text.to_owned();
+        if let Some(find) = state.find_text_mut() {
+            find.text = text.to_owned();
+        }
         state.find_inputs_changed(&mut Tx::default());
     }
 

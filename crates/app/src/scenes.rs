@@ -563,8 +563,12 @@ fn show_find_and_replace(state: &mut State) {
         misspell_the_players_name(state, index);
     }
     state.open_find_replace(&mut Tx::default());
-    state.find_replace.find.text = "Jane Doh".into();
-    state.find_replace.replacement.text = "Jane Doe".into();
+    if let Some(find) = state.find_text_mut() {
+        find.text = "Jane Doh".into();
+    }
+    if let Some(replacement) = state.replacement_text_mut() {
+        replacement.text = "Jane Doe".into();
+    }
     state.find_inputs_changed(&mut Tx::default());
 }
 

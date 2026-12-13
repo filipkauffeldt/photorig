@@ -5,6 +5,7 @@ use rune_kit::NumberFieldState;
 
 use super::about::AboutTab;
 use super::caption_start::caption_start_inputs;
+use super::find_replace::FindReplace;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
@@ -28,7 +29,7 @@ pub(crate) enum Overlay {
     ConfirmCloseAll,
     Rename(Box<RenameWindow>),
     ShiftTime(Box<ShiftWindow>),
-    FindReplace,
+    FindReplace(Box<FindReplace>),
     CodeViewer,
     UploadDialog,
     Export,

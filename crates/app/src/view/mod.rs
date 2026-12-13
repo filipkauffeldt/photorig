@@ -122,7 +122,9 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::Filters => return Some(folded_filters::filter_popover(state)),
-        Overlay::FindReplace => return Some(find_replace::find_replace_sheet(state)),
+        Overlay::FindReplace(dialog) => {
+            return Some(find_replace::find_replace_sheet(state, dialog));
+        }
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state, popups),
         Overlay::Ingest => ingest::ingest_dialog(state),
