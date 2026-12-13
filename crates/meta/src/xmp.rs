@@ -17,6 +17,11 @@ pub const TIFF_NAMESPACE: &str = "http://ns.adobe.com/tiff/1.0/";
 
 const XPACKET_HEADER: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n";
 const XPACKET_FOOTER: &str = "<?xpacket end=\"w\"?>\n";
+const LOWEST_STAR_RATING: i32 = 0;
+const HIGHEST_STAR_RATING: i32 = 5;
+const LOWEST_TIFF_ORIENTATION: u16 = 1;
+const HIGHEST_TIFF_ORIENTATION: u16 = 8;
+const DEFAULT_LANGUAGE: &str = "x-default";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoMetadata {
@@ -402,7 +407,9 @@ fn rating_of(document: &XmlElement) -> (Rating, Option<i32>) {
         return (Rating::default(), None);
     };
     match text.trim().parse::<i32>() {
-        Ok(value) if (0..=5).contains(&value) => (Rating(value as u8), None),
+        Ok(value) if (LOWEST_STAR_RATING..=HIGHEST_STAR_RATING).contains(&value) => {
+            (Rating(value as u8), None)
+        }
         Ok(value) => (Rating::default(), Some(value)),
         Err(_) => (Rating::default(), None),
     }
@@ -424,7 +431,7 @@ fn label_of(document: &XmlElement) -> (Option<ColorLabel>, Option<String>) {
 fn orientation_of(document: &XmlElement) -> Option<Orientation> {
     let texts = property_texts(document, ORIENTATION_PROPERTY);
     let value: u16 = texts.first()?.trim().parse().ok()?;
-    (1..=8)
+    (LOWEST_TIFF_ORIENTATION..=HIGHEST_TIFF_ORIENTATION)
         .contains(&value)
         .then(|| Orientation::from_exif(value))
 }
@@ -535,7 +542,7 @@ fn property_element(spec: PropertySpec, texts: &[String]) -> XmlElement {
         Container::Bag => element.with_child(rdf_container_element("Bag", texts, None)),
         Container::Seq => element.with_child(rdf_container_element("Seq", texts, None)),
         Container::Alt => {
-            element.with_child(rdf_container_element("Alt", texts, Some("x-default")))
+            element.with_child(rdf_container_element("Alt", texts, Some(DEFAULT_LANGUAGE)))
         }
     }
 }
@@ -690,7 +697,7 @@ fn element_value_texts(element: &XmlElement) -> Vec<String> {
         let default_language: Vec<&XmlElement> = items
             .iter()
             .copied()
-            .filter(|item| item.attribute("xml:lang") == Some("x-default"))
+            .filter(|item| item.attribute("xml:lang") == Some(DEFAULT_LANGUAGE))
             .collect();
         if !default_language.is_empty() {
             return default_language
