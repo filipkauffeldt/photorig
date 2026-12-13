@@ -5,6 +5,7 @@ use rune_kit::NumberFieldState;
 
 use super::about::AboutTab;
 use super::caption_start::caption_start_inputs;
+use super::code_viewer::CodeViewer;
 use super::find_replace::FindReplace;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
@@ -30,7 +31,7 @@ pub(crate) enum Overlay {
     Rename(Box<RenameWindow>),
     ShiftTime(Box<ShiftWindow>),
     FindReplace(Box<FindReplace>),
-    CodeViewer,
+    CodeViewer(Box<CodeViewer>),
     UploadDialog,
     Export,
     CopyFields,
@@ -422,7 +423,7 @@ impl State {
             self.close_release_notes();
             return;
         }
-        if matches!(self.overlay, Overlay::CodeViewer) {
+        if matches!(self.overlay, Overlay::CodeViewer(_)) {
             self.return_focus_from_code_viewer();
         }
         self.overlay = Overlay::None;

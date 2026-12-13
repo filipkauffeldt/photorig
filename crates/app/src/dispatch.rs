@@ -31,7 +31,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         Overlay::Rename(_) => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime(_) => dispatch_to_shift_time(state, event, transaction),
         Overlay::FindReplace(_) => dispatch_to_find_replace(state, event, transaction),
-        Overlay::CodeViewer => dispatch_to_code_viewer(state, event, transaction),
+        Overlay::CodeViewer(_) => dispatch_to_code_viewer(state, event, transaction),
         Overlay::UploadDialog | Overlay::Export => {
             dispatch_to_upload_overlay(state, event, transaction)
         }

@@ -593,7 +593,9 @@ fn show_code_viewer(state: &mut State) {
         ),
     ]);
     state.open_code_replacements();
-    state.code_viewer.search.text = "jan".into();
+    if let Some(search) = state.code_search_mut() {
+        search.text = "jan".into();
+    }
     state.code_search_changed();
     state.select_code_cell(1, 2);
 }

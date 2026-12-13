@@ -22,6 +22,12 @@ fn show_codes(app: &mut Harness) {
     app.key_with(Key::Text(" ".into()), open_chord());
 }
 
+fn selected_cell(app: &Harness) -> Option<(usize, usize)> {
+    app.state()
+        .code_viewer()
+        .map(|viewer| (viewer.row, viewer.column))
+}
+
 fn load_code_files(app: &mut Harness, files: &[(&str, &str)]) -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let paths = files
@@ -83,11 +89,29 @@ fn the_shortcut_opens_the_window_and_escape_closes_it() {
     let (mut app, _files) = app_with_codes();
 
     show_codes(&mut app);
-    assert!(matches!(app.state().overlay, Overlay::CodeViewer));
+    assert!(matches!(app.state().overlay, Overlay::CodeViewer(_)));
     assert!(app.shows("code-sheet"));
     app.press(Key::Escape);
 
     assert!(matches!(app.state().overlay, Overlay::None));
+}
+
+#[test]
+fn a_reopened_codes_window_starts_from_an_empty_search() {
+    let (mut app, _files) = app_with_codes();
+
+    show_codes(&mut app);
+    app.type_text("jan");
+
+    app.press(Key::Escape);
+
+    assert!(app.state().code_viewer().is_none());
+
+    show_codes(&mut app);
+
+    let viewer = app.state().code_viewer().unwrap();
+    assert_eq!(viewer.search.text, "");
+    assert_eq!((viewer.row, viewer.column), (0, 1));
 }
 
 #[test]
@@ -153,7 +177,8 @@ fn typing_filters_the_rows_by_code_or_any_cell_ignoring_case() {
     assert!(app.shows("code-row-0") && !app.shows("code-row-1"));
     assert!(app.shows_text("=jd="));
     assert!(app.shows_text("· 1 of 3 codes · delimiter ="));
-    app.runtime.state.code_viewer.search.replace_text("");
+    app.runtime
+        .update(|state, _| state.code_search_mut().unwrap().replace_text(""));
     app.type_text("stv");
     assert!(app.shows_text("=stv=") && !app.shows_text("=fce="));
 }
@@ -164,37 +189,36 @@ fn the_selection_starts_on_the_first_rows_first_variation() {
 
     show_codes(&mut app);
 
-    assert_eq!(
-        (app.state().code_viewer.row, app.state().code_viewer.column),
-        (0, 1)
-    );
+    assert_eq!(selected_cell(&app), Some((0, 1)));
 }
 
 #[test]
 fn the_arrows_move_the_cell_while_the_search_keeps_the_text_focus() {
     let (mut app, _files) = app_with_codes();
     show_codes(&mut app);
-    let selected = |app: &Harness| (app.state().code_viewer.row, app.state().code_viewer.column);
 
     app.press(Key::Right);
-    assert_eq!(selected(&app), (0, 2));
+    assert_eq!(selected_cell(&app), Some((0, 2)));
     app.press(Key::Down);
     app.press(Key::Right);
-    assert_eq!(selected(&app), (1, 3));
+    assert_eq!(selected_cell(&app), Some((1, 3)));
     app.press(Key::Down);
-    assert_eq!(selected(&app), (2, 3));
+    assert_eq!(selected_cell(&app), Some((2, 3)));
     app.press(Key::Down);
-    assert_eq!(selected(&app), (2, 3));
+    assert_eq!(selected_cell(&app), Some((2, 3)));
     app.press(Key::Left);
     app.press(Key::Left);
     app.press(Key::Left);
-    assert_eq!(selected(&app), (2, 0));
+    assert_eq!(selected_cell(&app), Some((2, 0)));
     app.press(Key::Up);
     app.press(Key::Up);
     app.press(Key::Up);
-    assert_eq!(selected(&app), (0, 0));
+    assert_eq!(selected_cell(&app), Some((0, 0)));
     app.type_text("j");
-    assert_eq!(app.state().code_viewer.search.text, "j");
+    assert_eq!(
+        app.state().code_viewer().unwrap().search.text,
+        "j".to_owned()
+    );
 }
 
 #[test]
@@ -268,7 +292,7 @@ fn an_empty_cell_pastes_nothing_and_leaves_the_window_open() {
     app.press(Key::Right);
     app.press(Key::Enter);
 
-    assert!(matches!(app.state().overlay, Overlay::CodeViewer));
+    assert!(matches!(app.state().overlay, Overlay::CodeViewer(_)));
     assert_eq!(caption(&app), "x");
 }
 
@@ -321,7 +345,7 @@ fn the_remapped_chord_opens_it_and_the_old_one_no_longer_does() {
     assert!(matches!(app.state().overlay, Overlay::None));
     app.key_with(Key::Text("k".into()), open_chord());
 
-    assert!(matches!(app.state().overlay, Overlay::CodeViewer));
+    assert!(matches!(app.state().overlay, Overlay::CodeViewer(_)));
 }
 
 #[test]
@@ -404,7 +428,7 @@ fn six_variations_scroll_and_right_to_the_sixth_brings_it_into_view() {
     }
     app.settle();
 
-    assert_eq!(app.state().code_viewer.column, 6);
+    assert_eq!(app.state().code_viewer().unwrap().column, 6);
     assert!(fully_visible(&app, &code_cell_key(0, 6)));
     assert!(fully_visible(&app, &code_cell_key(0, 0)));
     assert!(left_edge(&app, &code_cell_key(0, 6)) >= right_edge(&app, &code_cell_key(0, 0)) - 0.5);
@@ -425,7 +449,7 @@ fn the_code_column_stays_pinned_and_left_brings_the_first_variation_back_beside_
     }
     app.settle();
 
-    assert_eq!(app.state().code_viewer.column, 1);
+    assert_eq!(app.state().code_viewer().unwrap().column, 1);
     assert!(fully_visible(&app, &code_cell_key(0, 0)));
     assert!(left_edge(&app, &code_cell_key(0, 1)) >= right_edge(&app, &code_cell_key(0, 0)) - 0.5);
     assert!(fully_visible(&app, &code_cell_key(0, 1)));
