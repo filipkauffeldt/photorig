@@ -23,7 +23,6 @@ pub(crate) struct Updates {
     source: Option<Arc<dyn UpdateSource>>,
     pub(crate) status: UpdateStatus,
     pub(crate) notice_shown: bool,
-    notes_opened_over: Overlay,
     inbox: Inbox<UpdateMessage>,
 }
 
@@ -251,12 +250,7 @@ impl State {
             return;
         }
         self.commit_open_field();
-        self.updates.notes_opened_over = self.overlay.clone();
-        self.overlay = Overlay::ReleaseNotes;
-    }
-
-    pub(super) fn close_release_notes(&mut self) {
-        self.overlay = std::mem::take(&mut self.updates.notes_opened_over);
+        self.open_dialog_over(Overlay::ReleaseNotes);
     }
 }
 

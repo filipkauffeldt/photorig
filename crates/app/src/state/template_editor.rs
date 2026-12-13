@@ -7,7 +7,7 @@ use photorig_meta::{
 };
 use rune::{FileDialogOptions, Key, KeyEvent, Tx};
 
-use super::{DialogPlace, Overlay, SettingsTab, State, TemplateChoice, TemplateSource};
+use super::{DialogPlace, Overlay, State, TemplateChoice, TemplateSource};
 use crate::metadata::{Field, expansion_context, is_multiline};
 use crate::template_draft::{EditorTab, TemplateDraft};
 
@@ -43,7 +43,6 @@ pub(crate) struct TemplateEditor {
     pub(crate) asking: Option<EditorStep>,
     pub(crate) open_mode_menu: Option<Field>,
     pub(crate) choices: Vec<TemplateChoice>,
-    returns_to_settings: bool,
 }
 
 impl TemplateEditor {
@@ -110,10 +109,13 @@ impl State {
         self.commit_open_field();
         self.reload_code_tables();
         self.open_metadata(self.cursor);
-        self.template_editor.returns_to_settings = matches!(self.overlay, Overlay::Settings);
         self.template_editor.tab = EditorTab::default();
         self.template_editor.asking = None;
-        self.overlay = Overlay::TemplateEditor;
+        let opens_over_settings = matches!(self.overlay, Overlay::Settings);
+        match opens_over_settings {
+            true => self.open_dialog_over(Overlay::TemplateEditor),
+            false => self.overlay = Overlay::TemplateEditor,
+        }
         self.list_templates_in_the_editor();
     }
 
@@ -200,10 +202,7 @@ impl State {
     }
 
     fn leave_template_editor(&mut self) {
-        match self.template_editor.returns_to_settings {
-            true => self.open_settings(SettingsTab::Metadata),
-            false => self.close_overlay(),
-        }
+        self.close_the_top_dialog();
     }
 
     pub(crate) fn ask_about_unsaved_template_before_closing(&mut self) -> bool {

@@ -438,15 +438,31 @@ impl State {
         self.save_settings();
     }
 
+    pub(crate) fn open_dialog_over(&mut self, dialog: Overlay) {
+        let opened_over = std::mem::replace(&mut self.overlay, dialog);
+        if !matches!(opened_over, Overlay::None) {
+            self.beneath.push(opened_over);
+        }
+    }
+
+    pub(crate) fn close_the_top_dialog(&mut self) {
+        self.overlay = self.beneath.pop().unwrap_or(Overlay::None);
+    }
+
+    pub(crate) fn close_every_dialog(&mut self) {
+        self.beneath.clear();
+        self.overlay = Overlay::None;
+    }
+
     pub(crate) fn close_overlay(&mut self) {
         if matches!(self.overlay, Overlay::ReleaseNotes) {
-            self.close_release_notes();
+            self.close_the_top_dialog();
             return;
         }
         if matches!(self.overlay, Overlay::CodeViewer(_)) {
             self.return_focus_from_code_viewer();
         }
-        self.overlay = Overlay::None;
+        self.close_every_dialog();
         self.settings_window.capture = Capture::Idle;
         self.refresh_the_switcher_preview();
     }

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 
+use photorig_core::Action;
 use photorig_update::{DownloadProgress, UpdateError};
 use rune::{Key, Shell};
 
@@ -415,6 +416,75 @@ fn whats_new_from_about_closes_back_to_about() {
 
     assert!(matches!(app.state().overlay, Overlay::Settings));
     assert_eq!(app.state().settings_window.tab, SettingsTab::About);
+}
+
+#[test]
+fn whats_new_over_rename_keeps_the_typed_rename_text() {
+    let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
+    app.runtime.update(|state, transaction| {
+        state.select(0);
+        state.apply(Action::RenameSelection, transaction);
+    });
+    app.settle();
+    app.click("rename-template");
+    app.type_text("kept");
+
+    app.click("notice-update-notes");
+    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
+    app.press(Key::Escape);
+
+    assert!(matches!(app.state().overlay, Overlay::Rename(_)));
+    assert!(rename_text_of_the_open_dialog(&mut app).is_some_and(|text| text.ends_with("kept")));
+}
+
+#[test]
+fn whats_new_over_the_editor_closes_back_to_the_editor_then_settings() {
+    let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
+
+    app.command_key(',');
+    app.click("tab-metadata");
+    app.click("template-edit");
+    app.click("notice-update-notes");
+    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
+
+    app.click("close-release-notes");
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+
+    app.click("editor-close");
+    assert!(matches!(app.state().overlay, Overlay::Settings));
+    assert_eq!(app.state().settings_window.tab, SettingsTab::Metadata);
+}
+
+#[test]
+fn whats_new_after_escaping_the_whole_stack_closes_to_no_dialog() {
+    let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
+
+    app.command_key(',');
+    app.click("tab-metadata");
+    app.click("template-edit");
+    app.click("notice-update-notes");
+
+    app.press(Key::Escape);
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+    app.click("editor-close");
+    assert!(matches!(app.state().overlay, Overlay::Settings));
+    app.press(Key::Escape);
+    assert!(matches!(app.state().overlay, Overlay::None));
+
+    app.click("notice-update-notes");
+    app.press(Key::Escape);
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+}
+
+fn rename_text_of_the_open_dialog(app: &mut Harness) -> Option<String> {
+    let mut text = None;
+    app.runtime.update(|state, _| {
+        text = state
+            .rename_template_mut()
+            .map(|template| template.text.clone());
+    });
+    text
 }
 
 #[test]

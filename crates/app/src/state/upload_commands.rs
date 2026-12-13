@@ -18,7 +18,7 @@ use crate::send::{
     format_log_line, plan_files, result_of,
 };
 use crate::settings::PairFile;
-use crate::state::{ConnectionTest, Overlay, QueuedUpload};
+use crate::state::{ConnectionTest, QueuedUpload};
 use crate::upload::connection_test::{TestOutcome, failure_problem, run_connection_test};
 use crate::upload::marks_file::KeptMark;
 use crate::upload::work::{
@@ -189,7 +189,7 @@ impl State {
             return;
         };
         let options = self.upload_dialog.options.to_options();
-        self.overlay = Overlay::None;
+        self.close_every_dialog();
         self.settings.uploads.last_destination = Some(preset_name.clone());
         self.settings
             .uploads
@@ -392,7 +392,7 @@ impl State {
                 })
             })
             .collect();
-        self.overlay = Overlay::None;
+        self.close_every_dialog();
         if entries.is_empty() {
             return;
         }

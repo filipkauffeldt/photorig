@@ -878,6 +878,36 @@ fn quitting_from_the_question_closes_the_dialog() {
 }
 
 #[test]
+fn keep_running_dismisses_every_dialog_the_quit_question_covered() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    app.wait_until("a placeholder", |state| {
+        names_still_copying(state).len() == 1
+    });
+
+    app.command_key(',');
+    app.click("tab-metadata");
+    app.click("template-edit");
+    assert_eq!(close_response_while(&mut app), CloseResponse::Defer);
+    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+
+    app.click("keep-running");
+    assert!(matches!(app.state().overlay, Overlay::None));
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    app.click("c0");
+    app.command_key('t');
+    app.click("template-new");
+    app.click("editor-close");
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+}
+
+#[test]
 fn ingested_photos_are_numbered_by_the_template() {
     let shoot = Shoot::new();
     let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2)]);

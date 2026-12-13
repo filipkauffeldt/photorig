@@ -16,6 +16,8 @@ impl State {
         self.check_awaited_capture_facts_stay_within_the_photos();
         self.check_the_folder_switcher_points_at_one_of_its_cards();
         self.check_library_counts_stay_within_the_photo_count();
+        self.check_the_stack_beneath_holds_real_dialogs();
+        self.check_the_stack_beneath_is_empty_when_no_dialog_is_open();
     }
 
     fn check_the_order_lists_listed_photos_once(&self) {
@@ -164,6 +166,25 @@ impl State {
         debug_assert!(
             self.counts.by_saved_filter.len() == self.settings.saved_filters.len(),
             "every saved filter has its own count"
+        );
+    }
+
+    fn check_the_stack_beneath_holds_real_dialogs(&self) {
+        for dialog in &self.beneath {
+            debug_assert!(
+                !matches!(dialog, Overlay::None),
+                "the stack beneath never holds Overlay::None"
+            );
+        }
+    }
+
+    fn check_the_stack_beneath_is_empty_when_no_dialog_is_open(&self) {
+        if !matches!(self.overlay, Overlay::None) {
+            return;
+        }
+        debug_assert!(
+            self.beneath.is_empty(),
+            "no dialog stays stacked beneath Overlay::None"
         );
     }
 }
@@ -396,6 +417,24 @@ mod tests {
             "D5".to_owned(),
             &Filter::default(),
         ));
+
+        state.check_invariants();
+    }
+
+    #[test]
+    #[should_panic(expected = "the stack beneath never holds Overlay::None")]
+    fn check_invariants_rejects_none_stacked_beneath_a_dialog() {
+        let mut state = five_column_state(3);
+        state.beneath.push(Overlay::None);
+
+        state.check_invariants();
+    }
+
+    #[test]
+    #[should_panic(expected = "no dialog stays stacked beneath Overlay::None")]
+    fn check_invariants_rejects_a_dialog_left_stacked_beneath_none() {
+        let mut state = five_column_state(3);
+        state.beneath.push(Overlay::Shortcuts);
 
         state.check_invariants();
     }
