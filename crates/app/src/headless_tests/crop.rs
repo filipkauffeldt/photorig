@@ -46,9 +46,7 @@ fn write_with_crop(path: &Path, jpeg: &[u8], crop: Option<[f32; 4]>) {
 fn open_with_crops_read(folder: &TempDir, cropped: usize) -> Harness {
     let mut app = open(folder);
     app.wait_until("the crops", |state| state.crops.len() == cropped);
-    app.wait_until("the thumbnails", |state| {
-        (0..state.records.len()).all(|index| state.thumbnails.peek(index).is_some())
-    });
+    app.wait_for_the_decoded_thumbnails();
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
     app
@@ -119,15 +117,59 @@ fn a_cropped_photo_keeps_its_crop_when_the_photo_before_it_moves_out() {
     app.runtime.update(|state, transaction| {
         state.move_selection_to(&canonical(elsewhere.path()), transaction);
     });
-    app.wait_until("the thumbnails after the reload", |state| {
-        (0..state.records.len()).all(|index| state.thumbnails.peek(index).is_some())
-    });
+    app.wait_for_the_decoded_thumbnails();
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
 
     assert_eq!(index_of(&app, "b.jpg"), 0);
     assert!(app.shows("crop0"));
     assert!(!app.shows("crop1"));
+}
+
+#[test]
+fn the_outline_is_not_drawn_until_the_thumbnail_has_decoded() {
+    let folder = folder_of(&[
+        Photo {
+            name: "a.jpg",
+            orientation: 1,
+            crop: None,
+        },
+        Photo {
+            name: "b.jpg",
+            orientation: 1,
+            crop: Some([0.1, 0.2, 0.6, 0.7]),
+        },
+        Photo {
+            name: "c.jpg",
+            orientation: 1,
+            crop: None,
+        },
+    ]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut app = open_with_crops_read(&folder, 1);
+
+    app.click("c0");
+    app.runtime.update(|state, transaction| {
+        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+        state.loader.hold_thumbnail_decodes();
+    });
+    app.wait_until("the reloaded photos to offer their thumbnails", |state| {
+        (0..state.records.len()).all(|index| state.thumbnails.peek(index).is_some())
+    });
+    app.runtime.update(|_, transaction| transaction.instant());
+    app.settle();
+
+    assert_eq!(index_of(&app, "b.jpg"), 0);
+    assert_eq!(app.state().crops.len(), 1);
+    assert!(!app.shows("crop0"));
+
+    app.runtime
+        .update(|state, _| state.loader.release_thumbnail_decodes());
+    app.wait_for_the_decoded_thumbnails();
+    app.runtime.update(|_, transaction| transaction.instant());
+    app.settle();
+
+    assert!(app.shows("crop0"));
 }
 
 #[test]
@@ -250,9 +292,7 @@ fn single_view_draws_the_crop_on_the_stage_and_on_the_filmstrip_frames() {
     let mut app = open_with_crops_read(&folder, 2);
 
     app.type_text("e");
-    app.wait_until("the stage outline", |state| state.crops.len() == 2);
-    app.runtime.update(|_, transaction| transaction.instant());
-    app.settle();
+    app.wait_for_the_shown_picture();
 
     assert!(app.shows("stage-crop"));
     assert!(app.shows("strip-crop0") && app.shows("strip-crop1"));

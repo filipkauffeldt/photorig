@@ -69,6 +69,7 @@ struct Shared {
     events: Mutex<Vec<LoaderEvent>>,
     facts_to_read: Vec<usize>,
     facts_gate: WorkGate,
+    thumbnail_gate: WorkGate,
     waker: OnceLock<Waker>,
     closed: AtomicBool,
     decoded: AtomicUsize,
@@ -134,6 +135,7 @@ impl Loader {
             events: Mutex::default(),
             facts_to_read,
             facts_gate: facts_gate.clone(),
+            thumbnail_gate: WorkGate::default(),
             waker: OnceLock::new(),
             closed: AtomicBool::new(false),
             decoded: AtomicUsize::new(0),
@@ -180,6 +182,16 @@ impl Loader {
 
     pub(crate) fn set_waker(&self, waker: Waker) {
         self.shared.waker.set(waker).ok();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_thumbnail_decodes(&self) {
+        self.shared.thumbnail_gate.hold();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_thumbnail_decodes(&self) {
+        self.shared.thumbnail_gate.release();
     }
 
     pub(crate) fn take_events(&self) -> Vec<LoaderEvent> {
