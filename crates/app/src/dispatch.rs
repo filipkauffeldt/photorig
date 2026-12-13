@@ -6,6 +6,12 @@ use crate::state::{CodeStep, CursorMove, Overlay, State, SwitcherStep, UnsavedAn
 use crate::stop_geometry::Arrow;
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    let handled = route_key(state, event, transaction);
+    state.check_invariants();
+    handled
+}
+
+fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     if state.shown_problem_details().is_some() {
         return dispatch_to_problem_details(state, event, transaction);
     }
@@ -48,6 +54,7 @@ pub(crate) fn dispatch_modifier_key(
         transaction.instant();
         state.switch_to_selected_folder(transaction);
     }
+    state.check_invariants();
     switches
 }
 

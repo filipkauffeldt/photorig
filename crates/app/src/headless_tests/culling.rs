@@ -5,6 +5,7 @@ use rune::Key;
 use super::*;
 use crate::facts::tests::exif_tiff;
 use crate::state::ViewMode;
+use crate::state::canonical;
 
 fn is_on_screen(harness: &Harness, key: &str) -> bool {
     harness
@@ -116,6 +117,25 @@ fn rotation_is_saved_beside_the_photo_and_still_applies_after_reopening() {
     reopened.wait_until("the saved rotations", |state| {
         state.turns_of(0).swaps_sides() && state.turns_of(1).swaps_sides()
     });
+}
+
+#[test]
+#[ignore = "reload_folder_keeping_view keeps stale orientation keys, so the photo that takes a moved-out photo's index shows its rotation"]
+fn a_moved_photo_leaves_no_rotation_behind_on_the_photo_that_takes_its_place() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON D5", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON D5", "2026:12:01 10:00:01"),
+    ]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut app = open(&folder);
+
+    app.key_with(Key::Right, command());
+    app.runtime.update(|state, transaction| {
+        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+    });
+    app.settle();
+
+    assert_eq!(app.state().orientation_of(0), Orientation::Normal);
 }
 
 #[test]

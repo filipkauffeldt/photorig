@@ -216,23 +216,29 @@ fn connect_waker(state: &mut State, waker: Waker) {
 
 fn note_full_screen(state: &mut State, placement: WindowPlacement, _: &mut Tx) -> bool {
     state.note_window_placement(placement);
+    state.check_invariants();
     false
 }
 
 fn ask_before_closing(state: &mut State, _: &mut Tx) -> CloseResponse {
-    state.ask_before_closing()
+    let response = state.ask_before_closing();
+    state.check_invariants();
+    response
 }
 
 fn ask_before_quitting(state: &mut State, reason: QuitReason, _: &mut Tx) -> QuitResponse {
-    match reason.is_session_end() {
+    let response = match reason.is_session_end() {
         true => QuitResponse::Quit,
         false => state.ask_before_quitting(),
-    }
+    };
+    state.check_invariants();
+    response
 }
 
 fn save_before_closing(state: &mut State, transaction: &mut Tx) {
     state.save_before_closing();
     state.apply_upload_events(transaction);
+    state.check_invariants();
 }
 
 fn name_the_window_after_a_nested_folder(state: &State, transaction: &mut Tx) {
@@ -262,7 +268,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     state.reveal_the_open_folder_in_the_sidebar_once(transaction);
     name_the_window_after_a_nested_folder(state, transaction);
     let details_vanished = state.forget_vanished_problem_details();
-    loader_changed
+    let changed = loader_changed
         || metadata_changed
         || view_restored
         || uploads_changed
@@ -276,5 +282,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || updates_changed
         || keymap_reloaded
         || toast_expired
-        || details_vanished
+        || details_vanished;
+    state.check_invariants();
+    changed
 }
