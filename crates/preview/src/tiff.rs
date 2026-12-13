@@ -5,15 +5,39 @@ use crate::{Error, Result};
 const PAGE_LENGTH: u64 = 16 * 1024;
 const MAX_IFD_ENTRIES: u16 = 1024;
 const MAX_NUMERIC_VALUES: u32 = 64;
-const RATIONAL: u16 = 5;
-const SIGNED_RATIONAL: u16 = 10;
 const MAX_TEXT_LENGTH: u64 = 256;
+// TIFF 6.0 field types; type 13 (IFD) is per TIFF Tech Note 1.
+const BYTE: u16 = 1;
+const SHORT: u16 = 3;
+const LONG: u16 = 4;
+const RATIONAL: u16 = 5;
+const UNDEFINED: u16 = 7;
+const SIGNED_SHORT: u16 = 8;
+const SIGNED_LONG: u16 = 9;
+const SIGNED_RATIONAL: u16 = 10;
+const FLOAT: u16 = 11;
+const DOUBLE: u16 = 12;
+const IFD: u16 = 13;
+const U16_BYTES: usize = 2;
+const U32_BYTES: usize = 4;
+const U64_BYTES: usize = 8;
+// TIFF 6.0 §2 magic 42; Olympus E-M1MarkII ORF and DC-GH5 RW2 samples carry their own.
 const TIFF_MAGIC: u16 = 42;
 const OLYMPUS_ORF_MAGIC: u16 = 0x4F52;
-const OLYMPUS_ORF_SPORT_MAGIC: u16 = 0x5352;
 const PANASONIC_RW2_MAGIC: u16 = 0x0055;
-const UNDEFINED: u16 = 7;
+
+const OLYMPUS_ORF_SPORT_MAGIC: u16 = 0x5352;
+// TIFF 6.0 §2: header fields, IFD entry count, 12-byte entries and next-IFD offset.
+const TIFF_HEADER_BYTES: usize = 8;
+const BYTE_ORDER_MARKER_BYTES: usize = 2;
+const TIFF_MAGIC_POSITION: usize = 2;
+const FIRST_IFD_OFFSET_POSITION: usize = 4;
+const ENTRY_COUNT_BYTES: usize = 2;
 const ENTRY_LENGTH: usize = 12;
+const ENTRY_TAG_OFFSET: usize = 0;
+const ENTRY_TYPE_OFFSET: usize = 2;
+const ENTRY_COUNT_OFFSET: usize = 4;
+const ENTRY_VALUE_OFFSET: usize = 8;
 const INLINE_VALUE_LENGTH: u64 = 4;
 const OFFSET_PAST_END: Error = Error::Corrupt("offset past the end of the file");
 
@@ -75,6 +99,10 @@ impl<'a, R: Read + Seek> PagedSource<'a, R> {
 
     fn load_page(&mut self, page_number: u64) -> Result<usize> {
         let page_start = page_number * PAGE_LENGTH;
+        debug_assert!(
+            page_start < self.byte_length,
+            "pages load only inside the file"
+        );
         let mut page_bytes = vec![0; PAGE_LENGTH.min(self.byte_length - page_start) as usize];
         self.reader.seek(SeekFrom::Start(page_start))?;
         self.reader.read_exact(&mut page_bytes)?;
@@ -204,9 +232,9 @@ pub(crate) struct Entry {
 impl Entry {
     fn bytes_per_value(&self) -> u64 {
         match self.value_type {
-            3 | 8 => 2,
-            4 | 9 | 11 | 13 => 4,
-            5 | 10 | 12 => 8,
+            SHORT | SIGNED_SHORT => U16_BYTES as u64,
+            LONG | SIGNED_LONG | FLOAT | IFD => U32_BYTES as u64,
+            RATIONAL | SIGNED_RATIONAL | DOUBLE => U64_BYTES as u64,
             _ => 1,
         }
     }
@@ -240,10 +268,11 @@ impl Tiff {
     pub(crate) fn open(source: &mut impl Source, base: u64) -> Result<TiffHeader> {
         let header = read_header_bytes(source, base)?;
         let byte_order = parse_byte_order(&header)?;
-        let magic = Magic::of(byte_order.u16([header[2], header[3]])).ok_or(Error::NotTiff)?;
+        let magic = Magic::of(byte_order.u16(u16_bytes_at(&header, TIFF_MAGIC_POSITION)))
+            .ok_or(Error::NotTiff)?;
         Ok(TiffHeader {
             tiff: Self { base, byte_order },
-            first_ifd_offset: byte_order.u32([header[4], header[5], header[6], header[7]]),
+            first_ifd_offset: byte_order.u32(u32_bytes_at(&header, FIRST_IFD_OFFSET_POSITION)),
             magic,
         })
     }
@@ -343,7 +372,7 @@ impl Tiff {
             .map(|value_index| {
                 let position = entry.value_position + value_index * entry.bytes_per_value();
                 let numerator = self.read_u32(source, position)?;
-                let denominator = self.read_u32(source, position + 4)?;
+                let denominator = self.read_u32(source, position + U32_BYTES as u64)?;
                 Ok(kind.ratio(numerator, denominator))
             })
             .collect::<Result<Vec<f64>>>();
@@ -378,13 +407,13 @@ impl Tiff {
     }
 
     fn read_u16(&self, source: &mut impl Source, position: u64) -> Result<u16> {
-        let mut bytes = [0; 2];
+        let mut bytes = [0; U16_BYTES];
         source.read_at(position, &mut bytes)?;
         Ok(self.byte_order.u16(bytes))
     }
 
     fn read_u32(&self, source: &mut impl Source, position: u64) -> Result<u32> {
-        let mut bytes = [0; 4];
+        let mut bytes = [0; U32_BYTES];
         source.read_at(position, &mut bytes)?;
         Ok(self.byte_order.u32(bytes))
     }
@@ -396,13 +425,13 @@ impl Tiff {
         position: u64,
     ) -> Result<u32> {
         match value_type {
-            1 | 7 => {
+            BYTE | UNDEFINED => {
                 let mut byte = [0];
                 source.read_at(position, &mut byte)?;
                 Ok(u32::from(byte[0]))
             }
-            3 => self.read_u16(source, position).map(u32::from),
-            4 | 13 => self.read_u32(source, position),
+            SHORT => self.read_u16(source, position).map(u32::from),
+            LONG | IFD => self.read_u32(source, position),
             _ => Err(Error::Corrupt("unexpected value type")),
         }
     }
@@ -421,7 +450,7 @@ impl Tiff {
         ifd_start: u64,
         entry_count: u16,
     ) -> Result<Vec<Entry>> {
-        let first_entry_start = ifd_start + 2;
+        let first_entry_start = ifd_start + ENTRY_COUNT_BYTES as u64;
         let mut entry_table = vec![0; usize::from(entry_count) * ENTRY_LENGTH];
         source.read_at(first_entry_start, &mut entry_table)?;
         let entries = entry_table
@@ -433,21 +462,30 @@ impl Tiff {
                 let entry_start = first_entry_start + (entry_index * ENTRY_LENGTH) as u64;
                 self.parse_entry(entry_bytes, entry_start)
             })
-            .collect();
+            .collect::<Vec<Entry>>();
+        debug_assert_eq!(entries.len(), usize::from(entry_count));
         Ok(entries)
     }
 
     fn parse_entry(&self, entry_bytes: &[u8; ENTRY_LENGTH], entry_start: u64) -> Entry {
-        let (words, _) = entry_bytes.as_chunks::<4>();
-        let (tag_and_type, _) = words[0].as_chunks::<2>();
         let mut entry = Entry {
-            tag: self.byte_order.u16(tag_and_type[0]),
-            value_type: self.byte_order.u16(tag_and_type[1]),
-            value_count: self.byte_order.u32(words[1]),
-            value_position: entry_start + 8,
+            tag: self
+                .byte_order
+                .u16(u16_bytes_at(entry_bytes, ENTRY_TAG_OFFSET)),
+            value_type: self
+                .byte_order
+                .u16(u16_bytes_at(entry_bytes, ENTRY_TYPE_OFFSET)),
+            value_count: self
+                .byte_order
+                .u32(u32_bytes_at(entry_bytes, ENTRY_COUNT_OFFSET)),
+            value_position: entry_start + ENTRY_VALUE_OFFSET as u64,
         };
         if entry.byte_length() > INLINE_VALUE_LENGTH {
-            entry.value_position = self.base + u64::from(self.byte_order.u32(words[2]));
+            entry.value_position = self.base
+                + u64::from(
+                    self.byte_order
+                        .u32(u32_bytes_at(entry_bytes, ENTRY_VALUE_OFFSET)),
+                );
         }
         entry
     }
@@ -458,7 +496,8 @@ impl Tiff {
         ifd_start: u64,
         entry_count: u16,
     ) -> Result<u32> {
-        let pointer_position = ifd_start + 2 + u64::from(entry_count) * ENTRY_LENGTH as u64;
+        let pointer_position =
+            ifd_start + ENTRY_COUNT_BYTES as u64 + u64::from(entry_count) * ENTRY_LENGTH as u64;
         match self.read_u32(source, pointer_position) {
             Ok(next_ifd_offset) => Ok(next_ifd_offset),
             // Some writers truncate the next-IFD pointer, which ends the chain.
@@ -468,8 +507,21 @@ impl Tiff {
     }
 }
 
-fn read_header_bytes(source: &mut impl Source, base: u64) -> Result<[u8; 8]> {
-    let mut header = [0; 8];
+fn u16_bytes_at<const N: usize>(bytes: &[u8; N], offset: usize) -> [u8; U16_BYTES] {
+    [bytes[offset], bytes[offset + 1]]
+}
+
+fn u32_bytes_at<const N: usize>(bytes: &[u8; N], offset: usize) -> [u8; U32_BYTES] {
+    [
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ]
+}
+
+fn read_header_bytes(source: &mut impl Source, base: u64) -> Result<[u8; TIFF_HEADER_BYTES]> {
+    let mut header = [0; TIFF_HEADER_BYTES];
     match source.read_at(base, &mut header) {
         Ok(()) => Ok(header),
         Err(Error::Corrupt(_)) => Err(Error::NotTiff),
@@ -477,8 +529,8 @@ fn read_header_bytes(source: &mut impl Source, base: u64) -> Result<[u8; 8]> {
     }
 }
 
-fn parse_byte_order(header: &[u8; 8]) -> Result<ByteOrder> {
-    ByteOrder::from_marker(&header[..2]).ok_or(Error::NotTiff)
+fn parse_byte_order(header: &[u8; TIFF_HEADER_BYTES]) -> Result<ByteOrder> {
+    ByteOrder::from_marker(&header[..BYTE_ORDER_MARKER_BYTES]).ok_or(Error::NotTiff)
 }
 
 fn non_blank_text_before_nul(value_bytes: &[u8]) -> Option<String> {
@@ -497,5 +549,23 @@ pub(crate) fn none_if_damaged<T>(result: Result<T>) -> Result<Option<T>> {
         Ok(value) => Ok(Some(value)),
         Err(Error::Io(failure)) => Err(Error::Io(failure)),
         Err(_) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    #[test]
+    fn a_zero_length_read_at_the_end_of_whole_pages_loads_no_page() {
+        let file_length = PAGE_LENGTH * 2;
+        let mut reader = Cursor::new(vec![0u8; file_length as usize]);
+        let mut source = PagedSource::new(&mut reader).unwrap();
+
+        source.read_at(file_length, &mut []).unwrap();
+
+        assert!(source.loaded_pages.is_empty());
     }
 }
