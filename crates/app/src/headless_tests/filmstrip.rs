@@ -45,11 +45,15 @@ fn frame_count(app: &Harness) -> usize {
 }
 
 fn single_view_at(window: (f32, f32)) -> Harness {
+    single_view_at_scale(window, 1.0)
+}
+
+fn single_view_at_scale(window: (f32, f32), scale: f32) -> Harness {
     let options = Options {
         synthetic_count: 300,
         ..Options::default()
     };
-    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), window);
+    let mut app = launch_in_a_window_at_scale(options, tempfile::tempdir().unwrap(), window, scale);
     in_single_view_around_the_middle(&mut app);
     app.wait_for_the_strip_pictures();
     app
@@ -279,6 +283,46 @@ fn marks_never_leave_their_frame_into_the_neighbour_at_any_strip_size() {
                     slot_left + slot_width
                 );
                 assert!(left + width <= next_left, "{length} {mark}{}", pair[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn no_strip_mark_extends_past_its_slot_at_scale_1_or_2() {
+    for scale in [1.0, 2.0] {
+        let mut app = single_view_at_scale(SIZE, scale);
+        mark_everything(&mut app, 5);
+        for length in [
+            *size::STRIP_LENGTHS.start(),
+            52.0,
+            56.0,
+            58.0,
+            60.0,
+            62.0,
+            size::STRIP,
+            90.0,
+            size::STRIP_BEFORE_DENSER,
+            200.0,
+        ] {
+            strip_length(&mut app, length);
+            wait_for_thumbnails_of_the_frames(&mut app);
+
+            for index in frame_indices(&app) {
+                let [slot_left, _, slot_width, _] = rect_of(&app, &format!("s{index}"));
+                for mark in ["strip-memo", "strip-stars", "strip-dot", "tag"] {
+                    let key = format!("{mark}{index}");
+                    if !app.shows(&key) {
+                        continue;
+                    }
+                    let [left, _, width, _] = rect_of(&app, &key);
+                    assert!(
+                        left >= slot_left && left + width <= slot_left + slot_width,
+                        "scale {scale}, length {length}, {key}: {left}..{} outside {slot_left}..{}",
+                        left + width,
+                        slot_left + slot_width
+                    );
+                }
             }
         }
     }

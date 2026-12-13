@@ -296,8 +296,6 @@ pub(crate) mod size {
     pub(crate) const STRIP_MEMO_MARK: (f32, f32) = (8.0, 10.0);
     pub(crate) const STRIP_UPLOAD_MARK: (f32, f32) = (7.0, 8.0);
     pub(crate) const STRIP_STARS: (f32, f32) = (6.0, 7.0);
-    pub(crate) const STRIP_STAR_ADVANCE: f32 = 0.9;
-    pub(crate) const STRIP_COMPACT_STARS_ADVANCE: f32 = 1.4;
 
     pub(crate) const DOT_BUTTON: f32 = 22.0;
     pub(crate) const FILTER_CELL: f32 = 18.0;

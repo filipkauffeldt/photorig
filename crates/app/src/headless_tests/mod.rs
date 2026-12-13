@@ -103,6 +103,15 @@ fn launch_with_config(options: Options, config: TempDir) -> Harness {
 }
 
 fn launch_in_a_window(options: Options, config: TempDir, window: (f32, f32)) -> Harness {
+    launch_in_a_window_at_scale(options, config, window, 1.0)
+}
+
+fn launch_in_a_window_at_scale(
+    options: Options,
+    config: TempDir,
+    window: (f32, f32),
+    scale: f32,
+) -> Harness {
     memory::keep_freed_pictures_out_of_allocator_arenas();
     photorig_transfer::keychain::use_in_memory_store();
     let options = Options {
@@ -111,7 +120,7 @@ fn launch_in_a_window(options: Options, config: TempDir, window: (f32, f32)) -> 
     };
     let runtime = build(&options)
         .unwrap()
-        .headless_runtime(window, Env::new(true, 1.0));
+        .headless_runtime(window, Env::new(true, scale));
     let mut harness = Harness { runtime, config };
     harness.settle();
     harness
