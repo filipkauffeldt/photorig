@@ -3,10 +3,10 @@ use rune_kit::{Button, ButtonVariant, TextInput};
 
 use super::dialog_header;
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
-use crate::state::State;
+use crate::state::{ExportDialog, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn export_dialog(state: &State) -> El {
+pub(super) fn export_dialog(dialog: &ExportDialog) -> El {
     let (width, height) = size::EXPORT_DIALOG;
     col()
         .key("export-dialog")
@@ -18,10 +18,10 @@ pub(super) fn export_dialog(state: &State) -> El {
         .py(space::L)
         .gap(space::M)
         .child(dialog_header("Export", "close-export"))
-        .child(labelled_row("Folder", folder_choice(state)))
-        .child(labelled_row("Rename", rename_field(state)))
-        .child(labelled_row("Resize", resize_field(state)))
-        .child(export_row(state))
+        .child(labelled_row("Folder", folder_choice(dialog)))
+        .child(labelled_row("Rename", rename_field(dialog)))
+        .child(labelled_row("Resize", resize_field(dialog)))
+        .child(export_row(dialog))
 }
 
 fn labelled_row(name: &'static str, control: El) -> El {
@@ -37,7 +37,7 @@ fn labelled_row(name: &'static str, control: El) -> El {
         .child(control)
 }
 
-fn folder_choice(state: &State) -> El {
+fn folder_choice(dialog: &ExportDialog) -> El {
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
         .on_press(|state: &mut State, transaction: &mut Tx| {
@@ -46,7 +46,7 @@ fn folder_choice(state: &State) -> El {
         })
         .build(kit())
         .key("export-browse");
-    let (shown, ink) = match state.export_dialog.folder.as_deref() {
+    let (shown, ink) = match dialog.folder.as_deref() {
         Some(folder) => (photorig_core::path::display_path(folder), colors().text),
         None => ("—".to_owned(), colors().dim),
     };
@@ -66,29 +66,29 @@ fn folder_choice(state: &State) -> El {
         .child(browse)
 }
 
-fn rename_field(state: &State) -> El {
-    let input = TextInput::new(&state.export_dialog.rename)
+fn rename_field(dialog: &ExportDialog) -> El {
+    let input = TextInput::new(&dialog.rename)
         .label("Rename template")
         .placeholder("{filenamebase}")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.export_dialog.rename)
+        .on_edit_opt(|state: &mut State| state.export_rename_mut())
         .build(kit());
     el().key("export-rename").grow(1.0).min_w(0.0).child(input)
 }
 
-fn resize_field(state: &State) -> El {
+fn resize_field(dialog: &ExportDialog) -> El {
     resize_control(ResizeControl {
-        choice: &state.export_dialog.resize,
+        choice: &dialog.resize,
         edit: ResizeTarget::Export,
         toggle_key: "export-resize-toggle",
         field_key: "export-resize",
     })
 }
 
-fn export_row(state: &State) -> El {
+fn export_row(dialog: &ExportDialog) -> El {
     let export = Button::new("Export")
         .variant(ButtonVariant::Contrast)
-        .disabled(state.export_dialog.folder.is_none())
+        .disabled(dialog.folder.is_none())
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.run_export();

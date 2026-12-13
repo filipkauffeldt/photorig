@@ -364,18 +364,19 @@ impl State {
             DialogPlace::Folders,
             "Export",
             transaction,
-            |state, folder, _| {
-                state.export_dialog.folder = Some(folder);
-            },
+            |state, folder, _| state.set_export_folder(folder),
         );
     }
 
     pub(crate) fn run_export(&mut self) {
-        let Some(folder) = self.export_dialog.folder.clone() else {
+        let Some(dialog) = self.export_dialog() else {
             return;
         };
-        let rename = template_of(&self.export_dialog.rename.text);
-        let resize = self.export_dialog.resize.pixels();
+        let Some(folder) = dialog.folder.clone() else {
+            return;
+        };
+        let rename = template_of(&dialog.rename.text);
+        let resize = dialog.resize.pixels();
         let pair_file = PairFile::default();
         let entries: Vec<ExportEntry> = self
             .selected_indices()

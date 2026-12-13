@@ -2,6 +2,7 @@ use rune_kit::NumberFieldState;
 
 const DEFAULT_LONG_EDGE: f64 = 2048.0;
 
+#[derive(Debug, Clone)]
 pub(crate) struct ResizeChoice {
     pub(crate) enabled: bool,
     pub(crate) long_edge: NumberFieldState,

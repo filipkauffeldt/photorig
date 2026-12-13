@@ -33,7 +33,7 @@ pub(crate) enum Overlay {
     FindReplace(Box<FindReplace>),
     CodeViewer(Box<CodeViewer>),
     UploadDialog,
-    Export,
+    Export(Box<ExportDialog>),
     CopyFields,
     Filters,
     TemplatePicker,
@@ -335,6 +335,7 @@ impl UploadDialog {
     }
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct ExportDialog {
     pub(crate) folder: Option<std::path::PathBuf>,
     pub(crate) rename: TextEdit,
@@ -385,9 +386,28 @@ impl State {
         if self.focused_index().is_none() {
             return false;
         }
-        self.overlay = Overlay::Export;
-        self.export_dialog = ExportDialog::default();
+        self.overlay = Overlay::Export(Box::default());
         true
+    }
+
+    pub(crate) fn export_dialog(&self) -> Option<&ExportDialog> {
+        match &self.overlay {
+            Overlay::Export(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn export_rename_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::Export(dialog) => Some(&mut dialog.rename),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_export_folder(&mut self, folder: std::path::PathBuf) {
+        if let Overlay::Export(dialog) = &mut self.overlay {
+            dialog.folder = Some(folder);
+        }
     }
 
     pub(crate) fn show_settings_tab(&mut self, tab: SettingsTab) {
