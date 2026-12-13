@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::facts::tests::jpeg_taken_with;
+use crate::state::canonical;
 
 const PICTURE_ASPECT_OF_THE_TEST_JPEGS: f32 = 48.0 / 32.0;
 const PIXEL_SLACK: f32 = 1.5;
@@ -90,6 +91,43 @@ fn only_photos_with_a_crop_get_an_outline_in_the_grid() {
     let app = open_with_crops_read(&folder, 1);
 
     assert!(app.shows("crop0") && !app.shows("crop1"));
+}
+
+#[test]
+fn a_cropped_photo_keeps_its_crop_when_the_photo_before_it_moves_out() {
+    let folder = folder_of(&[
+        Photo {
+            name: "a.jpg",
+            orientation: 1,
+            crop: None,
+        },
+        Photo {
+            name: "b.jpg",
+            orientation: 1,
+            crop: Some([0.1, 0.2, 0.6, 0.7]),
+        },
+        Photo {
+            name: "c.jpg",
+            orientation: 1,
+            crop: None,
+        },
+    ]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut app = open_with_crops_read(&folder, 1);
+
+    app.click("c0");
+    app.runtime.update(|state, transaction| {
+        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+    });
+    app.wait_until("the thumbnails after the reload", |state| {
+        (0..state.records.len()).all(|index| state.thumbnails.peek(index).is_some())
+    });
+    app.runtime.update(|_, transaction| transaction.instant());
+    app.settle();
+
+    assert_eq!(index_of(&app, "b.jpg"), 0);
+    assert!(app.shows("crop0"));
+    assert!(!app.shows("crop1"));
 }
 
 #[test]

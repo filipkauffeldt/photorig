@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use photorig_core::ImageRecord;
-use photorig_meta::expand_variables;
+use photorig_core::{ImageId, ImageRecord, Orientation};
+use photorig_meta::{Crop, expand_variables};
 use rune::Tx;
 
 use super::{DialogPlace, RenameWindow, State, ViewMode};
@@ -16,6 +17,11 @@ use crate::state::{Placeholders, Selection, unculled_records};
 pub(crate) struct FileUndoStep {
     pub(crate) moves: Vec<MovedFile>,
     pub(crate) left_the_folder: bool,
+}
+
+struct RememberedEdits {
+    orientations: HashMap<PathBuf, Orientation>,
+    crops: HashMap<PathBuf, Crop>,
 }
 
 const PREVIEWED_RENAMES: usize = 6;
@@ -323,6 +329,7 @@ impl State {
             .records
             .get(self.cursor)
             .map(|record| record.path.clone());
+        let remembered_edits = self.remember_edits_by_path();
         let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
             Ok(items) => items.into(),
             Err(error) => {
@@ -337,6 +344,8 @@ impl State {
         self.loader = Arc::new(loader);
         self.facts_awaited = indices_of_files(&items).len();
         self.records = unculled_records(&items);
+        self.reattach_edits_to_relisted_photos(remembered_edits);
+        self.forget_caches_keyed_by_old_photo_ids();
         self.thumbnails = Default::default();
         self.loupe.images.clear();
         self.placeholders = Placeholders::default();
@@ -347,6 +356,66 @@ impl State {
         }
         self.apply_metadata_settings();
         self.restore_view_after_reload(selected_paths, cursor_path, scroll, transaction);
+    }
+
+    fn remember_edits_by_path(&self) -> RememberedEdits {
+        RememberedEdits {
+            orientations: self.orientations_by_path(),
+            crops: self.crops_by_path(),
+        }
+    }
+
+    fn orientations_by_path(&self) -> HashMap<PathBuf, Orientation> {
+        (self.orientations.iter())
+            .filter_map(|(&index, &orientation)| {
+                let record = self.records.get(index)?;
+                Some((record.path.clone(), orientation))
+            })
+            .collect()
+    }
+
+    fn crops_by_path(&self) -> HashMap<PathBuf, Crop> {
+        (self.records.iter())
+            .filter_map(|record| {
+                let crop = self.crops.get(&record.id)?;
+                Some((record.path.clone(), *crop))
+            })
+            .collect()
+    }
+
+    fn reattach_edits_to_relisted_photos(&mut self, edits: RememberedEdits) {
+        self.orientations = self.orientations_of_relisted_photos(edits.orientations);
+        self.crops = self.crops_of_relisted_photos(edits.crops);
+    }
+
+    fn orientations_of_relisted_photos(
+        &self,
+        remembered: HashMap<PathBuf, Orientation>,
+    ) -> HashMap<usize, Orientation> {
+        (self.records.iter().enumerate())
+            .filter_map(|(index, record)| {
+                let orientation = remembered.get(&record.path)?;
+                Some((index, *orientation))
+            })
+            .collect()
+    }
+
+    fn crops_of_relisted_photos(
+        &self,
+        remembered: HashMap<PathBuf, Crop>,
+    ) -> HashMap<ImageId, Crop> {
+        (self.records.iter())
+            .filter_map(|record| {
+                let crop = remembered.get(&record.path)?;
+                Some((record.id, *crop))
+            })
+            .collect()
+    }
+
+    fn forget_caches_keyed_by_old_photo_ids(&mut self) {
+        self.shooting_info.clear();
+        self.histograms.clear();
+        self.histogram_awaited = None;
     }
 
     fn restore_view_after_reload(
