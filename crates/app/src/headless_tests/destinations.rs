@@ -545,7 +545,10 @@ fn assert_a_refused_upload_opens_its_destination_for_review(
             && state.settings_window.upload.draft.original_name.as_deref() == Some("agency")
     });
 
-    assert_eq!(app.state().overlay, crate::state::Overlay::Settings);
+    assert!(matches!(
+        app.state().overlay,
+        crate::state::Overlay::Settings
+    ));
 }
 
 #[test]

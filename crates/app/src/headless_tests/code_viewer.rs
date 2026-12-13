@@ -83,11 +83,11 @@ fn the_shortcut_opens_the_window_and_escape_closes_it() {
     let (mut app, _files) = app_with_codes();
 
     show_codes(&mut app);
-    assert_eq!(app.state().overlay, Overlay::CodeViewer);
+    assert!(matches!(app.state().overlay, Overlay::CodeViewer));
     assert!(app.shows("code-sheet"));
     app.press(Key::Escape);
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn enter_pastes_the_selected_cell_into_the_caption_at_the_caret_and_closes() {
     app.press(Key::Right);
     app.press(Key::Enter);
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(caption(&app), "HelloFCE world");
     let editor = &app.state().inspector.editor(Field::Description).text;
     assert_eq!(editor.range(), (8, 8));
@@ -240,7 +240,7 @@ fn a_double_click_on_a_cell_pastes_it_the_same_way() {
     app.click("code-cell-1-3");
     app.click("code-cell-1-3");
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(caption(&app), "Hi Jane Doe");
 }
 
@@ -268,7 +268,7 @@ fn an_empty_cell_pastes_nothing_and_leaves_the_window_open() {
     app.press(Key::Right);
     app.press(Key::Enter);
 
-    assert_eq!(app.state().overlay, Overlay::CodeViewer);
+    assert!(matches!(app.state().overlay, Overlay::CodeViewer));
     assert_eq!(caption(&app), "x");
 }
 
@@ -281,7 +281,7 @@ fn escape_closes_it_without_changing_the_field() {
     app.press(Key::Escape);
 
     assert_eq!(caption(&app), "Keep");
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn with_no_field_focused_the_cell_is_copied_to_the_clipboard() {
     app.press(Key::Enter);
 
     assert_eq!(clipboard_text(&app).as_deref(), Some("FC Example"));
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert!(app.shows_text("Copied"));
 }
 
@@ -318,10 +318,10 @@ fn the_remapped_chord_opens_it_and_the_old_one_no_longer_does() {
         .rebound(Action::ShowCodeReplacements, chord);
 
     show_codes(&mut app);
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     app.key_with(Key::Text("k".into()), open_chord());
 
-    assert_eq!(app.state().overlay, Overlay::CodeViewer);
+    assert!(matches!(app.state().overlay, Overlay::CodeViewer));
 }
 
 #[test]
@@ -509,7 +509,7 @@ fn half_typed_keyword_text_survives_opening_the_window_and_the_paste_lands_at_th
     app.press(Key::Right);
     app.press(Key::Enter);
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(keywords(&app), keywords_before);
     assert_eq!(keyword_draft(&app), "HelloFCE world");
     let editor = &app.state().inspector.editor(Field::Keywords).text;
@@ -537,7 +537,7 @@ fn a_double_click_pastes_into_the_keyword_draft_replacing_its_selection() {
     app.click("code-cell-1-3");
     app.click("code-cell-1-3");
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(keyword_draft(&app), "Hi Jane Doe");
     assert_eq!(app.state().focused_field(), Some(Field::Keywords));
 }
@@ -551,7 +551,7 @@ fn escape_keeps_the_keyword_draft() {
     show_codes(&mut app);
     app.press(Key::Escape);
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(keyword_draft(&app), "half typ");
     assert_eq!(keywords(&app), keywords_before);
     assert_eq!(app.state().focused_field(), Some(Field::Keywords));
@@ -566,7 +566,7 @@ fn closing_with_the_cross_keeps_the_keyword_draft_and_returns_to_it() {
 
     app.click("close-codes");
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(keyword_draft(&app), "half typ");
     assert_eq!(keywords(&app), keywords_before);
     assert_eq!(app.state().focused_field(), Some(Field::Keywords));

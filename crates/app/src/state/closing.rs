@@ -35,7 +35,7 @@ impl State {
     }
 
     pub(super) fn drop_quit_confirmation_once_ingest_ends(&mut self) {
-        if self.overlay == Overlay::QuitConfirmation && self.ingest.is_idle() {
+        if matches!(self.overlay, Overlay::QuitConfirmation) && self.ingest.is_idle() {
             self.close_overlay();
         }
     }

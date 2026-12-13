@@ -543,7 +543,9 @@ fn show_photo_menu_on_several(state: &mut State) {
 fn show_rename_template(state: &mut State) {
     show_several_selected(state);
     state.open_rename();
-    state.rename_window.template = rune::TextEdit::new("{date}_{filenamebase}_{sequence}");
+    if let Some(template) = state.rename_template_mut() {
+        *template = rune::TextEdit::new("{date}_{filenamebase}_{sequence}");
+    }
 }
 
 fn show_shift_capture_time(state: &mut State) {

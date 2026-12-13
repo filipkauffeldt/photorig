@@ -84,7 +84,7 @@ impl FindOverview {
 
 impl State {
     pub(crate) fn open_find_replace(&mut self, transaction: &mut Tx) -> bool {
-        if self.overlay != Overlay::FindReplace {
+        if !matches!(self.overlay, Overlay::FindReplace) {
             self.commit_open_field();
             self.find_replace = FindReplace::default();
             self.find_replace.resume_at = self.place_of_the_cursor();

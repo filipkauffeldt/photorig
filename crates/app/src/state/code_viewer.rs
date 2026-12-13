@@ -46,7 +46,7 @@ impl CodeViewer {
 
 impl State {
     pub(crate) fn open_code_replacements(&mut self) -> bool {
-        if self.overlay == Overlay::CodeViewer {
+        if matches!(self.overlay, Overlay::CodeViewer) {
             return true;
         }
         let typing_in = self.focused_field();
@@ -58,7 +58,7 @@ impl State {
 
     pub(crate) fn code_viewer_keeps_the_draft_of(&self, field: Field) -> bool {
         let opened_from_it = self.code_viewer.paste_into == Some(field);
-        field == Field::Keywords && self.overlay == Overlay::CodeViewer && opened_from_it
+        field == Field::Keywords && matches!(self.overlay, Overlay::CodeViewer) && opened_from_it
     }
 
     pub(crate) fn code_sections_shown(&self) -> Vec<CodeSection> {

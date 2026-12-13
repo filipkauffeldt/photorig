@@ -12,7 +12,7 @@ const TITLE_ROOM: f32 = size::BREADCRUMB_MIN + 2.0 * space::M + size::CAMERA_CHI
 impl State {
     pub(crate) fn resize_header(&mut self, width: f32) {
         self.header_width = width;
-        if self.overlay == Overlay::Filters && !self.header_folds_its_filters() {
+        if matches!(self.overlay, Overlay::Filters) && !self.header_folds_its_filters() {
             self.close_overlay();
         }
     }

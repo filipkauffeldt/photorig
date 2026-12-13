@@ -118,7 +118,7 @@ fn sidebar_handle(state: &State) -> Option<El> {
 }
 
 fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
-    let dialog = match state.overlay {
+    let dialog = match &state.overlay {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::Filters => return Some(folded_filters::filter_popover(state)),
@@ -129,7 +129,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::QuitConfirmation => quit::quit_dialog(),
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
         Overlay::ConfirmCloseAll => close_all::close_all_dialog(state),
-        Overlay::Rename => file_ops::rename_dialog(state),
+        Overlay::Rename(window) => file_ops::rename_dialog(state, window),
         Overlay::ShiftTime => file_ops::shift_time_dialog(state),
         Overlay::CodeViewer => code_viewer::code_viewer_dialog(state),
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
@@ -150,7 +150,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
 }
 
 fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
-    match state.overlay {
+    match &state.overlay {
         Overlay::TemplateEditor => state.close_template_editor_asking_about_changes(transaction),
         _ => state.close_overlay(),
     }

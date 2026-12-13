@@ -157,6 +157,6 @@ fn a_total_larger_than_the_free_space_is_warned_about_and_can_still_be_ingested(
     assert_eq!(text_of(&app, "backup-space"), "200 MB free");
     assert!(app.state().can_start_ingest());
     app.click("start-ingest");
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     app.wait_until("the card to finish", |state| state.ingest.is_idle());
 }

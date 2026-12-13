@@ -147,7 +147,7 @@ fn open_about(app: &mut Harness) {
 }
 
 fn asks_about_updates(app: &Harness) -> bool {
-    app.state().overlay == Overlay::UpdateQuestion
+    matches!(app.state().overlay, Overlay::UpdateQuestion)
 }
 
 fn wait_for_status(app: &mut Harness, awaited: &str, done: fn(&UpdateStatus) -> bool) {
@@ -283,7 +283,7 @@ fn a_failed_check_reads_as_one_line() {
 #[test]
 fn a_development_build_never_asks_and_shows_no_update_controls() {
     let mut app = synthetic(5);
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
 
     open_about(&mut app);
 
@@ -394,13 +394,13 @@ fn whats_new_opens_the_notes_in_a_sheet_that_escape_closes() {
     let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
 
     app.click("notice-update-notes");
-    assert_eq!(app.state().overlay, Overlay::ReleaseNotes);
+    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
     assert!(app.shows_text("What's new in PhotoRig 0.2.0"));
     assert!(app.shows_text(NOTES));
     assert!(!app.shows("update-notice"));
 
     app.press(Key::Escape);
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert!(app.shows("update-notice"));
 }
 
@@ -410,10 +410,10 @@ fn whats_new_from_about_closes_back_to_about() {
     open_about(&mut app);
 
     app.click("about-update-notes");
-    assert_eq!(app.state().overlay, Overlay::ReleaseNotes);
+    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
     app.click("close-release-notes");
 
-    assert_eq!(app.state().overlay, Overlay::Settings);
+    assert!(matches!(app.state().overlay, Overlay::Settings));
     assert_eq!(app.state().settings_window.tab, SettingsTab::About);
 }
 

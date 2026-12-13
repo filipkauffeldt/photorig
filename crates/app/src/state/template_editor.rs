@@ -110,7 +110,7 @@ impl State {
         self.commit_open_field();
         self.reload_code_tables();
         self.open_metadata(self.cursor);
-        self.template_editor.returns_to_settings = self.overlay == Overlay::Settings;
+        self.template_editor.returns_to_settings = matches!(self.overlay, Overlay::Settings);
         self.template_editor.tab = EditorTab::default();
         self.template_editor.asking = None;
         self.overlay = Overlay::TemplateEditor;
@@ -211,7 +211,7 @@ impl State {
         if !self.template_editor.is_dirty() {
             return false;
         }
-        if self.overlay != Overlay::TemplateEditor {
+        if !matches!(self.overlay, Overlay::TemplateEditor) {
             self.show_template_editor();
         }
         self.template_editor.asking = Some(EditorStep::Quit);
