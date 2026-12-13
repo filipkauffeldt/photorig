@@ -359,7 +359,7 @@ fn rating_swatch(shared: Option<Rating>, rating: u8) -> El {
         .center()
         .hover_fill(colors().hover)
         .hit()
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_photo_menu();
             state.mark(
@@ -403,7 +403,7 @@ fn label_swatch(shared: Option<ColorLabel>, label: ColorLabel) -> El {
         .center()
         .hover_fill(colors().hover)
         .hit()
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_photo_menu();
             state.mark(
@@ -430,7 +430,7 @@ fn clear_label_swatch(shared: Option<ColorLabel>) -> El {
         .center()
         .hover_fill(colors().hover)
         .hit()
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_photo_menu();
             state.mark(Mark::ClearLabel, AutoAdvance::FollowsSetting, transaction);

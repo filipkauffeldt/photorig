@@ -206,11 +206,11 @@ fn cell(code_row: &CodeRow, column: usize, line: TableLine, selected: bool, sear
     let framed = cell_frame(column, line.code_width, content)
         .key(code_cell_key(position, column))
         .radius(size::CODE_CELL_RADIUS)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.select_code_cell(position, column);
         })
-        .on_double_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_double_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.select_code_cell(position, column);
             state.paste_selected_code_cell(transaction);

@@ -49,7 +49,7 @@ fn check_row(state: &State) -> El {
 fn check_now_button(state: &State) -> El {
     let button = Button::new("Check for updates")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.check_for_updates_now();
         })

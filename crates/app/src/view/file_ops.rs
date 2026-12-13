@@ -57,7 +57,7 @@ pub(super) fn confirmation_sheet(confirmation: Confirmation) -> El {
 fn confirmation_footer(confirmation: &Confirmation) -> El {
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })
@@ -66,7 +66,7 @@ fn confirmation_footer(confirmation: &Confirmation) -> El {
     let run_confirmation = confirmation.confirm;
     let confirm = Button::new(confirmation.confirm_label)
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             run_confirmation(state, transaction);
         })
@@ -143,7 +143,7 @@ fn rename_preview(state: &State) -> El {
 fn rename_footer() -> El {
     let confirm = Button::new("Rename")
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply_rename(transaction);
         })
@@ -151,7 +151,7 @@ fn rename_footer() -> El {
         .key("confirm-rename");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })
@@ -288,7 +288,7 @@ fn shift_footer(state: &State) -> El {
     };
     let mut confirm = Button::new(format!("Shift {count}")).variant(ButtonVariant::Contrast);
     if can_shift {
-        confirm = confirm.on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        confirm = confirm.on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply_shift_capture_time(transaction);
         });
@@ -296,7 +296,7 @@ fn shift_footer(state: &State) -> El {
     let confirm = confirm.build(kit()).key("confirm-shift");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })
@@ -316,7 +316,7 @@ fn title_row(title: &'static str, close_key: &'static str) -> El {
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })

@@ -1,4 +1,4 @@
-use crate::theme::size;
+use crate::theme::{size, type_};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct StripMetrics {
@@ -34,6 +34,7 @@ pub(crate) struct MarksWanted {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FittedMarks {
     pub(crate) shown: MarksShown,
+    pub(crate) mark_spacing: f32,
     pub(crate) slot_width: f32,
 }
 
@@ -78,6 +79,8 @@ pub(crate) fn marks_that_fit(
     frame_width: f32,
     wanted: MarksWanted,
 ) -> FittedMarks {
+    let roomy_spacing = metrics.mark_spacing;
+    let tightest_spacing = size::STRIP_MARK_SPACING.0;
     let spelled = MarksShown {
         stars: stars_wanted(metrics, wanted.rating),
         dot: wanted.label,
@@ -96,13 +99,21 @@ pub(crate) fn marks_that_fit(
         upload: false,
         ..without_memo
     };
-    let shown = [spelled, compact, without_memo]
-        .into_iter()
-        .find(|shown| width_of(metrics, shown) <= frame_width)
-        .unwrap_or(without_upload);
+    let (shown, mark_spacing) = [
+        (spelled, roomy_spacing),
+        (compact, roomy_spacing),
+        (compact, tightest_spacing),
+        (without_memo, tightest_spacing),
+    ]
+    .into_iter()
+    .find(|&(shown, spacing)| width_of(metrics, &shown, spacing) <= frame_width)
+    .unwrap_or((without_upload, tightest_spacing));
     FittedMarks {
         shown,
-        slot_width: frame_width.max(width_of(metrics, &shown)).ceil(),
+        mark_spacing,
+        slot_width: frame_width
+            .max(width_of(metrics, &shown, mark_spacing))
+            .ceil(),
     }
 }
 
@@ -121,7 +132,7 @@ fn compacted(stars: StarsShown) -> StarsShown {
     }
 }
 
-fn width_of(metrics: &StripMetrics, shown: &MarksShown) -> f32 {
+fn width_of(metrics: &StripMetrics, shown: &MarksShown, mark_spacing: f32) -> f32 {
     let widths = [
         Some(metrics.tag),
         shown.dot.then_some(metrics.dot),
@@ -130,17 +141,24 @@ fn width_of(metrics: &StripMetrics, shown: &MarksShown) -> f32 {
         stars_width(metrics, shown.stars),
     ];
     let present: Vec<f32> = widths.into_iter().flatten().collect();
-    let gaps = metrics.mark_spacing * present.len().saturating_sub(1) as f32;
+    let gaps = mark_spacing * present.len().saturating_sub(1) as f32;
     present.iter().sum::<f32>() + gaps
 }
 
-fn stars_width(metrics: &StripMetrics, stars: StarsShown) -> Option<f32> {
-    let font = metrics.stars_font;
+pub(crate) fn stars_text(stars: StarsShown) -> Option<String> {
     match stars {
         StarsShown::None => None,
-        StarsShown::Spelled(count) => Some(f32::from(count) * font * size::STRIP_STAR_ADVANCE),
-        StarsShown::Compact(_) => Some(font * size::STRIP_COMPACT_STARS_ADVANCE),
+        StarsShown::Spelled(count) => Some("★".repeat(usize::from(count))),
+        StarsShown::Compact(count) => Some(format!("{count}★")),
     }
+}
+
+// Rune keeps symbol glyphs at least 1 px of ink apart, which an em ratio misses; scale 1 is the widest case.
+fn stars_width(metrics: &StripMetrics, stars: StarsShown) -> Option<f32> {
+    let content = stars_text(stars)?;
+    let style = type_::strip_stars(metrics.stars_font);
+    let (width, _) = rune::text::measure(&content, &[], style, None);
+    Some(width)
 }
 
 fn between((smallest, largest): (f32, f32), progress: f32) -> f32 {
@@ -283,7 +301,7 @@ mod tests {
                 let fitted = marks_that_fit(&metrics, narrowest, wanted);
 
                 assert!(
-                    width_of(&metrics, &fitted.shown) <= fitted.slot_width,
+                    width_of(&metrics, &fitted.shown, fitted.mark_spacing) <= fitted.slot_width,
                     "length {length}, rating {rating}: {fitted:?}"
                 );
                 let essentials = MarksShown {
@@ -294,7 +312,7 @@ mod tests {
                 let grew = fitted.slot_width > narrowest;
                 assert_eq!(
                     grew,
-                    width_of(&metrics, &essentials) > narrowest,
+                    width_of(&metrics, &essentials, fitted.mark_spacing) > narrowest,
                     "length {length}, rating {rating}: {fitted:?}"
                 );
             }
@@ -314,6 +332,56 @@ mod tests {
         let fitted = marks_that_fit(&metrics, metrics.frame_width(0.0), wanted);
 
         assert_eq!(fitted.slot_width, metrics.frame_width(0.0));
+    }
+
+    #[test]
+    fn at_every_strip_length_from_a_36_point_frame_the_narrowest_frame_holds_five_stars_dot_and_tag()
+     {
+        let wanted = MarksWanted {
+            rating: 5,
+            label: true,
+            upload: false,
+            memo: false,
+        };
+        let lengths_with_36_point_frames = (*size::STRIP_LENGTHS.start() as u32
+            ..=*size::STRIP_LENGTHS.end() as u32)
+            .map(|length| length as f32)
+            .filter(|&length| StripMetrics::for_length(length).frame_height >= 36.0);
+
+        for length in lengths_with_36_point_frames {
+            let metrics = StripMetrics::for_length(length);
+
+            let fitted = marks_that_fit(&metrics, metrics.frame_width(0.0), wanted);
+
+            assert_eq!(
+                fitted.slot_width,
+                metrics.frame_width(0.0),
+                "length {length}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_marks_that_fit_never_measure_wider_than_the_slot_they_get() {
+        let wanted = MarksWanted {
+            rating: 5,
+            label: true,
+            upload: true,
+            memo: true,
+        };
+        for length in *size::STRIP_LENGTHS.start() as u32..=*size::STRIP_LENGTHS.end() as u32 {
+            let metrics = StripMetrics::for_length(length as f32);
+            for aspect in [0.0, 0.8, 1.5, 3.0] {
+                let fitted = marks_that_fit(&metrics, metrics.frame_width(aspect), wanted);
+
+                let measured = width_of(&metrics, &fitted.shown, fitted.mark_spacing);
+
+                assert!(
+                    measured <= fitted.slot_width,
+                    "length {length}, aspect {aspect}: {measured} past {fitted:?}"
+                );
+            }
+        }
     }
 
     #[test]

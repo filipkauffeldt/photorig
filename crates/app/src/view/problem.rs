@@ -25,7 +25,7 @@ pub(super) fn details_button(source: ProblemSource) -> El {
         .role("button")
         .label("Details")
         .hover_fill(colors().hover)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.show_problem_details(source);
         })

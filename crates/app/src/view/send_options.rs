@@ -265,7 +265,7 @@ pub(super) fn path_control(
     let shown = control.chosen.is_some();
     let button = Button::new(if shown { "Change" } else { "Choose" })
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             choose(state, transaction);
         })
@@ -283,7 +283,7 @@ pub(super) fn path_control(
         let remove = IconButton::new(&icons::CLOSE_SMALL)
             .variant(IconButtonVariant::Ghost)
             .label(format!("Remove {}", control.label.to_lowercase()))
-            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 clear(state);
             })
@@ -348,7 +348,7 @@ fn copy_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     let choose = draft.save_copy.then(|| {
         let choose = Button::new("Choose")
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.choose_send_copy_folder(slot, transaction);
             })

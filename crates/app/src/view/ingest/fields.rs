@@ -121,7 +121,7 @@ fn path_choice(
             .variant(IconButtonVariant::Ghost)
             .label(label)
             .disabled(locked)
-            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.set_ingest_path(which, None);
             })
@@ -131,7 +131,7 @@ fn path_choice(
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
         .disabled(locked)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_ingest_path(which, transaction);
         })

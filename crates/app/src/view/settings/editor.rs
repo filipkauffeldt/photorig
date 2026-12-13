@@ -31,7 +31,7 @@ fn application_field(state: &State) -> El {
         .build(kit());
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|_: &mut State, transaction: &mut Tx| choose_application(transaction))
+        .on_press(|_: &mut State, transaction: &mut Tx| choose_application(transaction))
         .build(kit());
     row()
         .grow(1.0)

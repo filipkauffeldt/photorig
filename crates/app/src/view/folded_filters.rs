@@ -15,7 +15,7 @@ pub(super) fn filter_button(state: &State) -> El {
         .control_size(ControlSize::Regular)
         .expanded(state.overlay == Overlay::Filters)
         .label_with(move |style, _| name_and_count(style, hiding_groups))
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_filter_popover();
         })

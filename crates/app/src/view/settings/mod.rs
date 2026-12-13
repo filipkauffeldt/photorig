@@ -56,7 +56,7 @@ fn tab_list(state: &State) -> El {
                 .key(tab.key())
                 .focusable(true)
                 .keyboard_focus_only()
-                .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+                .on_press(move |state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
                     state.show_settings_tab(tab);
                 });
@@ -97,7 +97,7 @@ fn page_header(shown: SettingsTab) -> El {
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close settings")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })

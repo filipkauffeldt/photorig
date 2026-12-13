@@ -18,8 +18,8 @@ photorig-preview.workspace = true
 photorig-transfer.workspace = true
 photorig-update.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4", default-features = false }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "700d8b338ddfba20996ddef1f444b7e78ae9342c", default-features = false }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "700d8b338ddfba20996ddef1f444b7e78ae9342c" }
 
 chrono.workspace = true
 serde.workspace = true

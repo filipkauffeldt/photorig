@@ -55,7 +55,7 @@ fn title_row() -> El {
         .label("New template")
         .hover_fill(colors().raised)
         .child(text("+").font(type_::TITLE).color(colors().text))
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.switch_to_template(EditorStep::New, transaction);
         });
@@ -116,7 +116,7 @@ fn file_type_or_forget(position: usize, path: &Path, file_type: El) -> El {
                 .color(colors().muted)
                 .group_color(colors().text),
         )
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.forget_template(&path);
         });
@@ -143,7 +143,7 @@ fn entry(key: String, selected: bool, step: EditorStep) -> El {
         .center_y()
         .role("button")
         .hover_fill(colors().raised)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.switch_to_template(step.clone(), transaction);
         });

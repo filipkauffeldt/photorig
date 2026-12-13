@@ -38,7 +38,7 @@ fn template_choice(state: &State) -> El {
     let template = state.settings.metadata_template.as_deref();
     let clear = template.map(|_| {
         let clear = remove_button("Remove template")
-            .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            .on_press(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.set_metadata_template(None);
             })
@@ -46,7 +46,7 @@ fn template_choice(state: &State) -> El {
         ringed(clear).key("template-clear")
     });
     let browse = browse_button("Browse")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             choose_file(state, transaction, "Metadata template", |state, file| {
                 state.set_metadata_template(Some(file));
             });
@@ -54,7 +54,7 @@ fn template_choice(state: &State) -> El {
         .build(kit());
     let browse = ringed(browse).key("template-browse");
     let edit = browse_button("Edit")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.edit_active_template(transaction);
         })
@@ -73,7 +73,7 @@ fn template_choice(state: &State) -> El {
 
 fn add_code_file_button() -> El {
     let add = browse_button("Add")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             choose_file(state, transaction, "Code replacements", |state, file| {
                 state.add_code_replacement_file(file);
             });
@@ -85,7 +85,7 @@ fn add_code_file_button() -> El {
 
 fn code_file_row(position: usize, file: &Path) -> El {
     let remove = remove_button("Remove code file")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.remove_code_replacement_file(position);
         })

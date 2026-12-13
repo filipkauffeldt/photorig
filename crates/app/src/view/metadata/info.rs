@@ -252,7 +252,7 @@ fn voice_memo_row(state: &State) -> Option<El> {
     let button = IconButton::new(glyph)
         .variant(IconButtonVariant::Ghost)
         .label(label)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(Action::PlayVoiceMemo, transaction);
         })

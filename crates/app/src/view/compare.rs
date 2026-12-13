@@ -69,12 +69,12 @@ fn pane(
         .gap(size::CAPTION_GAP)
         .child(stage)
         .child(pane_caption(state, index, record, active))
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
             state.click(index, mods);
         })
-        .on_double_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_double_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_single_view();
         });

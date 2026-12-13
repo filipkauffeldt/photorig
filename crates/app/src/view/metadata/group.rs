@@ -54,7 +54,7 @@ fn header(panel: &Panel, group: FoldedGroup, open: bool) -> El {
                 .color(colors().muted),
         )
         .children(summary)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.toggle_group(group);
         })

@@ -40,7 +40,7 @@ fn labelled_row(name: &'static str, control: El) -> El {
 fn folder_choice(state: &State) -> El {
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_export_folder(transaction);
         })
@@ -89,7 +89,7 @@ fn export_row(state: &State) -> El {
     let export = Button::new("Export")
         .variant(ButtonVariant::Contrast)
         .disabled(state.export_dialog.folder.is_none())
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.run_export();
         })

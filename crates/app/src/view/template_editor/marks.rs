@@ -49,6 +49,7 @@ fn mark_row(
             toggle(state);
         })
         .build(kit())
+        .pr(size::CHECKBOX_TRAILING_GAP)
         .key(format!("include-{slug}"));
     let value = row()
         .key(format!("value-{slug}"))

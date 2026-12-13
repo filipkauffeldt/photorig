@@ -42,7 +42,7 @@ pub(super) fn upload_settings(state: &State) -> El {
 fn add_preset_button() -> El {
     let add = Button::new("Add")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_new_preset();
         })
@@ -57,7 +57,7 @@ fn preset_row(state: &State, position: usize, preset: &DestinationPreset) -> El 
     let remove = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Remove preset")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.remove_preset(position);
         })
@@ -66,7 +66,7 @@ fn preset_row(state: &State, position: usize, preset: &DestinationPreset) -> El 
     let edit = IconButton::new(&icons::PENCIL_LINE)
         .variant(IconButtonVariant::Ghost)
         .label("Edit preset")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_editing_preset(position);
         })
@@ -308,7 +308,7 @@ fn test_row(state: &State) -> El {
             .disabled(true),
         _ => Button::new("Test")
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            .on_press(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.test_preset_connection();
             }),
@@ -366,7 +366,7 @@ fn pinned_row(state: &State) -> Option<El> {
     }
     let forget = Button::new("Forget")
         .variant(ButtonVariant::Ghost)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.forget_pinned_certificate();
         })
@@ -440,7 +440,7 @@ fn identity_detail(label: &'static str, value: Option<&str>) -> Option<El> {
 fn trust_button() -> El {
     let trust = Button::new("Trust")
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.trust_the_shown_identity();
         })
@@ -462,7 +462,7 @@ fn fingerprint_rows(fingerprint: &str) -> Vec<String> {
 fn editor_buttons() -> El {
     let save = Button::new("Save")
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.save_preset_draft();
         })
@@ -470,7 +470,7 @@ fn editor_buttons() -> El {
     let save = ringed(save).key("preset-save");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_preset_draft();
         })

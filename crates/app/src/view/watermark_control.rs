@@ -157,7 +157,7 @@ fn position_cell(position: GridPosition, chosen: GridPosition, slot: DraftSlot) 
         .keyboard_focus_only()
         .hover_fill(colors().muted)
         .hit()
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.send_draft_mut(slot).watermark.position = position;
         })

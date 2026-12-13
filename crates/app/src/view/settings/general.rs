@@ -34,7 +34,7 @@ fn version_text() -> El {
 fn copy_diagnostics_button() -> El {
     let button = Button::new("Copy diagnostics")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.copy_diagnostics(transaction);
         })

@@ -26,7 +26,7 @@ pub(super) fn caption_start_settings(state: &State) -> Vec<El> {
 fn add_rule_button() -> El {
     let add = Button::new("Add")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.add_caption_start_rule();
         })
@@ -39,7 +39,7 @@ fn rule_row(position: usize, kind: RuleKind, input: &TextEdit) -> El {
     let remove = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Remove rule")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.remove_caption_start_rule(position);
         })

@@ -3,12 +3,12 @@ use rune::{El, SurfaceFit, Tx, col, el, row, spacer, text};
 
 use super::crop::crop_outline;
 use super::grid::selection_outline;
-use super::marks::{cover, earned_stars, speaker_mark, upload_mark_of};
+use super::marks::{cover, speaker_mark, upload_mark_of};
 use super::picture::{shown_aspect, turned_picture};
 use crate::settings::PanelEdge;
 use crate::state::State;
 use crate::strip_geometry::{
-    FittedMarks, MarksShown, MarksWanted, StarsShown, StripMetrics, marks_that_fit,
+    FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
 };
 use crate::theme::{self, colors, size, type_};
 
@@ -112,9 +112,9 @@ fn filmstrip_frame(
         .w(fitted.slot_width)
         .gap(metrics.marks_gap)
         .child(row().w_full().justify_center().child(picture))
-        .child(filmstrip_marks(state, metrics, index, record, fitted.shown))
+        .child(filmstrip_marks(state, metrics, index, record, fitted))
         .drag_out(move |state: &State| state.drag_out_from_thumbnail(index))
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
             state.click(index, mods);
@@ -152,8 +152,13 @@ fn filmstrip_marks(
     metrics: &StripMetrics,
     index: usize,
     record: &ImageRecord,
-    shown: MarksShown,
+    fitted: FittedMarks,
 ) -> El {
+    let FittedMarks {
+        shown,
+        mark_spacing,
+        ..
+    } = fitted;
     let upload = upload_mark_of(state, &record.path, metrics.upload, "strip-", index)
         .filter(|_| shown.upload);
     let stars =
@@ -167,18 +172,18 @@ fn filmstrip_marks(
         .then(|| speaker_mark(metrics.memo).key(format!("strip-memo{index}")));
     let leads_with_marks = memo.is_some() || stars.is_some();
     let leading = row()
-        .gap(metrics.mark_spacing)
+        .gap(mark_spacing)
         .center_y()
         .children(memo)
         .children(stars);
     let trailing = row()
-        .gap(metrics.mark_spacing)
+        .gap(mark_spacing)
         .center_y()
         .children(dot)
         .children(upload)
         .child(tag_square(index, record, metrics));
     let separation = match leads_with_marks {
-        true => spacer().min_w(metrics.mark_spacing),
+        true => spacer().min_w(mark_spacing),
         false => spacer(),
     };
     row()
@@ -192,13 +197,7 @@ fn filmstrip_marks(
 
 fn stars_mark(stars: StarsShown, metrics: &StripMetrics) -> Option<El> {
     let style = type_::strip_stars(metrics.stars_font);
-    match stars {
-        StarsShown::None => None,
-        StarsShown::Spelled(rating) => earned_stars(rating, style),
-        StarsShown::Compact(rating) => {
-            Some(text(format!("{rating}★")).font(style).color(colors().text))
-        }
-    }
+    stars_text(stars).map(|content| text(content).font(style).color(colors().text))
 }
 
 fn label_dot(index: usize, label: photorig_core::ColorLabel, metrics: &StripMetrics) -> El {

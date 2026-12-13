@@ -36,7 +36,7 @@ pub(super) fn removable_chip(
         .center_y()
         .child(text("✕").font(type_::STARS).color(colors().dim))
         .preserve_focus_on_press(true)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             remove(state, transaction);
         });

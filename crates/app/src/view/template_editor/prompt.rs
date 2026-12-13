@@ -71,7 +71,7 @@ fn answer(
 ) -> El {
     Button::new(label)
         .variant(variant)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.answer_unsaved_prompt(chosen, transaction);
         })

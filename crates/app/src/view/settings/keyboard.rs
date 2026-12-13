@@ -50,14 +50,14 @@ fn toolbar(state: &State) -> El {
         .build(kit());
     let reset = Button::new("Reset to defaults")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.reset_keymap();
         })
         .build(kit());
     let edit_file = Button::new("Edit keymap.toml")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_keymap_file(transaction);
         })
@@ -138,7 +138,7 @@ fn binding_button(state: &State, action: Action) -> El {
         .focusable(true)
         .keyboard_focus_only()
         .hover_fill(colors().raised)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_recording(action);
         })
@@ -163,7 +163,7 @@ fn recording_chip(action: Action) -> El {
         )
         .focusable(true)
         .keyboard_focus_only()
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_recording();
         })
@@ -173,7 +173,7 @@ fn conflict(chord: Chord, holder: Action) -> [El; 4] {
     let replace = Button::new("Replace")
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Small)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.replace_conflicting_binding();
         })
@@ -182,7 +182,7 @@ fn conflict(chord: Chord, holder: Action) -> [El; 4] {
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_recording();
         })

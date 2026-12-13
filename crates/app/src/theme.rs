@@ -96,6 +96,7 @@ fn use_white_as_accent(kit: &mut Kit) {
         fill: white,
         border: white,
         mark: colors().base,
+        ..CheckboxColors::kit(kit)
     });
 }
 
@@ -206,6 +207,8 @@ pub(crate) fn quiet_kit() -> &'static Kit {
 }
 
 pub(crate) mod size {
+    // Rune no longer leaves a trailing gap after a checkbox with a hidden label; this keeps the approved layout.
+    pub(crate) const CHECKBOX_TRAILING_GAP: f32 = 12.0;
     pub(crate) const INSET: f32 = 8.0;
     pub(crate) const HANDLE: f32 = 7.0;
     pub(crate) const SIDEBAR_LENGTHS: std::ops::RangeInclusive<f32> = 170.0..=420.0;
@@ -293,8 +296,6 @@ pub(crate) mod size {
     pub(crate) const STRIP_MEMO_MARK: (f32, f32) = (8.0, 10.0);
     pub(crate) const STRIP_UPLOAD_MARK: (f32, f32) = (7.0, 8.0);
     pub(crate) const STRIP_STARS: (f32, f32) = (6.0, 7.0);
-    pub(crate) const STRIP_STAR_ADVANCE: f32 = 0.9;
-    pub(crate) const STRIP_COMPACT_STARS_ADVANCE: f32 = 1.4;
 
     pub(crate) const DOT_BUTTON: f32 = 22.0;
     pub(crate) const FILTER_CELL: f32 = 18.0;

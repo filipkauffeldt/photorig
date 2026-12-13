@@ -54,7 +54,7 @@ fn question_focused_first() -> El {
 fn answer_button(label: &str, key: &str, checks_at_startup: bool) -> El {
     Button::new(label)
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.answer_update_question(checks_at_startup);
         })

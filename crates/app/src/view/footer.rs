@@ -41,7 +41,7 @@ fn auto_advance_toggle(state: &State) -> El {
         .child(footer_text("Auto-advance".into()))
         .role("switch")
         .label("Auto-advance")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(Action::ToggleAutoAdvance, transaction);
         })

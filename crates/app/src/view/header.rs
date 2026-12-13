@@ -96,7 +96,7 @@ fn title_area(state: &State) -> El {
 
 fn breadcrumb(state: &State) -> El {
     let library = crumb_button("Library", colors().muted)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_folder(transaction);
         })
@@ -105,7 +105,7 @@ fn breadcrumb(state: &State) -> El {
         .font(type_::CRUMB)
         .color(colors().text);
     let folder = cut_name(folder, NameKind::Folder, state)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
+        .on_press(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
     let folder = match state.folder.members.as_slice() {
         [] => folder,
@@ -176,7 +176,7 @@ fn refresh_button(state: &State) -> El {
         .role("button")
         .label("Refresh")
         .hover_fill(colors().raised)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             state.apply(Action::RefreshFolder, transaction);
         })
 }
@@ -190,7 +190,7 @@ fn ancestor_crumb(state: &State, position: usize, crumb: Crumb) -> El {
     let full_path = display_path(&path);
     let name = crumb_button(crumb.name, colors().muted).min_w(0.0);
     cut_name(name, NameKind::Folder, state)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_folder(&path, transaction);
         })
@@ -221,7 +221,7 @@ fn search_field(state: &State) -> El {
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close search")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_search(transaction);
         })
@@ -269,7 +269,7 @@ fn sent_filter(state: &State) -> Option<El> {
         return None;
     }
     let chip = removable_pill(state.filter.sent.name())
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.clear_sent_filter(transaction);
         })
@@ -280,7 +280,7 @@ fn sent_filter(state: &State) -> Option<El> {
 fn camera_filter(state: &State) -> Option<El> {
     let camera = state.filter.camera.as_ref()?;
     let chip = removable_pill(camera)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.filter.camera = None;
             state.refresh_order(transaction);
@@ -321,7 +321,7 @@ fn removable_pill(name: &str) -> Button {
 fn sort_button(state: &State) -> El {
     let button = pill(state.settings.general.sort.name(), None, false)
         .expanded(state.sort_menu_open)
-        .on_press_tx(open_sort_menu)
+        .on_press(open_sort_menu)
         .build(kit())
         .key("sort")
         .w(size::SORT_BUTTON);
@@ -333,7 +333,7 @@ fn sort_icon_button(state: &State) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .label("Sort")
         .help(state.settings.general.sort.name())
-        .on_press_tx(open_sort_menu)
+        .on_press(open_sort_menu)
         .build(kit())
         .key("sort");
     sort_menu_anchor(button)
@@ -387,7 +387,7 @@ fn metadata_toggle(state: &State) -> El {
         .role("button")
         .label("Metadata panel")
         .hover_fill(colors().raised)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(Action::ToggleMetadataSidebar, transaction);
         })
