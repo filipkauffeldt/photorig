@@ -29,10 +29,10 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::ConfirmCloseAll => dispatch_to_close_all_confirmation(state, event, transaction),
         Overlay::Rename(_) => dispatch_to_rename(state, event, transaction),
-        Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
-        Overlay::FindReplace => dispatch_to_find_replace(state, event, transaction),
-        Overlay::CodeViewer => dispatch_to_code_viewer(state, event, transaction),
-        Overlay::UploadDialog | Overlay::Export => {
+        Overlay::ShiftTime(_) => dispatch_to_shift_time(state, event, transaction),
+        Overlay::FindReplace(_) => dispatch_to_find_replace(state, event, transaction),
+        Overlay::CodeViewer(_) => dispatch_to_code_viewer(state, event, transaction),
+        Overlay::UploadDialog | Overlay::Export(_) => {
             dispatch_to_upload_overlay(state, event, transaction)
         }
         Overlay::FolderSwitcher => dispatch_to_folder_switcher(state, event, transaction),

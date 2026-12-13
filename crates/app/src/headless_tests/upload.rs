@@ -436,8 +436,11 @@ fn export_copies_the_selection_with_a_rename_and_a_resized_jpeg() {
     app.click("export-rename");
     app.type_text("{filenamebase}-copy");
     app.click("export-resize-toggle");
-    app.runtime
-        .update(|state, _| state.export_dialog.resize.long_edge.set_value(Some(24.0)));
+    app.runtime.update(|state, _| {
+        if let Overlay::Export(dialog) = &mut state.overlay {
+            dialog.resize.long_edge.set_value(Some(24.0));
+        }
+    });
     app.click("export-run");
 
     app.wait_until("the export finishes", |state| {
@@ -589,10 +592,35 @@ fn the_export_dialog_resizes_nothing_until_its_resize_switch_is_turned_on() {
 
     assert!(app.shows("export-resize-toggle"));
     assert!(!app.shows("export-resize"));
-    assert_eq!(app.state().export_dialog.resize.pixels(), None);
+    assert_eq!(app.state().export_dialog().unwrap().resize.pixels(), None);
 
     app.click("export-resize-toggle");
     assert!(app.shows("export-resize"));
+}
+
+#[test]
+fn a_reopened_export_dialog_starts_from_nothing_chosen() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+
+    app.key_with(Key::Command('e'), shift_command());
+    app.click("export-rename");
+    app.type_text("left over");
+    app.click("close-export");
+
+    app.key_with(Key::Command('e'), shift_command());
+
+    let chosen = |app: &mut Harness| {
+        let mut left = None;
+        app.runtime.update(|state, _| {
+            left = state
+                .export_dialog()
+                .map(|dialog| (dialog.folder.clone(), dialog.rename.text.clone()));
+        });
+        left
+    };
+    assert_eq!(chosen(&mut app), Some((None, String::new())));
+    assert_eq!(app.state().export_dialog().unwrap().resize.pixels(), None);
 }
 
 #[test]
@@ -616,7 +644,7 @@ fn the_photo_menu_sends_uploads_and_exports_through_the_same_actions() {
 
     open_photo_menu(&mut app);
     app.click("menu-export");
-    assert!(matches!(app.state().overlay, Overlay::Export));
+    assert!(matches!(app.state().overlay, Overlay::Export(_)));
 }
 
 fn open_photo_menu(app: &mut Harness) {

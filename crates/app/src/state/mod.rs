@@ -86,6 +86,7 @@ use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
 use photorig_meta::{Crop, MetadataTemplate};
 use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
+use rune_kit::NumberFieldState;
 
 use crate::config_files::ConfigFiles;
 use crate::facts::synthetic_capture_facts;
@@ -138,7 +139,7 @@ use missing_folders::FolderPresenceChecks;
 pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
-    SettingsWindow, UploadDialog,
+    SettingsWindow, ShiftWindow, UploadDialog,
 };
 pub(crate) use paging::CursorMove;
 pub(crate) use placeholders::{Placeholder, Placeholders};
@@ -167,7 +168,7 @@ pub(crate) use updates::Updates;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use capture_time_shift::CaptureTimeHistory;
-pub(crate) use context_menu::{FolderMenu, FolderMenuTarget, ShiftWindow};
+pub(crate) use context_menu::{FolderMenu, FolderMenuTarget};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
@@ -258,15 +259,13 @@ pub(crate) struct State {
     pub(crate) uploads_panel_open: bool,
     pub(crate) upload_presets: PresetFile,
     pub(crate) upload_dialog: UploadDialog,
-    pub(crate) export_dialog: ExportDialog,
+    // Rune's NumberField has no fallible edit lens, so a number edit racing its field's close lands here.
+    pub(crate) number_edit_after_its_field_closed: NumberFieldState,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) photo_menu: Option<(f32, f32)>,
     pub(crate) folder_menu: Option<FolderMenu>,
     pub(crate) sort_menu_open: bool,
-    pub(crate) shift_window: ShiftWindow,
-    pub(crate) find_replace: FindReplace,
-    pub(crate) code_viewer: CodeViewer,
     pub(crate) file_undo: Vec<FileUndoStep>,
     pub(crate) capture_time_history: CaptureTimeHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
@@ -351,15 +350,12 @@ impl State {
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),
             upload_dialog: UploadDialog::remembered(None, &SendOptions::default()),
-            export_dialog: ExportDialog::default(),
+            number_edit_after_its_field_closed: NumberFieldState::empty(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
             photo_menu: None,
             folder_menu: None,
             sort_menu_open: false,
-            shift_window: ShiftWindow::default(),
-            find_replace: FindReplace::default(),
-            code_viewer: CodeViewer::default(),
             file_undo: Vec::new(),
             capture_time_history: CaptureTimeHistory::default(),
             trash: crate::file_ops::trash_files,

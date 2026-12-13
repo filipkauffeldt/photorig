@@ -6,10 +6,10 @@ use photorig_meta::{
     CaptureTimeShift, MetaError, StoredCaptureDates, redo_capture_time_shift, shift_capture_time,
     undo_capture_time_shift,
 };
-use rune::Tx;
+use rune::{TextEdit, Tx};
 
 use super::metadata_commands::counted;
-use super::{ShiftWindow, State};
+use super::{Overlay, State};
 use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,45 +55,45 @@ impl State {
             return false;
         }
         self.commit_open_field();
-        self.shift_window = ShiftWindow::default();
-        self.overlay = super::Overlay::ShiftTime;
+        self.overlay = Overlay::ShiftTime(Box::default());
         true
     }
 
     pub(crate) fn set_shift_direction(&mut self, backwards: bool) {
-        self.shift_window.backwards = backwards;
+        if let Overlay::ShiftTime(window) = &mut self.overlay {
+            window.backwards = backwards;
+        }
     }
 
-    pub(crate) fn shift_goes_backwards(&self) -> bool {
-        self.shift_window.backwards
+    pub(crate) fn shift_hours_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::ShiftTime(window) => Some(&mut window.hours),
+            _ => None,
+        }
     }
 
-    pub(crate) fn shift_offset_seconds(&self) -> i64 {
-        let sign = match self.shift_window.backwards {
-            true => -1,
-            false => 1,
-        };
-        let seconds_of = |text: &str, most: i64| {
-            text.trim()
-                .chars()
-                .take(3)
-                .filter(|character| character.is_ascii_digit())
-                .collect::<String>()
-                .parse::<i64>()
-                .map(|value| value.min(most))
-                .unwrap_or(0)
-        };
-        let hours = seconds_of(&self.shift_window.hours.text, 999);
-        let minutes = seconds_of(&self.shift_window.minutes.text, 59);
-        let seconds = seconds_of(&self.shift_window.seconds.text, 59);
-        sign * (hours * 3600 + minutes * 60 + seconds)
+    pub(crate) fn shift_minutes_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::ShiftTime(window) => Some(&mut window.minutes),
+            _ => None,
+        }
     }
 
-    pub(crate) fn shifted_time_preview(&self) -> Option<(NaiveDateTime, NaiveDateTime)> {
+    pub(crate) fn shift_seconds_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::ShiftTime(window) => Some(&mut window.seconds),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn shifted_time_preview(
+        &self,
+        offset: i64,
+    ) -> Option<(NaiveDateTime, NaiveDateTime)> {
         let record = self.records.get(self.cursor)?;
         let before = record.capture_time?;
         let after = before
-            .checked_add_signed(chrono::TimeDelta::seconds(self.shift_offset_seconds()))
+            .checked_add_signed(chrono::TimeDelta::seconds(offset))
             .filter(|&after| after != before)?;
         Some((before, after))
     }
@@ -106,7 +106,10 @@ impl State {
     }
 
     pub(crate) fn apply_shift_capture_time(&mut self, transaction: &mut Tx) -> bool {
-        let offset = self.shift_offset_seconds();
+        let Overlay::ShiftTime(window) = &self.overlay else {
+            return false;
+        };
+        let offset = window.offset_seconds();
         let targets = self.shiftable_selection();
         if offset == 0 || targets.is_empty() {
             return false;
@@ -319,7 +322,7 @@ mod tests {
     use crate::library::{self, Item};
     use crate::loader::Loader;
     use crate::metadata::{EditedPhotos, SidecarStore};
-    use crate::state::{Folder, Keys};
+    use crate::state::{Folder, Keys, ShiftWindow};
 
     const FIRST_FRAME: &str = "2026-12-01 17:42:08";
 
@@ -359,7 +362,7 @@ mod tests {
 
     fn shift_by_seconds(state: &mut State, seconds: u8, transaction: &mut Tx) {
         state.open_shift_time();
-        state.shift_window.seconds.text = seconds.to_string();
+        state.shift_seconds_mut().unwrap().text = seconds.to_string();
         state.apply_shift_capture_time(transaction);
     }
 
@@ -382,22 +385,22 @@ mod tests {
 
     #[test]
     fn the_offset_reads_the_form_and_respects_the_sign() {
-        let mut state = crate::state::tests::five_column_state(1);
-        state.shift_window.hours.text = "2".into();
-        state.shift_window.minutes.text = "5".into();
-        state.shift_window.seconds.text = "30".into();
-        assert_eq!(state.shift_offset_seconds(), 7530);
-        state.set_shift_direction(true);
-        assert_eq!(state.shift_offset_seconds(), -7530);
+        let mut window = ShiftWindow::default();
+        window.hours.text = "2".into();
+        window.minutes.text = "5".into();
+        window.seconds.text = "30".into();
+        assert_eq!(window.offset_seconds(), 7530);
+        window.backwards = true;
+        assert_eq!(window.offset_seconds(), -7530);
     }
 
     #[test]
     fn minute_and_second_fields_never_pass_fifty_nine() {
-        let mut state = crate::state::tests::five_column_state(1);
-        state.shift_window.hours.text = "99".into();
-        state.shift_window.minutes.text = "75".into();
-        state.shift_window.seconds.text = "75".into();
-        assert_eq!(state.shift_offset_seconds(), 99 * 3600 + 59 * 60 + 59);
+        let mut window = ShiftWindow::default();
+        window.hours.text = "99".into();
+        window.minutes.text = "75".into();
+        window.seconds.text = "75".into();
+        assert_eq!(window.offset_seconds(), 99 * 3600 + 59 * 60 + 59);
     }
 
     #[test]

@@ -551,7 +551,9 @@ fn show_rename_template(state: &mut State) {
 fn show_shift_capture_time(state: &mut State) {
     show_several_selected(state);
     state.open_shift_time();
-    state.shift_window.seconds.text = "3".into();
+    if let Some(seconds) = state.shift_seconds_mut() {
+        seconds.text = "3".into();
+    }
 }
 
 fn show_find_and_replace(state: &mut State) {
@@ -561,8 +563,12 @@ fn show_find_and_replace(state: &mut State) {
         misspell_the_players_name(state, index);
     }
     state.open_find_replace(&mut Tx::default());
-    state.find_replace.find.text = "Jane Doh".into();
-    state.find_replace.replacement.text = "Jane Doe".into();
+    if let Some(find) = state.find_text_mut() {
+        find.text = "Jane Doh".into();
+    }
+    if let Some(replacement) = state.replacement_text_mut() {
+        replacement.text = "Jane Doe".into();
+    }
     state.find_inputs_changed(&mut Tx::default());
 }
 
@@ -587,7 +593,9 @@ fn show_code_viewer(state: &mut State) {
         ),
     ]);
     state.open_code_replacements();
-    state.code_viewer.search.text = "jan".into();
+    if let Some(search) = state.code_search_mut() {
+        search.text = "jan".into();
+    }
     state.code_search_changed();
     state.select_code_cell(1, 2);
 }

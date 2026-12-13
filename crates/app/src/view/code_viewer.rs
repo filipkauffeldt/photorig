@@ -2,10 +2,10 @@ use rune::{El, ScrollSpec, Shadow, Span, Tx, col, el, row, text};
 use rune_kit::TextInput;
 
 use crate::metadata::{CodeRow, CodeSection, ranges_ignoring_case};
-use crate::state::{State, code_cell_key};
+use crate::state::{CodeViewer, State, code_cell_key};
 use crate::theme::{colors, field_kit, size, space, type_};
 
-pub(super) fn code_viewer_dialog(state: &State) -> El {
+pub(super) fn code_viewer_dialog(state: &State, viewer: &CodeViewer) -> El {
     let dialog = col()
         .key("code-sheet")
         .w(size::CODE_DIALOG.0)
@@ -17,7 +17,9 @@ pub(super) fn code_viewer_dialog(state: &State) -> El {
         .radius(size::SHEET_RADIUS)
         .child(super::dialog_header("Code replacements", "close-codes"));
     match state.has_code_files() {
-        true => dialog.child(search_field(state)).child(sections(state)),
+        true => dialog
+            .child(search_field(viewer))
+            .child(sections(state, viewer)),
         false => dialog.child(
             text("No code replacement files")
                 .key("no-code-files")
@@ -27,12 +29,12 @@ pub(super) fn code_viewer_dialog(state: &State) -> El {
     }
 }
 
-fn search_field(state: &State) -> El {
-    TextInput::new(&state.code_viewer.search)
+fn search_field(viewer: &CodeViewer) -> El {
+    TextInput::new(&viewer.search)
         .label("Search codes")
         .placeholder("Search codes or text…")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.code_viewer.search)
+        .on_edit_opt(|state: &mut State| state.code_search_mut())
         .on_change(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.code_search_changed();
@@ -41,13 +43,13 @@ fn search_field(state: &State) -> El {
         .key("code-search")
 }
 
-fn sections(state: &State) -> El {
+fn sections(state: &State, viewer: &CodeViewer) -> El {
     let shown = state.code_sections_shown();
-    let search = state.code_viewer.search.text.as_str();
+    let search = viewer.search.text.as_str();
     let mut first_row = 0;
     let mut blocks = Vec::new();
     for section in &shown {
-        blocks.push(section_block(state, section, first_row, search));
+        blocks.push(section_block(viewer, section, first_row, search));
         first_row += section.rows.len();
     }
     let list = col()
@@ -64,14 +66,14 @@ fn sections(state: &State) -> El {
     }
 }
 
-fn section_block(state: &State, section: &CodeSection, first_row: usize, search: &str) -> El {
+fn section_block(viewer: &CodeViewer, section: &CodeSection, first_row: usize, search: &str) -> El {
     let code_width = code_column_width(section);
     let rows = section.rows.iter().enumerate().map(|(position, code_row)| {
         let line = TableLine {
             code_width,
             position: first_row + position,
         };
-        body_row(state, section, code_row, line, search)
+        body_row(viewer, section, code_row, line, search)
     });
     let table = col()
         .w_full()
@@ -145,19 +147,19 @@ fn rule() -> El {
 }
 
 fn body_row(
-    state: &State,
+    viewer: &CodeViewer,
     section: &CodeSection,
     code_row: &CodeRow,
     line: TableLine,
     search: &str,
 ) -> El {
-    let chosen_row = state.code_viewer.row == line.position;
+    let chosen_row = viewer.row == line.position;
     let row_fill = match chosen_row {
         true => colors().raised,
         false => colors().sheet,
     };
     let cells = (0..=section.columns).map(|column| {
-        let selected = chosen_row && state.code_viewer.column == column;
+        let selected = chosen_row && viewer.column == column;
         let framed = cell(code_row, column, line, selected, search);
         match column {
             0 => pinned(framed, row_fill),

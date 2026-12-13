@@ -2,12 +2,12 @@ use rune::{El, Span, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, SegmentedControl, TextInput};
 
 use crate::metadata::{Excerpt, FindIn};
-use crate::state::{FindOverview, FindPreview, State};
+use crate::state::{FindOverview, FindPreview, FindReplace, State};
 use crate::theme::{colors, field_kit, kit, segmented_kit, size, space, type_};
 
 pub(super) const FIND_SHEET: &str = "find-sheet";
 
-pub(super) fn find_replace_sheet(state: &State) -> El {
+pub(super) fn find_replace_sheet(state: &State, dialog: &FindReplace) -> El {
     let overview = state.find_overview();
     col()
         .key(FIND_SHEET)
@@ -25,10 +25,10 @@ pub(super) fn find_replace_sheet(state: &State) -> El {
             Some(size::FOOTER + size::INSET + space::M),
         )
         .child(super::dialog_header("Find and replace", "close-find"))
-        .child(labelled("Find", find_input(state)))
-        .child(labelled("Replace", replacement_input(state)))
-        .child(labelled("In", scope_choice(state)))
-        .child(labelled("", options(state)))
+        .child(labelled("Find", find_input(dialog)))
+        .child(labelled("Replace", replacement_input(dialog)))
+        .child(labelled("In", scope_choice(dialog)))
+        .child(labelled("", options(dialog)))
         .child(labelled("Scope", scope_line(&overview)))
         .children(overview.preview.as_ref().map(current_match))
         .child(buttons(&overview))
@@ -46,11 +46,11 @@ fn labelled(label: &'static str, control: El) -> El {
         .child(el().grow(1.0).min_w(0.0).child(control))
 }
 
-fn find_input(state: &State) -> El {
-    TextInput::new(&state.find_replace.find)
+fn find_input(dialog: &FindReplace) -> El {
+    TextInput::new(&dialog.find)
         .label("Find")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.find_replace.find)
+        .on_edit_opt(|state: &mut State| state.find_text_mut())
         .on_change(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.find_inputs_changed(transaction);
@@ -59,50 +59,50 @@ fn find_input(state: &State) -> El {
         .key("find-text")
 }
 
-fn replacement_input(state: &State) -> El {
-    TextInput::new(&state.find_replace.replacement)
+fn replacement_input(dialog: &FindReplace) -> El {
+    TextInput::new(&dialog.replacement)
         .label("Replace")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.find_replace.replacement)
+        .on_edit_opt(|state: &mut State| state.replacement_text_mut())
         .on_change(|_: &mut State, transaction: &mut Tx| transaction.instant())
         .build(field_kit())
         .key("replace-text")
 }
 
-fn scope_choice(state: &State) -> El {
+fn scope_choice(dialog: &FindReplace) -> El {
     let labels: Vec<&str> = FindIn::CHOICES
         .iter()
         .map(|choice| choice.label())
         .collect();
     let chosen = FindIn::CHOICES
         .iter()
-        .position(|&choice| choice == state.find_replace.scope);
+        .position(|&choice| choice == dialog.scope);
     SegmentedControl::new(&labels, chosen)
         .label("Search in")
         .fit()
         .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
             transaction.instant();
-            state.find_replace.scope = FindIn::CHOICES[picked];
+            state.choose_find_scope(FindIn::CHOICES[picked]);
             state.find_inputs_changed(transaction);
         })
         .build(segmented_kit())
 }
 
-fn options(state: &State) -> El {
-    let match_case = Checkbox::new(state.find_replace.match_case)
+fn options(dialog: &FindReplace) -> El {
+    let match_case = Checkbox::new(dialog.match_case)
         .label("Match case")
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.find_replace.match_case = !state.find_replace.match_case;
+            state.toggle_find_match_case();
             state.find_inputs_changed(transaction);
         })
         .build(kit())
         .key("find-match-case");
-    let whole_word = Checkbox::new(state.find_replace.whole_word)
+    let whole_word = Checkbox::new(dialog.whole_word)
         .label("Whole word")
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.find_replace.whole_word = !state.find_replace.whole_word;
+            state.toggle_find_whole_word();
             state.find_inputs_changed(transaction);
         })
         .build(kit())

@@ -4,7 +4,7 @@ use rune_theme_opencode::icons;
 
 use super::name_cut::cut_name;
 use crate::settings::NameKind;
-use crate::state::{RenameWindow, State};
+use crate::state::{RenameWindow, ShiftWindow, State};
 use crate::theme::{colors, field_kit, kit, size, space, type_};
 
 pub(super) fn delete_dialog(state: &State) -> El {
@@ -167,8 +167,8 @@ fn rename_footer() -> El {
         .child(confirm)
 }
 
-pub(super) fn shift_time_dialog(state: &State) -> El {
-    let sign = match state.shift_goes_backwards() {
+pub(super) fn shift_time_dialog(state: &State, window: &ShiftWindow) -> El {
+    let sign = match window.backwards {
         true => 1,
         false => 0,
     };
@@ -192,18 +192,18 @@ pub(super) fn shift_time_dialog(state: &State) -> El {
         .child(direction)
         .child(unit_input(
             ("shift-hours", "Hours", "h"),
-            &state.shift_window.hours,
-            |state| &mut state.shift_window.hours,
+            &window.hours,
+            |state: &mut State| state.shift_hours_mut(),
         ))
         .child(unit_input(
             ("shift-minutes", "Minutes", "m"),
-            &state.shift_window.minutes,
-            |state| &mut state.shift_window.minutes,
+            &window.minutes,
+            |state: &mut State| state.shift_minutes_mut(),
         ))
         .child(unit_input(
             ("shift-seconds", "Seconds", "s"),
-            &state.shift_window.seconds,
-            |state| &mut state.shift_window.seconds,
+            &window.seconds,
+            |state: &mut State| state.shift_seconds_mut(),
         ));
     col()
         .key("shift-sheet")
@@ -216,14 +216,14 @@ pub(super) fn shift_time_dialog(state: &State) -> El {
         .radius(size::SHEET_RADIUS)
         .child(title_row("Shift capture time", "close-shift-time"))
         .child(offset_row)
-        .child(shift_preview(state))
-        .child(shift_footer(state))
+        .child(shift_preview(state, window))
+        .child(shift_footer(state, window))
 }
 
 fn unit_input(
     (key, label, unit): (&'static str, &'static str, &'static str),
     edit: &rune::TextEdit,
-    edited: fn(&mut State) -> &mut rune::TextEdit,
+    edited: fn(&mut State) -> Option<&mut rune::TextEdit>,
 ) -> El {
     row()
         .gap(space::S)
@@ -236,20 +236,20 @@ fn number_input(
     key: &'static str,
     label: &'static str,
     edit: &rune::TextEdit,
-    edited: fn(&mut State) -> &mut rune::TextEdit,
+    edited: fn(&mut State) -> Option<&mut rune::TextEdit>,
 ) -> El {
     TextInput::new(edit)
         .label(label)
         .width(Some(size::SHIFT_FIELD))
-        .on_edit(edited)
+        .on_edit_opt(edited)
         .on_change(|_: &mut State, _: &mut Tx| {})
         .build(field_kit())
         .key(key)
 }
 
-fn shift_preview(state: &State) -> El {
+fn shift_preview(state: &State, window: &ShiftWindow) -> El {
     let rows = state
-        .shifted_time_preview()
+        .shifted_time_preview(window.offset_seconds())
         .map(|(before, after)| vec![shift_row("Now", before), shift_row("After", after)])
         .unwrap_or_else(|| {
             vec![
@@ -280,8 +280,8 @@ fn shift_row(label: &'static str, time: chrono::NaiveDateTime) -> El {
         )
 }
 
-fn shift_footer(state: &State) -> El {
-    let can_shift = state.shift_target_count() > 0 && state.shift_offset_seconds() != 0;
+fn shift_footer(state: &State, window: &ShiftWindow) -> El {
+    let can_shift = state.shift_target_count() > 0 && window.offset_seconds() != 0;
     let count = match state.shift_target_count() {
         1 => "1 photo".to_owned(),
         count => format!("{count} photos"),

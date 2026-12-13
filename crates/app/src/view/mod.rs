@@ -122,7 +122,9 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::Filters => return Some(folded_filters::filter_popover(state)),
-        Overlay::FindReplace => return Some(find_replace::find_replace_sheet(state)),
+        Overlay::FindReplace(dialog) => {
+            return Some(find_replace::find_replace_sheet(state, dialog));
+        }
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings => settings::settings_dialog(state, popups),
         Overlay::Ingest => ingest::ingest_dialog(state),
@@ -130,10 +132,10 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
         Overlay::ConfirmCloseAll => close_all::close_all_dialog(state),
         Overlay::Rename(window) => file_ops::rename_dialog(state, window),
-        Overlay::ShiftTime => file_ops::shift_time_dialog(state),
-        Overlay::CodeViewer => code_viewer::code_viewer_dialog(state),
+        Overlay::ShiftTime(window) => file_ops::shift_time_dialog(state, window),
+        Overlay::CodeViewer(viewer) => code_viewer::code_viewer_dialog(state, viewer),
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
-        Overlay::Export => export::export_dialog(state),
+        Overlay::Export(dialog) => export::export_dialog(dialog),
         Overlay::TemplatePicker => template_picker::template_dialog(state),
         Overlay::TemplateEditor => template_editor::editor_dialog(state, popups),
         Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),

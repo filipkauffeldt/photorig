@@ -5,6 +5,8 @@ use rune_kit::NumberFieldState;
 
 use super::about::AboutTab;
 use super::caption_start::caption_start_inputs;
+use super::code_viewer::CodeViewer;
+use super::find_replace::FindReplace;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
@@ -27,11 +29,11 @@ pub(crate) enum Overlay {
     ConfirmDelete,
     ConfirmCloseAll,
     Rename(Box<RenameWindow>),
-    ShiftTime,
-    FindReplace,
-    CodeViewer,
+    ShiftTime(Box<ShiftWindow>),
+    FindReplace(Box<FindReplace>),
+    CodeViewer(Box<CodeViewer>),
     UploadDialog,
-    Export,
+    Export(Box<ExportDialog>),
     CopyFields,
     Filters,
     TemplatePicker,
@@ -52,6 +54,48 @@ impl RenameWindow {
             template: TextEdit::new(seed),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ShiftWindow {
+    pub(crate) backwards: bool,
+    pub(crate) hours: TextEdit,
+    pub(crate) minutes: TextEdit,
+    pub(crate) seconds: TextEdit,
+}
+
+impl Default for ShiftWindow {
+    fn default() -> Self {
+        Self {
+            backwards: false,
+            hours: TextEdit::new("0"),
+            minutes: TextEdit::new("0"),
+            seconds: TextEdit::new("0"),
+        }
+    }
+}
+
+impl ShiftWindow {
+    pub(crate) fn offset_seconds(&self) -> i64 {
+        let sign = match self.backwards {
+            true => -1,
+            false => 1,
+        };
+        sign * (seconds_of(&self.hours.text, 999) * 3600
+            + seconds_of(&self.minutes.text, 59) * 60
+            + seconds_of(&self.seconds.text, 59))
+    }
+}
+
+fn seconds_of(text: &str, most: i64) -> i64 {
+    text.trim()
+        .chars()
+        .take(3)
+        .filter(|character| character.is_ascii_digit())
+        .collect::<String>()
+        .parse::<i64>()
+        .map(|value| value.min(most))
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -291,6 +335,7 @@ impl UploadDialog {
     }
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct ExportDialog {
     pub(crate) folder: Option<std::path::PathBuf>,
     pub(crate) rename: TextEdit,
@@ -341,9 +386,28 @@ impl State {
         if self.focused_index().is_none() {
             return false;
         }
-        self.overlay = Overlay::Export;
-        self.export_dialog = ExportDialog::default();
+        self.overlay = Overlay::Export(Box::default());
         true
+    }
+
+    pub(crate) fn export_dialog(&self) -> Option<&ExportDialog> {
+        match &self.overlay {
+            Overlay::Export(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn export_rename_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::Export(dialog) => Some(&mut dialog.rename),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_export_folder(&mut self, folder: std::path::PathBuf) {
+        if let Overlay::Export(dialog) = &mut self.overlay {
+            dialog.folder = Some(folder);
+        }
     }
 
     pub(crate) fn show_settings_tab(&mut self, tab: SettingsTab) {
@@ -379,7 +443,7 @@ impl State {
             self.close_release_notes();
             return;
         }
-        if matches!(self.overlay, Overlay::CodeViewer) {
+        if matches!(self.overlay, Overlay::CodeViewer(_)) {
             self.return_focus_from_code_viewer();
         }
         self.overlay = Overlay::None;

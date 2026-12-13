@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rune::{PointerPress, TextEdit, Tx};
+use rune::{PointerPress, Tx};
 
 use super::State;
 use super::folder_nesting::folder_with_those_nested_under_it;
@@ -16,25 +16,6 @@ pub(crate) struct FolderMenu {
 pub(crate) enum FolderMenuTarget {
     Row(usize),
     All,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ShiftWindow {
-    pub(crate) backwards: bool,
-    pub(crate) hours: TextEdit,
-    pub(crate) minutes: TextEdit,
-    pub(crate) seconds: TextEdit,
-}
-
-impl Default for ShiftWindow {
-    fn default() -> Self {
-        Self {
-            backwards: false,
-            hours: TextEdit::new("0"),
-            minutes: TextEdit::new("0"),
-            seconds: TextEdit::new("0"),
-        }
-    }
 }
 
 impl State {

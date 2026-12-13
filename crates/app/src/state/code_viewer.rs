@@ -13,6 +13,7 @@ pub(crate) enum CodeStep {
     Right,
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct CodeViewer {
     pub(crate) search: TextEdit,
     pub(crate) row: usize,
@@ -46,23 +47,39 @@ impl CodeViewer {
 
 impl State {
     pub(crate) fn open_code_replacements(&mut self) -> bool {
-        if matches!(self.overlay, Overlay::CodeViewer) {
+        if matches!(self.overlay, Overlay::CodeViewer(_)) {
             return true;
         }
         let typing_in = self.focused_field();
         self.reload_code_tables();
-        self.code_viewer = CodeViewer::opened_from(typing_in);
-        self.overlay = Overlay::CodeViewer;
+        self.overlay = Overlay::CodeViewer(Box::new(CodeViewer::opened_from(typing_in)));
         true
     }
 
+    pub(crate) fn code_viewer(&self) -> Option<&CodeViewer> {
+        match &self.overlay {
+            Overlay::CodeViewer(viewer) => Some(viewer),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn code_search_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::CodeViewer(viewer) => Some(&mut viewer.search),
+            _ => None,
+        }
+    }
+
     pub(crate) fn code_viewer_keeps_the_draft_of(&self, field: Field) -> bool {
-        let opened_from_it = self.code_viewer.paste_into == Some(field);
-        field == Field::Keywords && matches!(self.overlay, Overlay::CodeViewer) && opened_from_it
+        self.code_viewer()
+            .is_some_and(|viewer| field == Field::Keywords && viewer.paste_into == Some(field))
     }
 
     pub(crate) fn code_sections_shown(&self) -> Vec<CodeSection> {
-        code_sections(&self.codes, &self.code_viewer.search.text)
+        let Some(viewer) = self.code_viewer() else {
+            return Vec::new();
+        };
+        code_sections(&self.codes, &viewer.search.text)
     }
 
     pub(crate) fn has_code_files(&self) -> bool {
@@ -70,13 +87,17 @@ impl State {
     }
 
     pub(crate) fn code_search_changed(&mut self) {
-        self.code_viewer.row = 0;
-        self.code_viewer.column = FIRST_VARIATION;
+        if let Overlay::CodeViewer(viewer) = &mut self.overlay {
+            viewer.row = 0;
+            viewer.column = FIRST_VARIATION;
+        }
     }
 
     pub(crate) fn select_code_cell(&mut self, row: usize, column: usize) {
-        self.code_viewer.row = row;
-        self.code_viewer.column = column;
+        if let Overlay::CodeViewer(viewer) = &mut self.overlay {
+            viewer.row = row;
+            viewer.column = column;
+        }
     }
 
     pub(crate) fn move_code_selection(&mut self, step: CodeStep, transaction: &mut Tx) {
@@ -85,7 +106,9 @@ impl State {
         if rows.is_empty() {
             return;
         }
-        let viewer = &mut self.code_viewer;
+        let Overlay::CodeViewer(viewer) = &mut self.overlay else {
+            return;
+        };
         let last_row = rows.len() - 1;
         viewer.row = viewer.row.min(last_row);
         match step {
@@ -99,15 +122,18 @@ impl State {
     }
 
     pub(crate) fn paste_selected_code_cell(&mut self, transaction: &mut Tx) {
+        let Overlay::CodeViewer(viewer) = &self.overlay else {
+            return;
+        };
         let sections = self.code_sections_shown();
         let rows = flat_rows(&sections);
-        let Some(chosen) = rows.get(self.code_viewer.row) else {
+        let Some(chosen) = rows.get(viewer.row) else {
             return;
         };
-        let Some(text) = chosen.row.cell(self.code_viewer.column).map(str::to_owned) else {
+        let Some(text) = chosen.row.cell(viewer.column).map(str::to_owned) else {
             return;
         };
-        let target = self.code_viewer.paste_into;
+        let target = viewer.paste_into;
         self.close_overlay();
         match target {
             Some(field) => self.paste_into_field(field, &text),
@@ -119,9 +145,13 @@ impl State {
     }
 
     pub(super) fn return_focus_from_code_viewer(&mut self) {
-        if let Some(field) = self.code_viewer.paste_into {
-            self.inspector.editor_mut(field).text.focused = true;
-        }
+        let Overlay::CodeViewer(viewer) = &self.overlay else {
+            return;
+        };
+        let Some(field) = viewer.paste_into else {
+            return;
+        };
+        self.inspector.editor_mut(field).text.focused = true;
     }
 
     fn paste_into_field(&mut self, field: Field, text: &str) {
