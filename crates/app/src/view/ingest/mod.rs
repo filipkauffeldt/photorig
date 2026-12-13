@@ -85,6 +85,7 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
             state.ingest.available.toggle(id);
         })
         .build(kit())
+        .pr(size::CHECKBOX_TRAILING_GAP)
         .key(format!("card-check{position}"));
     let amount = match is_copying {
         true => Some(text("copying").font(type_::MONO).color(colors().dim)),

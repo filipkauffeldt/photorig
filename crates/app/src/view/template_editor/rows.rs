@@ -35,6 +35,7 @@ fn field_row(
             state.toggle_template_field(field);
         })
         .build(kit())
+        .pr(size::CHECKBOX_TRAILING_GAP)
         .key(format!("include-{}", field_slug(field)));
     let preview = context.and_then(|context| state.template_preview(field, context));
     let value = col()

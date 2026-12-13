@@ -71,6 +71,7 @@ fn field_row(state: &State, field: Field) -> El {
             state.toggle_copy_field(field);
         })
         .build(kit())
+        .pr(size::CHECKBOX_TRAILING_GAP)
         .key(format!("copy-field-{}", field_slug(field)));
     row()
         .w_full()

@@ -207,6 +207,8 @@ pub(crate) fn quiet_kit() -> &'static Kit {
 }
 
 pub(crate) mod size {
+    // Rune no longer leaves a trailing gap after a checkbox with a hidden label; this keeps the approved layout.
+    pub(crate) const CHECKBOX_TRAILING_GAP: f32 = 12.0;
     pub(crate) const INSET: f32 = 8.0;
     pub(crate) const HANDLE: f32 = 7.0;
     pub(crate) const SIDEBAR_LENGTHS: std::ops::RangeInclusive<f32> = 170.0..=420.0;
