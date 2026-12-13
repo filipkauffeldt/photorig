@@ -3,41 +3,61 @@ use crate::Result;
 use crate::tiff::{ByteOrder, Ifd, Source, Tiff, none_if_damaged};
 
 const LONGEST_HEADER: usize = 16;
+const BYTE_ORDER_MARKER_BYTES: usize = 2;
+// Nikon Z 6 NEF, Olympus E-M1MarkII ORF, PENTAX K-3 PEF and DC-GH5 RW2 samples.
+const NIKON_NOTE_TIFF_OFFSET: u64 = 10;
+const OLYMPUS_NOTE_BYTE_ORDER_OFFSET: usize = 8;
+const OLYMPUS_NOTE_IFD_OFFSET: u64 = 12;
+const PENTAX_NOTE_BYTE_ORDER_OFFSET: usize = 8;
+const PENTAX_NOTE_IFD_OFFSET: u64 = 10;
+const PANASONIC_NOTE_IFD_OFFSET: u64 = 12;
+
+const OM_SYSTEM_NOTE_BYTE_ORDER_OFFSET: usize = 12;
+const OM_SYSTEM_NOTE_IFD_OFFSET: u64 = 16;
+const OLYMP_NOTE_IFD_OFFSET: u64 = 8;
+const PENTAX_AOC_NOTE_BYTE_ORDER_OFFSET: usize = 4;
+const PENTAX_AOC_NOTE_IFD_OFFSET: u64 = 6;
+
 const KNOWN_NOTES: [(&[u8], Vendor, Offsets); 7] = [
     (
         b"Nikon\0",
         Vendor::Nikon,
-        Offsets::OwnTiffHeader { position: 10 },
+        Offsets::OwnTiffHeader {
+            position: NIKON_NOTE_TIFF_OFFSET,
+        },
     ),
     (
         b"OLYMPUS\0",
         Vendor::Olympus,
-        Offsets::from_note_start(8, 12),
+        Offsets::from_note_start(OLYMPUS_NOTE_BYTE_ORDER_OFFSET, OLYMPUS_NOTE_IFD_OFFSET),
     ),
     (
         b"OM SYSTEM\0\0\0",
         Vendor::Olympus,
-        Offsets::from_note_start(12, 16),
+        Offsets::from_note_start(OM_SYSTEM_NOTE_BYTE_ORDER_OFFSET, OM_SYSTEM_NOTE_IFD_OFFSET),
     ),
     (
         b"OLYMP\0",
         Vendor::Olympus,
-        Offsets::from_outer_tiff(None, 8),
+        Offsets::from_outer_tiff(None, OLYMP_NOTE_IFD_OFFSET),
     ),
     (
         b"PENTAX \0",
         Vendor::Pentax,
-        Offsets::from_note_start(8, 10),
+        Offsets::from_note_start(PENTAX_NOTE_BYTE_ORDER_OFFSET, PENTAX_NOTE_IFD_OFFSET),
     ),
     (
         b"AOC\0",
         Vendor::Pentax,
-        Offsets::from_outer_tiff(Some(4), 6),
+        Offsets::from_outer_tiff(
+            Some(PENTAX_AOC_NOTE_BYTE_ORDER_OFFSET),
+            PENTAX_AOC_NOTE_IFD_OFFSET,
+        ),
     ),
     (
         b"Panasonic\0\0\0",
         Vendor::Panasonic,
-        Offsets::from_outer_tiff(None, 12),
+        Offsets::from_outer_tiff(None, PANASONIC_NOTE_IFD_OFFSET),
     ),
 ];
 
@@ -216,5 +236,5 @@ fn read_note_header(source: &mut impl Source, note_start: u64) -> Result<[u8; LO
 }
 
 fn byte_order_at(header: &[u8; LONGEST_HEADER], position: usize) -> Option<ByteOrder> {
-    ByteOrder::from_marker(header.get(position..position + 2)?)
+    ByteOrder::from_marker(header.get(position..position + BYTE_ORDER_MARKER_BYTES)?)
 }

@@ -9,6 +9,7 @@ use crate::Result;
 use crate::tiff::{Ifd, Magic, Source, Tiff, none_if_damaged};
 
 const MAX_VISITED_IFDS: usize = 32;
+// TIFF 6.0: Compression 1 uncompressed, 6 old-style JPEG, 7 JPEG (Tech Note 2); Photometric 1/2/6.
 const UNCOMPRESSED: u32 = 1;
 const OLD_STYLE_JPEG: u32 = 6;
 const JPEG: u32 = 7;
@@ -16,6 +17,8 @@ const BLACK_IS_ZERO: u32 = 1;
 const RGB: u32 = 2;
 const Y_CB_CR: u32 = 6;
 const BYTES_PER_RGB_PIXEL: u64 = 3;
+const RGB_SAMPLES_PER_PIXEL: u32 = 3;
+const EIGHT_BITS_PER_SAMPLE: u32 = 8;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct JpegTags {
@@ -238,8 +241,8 @@ fn describes_single_strip_8_bit_rgb(
     let required_values = [
         (tag::COMPRESSION, UNCOMPRESSED),
         (tag::PHOTOMETRIC, RGB),
-        (tag::SAMPLES_PER_PIXEL, 3),
-        (tag::BITS_PER_SAMPLE, 8),
+        (tag::SAMPLES_PER_PIXEL, RGB_SAMPLES_PER_PIXEL),
+        (tag::BITS_PER_SAMPLE, EIGHT_BITS_PER_SAMPLE),
     ];
     for (required_tag, required_value) in required_values {
         if tiff.first_unsigned_value(source, ifd, required_tag)? != Some(required_value) {
