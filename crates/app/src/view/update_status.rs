@@ -103,7 +103,7 @@ fn action_button(state: &State, action: UpdateAction, place: UpdatePlace) -> El 
     let button = Button::new(label)
         .variant(variant)
         .control_size(button_size(place))
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             take_update_action(state, action);
         })

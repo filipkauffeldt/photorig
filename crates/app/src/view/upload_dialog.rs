@@ -58,7 +58,7 @@ fn destination_choice(state: &State, popups: &mut Vec<El>) -> El {
     if names.is_empty() {
         let add = Button::new("Add destination")
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            .on_press(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.close_overlay();
                 state.open_settings(crate::state::SettingsTab::Upload);
@@ -104,7 +104,7 @@ fn send_row(state: &State) -> El {
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Regular)
         .disabled(state.upload_dialog.destination.is_none())
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.send_from_upload_dialog();
         })

@@ -161,7 +161,7 @@ fn faded_when_hidden(element: El, showing: bool) -> El {
 fn saved_filters_header() -> El {
     let add = Button::new("Add")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_new_saved_filter();
             transaction.scroll_into_view("saved-filter-editor");
@@ -187,7 +187,7 @@ fn saved_filter_row(state: &State, position: usize, saved: &SavedFilter) -> El {
     let edit = IconButton::new(&icons::PENCIL_LINE)
         .variant(IconButtonVariant::Ghost)
         .label("Edit filter")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_editing_saved_filter(position);
             transaction.scroll_into_view("saved-filter-editor");
@@ -197,7 +197,7 @@ fn saved_filter_row(state: &State, position: usize, saved: &SavedFilter) -> El {
     let remove = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Remove filter")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.remove_saved_filter(position);
         })
@@ -360,7 +360,7 @@ fn draft_tag_options(state: &State) -> El {
     .map(|(option, name)| {
         let key = format!("saved-filter-{}", name.to_lowercase());
         let content = tag_square(option == TagOption::Tagged);
-        draft_option_cell(&key, content, marks.is_tag_checked(option), name).on_press_tx(
+        draft_option_cell(&key, content, marks.is_tag_checked(option), name).on_press(
             move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.change_saved_filter_draft_marks(|marks| marks.toggle_tag(option));
@@ -390,7 +390,7 @@ fn draft_star_options(state: &State) -> El {
             group.is_checked(stars),
             &name,
         )
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.change_saved_filter_draft_marks(|marks| marks.stars.toggle(stars));
         })
@@ -415,7 +415,7 @@ fn draft_label_options(state: &State) -> El {
             marks.is_label_checked(option),
             name,
         )
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.change_saved_filter_draft_marks(|marks| marks.toggle_label(option));
         })
@@ -453,7 +453,7 @@ fn draft_mark_group(
             .hover_fill(colors().raised)
             .focusable(true)
             .keyboard_focus_only()
-            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.change_saved_filter_draft_marks(toggle);
             }),
@@ -493,7 +493,7 @@ fn draft_option_cell(key: &str, content: El, checked: bool, name: &str) -> El {
 fn editor_buttons() -> El {
     let save = Button::new("Save")
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.save_saved_filter_draft();
         })
@@ -501,7 +501,7 @@ fn editor_buttons() -> El {
     let save = ringed(save).key("saved-filter-save");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_saved_filter_draft();
         })

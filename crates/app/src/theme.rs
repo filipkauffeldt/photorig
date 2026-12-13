@@ -96,6 +96,7 @@ fn use_white_as_accent(kit: &mut Kit) {
         fill: white,
         border: white,
         mark: colors().base,
+        ..CheckboxColors::kit(kit)
     });
 }
 

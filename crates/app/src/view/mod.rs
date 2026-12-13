@@ -196,7 +196,7 @@ pub(super) fn dialog_header(title: &'static str, close_key: &'static str) -> El 
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close dialog")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })

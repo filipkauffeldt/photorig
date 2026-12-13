@@ -33,7 +33,7 @@ fn clear_action(state: &State) -> El {
             .role("button")
             .hover_fill(colors().raised)
             .hit()
-            .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+            .on_press(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.filter.clear_mark_filters();
                 state.refresh_order(transaction);
@@ -52,7 +52,7 @@ pub(super) fn tag_options(state: &State) -> El {
     .map(|(option, name, count)| {
         let key = format!("filter-{}", name.to_lowercase());
         let content = tag_square(option == TagOption::Tagged);
-        option_cell(&key, content, marks.is_tag_checked(option), name, count).on_press_tx(
+        option_cell(&key, content, marks.is_tag_checked(option), name, count).on_press(
             move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.change_mark_filter(|marks| marks.toggle_tag(option), transaction);
@@ -86,7 +86,7 @@ pub(super) fn star_options(state: &State) -> El {
             &name,
             count,
         )
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.change_mark_filter(|marks| marks.stars.toggle(stars), transaction);
         })
@@ -115,7 +115,7 @@ pub(super) fn label_options(state: &State) -> El {
             name,
             count,
         )
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.change_mark_filter(|marks| marks.toggle_label(option), transaction);
         })
@@ -158,7 +158,7 @@ fn group_of_options(
         .checked(enabled)
         .label(group_icon.name)
         .hover_fill(colors().raised)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.change_mark_filter(toggle, transaction);
         });

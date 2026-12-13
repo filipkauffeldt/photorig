@@ -15,7 +15,7 @@ fn template_header(state: &State) -> El {
     let apply = Button::new("Apply")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(Action::ApplyTemplate, transaction);
         })
@@ -43,7 +43,7 @@ fn template_name_button(name: String, color: Color) -> El {
         .role("button")
         .label("Choose template")
         .hover_fill(colors().hover)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_template_chooser();
         })
@@ -86,12 +86,12 @@ pub(super) fn action_bar(state: &State) -> El {
 }
 
 fn action_button(label: &'static str, action: Action) -> Button {
-    Button::new(label)
-        .variant(ButtonVariant::Neutral)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+    Button::new(label).variant(ButtonVariant::Neutral).on_press(
+        move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(action, transaction);
-        })
+        },
+    )
 }
 
 fn split_copy_button() -> El {
@@ -104,7 +104,7 @@ fn split_copy_button() -> El {
         .role("button")
         .label("Copy")
         .hover_fill(colors().hover)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(Action::CopyMetadataDefault, transaction);
         });
@@ -121,7 +121,7 @@ fn split_copy_button() -> El {
         .role("button")
         .label("Copy fields")
         .hover_fill(colors().hover)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_copy_fields();
         });

@@ -38,7 +38,7 @@ fn title_row() -> El {
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close ingest")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })
@@ -103,7 +103,7 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
             IconButton::new(&icons::CLOSE_SMALL)
                 .variant(IconButtonVariant::Ghost)
                 .label("Remove folder")
-                .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+                .on_press(move |state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
                     state.remove_card_folder(id);
                 })
@@ -149,7 +149,7 @@ fn eject_slot(position: usize, known: &AvailableCard, state: &State) -> El {
         .variant(IconButtonVariant::Ghost)
         .label("Eject card")
         .disabled(!state.can_eject_card(id))
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.eject_card_in_background(id);
         })
@@ -189,7 +189,7 @@ fn files_text(count: u32) -> String {
 fn add_folder_row() -> El {
     let add = Button::new("Add folder…")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_card_folder(transaction);
         })
@@ -198,7 +198,7 @@ fn add_folder_row() -> El {
     let refresh = IconButton::new(&icons::REFRESH)
         .variant(IconButtonVariant::Ghost)
         .label("Refresh cards")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.refresh_cards();
         })
@@ -217,7 +217,7 @@ fn start_row(state: &State) -> El {
     let can_start = state.can_start_ingest();
     let mut start = Button::new("Ingest").variant(ButtonVariant::Contrast);
     if can_start {
-        start = start.on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        start = start.on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_ingest(transaction);
         });

@@ -45,7 +45,7 @@ fn everything_or_nothing() -> El {
         Button::new(label)
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Regular)
-            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.set_copy_fields(fields());
             })

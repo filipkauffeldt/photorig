@@ -7,7 +7,7 @@ use crate::theme::{colors, kit, size, space, type_};
 pub(super) fn quit_dialog() -> El {
     let quit = Button::new("Quit")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.quit_despite_ingest(transaction);
         })
@@ -15,7 +15,7 @@ pub(super) fn quit_dialog() -> El {
         .key("quit");
     let keep_running = Button::new("Keep running")
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })

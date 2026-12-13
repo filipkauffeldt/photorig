@@ -42,7 +42,7 @@ pub(super) fn editor_footer(state: &State) -> El {
     let apply = Button::new(format!("Apply to {targets}"))
         .variant(ButtonVariant::Contrast)
         .disabled(targets == 0)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             transaction.blur();
             state.apply_edited_template();
@@ -68,10 +68,10 @@ pub(super) fn editor_footer(state: &State) -> El {
 }
 
 fn button(label: &'static str, press: fn(&mut State, &mut Tx)) -> Button {
-    Button::new(label)
-        .variant(ButtonVariant::Neutral)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+    Button::new(label).variant(ButtonVariant::Neutral).on_press(
+        move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             press(state, transaction);
-        })
+        },
+    )
 }

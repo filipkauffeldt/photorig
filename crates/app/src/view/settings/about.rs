@@ -64,7 +64,7 @@ fn source_code_link() -> El {
         .underline(LinkUnderline::Always)
         .font(type_::SECONDARY)
         .color(colors().text)
-        .on_press_tx(|_: &mut State, transaction: &mut Tx| {
+        .on_press(|_: &mut State, transaction: &mut Tx| {
             let _ = transaction.open_url(&build_info::source_code_url());
         })
         .build(kit());
@@ -231,7 +231,7 @@ fn part_row(
         .focusable(true)
         .keyboard_focus_only()
         .hover_fill(colors().raised)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.show_licence(licence_of_row);
         });

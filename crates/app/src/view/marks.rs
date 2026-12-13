@@ -46,7 +46,7 @@ pub(super) fn mark_button(
         .role("button")
         .label(label)
         .hover_fill(colors().hover)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             choose(state, transaction);
         })

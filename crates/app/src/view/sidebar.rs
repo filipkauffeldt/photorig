@@ -49,7 +49,7 @@ pub(super) fn sidebar_toggle() -> El {
     IconButton::new(&icons::SIDEBAR)
         .variant(IconButtonVariant::Ghost)
         .label("Left sidebar")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(Action::ToggleLeftSidebar, transaction);
         })
@@ -83,7 +83,7 @@ fn uploads_row(state: &State) -> El {
     let trailing = finished_over_total(state).map(dim_mono_count);
     let uploads = navigation_row(&icons::ARROW_UP, "Uploads", trailing)
         .key("nav-uploads")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.toggle_uploads_panel();
         });
@@ -110,7 +110,7 @@ fn action_row(
     trailing: Option<El>,
     action: Action,
 ) -> El {
-    navigation_row(glyph, label, trailing).key(key).on_press_tx(
+    navigation_row(glyph, label, trailing).key(key).on_press(
         move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(action, transaction);
@@ -133,7 +133,7 @@ fn folder_section(state: &State) -> Vec<El> {
     let open_button = IconButton::new(&icons::PLUS_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Open folder")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_folder(transaction);
         })
@@ -193,7 +193,7 @@ fn all_folders_row(state: &State) -> El {
     )
     .key(ALL_FOLDERS_ROW)
     .hover_group()
-    .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+    .on_press(|state: &mut State, transaction: &mut Tx| {
         transaction.instant();
         state.view_all_folders(transaction);
     })
@@ -212,7 +212,7 @@ fn close_all_button(always_shown: bool) -> El {
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close all")
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.ask_to_close_all();
         })
@@ -237,7 +237,7 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     .key(folder_row_key(position))
     .help(display_path(&folder.path))
     .hover_group()
-    .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+    .on_press(move |state: &mut State, transaction: &mut Tx| {
         transaction.instant();
         let mods = transaction.mods();
         state.click_folder_row(&open_path, mods, transaction);
@@ -355,7 +355,7 @@ fn count_and_close_button(
     let close = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Close folder")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_folder(&path, transaction);
         })
@@ -395,7 +395,7 @@ fn camera_section(state: &State) -> Vec<El> {
             let camera = model.clone();
             let entry = navigation_row(&icons::PHOTO, model, Some(photo_count(count)))
                 .key(format!("camera{position}"))
-                .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+                .on_press(move |state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
                     state.filter.toggle_camera(&camera);
                     state.refresh_order(transaction);
@@ -418,7 +418,7 @@ fn saved_filter_section(state: &State) -> Vec<El> {
             .unwrap_or_default();
         let entry = navigation_row(&glyphs::FILTER, &saved.name, Some(photo_count(count)))
             .key(format!("saved-filter{position}"))
-            .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.apply_saved_filter(position, transaction);
             });

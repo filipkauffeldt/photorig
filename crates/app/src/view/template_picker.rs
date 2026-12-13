@@ -90,7 +90,7 @@ fn chosen_by_pressing(position: usize, choice: &TemplateChoice) -> El {
         .child(text(place).font(type_::SECONDARY).color(colors().dim))
         .role("button")
         .hover_fill(colors().raised)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.pick_template_file(&path);
         })
@@ -100,7 +100,7 @@ fn edit_button(position: usize, choice: &TemplateChoice) -> El {
     let path = choice.path.clone();
     Button::new("Edit")
         .variant(ButtonVariant::Ghost)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.edit_template(EditorStep::Open(path.clone()), transaction);
         })
@@ -111,7 +111,7 @@ fn edit_button(position: usize, choice: &TemplateChoice) -> El {
 fn browse_row() -> El {
     let new = Button::new("New")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.edit_template(EditorStep::New, transaction);
         })
@@ -119,7 +119,7 @@ fn browse_row() -> El {
         .key("template-new");
     let browse = Button::new("Browse…")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.browse_for_template_file(transaction);
         })

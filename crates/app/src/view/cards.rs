@@ -52,7 +52,7 @@ fn summary_line(state: &State) -> El {
         .role("button")
         .label("Clear ingest summary")
         .hover_fill(colors().raised)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.dismiss_ingest_summary();
         })
@@ -118,7 +118,7 @@ fn speed_or_cancel(position: usize, card: &CardProgress) -> El {
     let cancel = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Cancel card")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.ingest.cancel_card(id);
         })

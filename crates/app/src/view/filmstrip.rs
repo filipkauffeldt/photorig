@@ -114,7 +114,7 @@ fn filmstrip_frame(
         .child(row().w_full().justify_center().child(picture))
         .child(filmstrip_marks(state, metrics, index, record, fitted.shown))
         .drag_out(move |state: &State| state.drag_out_from_thumbnail(index))
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
             state.click(index, mods);

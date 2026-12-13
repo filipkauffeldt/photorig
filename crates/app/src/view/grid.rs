@@ -96,7 +96,7 @@ fn scale_around(
 fn empty_library() -> El {
     let open_folder = Button::new("Open folder")
         .variant(ButtonVariant::Contrast)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_folder(transaction);
         })
@@ -215,12 +215,12 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
     }
     cell.hover_group()
         .drag_out(move |state: &State| state.drag_out_from_thumbnail(index))
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
             state.click(index, mods);
         })
-        .on_double_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_double_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_single_view();
         })

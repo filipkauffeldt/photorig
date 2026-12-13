@@ -42,7 +42,7 @@ where
         .radius(size::SWITCH_RADIUS)
         .focusable(true)
         .keyboard_focus_only()
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| toggle(state, transaction))
+        .on_press(move |state: &mut State, transaction: &mut Tx| toggle(state, transaction))
         .child(shown)
 }
 
@@ -77,7 +77,7 @@ where
         .label(label.to_owned())
         .focusable(true)
         .keyboard_focus_only()
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             pick(state, segment, transaction);
         })
 }

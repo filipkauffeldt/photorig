@@ -201,7 +201,7 @@ fn buttons(overview: &FindOverview) -> El {
 
 fn acting_when(button: Button, active: bool, act: fn(&mut State, &mut Tx)) -> El {
     let button = match active {
-        true => button.on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        true => button.on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             act(state, transaction);
         }),

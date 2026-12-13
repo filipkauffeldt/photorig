@@ -46,7 +46,7 @@ pub(super) fn release_notes_sheet(state: &State) -> El {
 fn close_button() -> El {
     Button::new("Close")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
         })

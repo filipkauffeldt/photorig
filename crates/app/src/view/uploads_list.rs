@@ -106,7 +106,7 @@ fn cancel_button(job: JobId) -> El {
     Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Mini)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_upload_job(job);
         })
@@ -118,7 +118,7 @@ fn retry_button(job: JobId) -> El {
     Button::new("Retry")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Mini)
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.retry_upload_job(job);
         })
@@ -130,7 +130,7 @@ fn choose_destination_button() -> El {
     Button::new("Other destination…")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Mini)
-        .on_press_tx(|state: &mut State, transaction: &mut Tx| {
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_upload_dialog();
         })

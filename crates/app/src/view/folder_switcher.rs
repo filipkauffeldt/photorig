@@ -87,7 +87,7 @@ fn folder_card(
         .role("button")
         .label(card.name.clone())
         .help(card.paths.clone())
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.switch_to_folder_card(position, transaction);
         })
@@ -153,7 +153,7 @@ fn removal_cross(position: usize, always_shown: bool) -> El {
         )
         .role("button")
         .label("Remove from overview")
-        .on_press_tx(move |state: &mut State, transaction: &mut Tx| {
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.remove_switcher_card(position);
         });
