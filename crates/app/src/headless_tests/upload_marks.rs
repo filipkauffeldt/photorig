@@ -86,7 +86,7 @@ fn a_photo_renamed_in_cull_keeps_its_mark_across_a_restart() {
     app.runtime.update(|state, transaction| {
         state.select(index);
         state.apply(Action::RenameSelection, transaction);
-        state.rename_window.template = TextEdit::new("renamed");
+        *state.rename_template_mut().unwrap() = TextEdit::new("renamed");
         state.apply_rename(transaction);
     });
     app.settle();

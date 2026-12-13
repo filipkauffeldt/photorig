@@ -97,11 +97,11 @@ fn the_shortcut_opens_the_dialog_and_escape_closes_it() {
     let mut app = open(&folder);
 
     open_find(&mut app);
-    assert_eq!(app.state().overlay, Overlay::FindReplace);
+    assert!(matches!(app.state().overlay, Overlay::FindReplace));
     assert!(app.shows("find-sheet"));
     app.press(Key::Escape);
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn find_next_steps_across_photos_wraps_and_leaves_the_selection_alone() {
     assert_eq!(cursor_after(&mut app), "b.jpg");
 
     assert_eq!(app.selected(), selected_before);
-    assert_eq!(app.state().overlay, Overlay::FindReplace);
+    assert!(matches!(app.state().overlay, Overlay::FindReplace));
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn culling_keys_work_while_no_dialog_field_has_focus() {
     app.type_text("t");
 
     assert!(app.state().records[app.state().cursor].tagged);
-    assert_eq!(app.state().overlay, Overlay::FindReplace);
+    assert!(matches!(app.state().overlay, Overlay::FindReplace));
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn find_opens_on_2000_photos_without_reading_them_on_the_ui_thread_and_the_count
     app.type_text("doh");
     app.settle();
 
-    assert_eq!(app.state().overlay, Overlay::FindReplace);
+    assert!(matches!(app.state().overlay, Overlay::FindReplace));
     assert!(app.shows("find-sheet"));
     assert_eq!(reads_on_the_ui_thread.load(Ordering::SeqCst), 0);
     assert_eq!(scope_line(&app), "Whole folder · No matches · reading");

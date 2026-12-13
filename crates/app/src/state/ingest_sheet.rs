@@ -188,7 +188,7 @@ impl State {
     }
 
     pub(super) fn survey_finished_card_if_on_the_open_sheet(&mut self, card: CardId) {
-        if self.overlay != Overlay::Ingest {
+        if !matches!(self.overlay, Overlay::Ingest) {
             return;
         }
         let finished = self.cards_free_to_survey();

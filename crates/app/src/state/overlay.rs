@@ -16,7 +16,7 @@ use crate::settings::{CopyFields, NameKind, SwitcherLimit};
 use crate::upload::connection_test::TrustPrompt;
 use photorig_meta::FieldName;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) enum Overlay {
     #[default]
     None,
@@ -26,7 +26,7 @@ pub(crate) enum Overlay {
     QuitConfirmation,
     ConfirmDelete,
     ConfirmCloseAll,
-    Rename,
+    Rename(Box<RenameWindow>),
     ShiftTime,
     FindReplace,
     CodeViewer,
@@ -39,6 +39,19 @@ pub(crate) enum Overlay {
     FolderSwitcher,
     UpdateQuestion,
     ReleaseNotes,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RenameWindow {
+    pub(crate) template: TextEdit,
+}
+
+impl RenameWindow {
+    pub(crate) fn seeded(seed: &str) -> Self {
+        Self {
+            template: TextEdit::new(seed),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -362,11 +375,11 @@ impl State {
     }
 
     pub(crate) fn close_overlay(&mut self) {
-        if self.overlay == Overlay::ReleaseNotes {
+        if matches!(self.overlay, Overlay::ReleaseNotes) {
             self.close_release_notes();
             return;
         }
-        if self.overlay == Overlay::CodeViewer {
+        if matches!(self.overlay, Overlay::CodeViewer) {
             self.return_focus_from_code_viewer();
         }
         self.overlay = Overlay::None;
@@ -375,7 +388,7 @@ impl State {
     }
 
     pub(crate) fn is_recording_a_chord(&self) -> bool {
-        self.overlay == Overlay::Settings
+        matches!(self.overlay, Overlay::Settings)
             && matches!(self.settings_window.capture, Capture::Recording(_))
     }
 

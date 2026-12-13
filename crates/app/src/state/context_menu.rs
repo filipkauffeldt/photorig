@@ -18,11 +18,6 @@ pub(crate) enum FolderMenuTarget {
     All,
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct RenameWindow {
-    pub(crate) template: TextEdit,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct ShiftWindow {
     pub(crate) backwards: bool,

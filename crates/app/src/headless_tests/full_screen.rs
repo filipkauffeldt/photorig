@@ -48,10 +48,10 @@ fn escape_leaves_the_single_view_before_full_screen() {
 fn escape_closes_a_dialog_before_full_screen() {
     let mut app = full_screen_app();
     app.press(Key::Function(1));
-    assert_eq!(app.state().overlay, Overlay::Shortcuts);
+    assert!(matches!(app.state().overlay, Overlay::Shortcuts));
 
     app.press(Key::Escape);
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert!(app.state().full_screen);
     app.press(Key::Escape);
 

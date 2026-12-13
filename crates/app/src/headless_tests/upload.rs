@@ -138,7 +138,7 @@ fn the_upload_dialog_enqueues_the_raw_and_its_sidecar_for_the_selection() {
     app.type_text("{filenamebase}-final");
     app.click("upload-send");
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(
         job_names(&app),
         [
@@ -611,12 +611,12 @@ fn the_photo_menu_sends_uploads_and_exports_through_the_same_actions() {
 
     open_photo_menu(&mut app);
     app.click("menu-upload");
-    assert_eq!(app.state().overlay, Overlay::UploadDialog);
+    assert!(matches!(app.state().overlay, Overlay::UploadDialog));
     app.press(Key::Escape);
 
     open_photo_menu(&mut app);
     app.click("menu-export");
-    assert_eq!(app.state().overlay, Overlay::Export);
+    assert!(matches!(app.state().overlay, Overlay::Export));
 }
 
 fn open_photo_menu(app: &mut Harness) {
@@ -648,7 +648,7 @@ fn element_rect(app: &Harness, key: &str) -> [f32; 4] {
 }
 
 fn overlay_is_open(app: &Harness) -> bool {
-    app.state().overlay != Overlay::None
+    !matches!(app.state().overlay, Overlay::None)
 }
 
 #[test]
@@ -783,7 +783,7 @@ fn ctrl_u_opens_the_upload_dialog_when_there_is_no_preset_yet() {
 
     app.command_key('u');
 
-    assert_eq!(app.state().overlay, Overlay::UploadDialog);
+    assert!(matches!(app.state().overlay, Overlay::UploadDialog));
     assert!(app.shows("upload-add-destination"));
     assert!(app.state().uploads.jobs().is_empty());
 }

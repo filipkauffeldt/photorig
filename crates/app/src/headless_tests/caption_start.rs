@@ -62,7 +62,7 @@ fn parts(skipped: &str, rest: &str) -> (String, String) {
 }
 
 fn caption_with_a_mark_typed_after_mod_i(app: &mut Harness) -> String {
-    if app.state().overlay == Overlay::Settings {
+    if matches!(app.state().overlay, Overlay::Settings) {
         app.click("close-settings");
     }
     app.command_key('i');
@@ -163,7 +163,7 @@ fn an_invalid_pattern_reads_short_explains_itself_behind_the_icon_and_leaves_the
     assert!(details.contains("regex parse error"), "{details}");
     app.press(Key::Escape);
     assert_eq!(shown_details(&app), None);
-    assert_eq!(app.state().overlay, Overlay::Settings);
+    assert!(matches!(app.state().overlay, Overlay::Settings));
     retype_rule(&mut app, 0, r"\d{6}");
     assert!(!app.shows_text("Invalid pattern"));
 }

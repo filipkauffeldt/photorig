@@ -15,7 +15,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
     if state.shown_problem_details().is_some() {
         return dispatch_to_problem_details(state, event, transaction);
     }
-    let handled = match state.overlay {
+    let handled = match &state.overlay {
         Overlay::Settings => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
@@ -28,7 +28,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         Overlay::TemplateEditor => dispatch_to_template_editor(state, event, transaction),
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::ConfirmCloseAll => dispatch_to_close_all_confirmation(state, event, transaction),
-        Overlay::Rename => dispatch_to_rename(state, event, transaction),
+        Overlay::Rename(_) => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime => dispatch_to_shift_time(state, event, transaction),
         Overlay::FindReplace => dispatch_to_find_replace(state, event, transaction),
         Overlay::CodeViewer => dispatch_to_code_viewer(state, event, transaction),
@@ -49,7 +49,8 @@ pub(crate) fn dispatch_modifier_key(
     event: &KeyEvent,
     transaction: &mut Tx,
 ) -> bool {
-    let switches = state.overlay == Overlay::FolderSwitcher && lets_go_of_a_chord_modifier(event);
+    let switches =
+        matches!(state.overlay, Overlay::FolderSwitcher) && lets_go_of_a_chord_modifier(event);
     if switches {
         transaction.instant();
         state.switch_to_selected_folder(transaction);
@@ -388,7 +389,7 @@ fn dispatch_to_upload_overlay(state: &mut State, event: &KeyEvent, transaction: 
     if event.key != Key::Escape {
         return false;
     }
-    if state.overlay == Overlay::UploadDialog && state.upload_dialog.destination_open {
+    if matches!(state.overlay, Overlay::UploadDialog) && state.upload_dialog.destination_open {
         return false;
     }
     match transaction.text_focused() {

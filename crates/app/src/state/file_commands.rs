@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use photorig_core::{ImageId, ImageRecord, Orientation};
 use photorig_meta::{Crop, expand_variables};
-use rune::Tx;
+use rune::{TextEdit, Tx};
 
-use super::{DialogPlace, RenameWindow, State, ViewMode};
+use super::{DialogPlace, Overlay, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::{Loader, indices_of_files};
@@ -67,19 +67,30 @@ impl State {
 
     pub(crate) fn open_rename(&mut self) -> bool {
         let targets = self.selected_indices();
-        if targets.is_empty() {
+        let Some(seed) = self.rename_seed(&targets) else {
             return false;
-        }
-        let seed = match targets.len() {
-            1 => base_name_of(&self.records[targets[0]].path),
-            _ => "{filenamebase}".to_owned(),
         };
         self.commit_open_field();
-        self.rename_window = RenameWindow {
-            template: rune::TextEdit::new(&seed),
-        };
-        self.overlay = super::Overlay::Rename;
+        self.overlay = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
         true
+    }
+
+    fn rename_seed(&self, targets: &[usize]) -> Option<String> {
+        match targets {
+            [] => None,
+            [only] => self
+                .records
+                .get(*only)
+                .map(|record| base_name_of(&record.path)),
+            _ => Some("{filenamebase}".to_owned()),
+        }
+    }
+
+    pub(crate) fn rename_template_mut(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.overlay {
+            Overlay::Rename(window) => Some(&mut window.template),
+            _ => None,
+        }
     }
 
     pub(crate) fn rename_target_count(&self) -> usize {
@@ -146,7 +157,10 @@ impl State {
     }
 
     fn expanded_rename_base(&self, record: &ImageRecord, position: usize) -> Option<String> {
-        let template = self.rename_window.template.text.clone();
+        let Overlay::Rename(window) = &self.overlay else {
+            return None;
+        };
+        let template = window.template.text.clone();
         let fields = self.metadata.fields(record.id).cloned().unwrap_or_default();
         let mut context = expansion_context(record, &fields);
         context.sequence = Some(position as u64 + 1);
@@ -547,7 +561,7 @@ mod tests {
         let mut transaction = Tx::default();
 
         state.open_rename();
-        state.rename_window.template = TextEdit::new("final");
+        *state.rename_template_mut().unwrap() = TextEdit::new("final");
         state.apply_rename(&mut transaction);
 
         let renamed = photo_position(&state, "final.NEF");
@@ -569,6 +583,22 @@ mod tests {
         assert!(exists(folder.path(), "a.xmp"));
         assert!(!exists(folder.path(), "final.NEF"));
         photo_position(&state, "a.NEF");
+    }
+
+    #[test]
+    fn reopening_rename_after_a_cancel_starts_from_a_freshly_seeded_name() {
+        let folder = tempfile::tempdir().unwrap();
+        write_photo_with_companions(folder.path(), "a");
+        let mut state = state_over(folder.path());
+        state.click(0, Mods::default());
+
+        state.open_rename();
+        *state.rename_template_mut().unwrap() = TextEdit::new("left over");
+        state.close_overlay();
+
+        state.open_rename();
+
+        assert_eq!(state.rename_template_mut().unwrap().text, "a");
     }
 
     #[test]

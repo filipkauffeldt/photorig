@@ -131,7 +131,7 @@ impl State {
     }
 
     fn check_the_folder_switcher_points_at_one_of_its_cards(&self) {
-        if self.overlay != Overlay::FolderSwitcher {
+        if !matches!(self.overlay, Overlay::FolderSwitcher) {
             return;
         }
         debug_assert!(

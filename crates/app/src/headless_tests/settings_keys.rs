@@ -200,7 +200,7 @@ fn enter_opens_a_dropdown_that_keeps_its_own_keys() {
     assert!(app.state().settings_window.multiple_folders_open);
     app.press(Key::Escape);
     assert!(!app.state().settings_window.multiple_folders_open);
-    assert_eq!(app.state().overlay, Overlay::Settings);
+    assert!(matches!(app.state().overlay, Overlay::Settings));
     space(&mut app);
     let other = MultipleFolders::ALL
         .into_iter()
@@ -218,7 +218,7 @@ fn enter_opens_a_dropdown_that_keeps_its_own_keys() {
     app.press(Key::Enter);
 
     assert_ne!(mode(&app), before);
-    assert_eq!(app.state().overlay, Overlay::Settings);
+    assert!(matches!(app.state().overlay, Overlay::Settings));
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn enter_starts_typing_in_a_field_and_enter_or_escape_hands_the_keys_back() {
 
     assert!(ring_is_on(&app, "editor-command"));
     assert_eq!(app.state().settings_window.editor_command.text, "gimxyp");
-    assert_eq!(app.state().overlay, Overlay::Settings);
+    assert!(matches!(app.state().overlay, Overlay::Settings));
     app.press(Key::Down);
     assert!(ring_is_on(&app, "editor-arguments"));
 }
@@ -252,7 +252,7 @@ fn escape_closes_settings_when_no_field_is_being_typed_in() {
 
     app.press(Key::Escape);
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
 }
 
 #[test]

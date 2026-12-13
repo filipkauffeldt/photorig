@@ -40,6 +40,7 @@ mod panels;
 mod problem_details;
 mod raw_formats;
 mod refresh;
+mod rename;
 mod saved_filters;
 mod scaling;
 mod selection;

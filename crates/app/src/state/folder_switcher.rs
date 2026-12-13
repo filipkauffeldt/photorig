@@ -76,8 +76,8 @@ impl State {
     }
 
     pub(crate) fn refresh_the_switcher_preview(&mut self) {
-        let shown =
-            self.overlay == Overlay::Settings && self.settings_window.tab == SettingsTab::Display;
+        let shown = matches!(self.overlay, Overlay::Settings)
+            && self.settings_window.tab == SettingsTab::Display;
         self.settings_window.switcher_preview = match shown {
             true => self.cards_the_switcher_would_show_now(),
             false => Vec::new(),

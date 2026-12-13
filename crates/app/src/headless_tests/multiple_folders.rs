@@ -391,7 +391,7 @@ fn the_same_file_name_in_two_folders_is_marked_renamed_and_selected_on_its_own()
 
     app.runtime.update(|state, transaction| {
         state.apply(Action::RenameSelection, transaction);
-        state.rename_window.template = TextEdit::new("renamed");
+        *state.rename_template_mut().unwrap() = TextEdit::new("renamed");
         state.apply_rename(transaction);
     });
     app.settle();
@@ -529,11 +529,11 @@ impl Harness {
     }
 
     fn asks_to_close_all(&self) -> bool {
-        self.state().overlay == Overlay::ConfirmCloseAll && self.shows("close-all-sheet")
+        matches!(self.state().overlay, Overlay::ConfirmCloseAll) && self.shows("close-all-sheet")
     }
 
     fn keeps_all_three_folders_in_view(&self) -> bool {
-        self.state().overlay == Overlay::None
+        matches!(self.state().overlay, Overlay::None)
             && self.state().recent_folders.len() == 3
             && self.state().folder.shows_all
             && self.state().image_count() == 5
@@ -570,7 +570,7 @@ fn confirming_close_all_empties_the_list_and_leaves_the_folders_on_disk() {
     app.press(Key::Enter);
     app.settle();
 
-    assert_eq!(app.state().overlay, Overlay::None);
+    assert!(matches!(app.state().overlay, Overlay::None));
     assert!(app.state().recent_folders.is_empty());
     assert_eq!(app.state().image_count(), 0);
     assert!(!app.shows("folder-all"));

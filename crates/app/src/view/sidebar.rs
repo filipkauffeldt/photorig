@@ -73,7 +73,7 @@ fn navigation(state: &State) -> [El; 3] {
         Action::Search,
     );
     [
-        highlighted(ingest, state.overlay == Overlay::Ingest),
+        highlighted(ingest, matches!(state.overlay, Overlay::Ingest)),
         greyed_out_without_photos(highlighted(search, state.search.open), state),
         uploads_row(state),
     ]
@@ -126,7 +126,7 @@ fn settings_row(state: &State) -> El {
         None,
         Action::OpenSettings,
     );
-    highlighted(settings, state.overlay == Overlay::Settings)
+    highlighted(settings, matches!(state.overlay, Overlay::Settings))
 }
 
 fn folder_section(state: &State) -> Vec<El> {

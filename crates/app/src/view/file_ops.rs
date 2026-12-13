@@ -4,7 +4,7 @@ use rune_theme_opencode::icons;
 
 use super::name_cut::cut_name;
 use crate::settings::NameKind;
-use crate::state::State;
+use crate::state::{RenameWindow, State};
 use crate::theme::{colors, field_kit, kit, size, space, type_};
 
 pub(super) fn delete_dialog(state: &State) -> El {
@@ -82,17 +82,17 @@ fn confirmation_footer(confirmation: &Confirmation) -> El {
         .child(confirm)
 }
 
-pub(super) fn rename_dialog(state: &State) -> El {
+pub(super) fn rename_dialog(state: &State, window: &RenameWindow) -> El {
     let single = state.rename_edits_one_photo();
     let field_label = match single {
         true => "Name",
         false => "Template",
     };
-    let input = TextInput::new(&state.rename_window.template)
+    let input = TextInput::new(&window.template)
         .label(field_label)
         .placeholder("{filenamebase}")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.rename_window.template)
+        .on_edit_opt(|state: &mut State| state.rename_template_mut())
         .on_change(|_: &mut State, _: &mut Tx| {})
         .build(field_kit())
         .key("rename-template");
