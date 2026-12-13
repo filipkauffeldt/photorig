@@ -26,7 +26,7 @@ fn shift_the_first_photo_by_half_a_minute(app: &mut Harness) {
     app.runtime.update(|state, transaction| {
         state.click(state.order.get(0).unwrap(), Mods::default());
         state.open_shift_time();
-        state.shift_window.seconds.text = "30".into();
+        state.shift_seconds_mut().unwrap().text = "30".into();
         state.apply_shift_capture_time(transaction);
     });
     app.settle();
@@ -88,7 +88,7 @@ fn the_taken_row_follows_a_shift_made_while_the_photo_is_shown() {
 
     app.runtime.update(|state, transaction| {
         state.open_shift_time();
-        state.shift_window.seconds.text = "30".into();
+        state.shift_seconds_mut().unwrap().text = "30".into();
         state.apply_shift_capture_time(transaction);
     });
     app.settle();
@@ -114,4 +114,39 @@ fn ctrl_z_puts_the_sort_order_and_the_taken_row_back() {
 
     assert_eq!(app.visible_names(), ["b.NEF", "c.NEF", "a.NEF"]);
     assert!(app.shows_text(SHIFTED_TIME));
+}
+
+#[test]
+fn a_reopened_shift_dialog_starts_from_zero_again() {
+    let folder = three_nefs_ten_seconds_apart();
+    let mut app = open(&folder);
+
+    app.runtime.update(|state, _| {
+        state.click(state.order.get(0).unwrap(), Mods::default());
+        state.open_shift_time();
+        state.shift_seconds_mut().unwrap().text = "30".into();
+    });
+    app.settle();
+    app.press(Key::Escape);
+
+    let seconds_text = |app: &mut Harness| {
+        let mut seconds = None;
+        app.runtime.update(|state, _| {
+            seconds = state.shift_seconds_mut().map(|edit| edit.text.clone());
+        });
+        seconds
+    };
+    assert_eq!(seconds_text(&mut app), None);
+
+    app.runtime.update(|state, _| {
+        state.click(state.order.get(0).unwrap(), Mods::default());
+        state.open_shift_time();
+    });
+    app.settle();
+
+    assert_eq!(seconds_text(&mut app), Some("0".to_owned()));
+    app.click("shift-seconds");
+    app.type_text("30");
+    app.click_view("−");
+    assert!(app.shows_text("2026-12-01 16:59:30"));
 }

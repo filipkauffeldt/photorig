@@ -130,7 +130,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
         Overlay::ConfirmCloseAll => close_all::close_all_dialog(state),
         Overlay::Rename(window) => file_ops::rename_dialog(state, window),
-        Overlay::ShiftTime => file_ops::shift_time_dialog(state),
+        Overlay::ShiftTime(window) => file_ops::shift_time_dialog(state, window),
         Overlay::CodeViewer => code_viewer::code_viewer_dialog(state),
         Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
         Overlay::Export => export::export_dialog(state),

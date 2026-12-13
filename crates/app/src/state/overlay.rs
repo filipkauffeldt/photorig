@@ -27,7 +27,7 @@ pub(crate) enum Overlay {
     ConfirmDelete,
     ConfirmCloseAll,
     Rename(Box<RenameWindow>),
-    ShiftTime,
+    ShiftTime(Box<ShiftWindow>),
     FindReplace,
     CodeViewer,
     UploadDialog,
@@ -52,6 +52,48 @@ impl RenameWindow {
             template: TextEdit::new(seed),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ShiftWindow {
+    pub(crate) backwards: bool,
+    pub(crate) hours: TextEdit,
+    pub(crate) minutes: TextEdit,
+    pub(crate) seconds: TextEdit,
+}
+
+impl Default for ShiftWindow {
+    fn default() -> Self {
+        Self {
+            backwards: false,
+            hours: TextEdit::new("0"),
+            minutes: TextEdit::new("0"),
+            seconds: TextEdit::new("0"),
+        }
+    }
+}
+
+impl ShiftWindow {
+    pub(crate) fn offset_seconds(&self) -> i64 {
+        let sign = match self.backwards {
+            true => -1,
+            false => 1,
+        };
+        sign * (seconds_of(&self.hours.text, 999) * 3600
+            + seconds_of(&self.minutes.text, 59) * 60
+            + seconds_of(&self.seconds.text, 59))
+    }
+}
+
+fn seconds_of(text: &str, most: i64) -> i64 {
+    text.trim()
+        .chars()
+        .take(3)
+        .filter(|character| character.is_ascii_digit())
+        .collect::<String>()
+        .parse::<i64>()
+        .map(|value| value.min(most))
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

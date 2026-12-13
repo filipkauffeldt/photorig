@@ -138,7 +138,7 @@ use missing_folders::FolderPresenceChecks;
 pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
-    SettingsWindow, UploadDialog,
+    SettingsWindow, ShiftWindow, UploadDialog,
 };
 pub(crate) use paging::CursorMove;
 pub(crate) use placeholders::{Placeholder, Placeholders};
@@ -167,7 +167,7 @@ pub(crate) use updates::Updates;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use capture_time_shift::CaptureTimeHistory;
-pub(crate) use context_menu::{FolderMenu, FolderMenuTarget, ShiftWindow};
+pub(crate) use context_menu::{FolderMenu, FolderMenuTarget};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
@@ -264,7 +264,6 @@ pub(crate) struct State {
     pub(crate) photo_menu: Option<(f32, f32)>,
     pub(crate) folder_menu: Option<FolderMenu>,
     pub(crate) sort_menu_open: bool,
-    pub(crate) shift_window: ShiftWindow,
     pub(crate) find_replace: FindReplace,
     pub(crate) code_viewer: CodeViewer,
     pub(crate) file_undo: Vec<FileUndoStep>,
@@ -357,7 +356,6 @@ impl State {
             photo_menu: None,
             folder_menu: None,
             sort_menu_open: false,
-            shift_window: ShiftWindow::default(),
             find_replace: FindReplace::default(),
             code_viewer: CodeViewer::default(),
             file_undo: Vec::new(),

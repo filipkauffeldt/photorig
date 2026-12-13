@@ -551,7 +551,9 @@ fn show_rename_template(state: &mut State) {
 fn show_shift_capture_time(state: &mut State) {
     show_several_selected(state);
     state.open_shift_time();
-    state.shift_window.seconds.text = "3".into();
+    if let Some(seconds) = state.shift_seconds_mut() {
+        seconds.text = "3".into();
+    }
 }
 
 fn show_find_and_replace(state: &mut State) {
