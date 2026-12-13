@@ -38,6 +38,10 @@ impl Selection {
         self.selected.contains(&index)
     }
 
+    pub(crate) fn members(&self) -> impl Iterator<Item = usize> + '_ {
+        self.selected.iter().copied()
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.selected.len()
     }

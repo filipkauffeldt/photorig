@@ -110,6 +110,18 @@ impl Order {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn showing(photos: Vec<usize>, listed: usize) -> Self {
+        let positions = positions_of(&photos, listed);
+        Self {
+            visible: photos.clone(),
+            grid: photos,
+            positions: positions.clone(),
+            grid_positions: positions,
+            sections: Vec::new(),
+        }
+    }
+
     pub(crate) fn grid(&self) -> &[usize] {
         &self.grid
     }

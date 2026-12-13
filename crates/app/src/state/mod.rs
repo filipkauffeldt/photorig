@@ -34,6 +34,7 @@ mod histograms;
 mod ingest_messages;
 mod ingest_sheet;
 mod inspector;
+mod invariants;
 mod keymap;
 mod loupe;
 mod mark_filter;
