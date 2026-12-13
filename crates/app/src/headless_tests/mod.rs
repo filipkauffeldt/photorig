@@ -227,21 +227,32 @@ impl Harness {
         });
     }
 
+    fn wait_for_the_decoded_thumbnails(&mut self) {
+        self.wait_until("the decoded thumbnails", |state| {
+            (0..state.records.len()).all(|index| state.thumbnails.decoded(index).is_some())
+        });
+    }
+
     fn wait_for_the_strip_pictures(&mut self) {
-        let mut layout_once_loaded = None;
         for _ in 0..2_000 {
             self.settle();
             let layout = self.strip_frames();
             let state = &self.runtime.state;
-            let all_loaded = state.every_loupe_image_holds_what_it_asked_for()
-                && (layout.iter()).all(|(index, _)| state.thumbnails.peek(*index).is_some());
-            if all_loaded && layout_once_loaded.as_ref() == Some(&layout) {
+            let every_picture_decoded = state.every_loupe_image_holds_what_it_asked_for()
+                && layout
+                    .iter()
+                    .all(|(index, _)| state.thumbnails.decoded(*index).is_some());
+            if every_picture_decoded && self.strip_window_settled(&layout) {
                 return;
             }
-            layout_once_loaded = all_loaded.then_some(layout);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         panic!("timed out waiting for the strip pictures");
+    }
+
+    fn strip_window_settled(&mut self, layout: &[(usize, [f32; 4])]) -> bool {
+        self.settle();
+        self.strip_frames() == *layout
     }
 
     fn strip_frames(&self) -> Vec<(usize, [f32; 4])> {

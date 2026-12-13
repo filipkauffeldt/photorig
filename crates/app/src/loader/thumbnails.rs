@@ -107,6 +107,7 @@ pub(super) fn work(shared: &Shared) {
 }
 
 fn decode_into(shared: &Shared, index: usize, job: &Job) {
+    shared.thumbnail_gate.wait_while_held();
     let Some(item) = shared.item(index) else {
         return;
     };
@@ -183,6 +184,11 @@ impl ThumbnailCache {
             .borrow()
             .get(&index)
             .map(|held| held.texture.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decoded(&self, index: usize) -> Option<Pixels> {
+        self.peek(index).filter(|texture| texture.size().0 > 0)
     }
 
     pub(crate) fn retain_only(&self, most_urgent_first: &[usize], loader: &Loader) {

@@ -75,12 +75,9 @@ fn mark_everything(app: &mut Harness, rating: u8) {
 fn wait_for_thumbnails_of_the_frames(app: &mut Harness) {
     let shown = frame_indices(app);
     app.wait_until("the thumbnails of the frames", |state| {
-        shown.iter().all(|&index| {
-            state
-                .thumbnails
-                .peek(index)
-                .is_some_and(|texture| texture.size().0 > 0)
-        })
+        shown
+            .iter()
+            .all(|&index| state.thumbnails.decoded(index).is_some())
     });
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
