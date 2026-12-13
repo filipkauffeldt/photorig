@@ -12,6 +12,7 @@ impl State {
         self.check_compare_panes_hold_listed_photos();
         self.check_compare_view_shows_visible_photos();
         self.check_placeholders_point_at_listed_photos();
+        self.check_orientations_point_at_listed_photos();
         self.check_awaited_capture_facts_stay_within_the_photos();
         self.check_the_folder_switcher_points_at_one_of_its_cards();
         self.check_library_counts_stay_within_the_photo_count();
@@ -113,6 +114,15 @@ impl State {
         );
     }
 
+    fn check_orientations_point_at_listed_photos(&self) {
+        for &photo in self.orientations.keys() {
+            debug_assert!(
+                photo < self.records.len(),
+                "every rotated photo index is a listed photo"
+            );
+        }
+    }
+
     fn check_awaited_capture_facts_stay_within_the_photos(&self) {
         debug_assert!(
             self.facts_awaited <= self.records.len(),
@@ -160,6 +170,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use photorig_core::Orientation;
     use rune::Tx;
 
     use super::*;
@@ -296,6 +307,15 @@ mod tests {
     fn check_invariants_rejects_a_withdrawn_count_without_matching_placeholders() {
         let mut state = five_column_state(3);
         state.placeholders = Placeholders::with_withdrawn_count(2);
+
+        state.check_invariants();
+    }
+
+    #[test]
+    #[should_panic(expected = "every rotated photo index is a listed photo")]
+    fn check_invariants_rejects_a_rotation_pointing_at_an_unlisted_photo() {
+        let mut state = five_column_state(3);
+        state.orientations.insert(9, Orientation::Rotate90);
 
         state.check_invariants();
     }

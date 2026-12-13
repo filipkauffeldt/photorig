@@ -120,7 +120,6 @@ fn rotation_is_saved_beside_the_photo_and_still_applies_after_reopening() {
 }
 
 #[test]
-#[ignore = "reload_folder_keeping_view keeps stale orientation keys, so the photo that takes a moved-out photo's index shows its rotation"]
 fn a_moved_photo_leaves_no_rotation_behind_on_the_photo_that_takes_its_place() {
     let folder = photo_folder(&[
         ("a.jpg", "NIKON D5", "2026:12:01 10:00:00"),
@@ -136,6 +135,29 @@ fn a_moved_photo_leaves_no_rotation_behind_on_the_photo_that_takes_its_place() {
     app.settle();
 
     assert_eq!(app.state().orientation_of(0), Orientation::Normal);
+}
+
+#[test]
+fn a_rotated_photo_keeps_its_rotation_when_an_earlier_photo_moves_out() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON D5", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON D5", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON D5", "2026:12:01 10:00:02"),
+    ]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut app = open(&folder);
+
+    app.click("c1");
+    app.key_with(Key::Right, command());
+    app.click("c0");
+    app.runtime.update(|state, transaction| {
+        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+    });
+    app.settle();
+
+    assert_eq!(app.state().image_name(0), "b.jpg");
+    assert_eq!(app.state().orientation_of(0), Orientation::Rotate90);
+    assert_eq!(app.state().orientation_of(1), Orientation::Normal);
 }
 
 #[test]
