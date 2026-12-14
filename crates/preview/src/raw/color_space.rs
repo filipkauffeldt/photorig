@@ -1,4 +1,5 @@
-use super::{Directories, ExifDirectory, tag};
+use super::maker_note::{MakerNote, VendorNote};
+use super::{Directories, ExifDirectory, olympus, tag};
 use crate::Result;
 use crate::tiff::{Source, none_if_damaged};
 
@@ -8,6 +9,8 @@ const OPTION_FILE_ADOBE_RGB: &str = "R03";
 const DEFAULT_FILE_SRGB: &str = "R98";
 const NIKON_SRGB: u32 = 1;
 const NIKON_ADOBE_RGB: u32 = 2;
+const OLYMPUS_SRGB: u32 = 0;
+const OLYMPUS_ADOBE_RGB: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraColorSpace {
@@ -30,7 +33,7 @@ pub(super) fn read_color_space(
     ) {
         return Ok(from_exif);
     }
-    let from_maker_note = read_nikon_color_space(source, directories)?;
+    let from_maker_note = read_maker_note_color_space(source, directories)?;
     Ok(from_maker_note.or(from_exif))
 }
 
@@ -77,19 +80,38 @@ fn color_space_from_exif(
     }
 }
 
-fn read_nikon_color_space(
+fn read_maker_note_color_space(
     source: &mut impl Source,
     directories: &Directories,
 ) -> Result<Option<CameraColorSpace>> {
-    let Some(note) = directories.nikon_note() else {
-        return Ok(None);
-    };
+    match &directories.vendor_note {
+        Some(VendorNote::Nikon(note)) => read_nikon_color_space(source, note),
+        Some(VendorNote::Olympus(note)) => read_olympus_color_space(source, note),
+        Some(VendorNote::Pentax(_) | VendorNote::Panasonic(_)) | None => Ok(None),
+    }
+}
+
+fn read_nikon_color_space(
+    source: &mut impl Source,
+    note: &MakerNote,
+) -> Result<Option<CameraColorSpace>> {
     let stated = note
         .tiff
         .first_unsigned_value(source, &note.ifd, tag::NIKON_COLOR_SPACE)?;
     Ok(match stated {
         Some(NIKON_SRGB) => Some(CameraColorSpace::Srgb),
         Some(NIKON_ADOBE_RGB) => Some(CameraColorSpace::AdobeRgb),
+        _ => None,
+    })
+}
+
+fn read_olympus_color_space(
+    source: &mut impl Source,
+    note: &MakerNote,
+) -> Result<Option<CameraColorSpace>> {
+    Ok(match olympus::read_color_space_code(source, note)? {
+        Some(OLYMPUS_SRGB) => Some(CameraColorSpace::Srgb),
+        Some(OLYMPUS_ADOBE_RGB) => Some(CameraColorSpace::AdobeRgb),
         _ => None,
     })
 }

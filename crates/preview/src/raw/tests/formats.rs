@@ -324,7 +324,11 @@ enum OlympusSections {
     StoredInPlace,
 }
 
-fn olympus_note(byte_order: ByteOrder, sections: &OlympusSections) -> Vec<u8> {
+fn olympus_note(
+    byte_order: ByteOrder,
+    sections: &OlympusSections,
+    color_space_code: Option<u16>,
+) -> Vec<u8> {
     let prefix = [
         b"OLYMPUS\0".as_slice(),
         byte_order_marker(byte_order),
@@ -335,11 +339,12 @@ fn olympus_note(byte_order: ByteOrder, sections: &OlympusSections) -> Vec<u8> {
     let note_ifd = note.reserve_inline_ifd(2);
     let preview = solid_jpeg(PREVIEW_SIZE.0, PREVIEW_SIZE.1);
     let preview_offset = note.append(&preview);
-    let camera_settings = vec![
+    let mut camera_settings = vec![
         (0x0100, TagValue::Long(vec![1])),
         (0x0101, TagValue::Long(vec![preview_offset])),
         (0x0102, TagValue::Long(vec![preview.len() as u32])),
     ];
+    camera_settings.extend(color_space_code.map(|code| (0x0507, TagValue::Short(vec![code]))));
     let image_processing = vec![
         (0x0614, TagValue::Long(vec![5184])),
         (0x0615, TagValue::Long(vec![3888])),
@@ -359,14 +364,18 @@ fn olympus_note(byte_order: ByteOrder, sections: &OlympusSections) -> Vec<u8> {
     note.into_bytes()
 }
 
-fn olympus_orf(byte_order: ByteOrder, sections: &OlympusSections) -> Vec<u8> {
+fn olympus_orf(
+    byte_order: ByteOrder,
+    sections: &OlympusSections,
+    color_space_code: Option<u16>,
+) -> Vec<u8> {
     let mut writer = TiffWriter::with_magic(byte_order, OLYMPUS_ORF_MAGIC);
     let mut exif_tags = exif_capture_tags();
     exif_tags.extend([
         (tag::LENS_MODEL, TagValue::Ascii("OLYMPUS M.12-40mm F2.8")),
         (
             tag::MAKER_NOTE,
-            TagValue::Undefined(olympus_note(byte_order, sections)),
+            TagValue::Undefined(olympus_note(byte_order, sections, color_space_code)),
         ),
     ]);
     let exif_ifd = writer.append_ifd(exif_tags, 0);
@@ -380,13 +389,24 @@ fn olympus_orf(byte_order: ByteOrder, sections: &OlympusSections) -> Vec<u8> {
 fn opens_olympus_orf_by_its_magic_and_finds_the_preview_in_the_maker_note() {
     for byte_order in [Little, Big] {
         for sections in [OlympusSections::Pointed, OlympusSections::StoredInPlace] {
-            let info = RawInfo::from_bytes(&olympus_orf(byte_order, &sections)).unwrap();
+            let info = RawInfo::from_bytes(&olympus_orf(byte_order, &sections, None)).unwrap();
 
             assert_eq!(jpeg_previews(&info), vec![PREVIEW_SIZE], "{byte_order:?}");
             assert_eq!(info.previews[0].kind, PreviewKind::MakerNotePreview);
             assert_eq!(info.pixel_size, Some((5184, 3888)), "{byte_order:?}");
             assert_eq!(info.lens.as_deref(), Some("OLYMPUS M.12-40mm F2.8"));
         }
+    }
+}
+
+#[test]
+fn reads_the_color_space_an_olympus_camera_notes_beside_an_uncalibrated_exif_tag() {
+    for (code, expected) in [(0, CameraColorSpace::Srgb), (1, CameraColorSpace::AdobeRgb)] {
+        let orf = olympus_orf(Little, &OlympusSections::Pointed, Some(code));
+
+        let info = RawInfo::from_bytes(&orf).unwrap();
+
+        assert_eq!(info.color_space, Some(expected), "{code}");
     }
 }
 
