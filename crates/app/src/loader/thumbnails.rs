@@ -9,6 +9,7 @@ use rune::Pixels;
 
 use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, lock};
+use crate::display_color::DisplayColors;
 use crate::error::describe;
 
 pub(crate) const BASE_THUMBNAIL_EDGE: u32 = 320;
@@ -123,7 +124,7 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
                 .fetch_add(microseconds, Ordering::Relaxed);
             shared.decoded.fetch_add(1, Ordering::Relaxed);
             let aspect = image.width as f32 / image.height.max(1) as f32;
-            job.texture.set(image.width, image.height, image.pixels);
+            DisplayColors::of(&item).show(&job.texture, image);
             if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
                 shared.publish(LoaderEvent::PictureShapeChanged);
             }
@@ -238,6 +239,7 @@ mod tests {
     use photorig_core::Orientation;
 
     use super::*;
+    use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::library::Item;
     use crate::loader::tests::{synthetic_items, wait_until};
 
@@ -302,5 +304,28 @@ mod tests {
         assert_eq!(thumbnail_edge_covering(321.0), 640);
         assert_eq!(thumbnail_edge_covering(840.0), 1280);
         assert_eq!(thumbnail_edge_covering(4000.0), 1280);
+    }
+
+    #[test]
+    fn a_thumbnail_of_an_adobe_rgb_photo_holds_srgb_values() {
+        let folder = tempfile::tempdir().unwrap();
+        let loader = Loader::new(vec![adobe_rgb_photo_in(folder.path())].into(), true);
+
+        let texture = ThumbnailCache::default().texture_at(0, BASE_THUMBNAIL_EDGE, &loader);
+
+        assert_shows_adobe_rgb_in_srgb(&texture);
+    }
+
+    #[test]
+    fn a_thumbnail_from_ingest_preview_bytes_is_converted_like_the_photo_it_came_from() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = adobe_rgb_photo_in(folder.path());
+        let preview_bytes = std::fs::read(photo.path()).unwrap();
+        let loader = Loader::new(vec![photo].into(), true);
+        loader.offer_preview(0, preview_bytes, Orientation::Normal);
+
+        let texture = ThumbnailCache::default().texture_at(0, 64, &loader);
+
+        assert_shows_adobe_rgb_in_srgb(&texture);
     }
 }

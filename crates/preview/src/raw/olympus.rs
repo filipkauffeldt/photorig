@@ -13,6 +13,7 @@ const PREVIEW_IMAGE_TAGS: JpegTags = JpegTags {
 };
 const CROP_WIDTH: u16 = 0x0614;
 const CROP_HEIGHT: u16 = 0x0615;
+const COLOR_SPACE: u16 = 0x0507;
 
 pub(super) fn read_preview(source: &mut impl Source, note: &MakerNote) -> Result<Option<Preview>> {
     let Some(camera_settings) = read_section(source, note, CAMERA_SETTINGS)? else {
@@ -47,6 +48,17 @@ pub(super) fn read_crop_size(
         .tiff
         .first_unsigned_value(source, &image_processing, CROP_HEIGHT)?;
     Ok(width.zip(height))
+}
+
+pub(super) fn read_color_space_code(
+    source: &mut impl Source,
+    note: &MakerNote,
+) -> Result<Option<u32>> {
+    let Some(camera_settings) = read_section(source, note, CAMERA_SETTINGS)? else {
+        return Ok(None);
+    };
+    note.tiff
+        .first_unsigned_value(source, &camera_settings, COLOR_SPACE)
 }
 
 fn read_section(source: &mut impl Source, note: &MakerNote, tag: u16) -> Result<Option<Ifd>> {

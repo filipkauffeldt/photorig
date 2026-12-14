@@ -13,6 +13,7 @@ mod desktop_entry;
 mod detail_region;
 mod diagnostics;
 mod dispatch;
+mod display_color;
 mod drag_files;
 mod durable_copy;
 mod error;

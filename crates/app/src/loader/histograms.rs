@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use rune::Pixels;
 
 use super::{LoaderEvent, Shared, lock, loupe};
+use crate::display_color::DisplayColors;
 use crate::error::describe;
 use crate::histogram::{Histogram, PictureKind};
 
@@ -80,7 +81,11 @@ pub(super) fn work(shared: &Shared) {
 
 pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
     let index = request.index;
-    let histogram = match request.shown.as_ref().and_then(histogram_of_the_picture) {
+    let shown_with_stored_values = request
+        .shown
+        .as_ref()
+        .filter(|_| !is_converted_for_display(shared, index));
+    let histogram = match shown_with_stored_values.and_then(histogram_of_the_picture) {
         Some(histogram) => Ok(histogram),
         None => {
             let Some(item) = shared.item(index) else {
@@ -102,6 +107,12 @@ pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
     }
 }
 
+fn is_converted_for_display(shared: &Shared, index: usize) -> bool {
+    shared
+        .item(index)
+        .is_some_and(|item| DisplayColors::of(&item).changes_pixels())
+}
+
 fn histogram_of_the_picture(picture: &Pixels) -> Option<Histogram> {
     picture.with_rgba(|_, _, rgba| Histogram::of_rgba_luminance(rgba))
 }
@@ -109,6 +120,8 @@ fn histogram_of_the_picture(picture: &Pixels) -> Option<Histogram> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display_color::DisplayColors;
+    use crate::display_color::tests::adobe_rgb_photo_in;
     use crate::library::Item;
     use crate::loader::Loader;
     use crate::loader::tests::{synthetic_items, wait_until};
@@ -199,5 +212,30 @@ mod tests {
         queue.close();
 
         assert!(queue.take_newest().is_none());
+    }
+
+    #[test]
+    fn describes_the_stored_values_of_an_adobe_rgb_photo_not_the_converted_ones_shown() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = adobe_rgb_photo_in(folder.path());
+        let stored = Histogram::of_luminance(&photo.thumbnail(64).unwrap());
+        let shown = Pixels::new();
+        DisplayColors::of(&photo).show(&shown, photo.thumbnail(64).unwrap());
+        let loader = Loader::new(vec![photo].into(), true);
+
+        loader.want_histogram(HistogramRequest {
+            index: 0,
+            shown: Some(shown),
+            kind: PictureKind::LoupeScreen,
+        });
+
+        let computed = loader
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                LoaderEvent::HistogramComputed { histogram, .. } => Some(*histogram),
+                _ => None,
+            });
+        assert_eq!(computed, Some(stored));
     }
 }
