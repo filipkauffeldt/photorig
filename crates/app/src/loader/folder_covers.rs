@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use rune::Pixels;
 
 use super::thumbnails::BASE_THUMBNAIL_EDGE;
+use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
 use crate::facts::read_capture_facts;
 use crate::library::{self, Item};
@@ -100,7 +101,7 @@ fn first_photos_in_sort_order(folder: &Path, sort: SortOrder) -> Result<Vec<Item
 
 fn decode_tile(photo: &Item, tile: &Pixels) {
     match photo.thumbnail(BASE_THUMBNAIL_EDGE) {
-        Ok(image) => tile.set(image.width, image.height, image.pixels),
+        Ok(image) => DisplayColors::of(photo).show(tile, image),
         Err(error) => eprintln!("thumbnail {}: {}", photo.name(), describe(&error)),
     }
 }
@@ -108,6 +109,7 @@ fn decode_tile(photo: &Item, tile: &Pixels) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::facts::tests::jpeg_taken_with;
 
     fn folder_of(photos: &[(&str, u32)]) -> tempfile::TempDir {
@@ -178,5 +180,20 @@ mod tests {
         first[1].set(1, 1, vec![0; 4]);
 
         assert_eq!(second[1].size(), (1, 1));
+    }
+
+    #[test]
+    fn a_cover_tile_of_an_adobe_rgb_photo_holds_srgb_values() {
+        let folder = tempfile::tempdir().unwrap();
+        adobe_rgb_photo_in(folder.path());
+        let request = CoverRequest {
+            folder: folder.path().to_owned(),
+            photo_count: 1,
+            sort: SortOrder::CaptureTime,
+        };
+
+        let tiles = FolderCovers::default().tiles_for(&[request], true);
+
+        assert_shows_adobe_rgb_in_srgb(&tiles[0][0]);
     }
 }

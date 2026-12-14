@@ -7,6 +7,7 @@ use rune::Pixels;
 use super::{LoaderEvent, Shared, lock};
 use crate::decode;
 use crate::detail_region::{PixelBounds, Region, cropped, pixel_bounds};
+use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
 use crate::library::Item;
 
@@ -168,7 +169,7 @@ fn show_stage_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError
         Some(preview) if covers_the_screen(&preview) => preview,
         _ => screen_size_picture(item)?,
     };
-    textures.screen.set(stage.width, stage.height, stage.pixels);
+    DisplayColors::of(item).show(&textures.screen, stage);
     Ok(())
 }
 
@@ -178,27 +179,21 @@ fn covers_the_screen(picture: &RgbaImage) -> bool {
 
 fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
     let screen = screen_picture(item)?;
-    textures
-        .screen
-        .set(screen.width, screen.height, screen.pixels);
+    DisplayColors::of(item).show(&textures.screen, screen);
     Ok(())
 }
 
 fn show_detail(item: &Item, textures: &LoupeTextures, region: &Region) -> Result<Shown, AppError> {
     let full = item.full()?;
+    let colors = DisplayColors::of(item);
     if textures.screen.size().0 == 0 {
-        let screen = decode::scaled_copy(&full, SCREEN_EDGE)?;
-        textures
-            .screen
-            .set(screen.width, screen.height, screen.pixels);
+        colors.show(&textures.screen, decode::scaled_copy(&full, SCREEN_EDGE)?);
     }
     let full_size = (full.width, full.height);
     let bounds = pixel_bounds(region, full_size);
     let detail = cropped(&full, bounds);
     drop(full);
-    textures
-        .full
-        .set(detail.width, detail.height, detail.pixels);
+    colors.show(&textures.full, detail);
     Ok(Shown::Detail { full_size, bounds })
 }
 
@@ -207,6 +202,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::loader::Loader;
     use crate::loader::tests::wait_until;
 
@@ -320,5 +316,27 @@ mod tests {
 
         assert_eq!(textures.screen.size(), (SCREEN_EDGE, SCREEN_EDGE * 2 / 3));
         assert_eq!(textures.full.size(), (0, 0));
+    }
+
+    #[test]
+    fn every_loupe_resolution_of_an_adobe_rgb_photo_holds_srgb_values() {
+        let folder = tempfile::tempdir().unwrap();
+        let whole_picture = Region {
+            left: 0.0,
+            top: 0.0,
+            right: 1.0,
+            bottom: 1.0,
+        };
+
+        for resolution in [LoupeResolution::Screen, LoupeResolution::Stage] {
+            let (textures, _) = decode(adobe_rgb_photo_in(folder.path()), resolution);
+            assert_shows_adobe_rgb_in_srgb(&textures.screen);
+        }
+        let (textures, _) = decode(
+            adobe_rgb_photo_in(folder.path()),
+            LoupeResolution::Detail(whole_picture),
+        );
+        assert_shows_adobe_rgb_in_srgb(&textures.screen);
+        assert_shows_adobe_rgb_in_srgb(&textures.full);
     }
 }

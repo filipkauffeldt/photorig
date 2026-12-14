@@ -5,13 +5,14 @@ use std::path::Path;
 
 use chrono::NaiveDateTime;
 use photorig_meta::{
-    ExifByteOrder, ExifColorSpace, ExifFacts, adobe_rgb_1998_compatible_profile, encode_exif_tiff,
-    icc_profile_is_srgb, read_jpeg_segments, sidecar_capture_time,
+    ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, icc_profile_is_srgb,
+    read_jpeg_segments, sidecar_capture_time,
 };
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawFile, RawInfo};
 
 use super::error::SendError;
 use crate::build_info::VERSION;
+use crate::display_color::source_profile;
 use crate::facts::is_jpeg;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -96,13 +97,7 @@ pub(super) fn facts_of_raw(
 }
 
 pub(super) fn profile_to_embed(facts: &SourceFacts) -> Option<Cow<'_, [u8]>> {
-    match (&facts.icc_profile, facts.info.color_space) {
-        (Some(profile), _) => Some(Cow::Borrowed(profile)),
-        (None, Some(CameraColorSpace::AdobeRgb)) => {
-            Some(Cow::Owned(adobe_rgb_1998_compatible_profile()))
-        }
-        (None, _) => None,
-    }
+    source_profile(facts.icc_profile.as_deref(), facts.info.color_space)
 }
 
 pub(super) fn exif_tiff_for(facts: &SourceFacts, output_size: (u32, u32)) -> Vec<u8> {
