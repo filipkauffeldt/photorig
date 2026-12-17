@@ -89,8 +89,7 @@ fn pinching_scales_the_grid() {
     let (x, y) = app.position("c7");
     let width_before = cell_width(&app);
 
-    app.runtime
-        .magnify_event(MagnifyEvent::new(0.4).at(x, y).wheel(true));
+    app.runtime.magnify_event(MagnifyEvent::new(0.4).at(x, y));
     app.settle();
 
     assert!(cell_width(&app) > width_before);
@@ -151,10 +150,14 @@ fn assert_on_the_pointed_row(app: &Harness, cell: &str, (_, y): (f32, f32)) {
     assert!((top..=top + height).contains(&y), "{top} {height} {y}");
 }
 
-fn ctrl_wheel_notch(app: &mut Harness, (x, y): (f32, f32), notches: i32) {
-    let delta = 1.2_f32.powi(notches) - 1.0;
-    app.runtime
-        .magnify_event(MagnifyEvent::new(delta).at(x, y).wheel(true));
+fn line_ctrl_wheel(app: &mut Harness, (x, y): (f32, f32), ticks: f32) {
+    let delta = 1.2_f32.powf(ticks) - 1.0;
+    app.runtime.magnify_event(
+        MagnifyEvent::new(delta)
+            .at(x, y)
+            .wheel(true)
+            .ticks(Some(ticks)),
+    );
     app.settle();
 }
 
@@ -164,13 +167,65 @@ fn a_notched_ctrl_wheel_steps_the_thumbnail_size_around_the_pointer() {
     let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
     assert_eq!(per_row(&app), 5.0);
 
-    ctrl_wheel_notch(&mut app, pointer, 1);
+    line_ctrl_wheel(&mut app, pointer, 1.0);
     assert_eq!(per_row(&app), 4.0);
     assert_on_the_pointed_row(&app, &cell, pointer);
-    ctrl_wheel_notch(&mut app, pointer, -1);
-    ctrl_wheel_notch(&mut app, pointer, -1);
+    line_ctrl_wheel(&mut app, pointer, -1.0);
+    line_ctrl_wheel(&mut app, pointer, -1.0);
 
     assert_eq!(per_row(&app), 6.0);
+    assert_on_the_pointed_row(&app, &cell, pointer);
+}
+
+#[test]
+fn several_notches_in_one_ctrl_wheel_event_step_once_each() {
+    let mut app = synthetic(500);
+    let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
+
+    line_ctrl_wheel(&mut app, pointer, 2.0);
+
+    assert_eq!(per_row(&app), 3.0);
+    assert_on_the_pointed_row(&app, &cell, pointer);
+}
+
+#[test]
+fn a_huge_ctrl_wheel_step_stops_at_the_largest_thumbnails() {
+    let mut app = synthetic(500);
+    let (_, pointer) = pointed_cell_after_scrolling(&mut app);
+
+    line_ctrl_wheel(&mut app, pointer, 1.0e9);
+
+    assert_eq!(per_row(&app), 2.0);
+}
+
+#[test]
+fn a_ctrl_wheel_reporting_zero_ticks_scales_by_its_magnification() {
+    let mut app = synthetic(500);
+    let (_, (x, y)) = pointed_cell_after_scrolling(&mut app);
+
+    app.runtime
+        .magnify_event(MagnifyEvent::new(0.1).at(x, y).wheel(true).ticks(Some(0.0)));
+    app.settle();
+
+    assert!(
+        per_row(&app) < 5.0 && per_row(&app) > 4.0,
+        "{}",
+        per_row(&app)
+    );
+}
+
+#[test]
+fn a_high_resolution_ctrl_wheel_scales_the_thumbnails_smoothly() {
+    let mut app = synthetic(500);
+    let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
+
+    line_ctrl_wheel(&mut app, pointer, 0.25);
+
+    assert!(
+        per_row(&app) < 5.0 && per_row(&app) > 4.5,
+        "{}",
+        per_row(&app)
+    );
     assert_on_the_pointed_row(&app, &cell, pointer);
 }
 
@@ -201,19 +256,19 @@ fn a_pinch_scales_the_thumbnails_smoothly_around_the_pointer() {
 }
 
 #[test]
-fn a_trackpad_ctrl_scroll_scales_the_thumbnails_smoothly() {
+fn a_trackpad_ctrl_scroll_as_large_as_a_notch_still_scales_smoothly() {
     let mut app = synthetic(500);
     let (cell, pointer) = pointed_cell_after_scrolling(&mut app);
 
     app.runtime.magnify_event(
-        MagnifyEvent::new(13.0 / 200.0)
+        MagnifyEvent::new(40.0 / 200.0)
             .at(pointer.0, pointer.1)
             .wheel(true),
     );
     app.settle();
 
     assert!(
-        per_row(&app) < 5.0 && per_row(&app) > 4.0,
+        per_row(&app) < 4.5 && per_row(&app) > 4.0,
         "{}",
         per_row(&app)
     );
