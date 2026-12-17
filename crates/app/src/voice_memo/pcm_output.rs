@@ -107,3 +107,150 @@ fn has_come_to_an_end(player: &AudioClipPlayer) -> bool {
         AudioOutputState::Ended | AudioOutputState::DeviceLost(_)
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc::{self, Receiver};
+    use std::time::{Duration, Instant};
+
+    use tempfile::TempDir;
+
+    use super::super::VoiceMemos;
+    use super::super::wav::WavError;
+    use super::super::wav::tests::wav_of;
+    use super::*;
+
+    const DEADLINE: Duration = Duration::from_secs(10);
+    const ONE_SAMPLE: usize = 2;
+    const TENTH_OF_A_SECOND: usize = 800 * ONE_SAMPLE;
+    const ONE_MINUTE: usize = 600 * TENTH_OF_A_SECOND;
+
+    fn memo_file(bytes: &[u8]) -> (TempDir, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let memo = folder.path().join("memo.WAV");
+        std::fs::write(&memo, bytes).unwrap();
+        (folder, memo)
+    }
+
+    fn silent_voice_memos() -> (VoiceMemos, Receiver<()>) {
+        let (sender, wakes) = mpsc::channel();
+        let voice_memos = VoiceMemos {
+            speaker: Speaker::Silent,
+            ..VoiceMemos::default()
+        };
+        voice_memos.wake_through(Arc::new(move || {
+            sender.send(()).ok();
+        }));
+        (voice_memos, wakes)
+    }
+
+    fn wait_for_a_wake_that_finds_it_over(
+        voice_memos: &VoiceMemos,
+        memo: &Path,
+        wakes: &Receiver<()>,
+    ) {
+        while voice_memos.is_playing(memo) {
+            wakes
+                .recv_timeout(DEADLINE)
+                .expect("the app is woken when a memo ends");
+        }
+    }
+
+    fn silent_player(memo: &Path, voice_memos: &VoiceMemos) -> AudioClipPlayer {
+        open_player(memo, Speaker::Silent, voice_memos.reports.clone()).unwrap()
+    }
+
+    fn playback_still_opening() -> (Playback, Arc<Mutex<PlaybackState>>) {
+        let state = Arc::new(Mutex::new(PlaybackState::Opening));
+        let playback = Playback {
+            state: state.clone(),
+        };
+        (playback, state)
+    }
+
+    #[test]
+    fn a_memo_plays_until_its_end_and_then_wakes_the_app() {
+        let (_folder, memo) = memo_file(&wav_of(16, &[0; TENTH_OF_A_SECOND]));
+        let (mut voice_memos, wakes) = silent_voice_memos();
+        let started = Instant::now();
+
+        voice_memos.play_or_stop(&memo);
+
+        assert!(voice_memos.is_playing(&memo));
+        wait_for_a_wake_that_finds_it_over(&voice_memos, &memo, &wakes);
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        assert!(voice_memos.take_failures().is_empty());
+    }
+
+    #[test]
+    fn stopping_a_memo_early_silences_it() {
+        let (_folder, memo) = memo_file(&wav_of(16, &vec![0; ONE_MINUTE]));
+        let (voice_memos, _wakes) = silent_voice_memos();
+        let player = silent_player(&memo, &voice_memos);
+        let (playback, state) = playback_still_opening();
+        play_unless_stopped(player.clone(), &state);
+        assert!(player.is_playing());
+
+        playback.stop();
+
+        assert!(!player.is_playing());
+    }
+
+    #[test]
+    fn a_memo_stopped_while_opening_never_plays() {
+        let (_folder, memo) = memo_file(&wav_of(16, &vec![0; ONE_MINUTE]));
+        let (voice_memos, _wakes) = silent_voice_memos();
+        let player = silent_player(&memo, &voice_memos);
+        let (playback, state) = playback_still_opening();
+
+        playback.stop();
+        play_unless_stopped(player.clone(), &state);
+
+        assert!(!player.is_playing());
+    }
+
+    #[test]
+    fn a_memo_stopped_while_opening_reports_no_failure() {
+        let (voice_memos, _wakes) = silent_voice_memos();
+        let (playback, state) = playback_still_opening();
+
+        playback.stop();
+        report_unless_stopped(
+            PlaybackError::Format(WavError::NotAWavFile),
+            &state,
+            &voice_memos.reports,
+        );
+
+        assert!(voice_memos.take_failures().is_empty());
+    }
+
+    #[test]
+    fn a_truncated_stereo_recording_plays_what_is_whole() {
+        const CHANNEL_COUNT_AT: usize = 22;
+        let mut stereo = wav_of(16, &[0; TENTH_OF_A_SECOND]);
+        stereo[CHANNEL_COUNT_AT] = 2;
+        stereo.truncate(stereo.len() - ONE_SAMPLE);
+        let (_folder, memo) = memo_file(&stereo);
+        let (mut voice_memos, wakes) = silent_voice_memos();
+
+        voice_memos.play_or_stop(&memo);
+
+        wait_for_a_wake_that_finds_it_over(&voice_memos, &memo, &wakes);
+        assert!(voice_memos.take_failures().is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_memo_is_reported_and_not_left_playing() {
+        let (_folder, memo) = memo_file(b"memo");
+        let (mut voice_memos, wakes) = silent_voice_memos();
+
+        voice_memos.play_or_stop(&memo);
+
+        wait_for_a_wake_that_finds_it_over(&voice_memos, &memo, &wakes);
+        assert!(matches!(
+            voice_memos.take_failures().as_slice(),
+            [PlaybackError::Format(WavError::NotAWavFile)]
+        ));
+    }
+}
