@@ -49,7 +49,7 @@ russh = { version = "0.65", default-features = false, features = ["ring"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 
-# The folder dialog with a checkbox; the versions must be the ones Rune pulls in.
+# The folder dialog with a checkbox.
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-lite = "2.6"
 percent-encoding = "2.3"
@@ -96,13 +96,10 @@ assets = [
     { source = "../../THIRD_PARTY_NOTICES.txt", dest = "/usr/share/licenses/photorig/THIRD_PARTY_NOTICES.txt", mode = "644", doc = true },
 ]
 
-# winit and wgpu open these at run time, so rpm's automatic dependencies cannot see them.
+# Rune opens these at run time, so rpm's automatic dependencies cannot see them.
 [package.metadata.generate-rpm.requires]
 "libX11.so.6()(64bit)" = "*"
-"libX11-xcb.so.1()(64bit)" = "*"
-"libXcursor.so.1()(64bit)" = "*"
-"libXi.so.6()(64bit)" = "*"
-"libXrandr.so.2()(64bit)" = "*"
+"libxcb.so.1()(64bit)" = "*"
 "libxkbcommon.so.0()(64bit)" = "*"
 "libxkbcommon-x11.so.0()(64bit)" = "*"
 "libwayland-client.so.0()(64bit)" = "*"
