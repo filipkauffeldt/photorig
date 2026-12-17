@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use photorig_ingest::rename_without_replacing;
+use photorig_transfer::numbered_file_name;
 
 const PART_SUFFIX: &str = ".part";
+const MOST_NAME_ATTEMPTS: u32 = 10_000;
 
 static NEXT_PART_NUMBER: AtomicU64 = AtomicU64::new(0);
 
@@ -17,10 +19,37 @@ pub(crate) enum DurableCopyError {
     Failed(#[from] io::Error),
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum NamedCopyError {
+    #[error("no free name for {file_name} in {}", photorig_core::path::display_path(.folder))]
+    NoFreeName { file_name: String, folder: PathBuf },
+    #[error("cannot write {}: {source}", photorig_core::path::display_path(.path))]
+    Unwritable { path: PathBuf, source: io::Error },
+}
+
 pub(crate) type SyncFolder = fn(&Path) -> Result<(), DurableCopyError>;
 
 pub(crate) fn copy_durably(from: &Path, to: &Path) -> Result<(), DurableCopyError> {
     copy_durably_syncing_with(from, to, sync_folder_of)
+}
+
+pub(crate) fn copy_to_free_name(
+    from: &Path,
+    folder: &Path,
+    wanted_name: &str,
+) -> Result<PathBuf, NamedCopyError> {
+    publish_to_free_name(folder, wanted_name, |part| {
+        let mut source = File::open(from)?;
+        stage_part(part, |part_file| io::copy(&mut source, part_file).map(drop))
+    })
+}
+
+pub(crate) fn write_to_free_name(
+    folder: &Path,
+    wanted_name: &str,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> Result<PathBuf, NamedCopyError> {
+    publish_to_free_name(folder, wanted_name, |part| stage_part(part, write))
 }
 
 pub(crate) fn move_durably(from: &Path, to: &Path) -> Result<(), DurableCopyError> {
@@ -33,8 +62,9 @@ pub(crate) fn copy_durably_syncing_with(
     sync_folder: SyncFolder,
 ) -> Result<(), DurableCopyError> {
     let part = unique_part_path_beside(to);
-    let part_written =
-        write_part_file(from, &part).and_then(|()| publish_without_clobbering(&part, to));
+    let part_written = write_part_file(from, &part)
+        .map_err(DurableCopyError::from)
+        .and_then(|()| publish_without_clobbering(&part, to));
     if part_written.is_err() {
         let _ = remove_even_if_read_only(&part);
         return part_written;
@@ -63,15 +93,130 @@ pub(crate) fn remove_copy(path: &Path) {
     let _ = remove_even_if_read_only(path);
 }
 
-fn write_part_file(from: &Path, part: &Path) -> Result<(), DurableCopyError> {
+fn publish_to_free_name(
+    folder: &Path,
+    wanted_name: &str,
+    write_part: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<PathBuf, NamedCopyError> {
+    let Some((first_target, first_attempt)) = find_free_target(folder, wanted_name, 0)? else {
+        return Err(no_free_name(folder, wanted_name));
+    };
+    let part = unique_part_path_beside(&first_target);
+    if let Err(source) = write_part(&part) {
+        let _ = remove_even_if_read_only(&part);
+        return Err(NamedCopyError::Unwritable {
+            path: first_target,
+            source,
+        });
+    }
+    #[cfg(test)]
+    before_publishing_a_part();
+    publish_part_under_free_name(part, first_target, first_attempt, folder, wanted_name)
+}
+
+fn find_free_target(
+    folder: &Path,
+    wanted_name: &str,
+    first_attempt: u32,
+) -> Result<Option<(PathBuf, u32)>, NamedCopyError> {
+    for attempt in first_attempt..MOST_NAME_ATTEMPTS {
+        let target = folder.join(numbered_file_name(wanted_name, attempt));
+        match target.try_exists() {
+            Ok(false) => return Ok(Some((target, attempt))),
+            Ok(true) => {}
+            Err(source) => {
+                return Err(NamedCopyError::Unwritable {
+                    path: target,
+                    source,
+                });
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn publish_part_under_free_name(
+    part: PathBuf,
+    mut target: PathBuf,
+    mut attempt: u32,
+    folder: &Path,
+    wanted_name: &str,
+) -> Result<PathBuf, NamedCopyError> {
+    loop {
+        match publish_without_clobbering(&part, &target) {
+            Ok(()) => return make_published_copy_durable(target),
+            Err(DurableCopyError::NameTakenMeanwhile(_)) => {
+                match find_free_target(folder, wanted_name, attempt + 1) {
+                    Ok(Some((next_target, next_attempt))) => {
+                        target = next_target;
+                        attempt = next_attempt;
+                    }
+                    Ok(None) => {
+                        let _ = remove_even_if_read_only(&part);
+                        return Err(no_free_name(folder, wanted_name));
+                    }
+                    Err(failure) => {
+                        let _ = remove_even_if_read_only(&part);
+                        return Err(failure);
+                    }
+                }
+            }
+            Err(failure) => {
+                let _ = remove_even_if_read_only(&part);
+                return Err(as_unwritable(target, failure));
+            }
+        }
+    }
+}
+
+fn make_published_copy_durable(target: PathBuf) -> Result<PathBuf, NamedCopyError> {
+    match sync_folder_of(&target) {
+        Ok(()) => Ok(target),
+        Err(failure) => {
+            let _ = remove_even_if_read_only(&target);
+            Err(as_unwritable(target, failure))
+        }
+    }
+}
+
+fn as_unwritable(path: PathBuf, failure: DurableCopyError) -> NamedCopyError {
+    NamedCopyError::Unwritable {
+        path,
+        source: durable_error_into_io(failure),
+    }
+}
+
+fn durable_error_into_io(failure: DurableCopyError) -> io::Error {
+    match failure {
+        DurableCopyError::Failed(source) => source,
+        DurableCopyError::NameTakenMeanwhile(path) => io::Error::new(
+            ErrorKind::AlreadyExists,
+            format!("{} appeared while it was being copied", path.display()),
+        ),
+    }
+}
+
+fn no_free_name(folder: &Path, wanted_name: &str) -> NamedCopyError {
+    NamedCopyError::NoFreeName {
+        file_name: wanted_name.to_owned(),
+        folder: folder.to_owned(),
+    }
+}
+
+fn write_part_file(from: &Path, part: &Path) -> io::Result<()> {
     let mut source = File::open(from)?;
     let source_metadata = source.metadata()?;
+    stage_part(part, |part_file| {
+        io::copy(&mut source, part_file)?;
+        part_file.set_modified(source_metadata.modified()?)?;
+        part_file.set_permissions(source_metadata.permissions())
+    })
+}
+
+fn stage_part(part: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let mut part_file = create_new_file(part)?;
-    io::copy(&mut source, &mut part_file)?;
-    part_file.set_modified(source_metadata.modified()?)?;
-    part_file.set_permissions(source_metadata.permissions())?;
-    part_file.sync_all()?;
-    Ok(())
+    write(&mut part_file)?;
+    part_file.sync_all()
 }
 
 fn create_new_file(path: &Path) -> io::Result<File> {
@@ -133,8 +278,30 @@ fn unique_part_path_beside(final_path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+thread_local! {
+    static BEFORE_PUBLISHING_PART: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(crate) fn while_publishing_a_copy(action: impl FnOnce() + 'static) {
+    BEFORE_PUBLISHING_PART.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(action));
+    });
+}
+
+#[cfg(test)]
+fn before_publishing_a_part() {
+    let action = BEFORE_PUBLISHING_PART.with(|slot| slot.borrow_mut().take());
+    if let Some(action) = action {
+        action();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::time::{Duration, SystemTime};
 
     fn long_ago() -> SystemTime {
@@ -387,5 +554,61 @@ mod tests {
 
         assert!(matches!(failure, DurableCopyError::NameTakenMeanwhile(_)));
         assert_eq!(fs::read(&to).unwrap(), b"someone else's");
+    }
+
+    #[test]
+    fn a_copy_under_a_free_name_is_not_visible_until_its_part_is_complete() {
+        let folder = tempfile::tempdir().unwrap();
+
+        let target = write_to_free_name(folder.path(), "a.jpg", |part_file| {
+            assert!(!folder.path().join("a.jpg").exists());
+            part_file.write_all(b"the first half")?;
+            assert!(!folder.path().join("a.jpg").exists());
+            part_file.write_all(b" and the second half")
+        })
+        .unwrap();
+
+        assert_eq!(target, folder.path().join("a.jpg"));
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"the first half and the second half"
+        );
+        assert_eq!(names_in(folder.path()), ["a.jpg"]);
+    }
+
+    #[test]
+    fn a_name_taken_while_the_part_is_written_gets_the_next_number() {
+        let folder = tempfile::tempdir().unwrap();
+
+        let target = write_to_free_name(folder.path(), "a.jpg", |part_file| {
+            fs::write(folder.path().join("a.jpg"), b"someone else's")?;
+            part_file.write_all(b"mine")
+        })
+        .unwrap();
+
+        assert_eq!(target, folder.path().join("a_1.jpg"));
+        assert_eq!(
+            fs::read(folder.path().join("a.jpg")).unwrap(),
+            b"someone else's"
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"mine");
+        assert_eq!(names_in(folder.path()), ["a.jpg", "a_1.jpg"]);
+    }
+
+    #[test]
+    fn a_failed_write_under_a_free_name_leaves_no_part_or_final_file() {
+        let folder = tempfile::tempdir().unwrap();
+
+        let failure = write_to_free_name(folder.path(), "a.jpg", |part_file| {
+            part_file.write_all(b"the first half")?;
+            Err(io::Error::other("the disk stopped answering"))
+        })
+        .unwrap_err();
+
+        assert!(matches!(
+            failure,
+            NamedCopyError::Unwritable { path, .. } if path == folder.path().join("a.jpg")
+        ));
+        assert!(names_in(folder.path()).is_empty());
     }
 }
