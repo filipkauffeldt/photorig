@@ -16,7 +16,6 @@ cargo_about_version=0.9.3
 
 inter_version=4.001
 ibm_plex_mono_version=2.004
-cantarell_version=0.05
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -66,8 +65,6 @@ fonts() {
   cat "$root/crates/app/assets/Inter-LICENSE.txt"
   section "IBM Plex Mono $ibm_plex_mono_version | OFL-1.1 | https://github.com/IBM/plex"
   cat "$theme/assets/fonts/IBMPlexMono-LICENSE.txt"
-  section "Cantarell $cantarell_version | OFL-1.1 | https://gitlab.gnome.org/GNOME/cantarell-fonts"
-  cat "$here/Cantarell-LICENSE.txt"
 }
 
 libjpeg_turbo() {
