@@ -8,7 +8,7 @@ PhotoRig browses folders directly on disk with no catalog import. Open one or mo
 
 ## Folders
 
-Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="O" data-mac="O">O</kbd> or click **+** next to **Folders** in the left sidebar. On Windows and Linux, you can select several folders at once and tick **Include subfolders** to also list every subfolder that contains photos, nested under its parent.
+Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="O" data-mac="O">O</kbd> or click **+** next to **Folders** in the left sidebar. You can select several folders at once and tick **Include subfolders** to also list every subfolder that contains photos, nested under its parent.
 
 Click a folder row to view it alone. Hold <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> and click folders to view several together, or <kbd data-windows="Shift" data-mac="⇧">Shift</kbd>-click to select a range. When two or more folders are listed, an **All** row appears at the top to show every open folder at once. In **Settings → Display**, choose whether multi-folder views appear **Mixed** or **Grouped by folder**.
 
