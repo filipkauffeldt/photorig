@@ -15,7 +15,7 @@ use crate::theme::{colors, size, space, type_};
 const TILES_PER_ROW: usize = 2;
 
 pub(super) fn switcher_panel(state: &State) -> El {
-    let switcher = &state.folder_switcher;
+    let switcher = &state.folder_list.folder_switcher;
     let fit = fit_switcher(
         switcher.cards.len(),
         room_in_the_window(state),

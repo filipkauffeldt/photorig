@@ -42,7 +42,7 @@ impl FolderOpening {
 
 impl State {
     pub(crate) fn choose_folder(&mut self, transaction: &mut Tx) {
-        if self.folder_opening.awaits_the_dialog {
+        if self.folder_list.folder_opening.awaits_the_dialog {
             return;
         }
         let options = self.dialog_options(DialogPlace::Folders, titled("Open folder"));
@@ -51,12 +51,12 @@ impl State {
             "Include subfolders",
             false,
         );
-        self.folder_opening.awaits_the_dialog = true;
+        self.folder_list.folder_opening.awaits_the_dialog = true;
         transaction.show_file_dialog(request, State::apply_folder_dialog_answer);
     }
 
     pub(crate) fn apply_found_subfolders(&mut self, transaction: &mut Tx) -> bool {
-        let messages = self.folder_opening.inbox.take();
+        let messages = self.folder_list.folder_opening.inbox.take();
         let received_any = !messages.is_empty();
         for found in messages {
             self.finish_subfolder_scan(&found.parent, &found.scan, found.subfolders, transaction);
@@ -74,7 +74,7 @@ impl State {
         if scan.is_cancelled() {
             return;
         }
-        self.folder_opening.scans.forget(scan);
+        self.folder_list.folder_opening.scans.forget(scan);
         let found_any = !subfolders.is_empty();
         self.list_found_subfolders(parent, subfolders);
         if found_any && self.folder.shows_all {
@@ -94,7 +94,7 @@ impl State {
     }
 
     fn apply_folder_dialog_answer(&mut self, answer: FileDialogChoiceResult, transaction: &mut Tx) {
-        self.folder_opening.awaits_the_dialog = false;
+        self.folder_list.folder_opening.awaits_the_dialog = false;
         transaction.instant();
         match answer {
             Ok(Some(choice)) => {
@@ -210,9 +210,9 @@ impl State {
     }
 
     fn spawn_subfolder_scan(&mut self, parent: PathBuf) -> std::io::Result<()> {
-        let post = self.folder_opening.inbox.post();
-        let finder = self.folder_opening.find_subfolders.clone();
-        let scan = self.folder_opening.scans.start(&parent);
+        let post = self.folder_list.folder_opening.inbox.post();
+        let finder = self.folder_list.folder_opening.find_subfolders.clone();
+        let scan = self.folder_list.folder_opening.scans.start(&parent);
         let started_scan = scan.clone();
         let spawned = std::thread::Builder::new()
             .name("subfolder-scan".into())
@@ -226,7 +226,7 @@ impl State {
                 }
             });
         if spawned.is_err() {
-            self.folder_opening.scans.forget(&started_scan);
+            self.folder_list.folder_opening.scans.forget(&started_scan);
         }
         spawned.map(drop)
     }

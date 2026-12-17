@@ -95,12 +95,13 @@ impl RunningScans {
 impl State {
     pub(super) fn cancel_scans_of_unlisted_folders(&mut self) {
         let settings = &self.settings;
-        self.folder_opening
+        self.folder_list
+            .folder_opening
             .scans
             .keep_only(|parent| settings.lists_folder(parent));
     }
 
     pub(crate) fn is_scanning_subfolders_of(&self, folder: &Path) -> bool {
-        self.folder_opening.scans.include(folder)
+        self.folder_list.folder_opening.scans.include(folder)
     }
 }

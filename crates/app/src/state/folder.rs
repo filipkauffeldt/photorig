@@ -181,7 +181,7 @@ pub(super) fn describe_folder(path: &Path) -> Option<FolderRow> {
 
 impl State {
     pub(crate) fn open_folder(&mut self, path: &Path, transaction: &mut Tx) {
-        self.view_waiting_for_its_drive = None;
+        self.folder_list.view_waiting_for_its_drive = None;
         match self.folder.shows_all && path.is_dir() {
             true => self.join_all(path, transaction),
             false => self.view_only(path, transaction),
@@ -189,14 +189,14 @@ impl State {
     }
 
     pub(crate) fn view_only(&mut self, path: &Path, transaction: &mut Tx) {
-        self.view_waiting_for_its_drive = None;
+        self.folder_list.view_waiting_for_its_drive = None;
         if let Err(error) = self.try_open_folder(path, transaction) {
             self.report_problem("Cannot open folder", &error);
         }
     }
 
     pub(crate) fn open_view(&mut self, viewed: &ViewedFolders, transaction: &mut Tx) {
-        self.view_waiting_for_its_drive = None;
+        self.folder_list.view_waiting_for_its_drive = None;
         self.show_view(viewed, transaction);
     }
 
@@ -210,19 +210,19 @@ impl State {
         let Some(position) = self.position_in_sidebar(folder) else {
             return;
         };
-        let clicked = self.recent_folders[position].path.clone();
-        let out_of_reach = self.recent_folders[position].reach.notice();
+        let clicked = self.folder_list.recent_folders[position].path.clone();
+        let out_of_reach = self.folder_list.recent_folders[position].reach.notice();
         match (FolderClick::with(mods), out_of_reach) {
             (FolderClick::Range, _) => self.view_the_rows_from_the_anchor_to(position, transaction),
             (FolderClick::Toggle | FolderClick::Plain, Some(notice)) => {
                 self.show_notice(notice.to_owned());
             }
             (FolderClick::Toggle, None) => {
-                self.folder_anchor = Some(clicked.clone());
+                self.folder_list.folder_anchor = Some(clicked.clone());
                 self.add_or_remove_from_view(&clicked, transaction);
             }
             (FolderClick::Plain, None) => {
-                self.folder_anchor = Some(clicked.clone());
+                self.folder_list.folder_anchor = Some(clicked.clone());
                 self.view_only(&clicked, transaction);
             }
         }
@@ -233,13 +233,13 @@ impl State {
     }
 
     pub(crate) fn lists_the_all_row(&self) -> bool {
-        self.recent_folders.len() >= FEWEST_FOLDERS_FOR_ALL
+        self.folder_list.recent_folders.len() >= FEWEST_FOLDERS_FOR_ALL
     }
 
     pub(crate) fn photo_count_of_every_folder(&self) -> Option<usize> {
         match self.folder.shows_all {
             true => Some(self.photos.photo_count()),
-            false => (self.recent_folders.iter())
+            false => (self.folder_list.recent_folders.iter())
                 .map(|row| self.photo_count_of_row(row))
                 .sum(),
         }
@@ -280,10 +280,10 @@ impl State {
     }
 
     fn view_the_rows_from_the_anchor_to(&mut self, position: usize, transaction: &mut Tx) {
-        let anchor = (self.folder_anchor.as_deref())
+        let anchor = (self.folder_list.folder_anchor.as_deref())
             .and_then(|anchor| self.position_in_sidebar(anchor))
             .unwrap_or(position);
-        let rows = &self.recent_folders[anchor.min(position)..=anchor.max(position)];
+        let rows = &self.folder_list.recent_folders[anchor.min(position)..=anchor.max(position)];
         let available = rows.iter().filter(|row| !row.is_out_of_reach());
         let picked = FolderSet::of(available.map(|row| row.path.clone()));
         if picked.is_empty() {
@@ -293,7 +293,7 @@ impl State {
     }
 
     fn position_in_sidebar(&self, folder: &Path) -> Option<usize> {
-        (self.recent_folders.iter()).position(|row| same_folder(&row.path, folder))
+        (self.folder_list.recent_folders.iter()).position(|row| same_folder(&row.path, folder))
     }
 
     fn join_all(&mut self, path: &Path, transaction: &mut Tx) {
@@ -334,7 +334,7 @@ impl State {
     }
 
     pub(super) fn rows_in(&self, viewed: &ViewedFolders) -> Vec<FolderRow> {
-        (self.recent_folders.iter())
+        (self.folder_list.recent_folders.iter())
             .filter(|row| match viewed {
                 ViewedFolders::All => true,
                 ViewedFolders::These(set) => set.contains(&row.path),
@@ -356,21 +356,22 @@ impl State {
 
     pub(crate) fn refresh_recent_folders(&mut self) {
         let listed = self.rows_of_the_listed_folders();
-        self.recent_folders = nested_under_open_ancestors(listed);
+        self.folder_list.recent_folders = nested_under_open_ancestors(listed);
         self.cancel_scans_of_unlisted_folders();
     }
 
     pub(super) fn list_recent_folders_without_recounting(&mut self, newly_counted: Vec<FolderRow>) {
         self.remember_counts_of(&newly_counted);
-        let mut counted: HashMap<PathBuf, FolderRow> = std::mem::take(&mut self.recent_folders)
-            .into_iter()
-            .chain(newly_counted)
-            .map(|row| (row.path.clone(), row))
-            .collect();
+        let mut counted: HashMap<PathBuf, FolderRow> =
+            std::mem::take(&mut self.folder_list.recent_folders)
+                .into_iter()
+                .chain(newly_counted)
+                .map(|row| (row.path.clone(), row))
+                .collect();
         let listed = (self.settings.recent_folders.iter())
             .filter_map(|path| counted.remove(path))
             .collect();
-        self.recent_folders = nested_under_open_ancestors(listed);
+        self.folder_list.recent_folders = nested_under_open_ancestors(listed);
     }
 
     pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) -> bool {
@@ -383,7 +384,7 @@ impl State {
             return true;
         }
         let opened_a_stand_in = self.fall_back_to_the_most_recent_available_view(transaction);
-        self.view_waiting_for_its_drive = Some(wanted);
+        self.folder_list.view_waiting_for_its_drive = Some(wanted);
         opened_a_stand_in
     }
 
@@ -412,11 +413,11 @@ impl State {
     }
 
     pub(crate) fn listed_folder_count(&self) -> usize {
-        self.recent_folders.len()
+        self.folder_list.recent_folders.len()
     }
 
     pub(crate) fn close_all_folders(&mut self, transaction: &mut Tx) {
-        self.view_waiting_for_its_drive = None;
+        self.folder_list.view_waiting_for_its_drive = None;
         self.close_overlay();
         self.remember_and_save_the_folder_views();
         self.take_every_folder_off_the_list();
@@ -424,12 +425,12 @@ impl State {
     }
 
     fn take_every_folder_off_the_list(&mut self) {
-        let listed: Vec<PathBuf> = (self.recent_folders.iter())
+        let listed: Vec<PathBuf> = (self.folder_list.recent_folders.iter())
             .map(|row| row.path.clone())
             .collect();
         for folder in &listed {
             self.settings.forget_folder(folder);
-            self.session_readings.forget(folder);
+            self.folder_list.session_readings.forget(folder);
         }
         self.save_settings();
         self.refresh_recent_folders();
@@ -440,7 +441,7 @@ impl State {
     }
 
     pub(super) fn close_folders(&mut self, closed: &[PathBuf], transaction: &mut Tx) {
-        self.view_waiting_for_its_drive = None;
+        self.folder_list.view_waiting_for_its_drive = None;
         let is_closed = |folder: &Path| closed.iter().any(|gone| same_folder(gone, folder));
         let remaining: Vec<PathBuf> = (self.folder.members.iter())
             .filter(|member| !is_closed(member))
@@ -451,7 +452,7 @@ impl State {
         self.remember_view_of_the_open_folder();
         for folder in closed {
             self.settings.forget_folder(folder);
-            self.session_readings.forget(folder);
+            self.folder_list.session_readings.forget(folder);
         }
         self.save_the_folder_views();
         self.save_settings();
@@ -489,11 +490,11 @@ impl State {
     pub(super) fn can_open(&self, viewed: &ViewedFolders) -> bool {
         let listed: Vec<&FolderRow> = match viewed {
             ViewedFolders::All if !self.lists_the_all_row() => return false,
-            ViewedFolders::All => self.recent_folders.iter().collect(),
+            ViewedFolders::All => self.folder_list.recent_folders.iter().collect(),
             ViewedFolders::These(set) => {
                 let rows: Vec<&FolderRow> = (set.folders().iter())
                     .filter_map(|folder| self.position_in_sidebar(folder))
-                    .map(|position| &self.recent_folders[position])
+                    .map(|position| &self.folder_list.recent_folders[position])
                     .collect();
                 if rows.len() < set.folders().len() || set.is_empty() {
                     return false;
@@ -549,11 +550,11 @@ impl State {
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
-        self.open_folder_row_reveal = SidebarRowReveal::Now;
+        self.folder_list.open_folder_row_reveal = SidebarRowReveal::Now;
     }
 
     pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
-        let next = match self.open_folder_row_reveal {
+        let next = match self.folder_list.open_folder_row_reveal {
             SidebarRowReveal::Now => SidebarRowReveal::AgainOnceEveryCaptureFactIsRead,
             SidebarRowReveal::AgainOnceEveryCaptureFactIsRead
                 if self.photos.has_read_every_capture_fact() =>
@@ -562,7 +563,7 @@ impl State {
             }
             SidebarRowReveal::AgainOnceEveryCaptureFactIsRead | SidebarRowReveal::Done => return,
         };
-        self.open_folder_row_reveal = next;
+        self.folder_list.open_folder_row_reveal = next;
         if let Some(row) = self.sidebar_row_of_the_open_folder() {
             transaction.scroll_into_view_in(FOLDER_LIST, row);
         }
@@ -572,7 +573,8 @@ impl State {
         if self.folder.shows_all {
             return Some(ALL_FOLDERS_ROW.to_owned());
         }
-        let position = (self.recent_folders.iter()).position(|row| self.folder.holds(&row.path))?;
+        let position = (self.folder_list.recent_folders.iter())
+            .position(|row| self.folder.holds(&row.path))?;
         Some(folder_row_key(position))
     }
 
@@ -634,7 +636,8 @@ mod tests {
 
     fn state_between_its_two_reveals(facts_awaited: usize, marks_loaded: bool) -> State {
         let mut state = five_column_state(3);
-        state.open_folder_row_reveal = SidebarRowReveal::AgainOnceEveryCaptureFactIsRead;
+        state.folder_list.open_folder_row_reveal =
+            SidebarRowReveal::AgainOnceEveryCaptureFactIsRead;
         state
             .photos
             .stage_awaited_readings(facts_awaited, marks_loaded);
@@ -647,7 +650,10 @@ mod tests {
 
         state.reveal_the_open_folder_in_the_sidebar_once(&mut Tx::default());
 
-        assert_eq!(state.open_folder_row_reveal, SidebarRowReveal::Done);
+        assert_eq!(
+            state.folder_list.open_folder_row_reveal,
+            SidebarRowReveal::Done
+        );
     }
 
     #[test]
@@ -657,7 +663,7 @@ mod tests {
         state.reveal_the_open_folder_in_the_sidebar_once(&mut Tx::default());
 
         assert_eq!(
-            state.open_folder_row_reveal,
+            state.folder_list.open_folder_row_reveal,
             SidebarRowReveal::AgainOnceEveryCaptureFactIsRead
         );
     }

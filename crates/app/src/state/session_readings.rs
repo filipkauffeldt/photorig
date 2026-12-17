@@ -110,7 +110,7 @@ impl State {
         let mut photos_by_folder = self.move_readings_out_of_the_records();
         for folder in self.folder.members.clone() {
             let photos_by_file_name = photos_by_folder.remove(&folder).unwrap_or_default();
-            self.session_readings.keep(FolderReadings {
+            self.folder_list.session_readings.keep(FolderReadings {
                 folder,
                 read_at,
                 photos_by_file_name,
@@ -124,7 +124,12 @@ impl State {
         items: &[Item],
     ) -> KnownReadings {
         let readings: HashMap<PathBuf, FolderReadings> = (folders.iter())
-            .filter_map(|folder| Some((folder.clone(), self.session_readings.take(folder)?)))
+            .filter_map(|folder| {
+                Some((
+                    folder.clone(),
+                    self.folder_list.session_readings.take(folder)?,
+                ))
+            })
             .collect();
         match readings.is_empty() {
             true => KnownReadings::nothing(),

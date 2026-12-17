@@ -63,7 +63,7 @@ impl Harness {
 
     fn row_of(&self, folder: &TempDir) -> String {
         let wanted = canonical(folder.path());
-        let position = (self.state().recent_folders.iter())
+        let position = (self.state().folder_list.recent_folders.iter())
             .position(|row| row.path == wanted)
             .unwrap_or_else(|| panic!("{wanted:?} is not listed"));
         format!("folder{position}")
@@ -254,7 +254,7 @@ fn shift_click_views_the_run_of_rows_from_the_anchor_nested_rows_included() {
         state.open_folder(&export, transaction);
     });
     app.wait_for_the_capture_facts();
-    let names: Vec<String> = (app.state().recent_folders.iter())
+    let names: Vec<String> = (app.state().folder_list.recent_folders.iter())
         .map(|row| row.name.clone())
         .collect();
     let parent_name = crate::library::file_name(&canonical(parent.path()));
@@ -464,7 +464,7 @@ fn control_tab_treats_a_set_of_folders_as_one_entry() {
         app.viewed(),
         canonical_paths(&[&shoots.aik, &shoots.degerfors])
     );
-    let first_card = &app.state().folder_switcher.cards[0];
+    let first_card = &app.state().folder_list.folder_switcher.cards[0];
     assert_eq!(
         first_card.folders,
         ViewedFolders::one(&canonical(shoots.hammarby.path()))
@@ -536,7 +536,7 @@ impl Harness {
 
     fn keeps_all_three_folders_in_view(&self) -> bool {
         matches!(self.state().overlay, Overlay::None)
-            && self.state().recent_folders.len() == 3
+            && self.state().folder_list.recent_folders.len() == 3
             && self.state().folder.shows_all
             && self.state().photos.image_count() == 5
     }
@@ -573,7 +573,7 @@ fn confirming_close_all_empties_the_list_and_leaves_the_folders_on_disk() {
     app.settle();
 
     assert!(matches!(app.state().overlay, Overlay::None));
-    assert!(app.state().recent_folders.is_empty());
+    assert!(app.state().folder_list.recent_folders.is_empty());
     assert_eq!(app.state().photos.image_count(), 0);
     assert!(!app.shows("folder-all"));
     assert!(shoots.aik.path().join("_DSC0001.jpg").is_file());
@@ -590,7 +590,7 @@ fn command_w_on_all_asks_before_closing_every_folder() {
     app.click("confirm-close-all");
     app.settle();
 
-    assert!(app.state().recent_folders.is_empty());
+    assert!(app.state().folder_list.recent_folders.is_empty());
     assert_eq!(app.state().photos.image_count(), 0);
 }
 
@@ -644,7 +644,7 @@ fn command_w_closes_every_folder_in_the_view_and_opens_the_one_viewed_before() {
     app.wait_for_the_capture_facts();
 
     assert_eq!(app.viewed(), canonical_paths(&[&shoots.hammarby]));
-    let listed: Vec<PathBuf> = (app.state().recent_folders.iter())
+    let listed: Vec<PathBuf> = (app.state().folder_list.recent_folders.iter())
         .map(|row| row.path.clone())
         .collect();
     assert_eq!(listed, [canonical(shoots.hammarby.path())]);

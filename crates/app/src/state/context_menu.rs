@@ -71,7 +71,7 @@ impl State {
     fn take_folder_menu_target(&mut self) -> Option<FolderRow> {
         let position = self.row_of_the_folder_menu()?;
         self.folder_menu = None;
-        self.recent_folders.get(position).cloned()
+        self.folder_list.recent_folders.get(position).cloned()
     }
 
     fn row_of_the_folder_menu(&self) -> Option<usize> {
@@ -99,7 +99,8 @@ impl State {
 
     pub(crate) fn folders_removed_with_the_subfolders_of_the_menu_target(&self) -> Option<usize> {
         let position = self.row_of_the_folder_menu()?;
-        let removed = folder_with_those_nested_under_it(&self.recent_folders, position).len();
+        let removed =
+            folder_with_those_nested_under_it(&self.folder_list.recent_folders, position).len();
         (removed > 1).then_some(removed)
     }
 
@@ -109,7 +110,7 @@ impl State {
         };
         self.folder_menu = None;
         let removed: Vec<PathBuf> =
-            folder_with_those_nested_under_it(&self.recent_folders, position)
+            folder_with_those_nested_under_it(&self.folder_list.recent_folders, position)
                 .iter()
                 .map(|row| row.path.clone())
                 .collect();
@@ -144,6 +145,6 @@ mod tests {
             state.settings.recent_folders,
             [folders[0].clone(), folders[2].clone()]
         );
-        assert_eq!(state.recent_folders.len(), 2);
+        assert_eq!(state.folder_list.recent_folders.len(), 2);
     }
 }

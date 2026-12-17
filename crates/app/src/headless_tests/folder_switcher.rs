@@ -107,13 +107,13 @@ impl Harness {
     }
 
     fn switcher_cards(&self) -> Vec<ViewedFolders> {
-        (self.state().folder_switcher.cards.iter())
+        (self.state().folder_list.folder_switcher.cards.iter())
             .map(|card| card.folders.clone())
             .collect()
     }
 
     fn selected_card(&self) -> ViewedFolders {
-        let switcher = &self.state().folder_switcher;
+        let switcher = &self.state().folder_list.folder_switcher;
         switcher.cards[switcher.selected].folders.clone()
     }
 
@@ -123,6 +123,7 @@ impl Harness {
 
     fn switcher_folders(&self) -> Vec<PathBuf> {
         self.state()
+            .folder_list
             .folder_switcher
             .cards
             .iter()
@@ -150,7 +151,7 @@ fn control_tab_shows_the_folders_most_recently_opened_first_with_the_previous_on
         app.switcher_folders(),
         canonical_paths(&[&folders.c, &folders.b, &folders.a])
     );
-    assert_eq!(app.state().folder_switcher.selected, 1);
+    assert_eq!(app.state().folder_list.folder_switcher.selected, 1);
     assert!(app.shows("switch-folder2") && !app.shows("switch-folder3"));
     assert!(app.shows_open(&folders.c));
 }
@@ -200,7 +201,7 @@ fn tab_and_shift_tab_walk_the_cards_and_wrap_around() {
 
     let selected_after = |app: &mut Harness, mods: Mods| {
         app.key_with(Key::Tab, mods);
-        app.state().folder_switcher.selected
+        app.state().folder_list.folder_switcher.selected
     };
 
     assert_eq!(selected_after(&mut app, control()), 2);
@@ -260,11 +261,11 @@ fn clicking_a_card_opens_its_folder() {
 #[test]
 fn switching_leaves_the_sidebar_list_in_its_order() {
     let (_folders, mut app) = opened_a_then_b_then_c();
-    let listed_before = app.state().recent_folders.clone();
+    let listed_before = app.state().folder_list.recent_folders.clone();
 
     app.tap_control_tab();
 
-    assert_eq!(app.state().recent_folders, listed_before);
+    assert_eq!(app.state().folder_list.recent_folders, listed_before);
 }
 
 #[test]
@@ -362,7 +363,7 @@ fn control_tab_reaches_every_card_and_all_of_them_stay_inside_the_panel() {
 
     let most_recent_first: Vec<&TempDir> = folders.iter().rev().collect();
     assert_eq!(app.switcher_folders(), canonical_paths(&most_recent_first));
-    assert_eq!(app.state().folder_switcher.selected, 9);
+    assert_eq!(app.state().folder_list.folder_switcher.selected, 9);
     let [panel_left, _, panel_width, _] = rect_of(&app, "folder-switcher");
     let [card_left, _, card_width, _] = rect_of(&app, "switch-folder9");
     assert!(card_left >= panel_left && card_left + card_width <= panel_left + panel_width);
@@ -564,7 +565,12 @@ fn shows_its_photos(card: &SwitcherCard) -> bool {
 }
 
 fn every_card_shows_its_photos(state: &State) -> bool {
-    state.folder_switcher.cards.iter().all(shows_its_photos)
+    state
+        .folder_list
+        .folder_switcher
+        .cards
+        .iter()
+        .all(shows_its_photos)
 }
 
 #[test]
@@ -748,7 +754,7 @@ fn folders_pushed_out_of_the_switcher_stay_open_in_the_sidebar() {
     app.control_tab();
 
     assert!(!app.switcher_cards().contains(&one(&folders[0])));
-    assert!(app.state().recent_folders.len() >= 7);
+    assert!(app.state().folder_list.recent_folders.len() >= 7);
 }
 
 #[test]
@@ -789,9 +795,9 @@ fn the_open_views_card_counts_toward_the_limit() {
 
     assert!(
         app.state()
-            .is_the_open_view(&app.state().folder_switcher.cards[0])
+            .is_the_open_view(&app.state().folder_list.folder_switcher.cards[0])
     );
-    assert_eq!(app.state().folder_switcher.cards.len(), 5);
+    assert_eq!(app.state().folder_list.folder_switcher.cards.len(), 5);
 }
 
 #[test]
@@ -800,7 +806,7 @@ fn removing_a_card_lets_the_next_older_view_in_the_next_time_the_switcher_opens(
     app.control_tab();
 
     app.remove_card(1);
-    assert_eq!(app.state().folder_switcher.cards.len(), 4);
+    assert_eq!(app.state().folder_list.folder_switcher.cards.len(), 4);
     app.press(Key::Escape);
     app.control_tab();
 
@@ -833,7 +839,7 @@ fn the_switcher_limit_survives_a_restart() {
         restarted.state().settings.general.folders_in_switcher,
         limit(3)
     );
-    assert_eq!(restarted.state().folder_switcher.cards.len(), 3);
+    assert_eq!(restarted.state().folder_list.folder_switcher.cards.len(), 3);
     drop(folders);
 }
 
@@ -856,7 +862,7 @@ fn a_settings_file_without_the_limit_loads_with_five() {
     restarted.wait_for_the_capture_facts();
     restarted.control_tab();
 
-    assert_eq!(restarted.state().folder_switcher.cards.len(), 5);
+    assert_eq!(restarted.state().folder_list.folder_switcher.cards.len(), 5);
     drop(folders);
 }
 
@@ -877,12 +883,12 @@ fn window_rect(app: &Harness) -> [f32; 4] {
 
 fn every_card_is_inside_the_window(app: &Harness) -> bool {
     let window = window_rect(app);
-    (0..app.state().folder_switcher.cards.len())
+    (0..app.state().folder_list.folder_switcher.cards.len())
         .all(|position| inside(rect_of(app, &format!("switch-folder{position}")), window))
 }
 
 fn rows_of_cards(app: &Harness) -> usize {
-    let mut tops: Vec<i32> = (0..app.state().folder_switcher.cards.len())
+    let mut tops: Vec<i32> = (0..app.state().folder_list.folder_switcher.cards.len())
         .map(|position| rect_of(app, &format!("switch-folder{position}"))[1].round() as i32)
         .collect();
     tops.dedup();
@@ -949,7 +955,7 @@ fn the_selection_ring_and_the_remove_cross_stay_inside_the_window_of_the_edge_ca
     app.control_shift_tab();
     app.control_shift_tab();
 
-    let selected = app.state().folder_switcher.selected;
+    let selected = app.state().folder_list.folder_switcher.selected;
 
     assert_eq!(selected, 9);
     assert!(inside(
@@ -1041,7 +1047,7 @@ fn the_settings_preview_shows_the_views_the_switcher_would_show_in_the_same_orde
     assert_eq!(in_the_preview, app.switcher_cards());
     assert!(
         app.state()
-            .is_the_open_view(&app.state().folder_switcher.cards[0])
+            .is_the_open_view(&app.state().folder_list.folder_switcher.cards[0])
     );
 }
 

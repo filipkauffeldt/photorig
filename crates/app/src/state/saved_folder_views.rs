@@ -54,7 +54,7 @@ impl State {
         if self.folder_views_path().is_none() || self.listed_open_folders().is_none() {
             return;
         }
-        match self.saving_folder_views.turn_at(now) {
+        match self.folder_list.saving_folder_views.turn_at(now) {
             SavingTurn::WaitFor(wait) => self.wake_when_the_wait_is_over(wait, transaction),
             SavingTurn::Due => self.save_the_open_folder_view_if_it_changed(now),
         }
@@ -69,7 +69,10 @@ impl State {
         if self.folder_views_path().is_none() {
             return;
         }
-        let views = self.folder_memory.views_least_recently_used_first();
+        let views = self
+            .folder_list
+            .folder_memory
+            .views_least_recently_used_first();
         let file = FolderViewsFile::new(views.iter().map(saved_view_of).collect());
         let written = file
             .to_toml()
@@ -90,15 +93,15 @@ impl State {
     }
 
     fn wake_when_the_wait_is_over(&mut self, wait: Duration, transaction: &mut Tx) {
-        if self.saving_folder_views.wake_is_pending {
+        if self.folder_list.saving_folder_views.wake_is_pending {
             return;
         }
-        self.saving_folder_views.wake_is_pending = true;
+        self.folder_list.saving_folder_views.wake_is_pending = true;
         transaction.wake_after(wait);
     }
 
     fn save_the_open_folder_view_if_it_changed(&mut self, now: f64) {
-        self.saving_folder_views = SavingSchedule {
+        self.folder_list.saving_folder_views = SavingSchedule {
             last_checked_at: Some(now),
             wake_is_pending: false,
         };
@@ -109,7 +112,7 @@ impl State {
 
     fn remember_the_folder_views_of(&mut self, file: FolderViewsFile) {
         let views = file.folders.into_iter().map(restored_view_of).collect();
-        self.folder_memory = FolderMemory::restored(views);
+        self.folder_list.folder_memory = FolderMemory::restored(views);
     }
 }
 

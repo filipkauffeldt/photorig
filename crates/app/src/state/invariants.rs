@@ -24,11 +24,12 @@ impl State {
             return;
         }
         debug_assert!(
-            !self.folder_switcher.cards.is_empty(),
+            !self.folder_list.folder_switcher.cards.is_empty(),
             "the folder switcher always offers at least one view"
         );
         debug_assert!(
-            self.folder_switcher.selected < self.folder_switcher.cards.len(),
+            self.folder_list.folder_switcher.selected
+                < self.folder_list.folder_switcher.cards.len(),
             "the folder switcher highlights one of its cards"
         );
     }
@@ -124,7 +125,8 @@ mod tests {
         state.view_only(first.path(), &mut Tx::default());
         state.view_only(second.path(), &mut Tx::default());
         state.open_folder_switcher(SwitcherStep::Forward, &mut Tx::default());
-        state.folder_switcher.selected = state.folder_switcher.cards.len() + 1;
+        state.folder_list.folder_switcher.selected =
+            state.folder_list.folder_switcher.cards.len() + 1;
 
         state.check_invariants();
     }

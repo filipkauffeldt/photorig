@@ -71,14 +71,14 @@ impl FolderRow {
 impl State {
     pub(crate) fn nested_name_of_the_open_folder(&self) -> Option<String> {
         let path = self.folder.path.as_deref()?;
-        let open = with_their_names(&self.recent_folders);
+        let open = with_their_names(&self.folder_list.recent_folders);
         let nesting = nesting_below(&open_ancestors(&NamesFromTheRoot::of(path), &open))?;
         Some(nesting.name_with_parent(&self.folder.name))
     }
 
     pub(crate) fn folders_above_the_open_folder(&self) -> Vec<Crumb> {
         match self.folder.path.as_deref() {
-            Some(path) => crumbs_above(path, &self.recent_folders),
+            Some(path) => crumbs_above(path, &self.folder_list.recent_folders),
             None => Vec::new(),
         }
     }

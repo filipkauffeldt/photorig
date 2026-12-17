@@ -197,11 +197,14 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.ingest.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
     state.uploads.connect_waker(waker.clone());
-    state.folder_opening.wake_through(waker.clone());
-    state.folder_counts.wake_through(waker.clone());
+    state.folder_list.folder_opening.wake_through(waker.clone());
+    state.folder_list.folder_counts.wake_through(waker.clone());
     state.refresh.wake_through(waker.clone());
     state.away_check.wake_through(waker.clone());
-    state.folder_presence.wake_through(waker.clone());
+    state
+        .folder_list
+        .folder_presence
+        .wake_through(waker.clone());
     state.updates.wake_through(waker.clone());
     state.waker = Some(waker);
 }

@@ -75,7 +75,7 @@ impl State {
         let Some(view) = self.view_worth_remembering() else {
             return false;
         };
-        let is_news = self.folder_memory.view_of(&view.folders) != Some(&view);
+        let is_news = self.folder_list.folder_memory.view_of(&view.folders) != Some(&view);
         if is_news {
             self.keep_in_memory(view);
         }
@@ -93,11 +93,11 @@ impl State {
     }
 
     fn keep_in_memory(&mut self, view: RememberedView) {
-        self.folder_memory.keep(view);
+        self.folder_list.folder_memory.keep(view);
     }
 
     pub(super) fn carry_the_view_over_to(&mut self, folders: &ViewedFolders) {
-        if self.folder_memory.view_of(folders).is_some() {
+        if self.folder_list.folder_memory.view_of(folders).is_some() {
             return;
         }
         self.keep_in_memory(self.view_as_shown(folders.clone()));
@@ -132,7 +132,7 @@ impl State {
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {
         let folders = self.folder.viewed()?;
-        self.folder_memory.view_of(&folders).cloned()
+        self.folder_list.folder_memory.view_of(&folders).cloned()
     }
 
     fn view_of_the_open_folder(&self, folders: ViewedFolders) -> RememberedView {

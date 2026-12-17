@@ -158,8 +158,8 @@ fn folder_section(state: &State) -> Vec<El> {
 
 fn recent_folder_list(state: &State) -> Option<El> {
     let all = state.lists_the_all_row().then(|| all_folders_row(state));
-    let row_count = state.recent_folders.len() + usize::from(all.is_some());
-    let rows = (state.recent_folders.iter())
+    let row_count = state.folder_list.recent_folders.len() + usize::from(all.is_some());
+    let rows = (state.folder_list.recent_folders.iter())
         .enumerate()
         .map(|(position, folder)| recent_folder_row(state, position, folder));
     let list = col()
@@ -173,7 +173,7 @@ fn recent_folder_list(state: &State) -> Option<El> {
         })
         .children(all)
         .children(rows);
-    (!state.recent_folders.is_empty()).then_some(list)
+    (!state.folder_list.recent_folders.is_empty()).then_some(list)
 }
 
 fn height_of_rows(row_count: usize) -> f32 {
@@ -255,7 +255,7 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     });
     indented_under_its_parent(
         highlighted(entry, is_current),
-        &state.recent_folders,
+        &state.folder_list.recent_folders,
         position,
     )
 }

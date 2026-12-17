@@ -206,18 +206,19 @@ impl State {
     pub(super) fn rows_of_the_listed_folders(&mut self) -> Vec<FolderRow> {
         let counts_inline = self.loader.decodes_inline();
         (self.settings.recent_folders.iter())
-            .map(|listed| self.folder_counts.row_of(listed, counts_inline))
+            .map(|listed| self.folder_list.folder_counts.row_of(listed, counts_inline))
             .collect()
     }
 
     pub(super) fn remember_counts_of(&mut self, rows: &[FolderRow]) {
-        self.folder_counts.remember_counted_rows(rows);
+        self.folder_list.folder_counts.remember_counted_rows(rows);
     }
 
     pub(crate) fn apply_arrived_folder_counts(&mut self) -> bool {
-        let arrived = self.folder_counts.take_arrived_counts();
+        let arrived = self.folder_list.folder_counts.take_arrived_counts();
         for (folder, photo_count) in &arrived {
-            let listed = (self.recent_folders.iter_mut()).filter(|row| row.path == *folder);
+            let listed =
+                (self.folder_list.recent_folders.iter_mut()).filter(|row| row.path == *folder);
             for row in listed {
                 show_the_count_or_that_it_cannot_be_read(row, *photo_count);
             }

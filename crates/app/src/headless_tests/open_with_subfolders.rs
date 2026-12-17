@@ -114,12 +114,13 @@ impl Harness {
         self.command_key('o');
         self.answer_folder_dialog(Some(folder), true);
         self.wait_until("the subfolders", |state| {
-            state.recent_folders.len() == expected_rows
+            state.folder_list.recent_folders.len() == expected_rows
         });
     }
 
     fn listed(&self) -> Vec<(String, usize)> {
         self.state()
+            .folder_list
             .recent_folders
             .iter()
             .map(|row| {
@@ -149,6 +150,7 @@ impl Harness {
         let (ended, ends) = mpsc::channel();
         self.runtime.update(move |state, _| {
             state
+                .folder_list
                 .folder_opening
                 .find_subfolders_with(move |parent, cancellation| {
                     drop(gate.lock());
@@ -385,7 +387,9 @@ fn every_way_of_opening_a_folder_asks_with_the_same_dialog() {
         assert!(app.has_folder_dialog());
         app.answer_folder_dialog(Some(&tree.path(PARENT)), true);
 
-        app.wait_until("the subfolders", |state| state.recent_folders.len() == 4);
+        app.wait_until("the subfolders", |state| {
+            state.folder_list.recent_folders.len() == 4
+        });
     }
 }
 
@@ -715,7 +719,9 @@ fn with_the_box_ticked_the_subfolders_of_every_chosen_folder_are_listed() {
 
     app.command_key('o');
     app.answer_folder_dialog_with(&[&tree.path("Day 1"), &tree.path("Day 2")], true);
-    app.wait_until("the subfolders", |state| state.recent_folders.len() == 4);
+    app.wait_until("the subfolders", |state| {
+        state.folder_list.recent_folders.len() == 4
+    });
 
     assert_eq!(
         app.listed(),
@@ -782,7 +788,9 @@ fn a_folder_that_cannot_open_still_lets_the_others_list_their_subfolders() {
 
     app.command_key('o');
     app.answer_folder_dialog_with(&[&missing, &tree.path("Day 1"), &tree.path("Day 2")], true);
-    app.wait_until("the subfolders", |state| state.recent_folders.len() == 4);
+    app.wait_until("the subfolders", |state| {
+        state.folder_list.recent_folders.len() == 4
+    });
 
     assert_eq!(
         app.listed(),
@@ -809,7 +817,7 @@ fn while_viewing_all_folders_the_chosen_folders_join_the_view() {
     app.wait_a_moment();
 
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().recent_folders.len(), 4);
+    assert_eq!(app.state().folder_list.recent_folders.len(), 4);
     assert_eq!(app.state().photos.image_count(), 5);
 }
 
@@ -880,7 +888,7 @@ fn while_viewing_all_folders_one_that_cannot_open_is_reported_and_the_rest_join(
     app.wait_a_moment();
 
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().recent_folders.len(), 4);
+    assert_eq!(app.state().folder_list.recent_folders.len(), 4);
     assert_eq!(app.state().photos.image_count(), 5);
     assert_eq!(app.toast_message(), Some("Cannot open folder".to_owned()));
 }
