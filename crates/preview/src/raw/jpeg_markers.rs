@@ -7,7 +7,7 @@ const END_OF_IMAGE: u8 = 0xD9;
 const START_OF_SCAN: u8 = 0xDA;
 const APP1: u8 = 0xE1;
 const EXIF_SIGNATURE: &[u8; 6] = b"Exif\0\0";
-// ITU-T T.81 Annex B: segments are marker and self-including length; SOF0–2 frames carry precision, height, width.
+// ITU-T T.81 Annex B: a segment length counts itself; SOF0–2 carry precision, height, width.
 const SEGMENT_HEADER_BYTES: u64 = 4;
 const MARKER_BYTES: u64 = 2;
 const FIRST_SOF_MARKER: u8 = 0xC0;

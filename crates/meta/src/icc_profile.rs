@@ -47,13 +47,13 @@ const XYZ_TYPE: &[u8] = b"XYZ ";
 const XYZ_NUMBER_OFFSET: usize = 8;
 const S15_FIXED16_BYTES: usize = 4;
 const S15_FIXED16_SCALE: f64 = 65536.0;
-// ICC.1:2010 curveType: u32 entry count at byte 8, u16 entries from 12; u8Fixed8 gamma has 8 fraction bits.
+// ICC.1:2010 curveType: an entry count, then u16 entries; a single entry is a u8Fixed8 gamma.
 const CURVE_COUNT_OFFSET: usize = 8;
 const CURVE_ENTRIES_OFFSET: usize = 12;
 const CURVE_ENTRY_BYTES: usize = 2;
 const U8_FIXED8_SCALE: f64 = 256.0;
 const CURVE_ENTRY_NORMALIZATION: f64 = 65535.0;
-// ICC.1:2010 parametricCurveType: function type at byte 8, params at 12; types 0–4 take 1, 3, 4, 5, 7 values; 1, 2, 3 are CIE 122-1966, IEC 61966-3, sRGB.
+// ICC.1:2010 parametricCurveType: the function type picks the formula and its parameter count.
 const PARAMETRIC_FUNCTION_OFFSET: usize = 8;
 const PARAMETRIC_PARAMETERS_OFFSET: usize = 12;
 const PARAMETER_COUNTS: [usize; 5] = [1, 3, 4, 5, 7];

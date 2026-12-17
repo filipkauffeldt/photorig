@@ -3,7 +3,7 @@ use super::{Directories, ExifDirectory, olympus, tag};
 use crate::Result;
 use crate::tiff::{Source, none_if_damaged};
 
-// CIPA DC-008: ColorSpace 1 is sRGB, 0xFFFF uncalibrated; InteroperabilityIndex R98 sRGB, R03 Adobe RGB.
+// CIPA DC-008: ColorSpace values, and InteroperabilityIndex R98 (sRGB) and R03 (Adobe RGB).
 const EXIF_SRGB: u32 = 1;
 const EXIF_UNCALIBRATED: u32 = 0xFFFF;
 const OPTION_FILE_ADOBE_RGB: &str = "R03";

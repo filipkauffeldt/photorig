@@ -9,7 +9,7 @@ const ENTRY_BYTES: usize = 12;
 const INLINE_VALUE_BYTES: usize = 4;
 const UPRIGHT_ORIENTATION: u16 = 1;
 const Y_CB_CR_POSITIONING_CENTERED: u16 = 1;
-// CIPA DC-008: ExifVersion 2.31, YCbCr components, sRGB/uncalibrated, R03 Adobe RGB, version 1.00, ISO speed, GPS 2.3.0.0.
+// CIPA DC-008 tag values; R03 is the index of an Adobe RGB file.
 const EXIF_VERSION: &[u8] = b"0231";
 const COMPONENTS_CONFIGURATION_Y_CB_CR: [u8; 4] = [1, 2, 3, 0];
 const SRGB_COLOR_SPACE: u16 = 1;

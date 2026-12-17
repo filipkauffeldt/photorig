@@ -474,8 +474,8 @@ pub fn parse_datasets(block: &[u8]) -> Result<Vec<(u8, u8, Vec<u8>)>> {
     Ok(datasets)
 }
 
-fn padded_to_even(length: usize) -> usize {
-    length + length % 2
+fn padding_to_even(length: usize) -> usize {
+    length % 2
 }
 
 pub fn encode_irb(resources: &[ImageResource]) -> Vec<u8> {
@@ -485,14 +485,12 @@ pub fn encode_irb(resources: &[ImageResource]) -> Vec<u8> {
         block.extend_from_slice(&resource.id.to_be_bytes());
         block.push(resource.name.len() as u8);
         block.extend_from_slice(&resource.name);
-        let name_field_bytes = 1 + resource.name.len();
-        let padded_name_field_bytes = padded_to_even(name_field_bytes);
-        block.resize(block.len() + padded_name_field_bytes - name_field_bytes, 0);
+        let name_padding = padding_to_even(1 + resource.name.len());
+        block.resize(block.len() + name_padding, 0);
         block.extend_from_slice(&(resource.data.len() as u32).to_be_bytes());
         block.extend_from_slice(&resource.data);
-        let data_field_bytes = resource.data.len();
-        let padded_data_field_bytes = padded_to_even(data_field_bytes);
-        block.resize(block.len() + padded_data_field_bytes - data_field_bytes, 0);
+        let data_padding = padding_to_even(resource.data.len());
+        block.resize(block.len() + data_padding, 0);
     }
     debug_assert!(block.len() % 2 == 0);
     block
@@ -524,23 +522,19 @@ pub fn parse_irb(resources: &[u8]) -> Result<Vec<ImageResource>> {
             .unwrap_or_default()
             .to_vec();
         cursor += name_length as usize;
-        let name_field_bytes = 1 + name_length as usize;
-        let padded_name_field_bytes = padded_to_even(name_field_bytes);
-        cursor += padded_name_field_bytes - name_field_bytes;
+        cursor += padding_to_even(1 + name_length as usize);
         let Some(size_bytes) = resources.get(cursor..cursor + RESOURCE_SIZE_BYTES) else {
             return Err(MetaError::jpeg_corrupt("truncated resource size"));
         };
         let size = u32::from_be_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]]);
         cursor += RESOURCE_SIZE_BYTES;
-        let data_field_bytes = size as usize;
-        let padded_data_field_bytes = padded_to_even(data_field_bytes);
-        let data_end = cursor + data_field_bytes;
+        let data_end = cursor + size as usize;
         let data = resources
             .get(cursor..data_end)
             .ok_or_else(|| MetaError::jpeg_corrupt("truncated resource data"))?
             .to_vec();
         parsed.push(ImageResource { id, name, data });
-        cursor = data_end + padded_data_field_bytes - data_field_bytes;
+        cursor = data_end + padding_to_even(size as usize);
     }
     Ok(parsed)
 }

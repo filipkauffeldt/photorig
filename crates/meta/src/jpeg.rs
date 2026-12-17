@@ -8,7 +8,7 @@ use crate::iim::{ImageResource, PHOTOSHOP_SIGNATURE};
 use crate::xmp::{parse_xmp, serialize_packet};
 
 pub const XMP_APP1_SIGNATURE: &[u8] = b"http://ns.adobe.com/xap/1.0/\x00";
-// ITU-T T.81 Annex B: 0xFF-prefixed marker codes; lengths count themselves; TEM and RST0–7 have none.
+// ITU-T T.81 Annex B: marker codes; a segment length counts itself, TEM and RST0–7 have none.
 pub(crate) const MARKER_PREFIX: u8 = 0xff;
 const SOI_MARKER: u8 = 0xd8;
 pub(crate) const EOI_MARKER: u8 = 0xd9;
