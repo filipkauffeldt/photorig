@@ -31,19 +31,13 @@ pub(crate) fn typing_stop(key: &str, field: El) -> El {
 
 pub(crate) fn switch_stop<Toggle>(key: &str, switch: Switch, toggle: Toggle) -> El
 where
-    Toggle: Fn(&mut State, &mut Tx) + Clone + 'static,
+    Toggle: Fn(&mut State, &mut Tx) + 'static,
 {
-    let shown = switch
-        .on_toggle_tx(toggle.clone())
-        .build(switch_kit())
-        .focusable(false);
-    ringed(el())
+    switch
         .key(key)
-        .radius(size::SWITCH_RADIUS)
-        .focusable(true)
+        .on_toggle_tx(toggle)
+        .build(switch_kit())
         .keyboard_focus_only()
-        .on_press(move |state: &mut State, transaction: &mut Tx| toggle(state, transaction))
-        .child(shown)
 }
 
 pub(crate) fn segment_stops<Pick>(
