@@ -42,18 +42,20 @@ pub(super) fn group_title(name: &'static str) -> El {
         .child(text(name).font(type_::SECONDARY).color(colors().dim))
 }
 
-pub(super) fn if_exists_row(state: &State, slot: DraftSlot) -> El {
+pub(super) fn if_exists_row(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
     let selected = IF_EXISTS
         .iter()
-        .position(|&choice| choice == state.send_draft(slot).if_exists);
+        .position(|&choice| choice == draft.if_exists);
     let labels = ["Replace", "Skip", "Rename"];
     let control = SegmentedControl::new(&labels, selected)
         .label("If the file exists")
         .fit();
     let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
         transaction.instant();
-        if let Some(&choice) = IF_EXISTS.get(picked) {
-            state.send_draft_mut(slot).if_exists = choice;
+        if let Some(&choice) = IF_EXISTS.get(picked)
+            && let Some(draft) = state.send_draft_mut(slot)
+        {
+            draft.if_exists = choice;
         }
     };
     let control = segment_stops(control, "send-if-exists", labels.len(), pick)
@@ -62,8 +64,7 @@ pub(super) fn if_exists_row(state: &State, slot: DraftSlot) -> El {
     labelled_row("If it exists", control)
 }
 
-pub(super) fn transmit_rows(state: &State, slot: DraftSlot) -> Vec<El> {
-    let draft = state.send_draft(slot);
+pub(super) fn transmit_rows(draft: &SendOptionsDraft, slot: DraftSlot) -> Vec<El> {
     let mut rows = vec![labelled_row("Send as", transmit_choice(draft, slot))];
     if draft.transmit == Transmit::SavedAsJpeg {
         rows.push(labelled_row("Quality", quality_slider(draft, slot)));
@@ -83,8 +84,7 @@ pub(super) fn transmit_rows(state: &State, slot: DraftSlot) -> Vec<El> {
     rows
 }
 
-pub(super) fn operations_rows(state: &State, slot: DraftSlot) -> Vec<El> {
-    let draft = state.send_draft(slot);
+pub(super) fn operations_rows(draft: &SendOptionsDraft, slot: DraftSlot) -> Vec<El> {
     let mut rows = Vec::new();
     if draft.transmit == Transmit::SavedAsJpeg {
         rows.push(labelled_row(
@@ -117,8 +117,10 @@ fn transmit_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         .fit();
     let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
         transaction.instant();
-        if let Some(&choice) = TRANSMITS.get(picked) {
-            state.send_draft_mut(slot).transmit = choice;
+        if let Some(&choice) = TRANSMITS.get(picked)
+            && let Some(draft) = state.send_draft_mut(slot)
+        {
+            draft.transmit = choice;
         }
     };
     segment_stops(control, "send-transmit", labels.len(), pick)
@@ -136,8 +138,10 @@ fn paired_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         .fit();
     let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
         transaction.instant();
-        if let Some(&choice) = PAIRED_FILES.get(picked) {
-            state.send_draft_mut(slot).paired_files = choice;
+        if let Some(&choice) = PAIRED_FILES.get(picked)
+            && let Some(draft) = state.send_draft_mut(slot)
+        {
+            draft.paired_files = choice;
         }
     };
     segment_stops(control, "send-paired", labels.len(), pick)
@@ -156,7 +160,9 @@ fn quality_slider(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         .value_text(draft.jpeg_quality.to_string())
         .on_change_tx(move |state: &mut State, quality, _, transaction: &mut Tx| {
             transaction.instant();
-            state.send_draft_mut(slot).set_quality(quality);
+            if let Some(draft) = state.send_draft_mut(slot) {
+                draft.set_quality(quality);
+            }
         })
         .build(kit());
     row()
@@ -187,7 +193,11 @@ fn size_limit_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             .decimals(1)
             .suffix("MB")
             .width(Some(size::LIMIT_FIELD))
-            .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).size_limit)
+            .on_edit_opt(move |state: &mut State| {
+                state
+                    .send_draft_mut(slot)
+                    .map(|draft| &mut draft.size_limit)
+            })
             .build(kit());
         typing_stop("send-limit", input)
     });
@@ -225,7 +235,11 @@ fn template_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         move |state: &mut State, transaction: &mut Tx| {
             state.choose_send_template(slot, transaction)
         },
-        move |state: &mut State| state.send_draft_mut(slot).clear_template(),
+        move |state: &mut State| {
+            if let Some(draft) = state.send_draft_mut(slot) {
+                draft.clear_template();
+            }
+        },
     )
 }
 
@@ -245,7 +259,11 @@ fn log_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         move |state: &mut State, transaction: &mut Tx| {
             state.choose_send_log_folder(slot, transaction)
         },
-        move |state: &mut State| state.send_draft_mut(slot).clear_log_folder(),
+        move |state: &mut State| {
+            if let Some(draft) = state.send_draft_mut(slot) {
+                draft.clear_log_folder();
+            }
+        },
     )
 }
 
@@ -305,7 +323,9 @@ fn rename_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
         .label("Rename template")
         .placeholder("{filenamebase}")
         .width(None)
-        .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).rename)
+        .on_edit_opt(move |state: &mut State| {
+            state.send_draft_mut(slot).map(|draft| &mut draft.rename)
+        })
         .build(kit());
     let name = typing_stop("send-rename", input).grow(1.0).min_w(0.0);
     let next = draft.names_with_a_sequence().then(|| {
@@ -315,7 +335,11 @@ fn rename_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             .min(0.0)
             .max(999_999.0)
             .width(Some(size::SEQUENCE_FIELD))
-            .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).next_sequence)
+            .on_edit_opt(move |state: &mut State| {
+                state
+                    .send_draft_mut(slot)
+                    .map(|draft| &mut draft.next_sequence)
+            })
             .build(kit());
         typing_stop("send-sequence", field)
     });
@@ -341,7 +365,11 @@ fn copy_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             .label("Copy folder")
             .placeholder("sent")
             .width(None)
-            .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).save_copy_folder)
+            .on_edit_opt(move |state: &mut State| {
+                state
+                    .send_draft_mut(slot)
+                    .map(|draft| &mut draft.save_copy_folder)
+            })
             .build(kit());
         typing_stop("send-copy-folder", input).grow(1.0).min_w(0.0)
     });
@@ -375,7 +403,9 @@ pub(super) fn switch(
     let switch = Switch::new(on).label(label).hide_label();
     let toggle = move |state: &mut State, transaction: &mut Tx| {
         transaction.instant();
-        toggle(state.send_draft_mut(slot));
+        if let Some(draft) = state.send_draft_mut(slot) {
+            toggle(draft);
+        }
     };
     switch_stop(key, switch, toggle)
 }

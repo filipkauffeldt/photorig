@@ -19,7 +19,11 @@ impl ResizeTarget {
                     dialog.resize.toggle();
                 }
             }
-            ResizeTarget::Send(slot) => state.send_draft_mut(slot).resize.toggle(),
+            ResizeTarget::Send(slot) => {
+                if let Some(draft) = state.send_draft_mut(slot) {
+                    draft.resize.toggle();
+                }
+            }
         }
     }
 
@@ -29,7 +33,9 @@ impl ResizeTarget {
                 Overlay::Export(dialog) => Some(&mut dialog.resize.long_edge),
                 _ => None,
             },
-            ResizeTarget::Send(slot) => Some(&mut state.send_draft_mut(slot).resize.long_edge),
+            ResizeTarget::Send(slot) => state
+                .send_draft_mut(slot)
+                .map(|draft| &mut draft.resize.long_edge),
         }
     }
 }

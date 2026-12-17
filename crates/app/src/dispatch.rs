@@ -16,7 +16,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         return dispatch_to_problem_details(state, event, transaction);
     }
     let handled = match &state.overlay {
-        Overlay::Settings => dispatch_to_settings(state, event, transaction),
+        Overlay::Settings(_) => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
         Overlay::QuitConfirmation
@@ -25,14 +25,14 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         | Overlay::CopyFields
         | Overlay::Filters
         | Overlay::TemplatePicker => dispatch_to_small_dialog(state, event),
-        Overlay::TemplateEditor => dispatch_to_template_editor(state, event, transaction),
+        Overlay::TemplateEditor(_) => dispatch_to_template_editor(state, event, transaction),
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::ConfirmCloseAll => dispatch_to_close_all_confirmation(state, event, transaction),
         Overlay::Rename(_) => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime(_) => dispatch_to_shift_time(state, event, transaction),
         Overlay::FindReplace(_) => dispatch_to_find_replace(state, event, transaction),
         Overlay::CodeViewer(_) => dispatch_to_code_viewer(state, event, transaction),
-        Overlay::UploadDialog | Overlay::Export(_) => {
+        Overlay::UploadDialog(_) | Overlay::Export(_) => {
             dispatch_to_upload_overlay(state, event, transaction)
         }
         Overlay::FolderSwitcher => dispatch_to_folder_switcher(state, event, transaction),
@@ -182,7 +182,9 @@ fn dispatch_to_small_dialog(state: &mut State, event: &KeyEvent) -> bool {
 }
 
 fn dispatch_to_template_editor(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
-    let editor = &state.template_editor;
+    let Overlay::TemplateEditor(editor) = &state.overlay else {
+        return false;
+    };
     if event.key != Key::Escape || editor.open_mode_menu.is_some() {
         return false;
     }
@@ -311,7 +313,7 @@ fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut T
         record_or_cancel(state, event, transaction);
         return true;
     }
-    if state.settings_window.has_an_open_menu() {
+    if matches!(&state.overlay, Overlay::Settings(window) if window.has_an_open_menu()) {
         return false;
     }
     if transaction.text_focused() {
@@ -389,7 +391,9 @@ fn dispatch_to_upload_overlay(state: &mut State, event: &KeyEvent, transaction: 
     if event.key != Key::Escape {
         return false;
     }
-    if matches!(state.overlay, Overlay::UploadDialog) && state.upload_dialog.destination_open {
+    let destination_menu_open =
+        matches!(&state.overlay, Overlay::UploadDialog(dialog) if dialog.destination_open);
+    if destination_menu_open {
         return false;
     }
     match transaction.text_focused() {

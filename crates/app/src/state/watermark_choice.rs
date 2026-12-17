@@ -12,6 +12,7 @@ pub(crate) enum MarkKind {
     Text,
 }
 
+#[derive(Clone)]
 pub(crate) struct WatermarkChoice {
     pub(crate) enabled: bool,
     pub(crate) kind: MarkKind,

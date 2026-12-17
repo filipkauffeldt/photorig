@@ -1007,7 +1007,9 @@ fn the_cards_are_laid_out_as_the_fit_rule_says() {
 
 impl Harness {
     fn preview_views(&self) -> Vec<ViewedFolders> {
-        (self.state().settings_window.switcher_preview.iter())
+        let shown = self.state().settings_window();
+        (shown.iter())
+            .flat_map(|window| &window.switcher_preview)
             .map(|card| card.folders.clone())
             .collect()
     }

@@ -8,8 +8,9 @@ use super::problem_details::shown_details;
 use super::ssh_server::HostKeyOnlySshServer;
 use super::*;
 use crate::problem::Problem;
-use crate::state::{ConnectionTest, QueuedUpload};
-use crate::upload::connection_test::{TrustAction, TrustPrompt};
+use crate::state::{ConnectionTest, Overlay, QueuedUpload};
+use crate::upload::connection_test::{TestOutcome, TrustAction, TrustPrompt};
+use crate::upload::work::WorkNotice;
 
 const PASSWORD: &str = "correct horse";
 const SHOWN_FINGERPRINT: &str = "a3f5c9e1b2d4f607a3f5c9e1b2d4f607a3f5c9e1b2d4f607a3f5c9e1b2d4f607";
@@ -61,15 +62,18 @@ fn scroll_to_the_bottom_of_the_upload_settings(app: &mut Harness) {
 }
 
 fn test_result(app: &Harness) -> ConnectionTest {
-    app.state().settings_window.upload.draft.test.clone()
+    app.state()
+        .settings_window()
+        .unwrap()
+        .upload
+        .draft
+        .test
+        .clone()
 }
 
 fn wait_for_the_test_to_finish(app: &mut Harness) {
     app.wait_until("the connection test", |state| {
-        !matches!(
-            state.settings_window.upload.draft.test,
-            ConnectionTest::Running
-        )
+        !matches!(state.preset_draft().unwrap().test, ConnectionTest::Running)
     });
 }
 
@@ -83,7 +87,14 @@ fn testing_before_saving_uses_the_typed_password_not_the_keychain() {
     wait_for_the_test_to_finish(&mut app);
 
     assert_eq!(test_result(&app), ConnectionTest::Connected(None));
-    let unsaved_id = app.state().settings_window.upload.draft.id.clone();
+    let unsaved_id = app
+        .state()
+        .settings_window()
+        .unwrap()
+        .upload
+        .draft
+        .id
+        .clone();
     assert!(keychain::password(&unsaved_id).is_err());
 }
 
@@ -179,7 +190,15 @@ fn switching_protocol_moves_an_empty_or_default_port_to_the_new_default() {
     for protocol in [Protocol::Ftps, Protocol::Sftp, Protocol::Ftp] {
         app.runtime
             .update(|state, _| state.set_preset_protocol(protocol));
-        ports.push(app.state().settings_window.upload.draft.port.as_i64());
+        ports.push(
+            app.state()
+                .settings_window()
+                .unwrap()
+                .upload
+                .draft
+                .port
+                .as_i64(),
+        );
     }
 
     assert_eq!(ports, [Some(21), Some(22), Some(21)]);
@@ -198,7 +217,13 @@ fn switching_protocol_keeps_a_port_the_user_chose() {
         .update(|state, _| state.set_preset_protocol(Protocol::Sftp));
 
     assert_eq!(
-        app.state().settings_window.upload.draft.port.as_i64(),
+        app.state()
+            .settings_window()
+            .unwrap()
+            .upload
+            .draft
+            .port
+            .as_i64(),
         Some(2121)
     );
 }
@@ -245,7 +270,7 @@ fn an_untrusted_certificate_shows_its_fingerprint_names_and_a_trust_button() {
     let mut app = app_editing_a_pinned_ftps_destination();
 
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.test =
+        state.preset_draft_mut().unwrap().test =
             certificate_prompt(TrustProblem::CertificateNotTrusted);
     });
     app.settle();
@@ -261,7 +286,7 @@ fn an_untrusted_certificate_shows_its_fingerprint_names_and_a_trust_button() {
 fn trusting_pins_the_certificate_to_the_saved_preset_and_tests_again() {
     let mut app = app_editing_a_pinned_ftps_destination();
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.test =
+        state.preset_draft_mut().unwrap().test =
             certificate_prompt(TrustProblem::CertificateNotTrusted);
     });
     app.settle();
@@ -293,7 +318,7 @@ fn trusting_pins_the_certificate_to_the_saved_preset_and_tests_again() {
 fn a_pinned_preset_shows_pinned_and_forget_removes_the_pin() {
     let mut app = app_editing_a_pinned_ftps_destination();
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.pinned_certificate = Some(SHOWN_FINGERPRINT.to_owned());
+        state.preset_draft_mut().unwrap().pinned_certificate = Some(SHOWN_FINGERPRINT.to_owned());
     });
     app.settle();
     scroll_to_the_bottom_of_the_upload_settings(&mut app);
@@ -313,7 +338,7 @@ fn a_certificate_that_changed_offers_the_same_trust_button() {
     let mut app = app_editing_a_pinned_ftps_destination();
 
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.test =
+        state.preset_draft_mut().unwrap().test =
             certificate_prompt(TrustProblem::CertificateChanged);
     });
     app.settle();
@@ -329,7 +354,7 @@ fn trusting_a_changed_host_key_replaces_the_remembered_one() {
     let known_hosts = app.config_file("known_hosts");
     app.runtime.update(|state, _| {
         state.set_preset_protocol(Protocol::Sftp);
-        state.settings_window.upload.draft.test = ConnectionTest::Untrusted(TrustPrompt {
+        state.preset_draft_mut().unwrap().test = ConnectionTest::Untrusted(TrustPrompt {
             problem: TrustProblem::HostKeyChanged,
             identity: ServerIdentity {
                 fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
@@ -356,7 +381,7 @@ fn app_editing_an_sftp_destination_on_an_unknown_host() -> Harness {
     let mut app = app_editing_a_pinned_ftps_destination();
     app.runtime.update(|state, _| {
         state.set_preset_protocol(Protocol::Sftp);
-        state.settings_window.upload.draft.test = ConnectionTest::Untrusted(TrustPrompt {
+        state.preset_draft_mut().unwrap().test = ConnectionTest::Untrusted(TrustPrompt {
             problem: TrustProblem::HostKeyNotTrusted,
             identity: ServerIdentity {
                 fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
@@ -397,7 +422,7 @@ fn trusting_an_unknown_sftp_host_key_remembers_it_and_tests_again() {
     assert_ne!(test_result(&app), ConnectionTest::Idle);
     wait_for_the_test_to_finish(&mut app);
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.test = ConnectionTest::Connected(Some(ServerIdentity {
+        state.preset_draft_mut().unwrap().test = ConnectionTest::Connected(Some(ServerIdentity {
             fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
             subject: None,
             issuer: None,
@@ -415,8 +440,8 @@ fn app_shown_the_host_key_of(server: &HostKeyOnlySshServer) -> Harness {
     let port = server.port;
     let key = server.host_key_in_openssh_form.clone();
     app.runtime.update(move |state, _| {
-        state.settings_window.upload.draft.port = NumberFieldState::new(Some(f64::from(port)));
-        if let ConnectionTest::Untrusted(prompt) = &mut state.settings_window.upload.draft.test {
+        state.preset_draft_mut().unwrap().port = NumberFieldState::new(Some(f64::from(port)));
+        if let ConnectionTest::Untrusted(prompt) = &mut state.preset_draft_mut().unwrap().test {
             prompt.action = TrustAction::RememberHostKey {
                 host: "127.0.0.1".to_owned(),
                 port,
@@ -478,7 +503,7 @@ fn trusting_a_key_when_another_is_stored_keeps_the_stored_one_and_shows_the_chan
 fn a_connected_sftp_test_shows_the_host_key_that_was_trusted() {
     let mut app = app_editing_a_pinned_ftps_destination();
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.test = ConnectionTest::Connected(Some(ServerIdentity {
+        state.preset_draft_mut().unwrap().test = ConnectionTest::Connected(Some(ServerIdentity {
             fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG".to_owned(),
             subject: None,
             issuer: None,
@@ -492,15 +517,14 @@ fn a_connected_sftp_test_shows_the_host_key_that_was_trusted() {
     assert!(app.runtime.find("preset-trust").is_none());
 }
 
-fn assert_a_refused_upload_opens_its_destination_for_review(
+fn refuse_an_upload(
+    app: &mut Harness,
     protocol: Protocol,
     reason: &str,
     trust_problem: TrustProblem,
 ) {
-    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
-    let mut app = open(&folder);
-    let source = folder.path().join("a.jpg");
     app.runtime.update(|state, _| {
+        let source = state.records[0].path.clone();
         state.upload_presets.presets = vec![DestinationPreset {
             id: "agency-id".into(),
             name: "agency".into(),
@@ -518,7 +542,7 @@ fn assert_a_refused_upload_opens_its_destination_for_review(
         }];
         let destination = state.upload_presets.presets[0].resolve().unwrap();
         let job = state.uploads.enqueue(QueuedUpload::an_untouched_file(
-            state.records[0].path.clone(),
+            source.clone(),
             photorig_transfer::UploadJob {
                 local_path: source,
                 destination,
@@ -534,21 +558,41 @@ fn assert_a_refused_upload_opens_its_destination_for_review(
             reason: reason.to_owned(),
             trust_problem: Some(trust_problem),
         };
-        state
-            .uploads
-            .sink()
-            .deliver(crate::upload::work::WorkNotice::Queue(refusal));
+        state.uploads.sink().deliver(WorkNotice::Queue(refusal));
     });
+    app.settle();
+}
 
+fn refuse_an_upload_for_its_certificate(app: &mut Harness) {
+    refuse_an_upload(
+        app,
+        Protocol::Ftps,
+        "the certificate of 127.0.0.1 is not trusted",
+        TrustProblem::CertificateNotTrusted,
+    );
+}
+
+fn one_photo_app() -> (TempDir, Harness) {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let app = open(&folder);
+    (folder, app)
+}
+
+fn assert_a_refused_upload_opens_its_destination_for_review(
+    protocol: Protocol,
+    reason: &str,
+    trust_problem: TrustProblem,
+) {
+    let (_folder, mut app) = one_photo_app();
+
+    refuse_an_upload(&mut app, protocol, reason, trust_problem);
     app.wait_until("the destination to open for review", |state| {
-        state.settings_window.upload.editing
-            && state.settings_window.upload.draft.original_name.as_deref() == Some("agency")
+        state
+            .preset_draft()
+            .is_some_and(|draft| draft.original_name.as_deref() == Some("agency"))
     });
 
-    assert!(matches!(
-        app.state().overlay,
-        crate::state::Overlay::Settings
-    ));
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
 }
 
 #[test]
@@ -575,7 +619,7 @@ fn a_failed_connection_test_reads_short_with_the_whole_reason_behind_the_icon() 
     let mut app = synthetic(5);
     fill_destination_form(&mut app, 21, "secret");
     app.runtime.update(|state, _| {
-        state.settings_window.upload.draft.test =
+        state.preset_draft_mut().unwrap().test =
             ConnectionTest::Failed(Problem::new("Connection failed", reason));
     });
     app.settle();
@@ -604,4 +648,110 @@ fn an_unreadable_presets_file_is_kept_as_bad_and_reported() {
         std::fs::read_to_string(app.config_file("upload-presets.toml.bad")).unwrap(),
         "[[preset]\nname = \"acme"
     );
+}
+
+fn testing_a_destination() -> Harness {
+    let mut app = synthetic(3);
+    fill_destination_form(&mut app, 21, "secret");
+    app.runtime.update(|state, _| {
+        state.preset_draft_mut().unwrap().test = ConnectionTest::Running;
+    });
+    app
+}
+
+fn deliver_the_test_result(app: &mut Harness, outcome: TestOutcome) {
+    app.runtime.update(|state, _| {
+        state.uploads.sink().deliver(WorkNotice::ConnectionTested {
+            preset: "agency".to_owned(),
+            outcome,
+        });
+    });
+    app.settle();
+}
+
+fn refused_login() -> TestOutcome {
+    TestOutcome::Failed(Problem::new("Login refused", "530 Login incorrect"))
+}
+
+#[test]
+fn a_test_result_arriving_under_the_template_editor_shows_when_the_editor_closes() {
+    let mut app = testing_a_destination();
+    app.click("tab-metadata");
+    app.click("template-edit");
+
+    deliver_the_test_result(&mut app, refused_login());
+    app.click("editor-close");
+    app.click("tab-upload");
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+
+    assert!(app.shows_text("Login refused"));
+}
+
+#[test]
+fn a_test_result_arriving_after_settings_closed_is_dropped() {
+    let mut app = testing_a_destination();
+    app.click("close-settings");
+
+    deliver_the_test_result(&mut app, refused_login());
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+    fill_destination_form(&mut app, 21, "secret");
+    assert!(!app.shows("preset-test-result"));
+}
+
+fn app_that_closed_a_review(test_when_closed: ConnectionTest) -> (TempDir, Harness) {
+    let (folder, mut app) = one_photo_app();
+    refuse_an_upload_for_its_certificate(&mut app);
+    app.wait_until("the connection test", |state| {
+        state
+            .preset_draft()
+            .is_some_and(|draft| draft.test != ConnectionTest::Running)
+    });
+    app.runtime.update(|state, _| {
+        state.preset_draft_mut().unwrap().test = test_when_closed;
+    });
+    app.settle();
+    app.click("close-settings");
+    (folder, app)
+}
+
+#[test]
+fn a_dismissed_trust_review_stays_closed_when_the_next_upload_is_refused() {
+    let (_folder, mut app) =
+        app_that_closed_a_review(certificate_prompt(TrustProblem::CertificateNotTrusted));
+
+    refuse_an_upload_for_its_certificate(&mut app);
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+}
+
+#[test]
+fn a_review_closed_mid_test_stays_closed_when_the_test_ends_untrusted() {
+    let (_folder, mut app) = app_that_closed_a_review(ConnectionTest::Running);
+    let ConnectionTest::Untrusted(prompt) = certificate_prompt(TrustProblem::CertificateNotTrusted)
+    else {
+        panic!("a certificate prompt is untrusted");
+    };
+    deliver_the_test_result(&mut app, TestOutcome::Untrusted(prompt));
+
+    refuse_an_upload_for_its_certificate(&mut app);
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+}
+
+#[test]
+fn a_review_opening_over_the_template_editor_keeps_the_unsaved_edit() {
+    let (_folder, mut app) = one_photo_app();
+    app.command_key('t');
+    app.click("template-new");
+    app.click("value-headline");
+    app.type_text("Cup final");
+
+    refuse_an_upload_for_its_certificate(&mut app);
+    app.runtime.update(|state, _| {
+        state.ask_before_closing();
+    });
+    app.settle();
+
+    assert!(app.shows("unsaved-prompt"));
 }

@@ -17,7 +17,7 @@ use rune_theme_opencode::icons;
 
 use super::sidebar::navigation_row;
 use super::stops::ringed;
-use crate::state::{CLOSE_SETTINGS, SETTINGS_PAGE, SettingsTab, State};
+use crate::state::{CLOSE_SETTINGS, SETTINGS_PAGE, SettingsTab, SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 const TABS: [(SettingsTab, &str, &Icon); 8] = [
@@ -31,7 +31,7 @@ const TABS: [(SettingsTab, &str, &Icon); 8] = [
     (SettingsTab::About, "About", &icons::INFO),
 ];
 
-pub(super) fn settings_dialog(state: &State, popups: &mut Vec<El>) -> El {
+pub(super) fn settings_dialog(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     let (width, height) = size::DIALOG;
     row()
         .key("settings")
@@ -39,12 +39,12 @@ pub(super) fn settings_dialog(state: &State, popups: &mut Vec<El>) -> El {
         .fill(colors().sheet)
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
-        .child(tab_list(state))
+        .child(tab_list(window))
         .child(el().w(size::HAIRLINE).h_full().fill(colors().line))
-        .child(tab_page(state, popups))
+        .child(tab_page(state, window, popups))
 }
 
-fn tab_list(state: &State) -> El {
+fn tab_list(window: &SettingsWindow) -> El {
     col()
         .w(size::DIALOG_TABS)
         .h_full()
@@ -60,14 +60,14 @@ fn tab_list(state: &State) -> El {
                     transaction.instant();
                     state.show_settings_tab(tab);
                 });
-            match state.settings_window.tab == tab {
+            match window.tab == tab {
                 true => entry.fill(colors().raised),
                 false => entry,
             }
         }))
 }
 
-fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
+fn tab_page(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     let page = col()
         .key(SETTINGS_PAGE)
         .grow(1.0)
@@ -76,16 +76,16 @@ fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
         .px(space::XXL)
         .py(space::L)
         .gap(space::L)
-        .child(page_header(state.settings_window.tab));
-    match state.settings_window.tab {
+        .child(page_header(window.tab));
+    match window.tab {
         SettingsTab::General => page.child(general::general_settings(state)),
-        SettingsTab::Display => page.child(display::display_settings(state, popups)),
-        SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(state)),
-        SettingsTab::Editor => page.child(editor::editor_settings(state)),
-        SettingsTab::Metadata => page.child(metadata::metadata_settings(state)),
+        SettingsTab::Display => page.child(display::display_settings(state, window, popups)),
+        SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(state, window)),
+        SettingsTab::Editor => page.child(editor::editor_settings(state, window)),
+        SettingsTab::Metadata => page.child(metadata::metadata_settings(state, window)),
         SettingsTab::Ingest => page.child(ingest::ingest_settings(state)),
-        SettingsTab::Upload => page.child(upload::upload_settings(state)),
-        SettingsTab::About => page.child(about::about_settings(state)),
+        SettingsTab::Upload => page.child(upload::upload_settings(state, window)),
+        SettingsTab::About => page.child(about::about_settings(state, window)),
     }
 }
 

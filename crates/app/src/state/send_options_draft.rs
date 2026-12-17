@@ -16,21 +16,15 @@ pub(crate) enum DraftSlot {
 }
 
 impl State {
-    pub(crate) fn send_draft(&self, slot: DraftSlot) -> &SendOptionsDraft {
+    pub(crate) fn send_draft_mut(&mut self, slot: DraftSlot) -> Option<&mut SendOptionsDraft> {
         match slot {
-            DraftSlot::UploadDialog => &self.upload_dialog.options,
-            DraftSlot::PresetEditor => &self.settings_window.upload.draft.options,
-        }
-    }
-
-    pub(crate) fn send_draft_mut(&mut self, slot: DraftSlot) -> &mut SendOptionsDraft {
-        match slot {
-            DraftSlot::UploadDialog => &mut self.upload_dialog.options,
-            DraftSlot::PresetEditor => &mut self.settings_window.upload.draft.options,
+            DraftSlot::UploadDialog => self.upload_dialog_mut().map(|dialog| &mut dialog.options),
+            DraftSlot::PresetEditor => self.preset_draft_mut().map(|draft| &mut draft.options),
         }
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct SendOptionsDraft {
     pub(crate) if_exists: IfExists,
     pub(crate) transmit: Transmit,

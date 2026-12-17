@@ -1,12 +1,11 @@
 use rune::{El, Tx, col, row, rule, spacer};
 use rune_kit::{Button, ButtonVariant, Switch};
 
-use crate::state::State;
+use crate::state::{State, TemplateEditor};
 use crate::theme::{colors, kit, size, space, switch_kit};
 use crate::view::greyed_out_without_photos;
 
-pub(super) fn editor_footer(state: &State) -> El {
-    let editor = &state.template_editor;
+pub(super) fn editor_footer(state: &State, editor: &TemplateEditor) -> El {
     let dirty = editor.is_dirty();
     let targets = state.selected_indices().len();
     let from_photo = button("From photo", |state, transaction| {
@@ -14,7 +13,7 @@ pub(super) fn editor_footer(state: &State) -> El {
     })
     .build(kit())
     .key("editor-from-photo");
-    let preview = Switch::new(editor.preview)
+    let preview = Switch::new(state.previews_the_template)
         .label("Preview")
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();

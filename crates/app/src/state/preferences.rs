@@ -102,28 +102,33 @@ impl State {
     }
 
     pub(crate) fn show_multiple_folders(&mut self, mode: MultipleFolders, transaction: &mut Tx) {
-        self.settings_window.multiple_folders_open = false;
+        self.close_multiple_folders_menu();
         self.settings.general.multiple_folders = mode;
         self.save_settings();
         self.refresh_order(transaction);
     }
 
     pub(crate) fn toggle_multiple_folders_menu(&mut self) {
-        let open = &mut self.settings_window.multiple_folders_open;
-        *open = !*open;
+        if let Some(window) = self.settings_window_mut() {
+            window.multiple_folders_open = !window.multiple_folders_open;
+        }
     }
 
     pub(crate) fn close_multiple_folders_menu(&mut self) {
-        self.settings_window.multiple_folders_open = false;
+        if let Some(window) = self.settings_window_mut() {
+            window.multiple_folders_open = false;
+        }
     }
 
     pub(crate) fn limit_the_switcher(&mut self, limit: SwitcherLimit) {
-        self.settings_window.switcher_limit = TextEdit::new(limit.name());
+        self.show_the_switcher_limit(limit);
         self.apply_switcher_limit(limit);
     }
 
     pub(crate) fn apply_the_typed_switcher_limit(&mut self) {
-        let typed = SwitcherLimit::typed(&self.settings_window.switcher_limit.text);
+        let typed = self
+            .settings_window()
+            .and_then(|window| SwitcherLimit::typed(&window.switcher_limit.text));
         if let Some(limit) = typed {
             self.apply_switcher_limit(limit);
         }
@@ -131,8 +136,13 @@ impl State {
 
     pub(crate) fn finish_typing_the_switcher_limit(&mut self) {
         self.apply_the_typed_switcher_limit();
-        let current = self.settings.general.folders_in_switcher;
-        self.settings_window.switcher_limit = TextEdit::new(current.name());
+        self.show_the_switcher_limit(self.settings.general.folders_in_switcher);
+    }
+
+    fn show_the_switcher_limit(&mut self, limit: SwitcherLimit) {
+        if let Some(window) = self.settings_window_mut() {
+            window.switcher_limit = TextEdit::new(limit.name());
+        }
     }
 
     fn apply_switcher_limit(&mut self, limit: SwitcherLimit) {
@@ -145,25 +155,45 @@ impl State {
     }
 
     pub(crate) fn truncate_names(&mut self, names: NameKind, truncation: NameTruncation) {
-        self.settings_window.truncation_menu = None;
+        self.close_truncation_menu();
         self.settings.general.truncate_names(names, truncation);
         self.save_settings();
     }
 
     pub(crate) fn toggle_truncation_menu(&mut self, names: NameKind) {
-        let menu = &mut self.settings_window.truncation_menu;
-        *menu = match *menu {
+        let Some(window) = self.settings_window_mut() else {
+            return;
+        };
+        window.truncation_menu = match window.truncation_menu {
             Some(open) if open == names => None,
             _ => Some(names),
         };
     }
 
     pub(crate) fn close_truncation_menu(&mut self) {
-        self.settings_window.truncation_menu = None;
+        if let Some(window) = self.settings_window_mut() {
+            window.truncation_menu = None;
+        }
     }
 
     pub(crate) fn toggle_sort(&mut self, transaction: &mut Tx) {
         self.sort_by(self.settings.general.sort.next(), transaction);
+    }
+
+    pub(crate) fn typed_editor_command(&self) -> Option<String> {
+        self.settings_window()
+            .map(|window| window.editor_command.text.clone())
+    }
+
+    pub(crate) fn typed_editor_arguments(&self) -> Option<String> {
+        self.settings_window()
+            .map(|window| window.editor_arguments.text.clone())
+    }
+
+    pub(crate) fn show_the_editor_command(&mut self, command: &str) {
+        if let Some(window) = self.settings_window_mut() {
+            window.editor_command = TextEdit::new(command);
+        }
     }
 
     pub(crate) fn set_editor_command(&mut self, command: String) {

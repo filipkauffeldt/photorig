@@ -10,6 +10,7 @@ use super::find_replace::FindReplace;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
+use super::template_editor::TemplateEditor;
 use super::{SavedFilterEditor, State, SwitcherCard};
 use crate::chords::chord_from_event;
 use crate::problem::Problem;
@@ -18,12 +19,12 @@ use crate::settings::{CopyFields, NameKind, SwitcherLimit};
 use crate::upload::connection_test::TrustPrompt;
 use photorig_meta::FieldName;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Default)]
 pub(crate) enum Overlay {
     #[default]
     None,
     Shortcuts,
-    Settings,
+    Settings(Box<SettingsWindow>),
     Ingest,
     QuitConfirmation,
     ConfirmDelete,
@@ -32,15 +33,59 @@ pub(crate) enum Overlay {
     ShiftTime(Box<ShiftWindow>),
     FindReplace(Box<FindReplace>),
     CodeViewer(Box<CodeViewer>),
-    UploadDialog,
+    UploadDialog(Box<UploadDialog>),
     Export(Box<ExportDialog>),
     CopyFields,
     Filters,
     TemplatePicker,
-    TemplateEditor,
+    TemplateEditor(Box<TemplateEditor>),
     FolderSwitcher,
     UpdateQuestion,
     ReleaseNotes,
+}
+
+impl Overlay {
+    fn upload_dialog(&self) -> Option<&UploadDialog> {
+        match self {
+            Overlay::UploadDialog(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn upload_dialog_mut(&mut self) -> Option<&mut UploadDialog> {
+        match self {
+            Overlay::UploadDialog(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn template_editor(&self) -> Option<&TemplateEditor> {
+        match self {
+            Overlay::TemplateEditor(editor) => Some(editor),
+            _ => None,
+        }
+    }
+
+    fn template_editor_mut(&mut self) -> Option<&mut TemplateEditor> {
+        match self {
+            Overlay::TemplateEditor(editor) => Some(editor),
+            _ => None,
+        }
+    }
+
+    fn settings_window(&self) -> Option<&SettingsWindow> {
+        match self {
+            Overlay::Settings(window) => Some(window),
+            _ => None,
+        }
+    }
+
+    fn settings_window_mut(&mut self) -> Option<&mut SettingsWindow> {
+        match self {
+            Overlay::Settings(window) => Some(window),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -239,6 +284,7 @@ impl Default for UploadSettingsWindow {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PresetDraft {
     pub(crate) id: String,
     pub(crate) pinned_certificate: Option<String>,
@@ -354,9 +400,8 @@ impl Default for ExportDialog {
 
 impl State {
     pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
-        self.overlay = Overlay::Settings;
         self.reset_ingest_form();
-        self.settings_window = SettingsWindow {
+        let window = SettingsWindow {
             tab,
             editor_command: TextEdit::new(&self.settings.editor.command),
             editor_arguments: TextEdit::new(&self.settings.editor.arguments),
@@ -364,7 +409,27 @@ impl State {
             switcher_limit: TextEdit::new(self.settings.general.folders_in_switcher.name()),
             ..SettingsWindow::default()
         };
+        self.close_every_dialog();
+        self.forget_the_closed_trust_review();
+        self.overlay = Overlay::Settings(Box::new(window));
         self.refresh_the_switcher_preview();
+    }
+
+    pub(crate) fn settings_window(&self) -> Option<&SettingsWindow> {
+        self.find_in_the_stack(Overlay::settings_window)
+    }
+
+    pub(crate) fn settings_window_mut(&mut self) -> Option<&mut SettingsWindow> {
+        self.find_in_the_stack_mut(Overlay::settings_window_mut)
+    }
+
+    pub(crate) fn preset_draft(&self) -> Option<&PresetDraft> {
+        self.settings_window().map(|window| &window.upload.draft)
+    }
+
+    pub(crate) fn preset_draft_mut(&mut self) -> Option<&mut PresetDraft> {
+        self.settings_window_mut()
+            .map(|window| &mut window.upload.draft)
     }
 
     pub(crate) fn open_upload_dialog(&mut self) -> bool {
@@ -373,9 +438,37 @@ impl State {
         }
         let destination = self.default_destination_name();
         let options = self.saved_upload_options(destination.as_deref());
-        self.overlay = Overlay::UploadDialog;
-        self.upload_dialog = UploadDialog::remembered(destination, &options);
+        self.overlay =
+            Overlay::UploadDialog(Box::new(UploadDialog::remembered(destination, &options)));
         true
+    }
+
+    pub(crate) fn upload_dialog(&self) -> Option<&UploadDialog> {
+        self.find_in_the_stack(Overlay::upload_dialog)
+    }
+
+    pub(crate) fn upload_dialog_mut(&mut self) -> Option<&mut UploadDialog> {
+        self.find_in_the_stack_mut(Overlay::upload_dialog_mut)
+    }
+
+    pub(crate) fn template_editor(&self) -> Option<&TemplateEditor> {
+        self.find_in_the_stack(Overlay::template_editor)
+    }
+
+    pub(crate) fn template_editor_mut(&mut self) -> Option<&mut TemplateEditor> {
+        self.find_in_the_stack_mut(Overlay::template_editor_mut)
+    }
+
+    pub(crate) fn toggle_upload_destination_menu(&mut self) {
+        if let Some(dialog) = self.upload_dialog_mut() {
+            dialog.destination_open = !dialog.destination_open;
+        }
+    }
+
+    pub(crate) fn close_upload_destination_menu(&mut self) {
+        if let Some(dialog) = self.upload_dialog_mut() {
+            dialog.destination_open = false;
+        }
     }
 
     pub(crate) fn toggle_uploads_panel(&mut self) {
@@ -411,9 +504,12 @@ impl State {
     }
 
     pub(crate) fn show_settings_tab(&mut self, tab: SettingsTab) {
-        self.settings_window.tab = tab;
-        self.settings_window.capture = Capture::Idle;
-        self.settings_window.saved_filter_editor.camera_open = false;
+        let Some(window) = self.settings_window_mut() else {
+            return;
+        };
+        window.tab = tab;
+        window.capture = Capture::Idle;
+        window.saved_filter_editor.camera_open = false;
         self.reset_ingest_form();
         self.refresh_the_switcher_preview();
     }
@@ -446,12 +542,38 @@ impl State {
     }
 
     pub(crate) fn close_the_top_dialog(&mut self) {
-        self.overlay = self.beneath.pop().unwrap_or(Overlay::None);
+        let uncovered = self.beneath.pop().unwrap_or(Overlay::None);
+        let closed = std::mem::replace(&mut self.overlay, uncovered);
+        self.keep_what_outlives(closed);
     }
 
     pub(crate) fn close_every_dialog(&mut self) {
-        self.beneath.clear();
-        self.overlay = Overlay::None;
+        let top = std::mem::take(&mut self.overlay);
+        for closed in std::mem::take(&mut self.beneath).into_iter().chain([top]) {
+            self.keep_what_outlives(closed);
+        }
+    }
+
+    fn keep_what_outlives(&mut self, closed: Overlay) {
+        match closed {
+            Overlay::Settings(window) => self.remember_a_closed_trust_review(&window),
+            Overlay::TemplateEditor(editor) => self.set_aside_an_unsaved_template_edit(editor),
+            _ => {}
+        }
+    }
+
+    fn find_in_the_stack<Window>(
+        &self,
+        window_of: fn(&Overlay) -> Option<&Window>,
+    ) -> Option<&Window> {
+        window_of(&self.overlay).or_else(|| self.beneath.iter().find_map(window_of))
+    }
+
+    fn find_in_the_stack_mut<Window>(
+        &mut self,
+        window_of: fn(&mut Overlay) -> Option<&mut Window>,
+    ) -> Option<&mut Window> {
+        window_of(&mut self.overlay).or_else(|| self.beneath.iter_mut().find_map(window_of))
     }
 
     pub(crate) fn close_overlay(&mut self) {
@@ -463,25 +585,34 @@ impl State {
             self.return_focus_from_code_viewer();
         }
         self.close_every_dialog();
-        self.settings_window.capture = Capture::Idle;
-        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn is_recording_a_chord(&self) -> bool {
-        matches!(self.overlay, Overlay::Settings)
-            && matches!(self.settings_window.capture, Capture::Recording(_))
+        matches!(&self.overlay, Overlay::Settings(window)
+            if matches!(window.capture, Capture::Recording(_)))
     }
 
     pub(crate) fn start_recording(&mut self, action: Action) {
-        self.settings_window.capture = Capture::Recording(action);
+        self.set_capture(Capture::Recording(action));
     }
 
     pub(crate) fn cancel_recording(&mut self) {
-        self.settings_window.capture = Capture::Idle;
+        self.set_capture(Capture::Idle);
+    }
+
+    fn set_capture(&mut self, capture: Capture) {
+        if let Some(window) = self.settings_window_mut() {
+            window.capture = capture;
+        }
+    }
+
+    fn capture(&self) -> Capture {
+        self.settings_window()
+            .map_or(Capture::Idle, |window| window.capture)
     }
 
     pub(crate) fn record_chord(&mut self, event: &KeyEvent, transaction: &Tx) {
-        let Capture::Recording(action) = self.settings_window.capture else {
+        let Capture::Recording(action) = self.capture() else {
             return;
         };
         let Some(chord) = chord_from_event(event, transaction) else {
@@ -492,19 +623,17 @@ impl State {
             .action_with(chord)
             .filter(|&holder| holder != action)
         {
-            Some(holder) => {
-                self.settings_window.capture = Capture::Conflict {
-                    action,
-                    chord,
-                    holder,
-                };
-            }
+            Some(holder) => self.set_capture(Capture::Conflict {
+                action,
+                chord,
+                holder,
+            }),
             None => self.bind(action, chord),
         }
     }
 
     pub(crate) fn replace_conflicting_binding(&mut self) {
-        if let Capture::Conflict { action, chord, .. } = self.settings_window.capture {
+        if let Capture::Conflict { action, chord, .. } = self.capture() {
             self.bind(action, chord);
         }
     }

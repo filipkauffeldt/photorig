@@ -90,7 +90,7 @@ fn a_taken_chord_warns_and_can_be_replaced() {
 
     assert!(app.shows("conflict") && app.shows_text("Tag"));
     assert!(matches!(
-        app.state().settings_window.capture,
+        app.state().settings_window().unwrap().capture,
         Capture::Conflict {
             holder: Action::ToggleTag,
             ..
@@ -111,7 +111,10 @@ fn escape_cancels_recording_and_reset_restores_the_defaults() {
     app.click("bind-ToggleTag");
 
     app.press(Key::Escape);
-    assert_eq!(app.state().settings_window.capture, Capture::Idle);
+    assert_eq!(
+        app.state().settings_window().unwrap().capture,
+        Capture::Idle
+    );
     assert!(app.shows("settings"));
     app.click("bind-ToggleTag");
     app.command_key('j');
@@ -304,5 +307,8 @@ fn the_keymap_editor_shortcut_opens_the_keyboard_tab() {
     });
     app.settle();
 
-    assert_eq!(app.state().settings_window.tab, SettingsTab::Keyboard);
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::Keyboard
+    );
 }

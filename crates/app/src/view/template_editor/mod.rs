@@ -9,11 +9,11 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{IconButton, IconButtonVariant, SegmentedControl};
 use rune_theme_opencode::icons;
 
-use crate::state::State;
+use crate::state::{State, TemplateEditor};
 use crate::template_draft::EditorTab;
 use crate::theme::{self, colors, kit, size, space, type_};
 
-pub(super) fn editor_dialog(state: &State, popups: &mut Vec<El>) -> El {
+pub(super) fn editor_dialog(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>) -> El {
     let (width, height) = size::TEMPLATE_EDITOR;
     row()
         .key("template-editor")
@@ -24,12 +24,12 @@ pub(super) fn editor_dialog(state: &State, popups: &mut Vec<El>) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .clip_rounded(size::SHEET_RADIUS)
-        .child(list::template_list(state))
-        .child(edited_template(state, popups))
-        .children(prompt::unsaved_changes_prompt(state))
+        .child(list::template_list(editor))
+        .child(edited_template(state, editor, popups))
+        .children(prompt::unsaved_changes_prompt(editor))
 }
 
-fn edited_template(state: &State, popups: &mut Vec<El>) -> El {
+fn edited_template(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>) -> El {
     col()
         .grow(1.0)
         .min_w(0.0)
@@ -37,14 +37,13 @@ fn edited_template(state: &State, popups: &mut Vec<El>) -> El {
         .px(space::XXL)
         .py(space::L)
         .gap(space::L)
-        .child(header(state))
-        .child(tabs(state))
-        .child(tab_page(state, popups))
-        .child(footer::editor_footer(state))
+        .child(header(editor))
+        .child(tabs(editor))
+        .child(tab_page(state, editor, popups))
+        .child(footer::editor_footer(state, editor))
 }
 
-fn header(state: &State) -> El {
-    let editor = &state.template_editor;
+fn header(editor: &TemplateEditor) -> El {
     let path = editor
         .file
         .as_ref()
@@ -81,11 +80,9 @@ fn header(state: &State) -> El {
         .child(close)
 }
 
-fn tabs(state: &State) -> El {
+fn tabs(editor: &TemplateEditor) -> El {
     let titles = EditorTab::ALL.map(EditorTab::title);
-    let shown = EditorTab::ALL
-        .iter()
-        .position(|&tab| tab == state.template_editor.tab);
+    let shown = EditorTab::ALL.iter().position(|&tab| tab == editor.tab);
     let sections = SegmentedControl::new(&titles, shown)
         .label("Section")
         .fit()
@@ -100,8 +97,8 @@ fn tabs(state: &State) -> El {
     row().w_full().child(sections)
 }
 
-fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
-    let tab = state.template_editor.tab;
+fn tab_page(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>) -> El {
+    let tab = editor.tab;
     let page = col()
         .key(format!("editor-page-{}", tab.title()))
         .w_full()
@@ -112,8 +109,8 @@ fn tab_page(state: &State, popups: &mut Vec<El>) -> El {
             stick_bottom: false,
         });
     match tab {
-        EditorTab::Marks => page.children(marks::mark_rows(state)),
-        _ => page.children(rows::field_rows(state, tab.fields(), popups)),
+        EditorTab::Marks => page.children(marks::mark_rows(&editor.draft)),
+        _ => page.children(rows::field_rows(state, editor, tab.fields(), popups)),
     }
 }
 

@@ -1,6 +1,6 @@
 use rune::{CloseResponse, QuitResponse, Tx};
 
-use super::{Capture, Overlay, State};
+use super::{Overlay, State};
 
 impl State {
     pub(crate) fn ask_before_closing(&mut self) -> CloseResponse {
@@ -30,7 +30,7 @@ impl State {
 
     fn show_quit_confirmation(&mut self) {
         self.commit_open_field();
-        self.settings_window.capture = Capture::Idle;
+        self.close_every_dialog();
         self.overlay = Overlay::QuitConfirmation;
     }
 

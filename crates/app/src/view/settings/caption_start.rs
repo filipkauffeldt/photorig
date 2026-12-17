@@ -4,17 +4,17 @@ use rune_theme_opencode::icons;
 
 use super::{setting_row, unlabelled_row};
 use crate::metadata::{CaptionPreview, CaptionStartRule, RuleKind};
-use crate::state::{ProblemSource, State};
+use crate::state::{ProblemSource, SettingsWindow, State};
 use crate::theme::{self, colors, kit, size, type_};
 use crate::view::problem::problem_line;
 use crate::view::stops::{segment_stops, typing_stop};
 
 const KINDS: [RuleKind; 2] = [RuleKind::Text, RuleKind::Pattern];
 
-pub(super) fn caption_start_settings(state: &State) -> Vec<El> {
+pub(super) fn caption_start_settings(state: &State, window: &SettingsWindow) -> Vec<El> {
     let mut rows = vec![setting_row("Caption start", add_rule_button())];
     let rules = state.settings.caption_start.in_order();
-    let inputs = &state.settings_window.caption_start_inputs;
+    let inputs = &window.caption_start_inputs;
     for (position, (rule, input)) in rules.iter().zip(inputs).enumerate() {
         rows.push(rule_row(position, rule.kind(), input));
         rows.extend(problem_row(position, rule));
@@ -73,7 +73,11 @@ fn value_field(position: usize, input: &TextEdit) -> El {
         .label("Caption start")
         .text_style(type_::MONO)
         .width(None)
-        .on_edit(move |state: &mut State| &mut state.settings_window.caption_start_inputs[position])
+        .on_edit_opt(move |state: &mut State| {
+            state
+                .settings_window_mut()
+                .and_then(|window| window.caption_start_inputs.get_mut(position))
+        })
         .on_change(move |state: &mut State, _: &mut Tx| {
             state.adopt_typed_caption_start_value(position);
         })

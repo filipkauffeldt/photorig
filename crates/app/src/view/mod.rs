@@ -126,7 +126,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
             return Some(find_replace::find_replace_sheet(state, dialog));
         }
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
-        Overlay::Settings => settings::settings_dialog(state, popups),
+        Overlay::Settings(window) => settings::settings_dialog(state, window, popups),
         Overlay::Ingest => ingest::ingest_dialog(state),
         Overlay::QuitConfirmation => quit::quit_dialog(),
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
@@ -134,10 +134,10 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::Rename(window) => file_ops::rename_dialog(state, window),
         Overlay::ShiftTime(window) => file_ops::shift_time_dialog(state, window),
         Overlay::CodeViewer(viewer) => code_viewer::code_viewer_dialog(state, viewer),
-        Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
+        Overlay::UploadDialog(dialog) => upload_dialog::upload_dialog(state, dialog, popups),
         Overlay::Export(dialog) => export::export_dialog(dialog),
         Overlay::TemplatePicker => template_picker::template_dialog(state),
-        Overlay::TemplateEditor => template_editor::editor_dialog(state, popups),
+        Overlay::TemplateEditor(editor) => template_editor::editor_dialog(state, editor, popups),
         Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),
         Overlay::UpdateQuestion => update_question::update_question(),
         Overlay::ReleaseNotes => release_notes::release_notes_sheet(state),
@@ -153,7 +153,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
 
 fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
     match &state.overlay {
-        Overlay::TemplateEditor => state.close_template_editor_asking_about_changes(transaction),
+        Overlay::TemplateEditor(_) => state.close_template_editor_asking_about_changes(transaction),
         _ => state.close_overlay(),
     }
 }

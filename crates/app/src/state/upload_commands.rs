@@ -185,10 +185,13 @@ impl State {
     }
 
     pub(crate) fn send_from_upload_dialog(&mut self) {
-        let Some(preset_name) = self.upload_dialog.destination.clone() else {
+        let Some(dialog) = self.upload_dialog() else {
             return;
         };
-        let options = self.upload_dialog.options.to_options();
+        let Some(preset_name) = dialog.destination.clone() else {
+            return;
+        };
+        let options = dialog.options.to_options();
         self.close_every_dialog();
         self.settings.uploads.last_destination = Some(preset_name.clone());
         self.settings
@@ -411,8 +414,7 @@ impl State {
     }
 
     pub(crate) fn start_new_preset(&mut self) {
-        self.settings_window.upload.draft = super::PresetDraft::blank();
-        self.settings_window.upload.editing = true;
+        self.show_in_the_preset_editor(super::PresetDraft::blank());
     }
 
     pub(crate) fn start_editing_preset(&mut self, position: usize) {
@@ -420,34 +422,46 @@ impl State {
             return;
         };
         let options = self.saved_upload_options(Some(&preset.name));
-        self.settings_window.upload.draft = super::PresetDraft::editing(preset, &options);
-        self.settings_window.upload.editing = true;
+        self.show_in_the_preset_editor(super::PresetDraft::editing(preset, &options));
+    }
+
+    fn show_in_the_preset_editor(&mut self, draft: super::PresetDraft) {
+        if let Some(window) = self.settings_window_mut() {
+            window.upload.draft = draft;
+            window.upload.editing = true;
+        }
     }
 
     pub(crate) fn cancel_preset_draft(&mut self) {
-        self.settings_window.upload.editing = false;
+        if let Some(window) = self.settings_window_mut() {
+            window.upload.editing = false;
+        }
     }
 
     pub(crate) fn set_preset_protocol(&mut self, protocol: Protocol) {
-        let draft = &mut self.settings_window.upload.draft;
-        let port = port_after_switching_protocol(draft.port.as_i64(), draft.protocol, protocol);
-        draft.port = NumberFieldState::new(port.map(f64::from));
-        draft.protocol = protocol;
+        if let Some(draft) = self.preset_draft_mut() {
+            let port = port_after_switching_protocol(draft.port.as_i64(), draft.protocol, protocol);
+            draft.port = NumberFieldState::new(port.map(f64::from));
+            draft.protocol = protocol;
+        }
     }
 
     pub(crate) fn toggle_preset_passive_mode(&mut self) {
-        let draft = &mut self.settings_window.upload.draft;
-        draft.passive_mode = !draft.passive_mode;
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.passive_mode = !draft.passive_mode;
+        }
     }
 
     pub(crate) fn toggle_preset_auto_send(&mut self) {
-        let draft = &mut self.settings_window.upload.draft;
-        draft.auto_send_tagged = !draft.auto_send_tagged;
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.auto_send_tagged = !draft.auto_send_tagged;
+        }
     }
 
     pub(crate) fn toggle_preset_sidecar(&mut self) {
-        let draft = &mut self.settings_window.upload.draft;
-        draft.include_xmp_sidecar = !draft.include_xmp_sidecar;
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.include_xmp_sidecar = !draft.include_xmp_sidecar;
+        }
     }
 
     pub(crate) fn restore_the_upload_presets(&mut self) {
@@ -476,32 +490,34 @@ impl State {
     }
 
     pub(crate) fn save_preset_draft(&mut self) {
-        let preset = self.preset_from_draft();
+        let Some(draft) = self.preset_draft().cloned() else {
+            return;
+        };
+        let preset = preset_from_draft(&draft);
         if let Err(error) = preset.validate() {
             self.show_failure(Problem::new("Preset not saved", error.to_string()));
             return;
         }
-        self.store_draft_password(&preset.id);
+        self.store_draft_password(&preset.id, &draft.password.text);
         if preset.default_destination {
             self.clear_default_destination_flags();
         }
-        self.store_draft_options(&preset.name);
+        self.store_draft_options(&preset.name, &draft);
         self.upload_presets.upsert(preset);
         if let Err(error) = self.config.save_upload_presets(&self.upload_presets) {
             self.report_problem("Upload presets not saved", &error);
         }
-        self.settings_window.upload.editing = false;
+        self.cancel_preset_draft();
     }
 
-    fn store_draft_options(&mut self, preset_name: &str) {
-        let draft = &self.settings_window.upload.draft;
+    fn store_draft_options(&mut self, preset_name: &str, draft: &super::PresetDraft) {
         let options = draft.options.to_options();
         let renamed_from = draft
             .original_name
-            .clone()
-            .filter(|original| original != preset_name);
+            .as_deref()
+            .filter(|&original| original != preset_name);
         if let Some(original) = renamed_from {
-            self.settings.uploads.options.remove(&original);
+            self.settings.uploads.options.remove(original);
         }
         self.settings
             .uploads
@@ -535,17 +551,19 @@ impl State {
     }
 
     pub(crate) fn test_preset_connection(&mut self) {
-        let preset = self.preset_from_draft();
+        let Some(draft) = self.preset_draft() else {
+            return;
+        };
+        let preset = preset_from_draft(draft);
         let name = preset.name.clone();
-        let destination = match self.destination_to_test(&preset) {
+        let destination = match destination_to_test(&preset, &draft.password.text) {
             Ok(destination) => destination,
             Err(error) => {
-                self.settings_window.upload.draft.test =
-                    ConnectionTest::Failed(failure_problem(&error));
+                self.show_connection_test(ConnectionTest::Failed(failure_problem(&error)));
                 return;
             }
         };
-        self.settings_window.upload.draft.test = ConnectionTest::Running;
+        self.show_connection_test(ConnectionTest::Running);
         let sink = self.uploads.sink();
         let known_hosts = self.config.known_hosts.clone();
         let spawned = std::thread::Builder::new()
@@ -559,30 +577,25 @@ impl State {
                 });
             });
         if let Err(failure) = spawned {
-            self.settings_window.upload.draft.test =
-                ConnectionTest::Failed(Problem::new("Cannot start the test", failure.to_string()));
+            self.show_connection_test(ConnectionTest::Failed(Problem::new(
+                "Cannot start the test",
+                failure.to_string(),
+            )));
         }
     }
 
-    fn destination_to_test(
-        &self,
-        preset: &DestinationPreset,
-    ) -> photorig_transfer::Result<ResolvedDestination> {
-        preset.validate()?;
-        let destination = preset.resolve()?;
-        let typed = &self.settings_window.upload.draft.password.text;
-        let credential = match (&destination.credential, typed.is_empty()) {
-            (Credential::Keychain { .. }, false) => Credential::Password(typed.clone()),
-            (existing, _) => existing.clone(),
-        };
-        Ok(ResolvedDestination {
-            credential,
-            ..destination
-        })
+    fn show_connection_test(&mut self, test: ConnectionTest) {
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.test = test;
+        }
     }
 
     fn record_connection_test(&mut self, preset: String, outcome: TestOutcome) {
-        let upload_settings = &mut self.settings_window.upload;
+        let Some(window) = self.settings_window_mut() else {
+            self.note_the_test_of_a_closed_review(&preset, &outcome);
+            return;
+        };
+        let upload_settings = &mut window.upload;
         if !upload_settings.editing || upload_settings.draft.name.text.trim() != preset {
             return;
         }
@@ -593,44 +606,11 @@ impl State {
         };
     }
 
-    fn preset_from_draft(&self) -> DestinationPreset {
-        let draft = &self.settings_window.upload.draft;
-        let key_file = draft.key_file.text.trim().to_owned();
-        let auth = match (draft.protocol, key_file.is_empty()) {
-            (Protocol::Sftp, false) => AuthMethod::KeyFile { path: key_file },
-            _ => AuthMethod::Password,
-        };
-        let host = draft.host.text.trim().to_owned();
-        let pinned_certificate = draft
-            .pinned_certificate
-            .clone()
-            .filter(|_| draft.protocol == Protocol::Ftps && draft.pinned_host == host);
-        DestinationPreset {
-            id: draft.id.clone(),
-            name: draft.name.text.trim().to_owned(),
-            protocol: draft.protocol,
-            host,
-            port: draft
-                .port
-                .as_i64()
-                .and_then(|port| u16::try_from(port).ok()),
-            user: draft.user.text.trim().to_owned(),
-            remote_directory: draft.remote_directory.text.trim().to_owned(),
-            passive_mode: draft.passive_mode,
-            auth,
-            auto_send_tagged: draft.auto_send_tagged,
-            include_xmp_sidecar: draft.include_xmp_sidecar,
-            default_destination: draft.default_destination,
-            pinned_certificate,
-        }
-    }
-
-    fn store_draft_password(&mut self, preset_id: &str) {
-        let typed = self.settings_window.upload.draft.password.text.clone();
+    fn store_draft_password(&mut self, preset_id: &str, typed: &str) {
         if typed.is_empty() {
             return;
         }
-        if let Err(error) = photorig_transfer::keychain::store_password(preset_id, &typed) {
+        if let Err(error) = photorig_transfer::keychain::store_password(preset_id, typed) {
             self.report_problem("Password not saved", &error);
         }
     }
@@ -649,6 +629,53 @@ impl State {
             self.uploads.mark_sending(photo);
         }
     }
+}
+
+fn preset_from_draft(draft: &super::PresetDraft) -> DestinationPreset {
+    let key_file = draft.key_file.text.trim().to_owned();
+    let auth = match (draft.protocol, key_file.is_empty()) {
+        (Protocol::Sftp, false) => AuthMethod::KeyFile { path: key_file },
+        _ => AuthMethod::Password,
+    };
+    let host = draft.host.text.trim().to_owned();
+    let pinned_certificate = draft
+        .pinned_certificate
+        .clone()
+        .filter(|_| draft.protocol == Protocol::Ftps && draft.pinned_host == host);
+    DestinationPreset {
+        id: draft.id.clone(),
+        name: draft.name.text.trim().to_owned(),
+        protocol: draft.protocol,
+        host,
+        port: draft
+            .port
+            .as_i64()
+            .and_then(|port| u16::try_from(port).ok()),
+        user: draft.user.text.trim().to_owned(),
+        remote_directory: draft.remote_directory.text.trim().to_owned(),
+        passive_mode: draft.passive_mode,
+        auth,
+        auto_send_tagged: draft.auto_send_tagged,
+        include_xmp_sidecar: draft.include_xmp_sidecar,
+        default_destination: draft.default_destination,
+        pinned_certificate,
+    }
+}
+
+fn destination_to_test(
+    preset: &DestinationPreset,
+    typed_password: &str,
+) -> photorig_transfer::Result<ResolvedDestination> {
+    preset.validate()?;
+    let destination = preset.resolve()?;
+    let credential = match (&destination.credential, typed_password.is_empty()) {
+        (Credential::Keychain { .. }, false) => Credential::Password(typed_password.to_owned()),
+        (existing, _) => existing.clone(),
+    };
+    Ok(ResolvedDestination {
+        credential,
+        ..destination
+    })
 }
 
 fn source_for_pair(record: &ImageRecord, pair_file: PairFile) -> PathBuf {

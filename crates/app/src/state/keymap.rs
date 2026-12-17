@@ -4,7 +4,7 @@ use photorig_core::Action;
 use rune::{Chord, Tx};
 
 use super::State;
-use super::overlay::{Capture, Overlay};
+use super::overlay::Overlay;
 use crate::keys::Keys;
 
 const SECONDS_BETWEEN_KEYMAP_CHECKS: f64 = 1.0;
@@ -18,13 +18,13 @@ pub(crate) struct KeymapFileWatch {
 
 impl State {
     pub(crate) fn reset_keymap(&mut self) {
-        self.settings_window.capture = Capture::Idle;
+        self.cancel_recording();
         self.keys = Keys::new(None);
         self.save_keymap();
     }
 
     pub(super) fn bind(&mut self, action: Action, chord: Chord) {
-        self.settings_window.capture = Capture::Idle;
+        self.cancel_recording();
         self.keys = self.keys.rebound(action, chord);
         self.save_keymap();
     }
@@ -53,7 +53,7 @@ impl State {
         now: f64,
         transaction: &mut Tx,
     ) -> bool {
-        if !matches!(self.overlay, Overlay::Settings) {
+        if !matches!(self.overlay, Overlay::Settings(_)) {
             self.keymap_file_watch.next_check_at = 0.0;
             return false;
         }

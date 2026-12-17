@@ -6,11 +6,11 @@ use rune_theme_opencode::icons;
 
 use super::caption_start::caption_start_settings;
 use super::{setting_row, unlabelled_row};
-use crate::state::{DialogPlace, State, titled};
+use crate::state::{DialogPlace, SettingsWindow, State, titled};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, space, type_};
 
-pub(super) fn metadata_settings(state: &State) -> El {
+pub(super) fn metadata_settings(state: &State, window: &SettingsWindow) -> El {
     col()
         .key("metadata-settings")
         .w_full()
@@ -21,7 +21,7 @@ pub(super) fn metadata_settings(state: &State) -> El {
         })
         .gap(space::L)
         .child(setting_row("Template", template_choice(state)))
-        .children(caption_start_settings(state))
+        .children(caption_start_settings(state, window))
         .child(setting_row("Code files", add_code_file_button()))
         .children(
             state

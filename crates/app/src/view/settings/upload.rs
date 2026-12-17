@@ -7,7 +7,7 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::setting_row;
-use crate::state::{ConnectionTest, DraftSlot, ProblemSource, State};
+use crate::state::{ConnectionTest, DraftSlot, ProblemSource, SettingsWindow, State};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::problem::problem_line;
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
@@ -17,7 +17,7 @@ const GROUP_LENGTH: usize = 4;
 const GROUPS_PER_ROW: usize = 8;
 const PROTOCOLS: [Protocol; 3] = [Protocol::Ftp, Protocol::Ftps, Protocol::Sftp];
 
-pub(super) fn upload_settings(state: &State) -> El {
+pub(super) fn upload_settings(state: &State, window: &SettingsWindow) -> El {
     col()
         .key("upload-settings")
         .w_full()
@@ -34,9 +34,9 @@ pub(super) fn upload_settings(state: &State) -> El {
                 .presets
                 .iter()
                 .enumerate()
-                .map(|(position, preset)| preset_row(state, position, preset)),
+                .map(|(position, preset)| preset_row(window, position, preset)),
         )
-        .children(editor(state))
+        .children(editor(window))
 }
 
 fn add_preset_button() -> El {
@@ -51,9 +51,9 @@ fn add_preset_button() -> El {
     row().grow(1.0).center_y().child(spacer()).child(add)
 }
 
-fn preset_row(state: &State, position: usize, preset: &DestinationPreset) -> El {
-    let editing_this = state.settings_window.upload.editing
-        && state.settings_window.upload.draft.original_name.as_deref() == Some(&preset.name);
+fn preset_row(window: &SettingsWindow, position: usize, preset: &DestinationPreset) -> El {
+    let editing_this =
+        window.upload.editing && window.upload.draft.original_name.as_deref() == Some(&preset.name);
     let remove = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Remove preset")
@@ -118,10 +118,11 @@ fn preset_address(preset: &DestinationPreset) -> String {
     address
 }
 
-fn editor(state: &State) -> Option<El> {
-    if !state.settings_window.upload.editing {
+fn editor(window: &SettingsWindow) -> Option<El> {
+    if !window.upload.editing {
         return None;
     }
+    let options = &window.upload.draft.options;
     Some(
         col()
             .key("preset-editor")
@@ -129,63 +130,63 @@ fn editor(state: &State) -> Option<El> {
             .pt(space::XL)
             .gap(space::M)
             .child(group_title("Destination"))
-            .child(setting_row("Name", name_field(state)))
-            .child(setting_row("Default destination", default_switch(state)))
-            .child(setting_row("Protocol", protocol_choice(state)))
-            .child(setting_row("Host", host_field(state)))
-            .child(setting_row("Port", port_field(state)))
-            .child(setting_row("User", user_field(state)))
-            .child(setting_row("Password", password_field(state)))
-            .children(key_file_field(state))
-            .child(setting_row("Directory", directory_field(state)))
-            .child(setting_row("Passive", passive_switch(state)))
-            .child(setting_row("Auto-send tagged", auto_send_switch(state)))
-            .child(setting_row("XMP sidecar", sidecar_switch(state)))
-            .children(pinned_row(state))
-            .child(test_row(state))
-            .children(trust_block(state))
-            .child(if_exists_row(state, DraftSlot::PresetEditor))
+            .child(setting_row("Name", name_field(window)))
+            .child(setting_row("Default destination", default_switch(window)))
+            .child(setting_row("Protocol", protocol_choice(window)))
+            .child(setting_row("Host", host_field(window)))
+            .child(setting_row("Port", port_field(window)))
+            .child(setting_row("User", user_field(window)))
+            .child(setting_row("Password", password_field(window)))
+            .children(key_file_field(window))
+            .child(setting_row("Directory", directory_field(window)))
+            .child(setting_row("Passive", passive_switch(window)))
+            .child(setting_row("Auto-send tagged", auto_send_switch(window)))
+            .child(setting_row("XMP sidecar", sidecar_switch(window)))
+            .children(pinned_row(window))
+            .child(test_row(window))
+            .children(trust_block(window))
+            .child(if_exists_row(options, DraftSlot::PresetEditor))
             .child(group_title("Transmit"))
-            .children(transmit_rows(state, DraftSlot::PresetEditor))
+            .children(transmit_rows(options, DraftSlot::PresetEditor))
             .child(group_title("Operations"))
-            .children(operations_rows(state, DraftSlot::PresetEditor))
+            .children(operations_rows(options, DraftSlot::PresetEditor))
             .child(editor_buttons()),
     )
 }
 
-fn name_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.upload.draft.name)
+fn name_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.upload.draft.name)
         .label("Name")
         .placeholder("Name")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.name)
+        .on_edit_opt(|state: &mut State| state.preset_draft_mut().map(|draft| &mut draft.name))
         .build(kit());
     typing_stop("preset-name", input).grow(1.0).min_w(0.0)
 }
 
-fn host_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.upload.draft.host)
+fn host_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.upload.draft.host)
         .label("Host")
         .placeholder("ftp.example")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.host)
+        .on_edit_opt(|state: &mut State| state.preset_draft_mut().map(|draft| &mut draft.host))
         .build(kit());
     typing_stop("preset-host", input).grow(1.0).min_w(0.0)
 }
 
-fn user_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.upload.draft.user)
+fn user_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.upload.draft.user)
         .label("User")
         .placeholder("User")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.user)
+        .on_edit_opt(|state: &mut State| state.preset_draft_mut().map(|draft| &mut draft.user))
         .build(kit());
     typing_stop("preset-user", input).grow(1.0).min_w(0.0)
 }
 
-fn password_field(state: &State) -> El {
-    let editing_existing = state.settings_window.upload.draft.original_name.is_some();
-    let input = TextInput::new(&state.settings_window.upload.draft.password)
+fn password_field(window: &SettingsWindow) -> El {
+    let editing_existing = window.upload.draft.original_name.is_some();
+    let input = TextInput::new(&window.upload.draft.password)
         .label("Password")
         .placeholder(if editing_existing {
             "unchanged"
@@ -194,21 +195,21 @@ fn password_field(state: &State) -> El {
         })
         .secure()
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.password)
+        .on_edit_opt(|state: &mut State| state.preset_draft_mut().map(|draft| &mut draft.password))
         .build(kit());
     typing_stop("preset-password", input).grow(1.0).min_w(0.0)
 }
 
-fn key_file_field(state: &State) -> Option<El> {
-    let is_sftp = state.settings_window.upload.draft.protocol == Protocol::Sftp;
+fn key_file_field(window: &SettingsWindow) -> Option<El> {
+    let is_sftp = window.upload.draft.protocol == Protocol::Sftp;
     if !is_sftp {
         return None;
     }
-    let input = TextInput::new(&state.settings_window.upload.draft.key_file)
+    let input = TextInput::new(&window.upload.draft.key_file)
         .label("Key file")
         .placeholder("~/.ssh/id_ed25519")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.key_file)
+        .on_edit_opt(|state: &mut State| state.preset_draft_mut().map(|draft| &mut draft.key_file))
         .build(kit());
     Some(setting_row(
         "Key file",
@@ -216,33 +217,37 @@ fn key_file_field(state: &State) -> Option<El> {
     ))
 }
 
-fn directory_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.upload.draft.remote_directory)
+fn directory_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.upload.draft.remote_directory)
         .label("Remote directory")
         .placeholder("/incoming")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.remote_directory)
+        .on_edit_opt(|state: &mut State| {
+            state
+                .preset_draft_mut()
+                .map(|draft| &mut draft.remote_directory)
+        })
         .build(kit());
     typing_stop("preset-directory", input).grow(1.0).min_w(0.0)
 }
 
-fn port_field(state: &State) -> El {
-    let input = NumberField::new(&state.settings_window.upload.draft.port)
+fn port_field(window: &SettingsWindow) -> El {
+    let input = NumberField::new(&window.upload.draft.port)
         .label("Port")
         .placeholder("default")
         .integer()
         .min(1.0)
         .max(65_535.0)
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.upload.draft.port)
+        .on_edit_opt(|state: &mut State| state.preset_draft_mut().map(|draft| &mut draft.port))
         .build(kit());
     typing_stop("preset-port", input).grow(1.0).min_w(0.0)
 }
 
-fn protocol_choice(state: &State) -> El {
+fn protocol_choice(window: &SettingsWindow) -> El {
     let selected = PROTOCOLS
         .iter()
-        .position(|&protocol| protocol == state.settings_window.upload.draft.protocol);
+        .position(|&protocol| protocol == window.upload.draft.protocol);
     let labels = ["FTP", "FTPS", "SFTP"];
     let control = SegmentedControl::new(&labels, selected)
         .label("Protocol")
@@ -258,8 +263,8 @@ fn pick_protocol(state: &mut State, picked: usize, transaction: &mut Tx) {
     }
 }
 
-fn passive_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings_window.upload.draft.passive_mode)
+fn passive_switch(window: &SettingsWindow) -> El {
+    let switch = Switch::new(window.upload.draft.passive_mode)
         .label("Passive mode")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -269,8 +274,8 @@ fn passive_switch(state: &State) -> El {
     switch_stop("preset-passive", switch, toggle)
 }
 
-fn auto_send_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings_window.upload.draft.auto_send_tagged)
+fn auto_send_switch(window: &SettingsWindow) -> El {
+    let switch = Switch::new(window.upload.draft.auto_send_tagged)
         .label("Auto-send tagged")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -280,8 +285,8 @@ fn auto_send_switch(state: &State) -> El {
     switch_stop("preset-auto-send", switch, toggle)
 }
 
-fn sidecar_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings_window.upload.draft.include_xmp_sidecar)
+fn sidecar_switch(window: &SettingsWindow) -> El {
+    let switch = Switch::new(window.upload.draft.include_xmp_sidecar)
         .label("XMP sidecar")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -291,8 +296,8 @@ fn sidecar_switch(state: &State) -> El {
     switch_stop("preset-sidecar", switch, toggle)
 }
 
-fn default_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings_window.upload.draft.default_destination)
+fn default_switch(window: &SettingsWindow) -> El {
+    let switch = Switch::new(window.upload.draft.default_destination)
         .label("Default destination")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -302,8 +307,8 @@ fn default_switch(state: &State) -> El {
     switch_stop("preset-default", switch, toggle)
 }
 
-fn test_row(state: &State) -> El {
-    let test = match state.settings_window.upload.draft.test {
+fn test_row(window: &SettingsWindow) -> El {
+    let test = match window.upload.draft.test {
         ConnectionTest::Running => Button::new("Test")
             .variant(ButtonVariant::Neutral)
             .disabled(true),
@@ -322,11 +327,11 @@ fn test_row(state: &State) -> El {
         .gap(space::M)
         .center_y()
         .child(test)
-        .child(test_result(state))
+        .child(test_result(window))
 }
 
-fn test_result(state: &State) -> El {
-    match &state.settings_window.upload.draft.test {
+fn test_result(window: &SettingsWindow) -> El {
+    match &window.upload.draft.test {
         ConnectionTest::Idle => el(),
         ConnectionTest::Running => test_result_text("testing…", colors().dim),
         ConnectionTest::Connected(_) => test_result_text("connected", colors().text),
@@ -359,8 +364,8 @@ fn trust_headline(problem: TrustProblem) -> &'static str {
     }
 }
 
-fn pinned_row(state: &State) -> Option<El> {
-    let draft = &state.settings_window.upload.draft;
+fn pinned_row(window: &SettingsWindow) -> Option<El> {
+    let draft = &window.upload.draft;
     let is_pinned = draft.protocol == Protocol::Ftps && draft.pinned_certificate.is_some();
     if !is_pinned {
         return None;
@@ -382,8 +387,8 @@ fn pinned_row(state: &State) -> Option<El> {
     Some(setting_row("Certificate", pinned))
 }
 
-fn trust_block(state: &State) -> Option<El> {
-    let (identity, trusting) = match &state.settings_window.upload.draft.test {
+fn trust_block(window: &SettingsWindow) -> Option<El> {
+    let (identity, trusting) = match &window.upload.draft.test {
         ConnectionTest::Untrusted(prompt) => (&prompt.identity, true),
         ConnectionTest::Connected(Some(host_key)) => (host_key, false),
         _ => return None,

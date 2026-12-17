@@ -3,7 +3,7 @@ use rune_kit::{ControlSize, FieldMetrics, Slider, TextInput};
 
 use super::display::{display_row, section};
 use crate::settings::SwitcherLimit;
-use crate::state::{SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, State};
+use crate::state::{SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, SettingsWindow, State};
 use crate::switcher_fit::{FitRules, Room, fit_switcher};
 use crate::theme::{colors, kit, size, space};
 use crate::view::folder_switcher::{placeholder_card, preview_card, switcher_frame};
@@ -14,18 +14,18 @@ const DIGIT_ADVANCE: f32 = 7.2;
 const LEADING_GAP: f32 = 6.0;
 const PREVIEW_PADDING: f32 = space::L;
 
-pub(super) fn switcher_section(state: &State) -> El {
+pub(super) fn switcher_section(state: &State, window: &SettingsWindow) -> El {
     section("Switcher")
-        .child(display_row("Maximum", maximum_controls(state)))
-        .child(preview(state))
+        .child(display_row("Maximum", maximum_controls(state, window)))
+        .child(preview(state, window))
 }
 
-fn maximum_controls(state: &State) -> El {
+fn maximum_controls(state: &State, window: &SettingsWindow) -> El {
     row()
         .gap(space::L)
         .center_y()
         .child(limit_slider(state.settings.general.folders_in_switcher))
-        .child(limit_box(state))
+        .child(limit_box(window))
 }
 
 fn limit_slider(limit: SwitcherLimit) -> El {
@@ -44,14 +44,16 @@ fn limit_slider(limit: SwitcherLimit) -> El {
         .build(kit())
 }
 
-fn limit_box(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.switcher_limit)
+fn limit_box(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.switcher_limit)
         .label("Folders in switcher")
         .width(Some(NUMBER_BOX_WIDTH))
-        .leading(el().w(offset_that_centres(
-            &state.settings_window.switcher_limit.text,
-        )))
-        .on_edit(|state: &mut State| &mut state.settings_window.switcher_limit)
+        .leading(el().w(offset_that_centres(&window.switcher_limit.text)))
+        .on_edit_opt(|state: &mut State| {
+            state
+                .settings_window_mut()
+                .map(|window| &mut window.switcher_limit)
+        })
         .on_change(|state: &mut State, _: &mut Tx| state.apply_the_typed_switcher_limit())
         .on_submit(|state: &mut State, transaction: &mut Tx| {
             state.finish_typing_the_switcher_limit();
@@ -74,8 +76,8 @@ fn offset_that_centres(typed: &str) -> f32 {
     (text_start - default_start - LEADING_GAP).max(0.0)
 }
 
-fn preview(state: &State) -> El {
-    let shown = &state.settings_window.switcher_preview;
+fn preview(state: &State, window: &SettingsWindow) -> El {
+    let shown = &window.switcher_preview;
     let maximum = state.settings.general.folders_in_switcher.most_views();
     let count = match shown.is_empty() {
         true => maximum,

@@ -95,7 +95,6 @@ use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
-use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
@@ -214,7 +213,7 @@ pub(crate) struct State {
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
     beneath: Vec<Overlay>,
-    pub(crate) settings_window: SettingsWindow,
+    closed_trust_review: Option<connection_trust::ClosedTrustReview>,
     pub(crate) recent_folders: Vec<FolderRow>,
     folder_anchor: Option<PathBuf>,
     view_waiting_for_its_drive: Option<ViewedFolders>,
@@ -241,7 +240,8 @@ pub(crate) struct State {
     pub(crate) copied_metadata: Option<CopiedMetadata>,
     pub(crate) template_choices: Vec<TemplateChoice>,
     pub(crate) template_picker_purpose: TemplatePickerPurpose,
-    pub(crate) template_editor: TemplateEditor,
+    unsaved_template_edit: Option<Box<TemplateEditor>>,
+    pub(crate) previews_the_template: bool,
     pub(crate) template_menu: Option<(f32, f32)>,
     pub(crate) toast: Option<Toast>,
     problem_history: ProblemHistory,
@@ -258,7 +258,6 @@ pub(crate) struct State {
     pub(crate) uploads: Uploads,
     pub(crate) uploads_panel_open: bool,
     pub(crate) upload_presets: PresetFile,
-    pub(crate) upload_dialog: UploadDialog,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) photo_menu: Option<(f32, f32)>,
@@ -304,7 +303,7 @@ impl State {
             search: Search::default(),
             overlay: Overlay::default(),
             beneath: Vec::new(),
-            settings_window: SettingsWindow::default(),
+            closed_trust_review: None,
             recent_folders: Vec::new(),
             folder_anchor: None,
             view_waiting_for_its_drive: None,
@@ -331,7 +330,8 @@ impl State {
             copied_metadata: None,
             template_choices: Vec::new(),
             template_picker_purpose: TemplatePickerPurpose::default(),
-            template_editor: TemplateEditor::default(),
+            unsaved_template_edit: None,
+            previews_the_template: false,
             template_menu: None,
             toast: None,
             problem_history: ProblemHistory::default(),
@@ -348,7 +348,6 @@ impl State {
             uploads: Uploads::new(),
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),
-            upload_dialog: UploadDialog::remembered(None, &SendOptions::default()),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
             photo_menu: None,

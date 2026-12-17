@@ -5,13 +5,13 @@ use super::super::metadata::info_preview;
 use super::super::name_cut::cut_to;
 use super::{setting_row_with_label_width, sidebar, switcher};
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
-use crate::state::State;
+use crate::state::{SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::ringed;
 
 const SAMPLE_SHARE: f32 = 0.6;
 
-pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
+pub(super) fn display_settings(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     col()
         .key("display-settings")
         .w_full()
@@ -23,18 +23,18 @@ pub(super) fn display_settings(state: &State, popups: &mut Vec<El>) -> El {
         .gap(space::M)
         .child(display_row(
             "Multiple folders",
-            multiple_folders_choice(state, popups),
+            multiple_folders_choice(state, window, popups),
         ))
         .child(display_row(
             "File name truncation",
-            truncation_choice(state, NameKind::File, popups),
+            truncation_choice(state, window, NameKind::File, popups),
         ))
         .child(display_row(
             "Folder name truncation",
-            truncation_choice(state, NameKind::Folder, popups),
+            truncation_choice(state, window, NameKind::Folder, popups),
         ))
-        .child(switcher::switcher_section(state))
-        .child(sidebar::sidebar_section(state, popups))
+        .child(switcher::switcher_section(state, window))
+        .child(sidebar::sidebar_section(state, window, popups))
         .child(info_section(state))
 }
 
@@ -54,7 +54,7 @@ pub(super) fn display_row(name: &'static str, control: El) -> El {
     setting_row_with_label_width(name, size::DISPLAY_SETTINGS_LABEL, control)
 }
 
-fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
+fn multiple_folders_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     let names = MultipleFolders::ALL.map(MultipleFolders::name);
     let choice = Select::new("multiple-folders", &names)
         .appearance(SelectAppearance::Field)
@@ -62,7 +62,7 @@ fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
         .menu_width(size::SETTINGS_SELECT)
         .current(Some(state.settings.general.multiple_folders.name()))
         .label("Multiple folders")
-        .open(state.settings_window.multiple_folders_open)
+        .open(window.multiple_folders_open)
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.toggle_multiple_folders_menu();
@@ -79,7 +79,7 @@ fn multiple_folders_choice(state: &State, popups: &mut Vec<El>) -> El {
             }
         })
         .build(kit(), popups);
-    ringed_while_closed(choice, state.settings_window.multiple_folders_open)
+    ringed_while_closed(choice, window.multiple_folders_open)
 }
 
 pub(super) fn ringed_while_closed(trigger: El, open: bool) -> El {
@@ -89,8 +89,13 @@ pub(super) fn ringed_while_closed(trigger: El, open: bool) -> El {
     }
 }
 
-fn truncation_choice(state: &State, names: NameKind, popups: &mut Vec<El>) -> El {
-    let open = state.settings_window.truncation_menu == Some(names);
+fn truncation_choice(
+    state: &State,
+    window: &SettingsWindow,
+    names: NameKind,
+    popups: &mut Vec<El>,
+) -> El {
+    let open = window.truncation_menu == Some(names);
     let current = state.settings.general.truncation_of(names);
     let sample = state.name_sample(names);
     let menu = Menu::new(format!("{}-options", truncation_key(names)))

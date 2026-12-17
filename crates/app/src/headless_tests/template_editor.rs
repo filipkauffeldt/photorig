@@ -116,7 +116,12 @@ fn cancel_the_dialog(app: &mut Harness) {
 }
 
 fn is_ticked(app: &Harness, field: Field) -> bool {
-    app.state().template_editor.draft.row(field).included
+    app.state()
+        .template_editor()
+        .unwrap()
+        .draft
+        .row(field)
+        .included
 }
 
 #[test]
@@ -127,7 +132,7 @@ fn the_picker_opens_a_template_in_the_editor() {
     edit_from_picker(&mut app, 0);
     show_tab(&mut app, "Location");
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
     assert!(app.shows_text("harbour") && app.shows_text("toml"));
     assert!(is_ticked(&app, Field::City));
     assert!(app.shows_text("Hamburg"));
@@ -172,7 +177,7 @@ fn cancelling_the_save_dialog_keeps_the_new_template_unsaved() {
     cancel_the_dialog(&mut app);
 
     assert!(app.shows_text("Untitled"));
-    assert!(app.state().template_editor.is_dirty());
+    assert!(app.state().template_editor().unwrap().is_dirty());
 }
 
 #[test]
@@ -211,8 +216,8 @@ fn save_as_writes_a_copy_and_continues_with_it() {
         text_value("Hamburg")
     );
     assert_eq!(value_of(&read(&copy), Field::City), text_value("Bremen"));
-    assert!(app.state().template_editor.edits(&copy));
-    assert!(!app.state().template_editor.is_dirty());
+    assert!(app.state().template_editor().unwrap().edits(&copy));
+    assert!(!app.state().template_editor().unwrap().is_dirty());
 }
 
 #[test]
@@ -242,7 +247,9 @@ fn switching_with_unsaved_changes_asks_and_cancel_stays() {
     assert!(app.shows("unsaved-prompt"));
     app.click("unsaved-cancel");
 
-    assert!(!app.shows("unsaved-prompt") && !app.state().template_editor.edits(&caption));
+    assert!(
+        !app.shows("unsaved-prompt") && !app.state().template_editor().unwrap().edits(&caption)
+    );
     assert!(app.shows_text("Cup final"));
 }
 
@@ -257,7 +264,7 @@ fn discarding_unsaved_changes_switches_without_writing() {
     app.click("editor-template1");
     app.click("unsaved-discard");
 
-    assert!(app.state().template_editor.edits(&caption));
+    assert!(app.state().template_editor().unwrap().edits(&caption));
     assert_eq!(value_of(&read(&harbour), Field::Headline), None);
 }
 
@@ -272,7 +279,7 @@ fn saving_unsaved_changes_writes_them_before_switching() {
     app.click("editor-template1");
     app.click("unsaved-save");
 
-    assert!(app.state().template_editor.edits(&caption));
+    assert!(app.state().template_editor().unwrap().edits(&caption));
     assert_eq!(
         value_of(&read(&harbour), Field::Headline),
         text_value("Cup final")
@@ -290,7 +297,7 @@ fn escape_asks_before_closing_an_edited_template() {
     assert!(app.shows("unsaved-prompt"));
     app.press(Key::Escape);
     assert!(!app.shows("unsaved-prompt"));
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
 
     app.click("editor-close");
     app.click("unsaved-discard");
@@ -305,7 +312,7 @@ fn pressing_outside_the_editor_asks_about_unsaved_changes() {
 
     app.click_at((5.0, 5.0));
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
     assert!(app.shows("unsaved-prompt"));
 }
 
@@ -322,6 +329,53 @@ fn closing_the_window_asks_about_an_unsaved_template() {
 
     assert_eq!(response, Some(CloseResponse::Defer));
     assert!(app.shows("unsaved-prompt"));
+}
+
+#[test]
+fn closing_the_window_brings_back_an_edit_left_unsaved_by_apply() {
+    let mut app = synthetic(3);
+    new_template(&mut app);
+    type_into(&mut app, "value-headline", "Cup final");
+    app.click("editor-apply");
+    assert!(!app.shows("template-editor"));
+
+    let mut response = None;
+    app.runtime
+        .update(|state, _| response = Some(state.ask_before_closing()));
+    app.settle();
+
+    assert_eq!(response, Some(CloseResponse::Defer));
+    assert!(app.shows("unsaved-prompt"));
+}
+
+#[test]
+fn settings_opening_over_an_edited_template_keeps_the_edit() {
+    let mut app = synthetic(3);
+    new_template(&mut app);
+    type_into(&mut app, "value-headline", "Cup final");
+
+    app.runtime
+        .update(|state, _| state.open_settings(SettingsTab::Upload));
+    let mut response = None;
+    app.runtime
+        .update(|state, _| response = Some(state.ask_before_closing()));
+    app.settle();
+
+    assert_eq!(response, Some(CloseResponse::Defer));
+    assert!(app.shows("unsaved-prompt"));
+}
+
+#[test]
+fn the_preview_stays_on_when_the_editor_is_opened_again() {
+    let mut app = synthetic(3);
+    saved_template(&app, "caption.toml", CAPTION_TEMPLATE);
+    edit_from_picker(&mut app, 0);
+    app.click("editor-preview");
+    app.click("editor-close");
+
+    edit_from_picker(&mut app, 0);
+
+    assert!(app.shows("preview-description"));
 }
 
 #[test]
@@ -396,7 +450,7 @@ fn applying_an_unsaved_edit_keeps_it_for_the_next_time_the_editor_opens() {
         value_of(&read(&harbour), Field::City),
         text_value("Hamburg")
     );
-    assert!(app.state().template_editor.is_dirty() && !app.shows("unsaved-prompt"));
+    assert!(app.state().template_editor().unwrap().is_dirty() && !app.shows("unsaved-prompt"));
 }
 
 #[test]
@@ -442,7 +496,7 @@ fn escape_closes_an_open_mode_menu_and_leaves_the_editor_open() {
     app.press(Key::Escape);
 
     assert!(!app.shows_text("Fill empty") && !app.shows("unsaved-prompt"));
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
 }
 
 #[test]
@@ -496,11 +550,14 @@ fn settings_opens_the_active_template_and_closing_returns_there() {
     app.click("tab-metadata");
 
     app.click("template-edit");
-    assert!(app.state().template_editor.edits(&harbour));
+    assert!(app.state().template_editor().unwrap().edits(&harbour));
     app.click("editor-close");
 
-    assert!(matches!(app.state().overlay, Overlay::Settings));
-    assert_eq!(app.state().settings_window.tab, SettingsTab::Metadata);
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::Metadata
+    );
 }
 
 #[test]
@@ -518,8 +575,8 @@ fn the_template_name_menu_in_the_panel_opens_the_editor() {
     app.settle();
     app.click("template-menu-edit");
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
-    assert!(app.state().template_editor.edits(&harbour));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(app.state().template_editor().unwrap().edits(&harbour));
 }
 
 #[test]
@@ -543,7 +600,7 @@ fn forget_buttons(app: &Harness) -> Vec<String> {
 }
 
 fn listed_in_the_editor(app: &Harness) -> Vec<PathBuf> {
-    let choices = &app.state().template_editor.choices;
+    let choices = &app.state().template_editor().unwrap().choices;
     choices.iter().map(|choice| choice.path.clone()).collect()
 }
 
@@ -607,7 +664,8 @@ fn the_cross_does_not_open_the_template_it_forgets() {
     edit_from_picker(&mut app, 0);
     let opened = app
         .state()
-        .template_editor
+        .template_editor()
+        .unwrap()
         .file
         .as_ref()
         .unwrap()
@@ -616,8 +674,8 @@ fn the_cross_does_not_open_the_template_it_forgets() {
 
     app.click("editor-forget1");
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
-    assert!(app.state().template_editor.edits(&opened));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(app.state().template_editor().unwrap().edits(&opened));
     assert_eq!(listed_in_the_editor(&app), [opened]);
 }
 

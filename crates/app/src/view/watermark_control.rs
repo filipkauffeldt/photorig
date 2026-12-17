@@ -49,8 +49,10 @@ fn kind_choice(choice: &WatermarkChoice, slot: DraftSlot) -> El {
         .fit();
     let pick = move |state: &mut State, picked: usize, transaction: &mut Tx| {
         transaction.instant();
-        if let Some(&kind) = MARK_KINDS.get(picked) {
-            state.send_draft_mut(slot).watermark.kind = kind;
+        if let Some(&kind) = MARK_KINDS.get(picked)
+            && let Some(draft) = state.send_draft_mut(slot)
+        {
+            draft.watermark.kind = kind;
         }
     };
     segment_stops(control, "send-watermark-kind", labels.len(), pick)
@@ -75,7 +77,11 @@ fn logo_control(choice: &WatermarkChoice, slot: DraftSlot) -> El {
         move |state: &mut State, transaction: &mut Tx| {
             state.choose_watermark_logo(slot, transaction)
         },
-        move |state: &mut State| state.send_draft_mut(slot).watermark.logo = None,
+        move |state: &mut State| {
+            if let Some(draft) = state.send_draft_mut(slot) {
+                draft.watermark.logo = None;
+            }
+        },
     )
 }
 
@@ -83,7 +89,11 @@ fn text_control(choice: &WatermarkChoice, slot: DraftSlot) -> El {
     let input = TextInput::new(&choice.text)
         .label("Watermark text")
         .width(None)
-        .on_edit(move |state: &mut State| &mut state.send_draft_mut(slot).watermark.text)
+        .on_edit_opt(move |state: &mut State| {
+            state
+                .send_draft_mut(slot)
+                .map(|draft| &mut draft.watermark.text)
+        })
         .build(kit());
     typing_stop("send-watermark-text", input)
         .grow(1.0)
@@ -159,7 +169,9 @@ fn position_cell(position: GridPosition, chosen: GridPosition, slot: DraftSlot) 
         .hit()
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.send_draft_mut(slot).watermark.position = position;
+            if let Some(draft) = state.send_draft_mut(slot) {
+                draft.watermark.position = position;
+            }
         })
 }
 
@@ -202,7 +214,9 @@ fn percent_slider(
         .value_text(format!("{}%", slider.percent))
         .on_change_tx(move |state: &mut State, percent, _, transaction: &mut Tx| {
             transaction.instant();
-            set(state.send_draft_mut(slot), percent);
+            if let Some(draft) = state.send_draft_mut(slot) {
+                set(draft, percent);
+            }
         })
         .build(kit());
     row()

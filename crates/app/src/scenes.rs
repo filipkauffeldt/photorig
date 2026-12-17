@@ -474,7 +474,9 @@ fn show_about(state: &mut State) {
 
 fn show_filtered_licences(state: &mut State) {
     state.open_settings(SettingsTab::About);
-    state.settings_window.about.filter = TextEdit::new("serde");
+    if let Some(window) = state.settings_window_mut() {
+        window.about.filter = TextEdit::new("serde");
+    }
     let serde = (crate::notices::third_party_parts().iter()).position(|part| part.name == "serde");
     if let Some(index) = serde {
         state.show_licence(ShownLicence::ThirdParty(index));
@@ -828,20 +830,22 @@ fn show_template_editor(state: &mut State) {
         None,
     ));
     state.edit_template(EditorStep::New, &mut Tx::default());
-    state.template_editor.show_as_read_from(
-        &match_day_template(),
-        "/home/alex/templates/match-day.xmp".into(),
-    );
-    state.template_editor.choices = [
-        "/home/alex/templates/match-day.xmp",
-        "/home/alex/templates/training.xmp",
-        "/home/alex/templates/portrait-studio.toml",
-    ]
-    .map(|path| TemplateChoice {
-        path: path.into(),
-        source: TemplateSource::Saved,
-    })
-    .into();
+    if let Some(editor) = state.template_editor_mut() {
+        editor.show_as_read_from(
+            &match_day_template(),
+            "/home/alex/templates/match-day.xmp".into(),
+        );
+        editor.choices = [
+            "/home/alex/templates/match-day.xmp",
+            "/home/alex/templates/training.xmp",
+            "/home/alex/templates/portrait-studio.toml",
+        ]
+        .map(|path| TemplateChoice {
+            path: path.into(),
+            source: TemplateSource::Saved,
+        })
+        .into();
+    }
     state.toggle_template_preview();
 }
 
@@ -965,22 +969,25 @@ fn scene_host_key() -> photorig_transfer::ServerIdentity {
 
 fn show_untrusted_sftp_host_key(state: &mut State) {
     edit_the_sftp_destination_of_a_desk(state);
-    state.settings_window.upload.draft.test =
-        crate::state::ConnectionTest::Untrusted(crate::upload::connection_test::TrustPrompt {
-            problem: photorig_transfer::TrustProblem::HostKeyNotTrusted,
-            identity: scene_host_key(),
-            action: crate::upload::connection_test::TrustAction::RememberHostKey {
-                host: "ftp.example-desk.com".into(),
-                port: 22,
-                key: String::new(),
-            },
-        });
+    if let Some(draft) = state.preset_draft_mut() {
+        draft.test =
+            crate::state::ConnectionTest::Untrusted(crate::upload::connection_test::TrustPrompt {
+                problem: photorig_transfer::TrustProblem::HostKeyNotTrusted,
+                identity: scene_host_key(),
+                action: crate::upload::connection_test::TrustAction::RememberHostKey {
+                    host: "ftp.example-desk.com".into(),
+                    port: 22,
+                    key: String::new(),
+                },
+            });
+    }
 }
 
 fn show_trusted_sftp_host_key(state: &mut State) {
     edit_the_sftp_destination_of_a_desk(state);
-    state.settings_window.upload.draft.test =
-        crate::state::ConnectionTest::Connected(Some(scene_host_key()));
+    if let Some(draft) = state.preset_draft_mut() {
+        draft.test = crate::state::ConnectionTest::Connected(Some(scene_host_key()));
+    }
 }
 
 fn show_upload_dialog(state: &mut State) {
@@ -1001,7 +1008,9 @@ fn show_upload_dialog(state: &mut State) {
         upload_log_folder: Some("/home/photographer/logs".into()),
         ..crate::send::SendOptions::default()
     };
-    state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);
+    if let Some(dialog) = state.upload_dialog_mut() {
+        dialog.use_options(&options);
+    }
 }
 
 fn show_upload_watermark(state: &mut State) {
@@ -1024,7 +1033,9 @@ fn show_upload_watermark(state: &mut State) {
         metadata_template: Some("/home/photographer/templates/agency.toml".into()),
         ..crate::send::SendOptions::default()
     };
-    state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);
+    if let Some(dialog) = state.upload_dialog_mut() {
+        dialog.use_options(&options);
+    }
 }
 
 fn show_uploads_mid_send(state: &mut State) {
