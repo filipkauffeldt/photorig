@@ -179,11 +179,11 @@ the folder template put the photos in.
 
 - The open-folder dialog has an "Include subfolders" box, unticked each time. Ticked, every
   subfolder with photos of its own is listed too, nested, siblings by name. Hidden folders and
-  symlinks are skipped. Cull shows this dialog itself on Windows and Linux, through Rune's public
-  API only; where it can't (macOS, no portal) Rune's folder dialog opens, without the box.
+  symlinks are skipped. It is Rune's own file dialog with a checkbox (`Tx::show_file_dialog`) on
+  every platform; when none can show (Linux without a desktop portal) the app says so.
 - The dialog takes several folders at once (Ctrl/Cmd-click, Shift-click). Each opens as its own
   row, the box applies to all, the first chosen is shown, one that can't open doesn't stop the
-  rest. Rune's own dialog picks one folder only.
+  rest.
 - The list has no size limit: a folder leaves it only when the user closes or removes it. When
   the list doesn't fit, the Folders section scrolls on its own between its header and Cameras,
   keeping room for about three rows; Cameras and Settings stay put, and only when even that
