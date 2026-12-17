@@ -49,9 +49,9 @@ fn choices(app: &Harness) -> Choices {
     let state = app.state();
     Choices {
         saved_settings: std::fs::read_to_string(app.config_file("settings.toml")).ok(),
-        marks_filtered: state.browsing.filter.filters_marks(),
-        searching: state.browsing.search.open,
-        view: format!("{:?}", state.browsing.view_mode),
+        marks_filtered: state.browsing.filter().filters_marks(),
+        searching: state.browsing.search().is_open(),
+        view: format!("{:?}", state.browsing.view_mode()),
         auto_advance: state.settings.general.auto_advance,
         metadata_panel: state.settings.panels.metadata,
         thumbnails: state.settings.general.thumbnails_per_row.size_fraction(),

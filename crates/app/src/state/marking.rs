@@ -115,9 +115,9 @@ impl State {
 
     fn reorder_after_marking(&mut self, mark: Mark, transaction: &mut Tx) {
         let moves_photos = mark.moves_photos_in(self.settings.general.sort);
-        match self.browsing.filter.filters_marks() || moves_photos {
+        match self.browsing.filter().filters_marks() || moves_photos {
             true => self.refresh_order(transaction),
-            false if self.browsing.view_mode == ViewMode::Grid => {
+            false if self.browsing.view_mode() == ViewMode::Grid => {
                 self.reveal_cursor_in_grid(transaction)
             }
             false => {}
@@ -125,14 +125,14 @@ impl State {
     }
 
     fn auto_advance_target(&self, targets: &[usize]) -> Option<usize> {
-        let marks_one_photo = targets == [self.browsing.cursor];
+        let marks_one_photo = targets == [self.browsing.cursor()];
         let advances =
             self.settings.general.auto_advance && marks_one_photo && !self.browsing.is_compare();
         if !advances {
             return None;
         }
-        let position = self.browsing.order.position_of(self.browsing.cursor)?;
-        self.browsing.order.get(position + 1)
+        let position = self.browsing.order().position_of(self.browsing.cursor())?;
+        self.browsing.order().get(position + 1)
     }
 }
 

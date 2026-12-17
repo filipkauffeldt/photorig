@@ -502,7 +502,7 @@ fn alt_right_saves_the_caption_and_focuses_it_on_the_next_photo() {
     session.type_text("first photo");
     session.alt(Key::Right);
 
-    assert_eq!(session.runtime.state.browsing.cursor, 1);
+    assert_eq!(session.runtime.state.browsing.cursor(), 1);
     assert!(session.has_focus(Field::Description));
     assert_eq!(session.caret(Field::Description), 9);
     assert_eq!(
@@ -537,7 +537,7 @@ fn clicking_another_photo_saves_the_caption_to_the_photo_it_was_typed_on() {
     session.type_text("typed on a");
     session.click("c1");
 
-    assert_eq!(session.runtime.state.browsing.cursor, 1);
+    assert_eq!(session.runtime.state.browsing.cursor(), 1);
     assert_eq!(session.caption(), "");
     assert_eq!(
         session.sidecar("a.NEF").fields.description.as_deref(),

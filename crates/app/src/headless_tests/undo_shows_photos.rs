@@ -23,7 +23,7 @@ fn type_caption(app: &mut Harness, text: &str) {
 }
 
 fn cursor_and_selection(app: &Harness) -> (usize, Vec<usize>) {
-    (app.state().browsing.cursor, app.selected())
+    (app.state().browsing.cursor(), app.selected())
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn undoing_a_rating_that_advanced_the_cursor_returns_to_the_rated_photo() {
     app.click("c2");
 
     app.type_text("3");
-    assert_eq!(app.state().browsing.cursor, 3);
+    assert_eq!(app.state().browsing.cursor(), 3);
     undo(&mut app);
 
     assert_eq!(cursor_and_selection(&app), (2, vec![2]));

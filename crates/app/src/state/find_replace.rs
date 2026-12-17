@@ -309,12 +309,12 @@ impl State {
     }
 
     fn find_targets(&self) -> (FindTargets, Vec<usize>) {
-        let selected = self.browsing.selection.in_order(&self.browsing.order);
+        let selected = self.browsing.selection().in_order(self.browsing.order());
         match self.browsing.has_several_selected() && selected.len() > 1 {
             true => (FindTargets::Selected(selected.len()), selected),
             false => (
                 FindTargets::WholeFolder,
-                self.browsing.order.visible().to_vec(),
+                self.browsing.order().visible().to_vec(),
             ),
         }
     }
@@ -338,7 +338,7 @@ impl State {
             };
             let found = occurrences_in(fields, find.scope, needle);
             photos_with_matches += usize::from(!found.is_empty());
-            let order_position = self.browsing.order.position_of(index).unwrap_or(0);
+            let order_position = self.browsing.order().position_of(index).unwrap_or(0);
             matches.extend(found.into_iter().map(|occurrence| FoundMatch {
                 record: index,
                 place: Place {
@@ -405,7 +405,7 @@ impl State {
             true => self.focus(record),
             false => self.select(record),
         }
-        if self.browsing.view_mode == super::ViewMode::Grid {
+        if self.browsing.view_mode() == super::ViewMode::Grid {
             self.reveal_cursor_in_grid(transaction);
         }
     }
@@ -414,8 +414,8 @@ impl State {
         Place {
             order_position: self
                 .browsing
-                .order
-                .position_of(self.browsing.cursor)
+                .order()
+                .position_of(self.browsing.cursor())
                 .unwrap_or(0),
             ..Place::default()
         }

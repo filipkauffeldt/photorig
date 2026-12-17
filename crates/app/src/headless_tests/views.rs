@@ -39,7 +39,7 @@ fn compare_shows_the_selection_and_arrows_move_the_active_pane() {
     app.type_text("v");
     assert!(app.shows("pane3") && app.shows("pane5") && app.shows("pane9"));
     app.press(Key::Right);
-    assert_eq!(app.state().browsing.cursor, 5);
+    assert_eq!(app.state().browsing.cursor(), 5);
     app.type_text("t");
 
     assert!(app.state().photos.records()[5].tagged);
@@ -65,9 +65,9 @@ fn comparing_one_photo_pairs_it_with_the_next() {
 
     assert!(app.shows("pane0") && app.shows("pane1") && !app.shows("pane2"));
     app.click("pane1");
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     app.press(Key::Escape);
-    assert_eq!(app.state().browsing.view_mode, ViewMode::Grid);
+    assert_eq!(app.state().browsing.view_mode(), ViewMode::Grid);
 }
 
 const TYPICAL_FILE_NAME_WIDTH: f32 = 80.0;
@@ -129,13 +129,13 @@ fn zoom_keys_step_the_photo_in_the_single_view() {
 
     app.command_key('=');
     assert_eq!(
-        app.state().browsing.view_mode,
+        app.state().browsing.view_mode(),
         ViewMode::Single { zoomed: true }
     );
     app.command_key('-');
 
     assert_eq!(
-        app.state().browsing.view_mode,
+        app.state().browsing.view_mode(),
         ViewMode::Single { zoomed: false }
     );
 }
@@ -170,13 +170,13 @@ fn the_wheel_moves_through_the_photos_one_notch_at_a_time_at_fit() {
 
     wheel_over(&mut app, "stage", -120.0, true);
     wheel_over(&mut app, "stage", -120.0, true);
-    assert_eq!(app.state().browsing.cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
     wheel_over(&mut app, "stage", 120.0, true);
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     wheel_over(&mut app, "stage", 120.0, true);
     wheel_over(&mut app, "stage", 120.0, true);
-    assert_eq!(app.state().browsing.cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
 }
 
 #[test]
@@ -187,12 +187,12 @@ fn trackpad_deltas_add_up_before_the_wheel_moves_a_photo() {
     for _ in 0..2 {
         wheel_over(&mut app, "stage", -35.0, false);
     }
-    assert_eq!(app.state().browsing.cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
     wheel_over(&mut app, "stage", -35.0, false);
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     wheel_over(&mut app, "stage", -3000.0, false);
 
-    assert_eq!(app.state().browsing.cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn the_wheel_stays_inside_the_filter_and_saves_the_open_field() {
 
     wheel_over(&mut app, "stage", -120.0, true);
 
-    assert_eq!(app.state().browsing.cursor, 5);
+    assert_eq!(app.state().browsing.cursor(), 5);
     app.runtime.update(|state, _| state.save_before_closing());
     let first = app.state().photos.records()[2].id;
     let saved = app.state().metadata.fields(first).unwrap();
@@ -224,13 +224,13 @@ fn the_filmstrip_wheel_still_moves_through_the_photos_while_zoomed() {
     app.wait_for_the_shown_picture();
     app.command_key('=');
     assert_eq!(
-        app.state().browsing.view_mode,
+        app.state().browsing.view_mode(),
         ViewMode::Single { zoomed: true }
     );
 
     wheel_over(&mut app, "filmstrip", -120.0, true);
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn the_wheel_over_the_filmstrip_moves_through_the_photos() {
 
     wheel_over(&mut app, "filmstrip", -120.0, true);
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
 }
 
 #[test]
@@ -249,6 +249,6 @@ fn the_wheel_in_the_grid_still_scrolls_it() {
 
     wheel_over(&mut app, "grid", -300.0, true);
 
-    assert_eq!(app.state().browsing.cursor, 0);
-    assert!(app.state().browsing.grid.scroll_offset.get() > 0.0);
+    assert_eq!(app.state().browsing.cursor(), 0);
+    assert!(app.state().browsing.grid().scroll_offset() > 0.0);
 }

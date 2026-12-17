@@ -316,10 +316,10 @@ impl State {
         if !self.folder.holds(destination) {
             self.open_folder(destination, transaction);
         }
-        if self.browsing.view_mode != ViewMode::Grid {
+        if self.browsing.view_mode() != ViewMode::Grid {
             self.return_to_grid(transaction);
         }
-        self.browsing.cursor_follows_arrivals = true;
+        self.browsing.follow_arrivals();
     }
 
     fn begin_card_runs(&mut self, order: &IngestOrder, cards: &[Card]) {

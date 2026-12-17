@@ -25,25 +25,25 @@ fn back_and_forward_move_through_the_photos_in_single_view() {
 
     press_mouse_button(&mut app, PointerButton::Forward);
     press_mouse_button(&mut app, PointerButton::Forward);
-    assert_eq!(app.state().browsing.cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
     press_mouse_button(&mut app, PointerButton::Back);
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
 }
 
 #[test]
 fn back_and_forward_move_the_active_pane_in_compare() {
     let mut app = synthetic(50);
     compare_three_photos(&mut app);
-    assert_eq!(app.state().browsing.cursor, 9);
+    assert_eq!(app.state().browsing.cursor(), 9);
 
     press_mouse_button(&mut app, PointerButton::Back);
-    assert_eq!(app.state().browsing.cursor, 5);
+    assert_eq!(app.state().browsing.cursor(), 5);
     press_mouse_button(&mut app, PointerButton::Back);
-    assert_eq!(app.state().browsing.cursor, 3);
+    assert_eq!(app.state().browsing.cursor(), 3);
     press_mouse_button(&mut app, PointerButton::Forward);
 
-    assert_eq!(app.state().browsing.cursor, 5);
+    assert_eq!(app.state().browsing.cursor(), 5);
     assert_eq!(app.selected(), [3, 5, 9]);
 }
 
@@ -52,28 +52,28 @@ fn back_and_forward_move_the_cursor_in_the_grid() {
     let mut app = synthetic(50);
 
     press_mouse_button(&mut app, PointerButton::Forward);
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     press_mouse_button(&mut app, PointerButton::Back);
     press_mouse_button(&mut app, PointerButton::Back);
 
-    assert_eq!(app.state().browsing.cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
 }
 
 #[test]
 fn back_and_forward_follow_the_sort_order_like_the_arrow_keys() {
     let mut app = synthetic(50);
     app.press(Key::End);
-    let last = app.state().browsing.cursor;
+    let last = app.state().browsing.cursor();
     app.press(Key::Left);
-    let before_last = app.state().browsing.cursor;
+    let before_last = app.state().browsing.cursor();
 
     press_mouse_button(&mut app, PointerButton::Forward);
-    assert_eq!(app.state().browsing.cursor, last);
+    assert_eq!(app.state().browsing.cursor(), last);
     press_mouse_button(&mut app, PointerButton::Forward);
-    assert_eq!(app.state().browsing.cursor, last);
+    assert_eq!(app.state().browsing.cursor(), last);
     press_mouse_button(&mut app, PointerButton::Back);
 
-    assert_eq!(app.state().browsing.cursor, before_last);
+    assert_eq!(app.state().browsing.cursor(), before_last);
 }
 
 #[test]
@@ -86,5 +86,5 @@ fn back_and_forward_leave_an_open_dialog_alone() {
 
     press_mouse_button(&mut app, PointerButton::Forward);
 
-    assert_eq!(app.state().browsing.cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
 }

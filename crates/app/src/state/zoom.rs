@@ -193,15 +193,15 @@ impl State {
     }
 
     fn zoom_from_fit_to_actual_size_around(&mut self, anchor: [f32; 2], display_scale: f32) {
-        self.browsing.zoom.spot = Spot::MIDDLE;
+        self.browsing.aim_zoom_at_the_middle();
         self.zoom_about(Some(ACTUAL_SIZE), |_| anchor, display_scale);
     }
 
     pub(crate) fn drag_zoomed_picture(&mut self, drag: &mut Drag, transaction: &mut Tx) {
         match drag.phase {
-            Phase::Down => self.browsing.zoom.drag_travel_applied = Some([0.0, 0.0]),
+            Phase::Down => self.browsing.grab_zoomed_picture(),
             Phase::Move => self.pan_by_new_drag_travel([drag.dx, drag.dy], transaction.scale()),
-            Phase::Up => self.browsing.zoom.drag_travel_applied = None,
+            Phase::Up => self.browsing.release_zoomed_picture(),
         }
     }
 
@@ -261,7 +261,7 @@ impl State {
             return;
         };
         if self.browsing.zoomed_level().is_none() {
-            self.browsing.zoom.spot = Spot::MIDDLE;
+            self.browsing.aim_zoom_at_the_middle();
         }
         let target = scaled_zoom(self.browsing.zoomed_level(), fit, factor);
         self.zoom_about(target, |_| anchor, display_scale);
@@ -290,27 +290,14 @@ impl State {
     }
 
     fn show_zoom(&mut self, target: Option<f32>) {
-        match target {
-            Some(level) => self.browsing.zoom.level = level,
-            None => self.browsing.zoom.drag_travel_applied = None,
-        }
-        let zoomed = target.is_some();
-        match self.browsing.view_mode {
-            ViewMode::Grid => {}
-            ViewMode::Single { .. } => {
-                self.browsing.view_mode = ViewMode::Single { zoomed };
-                self.load_loupe_window();
-            }
-            ViewMode::Compare { .. } => {
-                self.browsing.view_mode = ViewMode::Compare { zoomed };
-                self.load_loupe_window();
-            }
+        self.browsing.show_zoom(target);
+        if self.browsing.view_mode() != ViewMode::Grid {
+            self.load_loupe_window();
         }
     }
 
     fn pan_by_new_drag_travel(&mut self, travel: [f32; 2], display_scale: f32) {
-        if let Some(applied) = self.browsing.zoom.drag_travel_applied.replace(travel) {
-            let new_travel = [travel[0] - applied[0], travel[1] - applied[1]];
+        if let Some(new_travel) = self.browsing.take_new_drag_travel(travel) {
             self.pan_zoomed_picture(new_travel, display_scale);
         }
     }
@@ -331,11 +318,7 @@ impl State {
         moved: impl Fn(Spot, [f32; 2], Viewport) -> Spot,
     ) {
         let frames = self.zoom_frames(display_scale);
-        for (spot, frame) in self.browsing.frame_spots_mut().iter_mut().zip(frames) {
-            if let Some(picture) = frame.picture_at_actual_size {
-                *spot = moved(*spot, picture, frame.viewport);
-            }
-        }
+        self.browsing.move_each_spot(&frames, moved);
     }
 
     pub(super) fn zoom_frames(&self, display_scale: f32) -> Vec<ZoomFrame> {
@@ -344,18 +327,18 @@ impl State {
             viewport,
             picture_at_actual_size: self.picture_at_actual_size(index, display_scale),
         };
-        match self.browsing.view_mode {
+        match self.browsing.view_mode() {
             ViewMode::Compare { .. } => {
                 let viewport = Viewport::pane(self.compare_pane_size());
                 self.browsing
-                    .compare_panes
+                    .compare_panes()
                     .iter()
                     .map(|&index| frame(index, viewport))
                     .collect()
             }
             ViewMode::Grid | ViewMode::Single { .. } => {
                 vec![frame(
-                    self.browsing.cursor,
+                    self.browsing.cursor(),
                     Viewport::stage(self.stage_size),
                 )]
             }
@@ -363,23 +346,15 @@ impl State {
     }
 
     fn open_each_frame_on_its_focus_point(&mut self) {
-        let active = focus_spot(&self.photos, self.browsing.cursor).unwrap_or(Spot::MIDDLE);
-        self.browsing.zoom.spot = active;
-        if self.browsing.is_compare() {
-            self.browsing.zoom.pane_spots = self
-                .browsing
-                .compare_panes
-                .iter()
-                .map(|&index| focus_spot(&self.photos, index).unwrap_or(active))
-                .collect();
-        }
+        self.browsing
+            .aim_each_frame_at(|index| focus_spot(&self.photos, index));
     }
 
     fn fit_zoom(&self, display_scale: f32) -> Option<f32> {
         let active = self
             .zoom_frames(display_scale)
             .into_iter()
-            .find(|frame| frame.index == self.browsing.cursor)?;
+            .find(|frame| frame.index == self.browsing.cursor())?;
         Some(fit_level(active.picture_at_actual_size?, active.viewport))
     }
 
@@ -405,7 +380,7 @@ impl State {
             let reference = self
                 .photos
                 .recorded_size_of(index)
-                .or(self.browsing.zoom.latest_full_size)?;
+                .or(self.browsing.latest_full_size())?;
             Some(full_size_shaped_like(preview.size(), reference))
         })
     }

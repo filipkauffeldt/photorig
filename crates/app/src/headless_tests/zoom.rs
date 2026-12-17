@@ -262,7 +262,7 @@ fn command_wheel_zooms_too_where_it_arrives_as_a_wheel() {
     );
     app.settle();
 
-    assert_eq!(app.state().browsing.cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
     assert!((zoom_level(&app).unwrap() - 1.2).abs() < 0.001);
     assert_within_a_pixel(point_of(zoomed_rect(&app), pointed), (x, y));
 }
@@ -376,13 +376,13 @@ fn a_notched_wheel_changes_photo_at_fit_and_when_zoomed() {
     let mut app = single_view_of_decoded_photos();
 
     notch(&mut app, -120.0);
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     app.type_text("z");
     notch(&mut app, -120.0);
-    assert_eq!(app.state().browsing.cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
     notch(&mut app, 120.0);
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     assert_eq!(zoom_level(&app), Some(1.0));
 }
 
@@ -406,7 +406,7 @@ fn the_next_photo_keeps_the_zoom_and_the_spot_in_the_frame_even_past_a_portrait(
     notch(&mut app, -120.0);
     app.wait_for_the_shown_picture();
 
-    assert_eq!(app.state().browsing.cursor, 4);
+    assert_eq!(app.state().browsing.cursor(), 4);
     assert_eq!(zoom_level(&app), Some(2.0));
     assert_within_a_pixel(point_of(zoomed_rect(&app), looked_at), middle);
 }
@@ -429,7 +429,7 @@ fn a_trackpad_pans_a_zoomed_photo_on_both_axes_and_keeps_coasting() {
     app.settle();
 
     assert_within_a_pixel(moved_by(before, zoomed_rect(&app)), (-200.0, 90.0));
-    assert_eq!(app.state().browsing.cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn a_trackpad_moves_through_the_photos_at_fit() {
 
     trackpad_scroll(&mut app, 0.0, -100.0);
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
 }
 
 #[test]
@@ -651,7 +651,7 @@ fn a_double_click_starts_neither_a_pan_nor_a_drag_out() {
     app.settle();
 
     assert_eq!(zoomed_rect(&app), zoomed);
-    assert!(!app.state().browsing.zoom.is_grabbed());
+    assert!(!app.state().browsing.zoom_is_grabbed());
     assert_eq!(app.runtime.cursor(), Cursor::Grab);
     double_click(&mut app, (x + 40.0, y - 25.0));
     assert_eq!(zoom_level(&app), None);
@@ -686,9 +686,9 @@ fn a_double_click_in_compare_opens_single_view_without_zooming() {
 
     double_click(&mut app, pane);
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     assert_eq!(
-        app.state().browsing.view_mode,
+        app.state().browsing.view_mode(),
         ViewMode::Single { zoomed: false }
     );
 }

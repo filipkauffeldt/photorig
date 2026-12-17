@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use rune::{TextEdit, Tx};
+use rune::Tx;
 
 use super::grid::PlaceInGrid;
-use super::{Filter, Photos, Search, Selection, State};
+use super::{Filter, Photos, Selection, State};
 use crate::folder_identity::ViewedFolders;
 
 pub(super) const KEPT_FOLDER_VIEWS: usize = 200;
@@ -104,7 +104,8 @@ impl State {
     }
 
     pub(super) fn restore_view_of_the_open_folder(&mut self, transaction: &mut Tx) {
-        self.browsing.pending_view = self.remembered_view_of_the_open_folder();
+        let remembered = self.remembered_view_of_the_open_folder();
+        self.browsing.wait_to_restore(remembered);
         self.apply_pending_view_once_loaded(transaction);
     }
 
@@ -112,12 +113,10 @@ impl State {
         if !self.photos.has_read_every_photo() {
             return false;
         }
-        let Some(view) = self.browsing.pending_view.take() else {
+        let Some(view) = self.browsing.show_filter_of_the_pending_view() else {
             return false;
         };
-        self.browsing.search = search_showing(&view);
-        self.browsing.filter = view.filter.clone();
-        match self.browsing.cursor_follows_the_first_photo {
+        match self.browsing.cursor_follows_the_first_photo() {
             true => self.restore_cursor_and_place(&view, transaction),
             false => self.reorder(transaction),
         }
@@ -137,44 +136,42 @@ impl State {
     }
 
     fn view_of_the_open_folder(&self, folders: ViewedFolders) -> RememberedView {
-        match self.untouched_pending_view() {
+        match self.browsing.untouched_pending_view() {
             Some(pending) => pending.clone(),
             None => self.view_as_shown(folders),
         }
     }
 
-    fn untouched_pending_view(&self) -> Option<&RememberedView> {
-        (self.browsing.pending_view.as_ref())
-            .filter(|_| self.browsing.cursor_follows_the_first_photo)
-    }
-
     fn view_as_shown(&self, folders: ViewedFolders) -> RememberedView {
         let path_of = |index: usize| self.photos.record(index).map(|record| record.path.clone());
-        let unsettled = self.browsing.pending_view.as_ref();
+        let unsettled = self.browsing.pending_view();
         RememberedView {
             folders,
             selected: (self
                 .browsing
-                .selection
-                .in_order(&self.browsing.order)
+                .selection()
+                .in_order(self.browsing.order())
                 .into_iter())
             .filter_map(path_of)
             .collect(),
-            anchor: path_of(self.browsing.selection.anchor()),
-            cursor: path_of(self.browsing.cursor),
-            photos_in_order: (self.browsing.order.visible().iter().copied())
+            anchor: path_of(self.browsing.selection().anchor()),
+            cursor: path_of(self.browsing.cursor()),
+            photos_in_order: (self.browsing.order().visible().iter().copied())
                 .filter_map(path_of)
                 .collect(),
             compare_panes: self
                 .browsing
-                .compare_panes
+                .compare_panes()
                 .iter()
                 .copied()
                 .filter_map(path_of)
                 .collect(),
-            filter: unsettled
-                .map_or_else(|| self.browsing.filter.clone(), |view| view.filter.clone()),
-            search_is_open: unsettled.map_or(self.browsing.search.open, |view| view.search_is_open),
+            filter: unsettled.map_or_else(
+                || self.browsing.filter().clone(),
+                |view| view.filter.clone(),
+            ),
+            search_is_open: unsettled
+                .map_or(self.browsing.search().is_open(), |view| view.search_is_open),
             place: unsettled.map_or_else(|| self.place_to_remember(), |view| view.place.clone()),
         }
     }
@@ -192,7 +189,7 @@ impl State {
         let Some(restored) = restored_indices(&self.photos, view) else {
             return;
         };
-        self.browsing.compare_panes = restored.compare_panes;
+        self.browsing.restore_compare_panes(restored.compare_panes);
         self.save_open_field_and_adopt(restored.cursor, restored.selection);
     }
 
@@ -230,13 +227,6 @@ fn neighbours_nearest_first<'a>(
     let after = position.map_or(&[][..], |position| &photos_in_order[position + 1..]);
     let before = position.map_or(&[][..], |position| &photos_in_order[..position]);
     after.iter().chain(before.iter().rev())
-}
-
-fn search_showing(view: &RememberedView) -> Search {
-    Search {
-        open: view.search_is_open,
-        edit: TextEdit::new(view.filter.search_text.clone()),
-    }
 }
 
 fn restored_indices(photos: &Photos, view: &RememberedView) -> Option<RestoredIndices> {

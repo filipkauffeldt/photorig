@@ -40,19 +40,19 @@ impl State {
 
     fn place_to_keep_while_photos_arrive(&self) -> Option<PlaceInGrid> {
         let is_at_the_untouched_top =
-            self.browsing.cursor_follows_arrivals && self.browsing.grid.scroll_offset.get() <= 0.0;
-        let keeps = self.browsing.view_mode == ViewMode::Grid && !is_at_the_untouched_top;
+            self.browsing.cursor_follows_arrivals() && self.browsing.grid().scroll_offset() <= 0.0;
+        let keeps = self.browsing.view_mode() == ViewMode::Grid && !is_at_the_untouched_top;
         keeps.then(|| self.place_to_keep_in_grid()).flatten()
     }
 
     fn follow_first_arrival(&mut self) {
         let is_untouched =
-            self.browsing.cursor_follows_arrivals && self.browsing.grid.scroll_offset.get() <= 0.0;
-        if !is_untouched || self.browsing.view_mode != ViewMode::Grid {
+            self.browsing.cursor_follows_arrivals() && self.browsing.grid().scroll_offset() <= 0.0;
+        if !is_untouched || self.browsing.view_mode() != ViewMode::Grid {
             return;
         }
-        if let Some(first) = self.browsing.order.first()
-            && first != self.browsing.cursor
+        if let Some(first) = self.browsing.order().first()
+            && first != self.browsing.cursor()
         {
             self.select(first);
         }

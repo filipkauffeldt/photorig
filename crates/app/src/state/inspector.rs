@@ -97,7 +97,7 @@ fn editor_content(field: Field, fields: &MetadataFields) -> String {
 impl State {
     pub(crate) fn current_photo(&self) -> Option<ImageId> {
         self.photos
-            .record(self.browsing.cursor)
+            .record(self.browsing.cursor())
             .map(|record| record.id)
     }
 
@@ -106,7 +106,7 @@ impl State {
     }
 
     pub(crate) fn show_current_photo_in_inspector(&mut self) {
-        self.open_metadata(self.browsing.cursor);
+        self.open_metadata(self.browsing.cursor());
         self.want_histogram_of_cursor();
         let fields = self.current_fields().cloned().unwrap_or_default();
         self.inspector.show_photo(&fields);
@@ -263,7 +263,7 @@ impl State {
 
     pub(crate) fn expand_field(&mut self, field: Field) {
         self.begin_typing(field);
-        let Some(record) = self.photos.record(self.browsing.cursor) else {
+        let Some(record) = self.photos.record(self.browsing.cursor()) else {
             return;
         };
         let Some(fields) = self.metadata.fields(record.id) else {

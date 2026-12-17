@@ -170,7 +170,7 @@ fn clicks_do_not_auto_advance() {
     app.click("mark-label-Red");
     app.click("mark-tag");
 
-    assert_eq!(app.state().browsing.cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
     assert_eq!(
         record_marks(&app, 0),
         (Rating(3), Some(ColorLabel::Red), true)

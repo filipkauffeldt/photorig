@@ -91,7 +91,7 @@ impl Loupe {
 
 impl State {
     pub(super) fn load_loupe_window(&mut self) {
-        self.photos.read_shooting_info_of(self.browsing.cursor);
+        self.photos.read_shooting_info_of(self.browsing.cursor());
         let wanted = self.photos_wanted_by_the_loupe();
         self.loupe
             .images
@@ -107,21 +107,25 @@ impl State {
         if self.browsing.is_compare() {
             return self.pane_resolutions();
         }
-        let Some(position) = self.browsing.order.position_of(self.browsing.cursor) else {
+        let Some(position) = self.browsing.order().position_of(self.browsing.cursor()) else {
             return Vec::new();
         };
         self.retain_thumbnails_around(position..position + 1, FILMSTRIP_RETAINED_THUMBNAILS);
         self.loupe
-            .window(position, self.browsing.order.len(), self.browsing.travel)
+            .window(
+                position,
+                self.browsing.order().len(),
+                self.browsing.travel(),
+            )
             .into_iter()
-            .filter_map(|position| self.browsing.order.get(position))
+            .filter_map(|position| self.browsing.order().get(position))
             .map(|index| (index, self.single_view_resolution_of(index)))
             .collect()
     }
 
     fn single_view_resolution_of(&self, index: usize) -> LoupeResolution {
         let is_zoomed_in_on =
-            index == self.browsing.cursor && self.browsing.zoomed_level().is_some();
+            index == self.browsing.cursor() && self.browsing.zoomed_level().is_some();
         match is_zoomed_in_on {
             true => self
                 .detail_of_the_single_view()
@@ -140,7 +144,7 @@ impl State {
     pub(crate) fn current_photo_holds_what_it_asked_for(&self) -> bool {
         self.loupe
             .images
-            .get(&self.browsing.cursor)
+            .get(&self.browsing.cursor())
             .is_some_and(LoupeImage::holds_what_it_asked_for)
     }
 
@@ -187,7 +191,7 @@ impl State {
         }
         image.full_size = Some(full_size);
         image.detail = Some(bounds.as_region(full_size));
-        self.browsing.zoom.remember_full_size(full_size);
+        self.browsing.remember_full_size(full_size);
         self.load_loupe_window();
         true
     }
@@ -246,7 +250,10 @@ mod tests {
 
         state.apply(Action::PrevImage, &mut Tx::default());
 
-        assert_eq!(state.loupe.window(4, 10, state.browsing.travel), [4, 3, 5]);
+        assert_eq!(
+            state.loupe.window(4, 10, state.browsing.travel()),
+            [4, 3, 5]
+        );
         let mut held: Vec<usize> = state.loupe.images.keys().copied().collect();
         held.sort_unstable();
         assert_eq!(held, [3, 4, 5]);

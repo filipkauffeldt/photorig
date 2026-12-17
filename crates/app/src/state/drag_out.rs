@@ -5,8 +5,8 @@ use crate::drag_files::drag_item_carrying;
 
 impl State {
     pub(crate) fn drag_out_from_thumbnail(&self, index: usize) -> Option<DragItem> {
-        let photos = match self.browsing.selection.contains(index) {
-            true => self.browsing.selection.in_order(&self.browsing.order),
+        let photos = match self.browsing.selection().contains(index) {
+            true => self.browsing.selection().in_order(self.browsing.order()),
             false => vec![index],
         };
         drag_item_of_photos(&self.photos, &photos)

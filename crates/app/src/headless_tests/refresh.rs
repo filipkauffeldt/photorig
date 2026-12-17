@@ -83,7 +83,7 @@ fn a_file_added_by_refreshing_gets_its_capture_facts_and_a_thumbnail() {
     app.refresh_with_f5();
 
     let added = index_named(&app, "0.jpg");
-    assert_eq!(app.state().browsing.order.first(), Some(added));
+    assert_eq!(app.state().browsing.order().first(), Some(added));
     assert!(app.state().photos.records()[added].capture_time.is_some());
     assert!(app.shows(&format!("c{added}")));
 }
@@ -182,8 +182,8 @@ fn refreshing_keeps_the_selection_the_cursor_and_the_filters() {
     let before = (
         app.visible_names(),
         selected_names(&app),
-        app.state().browsing.cursor,
-        app.state().browsing.filter.clone(),
+        app.state().browsing.cursor(),
+        app.state().browsing.filter().clone(),
     );
 
     add_photo(&folder, "d.jpg", "2026:12:01 10:00:03");
@@ -192,8 +192,8 @@ fn refreshing_keeps_the_selection_the_cursor_and_the_filters() {
     let after = (
         app.visible_names(),
         selected_names(&app),
-        app.state().browsing.cursor,
-        app.state().browsing.filter.clone(),
+        app.state().browsing.cursor(),
+        app.state().browsing.filter().clone(),
     );
     assert_eq!(after, before);
     assert_ne!(after.3, Filter::default());
@@ -211,7 +211,7 @@ fn refreshing_keeps_the_selection_by_photo_when_files_before_it_come_and_go() {
 
     assert_eq!(selected_names(&app), ["c.jpg"]);
     assert_eq!(
-        app.state().photos.image_name(app.state().browsing.cursor),
+        app.state().photos.image_name(app.state().browsing.cursor()),
         "c.jpg"
     );
 }
@@ -227,7 +227,7 @@ fn the_cursor_of_a_photo_deleted_from_the_folder_moves_to_its_neighbour_on_refre
 
     assert_eq!(selected_names(&app), ["c.jpg"]);
     assert_eq!(
-        app.state().photos.image_name(app.state().browsing.cursor),
+        app.state().photos.image_name(app.state().browsing.cursor()),
         "c.jpg"
     );
 }
@@ -368,7 +368,7 @@ fn refreshing_the_sample_photos_changes_nothing() {
     app.click("refresh-folder");
 
     assert_eq!(app.state().photos.photo_count(), 12);
-    assert_eq!(app.state().browsing.cursor, 3);
+    assert_eq!(app.state().browsing.cursor(), 3);
     assert!(!app.state().is_refreshing_folder());
     assert!(app.state().toast.is_none());
 }

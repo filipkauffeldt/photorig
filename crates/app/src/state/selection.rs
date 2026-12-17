@@ -19,19 +19,17 @@ impl State {
                 .into_iter()
                 .filter(|&index| index < self.photos.image_count()),
         );
-        self.save_open_field_and_adopt(self.browsing.cursor, selection);
+        self.save_open_field_and_adopt(self.browsing.cursor(), selection);
     }
 
     pub(crate) fn save_open_field_and_adopt(&mut self, cursor: usize, selection: Selection) {
         let cursor = self.browsing.cursor_belonging_to(&selection, cursor);
-        if cursor == self.browsing.cursor && selection.has_same_members(&self.browsing.selection) {
-            self.browsing.selection = selection;
+        if self.browsing.is_already_at(cursor, &selection) {
+            self.browsing.move_to(cursor, selection);
             return;
         }
         self.commit_open_field();
-        self.browsing.note_travel_to(cursor);
-        self.browsing.cursor = cursor;
-        self.browsing.selection = selection;
+        self.browsing.move_to(cursor, selection);
         self.show_selection_in_inspector();
         if self.browsing.is_single_view() {
             self.load_loupe_window();

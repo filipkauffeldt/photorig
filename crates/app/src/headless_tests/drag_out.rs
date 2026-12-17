@@ -179,7 +179,7 @@ fn pulling_a_thumbnail_away_starts_a_drag_and_leaves_the_selection_alone() {
     let mut app = open_without_waiting_for_facts(&folder);
     app.click(&cell_of(&app, PHOTO_WITH_SIDECAR));
     let selected_before = app.selected();
-    let cursor_before = app.state().browsing.cursor;
+    let cursor_before = app.state().browsing.cursor();
     let cell = cell_of(&app, PLAIN_PHOTO);
 
     press_and_pull_away_from(&mut app, &cell);
@@ -188,7 +188,7 @@ fn pulling_a_thumbnail_away_starts_a_drag_and_leaves_the_selection_alone() {
     assert_eq!(started.len(), 1, "{started:?}");
     assert!(started[0].contains(&cell), "{started:?}");
     assert_eq!(app.selected(), selected_before);
-    assert_eq!(app.state().browsing.cursor, cursor_before);
+    assert_eq!(app.state().browsing.cursor(), cursor_before);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_short_press_on_a_thumbnail_still_selects_it() {
 fn shift_click_and_command_click_still_extend_the_selection() {
     let folder = folder_of_photos_with_their_files();
     let mut app = open_without_waiting_for_facts(&folder);
-    let visible = app.state().browsing.order.visible().to_vec();
+    let visible = app.state().browsing.order().visible().to_vec();
     let first = format!("c{}", visible[0]);
     let last = format!("c{}", visible[visible.len() - 1]);
 
@@ -223,7 +223,7 @@ fn pulling_a_filmstrip_frame_away_starts_a_drag() {
     let folder = folder_of_photos_with_their_files();
     let mut app = open_without_waiting_for_facts(&folder);
     app.type_text("e");
-    let frame = format!("s{}", app.state().browsing.cursor);
+    let frame = format!("s{}", app.state().browsing.cursor());
 
     press_and_pull_away_from(&mut app, &frame);
 

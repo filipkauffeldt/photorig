@@ -56,8 +56,8 @@ fn what_the_user_sees(app: &Harness) -> WhatTheUserSees {
     let state = app.state();
     WhatTheUserSees {
         order: app.visible_names(),
-        cursor: state.photos.image_name(state.browsing.cursor),
-        scroll_offset: state.browsing.grid.scroll_offset.get().round(),
+        cursor: state.photos.image_name(state.browsing.cursor()),
+        scroll_offset: state.browsing.grid().scroll_offset().round(),
     }
 }
 
@@ -177,7 +177,7 @@ fn a_photo_whose_file_changed_while_away_is_read_again_and_moves() {
     app.wait_until("the changed photo to move first", |state| {
         state
             .browsing
-            .order
+            .order()
             .first()
             .map(|index| state.photos.image_name(index))
             == Some(photo_name(20))
@@ -199,7 +199,7 @@ fn a_photo_rated_on_disk_while_away_is_read_again_and_moves() {
     app.wait_until("the rated photo to move first", |state| {
         state
             .browsing
-            .order
+            .order()
             .first()
             .map(|index| state.photos.image_name(index))
             == Some(photo_name(5))
@@ -222,7 +222,7 @@ fn a_first_open_shows_the_remembered_place_only_once_the_order_is_final() {
     app.switch_to(&folder);
     for _ in 0..20 {
         app.settle();
-        assert_eq!(app.state().browsing.grid.scroll_offset.get(), 0.0);
+        assert_eq!(app.state().browsing.grid().scroll_offset(), 0.0);
         std::thread::sleep(Duration::from_millis(2));
     }
     app.release_the_capture_facts();

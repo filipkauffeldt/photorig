@@ -26,7 +26,7 @@ pub(super) fn clear_slot(state: &State) -> El {
 
 fn clear_action(state: &State) -> El {
     let label = text("Clear").font(type_::SECONDARY);
-    match state.browsing.filter.filters_marks() {
+    match state.browsing.filter().filters_marks() {
         true => label
             .key("filter-clear")
             .color(colors().muted)
@@ -35,15 +35,14 @@ fn clear_action(state: &State) -> El {
             .hit()
             .on_press(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
-                state.browsing.filter.clear_mark_filters();
-                state.refresh_order(transaction);
+                state.clear_mark_filters(transaction);
             }),
         false => label.key("filter-clear-space").color(Color::TRANSPARENT),
     }
 }
 
 pub(super) fn tag_options(state: &State) -> El {
-    let marks = &state.browsing.filter.marks;
+    let marks = &state.browsing.filter().marks;
     let counts = &state.photos.counts();
     let options = [
         (TagOption::Tagged, "Tagged", counts.tagged_in_scope),
@@ -72,7 +71,7 @@ pub(super) fn tag_options(state: &State) -> El {
 }
 
 pub(super) fn star_options(state: &State) -> El {
-    let group = &state.browsing.filter.marks.stars;
+    let group = &state.browsing.filter().marks.stars;
     let options = (0..=MOST_STARS).map(|stars| {
         let content = text(stars.to_string())
             .font(type_::MONO)
@@ -104,14 +103,14 @@ pub(super) fn star_options(state: &State) -> El {
 }
 
 pub(super) fn label_options(state: &State) -> El {
-    let group = &state.browsing.filter.marks.labels;
+    let group = &state.browsing.filter().marks.labels;
     let options = LabelOption::ALL.into_iter().map(|option| {
         let (key, name) = label_key_and_name(option);
         let count = state.photos.counts().by_label[option.position()];
         option_cell(
             key,
             label_mark(option),
-            state.browsing.filter.marks.is_label_checked(option),
+            state.browsing.filter().marks.is_label_checked(option),
             name,
             count,
         )

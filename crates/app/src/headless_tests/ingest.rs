@@ -161,7 +161,7 @@ fn start_ingest(app: &mut Harness) {
 fn names_still_copying(state: &State) -> Vec<String> {
     state
         .browsing
-        .order
+        .order()
         .grid()
         .iter()
         .filter(|&&index| state.photos.placeholders().get(index) == Some(Placeholder::Copying))
@@ -180,7 +180,7 @@ fn index_of(state: &State, name: &str) -> usize {
 
 fn wait_for_photos(app: &mut Harness, count: usize) {
     app.wait_until("photos to land", |state| {
-        state.browsing.order.len() == count
+        state.browsing.order().len() == count
     });
 }
 
@@ -337,9 +337,9 @@ fn photos_landing_above_the_view_leave_the_focus_where_it_was() {
     wait_until_idle(&mut app);
     app.settle();
 
-    assert_eq!(app.state().browsing.cursor, focused);
+    assert_eq!(app.state().browsing.cursor(), focused);
     assert_eq!(app.selected(), [focused]);
-    assert_eq!(app.state().browsing.order.position_of(focused), Some(30));
+    assert_eq!(app.state().browsing.order().position_of(focused), Some(30));
     let after = app.position(&format!("c{focused}"));
     assert!(
         (before.1 - after.1).abs() < 1.0,
@@ -357,12 +357,18 @@ fn the_first_photo_stays_focused_until_the_user_does_something() {
     start_ingest(&mut app);
     gate.release(&["a1.NEF"]);
     wait_for_photos(&mut app, 1);
-    assert_eq!(app.state().browsing.cursor, index_of(app.state(), "a1.NEF"));
+    assert_eq!(
+        app.state().browsing.cursor(),
+        index_of(app.state(), "a1.NEF")
+    );
 
     gate.release_everything();
     wait_until_idle(&mut app);
 
-    assert_eq!(app.state().browsing.cursor, index_of(app.state(), "b1.NEF"));
+    assert_eq!(
+        app.state().browsing.cursor(),
+        index_of(app.state(), "b1.NEF")
+    );
 }
 
 #[test]
@@ -381,7 +387,10 @@ fn an_earlier_photo_landing_does_not_take_over_from_a_field_being_typed_in() {
     gate.release_everything();
     wait_until_idle(&mut app);
 
-    assert_eq!(app.state().browsing.cursor, index_of(app.state(), "a1.NEF"));
+    assert_eq!(
+        app.state().browsing.cursor(),
+        index_of(app.state(), "a1.NEF")
+    );
     assert_eq!(app.state().focused_field(), Some(Field::Description));
 }
 
@@ -454,7 +463,10 @@ fn navigation_and_selection_pass_over_photos_still_copying() {
     app.command_key('a');
     app.type_text("t");
 
-    assert_eq!(app.state().browsing.cursor, index_of(app.state(), "a2.NEF"));
+    assert_eq!(
+        app.state().browsing.cursor(),
+        index_of(app.state(), "a2.NEF")
+    );
     assert_eq!(app.selected().len(), 2);
     assert!(!app.state().photos.records()[copying].tagged);
     gate.release_everything();
@@ -558,7 +570,7 @@ fn cancelling_a_card_removes_its_unfinished_photos_only() {
     assert!(names_still_copying(app.state()).is_empty());
     assert!(app.visible_names().contains(&"b1.NEF".to_owned()));
     assert!(!app.visible_names().contains(&"a3.NEF".to_owned()));
-    assert!(app.state().browsing.order.grid().len() == app.state().browsing.order.len());
+    assert!(app.state().browsing.order().grid().len() == app.state().browsing.order().len());
 }
 
 #[test]
@@ -578,7 +590,7 @@ fn ingesting_a_card_again_adds_nothing() {
     wait_until_idle(&mut app);
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
-    assert_eq!(app.state().browsing.order.grid().len(), 2);
+    assert_eq!(app.state().browsing.order().grid().len(), 2);
     assert_eq!(app.state().photos.photo_count(), 2);
 }
 

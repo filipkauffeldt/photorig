@@ -9,7 +9,7 @@ const FILTER_BUTTON: &str = "filter-button";
 pub(super) const FILTER_POPOVER_CORNER: &str = "filter-popover-corner";
 
 pub(super) fn filter_button(state: &State) -> El {
-    let hiding_groups = state.browsing.filter.marks.groups_hiding_something();
+    let hiding_groups = state.browsing.filter().marks.groups_hiding_something();
     Button::new("Filter")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)

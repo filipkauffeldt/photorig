@@ -1,13 +1,9 @@
-use super::Browsing;
+use super::{Browsing, ViewMode};
 
 const FEWEST_PANES: usize = 2;
 const MOST_PANES: usize = 4;
 
-pub(in crate::state) fn panes_to_compare(
-    selected: &[usize],
-    cursor_position: usize,
-    visible: &[usize],
-) -> Vec<usize> {
+fn panes_to_compare(selected: &[usize], cursor_position: usize, visible: &[usize]) -> Vec<usize> {
     if selected.len() >= FEWEST_PANES {
         let cursor_among_selected = visible
             .get(cursor_position)
@@ -25,6 +21,24 @@ fn window_around(indices: &[usize], position: usize, most: usize) -> Vec<usize> 
 }
 
 impl Browsing {
+    pub(crate) fn compare_panes(&self) -> &[usize] {
+        &self.compare_panes
+    }
+
+    pub(in crate::state) fn show_compare(&mut self) -> bool {
+        let Some(position) = self.order.position_of(self.cursor) else {
+            return false;
+        };
+        let selected = self.selection.in_order(&self.order);
+        self.compare_panes = panes_to_compare(&selected, position, self.order.visible());
+        self.view_mode = ViewMode::Compare { zoomed: false };
+        true
+    }
+
+    pub(in crate::state) fn restore_compare_panes(&mut self, panes: Vec<usize>) {
+        self.compare_panes = panes;
+    }
+
     pub(in crate::state) fn neighbouring_pane(&self, step: isize) -> Option<usize> {
         let active = self
             .compare_panes

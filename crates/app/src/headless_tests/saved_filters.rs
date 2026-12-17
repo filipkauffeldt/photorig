@@ -182,24 +182,24 @@ fn clicking_a_saved_filter_replaces_active_filters_and_clicking_again_clears() {
 
     app.click("camera0");
     app.click("filter-star-0");
-    assert_eq!(app.state().browsing.order.visible(), [0]);
+    assert_eq!(app.state().browsing.order().visible(), [0]);
 
     app.click("saved-filter0");
-    assert_eq!(app.state().browsing.filter.camera, None);
-    assert_eq!(app.state().browsing.filter.sent, SentFilter::Unsent);
-    assert!(!app.state().browsing.filter.marks.stars.hides_something());
+    assert_eq!(app.state().browsing.filter().camera, None);
+    assert_eq!(app.state().browsing.filter().sent, SentFilter::Unsent);
+    assert!(!app.state().browsing.filter().marks.stars.hides_something());
     assert!(app.shows("filter-sent"));
-    assert_eq!(app.state().browsing.order.visible(), [2]);
+    assert_eq!(app.state().browsing.order().visible(), [2]);
 
     app.click("saved-filter1");
-    assert_eq!(app.state().browsing.filter.sent, SentFilter::Failed);
-    assert!(!app.state().browsing.filter.filters_marks());
-    assert_eq!(app.state().browsing.order.visible(), [3]);
+    assert_eq!(app.state().browsing.filter().sent, SentFilter::Failed);
+    assert!(!app.state().browsing.filter().filters_marks());
+    assert_eq!(app.state().browsing.order().visible(), [3]);
 
     app.click("saved-filter1");
-    assert_eq!(app.state().browsing.filter, Filter::default());
+    assert_eq!(app.state().browsing.filter(), &Filter::default());
     assert!(!app.shows("filter-sent"));
-    assert_eq!(app.state().browsing.order.len(), 4);
+    assert_eq!(app.state().browsing.order().len(), 4);
 }
 
 #[test]
@@ -217,12 +217,12 @@ fn clicking_the_sent_chip_clears_only_the_sent_filter() {
     app.settle();
 
     app.click("saved-filter0");
-    assert_eq!(app.state().browsing.order.visible(), [2]);
+    assert_eq!(app.state().browsing.order().visible(), [2]);
 
     app.click("filter-sent");
-    assert_eq!(app.state().browsing.filter.sent, SentFilter::Any);
+    assert_eq!(app.state().browsing.filter().sent, SentFilter::Any);
     assert!(!app.shows("filter-sent"));
-    assert_eq!(app.state().browsing.order.visible(), [0, 2]);
+    assert_eq!(app.state().browsing.order().visible(), [0, 2]);
 }
 
 #[test]
@@ -241,11 +241,11 @@ fn saved_filter_with_search_text_opens_search_and_clears_when_toggled_off() {
     app.settle();
 
     app.click("saved-filter0");
-    assert!(app.state().browsing.search.open);
-    assert_eq!(app.state().browsing.search.edit.text, "c.jpg");
-    assert_eq!(app.state().browsing.order.visible(), [2]);
+    assert!(app.state().browsing.search().is_open());
+    assert_eq!(app.state().browsing.search().edit().text, "c.jpg");
+    assert_eq!(app.state().browsing.order().visible(), [2]);
 
     app.click("saved-filter0");
-    assert!(!app.state().browsing.search.open);
-    assert_eq!(app.state().browsing.order.len(), 4);
+    assert!(!app.state().browsing.search().is_open());
+    assert_eq!(app.state().browsing.order().len(), 4);
 }

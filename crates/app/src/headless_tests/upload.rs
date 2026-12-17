@@ -788,7 +788,7 @@ fn culling_keys_keep_working_while_an_upload_runs_with_the_job_list_open() {
     assert_eq!(app.state().uploads.unfinished_count(), 2);
     let record = &app.state().photos.records()[1];
     assert_eq!((record.tagged, record.rating), (true, Rating(3)));
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
 }
 
 #[test]

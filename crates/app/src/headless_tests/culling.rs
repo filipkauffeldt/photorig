@@ -25,13 +25,13 @@ fn keys_move_cull_and_open_the_single_view() {
     app.type_text("z");
 
     assert_eq!(
-        app.state().browsing.view_mode,
+        app.state().browsing.view_mode(),
         ViewMode::Single { zoomed: true }
     );
     let record = &app.state().photos.records()[1];
     assert_eq!((record.tagged, record.rating), (true, Rating(3)));
     app.press(Key::Escape);
-    assert_eq!(app.state().browsing.view_mode, ViewMode::Grid);
+    assert_eq!(app.state().browsing.view_mode(), ViewMode::Grid);
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn a_trip_to_the_single_view_leaves_the_grid_where_it_was() {
     app.runtime
         .wheel_xy(SIZE.0 / 2.0, SIZE.1 / 2.0, 0.0, -2_000.0);
     app.settle();
-    let first_visible = app.state().browsing.grid.visible_positions.start;
+    let first_visible = app.state().browsing.grid().visible_positions().start;
     let cell = format!("c{}", first_visible + 8);
     app.click(&cell);
     let position = app.runtime.find(&cell);
@@ -170,7 +170,7 @@ fn the_footer_toggle_turns_auto_advance_on_and_remembers_it() {
     app.click("auto-advance");
     app.type_text("t");
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     assert!(app.saved_settings().contains("auto_advance = true"));
 }
 
@@ -186,5 +186,5 @@ fn save_and_next_moves_on_outside_a_text_field() {
         },
     );
 
-    assert_eq!(app.state().browsing.cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
 }

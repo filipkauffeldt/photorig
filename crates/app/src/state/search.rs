@@ -1,22 +1,16 @@
 use rune::Tx;
 
-use super::{Search, State};
+use super::State;
 
 impl State {
-    pub(crate) fn open_search(&mut self) {
-        self.browsing.search.open = true;
-        self.browsing.search.edit.focused = true;
-    }
-
     pub(crate) fn close_search(&mut self, transaction: &mut Tx) {
-        self.browsing.search = Search::default();
+        self.browsing.close_search();
         transaction.blur();
-        self.browsing.filter.search_text.clear();
         self.refresh_order(transaction);
     }
 
     pub(crate) fn filter_by_search_field(&mut self, transaction: &mut Tx) {
-        self.browsing.filter.search_text = self.browsing.search.edit.text.clone();
+        self.browsing.search_for_the_typed_text();
         self.refresh_order(transaction);
     }
 }

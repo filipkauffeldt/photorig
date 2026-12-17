@@ -131,7 +131,7 @@ fn the_window_of_frames_centres_the_current_photo_and_fills_the_width() {
         let indices = frame_indices(&app);
         let first = rect_of(&app, &format!("s{}", indices[0]));
         let last = rect_of(&app, &format!("s{}", indices[indices.len() - 1]));
-        let current = rect_of(&app, &format!("s{}", app.state().browsing.cursor));
+        let current = rect_of(&app, &format!("s{}", app.state().browsing.cursor()));
 
         let room = stage[2] - 2.0 * size::SHEET_PAD;
         let used = last[0] + last[2] - first[0];

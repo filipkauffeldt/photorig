@@ -91,9 +91,9 @@ impl State {
             self.refresh_counts();
         }
         let hides_by_marks_or_text =
-            self.browsing.filter.filters_marks() || self.browsing.filter.searches();
+            self.browsing.filter().filters_marks() || self.browsing.filter().searches();
         let moves_by_marks = marks_changed && self.settings.general.sort.orders_by_marks();
-        let text_arrived = fields_read && self.browsing.filter.searches();
+        let text_arrived = fields_read && self.browsing.filter().searches();
         if (marks_arrived && hides_by_marks_or_text) || moves_by_marks || text_arrived {
             self.reorder(transaction);
         }
