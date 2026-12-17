@@ -12,7 +12,7 @@ mod scratch;
 mod source_facts;
 mod watermark;
 
-pub(crate) use copies::{copy_folder_for, create_without_overwriting, save_copy};
+pub(crate) use copies::{copy_folder_for, save_copy};
 pub(crate) use log::{LogLine, append_to_upload_log, format_log_line, result_of};
 pub(crate) use metadata::embed_in_upright_jpeg;
 pub(crate) use options::{

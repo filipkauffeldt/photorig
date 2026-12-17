@@ -10,6 +10,7 @@ use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
+use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
 use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, read_source_facts, save_copy};
@@ -165,38 +166,18 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     match entry.resize {
         Some(long_edge) => {
             let jpeg = resized_jpeg_with_metadata(&entry.source, entry.orientation, long_edge)?;
-            let (file, target) = create_without_overwriting(folder, &wanted_name)?;
-            write_all_or_remove(file, &target, |file| file.write_all(&jpeg))
+            durable_copy::write_to_free_name(folder, &wanted_name, |file| file.write_all(&jpeg))
+                .map(drop)
+                .map_err(|failure| failure.to_string())
         }
         None => {
-            let mut source = std::fs::File::open(&entry.source)
+            std::fs::File::open(&entry.source)
                 .map_err(|failure| read_failure(&entry.source, failure.to_string()))?;
-            let (file, target) = create_without_overwriting(folder, &wanted_name)?;
-            write_all_or_remove(file, &target, |file| {
-                std::io::copy(&mut source, file).map(drop)
-            })
+            durable_copy::copy_to_free_name(&entry.source, folder, &wanted_name)
+                .map(drop)
+                .map_err(|failure| failure.to_string())
         }
     }
-}
-
-fn create_without_overwriting(
-    folder: &Path,
-    wanted_name: &str,
-) -> Result<(std::fs::File, PathBuf), String> {
-    crate::send::create_without_overwriting(folder, wanted_name)
-        .map_err(|failure| failure.to_string())
-}
-
-fn write_all_or_remove(
-    mut file: std::fs::File,
-    target: &Path,
-    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> Result<(), String> {
-    write(&mut file).map_err(|failure| {
-        drop(file);
-        let _ = std::fs::remove_file(target);
-        write_failure(target)(failure)
-    })
 }
 
 fn exported_name(entry: &ExportEntry) -> String {
@@ -343,15 +324,6 @@ fn read_failure(path: &Path, message: String) -> String {
         "cannot read {}: {message}",
         photorig_core::path::display_path(path)
     )
-}
-
-fn write_failure(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
-    move |failure| {
-        format!(
-            "cannot write {}: {failure}",
-            photorig_core::path::display_path(path)
-        )
-    }
 }
 
 fn export_failure(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
