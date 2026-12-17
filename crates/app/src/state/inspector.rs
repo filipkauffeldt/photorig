@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use photorig_core::{ImageId, MetadataFields};
-use rune::{Key, KeyEvent};
+use rune::{InputCause, Key, KeyEvent};
 
 use super::State;
 use crate::metadata::{
@@ -179,13 +179,13 @@ impl State {
         });
     }
 
-    pub(crate) fn field_typed(&mut self, field: Field) {
+    pub(crate) fn field_typed(&mut self, field: Field, cause: Option<InputCause>) {
         self.begin_typing(field);
         self.inspector.unresolved.remove(&field);
         let editor = self.inspector.editor_mut(field);
         editor.forget_replacement();
         if field == Field::Description {
-            editor.replace_typed_code(self.codes.set());
+            editor.replace_typed_code(self.codes.set(), cause);
         }
         self.copy_editor_into_fields(field);
     }
@@ -207,7 +207,6 @@ impl State {
     }
 
     pub(crate) fn field_key(&mut self, field: Field, event: &KeyEvent) -> bool {
-        self.inspector.editor_mut(field).note_key(event);
         let mods = event.mods;
         let unmodified = !(mods.shift || mods.cmd || mods.alt || mods.ctrl);
         match event.key {
@@ -249,7 +248,7 @@ impl State {
     fn insert_line_break(&mut self, field: Field) {
         self.begin_typing(field);
         self.inspector.editor_mut(field).text.insert("\n");
-        self.field_typed(field);
+        self.field_typed(field, None);
     }
 
     pub(crate) fn expand_focused_field(&mut self) -> bool {

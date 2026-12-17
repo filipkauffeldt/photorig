@@ -11,7 +11,7 @@ use photorig_meta::{
 };
 use photorig_preview::{FocusArea, FocusPoints};
 use photorig_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
-use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
+use rune::{InputCause, TextEdit, Tx};
 
 use crate::info_rows::InfoRow;
 use crate::ingest::{CardOrigin, CardRun, FailedFile, Media};
@@ -491,11 +491,6 @@ fn show_caption_being_typed(state: &mut State) {
     state.focus_caption();
     make_room_at_the_caret(state);
     type_into(state, Field::Description, "Coach =jd");
-    let closing_delimiter = KeyEvent {
-        key: Key::Text("=".into()),
-        mods: Mods::default(),
-    };
-    state.field_key(Field::Description, &closing_delimiter);
     type_into(state, Field::Description, "=");
 }
 
@@ -1146,7 +1141,7 @@ fn sample_upload_job(
 
 fn type_into(state: &mut State, field: Field, text: &str) {
     state.inspector.editor_mut(field).text.insert(text);
-    state.field_typed(field);
+    state.field_typed(field, Some(InputCause::Typed));
 }
 
 fn show_exposure_and_histogram(state: &mut State) {

@@ -156,7 +156,7 @@ impl State {
 
     fn paste_into_field(&mut self, field: Field, text: &str) {
         self.inspector.editor_mut(field).text.insert(text);
-        self.field_typed(field);
+        self.field_typed(field, None);
         self.inspector.editor_mut(field).text.focused = true;
     }
 }

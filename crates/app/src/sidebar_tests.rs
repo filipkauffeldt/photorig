@@ -93,6 +93,11 @@ impl Session {
         }
     }
 
+    fn paste(&mut self, text: &str) {
+        self.runtime.paste(text);
+        self.settle();
+    }
+
     fn click(&mut self, key: &str) {
         let (x, y) = self.runtime.find(key).unwrap();
         self.runtime.pointer_down(x, y);
@@ -289,6 +294,92 @@ fn a_typed_code_is_replaced_and_undo_removes_it_as_if_never_typed() {
     session.chord('z');
     session.chord('z');
     assert_eq!(session.caption(), "");
+}
+
+fn captioning_with_the_code_jd() -> Session {
+    let mut session = Session::with_codes("jd\tJane Doe\n");
+    session.chord('i');
+    session
+}
+
+#[test]
+fn a_pasted_code_is_not_replaced_even_after_a_key_that_changed_nothing() {
+    let mut session = captioning_with_the_code_jd();
+
+    session.press(Key::Delete);
+    session.paste("=jd=");
+
+    assert_eq!(session.caption(), "=jd=");
+    assert!(session.runtime.find("replaced-description").is_none());
+}
+
+#[test]
+fn a_code_committed_by_an_input_method_is_not_replaced() {
+    let mut session = captioning_with_the_code_jd();
+
+    session.runtime.ime(rune::Ime::Commit("=jd=".into()));
+    session.settle();
+
+    assert_eq!(session.caption(), "=jd=");
+}
+
+#[test]
+fn undo_and_redo_never_replace_a_code_they_bring_back() {
+    let mut session = captioning_with_the_code_jd();
+    session.paste("=jd=");
+    session.type_text("x");
+
+    session.chord('z');
+    assert_eq!(session.caption(), "=jd=");
+    session.chord('z');
+    assert_eq!(session.caption(), "");
+    session.shift_chord('z');
+
+    assert_eq!(session.caption(), "=jd=");
+    assert_eq!(session.caret(Field::Description), "=jd=".len());
+}
+
+#[test]
+fn backspace_leaving_the_caret_after_a_code_replaces_it() {
+    let mut session = captioning_with_the_code_jd();
+    session.paste("=jd=!");
+
+    session.press(Key::Backspace);
+
+    assert_eq!(session.caption(), "Jane Doe");
+}
+
+#[test]
+fn delete_leaving_the_caret_inside_a_code_replaces_it() {
+    let mut session = captioning_with_the_code_jd();
+    session.paste("=j!d=");
+    for _ in 0..3 {
+        session.press(Key::Left);
+    }
+
+    session.press(Key::Delete);
+
+    assert_eq!(session.caption(), "Jane Doe");
+}
+
+#[test]
+fn text_arriving_as_one_typed_key_replaces_like_typing() {
+    let mut session = captioning_with_the_code_jd();
+
+    session.press(Key::Text("=jd=".into()));
+
+    assert_eq!(session.caption(), "Jane Doe");
+}
+
+#[test]
+fn tab_moves_on_from_the_caption_without_typing_into_it() {
+    let mut session = captioning_with_the_code_jd();
+    session.type_text("=jd");
+
+    session.press(Key::Tab);
+
+    assert_eq!(session.caption(), "=jd");
+    assert!(!session.has_focus(Field::Description));
 }
 
 #[test]

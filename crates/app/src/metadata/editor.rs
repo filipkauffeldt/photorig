@@ -3,7 +3,7 @@ use std::ops::Range;
 use photorig_meta::{
     CodeReplacementSet, ExpansionContext, expand_codes_then_variables, instant_replacement,
 };
-use rune::{Key, KeyEvent, TextEdit};
+use rune::{InputCause, TextEdit};
 
 use super::expansion::{caret_after_passes, changed_range, remove_spans, typed_spans};
 
@@ -32,7 +32,6 @@ struct CodeReplacement {
 #[derive(Default)]
 pub(crate) struct FieldEditor {
     pub(crate) text: TextEdit,
-    last_key_types: bool,
     replacement: Option<CodeReplacement>,
 }
 
@@ -48,12 +47,12 @@ impl FieldEditor {
         }
     }
 
-    pub(crate) fn note_key(&mut self, event: &KeyEvent) {
-        self.last_key_types = types_or_deletes(event);
-    }
-
-    pub(crate) fn replace_typed_code(&mut self, codes: &CodeReplacementSet) {
-        let typed = std::mem::take(&mut self.last_key_types);
+    pub(crate) fn replace_typed_code(
+        &mut self,
+        codes: &CodeReplacementSet,
+        cause: Option<InputCause>,
+    ) {
+        let typed = matches!(cause, Some(InputCause::Typed | InputCause::Delete));
         if !typed || self.text.is_composing() || self.text.anchor != self.text.focus {
             return;
         }
@@ -170,14 +169,5 @@ impl FieldEditor {
             caret_when_replaced: self.text.focus,
             phase: Phase::Replaced,
         });
-    }
-}
-
-// Pastes, undo and input method commits arrive without such a key, so they never replace.
-fn types_or_deletes(event: &KeyEvent) -> bool {
-    match &event.key {
-        Key::Text(text) => text.chars().count() == 1 && !event.is_command_chord(),
-        Key::Backspace | Key::Delete => true,
-        _ => false,
     }
 }
