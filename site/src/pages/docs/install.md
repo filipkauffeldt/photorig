@@ -69,7 +69,7 @@ Default builds use `libjpeg-turbo` for faster thumbnail and screen-size decoding
 Ubuntu and Debian:
 
 ```sh
-sudo apt install build-essential cmake nasm libxkbcommon-dev libwayland-dev
+sudo apt install build-essential cmake nasm
 ```
 
 macOS:
