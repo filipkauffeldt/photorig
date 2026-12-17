@@ -5,8 +5,8 @@ use crate::focus_geometry::focus_center_in_picture;
 
 impl State {
     pub(crate) fn focus_points_of(&self, index: usize) -> Option<&FocusPoints> {
-        let photo = self.records.get(index)?.id;
-        let focus = &self.shooting_info.get(&photo)?.focus;
+        let photo = self.photos.records.get(index)?.id;
+        let focus = &self.photos.shooting_info.get(&photo)?.focus;
         focus.is_known().then_some(focus)
     }
 

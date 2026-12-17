@@ -93,14 +93,19 @@ fn preview_group(
 }
 
 fn camera_preview_rows(state: &State, showing: bool) -> Vec<El> {
-    match state.counts.by_camera.is_empty() {
+    match state.photos.counts.by_camera.is_empty() {
         true => SAMPLE_CAMERAS
             .into_iter()
             .map(|(model, count)| preview_entry(&icons::PHOTO, model, count, !showing))
             .collect(),
-        false => (state.counts.by_camera.iter().take(PREVIEW_ROWS_SHOWN))
-            .map(|(model, &count)| preview_entry(&icons::PHOTO, model, count, !showing))
-            .collect(),
+        false => (state
+            .photos
+            .counts
+            .by_camera
+            .iter()
+            .take(PREVIEW_ROWS_SHOWN))
+        .map(|(model, &count)| preview_entry(&icons::PHOTO, model, count, !showing))
+        .collect(),
     }
 }
 
@@ -113,7 +118,7 @@ fn filter_preview_rows(state: &State, showing: bool) -> Vec<El> {
         false => (state.settings.saved_filters.iter().enumerate())
             .take(PREVIEW_ROWS_SHOWN)
             .map(|(position, saved)| {
-                let count = (state.counts.by_saved_filter.get(position))
+                let count = (state.photos.counts.by_saved_filter.get(position))
                     .copied()
                     .unwrap_or_default();
                 preview_entry(&glyphs::FILTER, &saved.name, count, !showing)
@@ -325,7 +330,7 @@ fn camera_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -
         .as_deref()
         .unwrap_or(ANY_CAMERA);
     let mut names = vec![ANY_CAMERA.to_owned()];
-    for model in state.counts.by_camera.keys() {
+    for model in state.photos.counts.by_camera.keys() {
         names.push(model.clone());
     }
     if current != ANY_CAMERA && !names.iter().any(|known| known == current) {

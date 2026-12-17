@@ -332,7 +332,7 @@ fn a_key_step_keeps_the_middle_of_the_view_where_it_was() {
 fn zooming_in_from_fit_by_key_opens_on_the_focus_point() {
     let mut app = single_view_of_decoded_photos();
     app.runtime.update(|state, _| {
-        let photo = state.records[0].id;
+        let photo = state.photos.records[0].id;
         let focus = FocusPoints {
             primary: Some(FocusArea {
                 center_x: 0.3,
@@ -342,7 +342,7 @@ fn zooming_in_from_fit_by_key_opens_on_the_focus_point() {
             }),
             others: Vec::new(),
         };
-        state.shooting_info.get_mut(&photo).unwrap().focus = focus;
+        state.photos.shooting_info.get_mut(&photo).unwrap().focus = focus;
     });
 
     app.type_text("z");

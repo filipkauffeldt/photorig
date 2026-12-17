@@ -156,7 +156,7 @@ impl State {
         let place = self.place_to_keep_while_refreshing();
         let unlisted = self.update_listed_photos(rescan.photos);
         for index in unlisted {
-            self.placeholders.set(index, Placeholder::Withdrawn);
+            self.photos.placeholders.set(index, Placeholder::Withdrawn);
         }
         self.folder.read_at = rescan.listed_at;
         self.reorder(transaction);
@@ -199,7 +199,7 @@ impl State {
     }
 
     fn add_photo(&mut self, photo: RescannedPhoto) {
-        let mut record = unculled_record(self.records.len(), &photo.item);
+        let mut record = unculled_record(self.photos.records.len(), &photo.item);
         record.file_size = photo.size;
         let index = self.append_record(record);
         if let Some(reread) = photo.reread {
@@ -245,7 +245,7 @@ impl State {
         photo: RescannedPhoto,
         marks: MarksAfterReread,
     ) {
-        let Some(record) = self.records.get_mut(index) else {
+        let Some(record) = self.photos.records.get_mut(index) else {
             return;
         };
         record.file_size = photo.size;
@@ -259,21 +259,21 @@ impl State {
     }
 
     fn forget_what_was_shown_of(&mut self, index: usize) {
-        let Some(photo) = self.records.get(index).map(|record| record.id) else {
+        let Some(photo) = self.photos.records.get(index).map(|record| record.id) else {
             return;
         };
         self.thumbnails.forget(index);
         self.loupe.images.remove(&index);
         self.loader.forget_offered_preview(index);
-        self.shooting_info.remove(&photo);
+        self.photos.shooting_info.remove(&photo);
         self.histograms.remove(&photo);
         self.metadata.forget_what_was_read_of(photo);
-        self.orientations.remove(&index);
-        self.crops.remove(&photo);
+        self.photos.orientations.remove(&index);
+        self.photos.crops.remove(&photo);
     }
 
     fn show_reread(&mut self, index: usize, reread: Reread, marks_policy: MarksAfterReread) {
-        let Some(record) = self.records.get_mut(index) else {
+        let Some(record) = self.photos.records.get_mut(index) else {
             return;
         };
         reread.facts.apply_to(record);
@@ -289,9 +289,9 @@ impl State {
         record.label = marks.label;
         record.tagged = marks.tagged;
         let photo = record.id;
-        self.counts_stale = true;
+        self.photos.counts_stale = true;
         if let Some(orientation) = marks.orientation {
-            self.orientations.insert(index, orientation);
+            self.photos.orientations.insert(index, orientation);
         }
         if let Some(scanned) = reread.scanned {
             self.keep_what_was_scanned(photo, scanned);
@@ -300,7 +300,7 @@ impl State {
 
     fn keep_what_was_scanned(&mut self, photo: photorig_core::ImageId, scanned: ScannedPhoto) {
         if let Some(crop) = scanned.crop {
-            self.crops.insert(photo, crop);
+            self.photos.crops.insert(photo, crop);
         }
         self.metadata.note_scanned_fields(photo, scanned.fields);
     }
@@ -308,7 +308,9 @@ impl State {
     fn sizes_of_listed_photos_by_path(&self) -> HashMap<PathBuf, u64> {
         self.indices_of_listed_photos_by_path()
             .into_iter()
-            .filter_map(|(path, index)| Some((path.to_owned(), self.records.get(index)?.file_size)))
+            .filter_map(|(path, index)| {
+                Some((path.to_owned(), self.photos.records.get(index)?.file_size))
+            })
             .collect()
     }
 }
@@ -485,7 +487,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
-        assert_eq!(state.records[0].rating, Rating(3));
+        assert_eq!(state.photos.records[0].rating, Rating(3));
     }
 
     #[test]
@@ -496,7 +498,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
-        assert!(!state.placeholders.contains(landed));
+        assert!(!state.photos.placeholders.contains(landed));
         assert_eq!(state.photo_count(), 4);
     }
 
@@ -510,7 +512,7 @@ mod tests {
         state.remember_what_is_shown_as_the_refresh_starts();
         state.show_rescan(rescan_of_every_photo_read_before(4), &mut Tx::default());
 
-        assert_eq!(state.records.len(), 4);
+        assert_eq!(state.photos.records.len(), 4);
         assert_eq!(state.photo_count(), 4);
     }
 
@@ -521,7 +523,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
 
-        assert!(state.placeholders.is_withdrawn(2));
+        assert!(state.photos.placeholders.is_withdrawn(2));
         assert_eq!(state.photo_count(), 2);
     }
 
@@ -529,11 +531,14 @@ mod tests {
     fn a_photo_still_copying_when_the_refresh_started_keeps_copying() {
         let mut state = five_column_state(2);
         let copying = state.append_record(unculled_record(2, &Item::Synthetic(2)));
-        state.placeholders.set(copying, Placeholder::Copying);
+        state.photos.placeholders.set(copying, Placeholder::Copying);
         state.remember_what_is_shown_as_the_refresh_starts();
 
         state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
 
-        assert_eq!(state.placeholders.get(copying), Some(Placeholder::Copying));
+        assert_eq!(
+            state.photos.placeholders.get(copying),
+            Some(Placeholder::Copying)
+        );
     }
 }

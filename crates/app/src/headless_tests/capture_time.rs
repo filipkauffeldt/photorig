@@ -34,7 +34,7 @@ fn shift_the_first_photo_by_half_a_minute(app: &mut Harness) {
 
 fn select_by_name(app: &mut Harness, name: &str) {
     app.runtime.update(|state, _| {
-        let index = (0..state.records.len())
+        let index = (0..state.photos.records.len())
             .find(|&index| state.image_name(index) == name)
             .unwrap();
         state.click(index, Mods::default());
@@ -42,8 +42,9 @@ fn select_by_name(app: &mut Harness, name: &str) {
     app.settle();
     app.wait_until("the shooting info", |state| {
         state
+            .photos
             .shooting_info
-            .contains_key(&state.records[state.cursor].id)
+            .contains_key(&state.photos.records[state.cursor].id)
     });
 }
 
@@ -58,7 +59,7 @@ fn a_shifted_photo_keeps_its_corrected_time_after_it_is_selected() {
 
     assert_eq!(app.visible_names(), ["b.NEF", "c.NEF", "a.NEF"]);
     assert_eq!(
-        app.state().records[0]
+        app.state().photos.records[0]
             .capture_time
             .map(|time| time.to_string()),
         Some(SHIFTED_TIME.to_owned())

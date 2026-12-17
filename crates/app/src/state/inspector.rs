@@ -96,7 +96,7 @@ fn editor_content(field: Field, fields: &MetadataFields) -> String {
 
 impl State {
     pub(crate) fn current_photo(&self) -> Option<ImageId> {
-        self.records.get(self.cursor).map(|record| record.id)
+        self.photos.records.get(self.cursor).map(|record| record.id)
     }
 
     pub(crate) fn current_fields(&self) -> Option<&MetadataFields> {
@@ -261,7 +261,7 @@ impl State {
 
     pub(crate) fn expand_field(&mut self, field: Field) {
         self.begin_typing(field);
-        let Some(record) = self.records.get(self.cursor) else {
+        let Some(record) = self.photos.records.get(self.cursor) else {
             return;
         };
         let Some(fields) = self.metadata.fields(record.id) else {

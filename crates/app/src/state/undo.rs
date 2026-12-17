@@ -106,7 +106,7 @@ impl State {
         photos
             .filter_map(|photo| {
                 let index = usize::try_from(photo.0).ok()?;
-                let record = self.records.get(index)?;
+                let record = self.photos.records.get(index)?;
                 (record.id == photo).then_some(index)
             })
             .collect()
@@ -114,12 +114,12 @@ impl State {
 
     fn adopt_orientations_of(&mut self, indices: &[usize]) {
         for &index in indices {
-            let Some(marks) = self.metadata.marks(self.records[index].id) else {
+            let Some(marks) = self.metadata.marks(self.photos.records[index].id) else {
                 continue;
             };
             match marks.orientation {
-                Some(orientation) => self.orientations.insert(index, orientation),
-                None => self.orientations.remove(&index),
+                Some(orientation) => self.photos.orientations.insert(index, orientation),
+                None => self.photos.orientations.remove(&index),
             };
         }
     }

@@ -27,7 +27,7 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
                 .iter()
                 .enumerate()
                 .filter_map(|(position, &index)| {
-                    let record = state.records.get(index)?;
+                    let record = state.photos.records.get(index)?;
                     let zoomed = state.zoomed_pane_picture(position, display_scale);
                     Some(pane(state, index, record, pane_size, zoomed))
                 }),

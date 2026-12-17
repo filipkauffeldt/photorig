@@ -82,7 +82,7 @@ impl State {
         if let Some(handled) = self.undo_or_redo(action, transaction) {
             return handled;
         }
-        if !self.records.is_empty() && self.apply_metadata_action(action, transaction) {
+        if !self.photos.records.is_empty() && self.apply_metadata_action(action, transaction) {
             return true;
         }
         if let Some(target) = self.navigation_target(action) {
@@ -217,13 +217,13 @@ impl State {
             .visible()
             .iter()
             .copied()
-            .filter(|&index| self.records[index].tagged)
+            .filter(|&index| self.photos.records[index].tagged)
             .collect();
         self.select_several(tagged);
     }
 
     fn read_camera_orientation_if_unknown(&mut self, index: usize) {
-        let Some(record) = self.records.get_mut(index) else {
+        let Some(record) = self.photos.records.get_mut(index) else {
             return;
         };
         if record.capture_time.is_none() {
@@ -237,7 +237,7 @@ impl State {
             self.open_metadata(index);
             self.read_camera_orientation_if_unknown(index);
             let turned = super::rotation::turned(self.orientation_of(index), turn);
-            self.orientations.insert(index, turned);
+            self.photos.orientations.insert(index, turned);
         }
         self.save_marks_of(&targets);
     }
@@ -293,12 +293,12 @@ mod tests {
         apply(&mut state, Action::Rate4);
         apply(&mut state, Action::LabelRed);
 
-        let record = &state.records[1];
+        let record = &state.photos.records[1];
         assert_eq!(
             (record.tagged, record.rating, record.label),
             (true, Rating(4), Some(ColorLabel::Red))
         );
-        assert!(!state.records[0].tagged);
+        assert!(!state.photos.records[0].tagged);
     }
 
     #[test]
@@ -308,7 +308,7 @@ mod tests {
         apply(&mut state, Action::LabelRed);
         apply(&mut state, Action::LabelRed);
 
-        assert_eq!(state.records[0].label, None);
+        assert_eq!(state.photos.records[0].label, None);
     }
 
     #[test]
@@ -319,7 +319,7 @@ mod tests {
         apply(&mut state, Action::SelectNone);
         apply(&mut state, Action::Rate2);
 
-        assert_eq!(state.records[1].rating, Rating(2));
+        assert_eq!(state.photos.records[1].rating, Rating(2));
         assert_eq!(state.selection.len(), 0);
     }
 
@@ -334,7 +334,7 @@ mod tests {
         apply(&mut state, Action::Rate1);
 
         assert_eq!(state.cursor, 1);
-        assert!(state.records[0].tagged && !state.records[1].tagged);
+        assert!(state.photos.records[0].tagged && !state.photos.records[1].tagged);
     }
 
     #[test]

@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
 
-use super::mark_filter::{LabelOption, MOST_STARS};
-use super::{Filter, Placeholders, State, Uploads};
+use super::Placeholders;
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SavedFilter;
+use crate::state::mark_filter::{LabelOption, MOST_STARS};
+use crate::state::{Filter, State, Uploads};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LibraryCounts {
@@ -98,18 +99,18 @@ impl LibraryCounts {
 impl State {
     pub(crate) fn refresh_counts(&mut self) {
         let counts = LibraryCounts::of(
-            &self.records,
-            &self.placeholders,
+            &self.photos.records,
+            &self.photos.placeholders,
             &self.filter,
             &self.metadata,
             &self.uploads,
             &self.settings.saved_filters,
         );
-        self.counts = match self.folder.is_several() {
-            true => counts.count_by_folder(&self.records, &self.placeholders),
+        self.photos.counts = match self.folder.is_several() {
+            true => counts.count_by_folder(&self.photos.records, &self.photos.placeholders),
             false => counts,
         };
-        self.counts_stale = false;
+        self.photos.counts_stale = false;
     }
 }
 

@@ -134,7 +134,7 @@ impl State {
 
     pub(super) fn show_known_facts_and_marks(&mut self, known: &mut KnownReadings) {
         for (index, reading) in known.readings_mut() {
-            let Some(record) = self.records.get_mut(index) else {
+            let Some(record) = self.photos.records.get_mut(index) else {
                 continue;
             };
             std::mem::take(&mut reading.facts).apply_to(record);
@@ -143,17 +143,18 @@ impl State {
             record.label = reading.marks.label;
             record.tagged = reading.marks.tagged;
             if let Some(orientation) = reading.marks.orientation {
-                self.orientations.insert(index, orientation);
+                self.photos.orientations.insert(index, orientation);
             }
             if let Some(crop) = reading.crop {
-                self.crops.insert(record.id, crop);
+                self.photos.crops.insert(record.id, crop);
             }
         }
     }
 
     pub(super) fn show_known_fields(&mut self, known: &mut KnownReadings) {
         for (index, reading) in known.readings_mut() {
-            let (Some(record), Some(fields)) = (self.records.get(index), reading.fields.take())
+            let (Some(record), Some(fields)) =
+                (self.photos.records.get(index), reading.fields.take())
             else {
                 continue;
             };
@@ -162,10 +163,10 @@ impl State {
     }
 
     fn move_readings_out_of_the_records(&mut self) -> HashMap<PathBuf, PhotosByFileName> {
-        let records = std::mem::take(&mut self.records);
+        let records = std::mem::take(&mut self.photos.records);
         let mut photos_by_folder: HashMap<PathBuf, PhotosByFileName> = HashMap::new();
         for (index, record) in records.into_iter().enumerate() {
-            if self.placeholders.contains(index) {
+            if self.photos.placeholders.contains(index) {
                 continue;
             }
             let (Some(folder), Some(file_name)) = (record.path.parent(), record.path.file_name())
@@ -179,10 +180,10 @@ impl State {
                     rating: record.rating,
                     label: record.label,
                     tagged: record.tagged,
-                    orientation: self.orientations.get(&index).copied(),
+                    orientation: self.photos.orientations.get(&index).copied(),
                 },
                 fields: self.metadata.take_searchable_fields(record.id),
-                crop: self.crops.get(&record.id).copied(),
+                crop: self.photos.crops.get(&record.id).copied(),
                 facts: CaptureFacts::taken_from(record),
             };
             (photos_by_folder.entry(folder).or_default()).insert(file_name, Box::new(reading));

@@ -205,7 +205,7 @@ fn the_uploads_panel_follows_queue_events() {
     app.runtime.update(|state, _| {
         for (photo, name) in [(0, "a.jpg"), (1, "b.jpg")] {
             state.uploads.enqueue(QueuedUpload::an_untouched_file(
-                state.records[photo].path.clone(),
+                state.photos.records[photo].path.clone(),
                 UploadJob {
                     local_path: folder.path().join(name),
                     destination: password_destination(server.address),
@@ -247,7 +247,7 @@ fn the_uploads_panel_follows_queue_events() {
     );
     app.runtime.update(|state, _| {
         state.uploads.enqueue(QueuedUpload::an_untouched_file(
-            state.records[0].path.clone(),
+            state.photos.records[0].path.clone(),
             UploadJob {
                 local_path: folder.path().join("a.jpg"),
                 destination: password_destination(refusing.address),
@@ -317,7 +317,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
             .uploads
             .sink()
             .deliver(crate::upload::work::WorkNotice::PrepareFailed {
-                photo: state.records[0].path.clone(),
+                photo: state.photos.records[0].path.clone(),
                 file_name: "a.jpg".into(),
                 reason: "cannot read the photo: permission denied".into(),
                 target: crate::upload::work::UploadTarget {
@@ -360,7 +360,7 @@ fn a_running_upload_can_be_canceled() {
     let mut enqueued: Vec<photorig_transfer::JobId> = Vec::new();
     app.runtime.update(|state, _| {
         let job_id = state.uploads.enqueue(QueuedUpload::an_untouched_file(
-            state.records[0].path.clone(),
+            state.photos.records[0].path.clone(),
             UploadJob {
                 local_path: big_path.clone(),
                 destination: password_destination(server.address),
@@ -786,7 +786,7 @@ fn culling_keys_keep_working_while_an_upload_runs_with_the_job_list_open() {
     assert!(app.shows("uploads-panel"));
     assert!(!overlay_is_open(&app));
     assert_eq!(app.state().uploads.unfinished_count(), 2);
-    let record = &app.state().records[1];
+    let record = &app.state().photos.records[1];
     assert_eq!((record.tagged, record.rating), (true, Rating(3)));
     assert_eq!(app.state().cursor, 1);
 }
@@ -825,7 +825,7 @@ fn queued_photos_carry_a_sending_mark_until_the_upload_is_canceled() {
         state.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
-    let first_photo = app.state().records[0].path.clone();
+    let first_photo = app.state().photos.records[0].path.clone();
 
     app.command_key('u');
 
@@ -849,14 +849,14 @@ fn an_upload_mark_stays_with_its_photo_when_another_folder_opens() {
         state.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
-    let sent_photo = app.state().records[0].path.clone();
+    let sent_photo = app.state().photos.records[0].path.clone();
     app.command_key('u');
 
     app.runtime
         .update(|state, transaction| state.open_folder(other.path(), transaction));
     app.settle();
 
-    let other_photo = app.state().records[0].path.clone();
+    let other_photo = app.state().photos.records[0].path.clone();
     assert_ne!(other_photo, sent_photo);
     assert_eq!(app.state().uploads.mark_of(&other_photo), None);
     assert_eq!(

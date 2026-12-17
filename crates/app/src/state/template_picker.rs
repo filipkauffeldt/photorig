@@ -126,7 +126,7 @@ impl State {
         index: usize,
         photo: ImageId,
     ) -> Option<TemplatedWrite> {
-        let record = self.records.get(index)?;
+        let record = self.photos.records.get(index)?;
         let current = self.metadata.fields(photo)?;
         let context = expansion_context(record, current);
         let applied = apply_template(template, current, &context, Some(self.codes.set()));
@@ -139,14 +139,14 @@ impl State {
     }
 
     pub(super) fn adopt_marks_of_open_photos(&mut self) {
-        for record in &mut self.records {
+        for record in &mut self.photos.records {
             if let Some(marks) = self.metadata.marks(record.id) {
                 record.rating = marks.rating;
                 record.label = marks.label;
                 record.tagged = marks.tagged;
             }
         }
-        self.counts_stale = true;
+        self.photos.counts_stale = true;
     }
 
     fn make_template_active(&mut self, path: &Path) {

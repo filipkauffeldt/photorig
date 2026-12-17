@@ -21,7 +21,10 @@ fn open_the_exposure_jpeg(folder: &TempDir) -> Harness {
         ..Options::default()
     });
     app.wait_until("the photo", |state| {
-        state.shooting_info.contains_key(&state.records[0].id)
+        state
+            .photos
+            .shooting_info
+            .contains_key(&state.photos.records[0].id)
     });
     app
 }
@@ -50,8 +53,9 @@ fn focused_at(center_x: f32, center_y: f32) -> ShootingInfo {
 fn single_view_of_a_photo_focused_at(center_x: f32, center_y: f32) -> Harness {
     let mut app = synthetic(3);
     app.runtime.update(|state, _| {
-        let photo = state.records[0].id;
+        let photo = state.photos.records[0].id;
         state
+            .photos
             .shooting_info
             .insert(photo, focused_at(center_x, center_y));
     });
@@ -90,7 +94,7 @@ fn the_histogram_sits_under_the_info_rows_once_it_is_computed() {
     let mut app = open_the_exposure_jpeg(&folder);
 
     app.wait_until("the histogram", |state| {
-        state.histogram_of(state.records[0].id).is_some()
+        state.histogram_of(state.photos.records[0].id).is_some()
     });
 
     let [_, _, _, height] = rect_of(&app, "histogram");
@@ -130,7 +134,9 @@ fn with_exif(jpeg: &[u8], taken: &str) -> Vec<u8> {
 }
 
 fn kept_histogram_of_cursor(state: &State) -> Option<Histogram> {
-    state.histogram_of(state.records[state.cursor].id).cloned()
+    state
+        .histogram_of(state.photos.records[state.cursor].id)
+        .cloned()
 }
 
 fn histogram_of_the_screen_picture(state: &State) -> Option<Histogram> {
@@ -230,8 +236,11 @@ fn the_other_active_points_are_drawn_beside_the_focus_point() {
 fn a_photo_without_a_known_focus_point_shows_no_frame() {
     let mut app = synthetic(3);
     app.runtime.update(|state, _| {
-        let photo = state.records[0].id;
-        state.shooting_info.insert(photo, ShootingInfo::default());
+        let photo = state.photos.records[0].id;
+        state
+            .photos
+            .shooting_info
+            .insert(photo, ShootingInfo::default());
     });
     app.type_text("e");
     toggle_the_focus_point(&mut app);

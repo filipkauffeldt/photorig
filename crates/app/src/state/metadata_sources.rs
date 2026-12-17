@@ -14,14 +14,14 @@ use crate::sidebar_layout;
 
 impl State {
     pub(crate) fn show_sample_content(&mut self) {
-        self.shows_sample_content = true;
+        self.photos.shows_sample_content = true;
         let sample_fields = sample::metadata_fields();
         self.metadata = EditedPhotos::new(MemoryStore::with_unsaved_photos_holding(sample_fields));
         self.template = Some(sample_template());
     }
 
     pub(crate) fn read_metadata_from_files(&mut self) {
-        let every_photo = (self.records.iter())
+        let every_photo = (self.photos.records.iter())
             .map(|record| (record.id, record.path.clone()))
             .collect();
         self.read_metadata_from_files_of(every_photo);
@@ -31,16 +31,16 @@ impl State {
         let mut reread = EditedPhotos::new(SidecarStore::new());
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
-        self.mark_scan = None;
-        self.marks_loaded = photos_to_scan.is_empty();
-        if self.marks_loaded {
+        self.photos.mark_scan = None;
+        self.photos.marks_loaded = photos_to_scan.is_empty();
+        if self.photos.marks_loaded {
             return;
         }
         match MarkScan::of(photos_to_scan) {
-            Ok(scan) => self.mark_scan = Some(scan),
+            Ok(scan) => self.photos.mark_scan = Some(scan),
             Err(error) => {
                 eprintln!("metadata: {error}; marks show as photos are visited");
-                self.marks_loaded = true;
+                self.photos.marks_loaded = true;
             }
         }
     }
@@ -53,7 +53,7 @@ impl State {
 
     fn configured_template(&mut self) -> Option<MetadataTemplate> {
         let Some(template_file) = self.settings.metadata_template.clone() else {
-            return self.shows_sample_content.then(sample_template);
+            return self.photos.shows_sample_content.then(sample_template);
         };
         match load_template(&template_file) {
             Ok(template) => Some(template),
@@ -71,7 +71,7 @@ impl State {
     }
 
     pub(crate) fn connect_metadata_waker(&mut self, waker: Waker) {
-        if let Some(scan) = &self.mark_scan {
+        if let Some(scan) = &self.photos.mark_scan {
             scan.wake_through(waker.clone());
         }
         self.metadata.wake_through(waker);
@@ -81,6 +81,7 @@ impl State {
         let failures = self.metadata.take_save_failures();
         let scan_had_finished = self.has_scanned_every_sidecar();
         let scanned = self
+            .photos
             .mark_scan
             .as_ref()
             .map(MarkScan::take_found)
@@ -100,9 +101,9 @@ impl State {
             .iter()
             .any(|saved| !saved.search_text.is_empty());
         if marks_arrived || (fields_read && saved_filter_searches) {
-            self.counts_stale = true;
+            self.photos.counts_stale = true;
         }
-        let marks_changed = self.counts_stale;
+        let marks_changed = self.photos.counts_stale;
         if marks_changed {
             self.refresh_counts();
         }
@@ -112,17 +113,17 @@ impl State {
         if (marks_arrived && hides_by_marks_or_text) || moves_by_marks || text_arrived {
             self.reorder(transaction);
         }
-        self.marks_loaded |= scan_had_finished;
+        self.photos.marks_loaded |= scan_had_finished;
         changed
     }
 
     pub(super) fn has_scanned_every_sidecar(&self) -> bool {
-        (self.mark_scan.as_ref()).is_some_and(MarkScan::has_found_everything)
+        (self.photos.mark_scan.as_ref()).is_some_and(MarkScan::has_found_everything)
     }
 
     pub(super) fn show_scanned_photo(&mut self, found: ScannedPhoto) {
         if let Some(crop) = found.crop {
-            self.crops.insert(found.photo, crop);
+            self.photos.crops.insert(found.photo, crop);
         }
         if self.metadata.is_open(found.photo) {
             return;
@@ -138,7 +139,7 @@ impl State {
     }
 
     pub(crate) fn open_metadata(&mut self, index: usize) -> Option<ImageId> {
-        if self.placeholders.contains(index) {
+        if self.photos.placeholders.contains(index) {
             return None;
         }
         self.read_shooting_info_of(index);
@@ -146,10 +147,10 @@ impl State {
     }
 
     pub(super) fn open_fields_of(&mut self, index: usize) -> Option<ImageId> {
-        if self.placeholders.contains(index) {
+        if self.photos.placeholders.contains(index) {
             return None;
         }
-        let record = self.records.get(index)?;
+        let record = self.photos.records.get(index)?;
         let photo = record.id;
         if self.metadata.is_open(photo) {
             return Some(photo);
@@ -165,12 +166,12 @@ impl State {
     }
 
     pub(super) fn marks_shown_of(&self, index: usize) -> Option<Marks> {
-        let record = self.records.get(index)?;
+        let record = self.photos.records.get(index)?;
         Some(Marks {
             rating: record.rating,
             label: record.label,
             tagged: record.tagged,
-            orientation: self.orientations.get(&index).copied(),
+            orientation: self.photos.orientations.get(&index).copied(),
         })
     }
 
@@ -178,7 +179,7 @@ impl State {
         let marked = indices
             .iter()
             .filter_map(|&index| {
-                let record = self.records.get(index)?;
+                let record = self.photos.records.get(index)?;
                 Some((record.id, self.marks_shown_of(index)?))
             })
             .collect();
@@ -189,7 +190,7 @@ impl State {
         self.save_before_closing();
         self.inspector = Default::default();
         self.toast = None;
-        self.shooting_info.clear();
+        self.photos.shooting_info.clear();
         self.histograms.clear();
     }
 
@@ -216,12 +217,13 @@ impl State {
     }
 
     fn show_marks_read_from_disk(&mut self, photo: ImageId, marks: Marks) {
-        let at_its_ingest_position = self.records.get_mut(photo.0 as usize);
+        let at_its_ingest_position = self.photos.records.get_mut(photo.0 as usize);
         let Some(record) = at_its_ingest_position.filter(|record| record.id == photo) else {
             return;
         };
         if let Some(orientation) = marks.orientation {
-            self.orientations
+            self.photos
+                .orientations
                 .entry(photo.0 as usize)
                 .or_insert(orientation);
         }
@@ -230,16 +232,17 @@ impl State {
             record.rating = marks.rating;
             record.label = marks.label;
             record.tagged = marks.tagged;
-            self.counts_stale = true;
+            self.photos.counts_stale = true;
         }
     }
 
     pub(super) fn read_shooting_info_of(&mut self, index: usize) {
-        let Some(record) = self.records.get_mut(index) else {
+        let Some(record) = self.photos.records.get_mut(index) else {
             return;
         };
-        let shows_sample_content = self.shows_sample_content;
-        self.shooting_info
+        let shows_sample_content = self.photos.shows_sample_content;
+        self.photos
+            .shooting_info
             .entry(record.id)
             .or_insert_with(|| match shows_sample_content {
                 true => sample::shooting_info(),

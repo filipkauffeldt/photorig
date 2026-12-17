@@ -467,8 +467,8 @@ impl State {
     }
 
     fn recorded_size_of(&self, index: usize) -> Option<(u32, u32)> {
-        let photo = self.records.get(index)?.id;
-        self.shooting_info.get(&photo)?.size
+        let photo = self.photos.records.get(index)?.id;
+        self.photos.shooting_info.get(&photo)?.size
     }
 
     fn focus_spot(&self, index: usize) -> Option<Spot> {

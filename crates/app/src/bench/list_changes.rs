@@ -36,8 +36,8 @@ fn print_recount(harness: &Harness) {
     for _ in 0..RECOUNTS {
         let started = Instant::now();
         let counts = LibraryCounts::of(
-            &state.records,
-            &state.placeholders,
+            &state.photos.records,
+            &state.photos.placeholders,
             &state.filter,
             &state.metadata,
             &state.uploads,

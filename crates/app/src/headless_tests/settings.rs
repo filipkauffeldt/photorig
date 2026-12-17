@@ -67,16 +67,16 @@ fn rebinding_a_key_applies_at_once_and_is_saved() {
     app.type_text("j");
     app.click("close-settings");
     app.type_text("t");
-    assert!(!app.state().records[0].tagged);
+    assert!(!app.state().photos.records[0].tagged);
     app.type_text("j");
 
-    assert!(app.state().records[0].tagged);
+    assert!(app.state().photos.records[0].tagged);
     let saved = std::fs::read_to_string(app.config_file("keymap.toml")).unwrap();
     assert!(saved.contains("toggle_tag = [\"j\"]"), "{saved}");
     let config = app.config;
     let mut reopened = synthetic_with_config(5, config);
     reopened.type_text("j");
-    assert!(reopened.state().records[0].tagged);
+    assert!(reopened.state().photos.records[0].tagged);
 }
 
 #[test]
@@ -99,8 +99,8 @@ fn a_taken_chord_warns_and_can_be_replaced() {
     app.click("replace-binding");
     app.click("close-settings");
     app.type_text("t");
-    assert_eq!(app.state().records[0].rating.0, 5);
-    assert!(!app.state().records[0].tagged);
+    assert_eq!(app.state().photos.records[0].rating.0, 5);
+    assert!(!app.state().photos.records[0].tagged);
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn escape_cancels_recording_and_reset_restores_the_defaults() {
     app.click("close-settings");
     app.type_text("t");
 
-    assert!(app.state().records[0].tagged);
+    assert!(app.state().photos.records[0].tagged);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn edits_to_the_keymap_file_apply_while_settings_are_open() {
     app.click("close-settings");
     app.type_text("j");
 
-    assert!(app.state().records[0].tagged);
+    assert!(app.state().photos.records[0].tagged);
 }
 
 #[test]
@@ -200,8 +200,8 @@ show_shortcuts = []
     let mut reopened = synthetic_with_config(5, config);
     reopened.type_text("q");
     reopened.type_text("j");
-    assert_eq!(reopened.state().records[0].rating.0, 5);
-    assert!(reopened.state().records[0].tagged);
+    assert_eq!(reopened.state().photos.records[0].rating.0, 5);
+    assert!(reopened.state().photos.records[0].tagged);
 }
 
 #[cfg(unix)]

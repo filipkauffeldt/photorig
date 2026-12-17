@@ -42,7 +42,9 @@ fn folder_with_cameras_and_marks() -> (TempDir, Harness) {
         ("d.jpg", "NIKON Z 6", "2026:12:07 10:00:03"),
     ]);
     let mut app = open(&folder);
-    app.wait_until("camera counts", |state| state.counts.by_camera.len() == 2);
+    app.wait_until("camera counts", |state| {
+        state.photos.counts.by_camera.len() == 2
+    });
     app.click("c0");
     app.type_text("t");
     app.type_text("5");
@@ -51,8 +53,8 @@ fn folder_with_cameras_and_marks() -> (TempDir, Harness) {
     app.type_text("4");
     app.click("c3");
     app.type_text("3");
-    let first_photo = app.state().records[0].path.clone();
-    let failed_photo = app.state().records[3].path.clone();
+    let first_photo = app.state().photos.records[0].path.clone();
+    let failed_photo = app.state().photos.records[3].path.clone();
     app.runtime.update(move |state, transaction| {
         state.uploads.set_mark(first_photo, UploadMark::Sent);
         state.uploads.set_mark(failed_photo, UploadMark::Failed);
@@ -79,7 +81,9 @@ fn cameras_switch_hides_and_restores_the_cameras_section_across_a_restart() {
         ("b.jpg", "NIKON Z 6", "2026:12:07 10:00:01"),
     ]);
     let mut app = open(&folder);
-    app.wait_until("camera counts", |state| state.counts.by_camera.len() == 2);
+    app.wait_until("camera counts", |state| {
+        state.photos.counts.by_camera.len() == 2
+    });
     assert!(app.shows("camera0"));
 
     open_display_tab(&mut app);
@@ -89,7 +93,9 @@ fn cameras_switch_hides_and_restores_the_cameras_section_across_a_restart() {
     app.click("close-settings");
 
     let mut reopened = restart(app);
-    reopened.wait_until("camera counts", |state| state.counts.by_camera.len() == 2);
+    reopened.wait_until("camera counts", |state| {
+        state.photos.counts.by_camera.len() == 2
+    });
     assert!(!reopened.shows("camera0"));
 
     open_display_tab(&mut reopened);
@@ -104,12 +110,14 @@ fn creating_editing_and_removing_a_saved_filter_updates_the_sidebar_and_persists
         ("b.jpg", "NIKON Z 6", "2026:12:07 10:00:01"),
     ]);
     let mut app = open(&folder);
-    app.wait_until("camera counts", |state| state.counts.by_camera.len() == 2);
+    app.wait_until("camera counts", |state| {
+        state.photos.counts.by_camera.len() == 2
+    });
     app.click("c0");
     app.type_text("t");
     app.click("c1");
     app.type_text("t");
-    let first_photo = app.state().records[0].path.clone();
+    let first_photo = app.state().photos.records[0].path.clone();
     app.runtime.update(move |state, transaction| {
         state.uploads.set_mark(first_photo, UploadMark::Sent);
         state.refresh_order(transaction);
@@ -128,12 +136,12 @@ fn creating_editing_and_removing_a_saved_filter_updates_the_sidebar_and_persists
 
     assert_eq!(app.state().settings.saved_filters.len(), 1);
     assert_eq!(app.state().settings.saved_filters[0].name, "To send");
-    assert_eq!(app.state().counts.by_saved_filter, [1]);
+    assert_eq!(app.state().photos.counts.by_saved_filter, [1]);
     assert!(app.shows("saved-filter0"));
 
     let mut reopened = restart(app);
     reopened.wait_until("saved filter count", |state| {
-        state.counts.by_saved_filter == [1]
+        state.photos.counts.by_saved_filter == [1]
     });
     assert!(reopened.shows("saved-filter0"));
 
@@ -145,7 +153,7 @@ fn creating_editing_and_removing_a_saved_filter_updates_the_sidebar_and_persists
         reopened.state().settings.saved_filters[0].sent,
         SentFilter::Sent
     );
-    assert_eq!(reopened.state().counts.by_saved_filter, [1]);
+    assert_eq!(reopened.state().photos.counts.by_saved_filter, [1]);
 
     click_in_display_settings(&mut reopened, "saved-filter-remove0");
     assert!(reopened.state().settings.saved_filters.is_empty());

@@ -254,7 +254,7 @@ fn plain_keys_type_into_a_field_while_mod_chords_still_act() {
     session.chord('i');
     session.chord('2');
 
-    let record = &session.runtime.state.records[0];
+    let record = &session.runtime.state.photos.records[0];
     assert_eq!(session.caption(), "t3ge ");
     assert!(!record.tagged && record.rating.0 == 0);
     assert!(record.label.is_some());
@@ -554,7 +554,7 @@ fn tags_ratings_and_labels_are_saved_and_come_back() {
 
     let session = session.reopen();
 
-    let record = &session.runtime.state.records[0];
+    let record = &session.runtime.state.photos.records[0];
     assert!(record.tagged && record.rating.0 == 4 && record.label.is_some());
 }
 
@@ -629,7 +629,8 @@ fn saves_the_caption_into_the_sidecar_of_a_sample_nef() {
 
     let sidecar = std::fs::read_to_string(session.folder.path().join("a.xmp")).unwrap();
     assert!(sidecar.contains("Kickoff"));
-    let info = &session.runtime.state.shooting_info[&session.runtime.state.records[0].id];
+    let info =
+        &session.runtime.state.photos.shooting_info[&session.runtime.state.photos.records[0].id];
     assert!(info.size.is_some() && info.camera.is_some() && info.camera_time.is_some());
     assert!(info.shooting.lens.is_some());
 }

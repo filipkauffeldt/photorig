@@ -107,8 +107,10 @@ impl State {
             AutoAdvance::Suppressed => None,
         };
         let tags_photos = matches!(mark, Mark::ToggleTag | Mark::Tag)
-            && targets.iter().any(|&index| !self.records[index].tagged);
-        apply_to_each(&mut self.records, &targets, mark);
+            && targets
+                .iter()
+                .any(|&index| !self.photos.records[index].tagged);
+        apply_to_each(&mut self.photos.records, &targets, mark);
         self.save_marks_of(&targets);
         self.refresh_counts();
         if tags_photos {

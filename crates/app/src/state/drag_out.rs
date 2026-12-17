@@ -19,8 +19,8 @@ impl State {
     fn drag_item_of_photos(&self, photos: &[usize]) -> Option<DragItem> {
         let records: Vec<_> = photos
             .iter()
-            .filter(|&&index| !self.placeholders.contains(index))
-            .filter_map(|&index| self.records.get(index))
+            .filter(|&&index| !self.photos.placeholders.contains(index))
+            .filter_map(|&index| self.photos.records.get(index))
             .collect();
         drag_item_carrying(&records)
     }

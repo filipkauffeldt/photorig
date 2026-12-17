@@ -9,7 +9,6 @@ mod code_viewer;
 mod compare;
 mod connection_trust;
 mod context_menu;
-mod counts;
 mod default_upload;
 mod diagnostics;
 mod dialog_places;
@@ -48,7 +47,7 @@ mod order;
 mod overlay;
 mod paging;
 mod pane_details;
-mod placeholders;
+mod photos;
 mod preferences;
 mod problem_details;
 mod refresh;
@@ -83,7 +82,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
-use photorig_meta::{Crop, MetadataTemplate};
+use photorig_meta::MetadataTemplate;
 use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
@@ -94,9 +93,8 @@ use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
-use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
+use crate::metadata::{CodeTables, EditedPhotos, MemoryStore};
 use crate::settings::{PanelEdge, Settings};
-use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
@@ -105,7 +103,6 @@ use crate::work_gate::WorkGate;
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
-pub(crate) use counts::LibraryCounts;
 use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
@@ -140,7 +137,7 @@ pub(crate) use overlay::{
     SettingsWindow, ShiftWindow, UploadDialog,
 };
 pub(crate) use paging::CursorMove;
-pub(crate) use placeholders::{Placeholder, Placeholders};
+pub(crate) use photos::{LibraryCounts, Photos, Placeholder, Placeholders};
 pub(crate) use problem_details::ProblemSource;
 pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
@@ -184,10 +181,7 @@ pub(crate) enum ViewMode {
 
 pub(crate) struct State {
     pub(crate) folder: Folder,
-    pub(crate) shows_sample_content: bool,
-    pub(crate) placeholders: Placeholders,
-    pub(crate) records: Vec<ImageRecord>,
-    pub(crate) counts: LibraryCounts,
+    pub(crate) photos: Photos,
     pub(crate) cursor: usize,
     cursor_follows_the_first_photo: bool,
     pub(crate) view_mode: ViewMode,
@@ -207,8 +201,6 @@ pub(crate) struct State {
     pub(crate) order: Order,
     pub(crate) selection: Selection,
     pub(crate) compare_panes: Vec<usize>,
-    pub(crate) orientations: HashMap<usize, Orientation>,
-    pub(crate) crops: HashMap<ImageId, Crop>,
     pub(crate) wheel_travel: WheelTravel,
     pub(crate) search: Search,
     pub(crate) overlay: Overlay,
@@ -229,8 +221,6 @@ pub(crate) struct State {
     pub(crate) away_check: AwayCheck,
     session_readings: SessionReadings,
     pending_view: Option<RememberedView>,
-    facts_awaited: usize,
-    marks_loaded: bool,
     pub(crate) ingest: IngestState,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
@@ -249,10 +239,7 @@ pub(crate) struct State {
     pub(crate) full_screen: bool,
     pub(crate) display_scale: f32,
     pub(crate) problem_details: Option<ProblemSource>,
-    counts_stale: bool,
     template: Option<MetadataTemplate>,
-    mark_scan: Option<MarkScan>,
-    pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
     histograms: HashMap<ImageId, KeptHistogram>,
     histogram_awaited: Option<AwaitedHistogram>,
     pub(crate) uploads: Uploads,
@@ -274,10 +261,7 @@ impl State {
         let width_beside_panels = window_width - SIDE_PANELS_WIDTH;
         let mut state = Self {
             folder: Folder::default(),
-            shows_sample_content: false,
-            placeholders: Placeholders::default(),
-            records: unculled_records(items),
-            counts: LibraryCounts::default(),
+            photos: Photos::listing(items),
             cursor: 0,
             cursor_follows_the_first_photo: true,
             view_mode: ViewMode::Grid,
@@ -297,8 +281,6 @@ impl State {
             order: Order::default(),
             selection: Selection::default(),
             compare_panes: Vec::new(),
-            orientations: HashMap::new(),
-            crops: HashMap::new(),
             wheel_travel: WheelTravel::default(),
             search: Search::default(),
             overlay: Overlay::default(),
@@ -319,8 +301,6 @@ impl State {
             away_check: AwayCheck::default(),
             session_readings: SessionReadings::default(),
             pending_view: None,
-            facts_awaited: 0,
-            marks_loaded: true,
             ingest: IngestState::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,
@@ -339,10 +319,7 @@ impl State {
             full_screen: false,
             display_scale: 1.0,
             problem_details: None,
-            counts_stale: false,
             template: None,
-            mark_scan: None,
-            shooting_info: HashMap::new(),
             histograms: HashMap::new(),
             histogram_awaited: None,
             uploads: Uploads::new(),
@@ -363,18 +340,19 @@ impl State {
     }
 
     pub(crate) fn image_count(&self) -> usize {
-        self.records.len()
+        self.photos.records.len()
     }
 
     pub(crate) fn image_name(&self, index: usize) -> String {
-        self.records
+        self.photos
+            .records
             .get(index)
             .map(|record| library::file_name(&record.path))
             .unwrap_or_default()
     }
 
     pub(crate) fn photo_count(&self) -> usize {
-        self.image_count() - self.placeholders.withdrawn_count()
+        self.image_count() - self.photos.placeholders.withdrawn_count()
     }
 
     pub(crate) fn has_photos(&self) -> bool {
@@ -394,8 +372,12 @@ impl State {
     }
 
     pub(crate) fn turns_of(&self, index: usize) -> QuarterTurns {
-        let wanted = self.orientations.get(&index);
-        let stored = self.records.get(index).map(|record| record.orientation);
+        let wanted = self.photos.orientations.get(&index);
+        let stored = self
+            .photos
+            .records
+            .get(index)
+            .map(|record| record.orientation);
         match (stored, wanted) {
             (Some(stored), Some(&wanted)) => {
                 rotation::turns_from(stored, wanted).unwrap_or_default()
@@ -405,8 +387,12 @@ impl State {
     }
 
     pub(crate) fn orientation_of(&self, index: usize) -> Orientation {
-        let stored = self.records.get(index).map(|record| record.orientation);
-        let wanted = self.orientations.get(&index).copied();
+        let stored = self
+            .photos
+            .records
+            .get(index)
+            .map(|record| record.orientation);
+        let wanted = self.photos.orientations.get(&index).copied();
         wanted.or(stored).unwrap_or_default()
     }
 
@@ -429,7 +415,7 @@ impl State {
     }
 
     pub(crate) fn click(&mut self, index: usize, mods: Mods) {
-        if self.placeholders.contains(index) {
+        if self.photos.placeholders.contains(index) {
             return;
         }
         self.leave_the_cursor_to_the_user();
@@ -576,12 +562,12 @@ impl State {
     }
 
     fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
-        self.facts_awaited = self.facts_awaited.saturating_sub(facts.len());
+        self.photos.facts_awaited = self.photos.facts_awaited.saturating_sub(facts.len());
         let untouched = self.cursor_follows_the_first_photo
             && self.order.first() == Some(self.cursor)
             && self.selection.len() <= 1;
         for read in facts {
-            if let Some(record) = self.records.get_mut(read.index) {
+            if let Some(record) = self.photos.records.get_mut(read.index) {
                 read.facts.apply_to(record);
                 record.file_size = read.file_size;
             }
@@ -594,8 +580,8 @@ impl State {
 
     fn current_order(&self) -> Order {
         Order::of(
-            &self.records,
-            &self.placeholders,
+            &self.photos.records,
+            &self.photos.placeholders,
             &self.filter,
             &self.metadata,
             &self.uploads,

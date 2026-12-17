@@ -48,12 +48,16 @@ impl State {
         let belongs_here =
             (self.folder.members.iter()).any(|folder| library::lists(folder, &record.path));
         if let (Some(placeholder), false) = (bound, belongs_here) {
-            self.placeholders.set(placeholder, Placeholder::Withdrawn);
+            self.photos
+                .placeholders
+                .set(placeholder, Placeholder::Withdrawn);
             return;
         }
         let index = match (bound, self.index_of_path(&record.path)) {
             (Some(placeholder), Some(listed)) if placeholder != listed => {
-                self.placeholders.set(placeholder, Placeholder::Withdrawn);
+                self.photos
+                    .placeholders
+                    .set(placeholder, Placeholder::Withdrawn);
                 listed
             }
             (Some(index), _) | (None, Some(index)) => index,
@@ -100,8 +104,8 @@ impl State {
         if let Some(preview) = preview_jpeg {
             self.loader.offer_preview(index, preview, orientation);
         }
-        self.placeholders.remove(index);
-        let Some(record) = self.records.get_mut(index) else {
+        self.photos.placeholders.remove(index);
+        let Some(record) = self.photos.records.get_mut(index) else {
             return;
         };
         *record = ImageRecord {
@@ -118,15 +122,16 @@ impl State {
     }
 
     pub(super) fn index_of_path(&self, path: &Path) -> Option<usize> {
-        (0..self.records.len())
-            .find(|&index| !self.placeholders.contains(index) && self.records[index].path == path)
+        (0..self.photos.records.len()).find(|&index| {
+            !self.photos.placeholders.contains(index) && self.photos.records[index].path == path
+        })
     }
 
     pub(super) fn append_record(&mut self, mut record: ImageRecord) -> usize {
-        let index = self.records.len();
+        let index = self.photos.records.len();
         record.id = ImageId(index as u64);
         self.loader.append(item_of(&record));
-        self.records.push(record);
+        self.photos.records.push(record);
         index
     }
 
@@ -136,8 +141,8 @@ impl State {
             companion: None,
             voice_memo: None,
         };
-        let index = self.append_record(unculled_record(self.records.len(), &item));
-        self.placeholders.set(index, shown);
+        let index = self.append_record(unculled_record(self.photos.records.len(), &item));
+        self.photos.placeholders.set(index, shown);
         self.ingest.record_of_arrival.insert(key, index);
     }
 
@@ -153,14 +158,14 @@ impl State {
             Placeholder::Copying | Placeholder::Withdrawn => ArrivalState::Withdrawn,
         };
         if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
-            self.placeholders.set(index, shown);
+            self.photos.placeholders.set(index, shown);
         }
     }
 
     pub(super) fn withdraw_unfinished(&mut self, card: CardId) {
         for key in self.ingest.arrivals.withdraw_those_still_copying(card) {
             if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
-                self.placeholders.set(index, Placeholder::Withdrawn);
+                self.photos.placeholders.set(index, Placeholder::Withdrawn);
             }
         }
     }

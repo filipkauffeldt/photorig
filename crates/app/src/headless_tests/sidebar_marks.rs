@@ -6,7 +6,7 @@ use crate::settings::PanelEdge;
 use crate::theme::colors;
 
 fn record_marks(app: &Harness, index: usize) -> (Rating, Option<ColorLabel>, bool) {
-    let record = &app.state().records[index];
+    let record = &app.state().photos.records[index];
     (record.rating, record.label, record.tagged)
 }
 
@@ -45,7 +45,7 @@ fn clicking_a_star_rates_the_photo() {
 
     app.click("mark-star-3");
 
-    assert_eq!(app.state().records[0].rating, Rating(3));
+    assert_eq!(app.state().photos.records[0].rating, Rating(3));
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn clicking_the_lit_star_again_clears_the_rating() {
     app.click("mark-star-3");
     app.click("mark-star-3");
 
-    assert_eq!(app.state().records[0].rating, Rating(0));
+    assert_eq!(app.state().photos.records[0].rating, Rating(0));
 }
 
 #[test]
@@ -83,12 +83,12 @@ fn clicking_a_dot_sets_the_label_and_clicking_it_again_clears_it() {
     let mut app = synthetic(5);
 
     app.click("mark-label-Green");
-    assert_eq!(app.state().records[0].label, Some(ColorLabel::Green));
+    assert_eq!(app.state().photos.records[0].label, Some(ColorLabel::Green));
     app.click("mark-label-Blue");
-    assert_eq!(app.state().records[0].label, Some(ColorLabel::Blue));
+    assert_eq!(app.state().photos.records[0].label, Some(ColorLabel::Blue));
     app.click("mark-label-Blue");
 
-    assert_eq!(app.state().records[0].label, None);
+    assert_eq!(app.state().photos.records[0].label, None);
 }
 
 #[test]
@@ -96,10 +96,10 @@ fn clicking_the_square_toggles_tagging() {
     let mut app = synthetic(5);
 
     app.click("mark-tag");
-    assert!(app.state().records[0].tagged);
+    assert!(app.state().photos.records[0].tagged);
     app.click("mark-tag");
 
-    assert!(!app.state().records[0].tagged);
+    assert!(!app.state().photos.records[0].tagged);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn a_click_on_mixed_marks_sets_what_some_photos_already_share() {
     app.click("mark-tag");
 
     for index in 1..=3 {
-        let record = &app.state().records[index];
+        let record = &app.state().photos.records[index];
         assert_eq!((record.label, record.tagged), (Some(ColorLabel::Red), true));
     }
 }

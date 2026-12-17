@@ -49,6 +49,7 @@ fn select_by_name(app: &mut Harness, names: &[&str]) {
         .iter()
         .map(|name| {
             app.state()
+                .photos
                 .records
                 .iter()
                 .position(|record| record.path.ends_with(name))
@@ -423,7 +424,7 @@ fn culling_keys_work_while_no_dialog_field_has_focus() {
 
     app.type_text("t");
 
-    assert!(app.state().records[app.state().cursor].tagged);
+    assert!(app.state().photos.records[app.state().cursor].tagged);
     assert!(matches!(app.state().overlay, Overlay::FindReplace(_)));
 }
 

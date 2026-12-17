@@ -66,6 +66,7 @@ fn enqueue_as_it_is(
     let mut enqueued = None;
     app.runtime.update(|state, _| {
         let photo = state
+            .photos
             .records
             .iter()
             .find(|record| record.path.ends_with(name))
@@ -141,6 +142,7 @@ fn wait_until_sent(app: &mut Harness, name: &'static str) {
 
 fn photo_path(app: &Harness, name: &str) -> PathBuf {
     app.state()
+        .photos
         .records
         .iter()
         .find(|record| record.path.ends_with(name))

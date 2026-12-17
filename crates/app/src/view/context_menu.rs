@@ -309,10 +309,13 @@ fn command_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut
 }
 
 fn tag_item(state: &State) -> MenuItem {
-    let all_tagged = state
-        .selected_indices()
-        .iter()
-        .all(|&index| state.records.get(index).is_some_and(|record| record.tagged));
+    let all_tagged = state.selected_indices().iter().all(|&index| {
+        state
+            .photos
+            .records
+            .get(index)
+            .is_some_and(|record| record.tagged)
+    });
     let label = match all_tagged {
         true => "Untag",
         false => "Tag",
@@ -442,9 +445,10 @@ fn shared_rating(state: &State) -> Option<Rating> {
     let targets = state.selected_indices();
     let first = targets
         .first()
-        .and_then(|&index| state.records.get(index))?;
+        .and_then(|&index| state.photos.records.get(index))?;
     let shared = targets.iter().all(|&index| {
         state
+            .photos
             .records
             .get(index)
             .is_some_and(|record| record.rating == first.rating)
@@ -456,9 +460,10 @@ fn shared_label(state: &State) -> Option<ColorLabel> {
     let targets = state.selected_indices();
     let first = targets
         .first()
-        .and_then(|&index| state.records.get(index))?;
+        .and_then(|&index| state.photos.records.get(index))?;
     let shared = targets.iter().all(|&index| {
         state
+            .photos
             .records
             .get(index)
             .is_some_and(|record| record.label == first.label)

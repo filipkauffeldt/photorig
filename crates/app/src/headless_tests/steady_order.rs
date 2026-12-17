@@ -143,7 +143,11 @@ fn returning_to_a_folder_sorted_by_rating_shows_its_settled_order_from_the_first
     let mut app = open(&folder);
     app.choose_sort("sort-rating");
     app.wait_until("marks from disk", |state| {
-        state.records.iter().any(|record| record.rating.0 > 0)
+        state
+            .photos
+            .records
+            .iter()
+            .any(|record| record.rating.0 > 0)
     });
     app.scroll_the_grid_and_pick_a_photo_in_view();
     app.type_text("4");

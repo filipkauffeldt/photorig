@@ -44,7 +44,7 @@ fn clear_action(state: &State) -> El {
 
 pub(super) fn tag_options(state: &State) -> El {
     let marks = &state.filter.marks;
-    let counts = &state.counts;
+    let counts = &state.photos.counts;
     let options = [
         (TagOption::Tagged, "Tagged", counts.tagged_in_scope),
         (TagOption::Untagged, "Untagged", counts.untagged_in_scope()),
@@ -78,7 +78,7 @@ pub(super) fn star_options(state: &State) -> El {
             .font(type_::MONO)
             .color(colors().text);
         let name = format!("{stars} stars");
-        let count = state.counts.by_stars[stars];
+        let count = state.photos.counts.by_stars[stars];
         option_cell(
             &format!("filter-star-{stars}"),
             content,
@@ -107,7 +107,7 @@ pub(super) fn label_options(state: &State) -> El {
     let group = &state.filter.marks.labels;
     let options = LabelOption::ALL.into_iter().map(|option| {
         let (key, name) = label_key_and_name(option);
-        let count = state.counts.by_label[option.position()];
+        let count = state.photos.counts.by_label[option.position()];
         option_cell(
             key,
             label_mark(option),

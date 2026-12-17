@@ -25,7 +25,7 @@ fn keys_move_cull_and_open_the_single_view() {
     app.type_text("z");
 
     assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: true });
-    let record = &app.state().records[1];
+    let record = &app.state().photos.records[1];
     assert_eq!((record.tagged, record.rating), (true, Rating(3)));
     app.press(Key::Escape);
     assert_eq!(app.state().view_mode, ViewMode::Grid);

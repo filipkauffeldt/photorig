@@ -138,11 +138,11 @@ impl State {
     }
 
     pub(crate) fn has_read_every_capture_fact(&self) -> bool {
-        self.facts_awaited == 0
+        self.photos.facts_awaited == 0
     }
 
     pub(crate) fn has_read_every_photo(&self) -> bool {
-        self.has_read_every_capture_fact() && self.marks_loaded
+        self.has_read_every_capture_fact() && self.photos.marks_loaded
     }
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {
@@ -162,7 +162,12 @@ impl State {
     }
 
     fn view_as_shown(&self, folders: ViewedFolders) -> RememberedView {
-        let path_of = |index: usize| self.records.get(index).map(|record| record.path.clone());
+        let path_of = |index: usize| {
+            self.photos
+                .records
+                .get(index)
+                .map(|record| record.path.clone())
+        };
         let unsettled = self.pending_view.as_ref();
         RememberedView {
             folders,
@@ -188,7 +193,7 @@ impl State {
 
     fn place_to_remember(&self) -> Option<RememberedPlace> {
         let place = self.place_to_keep_in_grid()?;
-        let record = self.records.get(place.index)?;
+        let record = self.photos.records.get(place.index)?;
         Some(RememberedPlace {
             photo: record.path.clone(),
             screen_y: place.screen_y,
@@ -221,8 +226,8 @@ impl State {
     }
 
     pub(super) fn indices_of_listed_photos_by_path(&self) -> HashMap<&Path, usize> {
-        (self.records.iter().enumerate())
-            .filter(|(index, _)| !self.placeholders.contains(*index))
+        (self.photos.records.iter().enumerate())
+            .filter(|(index, _)| !self.photos.placeholders.contains(*index))
             .map(|(index, record)| (record.path.as_path(), index))
             .collect()
     }

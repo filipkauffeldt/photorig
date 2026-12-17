@@ -121,7 +121,7 @@ impl State {
     pub(crate) fn selected_photos(&self) -> Vec<ImageId> {
         self.selected_indices()
             .into_iter()
-            .filter_map(|index| self.records.get(index))
+            .filter_map(|index| self.photos.records.get(index))
             .map(|record| record.id)
             .collect()
     }
@@ -131,7 +131,7 @@ impl State {
         selection.select_each(
             indices
                 .into_iter()
-                .filter(|&index| index < self.records.len()),
+                .filter(|&index| index < self.photos.records.len()),
         );
         self.save_open_field_and_adopt(self.cursor, selection);
     }

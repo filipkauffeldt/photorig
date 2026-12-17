@@ -32,7 +32,7 @@ pub(super) fn filmstrip(state: &State) -> El {
                         state,
                         &metrics,
                         index,
-                        state.records.get(index)?,
+                        state.photos.records.get(index)?,
                     ))
                 }),
         )
@@ -64,7 +64,7 @@ fn filmstrip_window(state: &State, metrics: &StripMetrics) -> Vec<usize> {
     let room = state.stage_size[0] - 2.0 * size::SHEET_PAD;
     let width_at = |position: usize| {
         let index = state.order.get(position)?;
-        let record = state.records.get(index)?;
+        let record = state.photos.records.get(index)?;
         let slot = marks_under_frame(state, metrics, index, record).slot_width;
         Some(slot + metrics.frame_gap)
     };

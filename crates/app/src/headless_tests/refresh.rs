@@ -29,7 +29,8 @@ fn rated_by_another_program(stars: u8) -> PhotoMetadata {
 fn index_named(app: &Harness, name: &str) -> usize {
     (0..app.state().image_count())
         .find(|&index| {
-            app.state().image_name(index) == name && !app.state().placeholders.contains(index)
+            app.state().image_name(index) == name
+                && !app.state().photos.placeholders.contains(index)
         })
         .unwrap_or_else(|| panic!("no photo {name}"))
 }
@@ -83,7 +84,7 @@ fn a_file_added_by_refreshing_gets_its_capture_facts_and_a_thumbnail() {
 
     let added = index_named(&app, "0.jpg");
     assert_eq!(app.state().order.first(), Some(added));
-    assert!(app.state().records[added].capture_time.is_some());
+    assert!(app.state().photos.records[added].capture_time.is_some());
     assert!(app.shows(&format!("c{added}")));
 }
 
@@ -104,12 +105,12 @@ fn f5_reads_a_rating_that_another_program_wrote_to_the_photo() {
     let folder = photo_folder(PHOTOS);
     let mut app = open(&folder);
     let photo = index_named(&app, "b.jpg");
-    assert_eq!(app.state().records[photo].rating, Rating(0));
+    assert_eq!(app.state().photos.records[photo].rating, Rating(0));
 
     write_photo_metadata(&folder.path().join("b.jpg"), &rated_by_another_program(4)).unwrap();
     app.refresh_with_f5();
 
-    assert_eq!(app.state().records[photo].rating, Rating(4));
+    assert_eq!(app.state().photos.records[photo].rating, Rating(4));
 }
 
 #[test]
@@ -126,7 +127,7 @@ fn f5_reads_a_sidecar_that_another_program_changed_beside_a_raw_file() {
     app.press(Key::Function(5));
     app.wait_until("the refresh", |state| !state.is_refreshing_folder());
 
-    assert_eq!(app.state().records[0].rating, Rating(2));
+    assert_eq!(app.state().photos.records[0].rating, Rating(2));
 }
 
 fn caption_saved_beside(folder: &TempDir, name: &str) -> Option<String> {
@@ -146,7 +147,11 @@ fn undo_after_a_refresh_took_back_the_edited_photo_restores_it_and_its_sidecar()
     app.click("c1");
     app.runtime.state.metadata.wait_for_saves();
     app.refresh_with_f5();
-    assert!(!app.state().metadata.is_open(app.state().records[0].id));
+    assert!(
+        !app.state()
+            .metadata
+            .is_open(app.state().photos.records[0].id)
+    );
 
     app.command_key('z');
 
@@ -251,7 +256,7 @@ fn a_rating_not_yet_written_to_disk_survives_the_refresh() {
     app.refresh_with_f5();
 
     let photo = index_named(&app, "b.jpg");
-    assert_eq!(app.state().records[photo].rating, Rating(3));
+    assert_eq!(app.state().photos.records[photo].rating, Rating(3));
     let on_disk = read_photo_metadata(&folder.path().join("b.jpg")).unwrap();
     assert_eq!(on_disk.rating, Rating(3));
 }
@@ -268,7 +273,7 @@ fn the_refresh_button_does_what_f5_does() {
 
     assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
     let rated = index_named(&app, "c.jpg");
-    assert_eq!(app.state().records[rated].rating, Rating(5));
+    assert_eq!(app.state().photos.records[rated].rating, Rating(5));
 }
 
 #[test]
