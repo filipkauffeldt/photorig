@@ -29,6 +29,9 @@ pub(crate) enum PlaybackError {
     Format(#[from] wav::WavError),
     #[cfg(target_os = "linux")]
     #[error(transparent)]
+    Clip(#[from] rune::AudioClipError),
+    #[cfg(target_os = "linux")]
+    #[error(transparent)]
     Output(#[from] rune::AudioOutputError),
     #[cfg(target_os = "linux")]
     #[error("cannot start a worker thread")]

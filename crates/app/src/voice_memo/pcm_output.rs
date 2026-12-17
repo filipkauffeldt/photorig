@@ -1,20 +1,20 @@
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
-use rune::{AudioOutput, AudioOutputSpec, AudioOutputState};
-use rune::{AudioPushError, SampleFormat};
+use rune::{AudioClip, AudioClipPlayer, AudioOutputSpec, AudioOutputState, SampleFormat};
 
 use super::wav::{PcmClip, parse_wav};
 use super::{PlaybackError, Reports, Speaker};
 
-const FEED_INTERVAL: Duration = Duration::from_millis(20);
+enum PlaybackState {
+    Opening,
+    Playing(AudioClipPlayer),
+    Stopped,
+}
 
 pub(super) struct Playback {
-    stop_requested: Arc<AtomicBool>,
-    feeder: JoinHandle<()>,
+    state: Arc<Mutex<PlaybackState>>,
 }
 
 impl Playback {
@@ -23,78 +23,87 @@ impl Playback {
         speaker: Speaker,
         reports: Reports,
     ) -> Result<Self, PlaybackError> {
-        let stop_requested = Arc::new(AtomicBool::new(false));
-        let stopping = stop_requested.clone();
+        let state = Arc::new(Mutex::new(PlaybackState::Opening));
+        let state_after_opening = state.clone();
         let memo = memo.to_owned();
-        let feeder = thread::Builder::new()
+        // Rune blocks the thread that opens an output until the sound server answers, up to 3 s.
+        thread::Builder::new()
             .name("voice-memo".into())
-            .spawn(move || match play_to_the_end(&memo, speaker, &stopping) {
-                Ok(()) => reports.wake(),
-                Err(error) => reports.fail(error),
+            .spawn(move || match open_player(&memo, speaker, reports.clone()) {
+                Ok(player) => play_unless_stopped(player, &state_after_opening),
+                Err(error) => report_unless_stopped(error, &state_after_opening, &reports),
             })
             .map_err(PlaybackError::SpawnThread)?;
-        Ok(Self {
-            stop_requested,
-            feeder,
-        })
+        Ok(Self { state })
     }
 
     pub(super) fn is_finished(&self) -> bool {
-        self.feeder.is_finished()
+        match &*lock_state(&self.state) {
+            PlaybackState::Opening => false,
+            PlaybackState::Playing(player) => has_come_to_an_end(player),
+            PlaybackState::Stopped => true,
+        }
     }
 
     pub(super) fn stop(self) {
-        self.stop_requested.store(true, Ordering::Relaxed);
-    }
-}
-
-fn play_to_the_end(
-    memo: &Path,
-    speaker: Speaker,
-    stop_requested: &AtomicBool,
-) -> Result<(), PlaybackError> {
-    let bytes = std::fs::read(memo).map_err(|source| PlaybackError::Read {
-        path: memo.to_owned(),
-        source,
-    })?;
-    let clip = parse_wav(&bytes)?;
-    let output = open_output(&clip, speaker)?;
-    output.play();
-    feed(&output, &clip, stop_requested);
-    output.finish();
-    wait_until_heard(&output, stop_requested);
-    Ok(())
-}
-
-fn open_output(clip: &PcmClip, speaker: Speaker) -> Result<AudioOutput, PlaybackError> {
-    let spec = AudioOutputSpec::new(SampleFormat::I16, clip.sample_rate, clip.channels)
-        .app_name("PhotoRig")
-        .stream_name("Voice memo");
-    let output = match speaker {
-        Speaker::Device => AudioOutput::open(spec)?,
-        Speaker::Silent => AudioOutput::open_silent(spec)?,
-    };
-    Ok(output)
-}
-
-fn feed(output: &AudioOutput, clip: &PcmClip, stop_requested: &AtomicBool) {
-    let channels = usize::from(clip.channels);
-    let mut unsent = &clip.samples[..clip.samples.len() / channels * channels];
-    while !unsent.is_empty() && !stop_requested.load(Ordering::Relaxed) {
-        match output.push_i16(unsent) {
-            Ok(frames) => unsent = &unsent[(frames * channels).min(unsent.len())..],
-            Err(AudioPushError::Full) => thread::sleep(FEED_INTERVAL),
-            Err(_) => return,
+        let previous = std::mem::replace(&mut *lock_state(&self.state), PlaybackState::Stopped);
+        if let PlaybackState::Playing(player) = previous {
+            player.stop();
         }
     }
 }
 
-fn wait_until_heard(output: &AudioOutput, stop_requested: &AtomicBool) {
-    while matches!(
-        output.state(),
-        AudioOutputState::Playing | AudioOutputState::Draining
-    ) && !stop_requested.load(Ordering::Relaxed)
-    {
-        thread::sleep(FEED_INTERVAL);
+fn lock_state(state: &Mutex<PlaybackState>) -> MutexGuard<'_, PlaybackState> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn open_player(
+    memo: &Path,
+    speaker: Speaker,
+    reports: Reports,
+) -> Result<AudioClipPlayer, PlaybackError> {
+    let bytes = std::fs::read(memo).map_err(|source| PlaybackError::Read {
+        path: memo.to_owned(),
+        source,
+    })?;
+    let clip = to_audio_clip(&parse_wav(&bytes)?)?;
+    let spec = AudioOutputSpec::new(SampleFormat::F32, clip.sample_rate(), clip.channels())
+        .app_name("PhotoRig")
+        .stream_name("Voice memo")
+        .waker(Arc::new(move || reports.wake()));
+    let player = match speaker {
+        Speaker::Device => AudioClipPlayer::open_with_spec(clip, spec)?,
+        Speaker::Silent => AudioClipPlayer::open_silent_with_spec(clip, spec)?,
+    };
+    Ok(player)
+}
+
+fn to_audio_clip(clip: &PcmClip) -> Result<AudioClip, PlaybackError> {
+    let channels = usize::from(clip.channels).max(1);
+    let whole_frames = &clip.samples[..clip.samples.len() / channels * channels];
+    let audio_clip = AudioClip::from_pcm_i16(clip.sample_rate, clip.channels, whole_frames)?;
+    Ok(audio_clip)
+}
+
+fn play_unless_stopped(player: AudioClipPlayer, state: &Mutex<PlaybackState>) {
+    let mut state = lock_state(state);
+    if matches!(*state, PlaybackState::Opening) {
+        player.play();
+        *state = PlaybackState::Playing(player);
     }
+}
+
+fn report_unless_stopped(error: PlaybackError, state: &Mutex<PlaybackState>, reports: &Reports) {
+    let mut state = lock_state(state);
+    if matches!(*state, PlaybackState::Opening) {
+        *state = PlaybackState::Stopped;
+        reports.fail(error);
+    }
+}
+
+fn has_come_to_an_end(player: &AudioClipPlayer) -> bool {
+    matches!(
+        player.state(),
+        AudioOutputState::Ended | AudioOutputState::DeviceLost(_)
+    )
 }
