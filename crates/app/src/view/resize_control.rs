@@ -23,13 +23,13 @@ impl ResizeTarget {
         }
     }
 
-    fn long_edge_mut(self, state: &mut State) -> &mut NumberFieldState {
+    fn long_edge_mut(self, state: &mut State) -> Option<&mut NumberFieldState> {
         match self {
             ResizeTarget::Export => match &mut state.overlay {
-                Overlay::Export(dialog) => &mut dialog.resize.long_edge,
-                _ => &mut state.number_edit_after_its_field_closed,
+                Overlay::Export(dialog) => Some(&mut dialog.resize.long_edge),
+                _ => None,
             },
-            ResizeTarget::Send(slot) => &mut state.send_draft_mut(slot).resize.long_edge,
+            ResizeTarget::Send(slot) => Some(&mut state.send_draft_mut(slot).resize.long_edge),
         }
     }
 }
@@ -69,7 +69,7 @@ fn long_edge_field(control: &ResizeControl) -> El {
         .max(10_000.0)
         .suffix("px")
         .width(None)
-        .on_edit(move |state: &mut State| edit.long_edge_mut(state))
+        .on_edit_opt(move |state: &mut State| edit.long_edge_mut(state))
         .build(kit());
     typing_stop(control.field_key, input).grow(1.0).min_w(0.0)
 }

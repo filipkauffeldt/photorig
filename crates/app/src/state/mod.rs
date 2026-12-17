@@ -86,7 +86,6 @@ use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
 use photorig_meta::{Crop, MetadataTemplate};
 use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
-use rune_kit::NumberFieldState;
 
 use crate::config_files::ConfigFiles;
 use crate::facts::synthetic_capture_facts;
@@ -260,8 +259,6 @@ pub(crate) struct State {
     pub(crate) uploads_panel_open: bool,
     pub(crate) upload_presets: PresetFile,
     pub(crate) upload_dialog: UploadDialog,
-    // Rune's NumberField has no fallible edit lens, so a number edit racing its field's close lands here.
-    pub(crate) number_edit_after_its_field_closed: NumberFieldState,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) photo_menu: Option<(f32, f32)>,
@@ -352,7 +349,6 @@ impl State {
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),
             upload_dialog: UploadDialog::remembered(None, &SendOptions::default()),
-            number_edit_after_its_field_closed: NumberFieldState::empty(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
             photo_menu: None,
