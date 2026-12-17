@@ -24,7 +24,7 @@ toml = "0.8"
 clap = { version = "4", features = ["derive"] }
 
 # Rune is pre-release: pin one `dev` rev and keep every Rune dependency on the same URL + rev.
-rune = { git = "https://github.com/anomalyco/rune", rev = "882a2096df37bd1e57eacd7dc2649baa2a9019cc" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "1ab0b05822381dc20af8fc40ac0e38807e2b6db9" }
 
 [profile.dev.package."*"]
 # Decoding/hashing code is unusably slow unoptimized; optimize dependencies even in dev builds.
