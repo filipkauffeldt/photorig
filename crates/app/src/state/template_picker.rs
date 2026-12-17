@@ -38,7 +38,7 @@ impl State {
     }
 
     pub(super) fn apply_active_template(&mut self) -> bool {
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return false;
         }
         match self.settings.metadata_template.clone() {
@@ -96,7 +96,8 @@ impl State {
     pub(super) fn apply_to_the_selection(&mut self, template: &MetadataTemplate) {
         self.commit_typing();
         let targets: Vec<(usize, ImageId)> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| Some((index, self.open_metadata(index)?)))
             .collect();

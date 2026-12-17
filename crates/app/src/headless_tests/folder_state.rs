@@ -97,7 +97,7 @@ impl Harness {
     pub(super) fn wait_until_the_folder_is_shown(&mut self) {
         self.wait_for_the_capture_facts();
         self.wait_until("the restored view", |state| {
-            !state.is_waiting_to_restore_a_view()
+            !state.browsing.is_waiting_to_restore_a_view()
         });
     }
 }

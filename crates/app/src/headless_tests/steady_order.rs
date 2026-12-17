@@ -79,7 +79,7 @@ impl Harness {
     fn wait_until_settled(&mut self) {
         self.wait_for_the_capture_facts();
         self.wait_until("the restored view", |state| {
-            !state.is_waiting_to_restore_a_view()
+            !state.browsing.is_waiting_to_restore_a_view()
         });
         let started = Instant::now();
         while started.elapsed() < Duration::from_millis(150) {

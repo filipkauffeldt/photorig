@@ -22,7 +22,7 @@ const PREVIEWED_RENAMES: usize = 6;
 
 impl State {
     pub(crate) fn open_delete_confirmation(&mut self) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         self.commit_open_field();
@@ -31,13 +31,14 @@ impl State {
     }
 
     pub(crate) fn delete_count(&self) -> usize {
-        self.selected_indices().len()
+        self.browsing.action_targets().len()
     }
 
     pub(crate) fn confirm_delete(&mut self, transaction: &mut Tx) {
         self.close_overlay();
         let targets: Vec<ImageRecord> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index).cloned())
             .collect();
@@ -60,7 +61,7 @@ impl State {
     }
 
     pub(crate) fn open_rename(&mut self) -> bool {
-        let targets = self.selected_indices();
+        let targets = self.browsing.action_targets();
         let Some(seed) = rename_seed(&self.photos, &targets) else {
             return false;
         };
@@ -77,15 +78,16 @@ impl State {
     }
 
     pub(crate) fn rename_target_count(&self) -> usize {
-        self.selected_indices().len()
+        self.browsing.action_targets().len()
     }
 
     pub(crate) fn rename_edits_one_photo(&self) -> bool {
-        self.selected_indices().len() == 1
+        self.browsing.action_targets().len() == 1
     }
 
     pub(crate) fn rename_preview(&self) -> Vec<(String, String)> {
-        self.selected_indices()
+        self.browsing
+            .action_targets()
             .into_iter()
             .take(PREVIEWED_RENAMES)
             .enumerate()
@@ -99,7 +101,7 @@ impl State {
     }
 
     pub(crate) fn apply_rename(&mut self, transaction: &mut Tx) {
-        let targets: Vec<usize> = self.selected_indices();
+        let targets: Vec<usize> = self.browsing.action_targets();
         if targets.is_empty() {
             self.close_overlay();
             return;
@@ -186,11 +188,12 @@ impl State {
     }
 
     pub(crate) fn copy_selection_to(&mut self, destination: &Path) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         let targets: Vec<ImageRecord> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index).cloned())
             .collect();
@@ -215,11 +218,12 @@ impl State {
     }
 
     pub(crate) fn move_selection_to(&mut self, destination: &Path, transaction: &mut Tx) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         let targets: Vec<ImageRecord> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index).cloned())
             .filter(|record| !is_in_folder(record, destination))
@@ -306,7 +310,8 @@ impl State {
         }
         let scroll = self.browsing.grid.scroll_offset.get();
         let selected_paths: Vec<PathBuf> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index))
             .map(|record| record.path.clone())

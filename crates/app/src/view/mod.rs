@@ -187,7 +187,7 @@ fn sheet_body(state: &State, display_scale: f32) -> El {
         ViewMode::Compare { .. } => compare::compare_view(state, display_scale),
     };
     let body = row().w_full().grow(1.0).min_h(0.0).child(photos);
-    if !state.settings.panels.metadata || state.focused_index().is_none() {
+    if !state.settings.panels.metadata || state.browsing.focused_index().is_none() {
         return body;
     }
     body.child(resize_handle(PanelEdge::Metadata))

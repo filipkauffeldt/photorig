@@ -35,8 +35,8 @@ impl State {
     }
 
     fn detail_to_hold(&self, position: usize, frame: &ZoomFrame) -> Option<Region> {
-        let level = self.zoomed_level()?;
-        let spot = self.frame_spots().get(position).copied()?;
+        let level = self.browsing.zoomed_level()?;
+        let spot = self.browsing.frame_spots().get(position).copied()?;
         let quarters = self.photos.turns_of(frame.index).clockwise_quarters();
         let shown = match frame.picture_at_actual_size {
             Some(picture) => {

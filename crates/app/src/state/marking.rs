@@ -88,17 +88,8 @@ pub(super) fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark
 }
 
 impl State {
-    pub(crate) fn action_targets(&self) -> Vec<usize> {
-        let selected = self.browsing.selection.in_order(&self.browsing.order);
-        let acts_on_cursor = self.is_compare() || selected.is_empty();
-        match acts_on_cursor {
-            true => self.focused_index().into_iter().collect(),
-            false => selected,
-        }
-    }
-
     pub(crate) fn mark(&mut self, mark: Mark, advance: AutoAdvance, transaction: &mut Tx) {
-        let targets = self.action_targets();
+        let targets = self.browsing.action_targets();
         for &index in &targets {
             self.open_metadata(index);
         }
@@ -135,7 +126,8 @@ impl State {
 
     fn auto_advance_target(&self, targets: &[usize]) -> Option<usize> {
         let marks_one_photo = targets == [self.browsing.cursor];
-        let advances = self.settings.general.auto_advance && marks_one_photo && !self.is_compare();
+        let advances =
+            self.settings.general.auto_advance && marks_one_photo && !self.browsing.is_compare();
         if !advances {
             return None;
         }

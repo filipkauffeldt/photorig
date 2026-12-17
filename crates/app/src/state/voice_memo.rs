@@ -5,7 +5,7 @@ use super::State;
 impl State {
     pub(crate) fn voice_memo_of_focused_photo(&self) -> Option<PathBuf> {
         self.photos
-            .record(self.focused_index()?)?
+            .record(self.browsing.focused_index()?)?
             .voice_memo
             .clone()
     }

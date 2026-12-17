@@ -309,7 +309,7 @@ fn command_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut
 }
 
 fn tag_item(state: &State) -> MenuItem {
-    let all_tagged = state.selected_indices().iter().all(|&index| {
+    let all_tagged = state.browsing.action_targets().iter().all(|&index| {
         state
             .photos
             .record(index)
@@ -441,7 +441,7 @@ fn clear_label_swatch(shared: Option<ColorLabel>) -> El {
 }
 
 fn shared_rating(state: &State) -> Option<Rating> {
-    let targets = state.selected_indices();
+    let targets = state.browsing.action_targets();
     let first = targets
         .first()
         .and_then(|&index| state.photos.record(index))?;
@@ -455,7 +455,7 @@ fn shared_rating(state: &State) -> Option<Rating> {
 }
 
 fn shared_label(state: &State) -> Option<ColorLabel> {
-    let targets = state.selected_indices();
+    let targets = state.browsing.action_targets();
     let first = targets
         .first()
         .and_then(|&index| state.photos.record(index))?;

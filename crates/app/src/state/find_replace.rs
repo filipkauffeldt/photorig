@@ -310,7 +310,7 @@ impl State {
 
     fn find_targets(&self) -> (FindTargets, Vec<usize>) {
         let selected = self.browsing.selection.in_order(&self.browsing.order);
-        match self.has_several_selected() && selected.len() > 1 {
+        match self.browsing.has_several_selected() && selected.len() > 1 {
             true => (FindTargets::Selected(selected.len()), selected),
             false => (
                 FindTargets::WholeFolder,
@@ -400,8 +400,8 @@ impl State {
     }
 
     fn show_photo_of_match(&mut self, record: usize, transaction: &mut Tx) {
-        self.leave_the_cursor_to_the_user();
-        match self.has_several_selected() {
+        self.browsing.leave_the_cursor_to_the_user();
+        match self.browsing.has_several_selected() {
             true => self.focus(record),
             false => self.select(record),
         }

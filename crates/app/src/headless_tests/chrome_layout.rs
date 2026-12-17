@@ -129,7 +129,12 @@ fn the_zoom_percentage_keeps_its_place_as_its_digits_change() {
     assert!(app.shows_text("100 %"));
     let at_full_size = rects(&app, &["zoom-level", "auto-advance", "counts"]);
 
-    while app.state().zoomed_level().is_some_and(|level| level > 0.26) {
+    while app
+        .state()
+        .browsing
+        .zoomed_level()
+        .is_some_and(|level| level > 0.26)
+    {
         app.command_key('-');
     }
 

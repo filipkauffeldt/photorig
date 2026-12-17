@@ -1,20 +1,6 @@
-use rune::{TextEdit, Tx};
+use rune::Tx;
 
-use super::State;
-
-pub(crate) struct Search {
-    pub(crate) open: bool,
-    pub(crate) edit: TextEdit,
-}
-
-impl Default for Search {
-    fn default() -> Self {
-        Self {
-            open: false,
-            edit: TextEdit::new(""),
-        }
-    }
-}
+use super::{Search, State};
 
 impl State {
     pub(crate) fn open_search(&mut self) {

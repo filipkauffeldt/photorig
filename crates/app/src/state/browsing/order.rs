@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDateTime;
 use photorig_core::{ColorLabel, ImageRecord};
 
-use super::{Filter, Placeholders, Uploads};
 use crate::metadata::EditedPhotos;
 use crate::settings::SortOrder;
+use crate::state::{Filter, Placeholders, Uploads};
 
 #[derive(Debug, Default)]
 pub(crate) struct Order {

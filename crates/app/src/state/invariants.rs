@@ -5,12 +5,7 @@ impl State {
         if !cfg!(debug_assertions) {
             return;
         }
-        self.check_the_order_lists_listed_photos_once();
-        self.check_the_cursor_points_at_a_listed_photo();
-        self.check_the_selection_holds_visible_photos();
-        self.check_single_view_focuses_a_visible_photo();
-        self.check_compare_panes_hold_listed_photos();
-        self.check_compare_view_shows_visible_photos();
+        self.browsing.check_invariants(self.photos.image_count());
         self.photos
             .check_invariants(self.settings.saved_filters.len());
         self.check_the_folder_switcher_points_at_one_of_its_cards();
@@ -21,77 +16,6 @@ impl State {
         self.check_no_template_edit_is_set_aside_while_the_editor_is_open();
         self.check_the_stack_holds_at_most_one_settings_window();
         self.check_no_closed_trust_review_is_remembered_while_settings_is_open();
-    }
-
-    fn check_the_order_lists_listed_photos_once(&self) {
-        let listed_count = self.photos.image_count();
-        check_each_photo_is_listed_and_appears_once(self.browsing.order.visible(), listed_count);
-        check_each_photo_is_listed_and_appears_once(self.browsing.order.grid(), listed_count);
-    }
-
-    fn check_the_cursor_points_at_a_listed_photo(&self) {
-        debug_assert!(
-            self.browsing.cursor < self.photos.image_count()
-                || (self.photos.image_count() == 0 && self.browsing.cursor == 0),
-            "the cursor is a listed photo index, or zero in an empty library"
-        );
-    }
-
-    fn check_the_selection_holds_visible_photos(&self) {
-        for member in self.browsing.selection.members() {
-            debug_assert!(
-                member < self.photos.image_count(),
-                "every selected photo is a listed photo"
-            );
-            debug_assert!(
-                self.browsing.order.contains(member),
-                "every selected photo is visible in the current order"
-            );
-        }
-        debug_assert!(
-            self.browsing.selection.anchor() < self.photos.image_count()
-                || (self.photos.image_count() == 0 && self.browsing.selection.anchor() == 0),
-            "the selection anchor is a listed photo index, or zero in an empty library"
-        );
-    }
-
-    fn check_single_view_focuses_a_visible_photo(&self) {
-        if !self.is_single_view() {
-            return;
-        }
-        debug_assert!(
-            self.focused_index().is_some(),
-            "single view always focuses a photo visible in the current order"
-        );
-    }
-
-    fn check_compare_panes_hold_listed_photos(&self) {
-        for (pane, &photo) in self.browsing.compare_panes.iter().enumerate() {
-            debug_assert!(
-                photo < self.photos.image_count(),
-                "every compare pane holds a listed photo"
-            );
-            debug_assert!(
-                !self.browsing.compare_panes[..pane].contains(&photo),
-                "compare view shows each photo in at most one pane"
-            );
-        }
-    }
-
-    fn check_compare_view_shows_visible_photos(&self) {
-        if !self.is_compare() {
-            return;
-        }
-        debug_assert!(
-            !self.browsing.compare_panes.is_empty(),
-            "compare view always shows at least one pane"
-        );
-        for &photo in &self.browsing.compare_panes {
-            debug_assert!(
-                self.browsing.order.contains(photo),
-                "every compare pane shows a photo visible in the current order"
-            );
-        }
     }
 
     fn check_the_folder_switcher_points_at_one_of_its_cards(&self) {
@@ -176,137 +100,17 @@ impl State {
     }
 }
 
-fn check_each_photo_is_listed_and_appears_once(photos: &[usize], listed_count: usize) {
-    let mut listed = vec![false; listed_count];
-    for &photo in photos {
-        debug_assert!(
-            photo < listed_count,
-            "every photo in the order is a listed photo"
-        );
-        debug_assert!(!listed[photo], "the order lists each photo at most once");
-        listed[photo] = true;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use rune::Tx;
 
     use super::*;
     use crate::state::tests::five_column_state;
-    use crate::state::{
-        ConnectionTest, MarkFilter, Order, Photos, Selection, SettingsTab, SwitcherStep, ViewMode,
-    };
+    use crate::state::{ConnectionTest, SettingsTab, SwitcherStep};
 
     #[test]
     fn check_invariants_accepts_a_freshly_built_state() {
         let state = five_column_state(3);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every photo in the order is a listed photo")]
-    fn check_invariants_rejects_an_order_of_photos_that_are_no_longer_listed() {
-        let mut state = five_column_state(3);
-        state.photos = Photos::listing(&[]);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the order lists each photo at most once")]
-    fn check_invariants_rejects_an_order_that_lists_a_photo_twice() {
-        let mut state = five_column_state(3);
-        state.browsing.order = Order::showing(vec![1, 1], state.photos.image_count());
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the cursor is a listed photo index")]
-    fn check_invariants_rejects_a_cursor_beyond_the_last_photo() {
-        let mut state = five_column_state(3);
-        state.browsing.cursor = 999;
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every selected photo is a listed photo")]
-    fn check_invariants_rejects_a_selection_of_an_unlisted_photo() {
-        let mut state = five_column_state(3);
-        state.browsing.selection = Selection::of_members_and_anchor([9], 9);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every selected photo is visible in the current order")]
-    fn check_invariants_rejects_a_selection_of_a_photo_the_order_does_not_show() {
-        let mut state = five_column_state(3);
-        state.change_mark_filter(MarkFilter::toggle_tagged_only, &mut Tx::default());
-        state.browsing.selection = Selection::of_members_and_anchor([0], 0);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the selection anchor is a listed photo index")]
-    fn check_invariants_rejects_a_selection_anchor_beyond_the_last_photo() {
-        let mut state = five_column_state(3);
-        state.browsing.selection = Selection::of_members_and_anchor(Vec::new(), 999);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "single view always focuses a photo visible in the current order")]
-    fn check_invariants_rejects_single_view_without_a_visible_photo() {
-        let mut state = five_column_state(3);
-        state.browsing.cursor = 2;
-        state.browsing.view_mode = ViewMode::Single { zoomed: false };
-        state.browsing.selection = Selection::default();
-        state.browsing.order = Order::showing(vec![0, 1], state.photos.image_count());
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every compare pane holds a listed photo")]
-    fn check_invariants_rejects_a_compare_pane_holding_an_unlisted_photo() {
-        let mut state = five_column_state(3);
-        state.browsing.compare_panes = vec![9];
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "compare view shows each photo in at most one pane")]
-    fn check_invariants_rejects_compare_view_showing_one_photo_twice() {
-        let mut state = five_column_state(3);
-        state.browsing.compare_panes = vec![1, 1];
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "compare view always shows at least one pane")]
-    fn check_invariants_rejects_compare_view_without_any_pane() {
-        let mut state = five_column_state(3);
-        state.browsing.view_mode = ViewMode::Compare { zoomed: false };
-        state.browsing.compare_panes = Vec::new();
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every compare pane shows a photo visible in the current order")]
-    fn check_invariants_rejects_a_compare_pane_the_order_does_not_show() {
-        let mut state = five_column_state(3);
-        state.browsing.view_mode = ViewMode::Compare { zoomed: false };
-        state.browsing.order = Order::showing(vec![0, 1], state.photos.image_count());
-        state.browsing.compare_panes = vec![2];
 
         state.check_invariants();
     }

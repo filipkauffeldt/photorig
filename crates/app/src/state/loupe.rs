@@ -104,7 +104,7 @@ impl State {
     }
 
     fn photos_wanted_by_the_loupe(&self) -> Vec<(usize, LoupeResolution)> {
-        if self.is_compare() {
+        if self.browsing.is_compare() {
             return self.pane_resolutions();
         }
         let Some(position) = self.browsing.order.position_of(self.browsing.cursor) else {
@@ -120,7 +120,8 @@ impl State {
     }
 
     fn single_view_resolution_of(&self, index: usize) -> LoupeResolution {
-        let is_zoomed_in_on = index == self.browsing.cursor && self.zoomed_level().is_some();
+        let is_zoomed_in_on =
+            index == self.browsing.cursor && self.browsing.zoomed_level().is_some();
         match is_zoomed_in_on {
             true => self
                 .detail_of_the_single_view()

@@ -204,11 +204,12 @@ fn strike_line() -> El {
 
 fn selection_described(state: &State) -> Described<'_> {
     let records: Vec<&ImageRecord> = state
-        .selected_indices()
+        .browsing
+        .action_targets()
         .into_iter()
         .filter_map(|index| state.photos.record(index))
         .collect();
-    let histogram = match state.has_several_selected() {
+    let histogram = match state.browsing.has_several_selected() {
         true => None,
         false => (state.current_photo()).and_then(|photo| state.histogram_of(photo)),
     };
@@ -244,7 +245,7 @@ fn described<'state>(
 fn voice_memo_row(state: &State) -> Option<El> {
     let memo = state
         .voice_memo_of_focused_photo()
-        .filter(|_| !state.has_several_selected())?;
+        .filter(|_| !state.browsing.has_several_selected())?;
     let (glyph, label) = match state.voice_memos.is_playing(&memo) {
         true => (&icons::STOP, "Stop voice memo"),
         false => (&PLAY, "Play voice memo"),

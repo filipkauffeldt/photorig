@@ -1,11 +1,26 @@
-use super::folder_memory::RememberedView;
-use super::{Filter, GridViewport, Order, Search, Selection, ViewMode, Zoom};
+mod compare;
+mod cursor;
+mod grid_viewport;
+mod invariants;
+mod order;
+mod pending_view;
+mod search;
+mod selection;
+mod view;
+mod zoom;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Travel {
-    Forward,
-    Backward,
-}
+pub(super) use compare::panes_to_compare;
+pub(super) use cursor::Travel;
+use grid_viewport::GridViewport;
+pub(super) use order::FolderRanks;
+pub(crate) use order::{GridSection, Order, compare_in_sort_order};
+pub(crate) use search::Search;
+pub(crate) use selection::Selection;
+pub(crate) use view::ViewMode;
+use zoom::Zoom;
+
+use super::Filter;
+use super::folder_memory::RememberedView;
 
 pub(crate) struct Browsing {
     pub(crate) cursor: usize,
@@ -39,18 +54,6 @@ impl Browsing {
             grid: GridViewport::new(grid_width),
             compare_panes: Vec::new(),
             zoom: Zoom::default(),
-        }
-    }
-
-    pub(super) fn note_travel_to(&mut self, cursor: usize) {
-        if cursor != self.cursor {
-            let from = self.order.position_of(self.cursor).unwrap_or(0);
-            let to = self.order.position_of(cursor).unwrap_or(0);
-            self.travel = if to > from {
-                Travel::Forward
-            } else {
-                Travel::Backward
-            };
         }
     }
 }

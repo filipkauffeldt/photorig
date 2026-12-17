@@ -5,8 +5,8 @@ use std::time::SystemTime;
 
 use rune::{Mods, Tx};
 
+use super::browsing::FolderRanks;
 use super::folder_nesting::nested_under_open_ancestors;
-use super::order::FolderRanks;
 use super::session_readings::KnownReadings;
 use super::{Filter, Nesting, Overlay, State, ViewMode};
 use crate::error::AppError;
@@ -626,8 +626,9 @@ impl State {
         self.browsing.filter = Filter::default();
         self.browsing.search = Default::default();
         self.browsing.grid.scroll_offset.set(0.0);
-        self.browsing.grid.visible_positions =
-            self.same_span_from_the_top(self.photos.image_count());
+        self.browsing.grid.visible_positions = self
+            .browsing
+            .same_span_from_the_top(self.photos.image_count());
         self.photos.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }

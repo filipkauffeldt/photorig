@@ -51,7 +51,7 @@ enum ShiftError {
 
 impl State {
     pub(crate) fn open_shift_time(&mut self) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         self.commit_open_field();
@@ -99,7 +99,8 @@ impl State {
     }
 
     pub(crate) fn shift_target_count(&self) -> usize {
-        self.selected_indices()
+        self.browsing
+            .action_targets()
             .into_iter()
             .filter(|&index| self.photos.record(index).is_some_and(has_a_clock_time))
             .count()
@@ -170,7 +171,8 @@ impl State {
     }
 
     fn shiftable_selection(&self) -> Vec<ImageRecord> {
-        self.selected_indices()
+        self.browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index))
             .filter(|record| has_a_clock_time(record))

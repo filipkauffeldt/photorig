@@ -206,7 +206,7 @@ fn placeholders_appear_at_once_and_fill_in_filename_order_per_card() {
 
     assert_eq!(app.state().folder.name, "match day");
     assert!(app.shows_text("copying") && app.shows_text("Cards"));
-    assert_eq!(app.state().focused_index(), None);
+    assert_eq!(app.state().browsing.focused_index(), None);
 
     gate.release(&["a1.NEF", "b1.NEF"]);
     wait_for_photos(&mut app, 2);

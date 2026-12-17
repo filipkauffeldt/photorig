@@ -24,7 +24,7 @@ struct Panel<'state> {
 
 impl Panel<'_> {
     fn edits_one_photo(&self) -> bool {
-        !self.state.has_several_selected()
+        !self.state.browsing.has_several_selected()
     }
 
     fn shared_text(&self, field: Field) -> Shared<String> {
@@ -61,7 +61,7 @@ fn scrolling_panel(state: &State) -> El {
     if state.photos.records().is_empty() {
         return sidebar;
     }
-    if state.has_too_many_selected_to_summarize() {
+    if state.browsing.has_too_many_selected_to_summarize() {
         return sidebar.child(info::selection_count(state));
     }
     let panel = Panel {

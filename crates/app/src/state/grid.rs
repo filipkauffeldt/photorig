@@ -1,6 +1,4 @@
-use std::cell::Cell;
 use std::ops::Range;
-use std::rc::Rc;
 
 use rune::Tx;
 
@@ -49,26 +47,6 @@ impl GridLayout {
     }
 }
 
-pub(crate) struct GridViewport {
-    pub(crate) width: f32,
-    pub(crate) height: f32,
-    pub(crate) display_scale: f32,
-    pub(crate) scroll_offset: Rc<Cell<f32>>,
-    pub(crate) visible_positions: Range<usize>,
-}
-
-impl GridViewport {
-    pub(super) fn new(width: f32) -> Self {
-        Self {
-            width,
-            height: 600.0,
-            display_scale: 1.0,
-            scroll_offset: Rc::default(),
-            visible_positions: 0..0,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PointerPosition {
     pub(crate) x: f32,
@@ -102,10 +80,6 @@ impl State {
         let margin =
             self.browsing.grid.visible_positions.len().max(columns * 4) * RETAINED_VIEWPORTS;
         self.retain_grid_thumbnails_around(self.browsing.grid.visible_positions.clone(), margin);
-    }
-
-    pub(super) fn same_span_from_the_top(&self, photo_count: usize) -> Range<usize> {
-        0..self.browsing.grid.visible_positions.len().min(photo_count)
     }
 
     pub(super) fn forget_thumbnails_moved_out_of_view(&self, previous: &Order) {

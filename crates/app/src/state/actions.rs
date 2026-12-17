@@ -20,7 +20,7 @@ impl State {
         if !self.photos.has_photos() && needs_photos(action) {
             return false;
         }
-        self.leave_the_cursor_to_the_user();
+        self.browsing.leave_the_cursor_to_the_user();
         match self.apply_window_action(action, transaction) {
             Some(handled) => handled,
             None => self.apply_photo_action(action, advance, transaction),
@@ -93,7 +93,7 @@ impl State {
         if self.switch_view(action, transaction) {
             return true;
         }
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return false;
         }
         if let Some(mark) = Mark::from_action(action) {
@@ -129,13 +129,13 @@ impl State {
     }
 
     pub(crate) fn navigation_target(&self, action: Action) -> Option<usize> {
-        if self.is_compare() {
+        if self.browsing.is_compare() {
             return match action {
                 Action::NextImage | Action::NextPage | Action::SaveAndNextImage => {
-                    self.neighbouring_pane(1)
+                    self.browsing.neighbouring_pane(1)
                 }
                 Action::PrevImage | Action::PrevPage | Action::SaveAndPreviousImage => {
-                    self.neighbouring_pane(-1)
+                    self.browsing.neighbouring_pane(-1)
                 }
                 _ => None,
             };
@@ -226,7 +226,7 @@ impl State {
     }
 
     fn rotate_targets(&mut self, turn: Turn) {
-        let targets = self.action_targets();
+        let targets = self.browsing.action_targets();
         for &index in &targets {
             self.open_metadata(index);
             self.photos.read_camera_orientation_if_unknown(index);

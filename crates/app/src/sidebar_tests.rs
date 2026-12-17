@@ -258,7 +258,7 @@ fn plain_keys_type_into_a_field_while_mod_chords_still_act() {
     assert_eq!(session.caption(), "t3ge ");
     assert!(!record.tagged && record.rating.0 == 0);
     assert!(record.label.is_some());
-    assert!(!session.runtime.state.is_single_view());
+    assert!(!session.runtime.state.browsing.is_single_view());
     assert!(session.runtime.find("inspector").is_some());
 }
 

@@ -77,7 +77,7 @@ fn thumbnail_size_slider(state: &State) -> El {
 }
 
 fn zoom_level(state: &State) -> Option<El> {
-    let level = state.zoomed_level()?;
+    let level = state.browsing.zoomed_level()?;
     let percent = format!("{:.0} %", level * 100.0);
     let shown = text(percent).font(type_::MONO).color(colors().dim);
     Some(row().key("zoom-level").w_full().justify_end().child(shown))

@@ -433,7 +433,7 @@ impl State {
     }
 
     pub(crate) fn open_upload_dialog(&mut self) -> bool {
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return false;
         }
         let destination = self.default_destination_name();
@@ -476,7 +476,7 @@ impl State {
     }
 
     pub(crate) fn open_export_dialog(&mut self) -> bool {
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return false;
         }
         self.overlay = Overlay::Export(Box::default());

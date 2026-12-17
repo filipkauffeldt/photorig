@@ -97,7 +97,7 @@ fn single_view_once_decoded(
 }
 
 fn zoom_level(app: &Harness) -> Option<f32> {
-    app.state().zoomed_level()
+    app.state().browsing.zoomed_level()
 }
 
 fn stage_middle(app: &Harness) -> (f32, f32) {

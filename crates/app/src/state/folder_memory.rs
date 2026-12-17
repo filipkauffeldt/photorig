@@ -125,15 +125,10 @@ impl State {
     }
 
     fn restore_cursor_and_place(&mut self, view: &RememberedView, transaction: &mut Tx) {
-        self.leave_the_cursor_to_the_user();
+        self.browsing.leave_the_cursor_to_the_user();
         self.restore_selection_cursor_and_panes(view);
         self.reorder(transaction);
         self.show_remembered_place(view.place.as_ref(), transaction);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_waiting_to_restore_a_view(&self) -> bool {
-        self.browsing.pending_view.is_some()
     }
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {

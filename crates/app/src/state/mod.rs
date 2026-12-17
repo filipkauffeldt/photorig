@@ -43,7 +43,6 @@ mod metadata_sources;
 mod missing_folders;
 mod mouse_buttons;
 mod name_samples;
-mod order;
 mod overlay;
 mod paging;
 mod pane_details;
@@ -99,8 +98,10 @@ use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 use crate::work_gate::WorkGate;
 
-pub(crate) use browsing::Browsing;
 use browsing::Travel;
+pub(crate) use browsing::{
+    Browsing, GridSection, Order, Search, Selection, ViewMode, compare_in_sort_order,
+};
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 use changed_while_away::AwayCheck;
@@ -121,7 +122,7 @@ pub(crate) use folder_switcher::{
     FOLDER_SWITCHER, FolderSwitcher, SwitcherCard, SwitcherStep, switcher_card_key,
     switcher_card_removal_key,
 };
-pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_line_key};
+pub(crate) use grid::{GridLayout, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
 use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
@@ -133,7 +134,6 @@ pub(crate) use mark_filter::{
 };
 pub(crate) use metadata_commands::CopiedMetadata;
 use missing_folders::FolderPresenceChecks;
-pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
     SettingsWindow, ShiftWindow, UploadDialog,
@@ -147,8 +147,6 @@ pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use saved_filters::SavedFilterEditor;
 use saved_folder_views::SavingSchedule;
-pub(crate) use search::Search;
-pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
 use session_readings::SessionReadings;
 pub(crate) use settings_keys::{
@@ -171,16 +169,9 @@ pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
-pub(crate) use zoom::{Zoom, ZoomStep, ZoomedDetail, ZoomedPicture};
+pub(crate) use zoom::{ZoomStep, ZoomedDetail, ZoomedPicture};
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ViewMode {
-    Grid,
-    Single { zoomed: bool },
-    Compare { zoomed: bool },
-}
 
 pub(crate) struct State {
     pub(crate) folder: Folder,
@@ -324,21 +315,6 @@ impl State {
         state
     }
 
-    pub(crate) fn is_single_view(&self) -> bool {
-        matches!(self.browsing.view_mode, ViewMode::Single { .. })
-    }
-
-    pub(crate) fn is_compare(&self) -> bool {
-        matches!(self.browsing.view_mode, ViewMode::Compare { .. })
-    }
-
-    pub(crate) fn focused_index(&self) -> Option<usize> {
-        self.browsing
-            .order
-            .contains(self.browsing.cursor)
-            .then_some(self.browsing.cursor)
-    }
-
     pub(crate) fn grid_width_beside_panels(&self) -> f32 {
         let panels = self.settings.panels;
         let mut width = self.browsing.grid.width;
@@ -361,8 +337,8 @@ impl State {
         if self.photos.placeholders().contains(index) {
             return;
         }
-        self.leave_the_cursor_to_the_user();
-        if self.is_compare() {
+        self.browsing.leave_the_cursor_to_the_user();
+        if self.browsing.is_compare() {
             self.focus(index);
             return;
         }
@@ -373,11 +349,6 @@ impl State {
         } else {
             self.select(index);
         }
-    }
-
-    pub(crate) fn leave_the_cursor_to_the_user(&mut self) {
-        self.browsing.cursor_follows_the_first_photo = false;
-        self.browsing.cursor_follows_arrivals = false;
     }
 
     pub(crate) fn extend_selection_to(&mut self, index: usize) {
@@ -417,7 +388,7 @@ impl State {
     }
 
     pub(crate) fn open_single_view(&mut self) {
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return;
         }
         self.browsing.view_mode = ViewMode::Single { zoomed: false };
@@ -505,9 +476,7 @@ impl State {
     }
 
     fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
-        let untouched = self.browsing.cursor_follows_the_first_photo
-            && self.browsing.order.first() == Some(self.browsing.cursor)
-            && self.browsing.selection.len() <= 1;
+        let untouched = self.browsing.rests_untouched_on_the_first_photo();
         self.photos.record_capture_facts(facts);
         self.reorder(transaction);
         if untouched && let Some(first) = self.browsing.order.first() {
@@ -549,28 +518,8 @@ impl State {
     }
 
     fn keep_cursor_visible(&mut self, previous: &Order) {
-        let mut selection = self.browsing.selection.clone();
-        selection.retain_visible(&self.browsing.order);
-        if self.browsing.order.contains(self.browsing.cursor) {
-            let came_back_into_view = !previous.contains(self.browsing.cursor);
-            if came_back_into_view && selection.is_empty() {
-                selection = Selection::only(self.browsing.cursor);
-            }
-            self.save_open_field_and_adopt(self.browsing.cursor, selection);
-            return;
-        }
-        let Some(survivor) = self
-            .browsing
-            .order
-            .nearest_survivor(previous, self.browsing.cursor)
-        else {
-            self.save_open_field_and_adopt(self.browsing.cursor, selection);
-            return;
-        };
-        if selection.is_empty() {
-            selection = Selection::only(survivor);
-        }
-        self.save_open_field_and_adopt(survivor, selection);
+        let (cursor, selection) = self.browsing.cursor_and_selection_kept_visible(previous);
+        self.save_open_field_and_adopt(cursor, selection);
     }
 
     fn reload_or_leave_single_view(&mut self, transaction: &mut Tx) {
@@ -581,7 +530,10 @@ impl State {
     }
 
     fn reload_or_leave_compare(&mut self, transaction: &mut Tx) {
-        self.drop_hidden_panes();
+        self.browsing.drop_hidden_panes();
+        if let Some(pane) = self.browsing.pane_to_focus() {
+            self.focus(pane);
+        }
         match self.browsing.compare_panes.is_empty() {
             true => self.return_to_grid(transaction),
             false => self.load_loupe_window(),

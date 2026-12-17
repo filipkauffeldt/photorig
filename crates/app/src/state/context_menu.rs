@@ -29,7 +29,7 @@ impl State {
             return;
         }
         transaction.instant();
-        self.leave_the_cursor_to_the_user();
+        self.browsing.leave_the_cursor_to_the_user();
         if !self.browsing.selection.contains(index) {
             self.click(index, rune::Mods::default());
         }
@@ -60,7 +60,7 @@ impl State {
 
     pub(crate) fn open_sort_menu(&mut self, transaction: &mut Tx) {
         transaction.instant();
-        self.leave_the_cursor_to_the_user();
+        self.browsing.leave_the_cursor_to_the_user();
         self.sort_menu_open = true;
     }
 

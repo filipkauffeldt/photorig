@@ -117,7 +117,7 @@ fn focus_at(app: &mut Harness, index: usize, (across, down): (f32, f32)) {
 }
 
 fn zoom_level(app: &Harness) -> Option<f32> {
-    app.state().zoomed_level()
+    app.state().browsing.zoomed_level()
 }
 
 fn pane_middle(app: &Harness, index: usize) -> (f32, f32) {

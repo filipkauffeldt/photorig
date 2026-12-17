@@ -75,7 +75,7 @@ impl State {
     }
 
     fn photo_before_the_selection(&self) -> Option<usize> {
-        let first_selected = self.selected_indices().first().copied()?;
+        let first_selected = self.browsing.action_targets().first().copied()?;
         let position = self.browsing.order.position_of(first_selected)?;
         self.browsing.order.get(position.checked_sub(1)?)
     }
@@ -87,7 +87,8 @@ impl State {
     ) -> bool {
         self.commit_typing();
         let targets: Vec<ImageId> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.open_metadata(index))
             .collect();
