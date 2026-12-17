@@ -26,13 +26,20 @@ impl State {
 
     pub(super) fn page_target_in_grid(&self, forward: bool) -> Option<usize> {
         let layout = self.grid_layout();
-        let rows_per_page = (self.grid.height / layout.row_height).floor().max(1.0) as usize;
-        self.order
-            .photo_page_away(self.cursor, layout.columns, rows_per_page, forward)
+        let rows_per_page = (self.browsing.grid.height / layout.row_height)
+            .floor()
+            .max(1.0) as usize;
+        self.browsing.order.photo_page_away(
+            self.browsing.cursor,
+            layout.columns,
+            rows_per_page,
+            forward,
+        )
     }
 
     fn turns_a_grid_page(&self, action: Action) -> bool {
-        self.view_mode == ViewMode::Grid && matches!(action, Action::NextPage | Action::PrevPage)
+        self.browsing.view_mode == ViewMode::Grid
+            && matches!(action, Action::NextPage | Action::PrevPage)
     }
 
     fn turn_grid_page(&mut self, target: usize, how: CursorMove, transaction: &mut Tx) {
@@ -54,7 +61,7 @@ mod tests {
     #[test]
     fn a_page_reaches_the_last_photo_when_a_full_page_would_overshoot() {
         let mut state = five_column_state(12);
-        state.grid.height = 3.0 * state.grid_layout().row_height;
+        state.browsing.grid.height = 3.0 * state.grid_layout().row_height;
 
         assert_eq!(state.page_target_in_grid(true), Some(11));
         state.select(11);

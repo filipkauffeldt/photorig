@@ -117,7 +117,7 @@ fn show_the_grid(harness: &mut Harness) -> Result<String, AppError> {
         state.photos.image_count(),
         state.grid_layout().columns,
         state.grid_layout().cell_width,
-        state.grid.display_scale,
+        state.browsing.grid.display_scale,
         state.grid_thumbnail_edge(),
     ))
 }
@@ -157,7 +157,7 @@ fn sweep_the_grid_end_to_end(harness: &mut Harness) -> Result<String, AppError> 
 }
 
 fn has_rows_below_the_view(state: &State) -> bool {
-    state.grid.visible_positions.end < state.photos.image_count()
+    state.browsing.grid.visible_positions.end < state.photos.image_count()
 }
 
 fn start_the_step_from_the_grid(harness: &mut Harness, step: &mut Step) -> Result<(), AppError> {
@@ -261,7 +261,7 @@ fn full_resolution_pixels_are_drawn(harness: &Harness) -> bool {
     state
         .loupe
         .images
-        .get(&state.cursor)
+        .get(&state.browsing.cursor)
         .is_some_and(|image| harness.runtime.images.has_slot(&image.textures.full, 0))
 }
 
@@ -269,7 +269,10 @@ fn compare(harness: &mut Harness, panes: usize, step: &mut Step) -> Result<Strin
     start_the_step_from_the_grid(harness, step)?;
     harness.runtime.update(move |state, transaction| {
         transaction.instant();
-        if let (Some(first), Some(last)) = (state.order.get(0), state.order.get(panes - 1)) {
+        if let (Some(first), Some(last)) = (
+            state.browsing.order.get(0),
+            state.browsing.order.get(panes - 1),
+        ) {
             state.select(first);
             state.extend_selection_to(last);
         }
@@ -279,7 +282,7 @@ fn compare(harness: &mut Harness, panes: usize, step: &mut Step) -> Result<Strin
     let shown = harness.wait_until("every pane's picture", every_loupe_image_shows_a_picture)?;
     Ok(format!(
         "{} panes shown in {shown:.0} ms",
-        harness.state().compare_panes.len()
+        harness.state().browsing.compare_panes.len()
     ))
 }
 
@@ -333,7 +336,7 @@ fn current_photo_shows_a_picture(state: &State) -> bool {
     state
         .loupe
         .images
-        .get(&state.cursor)
+        .get(&state.browsing.cursor)
         .is_some_and(|image| image.textures.screen.size().0 > 0)
 }
 

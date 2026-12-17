@@ -89,7 +89,7 @@ pub(super) fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark
 
 impl State {
     pub(crate) fn action_targets(&self) -> Vec<usize> {
-        let selected = self.selection.in_order(&self.order);
+        let selected = self.browsing.selection.in_order(&self.browsing.order);
         let acts_on_cursor = self.is_compare() || selected.is_empty();
         match acts_on_cursor {
             true => self.focused_index().into_iter().collect(),
@@ -124,21 +124,23 @@ impl State {
 
     fn reorder_after_marking(&mut self, mark: Mark, transaction: &mut Tx) {
         let moves_photos = mark.moves_photos_in(self.settings.general.sort);
-        match self.filter.filters_marks() || moves_photos {
+        match self.browsing.filter.filters_marks() || moves_photos {
             true => self.refresh_order(transaction),
-            false if self.view_mode == ViewMode::Grid => self.reveal_cursor_in_grid(transaction),
+            false if self.browsing.view_mode == ViewMode::Grid => {
+                self.reveal_cursor_in_grid(transaction)
+            }
             false => {}
         }
     }
 
     fn auto_advance_target(&self, targets: &[usize]) -> Option<usize> {
-        let marks_one_photo = targets == [self.cursor];
+        let marks_one_photo = targets == [self.browsing.cursor];
         let advances = self.settings.general.auto_advance && marks_one_photo && !self.is_compare();
         if !advances {
             return None;
         }
-        let position = self.order.position_of(self.cursor)?;
-        self.order.get(position + 1)
+        let position = self.browsing.order.position_of(self.browsing.cursor)?;
+        self.browsing.order.get(position + 1)
     }
 }
 

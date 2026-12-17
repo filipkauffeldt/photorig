@@ -23,30 +23,32 @@ fn window_around(indices: &[usize], position: usize, most: usize) -> Vec<usize> 
 
 impl State {
     pub(crate) fn open_compare(&mut self) {
-        let Some(position) = self.order.position_of(self.cursor) else {
+        let Some(position) = self.browsing.order.position_of(self.browsing.cursor) else {
             return;
         };
-        let selected = self.selection.in_order(&self.order);
-        self.compare_panes = panes_to_compare(&selected, position, self.order.visible());
-        self.view_mode = ViewMode::Compare { zoomed: false };
-        if !self.compare_panes.contains(&self.cursor) {
-            self.focus(self.compare_panes[0]);
+        let selected = self.browsing.selection.in_order(&self.browsing.order);
+        self.browsing.compare_panes =
+            panes_to_compare(&selected, position, self.browsing.order.visible());
+        self.browsing.view_mode = ViewMode::Compare { zoomed: false };
+        if !self.browsing.compare_panes.contains(&self.browsing.cursor) {
+            self.focus(self.browsing.compare_panes[0]);
         }
         self.load_loupe_window();
     }
 
     pub(super) fn neighbouring_pane(&self, step: isize) -> Option<usize> {
         let active = self
+            .browsing
             .compare_panes
             .iter()
-            .position(|&index| index == self.cursor)?;
-        let last = self.compare_panes.len() - 1;
+            .position(|&index| index == self.browsing.cursor)?;
+        let last = self.browsing.compare_panes.len() - 1;
         let next = active.saturating_add_signed(step).min(last);
-        Some(self.compare_panes[next])
+        Some(self.browsing.compare_panes[next])
     }
 
     pub(crate) fn compare_pane_size(&self) -> [f32; 2] {
-        let panes = self.compare_panes.len().max(1) as f32;
+        let panes = self.browsing.compare_panes.len().max(1) as f32;
         let gaps = (panes - 1.0) * size::GAP_X;
         let width = (self.stage_size[0] - 2.0 * size::SHEET_PAD - gaps) / panes;
         let height = self.stage_size[1] - 2.0 * space::L - size::CAPTION - size::CAPTION_GAP;
@@ -55,15 +57,17 @@ impl State {
 
     pub(super) fn drop_hidden_panes(&mut self) {
         let shown: Vec<bool> = self
+            .browsing
             .compare_panes
             .iter()
-            .map(|&index| self.order.contains(index))
+            .map(|&index| self.browsing.order.contains(index))
             .collect();
-        self.loupe.zoom.keep_spots_of_panes(&shown);
-        self.compare_panes
-            .retain(|&index| self.order.contains(index));
-        if !self.compare_panes.contains(&self.cursor)
-            && let Some(&first) = self.compare_panes.first()
+        self.browsing.zoom.keep_spots_of_panes(&shown);
+        self.browsing
+            .compare_panes
+            .retain(|&index| self.browsing.order.contains(index));
+        if !self.browsing.compare_panes.contains(&self.browsing.cursor)
+            && let Some(&first) = self.browsing.compare_panes.first()
         {
             self.focus(first);
         }

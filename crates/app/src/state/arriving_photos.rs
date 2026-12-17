@@ -74,7 +74,7 @@ impl State {
             .path
             .parent()
             .is_some_and(|folder| folder != destination);
-        self.ingest.follows_arrivals && shows_destination && received_below_it
+        self.browsing.cursor_follows_arrivals && shows_destination && received_below_it
     }
 
     fn follow_into_the_receiving_folder(
@@ -87,7 +87,7 @@ impl State {
             return;
         };
         self.open_folder(receiving_folder, transaction);
-        self.ingest.follows_arrivals = true;
+        self.browsing.cursor_follows_arrivals = true;
         if let (Some(preview), Some(index)) =
             (preview_jpeg, self.photos.index_of_path(&record.path))
         {

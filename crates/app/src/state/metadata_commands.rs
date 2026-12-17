@@ -32,7 +32,7 @@ impl State {
         let field_to_return_to = self.focused_field();
         self.commit_open_field();
         let next = self.navigation_target(action);
-        let Some(target) = next.filter(|&target| target != self.cursor) else {
+        let Some(target) = next.filter(|&target| target != self.browsing.cursor) else {
             return true;
         };
         self.move_cursor(target, transaction);
@@ -76,8 +76,8 @@ impl State {
 
     fn photo_before_the_selection(&self) -> Option<usize> {
         let first_selected = self.selected_indices().first().copied()?;
-        let position = self.order.position_of(first_selected)?;
-        self.order.get(position.checked_sub(1)?)
+        let position = self.browsing.order.position_of(first_selected)?;
+        self.browsing.order.get(position.checked_sub(1)?)
     }
 
     fn paste_onto_selection(

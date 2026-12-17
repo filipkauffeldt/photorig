@@ -9,7 +9,7 @@ fn a_click_selects_a_cell() {
 
     app.click("c7");
 
-    assert_eq!(app.state().cursor, 7);
+    assert_eq!(app.state().browsing.cursor, 7);
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn the_focused_photo_stays_part_of_the_selection() {
 
     app.click_holding("c5", command());
 
-    assert_eq!((app.state().cursor, app.selected()), (2, vec![2]));
+    assert_eq!((app.state().browsing.cursor, app.selected()), (2, vec![2]));
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn a_click_selects_one_and_shift_click_selects_the_range() {
     app.click_holding("c7", shift());
 
     assert_eq!(app.selected(), [2, 3, 4, 5, 6, 7]);
-    assert_eq!(app.state().cursor, 7);
+    assert_eq!(app.state().browsing.cursor, 7);
 }
 
 #[test]
@@ -89,10 +89,10 @@ fn command_a_selects_all_and_command_d_selects_none() {
     let mut app = synthetic(50);
 
     app.command_key('a');
-    assert_eq!(app.state().selection.len(), 50);
+    assert_eq!(app.state().browsing.selection.len(), 50);
     app.command_key('d');
 
-    assert_eq!(app.state().selection.len(), 0);
+    assert_eq!(app.state().browsing.selection.len(), 0);
     assert!(app.shows_text("50 photos · 0 tagged · 0 selected"));
 }
 

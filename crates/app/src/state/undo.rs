@@ -93,13 +93,13 @@ impl State {
         if !self.already_shows(&touched_selection) {
             self.put_cursor_on(first, touched_selection);
         }
-        if self.view_mode == ViewMode::Grid {
+        if self.browsing.view_mode == ViewMode::Grid {
             self.reveal_cursor_in_grid(transaction);
         }
     }
 
     fn already_shows(&self, touched: &Selection) -> bool {
-        touched.contains(self.cursor) && touched.has_same_members(&self.selection)
+        touched.contains(self.browsing.cursor) && touched.has_same_members(&self.browsing.selection)
     }
 
     fn adopt_orientations_of(&mut self, indices: &[usize]) {
@@ -113,7 +113,8 @@ impl State {
 
     fn in_view_order(&self, indices: &[usize]) -> Vec<usize> {
         let wanted: HashSet<usize> = indices.iter().copied().collect();
-        self.order
+        self.browsing
+            .order
             .visible()
             .iter()
             .copied()
@@ -122,7 +123,7 @@ impl State {
     }
 
     fn put_cursor_on(&mut self, cursor: usize, selection: Selection) {
-        match self.view_mode {
+        match self.browsing.view_mode {
             ViewMode::Compare { .. } => self.focus(cursor),
             ViewMode::Grid | ViewMode::Single { .. } => {
                 self.save_open_field_and_adopt(cursor, selection);

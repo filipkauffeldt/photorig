@@ -614,19 +614,20 @@ impl State {
             loader.set_waker(waker.clone());
         }
         self.loader = Arc::new(loader);
-        self.pending_view = None;
+        self.browsing.pending_view = None;
         self.refresh.cancel();
         self.away_check.cancel();
         self.photos.replace_with(items, facts_awaited);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
-        self.compare_panes.clear();
+        self.browsing.compare_panes.clear();
         self.ingest.unbind_arrivals();
-        self.view_mode = ViewMode::Grid;
-        self.filter = Filter::default();
-        self.search = Default::default();
-        self.grid.scroll_offset.set(0.0);
-        self.grid.visible_positions = self.same_span_from_the_top(self.photos.image_count());
+        self.browsing.view_mode = ViewMode::Grid;
+        self.browsing.filter = Filter::default();
+        self.browsing.search = Default::default();
+        self.browsing.grid.scroll_offset.set(0.0);
+        self.browsing.grid.visible_positions =
+            self.same_span_from_the_top(self.photos.image_count());
         self.photos.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }

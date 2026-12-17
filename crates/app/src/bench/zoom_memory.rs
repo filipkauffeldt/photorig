@@ -54,7 +54,10 @@ fn report_compare_zoomed(harness: &mut Harness, panes: usize) -> Result<(), AppE
     let before = start_measuring();
     harness.runtime.update(move |state, transaction| {
         transaction.instant();
-        if let (Some(first), Some(last)) = (state.order.get(0), state.order.get(panes - 1)) {
+        if let (Some(first), Some(last)) = (
+            state.browsing.order.get(0),
+            state.browsing.order.get(panes - 1),
+        ) {
             state.select(first);
             state.extend_selection_to(last);
         }
@@ -69,7 +72,10 @@ fn report_compare_zoomed(harness: &mut Harness, panes: usize) -> Result<(), AppE
         "every pane's detail",
         State::every_pane_holds_the_detail_it_shows,
     )?;
-    let view = format!("compare, {} panes", harness.state().compare_panes.len());
+    let view = format!(
+        "compare, {} panes",
+        harness.state().browsing.compare_panes.len()
+    );
     print_row(harness, &view, &before, peak_from_the_grid);
     Ok(())
 }

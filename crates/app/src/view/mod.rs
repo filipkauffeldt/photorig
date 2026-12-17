@@ -181,7 +181,7 @@ fn sheet(state: &State, display_scale: f32) -> El {
 }
 
 fn sheet_body(state: &State, display_scale: f32) -> El {
-    let photos = match state.view_mode {
+    let photos = match state.browsing.view_mode {
         ViewMode::Grid => grid::thumbnail_grid(state),
         ViewMode::Single { zoomed } => single::single_view(state, zoomed, display_scale),
         ViewMode::Compare { .. } => compare::compare_view(state, display_scale),

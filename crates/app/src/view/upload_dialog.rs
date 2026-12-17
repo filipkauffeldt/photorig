@@ -95,7 +95,7 @@ fn destination_choice(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>
 fn selection_count(state: &State) -> El {
     text(format!(
         "{} selected",
-        super::marks::grouped_thousands(state.selection.len().max(1),)
+        super::marks::grouped_thousands(state.browsing.selection.len().max(1),)
     ))
     .font(type_::MONO)
     .color(colors().muted)

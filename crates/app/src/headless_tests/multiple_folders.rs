@@ -83,7 +83,7 @@ impl Harness {
 
     fn visible_paths(&self) -> Vec<PathBuf> {
         let state = self.state();
-        (state.order.visible().iter())
+        (state.browsing.order.visible().iter())
             .map(|&index| state.photos.records()[index].path.clone())
             .collect()
     }
@@ -106,7 +106,7 @@ impl Harness {
 
     fn cursor_path(&self) -> PathBuf {
         let state = self.state();
-        state.photos.records()[state.cursor].path.clone()
+        state.photos.records()[state.browsing.cursor].path.clone()
     }
 
     fn switch_with_control_tab(&mut self) {
@@ -314,7 +314,7 @@ fn mixed_folders_sort_as_one_set_and_ties_break_by_sidebar_order() {
             in_folder(&shoots.aik, "_DSC0002.jpg"),
         ]
     );
-    assert!(app.state().order.sections().is_empty());
+    assert!(app.state().browsing.order.sections().is_empty());
 }
 
 #[test]

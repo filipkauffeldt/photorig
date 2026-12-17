@@ -27,7 +27,10 @@ fn filters_off(app: &mut Harness) {
 }
 
 fn shown_and_cursor(app: &Harness) -> (Vec<usize>, usize) {
-    (app.state().order.visible().to_vec(), app.state().cursor)
+    (
+        app.state().browsing.order.visible().to_vec(),
+        app.state().browsing.cursor,
+    )
 }
 
 #[test]
@@ -37,13 +40,19 @@ fn show_tagged_only_matches_unchecking_untagged_and_toggles_back() {
 
     show_tagged_only(&mut by_key);
     by_pill.click("filter-untagged");
-    assert_eq!(by_key.state().filter, by_pill.state().filter);
-    assert_eq!(by_key.state().order.visible(), [1, 2]);
+    assert_eq!(
+        by_key.state().browsing.filter,
+        by_pill.state().browsing.filter
+    );
+    assert_eq!(by_key.state().browsing.order.visible(), [1, 2]);
     show_tagged_only(&mut by_key);
     by_pill.click("filter-untagged");
 
-    assert_eq!(by_key.state().filter, by_pill.state().filter);
-    assert_eq!(by_key.state().order.len(), 40);
+    assert_eq!(
+        by_key.state().browsing.filter,
+        by_pill.state().browsing.filter
+    );
+    assert_eq!(by_key.state().browsing.order.len(), 40);
 }
 
 #[test]
@@ -53,13 +62,19 @@ fn show_rated_only_matches_unchecking_zero_stars_and_toggles_back() {
 
     show_rated_only(&mut by_key);
     by_pill.click("filter-star-0");
-    assert_eq!(by_key.state().filter, by_pill.state().filter);
-    assert_eq!(by_key.state().order.visible(), [1, 4]);
+    assert_eq!(
+        by_key.state().browsing.filter,
+        by_pill.state().browsing.filter
+    );
+    assert_eq!(by_key.state().browsing.order.visible(), [1, 4]);
     show_rated_only(&mut by_key);
     by_pill.click("filter-star-0");
 
-    assert_eq!(by_key.state().filter, by_pill.state().filter);
-    assert_eq!(by_key.state().order.len(), 40);
+    assert_eq!(
+        by_key.state().browsing.filter,
+        by_pill.state().browsing.filter
+    );
+    assert_eq!(by_key.state().browsing.order.len(), 40);
 }
 
 #[test]
@@ -69,8 +84,8 @@ fn show_tagged_only_switches_the_tag_group_back_on() {
 
     show_tagged_only(&mut app);
 
-    assert!(app.state().filter.marks.tags.enabled);
-    assert_eq!(app.state().order.visible(), [1, 2]);
+    assert!(app.state().browsing.filter.marks.tags.enabled);
+    assert_eq!(app.state().browsing.order.visible(), [1, 2]);
 }
 
 #[test]
@@ -87,9 +102,12 @@ fn filters_off_matches_switching_every_group_off_and_keeps_the_boxes() {
     by_pill.click("filter-stars");
     by_pill.click("filter-labels");
 
-    assert_eq!(by_key.state().filter, by_pill.state().filter);
-    assert_eq!(by_key.state().order.len(), 40);
-    let marks = &by_key.state().filter.marks;
+    assert_eq!(
+        by_key.state().browsing.filter,
+        by_pill.state().browsing.filter
+    );
+    assert_eq!(by_key.state().browsing.order.len(), 40);
+    let marks = &by_key.state().browsing.filter.marks;
     assert!(!marks.tags.enabled && !marks.stars.enabled && !marks.labels.enabled);
     assert!(!marks.tags.is_checked(1) && !marks.stars.is_checked(0));
 }
@@ -117,5 +135,5 @@ fn a_hidden_cursor_photo_hands_over_as_the_pills_do() {
 
     assert_eq!(shown_and_cursor(&by_key), shown_and_cursor(&by_pill));
     assert_eq!(by_key.selected(), by_pill.selected());
-    assert_ne!(by_key.state().cursor, 2);
+    assert_ne!(by_key.state().browsing.cursor, 2);
 }

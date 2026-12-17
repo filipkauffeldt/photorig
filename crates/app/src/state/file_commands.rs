@@ -304,7 +304,7 @@ impl State {
         if self.folder.members.is_empty() {
             return;
         }
-        let scroll = self.grid.scroll_offset.get();
+        let scroll = self.browsing.grid.scroll_offset.get();
         let selected_paths: Vec<PathBuf> = self
             .selected_indices()
             .into_iter()
@@ -313,7 +313,7 @@ impl State {
             .collect();
         let cursor_path = self
             .photos
-            .record(self.cursor)
+            .record(self.browsing.cursor)
             .map(|record| record.path.clone());
         let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
             Ok(items) => items.into(),
@@ -369,8 +369,8 @@ impl State {
         self.save_open_field_and_adopt(cursor, selection);
         self.show_current_photo_in_inspector();
         self.refresh_order(transaction);
-        if self.view_mode == ViewMode::Grid {
-            self.grid.scroll_offset.set(scroll);
+        if self.browsing.view_mode == ViewMode::Grid {
+            self.browsing.grid.scroll_offset.set(scroll);
             transaction.scroll_to_instant("grid", 0.0, scroll);
             self.reveal_cursor_in_grid(transaction);
         }
@@ -435,7 +435,7 @@ mod tests {
         let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
-        state.grid.width = 868.0;
+        state.browsing.grid.width = 868.0;
         state.folder = Folder::at(folder);
         state
     }

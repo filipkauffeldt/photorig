@@ -313,7 +313,7 @@ fn a_shortened_camera_chip_names_its_camera_on_hover() {
     let mut app = window_of(1240.0);
     name_the_folder(&mut app, LONG_FOLDER);
     app.click("camera0");
-    let camera = app.state().filter.camera.clone().unwrap();
+    let camera = app.state().browsing.filter.camera.clone().unwrap();
     let chip = app.position("filter-camera");
 
     assert_eq!(tooltip_over(&mut app, chip), Some(camera));
@@ -375,10 +375,10 @@ fn the_filter_button_opens_the_same_filters_in_a_popover() {
     app.click("filter-button");
     app.click("filter-untagged");
 
-    assert_eq!(app.state().order.visible(), [1]);
+    assert_eq!(app.state().browsing.order.visible(), [1]);
     assert!(app.shows("filter-popover"));
     app.click("filter-clear");
-    assert_eq!(app.state().order.len(), 24);
+    assert_eq!(app.state().browsing.order.len(), 24);
 }
 
 #[test]
@@ -472,7 +472,7 @@ fn escape_or_a_press_outside_closes_the_filter_popover_and_keeps_the_filters() {
     app.click_at((4.0, 4.0));
 
     assert!(!app.shows("filter-popover"));
-    assert!(app.state().filter.filters_marks());
+    assert!(app.state().browsing.filter.filters_marks());
 }
 
 #[test]

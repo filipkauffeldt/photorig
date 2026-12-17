@@ -30,7 +30,7 @@ impl State {
         }
         transaction.instant();
         self.leave_the_cursor_to_the_user();
-        if !self.selection.contains(index) {
+        if !self.browsing.selection.contains(index) {
             self.click(index, rune::Mods::default());
         }
         self.photo_menu = Some((press.x, press.y));

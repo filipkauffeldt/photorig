@@ -97,7 +97,7 @@ impl State {
         change: impl FnOnce(&mut MarkFilter),
         transaction: &mut Tx,
     ) {
-        change(&mut self.filter.marks);
+        change(&mut self.browsing.filter.marks);
         self.refresh_order(transaction);
     }
 
@@ -105,7 +105,7 @@ impl State {
         let Some(saved) = self.settings.saved_filters.get(position) else {
             return;
         };
-        self.filter = match saved.matches_active(&self.filter) {
+        self.browsing.filter = match saved.matches_active(&self.browsing.filter) {
             true => Filter::default(),
             false => saved.to_filter(),
         };
@@ -114,20 +114,20 @@ impl State {
     }
 
     pub(crate) fn clear_sent_filter(&mut self, transaction: &mut Tx) {
-        self.filter.sent = SentFilter::Any;
+        self.browsing.filter.sent = SentFilter::Any;
         self.refresh_order(transaction);
     }
 
     fn sync_search_field_with_filter(&mut self, transaction: &mut Tx) {
-        match self.filter.searches() {
+        match self.browsing.filter.searches() {
             true => {
-                self.search = Search {
+                self.browsing.search = Search {
                     open: true,
-                    edit: TextEdit::new(&self.filter.search_text),
+                    edit: TextEdit::new(&self.browsing.filter.search_text),
                 };
             }
             false => {
-                self.search = Search::default();
+                self.browsing.search = Search::default();
                 transaction.blur();
             }
         }

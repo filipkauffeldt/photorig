@@ -32,7 +32,7 @@ fn index_of(app: &Harness, name: &str) -> usize {
 }
 
 fn cursor_name(app: &Harness) -> String {
-    app.state().photos.image_name(app.state().cursor)
+    app.state().photos.image_name(app.state().browsing.cursor)
 }
 
 fn go_to(app: &mut Harness, name: &str) {
@@ -172,6 +172,7 @@ fn label_sorts_in_label_order_then_unlabeled_and_ties_by_capture_time() {
 
     let labels: Vec<_> = app
         .state()
+        .browsing
         .order
         .visible()
         .iter()
@@ -236,13 +237,13 @@ fn tagging_in_the_grid_keeps_the_re_sorted_photo_in_view() {
     let mut app = synthetic(2_000);
     app.choose_sort("sort-tagged");
     app.press(Key::End);
-    let last = app.state().cursor;
+    let last = app.state().browsing.cursor;
     assert!(app.shows(&format!("c{last}")));
 
     app.type_text("t");
 
-    assert_eq!(app.state().order.position_of(last), Some(0));
-    assert_eq!(app.state().cursor, last);
+    assert_eq!(app.state().browsing.order.position_of(last), Some(0));
+    assert_eq!(app.state().browsing.cursor, last);
     assert!(app.shows(&format!("c{last}")));
 }
 
@@ -350,7 +351,7 @@ fn marks_found_on_disk_while_sorted_by_rating_move_the_photos() {
     );
 
     app.wait_until("the rating on disk", |state| {
-        let first = state.order.first();
+        let first = state.browsing.order.first();
         first.is_some_and(|index| state.photos.image_name(index) == "a.jpg")
     });
 

@@ -111,11 +111,11 @@ impl State {
     }
 
     pub(crate) fn has_several_selected(&self) -> bool {
-        !self.is_compare() && self.selection.len() > 1
+        !self.is_compare() && self.browsing.selection.len() > 1
     }
 
     pub(crate) fn has_too_many_selected_to_summarize(&self) -> bool {
-        self.has_several_selected() && self.selection.len() > MOST_SUMMARIZED_PHOTOS
+        self.has_several_selected() && self.browsing.selection.len() > MOST_SUMMARIZED_PHOTOS
     }
 
     pub(crate) fn selected_photos(&self) -> Vec<ImageId> {
@@ -133,19 +133,19 @@ impl State {
                 .into_iter()
                 .filter(|&index| index < self.photos.image_count()),
         );
-        self.save_open_field_and_adopt(self.cursor, selection);
+        self.save_open_field_and_adopt(self.browsing.cursor, selection);
     }
 
     pub(crate) fn save_open_field_and_adopt(&mut self, cursor: usize, selection: Selection) {
         let cursor = self.cursor_belonging_to(&selection, cursor);
-        if cursor == self.cursor && selection.has_same_members(&self.selection) {
-            self.selection = selection;
+        if cursor == self.browsing.cursor && selection.has_same_members(&self.browsing.selection) {
+            self.browsing.selection = selection;
             return;
         }
         self.commit_open_field();
-        self.note_travel_to(cursor);
-        self.cursor = cursor;
-        self.selection = selection;
+        self.browsing.note_travel_to(cursor);
+        self.browsing.cursor = cursor;
+        self.browsing.selection = selection;
         self.show_selection_in_inspector();
         if self.is_single_view() {
             self.load_loupe_window();
@@ -157,16 +157,8 @@ impl State {
             return cursor;
         }
         selection
-            .member_nearest(cursor, &self.order)
+            .member_nearest(cursor, &self.browsing.order)
             .unwrap_or(cursor)
-    }
-
-    fn note_travel_to(&mut self, cursor: usize) {
-        if cursor != self.cursor {
-            let from = self.order.position_of(self.cursor).unwrap_or(0);
-            let to = self.order.position_of(cursor).unwrap_or(0);
-            self.loupe.note_travel(from, to);
-        }
     }
 
     fn show_selection_in_inspector(&mut self) {

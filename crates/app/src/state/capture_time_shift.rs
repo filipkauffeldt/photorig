@@ -90,7 +90,7 @@ impl State {
         &self,
         offset: i64,
     ) -> Option<(NaiveDateTime, NaiveDateTime)> {
-        let record = self.photos.record(self.cursor)?;
+        let record = self.photos.record(self.browsing.cursor)?;
         let before = record.capture_time?;
         let after = before
             .checked_add_signed(chrono::TimeDelta::seconds(offset))
@@ -341,7 +341,7 @@ mod tests {
         let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
-        state.grid.width = 868.0;
+        state.browsing.grid.width = 868.0;
         state.folder = Folder::at(folder);
         state.metadata = EditedPhotos::new(SidecarStore::new());
         for index in 0..state.photos.image_count() {

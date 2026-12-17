@@ -90,7 +90,7 @@ impl Harness {
     }
 
     fn name_of_cursor(&self) -> String {
-        self.state().photos.image_name(self.state().cursor)
+        self.state().photos.image_name(self.state().browsing.cursor)
     }
 
     fn quit_and_start_again(mut self) -> Harness {

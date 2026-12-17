@@ -19,7 +19,7 @@ pub(super) fn report(harness: &mut Harness) -> Result<(), AppError> {
     })?;
     print_timing(harness, "toggle the Tagged filter", |harness| {
         change(harness, |state, transaction| {
-            state.filter.marks.toggle_tag(TagOption::Untagged);
+            state.browsing.filter.marks.toggle_tag(TagOption::Untagged);
             state.refresh_order(transaction);
         })
     })?;
@@ -36,7 +36,7 @@ fn print_recount(harness: &Harness) {
     for _ in 0..RECOUNTS {
         let started = Instant::now();
         let counts = state.photos.counts_as_listed_now(
-            &state.filter,
+            &state.browsing.filter,
             &state.metadata,
             &state.uploads,
             &state.settings.saved_filters,

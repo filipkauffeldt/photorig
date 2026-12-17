@@ -47,7 +47,7 @@ impl State {
     }
 
     fn refresh_after_upload_change(&mut self, transaction: &mut Tx) {
-        if self.filter.filters_sent() {
+        if self.browsing.filter.filters_sent() {
             self.refresh_order(transaction);
         } else if !self.settings.saved_filters.is_empty() {
             self.refresh_counts();

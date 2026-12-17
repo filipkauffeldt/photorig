@@ -24,7 +24,7 @@ fn three_nefs_ten_seconds_apart() -> TempDir {
 
 fn shift_the_first_photo_by_half_a_minute(app: &mut Harness) {
     app.runtime.update(|state, transaction| {
-        state.click(state.order.get(0).unwrap(), Mods::default());
+        state.click(state.browsing.order.get(0).unwrap(), Mods::default());
         state.open_shift_time();
         state.shift_seconds_mut().unwrap().text = "30".into();
         state.apply_shift_capture_time(transaction);
@@ -43,7 +43,7 @@ fn select_by_name(app: &mut Harness, name: &str) {
     app.wait_until("the shooting info", |state| {
         state
             .photos
-            .shooting_info_of(state.photos.records()[state.cursor].id)
+            .shooting_info_of(state.photos.records()[state.browsing.cursor].id)
             .is_some()
     });
 }
@@ -123,7 +123,7 @@ fn a_reopened_shift_dialog_starts_from_zero_again() {
     let mut app = open(&folder);
 
     app.runtime.update(|state, _| {
-        state.click(state.order.get(0).unwrap(), Mods::default());
+        state.click(state.browsing.order.get(0).unwrap(), Mods::default());
         state.open_shift_time();
         state.shift_seconds_mut().unwrap().text = "30".into();
     });
@@ -140,7 +140,7 @@ fn a_reopened_shift_dialog_starts_from_zero_again() {
     assert_eq!(seconds_text(&mut app), None);
 
     app.runtime.update(|state, _| {
-        state.click(state.order.get(0).unwrap(), Mods::default());
+        state.click(state.browsing.order.get(0).unwrap(), Mods::default());
         state.open_shift_time();
     });
     app.settle();

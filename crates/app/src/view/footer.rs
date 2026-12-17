@@ -48,7 +48,7 @@ fn auto_advance_toggle(state: &State) -> El {
 }
 
 fn view_control(state: &State) -> El {
-    let slider = (state.view_mode == ViewMode::Grid).then(|| thumbnail_size_slider(state));
+    let slider = (state.browsing.view_mode == ViewMode::Grid).then(|| thumbnail_size_slider(state));
     row()
         .key("view-control")
         .w(size::SLIDER)
@@ -85,7 +85,7 @@ fn zoom_level(state: &State) -> Option<El> {
 
 fn photo_counts(state: &State) -> El {
     let total = state.photos.photo_count();
-    let shown = state.order.grid().len();
+    let shown = state.browsing.order.grid().len();
     let photos = match shown == total {
         true => grouped_thousands(total),
         false => format!(
@@ -101,7 +101,7 @@ fn photo_counts(state: &State) -> El {
     let counts = format!(
         "{photos} photos{folders} · {} tagged · {} selected",
         grouped_thousands(state.photos.counts().tagged),
-        grouped_thousands(state.selection.len())
+        grouped_thousands(state.browsing.selection.len())
     );
     text(counts)
         .key("counts")

@@ -77,7 +77,7 @@ fn filters_and_sort(state: &State) -> [El; 2] {
 }
 
 fn title_area(state: &State) -> El {
-    let title = match state.search.open {
+    let title = match state.browsing.search.open {
         true => search_field(state),
         false => breadcrumb(state),
     };
@@ -207,11 +207,11 @@ fn crumb_button(label: impl Into<String>, ink: rune::Color) -> El {
 }
 
 fn search_field(state: &State) -> El {
-    let input = TextInput::new(&state.search.edit)
+    let input = TextInput::new(&state.browsing.search.edit)
         .label("Search")
         .placeholder("Name, caption, keywords")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.search.edit)
+        .on_edit(|state: &mut State| &mut state.browsing.search.edit)
         .on_change(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.filter_by_search_field(transaction);
@@ -265,10 +265,10 @@ pub(super) fn pill(label: &str, count: Option<usize>, active: bool) -> Button {
 }
 
 fn sent_filter(state: &State) -> Option<El> {
-    if !state.filter.filters_sent() {
+    if !state.browsing.filter.filters_sent() {
         return None;
     }
-    let chip = removable_pill(state.filter.sent.name())
+    let chip = removable_pill(state.browsing.filter.sent.name())
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.clear_sent_filter(transaction);
@@ -278,11 +278,11 @@ fn sent_filter(state: &State) -> Option<El> {
 }
 
 fn camera_filter(state: &State) -> Option<El> {
-    let camera = state.filter.camera.as_ref()?;
+    let camera = state.browsing.filter.camera.as_ref()?;
     let chip = removable_pill(camera)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.filter.camera = None;
+            state.browsing.filter.camera = None;
             state.refresh_order(transaction);
         })
         .build(kit());
@@ -348,7 +348,7 @@ fn open_sort_menu(state: &mut State, transaction: &mut Tx) {
 }
 
 fn view_switcher(state: &State) -> El {
-    let selected = match state.view_mode {
+    let selected = match state.browsing.view_mode {
         ViewMode::Grid => 0,
         ViewMode::Single { .. } => 1,
         ViewMode::Compare { .. } => 2,

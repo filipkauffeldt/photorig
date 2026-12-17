@@ -21,17 +21,13 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
         .gap(size::GAP_X)
         .on_layout(|state: &mut State, rect| state.stage_size = [rect[2], rect[3]])
         .on_wheel(State::wheel_over_compare)
-        .children(
-            state
-                .compare_panes
-                .iter()
-                .enumerate()
-                .filter_map(|(position, &index)| {
-                    let record = state.photos.record(index)?;
-                    let zoomed = state.zoomed_pane_picture(position, display_scale);
-                    Some(pane(state, index, record, pane_size, zoomed))
-                }),
-        )
+        .children(state.browsing.compare_panes.iter().enumerate().filter_map(
+            |(position, &index)| {
+                let record = state.photos.record(index)?;
+                let zoomed = state.zoomed_pane_picture(position, display_scale);
+                Some(pane(state, index, record, pane_size, zoomed))
+            },
+        ))
 }
 
 fn pane(
@@ -41,7 +37,7 @@ fn pane(
     [width, height]: [f32; 2],
     zoomed: Option<ZoomedPicture>,
 ) -> El {
-    let active = index == state.cursor;
+    let active = index == state.browsing.cursor;
     let outline = if active {
         colors().text
     } else {

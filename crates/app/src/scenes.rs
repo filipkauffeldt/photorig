@@ -395,9 +395,9 @@ fn show_zoomed_single_view(state: &mut State) {
 
 fn show_filtered_grid(state: &mut State) {
     mark_the_first_photos(state);
-    (0..=2).for_each(|stars| state.filter.marks.stars.toggle(stars));
+    (0..=2).for_each(|stars| state.browsing.filter.marks.stars.toggle(stars));
     state.refresh_order(&mut Tx::default());
-    state.select(state.order.first().unwrap_or(0));
+    state.select(state.browsing.order.first().unwrap_or(0));
 }
 
 fn show_filter_popover(state: &mut State) {
