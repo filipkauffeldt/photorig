@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rune::Tx;
 
-use super::{Placeholder, State, ViewMode, unculled_record};
+use super::{Photos, State, ViewMode, unculled_record};
 use crate::error::AppError;
 use crate::facts::{CaptureFacts, read_capture_facts};
 use crate::inbox::{Inbox, Post};
@@ -34,6 +34,15 @@ struct Reread {
 pub(super) enum MarksAfterReread {
     ReadFromFile,
     KeepWhatIsShown(Marks),
+}
+
+impl MarksAfterReread {
+    pub(super) fn keeping_edits(shown_now: Option<Marks>, shown_before: Marks) -> Self {
+        match shown_now {
+            Some(shown) if shown != shown_before => Self::KeepWhatIsShown(shown),
+            _ => Self::ReadFromFile,
+        }
+    }
 }
 
 impl RescannedPhoto {
@@ -112,7 +121,7 @@ impl State {
         }
         let folders = self.folder.members.clone();
         self.save_before_closing();
-        let known_sizes = self.sizes_of_listed_photos_by_path();
+        let known_sizes = self.photos.sizes_of_listed_photos_by_path();
         let read_at = self.folder.read_at;
         let (token, post) = self.refresh.begin();
         self.remember_what_is_shown_as_the_refresh_starts();
@@ -156,7 +165,7 @@ impl State {
         let place = self.place_to_keep_while_refreshing();
         let unlisted = self.update_listed_photos(rescan.photos);
         for index in unlisted {
-            self.placeholders.set(index, Placeholder::Withdrawn);
+            self.photos.withdraw(index);
         }
         self.folder.read_at = rescan.listed_at;
         self.reorder(transaction);
@@ -175,6 +184,7 @@ impl State {
 
     fn update_listed_photos(&mut self, photos: Vec<RescannedPhoto>) -> Vec<usize> {
         let mut unlisted: HashMap<PathBuf, usize> = self
+            .photos
             .indices_of_listed_photos_by_path()
             .into_iter()
             .map(|(path, index)| (path.to_owned(), index))
@@ -185,7 +195,8 @@ impl State {
             let path = photo.item.path();
             match unlisted.remove(&path) {
                 Some(index) => {
-                    let marks = self.marks_after_refresh(index, shown_when_started.get(&path));
+                    let marks =
+                        marks_after_refresh(&self.photos, index, shown_when_started.get(&path));
                     self.update_photo(index, photo, marks);
                 }
                 None => self.add_photo(photo),
@@ -199,7 +210,7 @@ impl State {
     }
 
     fn add_photo(&mut self, photo: RescannedPhoto) {
-        let mut record = unculled_record(self.records.len(), &photo.item);
+        let mut record = unculled_record(self.photos.image_count(), &photo.item);
         record.file_size = photo.size;
         let index = self.append_record(record);
         if let Some(reread) = photo.reread {
@@ -207,36 +218,9 @@ impl State {
         }
     }
 
-    fn marks_after_refresh(&self, index: usize, shown_before: Option<&Marks>) -> MarksAfterReread {
-        match shown_before {
-            Some(&shown_before) => self.marks_after_reread(index, shown_before),
-            None => MarksAfterReread::ReadFromFile,
-        }
-    }
-
-    fn marks_shown_by_path(&self) -> HashMap<PathBuf, Marks> {
-        self.indices_of_listed_photos_by_path()
-            .into_iter()
-            .filter_map(|(path, index)| Some((path.to_owned(), self.marks_shown_of(index)?)))
-            .collect()
-    }
-
     fn remember_what_is_shown_as_the_refresh_starts(&mut self) {
-        self.refresh.marks_shown_when_started = self.marks_shown_by_path();
-        self.refresh.paths_listed_when_started = self.paths_of_listed_photos();
-    }
-
-    fn paths_of_listed_photos(&self) -> HashSet<PathBuf> {
-        (self.indices_of_listed_photos_by_path().into_keys())
-            .map(Path::to_owned)
-            .collect()
-    }
-
-    pub(super) fn marks_after_reread(&self, index: usize, shown_before: Marks) -> MarksAfterReread {
-        match self.marks_shown_of(index) {
-            Some(shown) if shown != shown_before => MarksAfterReread::KeepWhatIsShown(shown),
-            _ => MarksAfterReread::ReadFromFile,
-        }
+        self.refresh.marks_shown_when_started = self.photos.marks_shown_by_path();
+        self.refresh.paths_listed_when_started = self.photos.paths_of_listed_photos();
     }
 
     pub(super) fn update_photo(
@@ -245,12 +229,9 @@ impl State {
         photo: RescannedPhoto,
         marks: MarksAfterReread,
     ) {
-        let Some(record) = self.records.get_mut(index) else {
+        if !self.photos.update_files(index, photo.size, &photo.item) {
             return;
-        };
-        record.file_size = photo.size;
-        record.companion = photo.item.companion();
-        record.voice_memo = photo.item.voice_memo();
+        }
         self.loader.replace(index, photo.item);
         if let Some(reread) = photo.reread {
             self.forget_what_was_shown_of(index);
@@ -259,24 +240,17 @@ impl State {
     }
 
     fn forget_what_was_shown_of(&mut self, index: usize) {
-        let Some(photo) = self.records.get(index).map(|record| record.id) else {
+        let Some(photo) = self.photos.forget_what_was_read_of(index) else {
             return;
         };
         self.thumbnails.forget(index);
         self.loupe.images.remove(&index);
         self.loader.forget_offered_preview(index);
-        self.shooting_info.remove(&photo);
         self.histograms.remove(&photo);
         self.metadata.forget_what_was_read_of(photo);
-        self.orientations.remove(&index);
-        self.crops.remove(&photo);
     }
 
     fn show_reread(&mut self, index: usize, reread: Reread, marks_policy: MarksAfterReread) {
-        let Some(record) = self.records.get_mut(index) else {
-            return;
-        };
-        reread.facts.apply_to(record);
         let marks = match marks_policy {
             MarksAfterReread::KeepWhatIsShown(shown) => shown,
             MarksAfterReread::ReadFromFile => reread
@@ -285,31 +259,13 @@ impl State {
                 .map(|scanned| scanned.marks)
                 .unwrap_or_default(),
         };
-        record.rating = marks.rating;
-        record.label = marks.label;
-        record.tagged = marks.tagged;
-        let photo = record.id;
-        self.counts_stale = true;
-        if let Some(orientation) = marks.orientation {
-            self.orientations.insert(index, orientation);
-        }
+        let crop = reread.scanned.as_ref().and_then(|scanned| scanned.crop);
+        let Some(photo) = self.photos.show_reread(index, reread.facts, marks, crop) else {
+            return;
+        };
         if let Some(scanned) = reread.scanned {
-            self.keep_what_was_scanned(photo, scanned);
+            self.metadata.note_scanned_fields(photo, scanned.fields);
         }
-    }
-
-    fn keep_what_was_scanned(&mut self, photo: photorig_core::ImageId, scanned: ScannedPhoto) {
-        if let Some(crop) = scanned.crop {
-            self.crops.insert(photo, crop);
-        }
-        self.metadata.note_scanned_fields(photo, scanned.fields);
-    }
-
-    fn sizes_of_listed_photos_by_path(&self) -> HashMap<PathBuf, u64> {
-        self.indices_of_listed_photos_by_path()
-            .into_iter()
-            .filter_map(|(path, index)| Some((path.to_owned(), self.records.get(index)?.file_size)))
-            .collect()
     }
 }
 
@@ -378,11 +334,25 @@ fn read_again(path: &Path) -> Reread {
     }
 }
 
+fn marks_after_refresh(
+    photos: &Photos,
+    index: usize,
+    shown_before: Option<&Marks>,
+) -> MarksAfterReread {
+    match shown_before {
+        Some(&shown_before) => {
+            MarksAfterReread::keeping_edits(photos.marks_shown_of(index), shown_before)
+        }
+        None => MarksAfterReread::ReadFromFile,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use photorig_core::{Action, Rating};
 
     use super::*;
+    use crate::state::Placeholder;
     use crate::state::tests::five_column_state;
 
     fn stamp(size: u64, seconds_after_reading: Option<i64>, read_at: SystemTime) -> FileStamp {
@@ -485,7 +455,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
-        assert_eq!(state.records[0].rating, Rating(3));
+        assert_eq!(state.photos.records()[0].rating, Rating(3));
     }
 
     #[test]
@@ -496,8 +466,8 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
-        assert!(!state.placeholders.contains(landed));
-        assert_eq!(state.photo_count(), 4);
+        assert!(!state.photos.placeholders().contains(landed));
+        assert_eq!(state.photos.photo_count(), 4);
     }
 
     #[test]
@@ -510,8 +480,8 @@ mod tests {
         state.remember_what_is_shown_as_the_refresh_starts();
         state.show_rescan(rescan_of_every_photo_read_before(4), &mut Tx::default());
 
-        assert_eq!(state.records.len(), 4);
-        assert_eq!(state.photo_count(), 4);
+        assert_eq!(state.photos.image_count(), 4);
+        assert_eq!(state.photos.photo_count(), 4);
     }
 
     #[test]
@@ -521,19 +491,22 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
 
-        assert!(state.placeholders.is_withdrawn(2));
-        assert_eq!(state.photo_count(), 2);
+        assert!(state.photos.placeholders().is_withdrawn(2));
+        assert_eq!(state.photos.photo_count(), 2);
     }
 
     #[test]
     fn a_photo_still_copying_when_the_refresh_started_keeps_copying() {
         let mut state = five_column_state(2);
         let copying = state.append_record(unculled_record(2, &Item::Synthetic(2)));
-        state.placeholders.set(copying, Placeholder::Copying);
+        state.photos.stage_copying(copying);
         state.remember_what_is_shown_as_the_refresh_starts();
 
         state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
 
-        assert_eq!(state.placeholders.get(copying), Some(Placeholder::Copying));
+        assert_eq!(
+            state.photos.placeholders().get(copying),
+            Some(Placeholder::Copying)
+        );
     }
 }

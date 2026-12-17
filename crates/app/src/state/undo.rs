@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use photorig_core::{Action, ImageId};
+use photorig_core::Action;
 use rune::Tx;
 
 use super::toast::UndoTarget;
@@ -67,7 +67,7 @@ impl State {
     }
 
     fn show_history_change(&mut self, step: Option<Step>, transaction: &mut Tx) -> bool {
-        self.adopt_marks_of_open_photos();
+        self.photos.adopt_marks_of_open_photos(&self.metadata);
         let Some(step) = step else {
             self.refresh_inspector();
             return false;
@@ -79,7 +79,7 @@ impl State {
     }
 
     fn show_photos_changed_by(&mut self, step: &Step, transaction: &mut Tx) {
-        let touched = self.indices_of(step.photos());
+        let touched = self.photos.indices_of(step.photos());
         self.adopt_orientations_of(&touched);
         if step.changes_marks() {
             self.reorder(transaction);
@@ -102,25 +102,12 @@ impl State {
         touched.contains(self.cursor) && touched.has_same_members(&self.selection)
     }
 
-    fn indices_of(&self, photos: impl Iterator<Item = ImageId>) -> Vec<usize> {
-        photos
-            .filter_map(|photo| {
-                let index = usize::try_from(photo.0).ok()?;
-                let record = self.records.get(index)?;
-                (record.id == photo).then_some(index)
-            })
-            .collect()
-    }
-
     fn adopt_orientations_of(&mut self, indices: &[usize]) {
         for &index in indices {
-            let Some(marks) = self.metadata.marks(self.records[index].id) else {
+            let Some(marks) = self.metadata.marks(self.photos.records()[index].id) else {
                 continue;
             };
-            match marks.orientation {
-                Some(orientation) => self.orientations.insert(index, orientation),
-                None => self.orientations.remove(&index),
-            };
+            self.photos.adopt_orientation(index, marks.orientation);
         }
     }
 

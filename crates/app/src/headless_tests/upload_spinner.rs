@@ -3,7 +3,7 @@ use crate::state::UploadMark;
 
 fn mark_photo(app: &mut Harness, index: usize, mark: UploadMark) {
     app.runtime.update(|state, _| {
-        let photo = state.records[index].path.clone();
+        let photo = state.photos.records()[index].path.clone();
         state.uploads.set_mark(photo, mark);
     });
     app.settle();
@@ -11,7 +11,7 @@ fn mark_photo(app: &mut Harness, index: usize, mark: UploadMark) {
 
 fn clear_mark(app: &mut Harness, index: usize) {
     app.runtime.update(|state, _| {
-        let photo = state.records[index].path.clone();
+        let photo = state.photos.records()[index].path.clone();
         state.uploads.clear_sending_mark(&photo);
     });
     app.settle();

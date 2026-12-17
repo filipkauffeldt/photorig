@@ -24,7 +24,7 @@ pub(super) fn print_environment(harness: &Harness, options: &Options) {
 
 pub(super) fn print_startup(startup: &Startup, harness: &Harness) {
     let columns = harness.state().grid_layout().columns;
-    let image_count = harness.state().image_count();
+    let image_count = harness.state().photos.image_count();
     println!(
         "images: {image_count}, {columns} columns, {} rows",
         image_count.div_ceil(columns)

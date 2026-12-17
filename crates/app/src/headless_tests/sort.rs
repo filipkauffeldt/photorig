@@ -24,14 +24,15 @@ fn five_photos_taken_in_reverse_name_order() -> TempDir {
 
 fn index_of(app: &Harness, name: &str) -> usize {
     app.state()
-        .records
+        .photos
+        .records()
         .iter()
         .position(|record| record.path.file_name().is_some_and(|file| file == name))
         .unwrap_or_else(|| panic!("no photo {name}"))
 }
 
 fn cursor_name(app: &Harness) -> String {
-    app.state().image_name(app.state().cursor)
+    app.state().photos.image_name(app.state().cursor)
 }
 
 fn go_to(app: &mut Harness, name: &str) {
@@ -174,7 +175,7 @@ fn label_sorts_in_label_order_then_unlabeled_and_ties_by_capture_time() {
         .order
         .visible()
         .iter()
-        .map(|&index| app.state().records[index].label)
+        .map(|&index| app.state().photos.records()[index].label)
         .collect();
     assert_eq!(
         labels,
@@ -278,7 +279,7 @@ fn auto_advance_walks_the_photos_as_ordered_when_the_key_was_pressed_while_sorte
 
     assert_eq!(visited, ["e.jpg", "d.jpg", "c.jpg", "b.jpg", "a.jpg"]);
     let ratings: Vec<_> = ["e.jpg", "d.jpg", "c.jpg", "b.jpg"]
-        .map(|name| app.state().records[index_of(&app, name)].rating)
+        .map(|name| app.state().photos.records()[index_of(&app, name)].rating)
         .into();
     assert_eq!(ratings, [Rating(1), Rating(5), Rating(3), Rating(2)]);
     assert_eq!(
@@ -350,7 +351,7 @@ fn marks_found_on_disk_while_sorted_by_rating_move_the_photos() {
 
     app.wait_until("the rating on disk", |state| {
         let first = state.order.first();
-        first.is_some_and(|index| state.image_name(index) == "a.jpg")
+        first.is_some_and(|index| state.photos.image_name(index) == "a.jpg")
     });
 
     assert_eq!(

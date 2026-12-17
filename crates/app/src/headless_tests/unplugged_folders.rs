@@ -83,14 +83,14 @@ impl Harness {
     }
 
     fn put_cursor_on_photo(&mut self, name: &str) {
-        let index = (0..self.state().image_count())
-            .find(|&index| self.state().image_name(index) == name)
+        let index = (0..self.state().photos.image_count())
+            .find(|&index| self.state().photos.image_name(index) == name)
             .unwrap_or_else(|| panic!("no photo {name}"));
         self.click(&format!("c{index}"));
     }
 
     fn name_of_cursor(&self) -> String {
-        self.state().image_name(self.state().cursor)
+        self.state().photos.image_name(self.state().cursor)
     }
 
     fn quit_and_start_again(mut self) -> Harness {
@@ -307,17 +307,17 @@ fn a_missing_folder_leaves_all_and_its_count_and_rejoins_when_it_returns() {
     let (drive, mut app) = the_shoots();
     app.click("folder-all");
     app.wait_until_shown();
-    assert_eq!(app.state().photo_count(), 10);
+    assert_eq!(app.state().photos.photo_count(), 10);
     drive.unplug("aik");
 
     let mut app = app.quit_and_start_again();
     app.wait_until_shown();
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().photo_count(), 5);
+    assert_eq!(app.state().photos.photo_count(), 5);
     assert_eq!(app.state().photo_count_of_every_folder(), Some(5));
 
     drive.plug_in("aik");
-    app.wait_until("aik rejoins All", |state| state.photo_count() == 10);
+    app.wait_until("aik rejoins All", |state| state.photos.photo_count() == 10);
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().photo_count_of_every_folder(), Some(10));
 }
@@ -344,7 +344,9 @@ fn a_missing_folder_leaves_a_set_and_rejoins_it_when_it_returns() {
     assert_eq!(app.visible_names(), ["u.jpg", "v.jpg", "w.jpg"]);
 
     drive.plug_in("aik");
-    app.wait_until("aik rejoins the set", |state| state.photo_count() == 8);
+    app.wait_until("aik rejoins the set", |state| {
+        state.photos.photo_count() == 8
+    });
     assert_eq!(app.state().folder.viewed(), set);
 }
 

@@ -22,9 +22,9 @@ use crate::release_notes::readable_release_notes;
 use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::settings::{IngestFileTypes, PanelEdge, SortOrder, SwitcherLimit};
 use crate::state::{
-    EditorStep, Filter, LabelOption, Overlay, Placeholder, ProblemSource, SettingsTab,
-    ShownLicence, State, SwitcherStep, TagOption, TemplateChoice, TemplateSource, UpdateStatus,
-    UploadJobView, UploadMark, UploadPhase,
+    EditorStep, Filter, LabelOption, Overlay, ProblemSource, SettingsTab, ShownLicence, State,
+    SwitcherStep, TagOption, TemplateChoice, TemplateSource, UpdateStatus, UploadJobView,
+    UploadMark, UploadPhase,
 };
 use crate::template_draft::EditorTab;
 use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
@@ -131,8 +131,9 @@ fn show_marked_grid(state: &mut State) {
 }
 
 fn show_photos_still_copying(state: &mut State, indices: std::ops::Range<usize>) {
-    for index in indices.filter(|&index| index < state.records.len()) {
-        state.placeholders.set(index, Placeholder::Copying);
+    let listed = state.photos.image_count();
+    for index in indices.filter(|&index| index < listed) {
+        state.photos.stage_copying(index);
     }
     state.refresh_order(&mut Tx::default());
 }
@@ -145,14 +146,15 @@ fn mark_the_first_photos(state: &mut State) {
         ColorLabel::Blue,
         ColorLabel::Purple,
     ];
-    for (index, record) in state.records.iter_mut().enumerate().take(21) {
-        record.tagged = index % 5 == 0 || index == 2;
-        record.rating = Rating(if index % 2 == 0 {
+    for index in 0..21 {
+        let tagged = index % 5 == 0 || index == 2;
+        let rating = Rating(if index % 2 == 0 {
             (index % 5 + 1) as u8
         } else {
             0
         });
-        record.label = (index % 4 == 2).then(|| labels[index / 4 % labels.len()]);
+        let label = (index % 4 == 2).then(|| labels[index / 4 % labels.len()]);
+        state.photos.stage_marks(index, rating, label, tagged);
     }
 }
 
@@ -209,13 +211,10 @@ fn show_display_settings(state: &mut State) {
 
 fn sample_saved_filters(state: &mut State) {
     mark_the_first_photos(state);
-    for (index, record) in state.records.iter_mut().enumerate().take(6) {
-        if index == 0 || index == 4 {
-            record.tagged = true;
-            record.rating = Rating(5);
-        }
+    for index in [0, 4] {
+        state.photos.stage_marks(index, Rating(5), None, true);
     }
-    for (index, record) in state.records.iter().enumerate().take(6) {
+    for (index, record) in state.photos.records().iter().enumerate().take(6) {
         if index % 2 == 0 {
             state
                 .uploads
@@ -333,9 +332,7 @@ fn crop_a_few_photos(state: &mut State) {
         (10, straightened_crop(0.1, 0.1, 0.9, 0.9, -6.0)),
     ];
     for (index, crop) in crops {
-        if let Some(record) = state.records.get(index) {
-            state.crops.insert(record.id, crop);
-        }
+        state.photos.stage_crop(index, crop);
     }
     state.select(6);
     state.apply(Action::RotateRight, &mut Tx::default());
@@ -361,11 +358,9 @@ fn mark_the_portrait_photos(state: &mut State) {
         (10, 3, ColorLabel::Blue, true),
     ];
     for (index, rating, label, tagged) in marks {
-        if let Some(record) = state.records.get_mut(index) {
-            record.rating = Rating(rating);
-            record.label = Some(label);
-            record.tagged = tagged;
-        }
+        state
+            .photos
+            .stage_marks(index, Rating(rating), Some(label), tagged);
     }
 }
 
@@ -626,11 +621,13 @@ fn show_shifted_taken_row(state: &mut State) {
     let camera_time = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
         .and_then(|day| day.and_hms_milli_opt(17, 42, 8, 310))
         .expect("a valid sample time");
-    if let Some(record) = state.records.get_mut(2) {
-        record.capture_time = Some(camera_time + chrono::TimeDelta::seconds(3));
+    state
+        .photos
+        .stage_capture_time(2, camera_time + chrono::TimeDelta::seconds(3));
+    if let Some(photo) = state.photos.record(2).map(|record| record.id) {
         let mut info = crate::sample::shooting_info();
         info.camera_time = Some(camera_time);
-        state.shooting_info.insert(record.id, info);
+        *state.photos.stage_shooting_info(photo) = info;
     }
     state.open_single_view();
 }
@@ -776,8 +773,9 @@ fn show_ingest_failures(state: &mut State) {
 
 fn give_voice_memos(state: &mut State, indices: &[usize]) {
     for &index in indices {
-        if let Some(record) = state.records.get_mut(index) {
-            record.voice_memo = Some(record.path.with_extension("WAV"));
+        let record = state.photos.record(index);
+        if let Some(voice_memo) = record.map(|record| record.path.with_extension("WAV")) {
+            state.photos.stage_voice_memo(index, voice_memo);
         }
     }
 }
@@ -1060,7 +1058,7 @@ fn show_uploads_mid_send(state: &mut State) {
         (5, UploadMark::Sending),
         (6, UploadMark::Failed),
     ] {
-        let photo = state.records[image].path.clone();
+        let photo = state.photos.records()[image].path.clone();
         state.uploads.set_mark(photo, mark);
     }
     state.uploads_panel_open = true;
@@ -1089,7 +1087,7 @@ fn show_uploads_after_a_restart(state: &mut State) {
         (6, UploadMark::Sending),
         (7, UploadMark::Failed),
     ] {
-        let photo = state.records[image].path.clone();
+        let photo = state.photos.records()[image].path.clone();
         state.uploads.set_mark(photo, mark);
     }
     state.uploads_panel_open = true;
@@ -1103,7 +1101,7 @@ fn show_photos_sent_twice_and_failed(state: &mut State) {
         (6, KeptMark::Failed, 33, "TT Bild FTP"),
     ];
     for (image, outcome, minute, destination) in sends {
-        let photo = state.records[image].path.clone();
+        let photo = state.photos.records()[image].path.clone();
         let attempt = SendAttempt {
             outcome,
             details: Some(SendDetails {
@@ -1204,10 +1202,10 @@ fn show_focus_point_at(state: &mut State, x: f32, y: f32, others: Vec<(f32, f32)
         primary: Some(area((x, y), 0.06)),
         others: others.into_iter().map(|at| area(at, 0.03)).collect(),
     };
-    if let Some(record) = state.records.get(2) {
+    if let Some(record) = state.photos.record(2) {
         let mut info = crate::sample::shooting_info();
         info.focus = focus;
-        state.shooting_info.insert(record.id, info);
+        *state.photos.stage_shooting_info(record.id) = info;
     }
     state.open_single_view();
 }

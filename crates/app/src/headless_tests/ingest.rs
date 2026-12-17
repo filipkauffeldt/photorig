@@ -163,14 +163,17 @@ fn names_still_copying(state: &State) -> Vec<String> {
         .order
         .grid()
         .iter()
-        .filter(|&&index| state.placeholders.get(index) == Some(Placeholder::Copying))
-        .map(|&index| state.image_name(index))
+        .filter(|&&index| state.photos.placeholders().get(index) == Some(Placeholder::Copying))
+        .map(|&index| state.photos.image_name(index))
         .collect()
 }
 
 fn index_of(state: &State, name: &str) -> usize {
-    (0..state.records.len())
-        .find(|&index| state.image_name(index) == name && !state.placeholders.is_withdrawn(index))
+    (0..state.photos.image_count())
+        .find(|&index| {
+            state.photos.image_name(index) == name
+                && !state.photos.placeholders().is_withdrawn(index)
+        })
         .unwrap_or_else(|| panic!("no photo {name}"))
 }
 
@@ -221,7 +224,7 @@ fn placeholders_appear_at_once_and_fill_in_filename_order_per_card() {
         app.visible_names(),
         ["a1.NEF", "b1.NEF", "a2.NEF", "b2.NEF", "a3.NEF", "b3.NEF"]
     );
-    let landed = &app.state().records[index_of(app.state(), "b2.NEF")];
+    let landed = &app.state().photos.records()[index_of(app.state(), "b2.NEF")];
     assert_eq!(landed.camera.model.as_deref(), Some("NIKON D5"));
     assert!(
         landed
@@ -272,7 +275,7 @@ fn a_photo_captioned_while_others_copy_keeps_the_template_and_the_edits() {
     app.runtime.update(|state, _| state.save_before_closing());
 
     let saved = |name: &str| -> PhotoMetadata {
-        let path = app.state().records[index_of(app.state(), name)]
+        let path = app.state().photos.records()[index_of(app.state(), name)]
             .path
             .clone();
         read_photo_metadata(&path).unwrap()
@@ -450,7 +453,7 @@ fn navigation_and_selection_pass_over_photos_still_copying() {
 
     assert_eq!(app.state().cursor, index_of(app.state(), "a2.NEF"));
     assert_eq!(app.selected().len(), 2);
-    assert!(!app.state().records[copying].tagged);
+    assert!(!app.state().photos.records()[copying].tagged);
     gate.release_everything();
     wait_until_idle(&mut app);
 }
@@ -475,7 +478,10 @@ fn photos_with_voice_memos_are_marked_and_play() {
     app.type_text("e");
     assert!(app.shows(&format!("strip-memo{with_memo}")));
     assert!(app.shows("play-memo"));
-    let memo = app.state().records[with_memo].voice_memo.clone().unwrap();
+    let memo = app.state().photos.records()[with_memo]
+        .voice_memo
+        .clone()
+        .unwrap();
     app.type_text("p");
     assert!(app.state().voice_memos.is_playing(&memo));
     app.click("play-memo");
@@ -570,7 +576,7 @@ fn ingesting_a_card_again_adds_nothing() {
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
     assert_eq!(app.state().order.grid().len(), 2);
-    assert_eq!(app.state().photo_count(), 2);
+    assert_eq!(app.state().photos.photo_count(), 2);
 }
 
 #[test]
@@ -778,7 +784,7 @@ fn cards_added_while_ingest_runs_join_it_with_the_settings_it_started_with() {
     assert!(asked_for_a_destination.is_err());
     let destination = crate::state::canonical(&shoot.destination());
     for name in ["a1.NEF", "a2.NEF", "b1.NEF"] {
-        let landed = &app.state().records[index_of(app.state(), name)].path;
+        let landed = &app.state().photos.records()[index_of(app.state(), name)].path;
         assert_eq!(landed.parent(), Some(destination.as_path()), "{name}");
     }
 }
@@ -945,17 +951,17 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
     wait_for_photos(&mut app, 1);
 
     let first = index_of(app.state(), "a1.NEF");
-    let landed = &app.state().records[first];
+    let landed = &app.state().photos.records()[first];
     assert_eq!(landed.rating, Rating(4));
     assert_eq!(landed.label, Some(photorig_core::ColorLabel::Red));
-    assert!(!app.state().records[first].tagged);
+    assert!(!app.state().photos.records()[first].tagged);
     app.type_text("t");
     gate.release_everything();
     wait_until_idle(&mut app);
     app.runtime.update(|state, _| state.save_before_closing());
 
     let saved = |name: &str| -> PhotoMetadata {
-        let path = app.state().records[index_of(app.state(), name)]
+        let path = app.state().photos.records()[index_of(app.state(), name)]
             .path
             .clone();
         read_photo_metadata(&path).unwrap()
@@ -976,7 +982,7 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
 }
 
 fn rating_on_disk(app: &Harness, name: &str) -> Rating {
-    let path = app.state().records[index_of(app.state(), name)]
+    let path = app.state().photos.records()[index_of(app.state(), name)]
         .path
         .clone();
     read_photo_metadata(&path).unwrap().rating
@@ -999,7 +1005,7 @@ fn the_rating_set_in_the_camera_reaches_the_sidecar_and_the_grid_without_any_tem
     assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(0));
     assert_eq!(rating_on_disk(&app, "a3.NEF"), Rating(5));
     app.wait_until("the camera ratings in the grid", |state| {
-        let shown = |name: &str| state.records[index_of(state, name)].rating;
+        let shown = |name: &str| state.photos.records()[index_of(state, name)].rating;
         (shown("a1.NEF"), shown("a2.NEF"), shown("a3.NEF")) == (Rating(3), Rating(0), Rating(5))
     });
 }
@@ -1039,7 +1045,7 @@ fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() 
     wait_for_photos(&mut app, 1);
     let first = index_of(app.state(), "a1.NEF");
     app.wait_until("the camera rating of the first photo", |state| {
-        state.records[first].rating == Rating(3)
+        state.photos.records()[first].rating == Rating(3)
     });
 
     app.type_text("5");
@@ -1047,7 +1053,7 @@ fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() 
     wait_until_idle(&mut app);
     app.runtime.update(|state, _| state.save_before_closing());
 
-    assert_eq!(app.state().records[first].rating, Rating(5));
+    assert_eq!(app.state().photos.records()[first].rating, Rating(5));
     assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(5));
     assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(3));
 }

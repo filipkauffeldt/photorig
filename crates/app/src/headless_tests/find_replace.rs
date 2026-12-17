@@ -49,7 +49,8 @@ fn select_by_name(app: &mut Harness, names: &[&str]) {
         .iter()
         .map(|name| {
             app.state()
-                .records
+                .photos
+                .records()
                 .iter()
                 .position(|record| record.path.ends_with(name))
                 .unwrap()
@@ -249,10 +250,10 @@ fn find_next_steps_across_photos_wraps_and_leaves_the_selection_alone() {
     let selected_before = app.selected();
     let cursor_after = |app: &mut Harness| {
         app.press(Key::Enter);
-        app.state().image_name(app.state().cursor)
+        app.state().photos.image_name(app.state().cursor)
     };
 
-    assert_eq!(app.state().image_name(app.state().cursor), "b.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "b.jpg");
     assert_eq!(cursor_after(&mut app), "c.jpg");
     assert_eq!(cursor_after(&mut app), "c.jpg");
     assert_eq!(cursor_after(&mut app), "b.jpg");
@@ -269,7 +270,7 @@ fn the_find_next_button_moves_the_metadata_panel_to_the_photo() {
 
     app.click("find-next");
 
-    assert_eq!(app.state().image_name(app.state().cursor), "c.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "c.jpg");
     assert_eq!(
         app.state()
             .current_fields()
@@ -301,7 +302,7 @@ fn replace_changes_the_current_match_and_steps_to_the_next() {
         (preview.file_name.as_str(), preview.number, preview.total),
         ("c.jpg", 1, 2)
     );
-    assert_eq!(app.state().image_name(app.state().cursor), "c.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "c.jpg");
 }
 
 #[test]
@@ -423,7 +424,7 @@ fn culling_keys_work_while_no_dialog_field_has_focus() {
 
     app.type_text("t");
 
-    assert!(app.state().records[app.state().cursor].tagged);
+    assert!(app.state().photos.records()[app.state().cursor].tagged);
     assert!(matches!(app.state().overlay, Overlay::FindReplace(_)));
 }
 

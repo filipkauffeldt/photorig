@@ -56,7 +56,7 @@ fn what_the_user_sees(app: &Harness) -> WhatTheUserSees {
     let state = app.state();
     WhatTheUserSees {
         order: app.visible_names(),
-        cursor: state.image_name(state.cursor),
+        cursor: state.photos.image_name(state.cursor),
         scroll_offset: state.grid.scroll_offset.get().round(),
     }
 }
@@ -143,7 +143,11 @@ fn returning_to_a_folder_sorted_by_rating_shows_its_settled_order_from_the_first
     let mut app = open(&folder);
     app.choose_sort("sort-rating");
     app.wait_until("marks from disk", |state| {
-        state.records.iter().any(|record| record.rating.0 > 0)
+        state
+            .photos
+            .records()
+            .iter()
+            .any(|record| record.rating.0 > 0)
     });
     app.scroll_the_grid_and_pick_a_photo_in_view();
     app.type_text("4");
@@ -171,7 +175,11 @@ fn a_photo_whose_file_changed_while_away_is_read_again_and_moves() {
     app.switch_to(&folder);
 
     app.wait_until("the changed photo to move first", |state| {
-        state.order.first().map(|index| state.image_name(index)) == Some(photo_name(20))
+        state
+            .order
+            .first()
+            .map(|index| state.photos.image_name(index))
+            == Some(photo_name(20))
     });
 }
 
@@ -188,7 +196,11 @@ fn a_photo_rated_on_disk_while_away_is_read_again_and_moves() {
     app.switch_to(&folder);
 
     app.wait_until("the rated photo to move first", |state| {
-        state.order.first().map(|index| state.image_name(index)) == Some(photo_name(5))
+        state
+            .order
+            .first()
+            .map(|index| state.photos.image_name(index))
+            == Some(photo_name(5))
     });
 }
 

@@ -29,7 +29,7 @@ fn shown_folder(app: &Harness) -> Option<PathBuf> {
 }
 
 fn photo_paths(app: &Harness) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = (app.state().records.iter())
+    let mut paths: Vec<PathBuf> = (app.state().photos.records().iter())
         .map(|record| record.path.clone())
         .collect();
     paths.sort();

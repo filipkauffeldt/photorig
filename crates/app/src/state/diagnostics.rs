@@ -94,7 +94,7 @@ impl State {
         };
         (!shown.is_empty()).then(|| OpenFolder {
             path: shown,
-            photos: self.photo_count(),
+            photos: self.photos.photo_count(),
         })
     }
 

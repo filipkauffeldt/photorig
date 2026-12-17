@@ -77,7 +77,7 @@ fn report_prefetched_steps(harness: &mut Harness) -> Result<(), AppError> {
 
 fn report_cold_jumps(harness: &mut Harness) -> Result<(), AppError> {
     let (mut first_frames, mut previews, mut asked_for) = (Vec::new(), Vec::new(), Vec::new());
-    let image_count = harness.state().image_count();
+    let image_count = harness.state().photos.image_count();
     for jump in 1..=5 {
         wait_for_neighbours(harness)?;
         let index = (harness.state().cursor + 3 + jump * 97) % image_count;

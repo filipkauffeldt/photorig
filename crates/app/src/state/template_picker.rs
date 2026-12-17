@@ -105,7 +105,7 @@ impl State {
             .filter_map(|(index, photo)| self.templated_write(template, index, photo))
             .collect();
         let written = self.metadata.write_templated(writes);
-        self.adopt_marks_of_open_photos();
+        self.photos.adopt_marks_of_open_photos(&self.metadata);
         self.refresh_inspector();
         match written {
             Some(written) => {
@@ -126,7 +126,7 @@ impl State {
         index: usize,
         photo: ImageId,
     ) -> Option<TemplatedWrite> {
-        let record = self.records.get(index)?;
+        let record = self.photos.record(index)?;
         let current = self.metadata.fields(photo)?;
         let context = expansion_context(record, current);
         let applied = apply_template(template, current, &context, Some(self.codes.set()));
@@ -136,17 +136,6 @@ impl State {
             contact_info: contact_info_after(self.metadata.contact_info(photo)?, &applied),
             fields: applied.fields,
         })
-    }
-
-    pub(super) fn adopt_marks_of_open_photos(&mut self) {
-        for record in &mut self.records {
-            if let Some(marks) = self.metadata.marks(record.id) {
-                record.rating = marks.rating;
-                record.label = marks.label;
-                record.tagged = marks.tagged;
-            }
-        }
-        self.counts_stale = true;
     }
 
     fn make_template_active(&mut self, path: &Path) {

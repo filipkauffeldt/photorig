@@ -40,12 +40,12 @@ pub(super) fn marks_shown(
     index: usize,
 ) -> (Rating, Option<ColorLabel>, bool, Orientation) {
     let state = app.state();
-    let record = &state.records[index];
+    let record = &state.photos.records()[index];
     (
         record.rating,
         record.label,
         record.tagged,
-        state.orientation_of(index),
+        state.photos.orientation_of(index),
     )
 }
 
@@ -58,7 +58,7 @@ pub(super) fn redo(app: &mut Harness) {
 }
 
 pub(super) fn caption_of(app: &Harness, index: usize) -> String {
-    let photo = app.state().records[index].id;
+    let photo = app.state().photos.records()[index].id;
     app.state()
         .metadata
         .fields(photo)

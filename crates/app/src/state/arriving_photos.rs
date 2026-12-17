@@ -48,12 +48,12 @@ impl State {
         let belongs_here =
             (self.folder.members.iter()).any(|folder| library::lists(folder, &record.path));
         if let (Some(placeholder), false) = (bound, belongs_here) {
-            self.placeholders.set(placeholder, Placeholder::Withdrawn);
+            self.photos.withdraw(placeholder);
             return;
         }
-        let index = match (bound, self.index_of_path(&record.path)) {
+        let index = match (bound, self.photos.index_of_path(&record.path)) {
             (Some(placeholder), Some(listed)) if placeholder != listed => {
-                self.placeholders.set(placeholder, Placeholder::Withdrawn);
+                self.photos.withdraw(placeholder);
                 listed
             }
             (Some(index), _) | (None, Some(index)) => index,
@@ -88,7 +88,9 @@ impl State {
         };
         self.open_folder(receiving_folder, transaction);
         self.ingest.follows_arrivals = true;
-        if let (Some(preview), Some(index)) = (preview_jpeg, self.index_of_path(&record.path)) {
+        if let (Some(preview), Some(index)) =
+            (preview_jpeg, self.photos.index_of_path(&record.path))
+        {
             self.loader
                 .offer_preview(index, preview, record.orientation);
         }
@@ -100,34 +102,17 @@ impl State {
         if let Some(preview) = preview_jpeg {
             self.loader.offer_preview(index, preview, orientation);
         }
-        self.placeholders.remove(index);
-        let Some(record) = self.records.get_mut(index) else {
+        let Some((photo, path)) = self.photos.fill_placeholder(index, landed) else {
             return;
         };
-        *record = ImageRecord {
-            id: record.id,
-            tagged: record.tagged,
-            rating: record.rating,
-            label: record.label,
-            ..landed
-        };
-        let (photo, path) = (record.id, record.path.clone());
         if let Some(found) = scan_sidecar(photo, &path) {
             self.show_scanned_photo(found);
         }
     }
 
-    pub(super) fn index_of_path(&self, path: &Path) -> Option<usize> {
-        (0..self.records.len())
-            .find(|&index| !self.placeholders.contains(index) && self.records[index].path == path)
-    }
-
-    pub(super) fn append_record(&mut self, mut record: ImageRecord) -> usize {
-        let index = self.records.len();
-        record.id = ImageId(index as u64);
+    pub(super) fn append_record(&mut self, record: ImageRecord) -> usize {
         self.loader.append(item_of(&record));
-        self.records.push(record);
-        index
+        self.photos.append(record)
     }
 
     fn append_placeholder(&mut self, key: ArrivalKey, source: PathBuf, shown: Placeholder) {
@@ -136,8 +121,8 @@ impl State {
             companion: None,
             voice_memo: None,
         };
-        let index = self.append_record(unculled_record(self.records.len(), &item));
-        self.placeholders.set(index, shown);
+        let index = self.append_record(unculled_record(self.photos.image_count(), &item));
+        self.photos.show_placeholder(index, shown);
         self.ingest.record_of_arrival.insert(key, index);
     }
 
@@ -153,14 +138,14 @@ impl State {
             Placeholder::Copying | Placeholder::Withdrawn => ArrivalState::Withdrawn,
         };
         if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
-            self.placeholders.set(index, shown);
+            self.photos.show_placeholder(index, shown);
         }
     }
 
     pub(super) fn withdraw_unfinished(&mut self, card: CardId) {
         for key in self.ingest.arrivals.withdraw_those_still_copying(card) {
             if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
-                self.placeholders.set(index, Placeholder::Withdrawn);
+                self.photos.withdraw(index);
             }
         }
     }
@@ -193,7 +178,7 @@ impl State {
     }
 
     fn show_landed_arrival(&mut self, key: ArrivalKey, record: ImageRecord) {
-        let index = match self.index_of_path(&record.path) {
+        let index = match self.photos.index_of_path(&record.path) {
             Some(index) => index,
             None if record.path.is_file() => self.append_record(record.clone()),
             None => return,

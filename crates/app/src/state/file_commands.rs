@@ -1,27 +1,21 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use photorig_core::{ImageId, ImageRecord, Orientation};
-use photorig_meta::{Crop, expand_variables};
+use photorig_core::ImageRecord;
+use photorig_meta::expand_variables;
 use rune::{TextEdit, Tx};
 
-use super::{DialogPlace, Overlay, RenameWindow, State, ViewMode};
+use super::{DialogPlace, Overlay, Photos, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
-use crate::loader::{Loader, indices_of_files};
+use crate::loader::Loader;
 use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep, expansion_context};
-use crate::state::{Placeholders, Selection, unculled_records};
+use crate::state::Selection;
 
 #[derive(Debug, Clone)]
 pub(crate) struct FileUndoStep {
     pub(crate) moves: Vec<MovedFile>,
     pub(crate) left_the_folder: bool,
-}
-
-struct RememberedEdits {
-    orientations: HashMap<PathBuf, Orientation>,
-    crops: HashMap<PathBuf, Crop>,
 }
 
 const PREVIEWED_RENAMES: usize = 6;
@@ -45,7 +39,7 @@ impl State {
         let targets: Vec<ImageRecord> = self
             .selected_indices()
             .into_iter()
-            .filter_map(|index| self.records.get(index).cloned())
+            .filter_map(|index| self.photos.record(index).cloned())
             .collect();
         self.save_open_field_and_wait_for_metadata();
         let mut deleted = 0;
@@ -67,23 +61,12 @@ impl State {
 
     pub(crate) fn open_rename(&mut self) -> bool {
         let targets = self.selected_indices();
-        let Some(seed) = self.rename_seed(&targets) else {
+        let Some(seed) = rename_seed(&self.photos, &targets) else {
             return false;
         };
         self.commit_open_field();
         self.overlay = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
         true
-    }
-
-    fn rename_seed(&self, targets: &[usize]) -> Option<String> {
-        match targets {
-            [] => None,
-            [only] => self
-                .records
-                .get(*only)
-                .map(|record| base_name_of(&record.path)),
-            _ => Some("{filenamebase}".to_owned()),
-        }
     }
 
     pub(crate) fn rename_template_mut(&mut self) -> Option<&mut TextEdit> {
@@ -107,7 +90,7 @@ impl State {
             .take(PREVIEWED_RENAMES)
             .enumerate()
             .filter_map(|(position, index)| {
-                let record = self.records.get(index)?;
+                let record = self.photos.record(index)?;
                 let base = self.expanded_rename_base(record, position)?;
                 let new_name = library::file_name(&file_ops::with_base(&record.path, &base));
                 Some((library::file_name(&record.path), new_name))
@@ -126,7 +109,7 @@ impl State {
         let mut renamed = 0;
         let mut failures = Vec::new();
         for (position, index) in targets.into_iter().enumerate() {
-            let Some(record) = self.records.get(index).cloned() else {
+            let Some(record) = self.photos.record(index).cloned() else {
                 continue;
             };
             let Some(base) = self.expanded_rename_base(&record, position) else {
@@ -169,18 +152,7 @@ impl State {
     }
 
     fn adopt_renamed_paths(&mut self, index: usize, moves: &[MovedFile]) {
-        if let Some(record) = self.records.get_mut(index) {
-            record.path = renamed_path(moves, &record.path).unwrap_or_else(|| record.path.clone());
-            record.companion = record
-                .companion
-                .as_ref()
-                .and_then(|companion| renamed_path(moves, companion));
-            record.voice_memo = record
-                .voice_memo
-                .as_ref()
-                .and_then(|memo| renamed_path(moves, memo));
-        }
-        if let Some(record) = self.records.get(index) {
+        if let Some(record) = self.photos.rename_files(index, moves) {
             self.loader.replace(index, item_of(record));
         }
     }
@@ -220,7 +192,7 @@ impl State {
         let targets: Vec<ImageRecord> = self
             .selected_indices()
             .into_iter()
-            .filter_map(|index| self.records.get(index).cloned())
+            .filter_map(|index| self.photos.record(index).cloned())
             .collect();
         let mut copied = 0;
         let mut failures = Vec::new();
@@ -249,7 +221,7 @@ impl State {
         let targets: Vec<ImageRecord> = self
             .selected_indices()
             .into_iter()
-            .filter_map(|index| self.records.get(index).cloned())
+            .filter_map(|index| self.photos.record(index).cloned())
             .filter(|record| !is_in_folder(record, destination))
             .collect();
         if targets.is_empty() {
@@ -317,7 +289,7 @@ impl State {
     }
 
     fn adopt_reversed_renames(&mut self, moves: &[MovedFile], transaction: &mut Tx) {
-        for index in 0..self.records.len() {
+        for index in 0..self.photos.image_count() {
             self.adopt_renamed_paths(index, &reversed_moves(moves));
         }
         self.refresh_order(transaction);
@@ -336,14 +308,13 @@ impl State {
         let selected_paths: Vec<PathBuf> = self
             .selected_indices()
             .into_iter()
-            .filter_map(|index| self.records.get(index))
+            .filter_map(|index| self.photos.record(index))
             .map(|record| record.path.clone())
             .collect();
         let cursor_path = self
-            .records
-            .get(self.cursor)
+            .photos
+            .record(self.cursor)
             .map(|record| record.path.clone());
-        let remembered_edits = self.remember_edits_by_path();
         let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
             Ok(items) => items.into(),
             Err(error) => {
@@ -356,13 +327,10 @@ impl State {
             loader.set_waker(waker.clone());
         }
         self.loader = Arc::new(loader);
-        self.facts_awaited = indices_of_files(&items).len();
-        self.records = unculled_records(&items);
-        self.reattach_edits_to_relisted_photos(remembered_edits);
-        self.forget_caches_keyed_by_old_photo_ids();
+        self.photos.relist(&items);
+        self.forget_histograms_keyed_by_old_photo_ids();
         self.thumbnails = Default::default();
         self.loupe.images.clear();
-        self.placeholders = Placeholders::default();
         self.ingest.unbind_arrivals();
         self.read_metadata_from_files();
         if let Some(waker) = self.waker.clone() {
@@ -372,62 +340,7 @@ impl State {
         self.restore_view_after_reload(selected_paths, cursor_path, scroll, transaction);
     }
 
-    fn remember_edits_by_path(&self) -> RememberedEdits {
-        RememberedEdits {
-            orientations: self.orientations_by_path(),
-            crops: self.crops_by_path(),
-        }
-    }
-
-    fn orientations_by_path(&self) -> HashMap<PathBuf, Orientation> {
-        (self.orientations.iter())
-            .filter_map(|(&index, &orientation)| {
-                let record = self.records.get(index)?;
-                Some((record.path.clone(), orientation))
-            })
-            .collect()
-    }
-
-    fn crops_by_path(&self) -> HashMap<PathBuf, Crop> {
-        (self.records.iter())
-            .filter_map(|record| {
-                let crop = self.crops.get(&record.id)?;
-                Some((record.path.clone(), *crop))
-            })
-            .collect()
-    }
-
-    fn reattach_edits_to_relisted_photos(&mut self, edits: RememberedEdits) {
-        self.orientations = self.orientations_of_relisted_photos(edits.orientations);
-        self.crops = self.crops_of_relisted_photos(edits.crops);
-    }
-
-    fn orientations_of_relisted_photos(
-        &self,
-        remembered: HashMap<PathBuf, Orientation>,
-    ) -> HashMap<usize, Orientation> {
-        (self.records.iter().enumerate())
-            .filter_map(|(index, record)| {
-                let orientation = remembered.get(&record.path)?;
-                Some((index, *orientation))
-            })
-            .collect()
-    }
-
-    fn crops_of_relisted_photos(
-        &self,
-        remembered: HashMap<PathBuf, Crop>,
-    ) -> HashMap<ImageId, Crop> {
-        (self.records.iter())
-            .filter_map(|record| {
-                let crop = remembered.get(&record.path)?;
-                Some((record.id, *crop))
-            })
-            .collect()
-    }
-
-    fn forget_caches_keyed_by_old_photo_ids(&mut self) {
-        self.shooting_info.clear();
+    fn forget_histograms_keyed_by_old_photo_ids(&mut self) {
         self.histograms.clear();
         self.histogram_awaited = None;
     }
@@ -441,16 +354,16 @@ impl State {
     ) {
         let selected: Vec<usize> = selected_paths
             .iter()
-            .filter_map(|path| self.index_in_records(path))
+            .filter_map(|path| self.photos.index_of_path(path))
             .collect();
         let cursor = cursor_path
             .as_deref()
-            .and_then(|path| self.index_in_records(path))
+            .and_then(|path| self.photos.index_of_path(path))
             .or_else(|| selected.first().copied())
             .unwrap_or(0);
         let mut selection = Selection::default();
         selection.select_each(selected);
-        if selection.is_empty() && cursor < self.image_count() {
+        if selection.is_empty() && cursor < self.photos.image_count() {
             selection = Selection::only(cursor);
         }
         self.save_open_field_and_adopt(cursor, selection);
@@ -462,24 +375,10 @@ impl State {
             self.reveal_cursor_in_grid(transaction);
         }
     }
-
-    fn index_in_records(&self, path: &Path) -> Option<usize> {
-        self.records
-            .iter()
-            .position(|record| record.path == path)
-            .filter(|&index| !self.placeholders.contains(index))
-    }
 }
 
 fn is_in_folder(record: &ImageRecord, folder: &Path) -> bool {
     (record.path.parent()).is_some_and(|parent| crate::folder_identity::same_folder(parent, folder))
-}
-
-fn renamed_path(moves: &[MovedFile], from: &Path) -> Option<PathBuf> {
-    moves
-        .iter()
-        .find(|one| one.from == from)
-        .map(|one| one.to.clone())
 }
 
 fn reversed_moves(moves: &[MovedFile]) -> Vec<MovedFile> {
@@ -504,6 +403,16 @@ fn counted(count: usize) -> String {
     match count {
         1 => "1 photo".to_owned(),
         _ => format!("{count} photos"),
+    }
+}
+
+fn rename_seed(photos: &Photos, targets: &[usize]) -> Option<String> {
+    match targets {
+        [] => None,
+        [only] => photos
+            .record(*only)
+            .map(|record| base_name_of(&record.path)),
+        _ => Some("{filenamebase}".to_owned()),
     }
 }
 
@@ -533,7 +442,8 @@ mod tests {
 
     fn photo_position(state: &State, name: &str) -> usize {
         state
-            .records
+            .photos
+            .records()
             .iter()
             .position(|record| library::file_name(&record.path) == name)
             .unwrap()
@@ -566,7 +476,7 @@ mod tests {
 
         let renamed = photo_position(&state, "final.NEF");
         assert_eq!(
-            state.records[renamed]
+            state.photos.records()[renamed]
                 .companion
                 .as_deref()
                 .map(library::file_name),
@@ -618,14 +528,14 @@ mod tests {
             assert!(exists(destination.path(), &format!("a.{extension}")));
             assert!(!exists(folder.path(), &format!("a.{extension}")));
         }
-        assert_eq!(state.records.len(), 1);
+        assert_eq!(state.photos.image_count(), 1);
 
         state.apply(Action::Undo, &mut transaction);
 
         assert!(exists(folder.path(), "a.NEF"));
         assert!(exists(folder.path(), "a.xmp"));
         assert!(!exists(destination.path(), "a.NEF"));
-        assert_eq!(state.records.len(), 2);
+        assert_eq!(state.photos.image_count(), 2);
     }
 
     #[test]
@@ -664,7 +574,7 @@ mod tests {
             assert!(!exists(folder.path(), &format!("a.{extension}")));
             assert!(exists(folder.path(), &format!("b.{extension}")));
         }
-        assert_eq!(state.records.len(), 1);
+        assert_eq!(state.photos.image_count(), 1);
     }
 
     #[test]

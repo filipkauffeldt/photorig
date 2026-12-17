@@ -25,7 +25,7 @@ pub(super) fn decoded_shown_aspect(state: &State, index: usize) -> Option<f32> {
 }
 
 fn turned_aspect(state: &State, index: usize, upright: f32) -> f32 {
-    match state.turns_of(index).swaps_sides() {
+    match state.photos.turns_of(index).swaps_sides() {
         true => 1.0 / upright,
         false => upright,
     }
@@ -45,8 +45,8 @@ pub(super) fn fitted_size(aspect: f32, width: f32, height: f32) -> (f32, f32) {
 
 fn assumed_aspect(state: &State, index: usize) -> f32 {
     let is_portrait = state
-        .records
-        .get(index)
+        .photos
+        .record(index)
         .is_some_and(|record| record.orientation.swaps_dimensions());
     match is_portrait {
         true => 1.0 / ASSUMED_ASPECT,

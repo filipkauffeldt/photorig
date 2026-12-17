@@ -95,7 +95,7 @@ impl KnownReadings {
             .filter_map(|(index, reading)| Some((index, reading.as_deref()?)))
     }
 
-    fn readings_mut(&mut self) -> impl Iterator<Item = (usize, &mut PhotoReading)> {
+    pub(super) fn readings_mut(&mut self) -> impl Iterator<Item = (usize, &mut PhotoReading)> {
         (self.by_index.iter_mut().enumerate())
             .filter_map(|(index, reading)| Some((index, reading.as_deref_mut()?)))
     }
@@ -103,7 +103,7 @@ impl KnownReadings {
 
 impl State {
     pub(super) fn move_the_open_folder_readings_into_the_session(&mut self) {
-        if self.listed_open_folders().is_none() || !self.has_read_every_photo() {
+        if self.listed_open_folders().is_none() || !self.photos.has_read_every_photo() {
             return;
         }
         let read_at = self.folder.read_at;
@@ -132,28 +132,9 @@ impl State {
         }
     }
 
-    pub(super) fn show_known_facts_and_marks(&mut self, known: &mut KnownReadings) {
-        for (index, reading) in known.readings_mut() {
-            let Some(record) = self.records.get_mut(index) else {
-                continue;
-            };
-            std::mem::take(&mut reading.facts).apply_to(record);
-            record.file_size = reading.file_size;
-            record.rating = reading.marks.rating;
-            record.label = reading.marks.label;
-            record.tagged = reading.marks.tagged;
-            if let Some(orientation) = reading.marks.orientation {
-                self.orientations.insert(index, orientation);
-            }
-            if let Some(crop) = reading.crop {
-                self.crops.insert(record.id, crop);
-            }
-        }
-    }
-
     pub(super) fn show_known_fields(&mut self, known: &mut KnownReadings) {
         for (index, reading) in known.readings_mut() {
-            let (Some(record), Some(fields)) = (self.records.get(index), reading.fields.take())
+            let (Some(record), Some(fields)) = (self.photos.record(index), reading.fields.take())
             else {
                 continue;
             };
@@ -162,12 +143,8 @@ impl State {
     }
 
     fn move_readings_out_of_the_records(&mut self) -> HashMap<PathBuf, PhotosByFileName> {
-        let records = std::mem::take(&mut self.records);
         let mut photos_by_folder: HashMap<PathBuf, PhotosByFileName> = HashMap::new();
-        for (index, record) in records.into_iter().enumerate() {
-            if self.placeholders.contains(index) {
-                continue;
-            }
+        for (record, orientation, crop) in self.photos.take_listed() {
             let (Some(folder), Some(file_name)) = (record.path.parent(), record.path.file_name())
             else {
                 continue;
@@ -179,10 +156,10 @@ impl State {
                     rating: record.rating,
                     label: record.label,
                     tagged: record.tagged,
-                    orientation: self.orientations.get(&index).copied(),
+                    orientation,
                 },
                 fields: self.metadata.take_searchable_fields(record.id),
-                crop: self.crops.get(&record.id).copied(),
+                crop,
                 facts: CaptureFacts::taken_from(record),
             };
             (photos_by_folder.entry(folder).or_default()).insert(file_name, Box::new(reading));

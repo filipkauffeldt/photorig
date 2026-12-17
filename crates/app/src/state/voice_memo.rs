@@ -4,7 +4,10 @@ use super::State;
 
 impl State {
     pub(crate) fn voice_memo_of_focused_photo(&self) -> Option<PathBuf> {
-        self.records.get(self.focused_index()?)?.voice_memo.clone()
+        self.photos
+            .record(self.focused_index()?)?
+            .voice_memo
+            .clone()
     }
 
     pub(crate) fn play_voice_memo(&mut self) -> bool {

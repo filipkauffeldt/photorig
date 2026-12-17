@@ -1,4 +1,4 @@
-use super::{Overlay, Placeholder, State};
+use super::{Overlay, State};
 
 impl State {
     pub(crate) fn check_invariants(&self) {
@@ -11,11 +11,9 @@ impl State {
         self.check_single_view_focuses_a_visible_photo();
         self.check_compare_panes_hold_listed_photos();
         self.check_compare_view_shows_visible_photos();
-        self.check_placeholders_point_at_listed_photos();
-        self.check_orientations_point_at_listed_photos();
-        self.check_awaited_capture_facts_stay_within_the_photos();
+        self.photos
+            .check_invariants(self.settings.saved_filters.len());
         self.check_the_folder_switcher_points_at_one_of_its_cards();
-        self.check_library_counts_stay_within_the_photo_count();
         self.check_the_stack_beneath_holds_real_dialogs();
         self.check_the_stack_beneath_is_empty_when_no_dialog_is_open();
         self.check_the_stack_holds_at_most_one_upload_dialog();
@@ -26,25 +24,15 @@ impl State {
     }
 
     fn check_the_order_lists_listed_photos_once(&self) {
-        self.check_each_photo_is_listed_and_appears_once(self.order.visible());
-        self.check_each_photo_is_listed_and_appears_once(self.order.grid());
-    }
-
-    fn check_each_photo_is_listed_and_appears_once(&self, photos: &[usize]) {
-        let mut listed = vec![false; self.records.len()];
-        for &photo in photos {
-            debug_assert!(
-                photo < self.records.len(),
-                "every photo in the order is a listed photo"
-            );
-            debug_assert!(!listed[photo], "the order lists each photo at most once");
-            listed[photo] = true;
-        }
+        let listed_count = self.photos.image_count();
+        check_each_photo_is_listed_and_appears_once(self.order.visible(), listed_count);
+        check_each_photo_is_listed_and_appears_once(self.order.grid(), listed_count);
     }
 
     fn check_the_cursor_points_at_a_listed_photo(&self) {
         debug_assert!(
-            self.cursor < self.records.len() || (self.records.is_empty() && self.cursor == 0),
+            self.cursor < self.photos.image_count()
+                || (self.photos.image_count() == 0 && self.cursor == 0),
             "the cursor is a listed photo index, or zero in an empty library"
         );
     }
@@ -52,7 +40,7 @@ impl State {
     fn check_the_selection_holds_visible_photos(&self) {
         for member in self.selection.members() {
             debug_assert!(
-                member < self.records.len(),
+                member < self.photos.image_count(),
                 "every selected photo is a listed photo"
             );
             debug_assert!(
@@ -61,8 +49,8 @@ impl State {
             );
         }
         debug_assert!(
-            self.selection.anchor() < self.records.len()
-                || (self.records.is_empty() && self.selection.anchor() == 0),
+            self.selection.anchor() < self.photos.image_count()
+                || (self.photos.image_count() == 0 && self.selection.anchor() == 0),
             "the selection anchor is a listed photo index, or zero in an empty library"
         );
     }
@@ -80,7 +68,7 @@ impl State {
     fn check_compare_panes_hold_listed_photos(&self) {
         for (pane, &photo) in self.compare_panes.iter().enumerate() {
             debug_assert!(
-                photo < self.records.len(),
+                photo < self.photos.image_count(),
                 "every compare pane holds a listed photo"
             );
             debug_assert!(
@@ -106,37 +94,6 @@ impl State {
         }
     }
 
-    fn check_placeholders_point_at_listed_photos(&self) {
-        let mut withdrawn = 0;
-        for (photo, placeholder) in self.placeholders.entries() {
-            debug_assert!(
-                photo < self.records.len(),
-                "every placeholder holds a listed photo"
-            );
-            withdrawn += usize::from(placeholder == Placeholder::Withdrawn);
-        }
-        debug_assert!(
-            withdrawn == self.placeholders.withdrawn_count(),
-            "the withdrawn count matches the withdrawn placeholders"
-        );
-    }
-
-    fn check_orientations_point_at_listed_photos(&self) {
-        for &photo in self.orientations.keys() {
-            debug_assert!(
-                photo < self.records.len(),
-                "every rotated photo index is a listed photo"
-            );
-        }
-    }
-
-    fn check_awaited_capture_facts_stay_within_the_photos(&self) {
-        debug_assert!(
-            self.facts_awaited <= self.records.len(),
-            "awaited capture facts never outnumber the photos"
-        );
-    }
-
     fn check_the_folder_switcher_points_at_one_of_its_cards(&self) {
         if !matches!(self.overlay, Overlay::FolderSwitcher) {
             return;
@@ -148,29 +105,6 @@ impl State {
         debug_assert!(
             self.folder_switcher.selected < self.folder_switcher.cards.len(),
             "the folder switcher highlights one of its cards"
-        );
-    }
-
-    fn check_library_counts_stay_within_the_photo_count(&self) {
-        debug_assert!(
-            self.counts.in_scope <= self.photo_count(),
-            "the in-scope count never exceeds the photo count"
-        );
-        debug_assert!(
-            self.counts.tagged_in_scope <= self.counts.in_scope,
-            "the tagged-in-scope count never exceeds the in-scope count"
-        );
-        debug_assert!(
-            self.counts.by_stars.iter().sum::<usize>() == self.counts.in_scope,
-            "the star counts add up to the in-scope count"
-        );
-        debug_assert!(
-            self.counts.by_label.iter().sum::<usize>() == self.counts.in_scope,
-            "the label counts add up to the in-scope count"
-        );
-        debug_assert!(
-            self.counts.by_saved_filter.len() == self.settings.saved_filters.len(),
-            "every saved filter has its own count"
         );
     }
 
@@ -242,17 +176,26 @@ impl State {
     }
 }
 
+fn check_each_photo_is_listed_and_appears_once(photos: &[usize], listed_count: usize) {
+    let mut listed = vec![false; listed_count];
+    for &photo in photos {
+        debug_assert!(
+            photo < listed_count,
+            "every photo in the order is a listed photo"
+        );
+        debug_assert!(!listed[photo], "the order lists each photo at most once");
+        listed[photo] = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use photorig_core::Orientation;
     use rune::Tx;
 
     use super::*;
-    use crate::saved_filters::SavedFilter;
     use crate::state::tests::five_column_state;
     use crate::state::{
-        ConnectionTest, Filter, MarkFilter, Order, Placeholders, Selection, SettingsTab,
-        SwitcherStep, ViewMode,
+        ConnectionTest, MarkFilter, Order, Photos, Selection, SettingsTab, SwitcherStep, ViewMode,
     };
 
     #[test]
@@ -266,7 +209,7 @@ mod tests {
     #[should_panic(expected = "every photo in the order is a listed photo")]
     fn check_invariants_rejects_an_order_of_photos_that_are_no_longer_listed() {
         let mut state = five_column_state(3);
-        state.records.clear();
+        state.photos = Photos::listing(&[]);
 
         state.check_invariants();
     }
@@ -275,7 +218,7 @@ mod tests {
     #[should_panic(expected = "the order lists each photo at most once")]
     fn check_invariants_rejects_an_order_that_lists_a_photo_twice() {
         let mut state = five_column_state(3);
-        state.order = Order::showing(vec![1, 1], state.records.len());
+        state.order = Order::showing(vec![1, 1], state.photos.image_count());
 
         state.check_invariants();
     }
@@ -324,7 +267,7 @@ mod tests {
         state.cursor = 2;
         state.view_mode = ViewMode::Single { zoomed: false };
         state.selection = Selection::default();
-        state.order = Order::showing(vec![0, 1], state.records.len());
+        state.order = Order::showing(vec![0, 1], state.photos.image_count());
 
         state.check_invariants();
     }
@@ -362,44 +305,8 @@ mod tests {
     fn check_invariants_rejects_a_compare_pane_the_order_does_not_show() {
         let mut state = five_column_state(3);
         state.view_mode = ViewMode::Compare { zoomed: false };
-        state.order = Order::showing(vec![0, 1], state.records.len());
+        state.order = Order::showing(vec![0, 1], state.photos.image_count());
         state.compare_panes = vec![2];
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every placeholder holds a listed photo")]
-    fn check_invariants_rejects_a_placeholder_holding_an_unlisted_photo() {
-        let mut state = five_column_state(3);
-        state.placeholders.set(9, Placeholder::Copying);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the withdrawn count matches the withdrawn placeholders")]
-    fn check_invariants_rejects_a_withdrawn_count_without_matching_placeholders() {
-        let mut state = five_column_state(3);
-        state.placeholders = Placeholders::with_withdrawn_count(2);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every rotated photo index is a listed photo")]
-    fn check_invariants_rejects_a_rotation_pointing_at_an_unlisted_photo() {
-        let mut state = five_column_state(3);
-        state.orientations.insert(9, Orientation::Rotate90);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "awaited capture facts never outnumber the photos")]
-    fn check_invariants_rejects_more_awaited_capture_facts_than_photos() {
-        let mut state = five_column_state(3);
-        state.facts_awaited = 99;
 
         state.check_invariants();
     }
@@ -423,54 +330,6 @@ mod tests {
         state.view_only(second.path(), &mut Tx::default());
         state.open_folder_switcher(SwitcherStep::Forward, &mut Tx::default());
         state.folder_switcher.selected = state.folder_switcher.cards.len() + 1;
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the in-scope count never exceeds the photo count")]
-    fn check_invariants_rejects_an_in_scope_count_beyond_the_photo_count() {
-        let mut state = five_column_state(3);
-        state.counts.in_scope = 99;
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the tagged-in-scope count never exceeds the in-scope count")]
-    fn check_invariants_rejects_a_tagged_count_beyond_the_in_scope_count() {
-        let mut state = five_column_state(3);
-        state.counts.tagged_in_scope = 99;
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the star counts add up to the in-scope count")]
-    fn check_invariants_rejects_star_counts_that_do_not_add_up_to_the_in_scope_count() {
-        let mut state = five_column_state(3);
-        state.counts.by_stars[0] = 99;
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the label counts add up to the in-scope count")]
-    fn check_invariants_rejects_label_counts_that_do_not_add_up_to_the_in_scope_count() {
-        let mut state = five_column_state(3);
-        state.counts.by_label[0] = 99;
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "every saved filter has its own count")]
-    fn check_invariants_rejects_saved_filter_counts_out_of_step_with_the_saved_filters() {
-        let mut state = five_column_state(3);
-        state.settings.saved_filters.push(SavedFilter::from_filter(
-            "D5".to_owned(),
-            &Filter::default(),
-        ));
 
         state.check_invariants();
     }

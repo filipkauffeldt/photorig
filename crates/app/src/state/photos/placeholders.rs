@@ -31,20 +31,20 @@ impl Placeholders {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_withdrawn_count(withdrawn: usize) -> Self {
+    pub(super) fn with_withdrawn_count(withdrawn: usize) -> Self {
         Self {
             by_index: HashMap::new(),
             withdrawn,
         }
     }
 
-    pub(crate) fn entries(&self) -> impl Iterator<Item = (usize, Placeholder)> + '_ {
+    pub(super) fn entries(&self) -> impl Iterator<Item = (usize, Placeholder)> + '_ {
         self.by_index
             .iter()
             .map(|(&photo, &placeholder)| (photo, placeholder))
     }
 
-    pub(crate) fn set(&mut self, index: usize, placeholder: Placeholder) {
+    pub(super) fn set(&mut self, index: usize, placeholder: Placeholder) {
         let before = self.by_index.insert(index, placeholder);
         self.forget(before);
         if placeholder == Placeholder::Withdrawn {
@@ -52,7 +52,7 @@ impl Placeholders {
         }
     }
 
-    pub(crate) fn remove(&mut self, index: usize) {
+    pub(super) fn remove(&mut self, index: usize) {
         let before = self.by_index.remove(&index);
         self.forget(before);
     }

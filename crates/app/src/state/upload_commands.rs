@@ -224,7 +224,11 @@ impl State {
         let newly_tagged: Vec<usize> = targets
             .iter()
             .copied()
-            .filter(|&index| self.records.get(index).is_some_and(|record| record.tagged))
+            .filter(|&index| {
+                self.photos
+                    .record(index)
+                    .is_some_and(|record| record.tagged)
+            })
             .collect();
         if auto_send.is_empty() || newly_tagged.is_empty() {
             return;
@@ -273,7 +277,7 @@ impl State {
     }
 
     fn send_photo(&mut self, send: &PhotoSend) {
-        let Some(record) = self.records.get(send.photo).cloned() else {
+        let Some(record) = self.photos.record(send.photo).cloned() else {
             return;
         };
         let fields = self
@@ -284,8 +288,8 @@ impl State {
         let request = SendRequest {
             record: &record,
             fields: &fields,
-            orientation: self.orientation_of(send.photo),
-            crop: self.crops.get(&record.id).copied(),
+            orientation: self.photos.orientation_of(send.photo),
+            crop: self.photos.crop_of(send.photo),
             options: send.options,
             sequence: send.sequence,
             include_sidecar: send.include_sidecar,
@@ -385,11 +389,11 @@ impl State {
             .selected_indices()
             .into_iter()
             .filter_map(|photo| {
-                let record = self.records.get(photo)?;
+                let record = self.photos.record(photo)?;
                 Some(ExportEntry {
                     source: source_for_pair(record, pair_file),
                     record: record.clone(),
-                    orientation: self.orientation_of(photo),
+                    orientation: self.photos.orientation_of(photo),
                     rename: rename.clone(),
                     resize,
                 })

@@ -198,7 +198,7 @@ fn row_of_cells(state: &State, positions: std::ops::Range<usize>) -> El {
         .children(
             indices
                 .iter()
-                .filter_map(|&index| Some(cell(state, index, state.records.get(index)?, layout))),
+                .filter_map(|&index| Some(cell(state, index, state.photos.record(index)?, layout))),
         )
 }
 
@@ -209,7 +209,7 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
         .gap(size::CAPTION_GAP)
         .child(picture_frame(state, index, layout))
         .child(caption(state, index, record));
-    if state.placeholders.contains(index) {
+    if state.photos.placeholders().contains(index) {
         return cell;
     }
     cell.hover_group()
@@ -241,7 +241,7 @@ pub(super) fn selection_outline(state: &State, index: usize) -> Color {
 
 fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
     let frame = el().w_full().h(layout.frame_height);
-    let frame = match state.placeholders.contains(index) {
+    let frame = match state.photos.placeholders().contains(index) {
         true => frame
             .key(format!("placeholder{index}"))
             .fill(colors().raised)
@@ -256,7 +256,7 @@ fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
                 .child(placeholder())
                 .child(turned_picture(
                     &texture,
-                    state.turns_of(index),
+                    state.photos.turns_of(index),
                     layout.cell_width,
                     layout.frame_height,
                 ))
@@ -285,7 +285,7 @@ fn placeholder() -> El {
 }
 
 fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
-    let ink = if index == state.cursor && !state.placeholders.contains(index) {
+    let ink = if index == state.cursor && !state.photos.placeholders().contains(index) {
         colors().text
     } else {
         colors().dim
@@ -297,7 +297,7 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
         .center_y()
         .child(
             cut_name(
-                text(state.image_name(index))
+                text(state.photos.image_name(index))
                     .key(format!("name{index}"))
                     .grow(1.0),
                 NameKind::File,
@@ -307,7 +307,7 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
             .color(ink)
             .group_color(colors().text),
         );
-    match state.placeholders.get(index) {
+    match state.photos.placeholders().get(index) {
         Some(placeholder) => caption.child(
             text(placeholder_label(placeholder))
                 .font(type_::SMALL)

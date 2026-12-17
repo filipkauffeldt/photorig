@@ -51,7 +51,7 @@ fn text_value(text: &str) -> Option<TemplateValue> {
 }
 
 fn fields_of(app: &Harness, index: usize) -> photorig_core::MetadataFields {
-    let photo = app.state().records[index].id;
+    let photo = app.state().photos.records()[index].id;
     app.state().metadata.fields(photo).unwrap().clone()
 }
 
@@ -406,7 +406,7 @@ fn preview_expands_tokens_for_the_selected_photo() {
 
     app.click("editor-preview");
 
-    let name = app.state().image_name(app.state().cursor);
+    let name = app.state().photos.image_name(app.state().cursor);
     let stem = Path::new(&name).file_stem().unwrap().to_string_lossy();
     assert!(app.shows("preview-description"));
     assert!(app.shows_text(&format!("Shot as {stem}")));

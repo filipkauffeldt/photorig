@@ -45,16 +45,22 @@ fn write_with_crop(path: &Path, jpeg: &[u8], crop: Option<[f32; 4]>) {
 
 fn open_with_crops_read(folder: &TempDir, cropped: usize) -> Harness {
     let mut app = open(folder);
-    app.wait_until("the crops", |state| state.crops.len() == cropped);
+    app.wait_until("the crops", |state| crops_shown(state) == cropped);
     app.wait_for_the_decoded_thumbnails();
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
     app
 }
 
+fn crops_shown(state: &State) -> usize {
+    (0..state.photos.image_count())
+        .filter(|&index| state.photos.crop_of(index).is_some())
+        .count()
+}
+
 fn index_of(app: &Harness, name: &str) -> usize {
-    (0..app.state().records.len())
-        .find(|&index| app.state().image_name(index) == name)
+    (0..app.state().photos.image_count())
+        .find(|&index| app.state().photos.image_name(index) == name)
         .unwrap()
 }
 
@@ -154,13 +160,13 @@ fn the_outline_is_not_drawn_until_the_thumbnail_has_decoded() {
         state.loader.hold_thumbnail_decodes();
     });
     app.wait_until("the reloaded photos to offer their thumbnails", |state| {
-        (0..state.records.len()).all(|index| state.thumbnails.peek(index).is_some())
+        (0..state.photos.image_count()).all(|index| state.thumbnails.peek(index).is_some())
     });
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
 
     assert_eq!(index_of(&app, "b.jpg"), 0);
-    assert_eq!(app.state().crops.len(), 1);
+    assert_eq!(crops_shown(app.state()), 1);
     assert!(!app.shows("crop0"));
 
     app.runtime

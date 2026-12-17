@@ -180,7 +180,7 @@ fn search_narrows_by_file_name_and_escape_clears_it() {
     app.type_text("8339");
 
     assert_eq!(app.visible_names(), ["_DSC8339.NEF"]);
-    assert_eq!(app.state().records[0].rating.0, 0);
+    assert_eq!(app.state().photos.records()[0].rating.0, 0);
     app.press(Key::Escape);
     assert_eq!(app.state().order.len(), 40);
     assert!(!app.shows("search"));
@@ -279,13 +279,13 @@ fn plain_keys_type_into_the_search_field_and_return_hands_them_back() {
     app.click("nav-search");
 
     app.type_text("t");
-    assert!(!app.state().records[0].tagged);
+    assert!(!app.state().photos.records()[0].tagged);
     assert_eq!(app.state().search.edit.text, "t");
     app.key_with(Key::Backspace, rune::Mods::default());
     app.press(Key::Enter);
     app.type_text("t");
 
-    assert!(app.state().records[0].tagged);
+    assert!(app.state().photos.records()[0].tagged);
     assert_eq!(app.state().view_mode, ViewMode::Grid);
 }
 
@@ -316,7 +316,7 @@ fn sorts_by_capture_time_first_and_by_name_from_the_sort_menu() {
     let mut app = open(&folder);
 
     assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "a.jpg"]);
-    assert_eq!(app.state().image_name(app.state().cursor), "b.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "b.jpg");
     app.choose_sort("sort-filename");
 
     assert_eq!(app.visible_names(), ["a.jpg", "b.jpg", "c.jpg"]);
@@ -337,13 +337,15 @@ fn the_counts_follow_tagging_and_the_tags_found_on_disk() {
     photorig_meta::write_photo_metadata(&folder.path().join("a.jpg"), &tagged_on_disk).unwrap();
     let mut app = open(&folder);
 
-    app.wait_until("the tag on disk", |state| state.counts.tagged_in_scope == 1);
+    app.wait_until("the tag on disk", |state| {
+        state.photos.counts().tagged_in_scope == 1
+    });
     app.click("c1");
     app.type_text("t");
 
-    assert_eq!(app.state().counts.tagged, 2);
-    assert_eq!(app.state().counts.in_scope, 3);
-    assert_eq!(app.state().counts.by_camera["NIKON Z 6"], 2);
+    assert_eq!(app.state().photos.counts().tagged, 2);
+    assert_eq!(app.state().photos.counts().in_scope, 3);
+    assert_eq!(app.state().photos.counts().by_camera["NIKON Z 6"], 2);
     app.type_text("t");
-    assert_eq!(app.state().counts.tagged, 1);
+    assert_eq!(app.state().photos.counts().tagged, 1);
 }

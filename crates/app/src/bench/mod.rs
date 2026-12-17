@@ -69,14 +69,14 @@ fn fling(harness: &mut Harness, points: f32) -> Result<Frames, AppError> {
     let first_before = harness.state().grid.visible_positions.start;
     let frames = scroll_by(harness, points)?;
     let visible = &harness.state().grid.visible_positions;
-    if visible.start <= first_before && visible.end != harness.state().image_count() {
+    if visible.start <= first_before && visible.end != harness.state().photos.image_count() {
         return Err(AppError::GridDidNotScroll);
     }
     Ok(frames)
 }
 
 fn jump_around(harness: &mut Harness) -> Result<Frames, AppError> {
-    let image_count = harness.state().image_count();
+    let image_count = harness.state().photos.image_count();
     harness.run_paced(FRAMES_PER_SCENARIO, |harness, frame| {
         if frame % 12 == 0 {
             harness.jump_to((frame / 12 * 7919) % image_count);
@@ -97,7 +97,7 @@ fn report_sweep_of_every_row(harness: &mut Harness) -> Result<(), AppError> {
     harness.press(Key::Home);
     harness.render_frame()?;
     let mut frames = 0;
-    while harness.state().grid.visible_positions.end < harness.state().image_count()
+    while harness.state().grid.visible_positions.end < harness.state().photos.image_count()
         && frames < 20_000
     {
         harness.scroll_grid(row_height * 3.0);

@@ -21,7 +21,7 @@ fn start_remembering(recent_folders: &[&std::path::Path]) -> Harness {
 }
 
 fn assert_shows_an_empty_library(app: &Harness) {
-    assert_eq!(app.state().image_count(), 0);
+    assert_eq!(app.state().photos.image_count(), 0);
     assert!(app.state().library_is_empty());
     assert!(app.shows("open-folder-empty"));
     assert!(app.state().current_fields().is_none());
@@ -45,7 +45,7 @@ fn a_first_start_shows_an_empty_library_without_sample_content() {
 
     assert_shows_an_empty_library(&app);
     assert!(app.state().recent_folders.is_empty());
-    assert!(!app.state().shows_sample_content);
+    assert!(!app.state().photos.shows_sample_content());
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn every_action_is_harmless_with_no_folder_open() {
         });
         app.settle();
 
-        assert_eq!(app.state().image_count(), 0, "{name}");
+        assert_eq!(app.state().photos.image_count(), 0, "{name}");
     }
 }
 

@@ -13,7 +13,7 @@ fn command_o_asks_for_a_folder_and_opens_it() {
     app.command_key('o');
     app.answer_folder_dialog(Some(folder.path()), false);
 
-    assert_eq!(app.state().image_count(), 2);
+    assert_eq!(app.state().photos.image_count(), 2);
     assert!(!app.shows_text("NIKON D5"));
     assert!(app.saved_settings().contains("recent_folders"));
 }
@@ -25,11 +25,11 @@ fn a_recent_folder_opens_on_a_click() {
     let mut app = open(&first);
     app.click("open-folder");
     app.answer_folder_dialog(Some(second.path()), false);
-    assert_eq!(app.state().image_count(), 1);
+    assert_eq!(app.state().photos.image_count(), 1);
 
     app.click("folder1");
 
-    assert_eq!(app.state().image_count(), 2);
+    assert_eq!(app.state().photos.image_count(), 2);
     assert_eq!(
         app.state().folder.path,
         Some(crate::state::canonical(first.path()))
@@ -227,7 +227,7 @@ fn closing_folders_goes_back_through_them_in_the_order_they_were_opened() {
 
     app.command_key('w');
     assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[2])));
-    assert_eq!(app.state().image_count(), 2);
+    assert_eq!(app.state().photos.image_count(), 2);
     app.command_key('w');
 
     assert_eq!(open_folder_path(&app), Some(canonical_of(&folders[0])));
@@ -256,7 +256,7 @@ fn closing_every_folder_shows_an_empty_library_with_an_open_folder_button() {
     }
 
     assert!(app.state().library_is_empty());
-    assert_eq!(app.state().image_count(), 0);
+    assert_eq!(app.state().photos.image_count(), 0);
     assert!(app.state().recent_folders.is_empty());
     assert!(app.shows("open-folder-empty"));
     assert!(!app.shows_text("No images"));
@@ -280,7 +280,7 @@ fn the_open_folder_button_of_the_empty_library_asks_for_a_folder_and_opens_it() 
     app.click("open-folder-empty");
     app.answer_folder_dialog(Some(folder.path()), false);
 
-    assert_eq!(app.state().image_count(), 2);
+    assert_eq!(app.state().photos.image_count(), 2);
     assert!(!app.shows("open-folder-empty"));
     assert_eq!(app.recent_folder_names().len(), 1);
 }
@@ -317,7 +317,7 @@ fn a_raw_and_its_jpeg_open_as_one_cell_whatever_the_case_of_the_extension() {
 
         assert_eq!(app.visible_names(), ["ND5_0829.NEF"], "{jpeg_name}");
         assert_eq!(
-            app.state().records[0].companion,
+            app.state().photos.records()[0].companion,
             Some(canonical_of(&folder).join(jpeg_name)),
             "{jpeg_name}"
         );
@@ -337,7 +337,7 @@ fn marks_on_a_pair_go_to_its_one_cell_and_come_back_on_reopening() {
     assert!(!folder.path().join("ND5_0829.jpg.xmp").exists());
     let mut reopened = open(&folder);
     reopened.wait_until("the saved rating", |state| {
-        state.records[0].rating == photorig_core::Rating(3)
+        state.photos.records()[0].rating == photorig_core::Rating(3)
     });
     assert_eq!(reopened.visible_names(), ["ND5_0829.NEF"]);
 }
@@ -353,17 +353,17 @@ fn folder_of_raws_rated_in_camera(photos: &[(&str, u8)]) -> TempDir {
 }
 
 fn rating_shown_for(app: &Harness, name: &str) -> photorig_core::Rating {
-    let index = (0..app.state().records.len())
-        .find(|&index| app.state().image_name(index) == name)
+    let index = (0..app.state().photos.image_count())
+        .find(|&index| app.state().photos.image_name(index) == name)
         .unwrap_or_else(|| panic!("no photo {name}"));
-    app.state().records[index].rating
+    app.state().photos.records()[index].rating
 }
 
 fn wait_for_rating_shown_for(app: &mut Harness, name: &str, stars: u8) {
     app.wait_until("the rating to show", |state| {
-        (0..state.records.len()).any(|index| {
-            state.image_name(index) == name
-                && state.records[index].rating == photorig_core::Rating(stars)
+        (0..state.photos.image_count()).any(|index| {
+            state.photos.image_name(index) == name
+                && state.photos.records()[index].rating == photorig_core::Rating(stars)
         })
     });
 }

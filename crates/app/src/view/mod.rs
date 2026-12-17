@@ -87,7 +87,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
 }
 
 fn greyed_out_without_photos(control: El, state: &State) -> El {
-    match state.has_photos() {
+    match state.photos.has_photos() {
         true => control,
         false => control.inert().opacity(size::DISABLED),
     }

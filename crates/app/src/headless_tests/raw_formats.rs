@@ -102,7 +102,7 @@ fn a_folder_lists_sony_and_canon_raws_with_their_cameras() {
     let app = open(&folder);
 
     assert_eq!(app.visible_names(), ["DSC00001.ARW", "IMG_0002.CR2"]);
-    let cameras: Vec<Option<&str>> = (app.state().records.iter())
+    let cameras: Vec<Option<&str>> = (app.state().photos.records().iter())
         .map(|record| record.camera.model.as_deref())
         .collect();
     assert_eq!(cameras, [Some("ILCE-7M4"), Some("Canon EOS 5D Mark III")]);
@@ -116,7 +116,7 @@ fn an_arw_and_its_jpeg_open_as_one_photo() {
 
     assert_eq!(app.visible_names(), ["DSC00001.ARW"]);
     assert_eq!(
-        app.state().records[0].companion,
+        app.state().photos.records()[0].companion,
         Some(canonical(folder.path()).join("DSC00001.JPG"))
     );
 }
@@ -134,7 +134,7 @@ fn rating_an_arw_writes_a_sidecar_and_leaves_the_raw_untouched() {
     let raw_after = std::fs::read(folder.path().join("DSC00001.ARW")).unwrap();
     assert_eq!(raw_after, raw_before);
     let reopened = restart(app);
-    assert_eq!(reopened.state().records[0].rating, Rating(4));
+    assert_eq!(reopened.state().photos.records()[0].rating, Rating(4));
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn a_cr3_and_its_jpeg_open_as_one_photo_of_its_camera() {
     let app = open(&folder);
 
     assert_eq!(app.visible_names(), ["IMG_0001.CR3"]);
-    let record = &app.state().records[0];
+    let record = &app.state().photos.records()[0];
     assert_eq!(
         record.companion,
         Some(canonical(folder.path()).join("IMG_0001.JPG"))
@@ -185,7 +185,7 @@ fn rating_a_cr3_writes_a_sidecar_and_leaves_the_raw_untouched() {
     let raw_after = std::fs::read(folder.path().join("IMG_0001.CR3")).unwrap();
     assert_eq!(raw_after, raw_before);
     let reopened = restart(app);
-    assert_eq!(reopened.state().records[0].rating, Rating(5));
+    assert_eq!(reopened.state().photos.records()[0].rating, Rating(5));
 }
 
 #[test]

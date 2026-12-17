@@ -43,7 +43,7 @@ impl State {
         let Some(photo) = self.current_photo() else {
             return;
         };
-        if self.placeholders.contains(self.cursor) {
+        if self.photos.placeholders().contains(self.cursor) {
             return;
         }
         let request = self.histogram_request_of_cursor();
@@ -103,7 +103,7 @@ impl State {
         histogram: Box<Histogram>,
         kind: PictureKind,
     ) {
-        let Some(photo) = self.records.get(index).map(|record| record.id) else {
+        let Some(photo) = self.photos.record(index).map(|record| record.id) else {
             return;
         };
         let arrived = KeptHistogram {
@@ -161,7 +161,7 @@ mod tests {
 
         state.keep_histogram(0, grey_histogram(16, 20), PictureKind::GridThumbnail);
 
-        let photo = state.records[0].id;
+        let photo = state.photos.records()[0].id;
         assert_eq!(state.histogram_of(photo), Some(&*from_the_screen));
     }
 
@@ -173,7 +173,7 @@ mod tests {
 
         state.keep_histogram(0, from_the_screen.clone(), PictureKind::LoupeScreen);
 
-        let photo = state.records[0].id;
+        let photo = state.photos.records()[0].id;
         assert_eq!(state.histogram_of(photo), Some(&*from_the_screen));
     }
 }

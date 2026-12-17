@@ -173,7 +173,7 @@ fn nothing_moves_when_the_first_folder_is_opened() {
 
     app.runtime
         .update(|state, transaction| state.open_folder(folder.path(), transaction));
-    app.wait_until("the photo", |state| state.photo_count() == 1);
+    app.wait_until("the photo", |state| state.photos.photo_count() == 1);
 
     assert_eq!(rects(&app), before);
     assert_eq!(opacities(&app), all_at(1.0));

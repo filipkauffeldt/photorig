@@ -7,7 +7,7 @@ use crate::zoom_geometry::picture_origin;
 impl State {
     pub(super) fn zoomed_detail_of(&self, index: usize) -> Option<ZoomedDetail> {
         let image = self.loupe.images.get(&index)?;
-        let quarters = self.turns_of(index).clockwise_quarters();
+        let quarters = self.photos.turns_of(index).clockwise_quarters();
         Some(ZoomedDetail {
             shown: image.detail?.shown(quarters),
             texture: image.textures.full.clone(),
@@ -37,7 +37,7 @@ impl State {
     fn detail_to_hold(&self, position: usize, frame: &ZoomFrame) -> Option<Region> {
         let level = self.zoomed_level()?;
         let spot = self.frame_spots().get(position).copied()?;
-        let quarters = self.turns_of(frame.index).clockwise_quarters();
+        let quarters = self.photos.turns_of(frame.index).clockwise_quarters();
         let shown = match frame.picture_at_actual_size {
             Some(picture) => {
                 let size = scaled(picture, level);
