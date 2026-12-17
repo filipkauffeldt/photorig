@@ -828,20 +828,22 @@ fn show_template_editor(state: &mut State) {
         None,
     ));
     state.edit_template(EditorStep::New, &mut Tx::default());
-    state.template_editor.show_as_read_from(
-        &match_day_template(),
-        "/home/alex/templates/match-day.xmp".into(),
-    );
-    state.template_editor.choices = [
-        "/home/alex/templates/match-day.xmp",
-        "/home/alex/templates/training.xmp",
-        "/home/alex/templates/portrait-studio.toml",
-    ]
-    .map(|path| TemplateChoice {
-        path: path.into(),
-        source: TemplateSource::Saved,
-    })
-    .into();
+    if let Some(editor) = state.template_editor_mut() {
+        editor.show_as_read_from(
+            &match_day_template(),
+            "/home/alex/templates/match-day.xmp".into(),
+        );
+        editor.choices = [
+            "/home/alex/templates/match-day.xmp",
+            "/home/alex/templates/training.xmp",
+            "/home/alex/templates/portrait-studio.toml",
+        ]
+        .map(|path| TemplateChoice {
+            path: path.into(),
+            source: TemplateSource::Saved,
+        })
+        .into();
+    }
     state.toggle_template_preview();
 }
 

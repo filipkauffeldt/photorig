@@ -25,7 +25,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         | Overlay::CopyFields
         | Overlay::Filters
         | Overlay::TemplatePicker => dispatch_to_small_dialog(state, event),
-        Overlay::TemplateEditor => dispatch_to_template_editor(state, event, transaction),
+        Overlay::TemplateEditor(_) => dispatch_to_template_editor(state, event, transaction),
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::ConfirmCloseAll => dispatch_to_close_all_confirmation(state, event, transaction),
         Overlay::Rename(_) => dispatch_to_rename(state, event, transaction),
@@ -182,7 +182,9 @@ fn dispatch_to_small_dialog(state: &mut State, event: &KeyEvent) -> bool {
 }
 
 fn dispatch_to_template_editor(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
-    let editor = &state.template_editor;
+    let Overlay::TemplateEditor(editor) = &state.overlay else {
+        return false;
+    };
     if event.key != Key::Escape || editor.open_mode_menu.is_some() {
         return false;
     }

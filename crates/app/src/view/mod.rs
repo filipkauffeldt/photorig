@@ -137,7 +137,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::UploadDialog(dialog) => upload_dialog::upload_dialog(state, dialog, popups),
         Overlay::Export(dialog) => export::export_dialog(dialog),
         Overlay::TemplatePicker => template_picker::template_dialog(state),
-        Overlay::TemplateEditor => template_editor::editor_dialog(state, popups),
+        Overlay::TemplateEditor(editor) => template_editor::editor_dialog(state, editor, popups),
         Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),
         Overlay::UpdateQuestion => update_question::update_question(),
         Overlay::ReleaseNotes => release_notes::release_notes_sheet(state),
@@ -153,7 +153,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
 
 fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
     match &state.overlay {
-        Overlay::TemplateEditor => state.close_template_editor_asking_about_changes(transaction),
+        Overlay::TemplateEditor(_) => state.close_template_editor_asking_about_changes(transaction),
         _ => state.close_overlay(),
     }
 }

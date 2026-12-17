@@ -28,18 +28,18 @@ pub(crate) enum UnsavedAnswer {
     Cancel,
 }
 
+#[derive(Clone)]
 pub(crate) struct OpenedFile {
     pub(crate) path: PathBuf,
     original_xmp: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TemplateEditor {
     pub(crate) draft: TemplateDraft,
     saved: MetadataTemplate,
     pub(crate) file: Option<OpenedFile>,
     pub(crate) tab: EditorTab,
-    pub(crate) preview: bool,
     pub(crate) asking: Option<EditorStep>,
     pub(crate) open_mode_menu: Option<Field>,
     pub(crate) choices: Vec<TemplateChoice>,
@@ -84,14 +84,17 @@ impl TemplateEditor {
 impl State {
     pub(crate) fn edit_template(&mut self, step: EditorStep, transaction: &mut Tx) {
         if let EditorStep::Open(path) = &step
-            && !self.template_editor.edits(path)
+            && !self
+                .edited_template()
+                .is_some_and(|editor| editor.edits(path))
             && self.read_template_or_report(path).is_none()
         {
             return;
         }
         self.show_template_editor();
-        let resumes_the_draft = matches!(&step, EditorStep::Open(path)
-            if self.template_editor.edits(path) && self.template_editor.is_dirty());
+        let resumes_the_draft = self
+            .editor_showing_the_file_of(&step)
+            .is_some_and(TemplateEditor::is_dirty);
         if !resumes_the_draft {
             self.take_editor_step(step, transaction);
         }
@@ -109,19 +112,60 @@ impl State {
         self.commit_open_field();
         self.reload_code_tables();
         self.open_metadata(self.cursor);
-        self.template_editor.tab = EditorTab::default();
-        self.template_editor.asking = None;
-        let opens_over_settings = matches!(self.overlay, Overlay::Settings);
-        match opens_over_settings {
-            true => self.open_dialog_over(Overlay::TemplateEditor),
-            false => self.overlay = Overlay::TemplateEditor,
+        match self.template_editor().is_some() {
+            true => self.close_the_dialogs_above_the_template_editor(),
+            false => self.open_the_template_editor_dialog(),
+        }
+        if let Some(editor) = self.template_editor_mut() {
+            editor.tab = EditorTab::default();
+            editor.asking = None;
         }
         self.list_templates_in_the_editor();
     }
 
+    fn close_the_dialogs_above_the_template_editor(&mut self) {
+        while !matches!(self.overlay, Overlay::TemplateEditor(_) | Overlay::None) {
+            self.close_the_top_dialog();
+        }
+    }
+
+    fn open_the_template_editor_dialog(&mut self) {
+        let editor = self.unsaved_template_edit.take().unwrap_or_default();
+        let dialog = Overlay::TemplateEditor(editor);
+        match matches!(self.overlay, Overlay::Settings) {
+            true => self.open_dialog_over(dialog),
+            false => self.overlay = dialog,
+        }
+    }
+
+    pub(super) fn set_aside_an_unsaved_template_edit(&mut self, closed: Overlay) {
+        let Overlay::TemplateEditor(mut editor) = closed else {
+            return;
+        };
+        editor.draft.add_all_typed_items();
+        if editor.is_dirty() {
+            self.unsaved_template_edit = Some(editor);
+        }
+    }
+
+    fn edited_template(&self) -> Option<&TemplateEditor> {
+        self.template_editor()
+            .or(self.unsaved_template_edit.as_deref())
+    }
+
+    fn edited_template_mut(&mut self) -> Option<&mut TemplateEditor> {
+        match self.template_editor().is_some() {
+            true => self.template_editor_mut(),
+            false => self.unsaved_template_edit.as_deref_mut(),
+        }
+    }
+
     fn list_templates_in_the_editor(&mut self) {
         let mut choices = self.templates_to_choose_from();
-        if let Some(file) = &self.template_editor.file
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        if let Some(file) = &editor.file
             && !choices.iter().any(|choice| choice.path == file.path)
         {
             choices.push(TemplateChoice {
@@ -129,11 +173,14 @@ impl State {
                 source: TemplateSource::Recent,
             });
         }
-        self.template_editor.choices = choices;
+        editor.choices = choices;
     }
 
     pub(crate) fn forget_template(&mut self, path: &Path) {
-        if self.template_editor.edits(path) {
+        if self
+            .edited_template()
+            .is_some_and(|editor| editor.edits(path))
+        {
             return;
         }
         self.settings.forget_template(path);
@@ -142,11 +189,16 @@ impl State {
     }
 
     pub(crate) fn switch_to_template(&mut self, step: EditorStep, transaction: &mut Tx) {
-        let is_already_shown = matches!(&step, EditorStep::Open(path)
-            if self.template_editor.edits(path));
-        if !is_already_shown {
+        if self.editor_showing_the_file_of(&step).is_none() {
             self.take_editor_step(step, transaction);
         }
+    }
+
+    fn editor_showing_the_file_of(&self, step: &EditorStep) -> Option<&TemplateEditor> {
+        let EditorStep::Open(path) = step else {
+            return None;
+        };
+        self.template_editor().filter(|editor| editor.edits(path))
     }
 
     pub(crate) fn close_template_editor_asking_about_changes(&mut self, transaction: &mut Tx) {
@@ -154,12 +206,15 @@ impl State {
     }
 
     fn take_editor_step(&mut self, step: EditorStep, transaction: &mut Tx) {
-        self.template_editor.draft.add_all_typed_items();
-        self.template_editor.open_mode_menu = None;
-        match self.template_editor.is_dirty() {
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        editor.draft.add_all_typed_items();
+        editor.open_mode_menu = None;
+        match editor.is_dirty() {
             true => {
                 transaction.blur();
-                self.template_editor.asking = Some(step);
+                editor.asking = Some(step);
             }
             false => self.perform_editor_step(step, transaction),
         }
@@ -168,9 +223,7 @@ impl State {
     fn perform_editor_step(&mut self, step: EditorStep, transaction: &mut Tx) {
         match step {
             EditorStep::Open(path) => self.load_into_editor(&path),
-            EditorStep::New => self
-                .template_editor
-                .show(&MetadataTemplate::default(), None),
+            EditorStep::New => self.load_a_new_template_into_editor(),
             EditorStep::Close => self.leave_template_editor(),
             EditorStep::Quit => {
                 self.leave_template_editor();
@@ -181,13 +234,21 @@ impl State {
         }
     }
 
+    fn load_a_new_template_into_editor(&mut self) {
+        if let Some(editor) = self.template_editor_mut() {
+            editor.show(&MetadataTemplate::default(), None);
+        }
+    }
+
     fn load_into_editor(&mut self, path: &Path) {
         if let Some((template, original_xmp)) = self.read_template_or_report(path) {
             let file = OpenedFile {
                 path: path.to_owned(),
                 original_xmp,
             };
-            self.template_editor.show(&template, Some(file));
+            if let Some(editor) = self.template_editor_mut() {
+                editor.show(&template, Some(file));
+            }
             self.list_templates_in_the_editor();
         }
     }
@@ -206,51 +267,70 @@ impl State {
     }
 
     pub(crate) fn ask_about_unsaved_template_before_closing(&mut self) -> bool {
-        self.template_editor.draft.add_all_typed_items();
-        if !self.template_editor.is_dirty() {
+        let Some(editor) = self.edited_template_mut() else {
+            return false;
+        };
+        editor.draft.add_all_typed_items();
+        if !editor.is_dirty() {
             return false;
         }
-        if !matches!(self.overlay, Overlay::TemplateEditor) {
+        if !matches!(self.overlay, Overlay::TemplateEditor(_)) {
             self.show_template_editor();
         }
-        self.template_editor.asking = Some(EditorStep::Quit);
+        if let Some(editor) = self.template_editor_mut() {
+            editor.asking = Some(EditorStep::Quit);
+        }
         true
     }
 
     pub(crate) fn answer_unsaved_prompt(&mut self, answer: UnsavedAnswer, transaction: &mut Tx) {
-        let Some(step) = self.template_editor.asking.take() else {
+        let asked = self
+            .template_editor_mut()
+            .and_then(|editor| editor.asking.take());
+        let Some(step) = asked else {
             return;
         };
         match answer {
             UnsavedAnswer::Save => self.save_template_edits(Some(step), transaction),
             UnsavedAnswer::Discard => {
-                self.template_editor.discard_changes();
+                self.discard_template_edits();
                 self.perform_editor_step(step, transaction);
             }
             UnsavedAnswer::Cancel => {}
         }
     }
 
+    fn discard_template_edits(&mut self) {
+        if let Some(editor) = self.template_editor_mut() {
+            editor.discard_changes();
+        }
+    }
+
     pub(crate) fn save_template_edits(&mut self, then: Option<EditorStep>, transaction: &mut Tx) {
-        self.template_editor.draft.add_all_typed_items();
-        match &self.template_editor.file {
-            Some(file) => {
-                let path = file.path.clone();
-                self.write_edited_template(&path, then, transaction);
-            }
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        editor.draft.add_all_typed_items();
+        let edited = editor.clone();
+        match &edited.file {
+            Some(file) => self.write_edited_template(&file.path, &edited, then, transaction),
             None => self.save_template_as(then, transaction),
         }
     }
 
     pub(crate) fn save_template_as(&mut self, then: Option<EditorStep>, transaction: &mut Tx) {
-        self.template_editor.draft.add_all_typed_items();
-        let options = self.save_dialog_options();
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        editor.draft.add_all_typed_items();
+        let edited_when_asked = editor.clone();
+        let options = self.save_dialog_options(&edited_when_asked);
         transaction.save_file(options, move |state: &mut State, chosen, transaction| {
             transaction.instant();
             match chosen {
                 Ok(Some(chosen)) => {
                     state.remember_dialog_place(DialogPlace::SetupFiles, &chosen);
-                    state.write_to_chosen_path(&chosen, then, transaction);
+                    state.write_to_chosen_path(&chosen, edited_when_asked, then, transaction);
                 }
                 Ok(None) => {}
                 Err(error) => state.report_problem("File dialog failed", &error),
@@ -258,8 +338,8 @@ impl State {
         });
     }
 
-    fn save_dialog_options(&self) -> FileDialogOptions {
-        let opened = self.template_editor.file.as_ref();
+    fn save_dialog_options(&self, editor: &TemplateEditor) -> FileDialogOptions {
+        let opened = editor.file.as_ref();
         let directory = opened
             .and_then(|file| file.path.parent().map(Path::to_owned))
             .or_else(|| self.remembered_dialog_folder(DialogPlace::SetupFiles))
@@ -280,6 +360,7 @@ impl State {
     fn write_to_chosen_path(
         &mut self,
         chosen: &Path,
+        edited_when_asked: TemplateEditor,
         then: Option<EditorStep>,
         transaction: &mut Tx,
     ) {
@@ -292,16 +373,17 @@ impl State {
             self.report_problem("Template not saved", &taken);
             return;
         }
-        self.write_edited_template(&path, then, transaction);
+        let edited = self.edited_template().cloned().unwrap_or(edited_when_asked);
+        self.write_edited_template(&path, &edited, then, transaction);
     }
 
     fn write_edited_template(
         &mut self,
         path: &Path,
+        editor: &TemplateEditor,
         then: Option<EditorStep>,
         transaction: &mut Tx,
     ) {
-        let editor = &self.template_editor;
         let mut template = editor.draft.template();
         if !editor.edits(path) && editor.file.is_some() {
             template.name = None;
@@ -325,7 +407,9 @@ impl State {
     }
 
     fn keep_as_saved(&mut self, path: &Path, template: MetadataTemplate, written: String) {
-        let editor = &mut self.template_editor;
+        let Some(editor) = self.edited_template_mut() else {
+            return;
+        };
         editor.draft.name = template.name.clone();
         editor.saved = template;
         editor.file = Some(OpenedFile {
@@ -345,7 +429,7 @@ impl State {
 
     pub(crate) fn revert_template_edits(&mut self, transaction: &mut Tx) {
         transaction.blur();
-        self.template_editor.discard_changes();
+        self.discard_template_edits();
     }
 
     pub(crate) fn fill_editor_from_photo(&mut self, transaction: &mut Tx) {
@@ -357,31 +441,40 @@ impl State {
         else {
             return;
         };
-        self.template_editor.draft.fill_from(fields, marks);
+        let fields = fields.clone();
+        if let Some(editor) = self.template_editor_mut() {
+            editor.draft.fill_from(&fields, marks);
+        }
     }
 
     pub(crate) fn apply_edited_template(&mut self) {
-        self.template_editor.draft.add_all_typed_items();
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        editor.draft.add_all_typed_items();
+        let template = editor.draft.template();
         self.reload_code_tables();
-        let template = self.template_editor.draft.template();
         self.close_overlay();
         self.apply_to_the_selection(&template);
     }
 
     pub(crate) fn show_editor_tab(&mut self, tab: EditorTab) {
-        self.template_editor.draft.add_all_typed_items();
-        self.template_editor.tab = tab;
-        self.template_editor.open_mode_menu = None;
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        editor.draft.add_all_typed_items();
+        editor.tab = tab;
+        editor.open_mode_menu = None;
     }
 
     pub(crate) fn toggle_template_preview(&mut self) {
         self.reload_code_tables();
         self.open_metadata(self.cursor);
-        self.template_editor.preview = !self.template_editor.preview;
+        self.previews_the_template = !self.previews_the_template;
     }
 
     pub(crate) fn preview_context(&self) -> Option<ExpansionContext> {
-        if !self.template_editor.preview {
+        if !self.previews_the_template {
             return None;
         }
         let record = self.records.get(self.cursor)?;
@@ -393,7 +486,7 @@ impl State {
         field: Field,
         context: &ExpansionContext,
     ) -> Option<String> {
-        let row = self.template_editor.draft.row(field);
+        let row = self.template_editor()?.draft.row(field);
         let values = row.values(field);
         let delimiter = self.codes.set().delimiter();
         let has_tokens = values
@@ -410,29 +503,47 @@ impl State {
         })
     }
 
+    pub(crate) fn template_draft_mut(&mut self) -> Option<&mut TemplateDraft> {
+        self.template_editor_mut().map(|editor| &mut editor.draft)
+    }
+
     pub(crate) fn toggle_template_field(&mut self, field: Field) {
-        let row = self.template_editor.draft.row_mut(field);
+        let Some(draft) = self.template_draft_mut() else {
+            return;
+        };
+        let row = draft.row_mut(field);
         row.included = !row.included;
     }
 
     pub(crate) fn toggle_template_mode_menu(&mut self, field: Field) {
-        let menu = &mut self.template_editor.open_mode_menu;
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        let menu = &mut editor.open_mode_menu;
         *menu = (*menu != Some(field)).then_some(field);
     }
 
     pub(crate) fn close_template_mode_menu(&mut self) {
-        self.template_editor.open_mode_menu = None;
+        if let Some(editor) = self.template_editor_mut() {
+            editor.open_mode_menu = None;
+        }
     }
 
     pub(crate) fn set_template_field_mode(&mut self, field: Field, mode: FieldMode) {
-        let row = self.template_editor.draft.row_mut(field);
+        let Some(editor) = self.template_editor_mut() else {
+            return;
+        };
+        let row = editor.draft.row_mut(field);
         row.mode = mode;
         row.included = true;
-        self.template_editor.open_mode_menu = None;
+        editor.open_mode_menu = None;
     }
 
     pub(crate) fn template_field_typed(&mut self, field: Field) {
-        let row = self.template_editor.draft.row_mut(field);
+        let Some(draft) = self.template_draft_mut() else {
+            return;
+        };
+        let row = draft.row_mut(field);
         row.included = true;
         if field.takes_a_list() && row.input.text.contains(',') {
             row.add_typed_items();
@@ -442,7 +553,10 @@ impl State {
     pub(crate) fn template_field_key(&mut self, field: Field, event: &KeyEvent) -> bool {
         let mods = event.mods;
         let unmodified = !(mods.shift || mods.cmd || mods.alt || mods.ctrl);
-        let row = self.template_editor.draft.row_mut(field);
+        let Some(draft) = self.template_draft_mut() else {
+            return false;
+        };
+        let row = draft.row_mut(field);
         match event.key {
             Key::Enter if unmodified && field.takes_a_list() => {
                 row.add_typed_items();
@@ -462,20 +576,23 @@ impl State {
     }
 
     pub(crate) fn leave_template_field(&mut self, field: Field) {
-        if field.takes_a_list() {
-            self.template_editor.draft.row_mut(field).add_typed_items();
+        if field.takes_a_list()
+            && let Some(draft) = self.template_draft_mut()
+        {
+            draft.row_mut(field).add_typed_items();
         }
     }
 
     pub(crate) fn remove_template_item(&mut self, field: Field, position: usize) {
-        self.template_editor
-            .draft
-            .row_mut(field)
-            .remove_item(position);
+        if let Some(draft) = self.template_draft_mut() {
+            draft.row_mut(field).remove_item(position);
+        }
     }
 
     pub(crate) fn toggle_template_rating(&mut self) {
-        let draft = &mut self.template_editor.draft;
+        let Some(draft) = self.template_draft_mut() else {
+            return;
+        };
         draft.rating = match draft.rating {
             Some(_) => None,
             None => Some(0),
@@ -483,11 +600,15 @@ impl State {
     }
 
     pub(crate) fn set_template_rating(&mut self, rating: u8) {
-        self.template_editor.draft.rating = Some(rating);
+        if let Some(draft) = self.template_draft_mut() {
+            draft.rating = Some(rating);
+        }
     }
 
     pub(crate) fn choose_template_label(&mut self, label: ColorLabel) {
-        let draft = &mut self.template_editor.draft;
+        let Some(draft) = self.template_draft_mut() else {
+            return;
+        };
         draft.label = match draft.label == Some(TemplateLabel::Color(label)) {
             true => Some(TemplateLabel::Cleared),
             false => Some(TemplateLabel::Color(label)),
@@ -495,15 +616,21 @@ impl State {
     }
 
     pub(crate) fn clear_template_label(&mut self) {
-        self.template_editor.draft.label = Some(TemplateLabel::Cleared);
+        if let Some(draft) = self.template_draft_mut() {
+            draft.label = Some(TemplateLabel::Cleared);
+        }
     }
 
     pub(crate) fn set_template_tag(&mut self, tagged: bool) {
-        self.template_editor.draft.tagged = Some(tagged);
+        if let Some(draft) = self.template_draft_mut() {
+            draft.tagged = Some(tagged);
+        }
     }
 
     pub(crate) fn toggle_template_label(&mut self) {
-        let draft = &mut self.template_editor.draft;
+        let Some(draft) = self.template_draft_mut() else {
+            return;
+        };
         draft.label = match draft.label {
             Some(_) => None,
             None => Some(TemplateLabel::Cleared),
@@ -511,7 +638,9 @@ impl State {
     }
 
     pub(crate) fn toggle_template_tag(&mut self) {
-        let draft = &mut self.template_editor.draft;
+        let Some(draft) = self.template_draft_mut() else {
+            return;
+        };
         draft.tagged = match draft.tagged {
             Some(_) => None,
             None => Some(true),

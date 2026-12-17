@@ -10,6 +10,7 @@ use super::find_replace::FindReplace;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
+use super::template_editor::TemplateEditor;
 use super::{SavedFilterEditor, State, SwitcherCard};
 use crate::chords::chord_from_event;
 use crate::problem::Problem;
@@ -37,7 +38,7 @@ pub(crate) enum Overlay {
     CopyFields,
     Filters,
     TemplatePicker,
-    TemplateEditor,
+    TemplateEditor(Box<TemplateEditor>),
     FolderSwitcher,
     UpdateQuestion,
     ReleaseNotes,
@@ -54,6 +55,20 @@ impl Overlay {
     fn upload_dialog_mut(&mut self) -> Option<&mut UploadDialog> {
         match self {
             Overlay::UploadDialog(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn template_editor(&self) -> Option<&TemplateEditor> {
+        match self {
+            Overlay::TemplateEditor(editor) => Some(editor),
+            _ => None,
+        }
+    }
+
+    fn template_editor_mut(&mut self) -> Option<&mut TemplateEditor> {
+        match self {
+            Overlay::TemplateEditor(editor) => Some(editor),
             _ => None,
         }
     }
@@ -370,6 +385,7 @@ impl Default for ExportDialog {
 
 impl State {
     pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
+        self.close_every_dialog();
         self.overlay = Overlay::Settings;
         self.reset_ingest_form();
         self.settings_window = SettingsWindow {
@@ -400,6 +416,14 @@ impl State {
 
     pub(crate) fn upload_dialog_mut(&mut self) -> Option<&mut UploadDialog> {
         self.find_in_the_stack_mut(Overlay::upload_dialog_mut)
+    }
+
+    pub(crate) fn template_editor(&self) -> Option<&TemplateEditor> {
+        self.find_in_the_stack(Overlay::template_editor)
+    }
+
+    pub(crate) fn template_editor_mut(&mut self) -> Option<&mut TemplateEditor> {
+        self.find_in_the_stack_mut(Overlay::template_editor_mut)
     }
 
     pub(crate) fn toggle_upload_destination_menu(&mut self) {
@@ -482,12 +506,16 @@ impl State {
     }
 
     pub(crate) fn close_the_top_dialog(&mut self) {
-        self.overlay = self.beneath.pop().unwrap_or(Overlay::None);
+        let uncovered = self.beneath.pop().unwrap_or(Overlay::None);
+        let closed = std::mem::replace(&mut self.overlay, uncovered);
+        self.set_aside_an_unsaved_template_edit(closed);
     }
 
     pub(crate) fn close_every_dialog(&mut self) {
-        self.beneath.clear();
-        self.overlay = Overlay::None;
+        let top = std::mem::take(&mut self.overlay);
+        for closed in std::mem::take(&mut self.beneath).into_iter().chain([top]) {
+            self.set_aside_an_unsaved_template_edit(closed);
+        }
     }
 
     fn find_in_the_stack<Window>(

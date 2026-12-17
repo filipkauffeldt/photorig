@@ -5,10 +5,10 @@ use rune_kit::{Checkbox, SegmentedControl};
 use super::super::marks::{LABELS, mark_button};
 use super::editor_row;
 use crate::state::State;
+use crate::template_draft::TemplateDraft;
 use crate::theme::{self, colors, kit, size, space, type_};
 
-pub(super) fn mark_rows(state: &State) -> [El; 3] {
-    let draft = &state.template_editor.draft;
+pub(super) fn mark_rows(draft: &TemplateDraft) -> [El; 3] {
     [
         mark_row(
             "rating",

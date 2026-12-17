@@ -1,32 +1,38 @@
 use photorig_meta::{ExpansionContext, FieldMode};
-use rune::{El, KeyEvent, Tx, col, edit_access, row, text};
+use rune::{El, KeyEvent, Tx, col, edit_access_opt, row, text};
 use rune_kit::{Checkbox, Select, TextArea, TextInput};
 
 use super::editor_row;
 use super::tokens::token_underlines;
 use crate::metadata::{Field, field_label, field_slug, is_multiline};
-use crate::state::State;
+use crate::state::{State, TemplateEditor};
 use crate::template_draft::DraftRow;
 use crate::theme::{colors, field_kit, kit, quiet_kit, size, space, type_};
 use crate::view::chips::{chip_row, removable_chip};
 
 const NOTHING_TO_SHOW: &str = "—";
 
-pub(super) fn field_rows(state: &State, fields: &[Field], popups: &mut Vec<El>) -> Vec<El> {
+pub(super) fn field_rows(
+    state: &State,
+    editor: &TemplateEditor,
+    fields: &[Field],
+    popups: &mut Vec<El>,
+) -> Vec<El> {
     let context = state.preview_context();
     fields
         .iter()
-        .map(|&field| field_row(state, field, context.as_ref(), popups))
+        .map(|&field| field_row(state, editor, field, context.as_ref(), popups))
         .collect()
 }
 
 fn field_row(
     state: &State,
+    editor: &TemplateEditor,
     field: Field,
     context: Option<&ExpansionContext>,
     popups: &mut Vec<El>,
 ) -> El {
-    let row = state.template_editor.draft.row(field);
+    let row = editor.draft.row(field);
     let included = Checkbox::new(row.included)
         .label(format!("Include {}", row_label(field)))
         .hide_label()
@@ -44,7 +50,7 @@ fn field_row(
         .gap(space::XXS)
         .child(value_box(state, field, row))
         .children(preview.map(|expanded| preview_line(field, expanded)));
-    let mode = mode_select(state, field, row, popups);
+    let mode = mode_select(editor, field, row, popups);
     editor_row(included, row_label(field), !row.included, value, Some(mode))
         .key(format!("template-row-{}", field_slug(field)))
 }
@@ -115,8 +121,10 @@ fn single_line_input(state: &State, field: Field, row: &DraftRow) -> El {
         .label(row_label(field))
         .spans(token_underlines(state, &row.input.text))
         .reveal_caret_on_focus(true)
-        .on_edit(edit_access(move |state: &mut State| {
-            &mut state.template_editor.draft.row_mut(field).input
+        .on_edit_opt(edit_access_opt(move |state: &mut State| {
+            state
+                .template_draft_mut()
+                .map(|draft| &mut draft.row_mut(field).input)
         }))
         .on_key(
             move |state: &mut State, event: &KeyEvent, transaction: &mut Tx| {
@@ -148,8 +156,10 @@ fn multi_line_input(state: &State, field: Field, row: &DraftRow) -> El {
         .label(row_label(field))
         .spans(token_underlines(state, &row.input.text))
         .reveal_caret_on_focus(true)
-        .on_edit(edit_access(move |state: &mut State| {
-            &mut state.template_editor.draft.row_mut(field).input
+        .on_edit_opt(edit_access_opt(move |state: &mut State| {
+            state
+                .template_draft_mut()
+                .map(|draft| &mut draft.row_mut(field).input)
         }))
         .on_key(
             move |state: &mut State, event: &KeyEvent, transaction: &mut Tx| {
@@ -197,7 +207,7 @@ fn modes_offered(field: Field, current: FieldMode) -> Vec<FieldMode> {
         .collect()
 }
 
-fn mode_select(state: &State, field: Field, row: &DraftRow, popups: &mut Vec<El>) -> El {
+fn mode_select(editor: &TemplateEditor, field: Field, row: &DraftRow, popups: &mut Vec<El>) -> El {
     let labels: Vec<&str> = modes_offered(field, row.mode)
         .into_iter()
         .map(mode_label)
@@ -205,7 +215,7 @@ fn mode_select(state: &State, field: Field, row: &DraftRow, popups: &mut Vec<El>
     let select = Select::new(format!("mode-{}", field_slug(field)), &labels)
         .current(Some(mode_label(row.mode)))
         .label(format!("Mode for {}", row_label(field)))
-        .open(state.template_editor.open_mode_menu == Some(field))
+        .open(editor.open_mode_menu == Some(field))
         .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.toggle_template_mode_menu(field);

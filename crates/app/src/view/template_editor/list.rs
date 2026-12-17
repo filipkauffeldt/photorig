@@ -2,12 +2,11 @@ use std::path::Path;
 
 use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 
-use crate::state::{EditorStep, State, TemplateChoice};
+use crate::state::{EditorStep, State, TemplateChoice, TemplateEditor};
 use crate::template_name::template_name;
 use crate::theme::{colors, size, space, type_};
 
-pub(super) fn template_list(state: &State) -> El {
-    let editor = &state.template_editor;
+pub(super) fn template_list(editor: &TemplateEditor) -> El {
     let new_template = entry(
         "editor-new".to_owned(),
         editor.file.is_none(),
@@ -22,7 +21,7 @@ pub(super) fn template_list(state: &State) -> El {
         .choices
         .iter()
         .enumerate()
-        .map(|(position, choice)| template_entry(state, position, choice));
+        .map(|(position, choice)| template_entry(editor, position, choice));
     let entries = col()
         .key("editor-templates")
         .w_full()
@@ -69,8 +68,8 @@ fn title_row() -> El {
         .child(add)
 }
 
-fn template_entry(state: &State, position: usize, choice: &TemplateChoice) -> El {
-    let selected = state.template_editor.edits(&choice.path);
+fn template_entry(editor: &TemplateEditor, position: usize, choice: &TemplateChoice) -> El {
+    let selected = editor.edits(&choice.path);
     let ink = match selected {
         true => colors().text,
         false => colors().muted,

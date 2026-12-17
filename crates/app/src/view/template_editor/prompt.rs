@@ -1,11 +1,11 @@
 use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant};
 
-use crate::state::{State, UnsavedAnswer};
+use crate::state::{State, TemplateEditor, UnsavedAnswer};
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn unsaved_changes_prompt(state: &State) -> Option<El> {
-    state.template_editor.asking.as_ref()?;
+pub(super) fn unsaved_changes_prompt(editor: &TemplateEditor) -> Option<El> {
+    editor.asking.as_ref()?;
     let buttons = row()
         .w_full()
         .gap(space::M)
@@ -43,7 +43,7 @@ pub(super) fn unsaved_changes_prompt(state: &State) -> Option<El> {
                 .color(colors().text),
         )
         .child(
-            text(state.template_editor.title())
+            text(editor.title())
                 .w_full()
                 .truncate()
                 .font(type_::BODY)

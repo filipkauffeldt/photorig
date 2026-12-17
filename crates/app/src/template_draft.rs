@@ -62,6 +62,7 @@ fn editable_fields() -> impl Iterator<Item = Field> {
         .flat_map(|tab| tab.fields().iter().copied())
 }
 
+#[derive(Clone)]
 pub(crate) struct DraftRow {
     pub(crate) included: bool,
     pub(crate) mode: FieldMode,
@@ -150,6 +151,7 @@ fn non_blank(text: &str) -> Vec<String> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct TemplateDraft {
     rows: BTreeMap<Field, DraftRow>,
     entries_without_a_row: Vec<TemplateEntry>,

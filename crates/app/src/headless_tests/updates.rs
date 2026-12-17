@@ -448,11 +448,33 @@ fn whats_new_over_the_editor_closes_back_to_the_editor_then_settings() {
     assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
 
     app.click("close-release-notes");
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
 
     app.click("editor-close");
     assert!(matches!(app.state().overlay, Overlay::Settings));
     assert_eq!(app.state().settings_window.tab, SettingsTab::Metadata);
+}
+
+#[test]
+fn closing_the_window_from_release_notes_uncovers_the_edited_template_once() {
+    let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
+    app.command_key(',');
+    app.click("tab-metadata");
+    app.click("template-edit");
+    app.click("value-headline");
+    app.type_text("Cup final");
+    app.click("notice-update-notes");
+
+    app.runtime.update(|state, _| {
+        state.ask_before_closing();
+    });
+    app.settle();
+    assert!(app.shows("unsaved-prompt"));
+    app.click("unsaved-cancel");
+    app.click("editor-close");
+    app.click("unsaved-discard");
+
+    assert!(matches!(app.state().overlay, Overlay::Settings));
 }
 
 #[test]
@@ -465,7 +487,7 @@ fn whats_new_after_escaping_the_whole_stack_closes_to_no_dialog() {
     app.click("notice-update-notes");
 
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor));
+    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
     app.click("editor-close");
     assert!(matches!(app.state().overlay, Overlay::Settings));
     app.press(Key::Escape);
