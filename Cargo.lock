@@ -2207,10 +2207,8 @@ dependencies = [
  "chrono",
  "dirs",
  "fast_image_resize",
- "futures-lite",
  "libc",
  "moxcms",
- "percent-encoding",
  "photorig-core",
  "photorig-ingest",
  "photorig-meta",
@@ -2233,7 +2231,6 @@ dependencies = [
  "trash",
  "windows",
  "winresource",
- "zbus",
 ]
 
 [[package]]
