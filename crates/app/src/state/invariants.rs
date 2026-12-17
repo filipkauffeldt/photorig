@@ -18,6 +18,7 @@ impl State {
         self.check_library_counts_stay_within_the_photo_count();
         self.check_the_stack_beneath_holds_real_dialogs();
         self.check_the_stack_beneath_is_empty_when_no_dialog_is_open();
+        self.check_the_stack_holds_at_most_one_upload_dialog();
     }
 
     fn check_the_order_lists_listed_photos_once(&self) {
@@ -186,6 +187,20 @@ impl State {
             self.beneath.is_empty(),
             "no dialog stays stacked beneath Overlay::None"
         );
+    }
+
+    fn check_the_stack_holds_at_most_one_upload_dialog(&self) {
+        debug_assert!(
+            self.count_open_dialogs(|dialog| matches!(dialog, Overlay::UploadDialog(_))) <= 1,
+            "the stack holds at most one upload dialog"
+        );
+    }
+
+    fn count_open_dialogs(&self, is_counted: fn(&Overlay) -> bool) -> usize {
+        std::iter::once(&self.overlay)
+            .chain(&self.beneath)
+            .filter(|dialog| is_counted(dialog))
+            .count()
     }
 }
 
@@ -435,6 +450,18 @@ mod tests {
     fn check_invariants_rejects_a_dialog_left_stacked_beneath_none() {
         let mut state = five_column_state(3);
         state.beneath.push(Overlay::Shortcuts);
+
+        state.check_invariants();
+    }
+
+    #[test]
+    #[should_panic(expected = "the stack holds at most one upload dialog")]
+    fn check_invariants_rejects_an_upload_dialog_stacked_beneath_another() {
+        let mut state = five_column_state(3);
+        state.open_upload_dialog();
+        let first_dialog = std::mem::take(&mut state.overlay);
+        state.open_upload_dialog();
+        state.beneath.push(first_dialog);
 
         state.check_invariants();
     }

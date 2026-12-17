@@ -1001,7 +1001,9 @@ fn show_upload_dialog(state: &mut State) {
         upload_log_folder: Some("/home/photographer/logs".into()),
         ..crate::send::SendOptions::default()
     };
-    state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);
+    if let Some(dialog) = state.upload_dialog_mut() {
+        dialog.use_options(&options);
+    }
 }
 
 fn show_upload_watermark(state: &mut State) {
@@ -1024,7 +1026,9 @@ fn show_upload_watermark(state: &mut State) {
         metadata_template: Some("/home/photographer/templates/agency.toml".into()),
         ..crate::send::SendOptions::default()
     };
-    state.upload_dialog.options = crate::state::SendOptionsDraft::from_options(&options);
+    if let Some(dialog) = state.upload_dialog_mut() {
+        dialog.use_options(&options);
+    }
 }
 
 fn show_uploads_mid_send(state: &mut State) {

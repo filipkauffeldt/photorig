@@ -185,10 +185,13 @@ impl State {
     }
 
     pub(crate) fn send_from_upload_dialog(&mut self) {
-        let Some(preset_name) = self.upload_dialog.destination.clone() else {
+        let Some(dialog) = self.upload_dialog() else {
             return;
         };
-        let options = self.upload_dialog.options.to_options();
+        let Some(preset_name) = dialog.destination.clone() else {
+            return;
+        };
+        let options = dialog.options.to_options();
         self.close_every_dialog();
         self.settings.uploads.last_destination = Some(preset_name.clone());
         self.settings

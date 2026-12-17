@@ -95,7 +95,6 @@ use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MarkScan, MemoryStore};
-use crate::send::SendOptions;
 use crate::settings::{PanelEdge, Settings};
 use crate::shooting_info::ShootingInfo;
 use crate::sidebar_layout::SidebarLayout;
@@ -258,7 +257,6 @@ pub(crate) struct State {
     pub(crate) uploads: Uploads,
     pub(crate) uploads_panel_open: bool,
     pub(crate) upload_presets: PresetFile,
-    pub(crate) upload_dialog: UploadDialog,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) photo_menu: Option<(f32, f32)>,
@@ -348,7 +346,6 @@ impl State {
             uploads: Uploads::new(),
             uploads_panel_open: false,
             upload_presets: PresetFile::default(),
-            upload_dialog: UploadDialog::remembered(None, &SendOptions::default()),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
             photo_menu: None,

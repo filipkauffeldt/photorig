@@ -5,12 +5,12 @@ use super::dialog_header;
 use super::send_options::{
     group_title, if_exists_row, labelled_row, operations_rows, transmit_rows,
 };
-use crate::state::{DraftSlot, State};
+use crate::state::{DraftSlot, State, UploadDialog};
 use crate::theme::{colors, kit, size, space, type_};
 
 const SLOT: DraftSlot = DraftSlot::UploadDialog;
 
-pub(super) fn upload_dialog(state: &State, popups: &mut Vec<El>) -> El {
+pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>) -> El {
     let (width, height) = size::UPLOAD_DIALOG;
     let options = col()
         .key("upload-options")
@@ -22,13 +22,16 @@ pub(super) fn upload_dialog(state: &State, popups: &mut Vec<El>) -> El {
         })
         .gap(space::XXS)
         .child(group_title("Destination"))
-        .child(labelled_row("Send to", destination_choice(state, popups)))
+        .child(labelled_row(
+            "Send to",
+            destination_choice(state, dialog, popups),
+        ))
         .child(labelled_row("Selection", selection_count(state)))
-        .child(if_exists_row(state, SLOT))
+        .child(if_exists_row(&dialog.options, SLOT))
         .child(group_title("Transmit"))
-        .children(transmit_rows(state, SLOT))
+        .children(transmit_rows(&dialog.options, SLOT))
         .child(group_title("Operations"))
-        .children(operations_rows(state, SLOT));
+        .children(operations_rows(&dialog.options, SLOT));
     col()
         .key("upload-dialog")
         .size(width, height)
@@ -40,18 +43,17 @@ pub(super) fn upload_dialog(state: &State, popups: &mut Vec<El>) -> El {
         .gap(space::M)
         .child(dialog_header("Upload", "close-upload"))
         .child(options)
-        .child(send_row(state))
+        .child(send_row(dialog))
 }
 
-fn destination_choice(state: &State, popups: &mut Vec<El>) -> El {
+fn destination_choice(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>) -> El {
     let names: Vec<String> = state
         .upload_presets
         .presets
         .iter()
         .map(|preset| preset.name.clone())
         .collect();
-    let chosen = state
-        .upload_dialog
+    let chosen = dialog
         .destination
         .clone()
         .or_else(|| names.first().cloned());
@@ -73,14 +75,14 @@ fn destination_choice(state: &State, popups: &mut Vec<El>) -> El {
         .current(chosen.as_deref())
         .placeholder("Destination")
         .label("Destination")
-        .open(state.upload_dialog.destination_open)
+        .open(dialog.destination_open)
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.upload_dialog.destination_open = !state.upload_dialog.destination_open;
+            state.toggle_upload_destination_menu();
         })
         .on_close_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.upload_dialog.destination_open = false;
+            state.close_upload_destination_menu();
         })
         .on_choose(|state: &mut State, name, transaction: &mut Tx| {
             transaction.instant();
@@ -99,11 +101,11 @@ fn selection_count(state: &State) -> El {
     .color(colors().muted)
 }
 
-fn send_row(state: &State) -> El {
+fn send_row(dialog: &UploadDialog) -> El {
     let send = Button::new("Send")
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Regular)
-        .disabled(state.upload_dialog.destination.is_none())
+        .disabled(dialog.destination.is_none())
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.send_from_upload_dialog();

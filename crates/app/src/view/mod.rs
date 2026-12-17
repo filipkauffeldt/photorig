@@ -134,7 +134,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::Rename(window) => file_ops::rename_dialog(state, window),
         Overlay::ShiftTime(window) => file_ops::shift_time_dialog(state, window),
         Overlay::CodeViewer(viewer) => code_viewer::code_viewer_dialog(state, viewer),
-        Overlay::UploadDialog => upload_dialog::upload_dialog(state, popups),
+        Overlay::UploadDialog(dialog) => upload_dialog::upload_dialog(state, dialog, popups),
         Overlay::Export(dialog) => export::export_dialog(dialog),
         Overlay::TemplatePicker => template_picker::template_dialog(state),
         Overlay::TemplateEditor => template_editor::editor_dialog(state, popups),

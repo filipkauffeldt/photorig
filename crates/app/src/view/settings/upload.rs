@@ -122,6 +122,7 @@ fn editor(state: &State) -> Option<El> {
     if !state.settings_window.upload.editing {
         return None;
     }
+    let options = &state.settings_window.upload.draft.options;
     Some(
         col()
             .key("preset-editor")
@@ -144,11 +145,11 @@ fn editor(state: &State) -> Option<El> {
             .children(pinned_row(state))
             .child(test_row(state))
             .children(trust_block(state))
-            .child(if_exists_row(state, DraftSlot::PresetEditor))
+            .child(if_exists_row(options, DraftSlot::PresetEditor))
             .child(group_title("Transmit"))
-            .children(transmit_rows(state, DraftSlot::PresetEditor))
+            .children(transmit_rows(options, DraftSlot::PresetEditor))
             .child(group_title("Operations"))
-            .children(operations_rows(state, DraftSlot::PresetEditor))
+            .children(operations_rows(options, DraftSlot::PresetEditor))
             .child(editor_buttons()),
     )
 }

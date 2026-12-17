@@ -26,8 +26,10 @@ impl State {
 
     pub(crate) fn choose_upload_destination(&mut self, name: &str) {
         let options = self.saved_upload_options(Some(name));
-        self.upload_dialog.destination = Some(name.to_owned());
-        self.upload_dialog.use_options(&options);
+        if let Some(dialog) = self.upload_dialog_mut() {
+            dialog.destination = Some(name.to_owned());
+            dialog.use_options(&options);
+        }
     }
 
     pub(crate) fn default_destination_name(&self) -> Option<String> {

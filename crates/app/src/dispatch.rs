@@ -32,7 +32,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         Overlay::ShiftTime(_) => dispatch_to_shift_time(state, event, transaction),
         Overlay::FindReplace(_) => dispatch_to_find_replace(state, event, transaction),
         Overlay::CodeViewer(_) => dispatch_to_code_viewer(state, event, transaction),
-        Overlay::UploadDialog | Overlay::Export(_) => {
+        Overlay::UploadDialog(_) | Overlay::Export(_) => {
             dispatch_to_upload_overlay(state, event, transaction)
         }
         Overlay::FolderSwitcher => dispatch_to_folder_switcher(state, event, transaction),
@@ -389,7 +389,9 @@ fn dispatch_to_upload_overlay(state: &mut State, event: &KeyEvent, transaction: 
     if event.key != Key::Escape {
         return false;
     }
-    if matches!(state.overlay, Overlay::UploadDialog) && state.upload_dialog.destination_open {
+    let destination_menu_open =
+        matches!(&state.overlay, Overlay::UploadDialog(dialog) if dialog.destination_open);
+    if destination_menu_open {
         return false;
     }
     match transaction.text_focused() {

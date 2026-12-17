@@ -18,7 +18,7 @@ use crate::settings::{CopyFields, NameKind, SwitcherLimit};
 use crate::upload::connection_test::TrustPrompt;
 use photorig_meta::FieldName;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Default)]
 pub(crate) enum Overlay {
     #[default]
     None,
@@ -32,7 +32,7 @@ pub(crate) enum Overlay {
     ShiftTime(Box<ShiftWindow>),
     FindReplace(Box<FindReplace>),
     CodeViewer(Box<CodeViewer>),
-    UploadDialog,
+    UploadDialog(Box<UploadDialog>),
     Export(Box<ExportDialog>),
     CopyFields,
     Filters,
@@ -41,6 +41,22 @@ pub(crate) enum Overlay {
     FolderSwitcher,
     UpdateQuestion,
     ReleaseNotes,
+}
+
+impl Overlay {
+    fn upload_dialog(&self) -> Option<&UploadDialog> {
+        match self {
+            Overlay::UploadDialog(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn upload_dialog_mut(&mut self) -> Option<&mut UploadDialog> {
+        match self {
+            Overlay::UploadDialog(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -373,9 +389,29 @@ impl State {
         }
         let destination = self.default_destination_name();
         let options = self.saved_upload_options(destination.as_deref());
-        self.overlay = Overlay::UploadDialog;
-        self.upload_dialog = UploadDialog::remembered(destination, &options);
+        self.overlay =
+            Overlay::UploadDialog(Box::new(UploadDialog::remembered(destination, &options)));
         true
+    }
+
+    pub(crate) fn upload_dialog(&self) -> Option<&UploadDialog> {
+        self.find_in_the_stack(Overlay::upload_dialog)
+    }
+
+    pub(crate) fn upload_dialog_mut(&mut self) -> Option<&mut UploadDialog> {
+        self.find_in_the_stack_mut(Overlay::upload_dialog_mut)
+    }
+
+    pub(crate) fn toggle_upload_destination_menu(&mut self) {
+        if let Some(dialog) = self.upload_dialog_mut() {
+            dialog.destination_open = !dialog.destination_open;
+        }
+    }
+
+    pub(crate) fn close_upload_destination_menu(&mut self) {
+        if let Some(dialog) = self.upload_dialog_mut() {
+            dialog.destination_open = false;
+        }
     }
 
     pub(crate) fn toggle_uploads_panel(&mut self) {
@@ -452,6 +488,20 @@ impl State {
     pub(crate) fn close_every_dialog(&mut self) {
         self.beneath.clear();
         self.overlay = Overlay::None;
+    }
+
+    fn find_in_the_stack<Window>(
+        &self,
+        window_of: fn(&Overlay) -> Option<&Window>,
+    ) -> Option<&Window> {
+        window_of(&self.overlay).or_else(|| self.beneath.iter().find_map(window_of))
+    }
+
+    fn find_in_the_stack_mut<Window>(
+        &mut self,
+        window_of: fn(&mut Overlay) -> Option<&mut Window>,
+    ) -> Option<&mut Window> {
+        window_of(&mut self.overlay).or_else(|| self.beneath.iter_mut().find_map(window_of))
     }
 
     pub(crate) fn close_overlay(&mut self) {

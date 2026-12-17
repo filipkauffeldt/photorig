@@ -11,7 +11,11 @@ impl State {
             DialogPlace::SetupFiles,
             titled("Template"),
             transaction,
-            move |state, path, _| state.send_draft_mut(slot).metadata_template = Some(path),
+            move |state, path, _| {
+                if let Some(draft) = state.send_draft_mut(slot) {
+                    draft.metadata_template = Some(path);
+                }
+            },
         );
     }
 
@@ -20,7 +24,11 @@ impl State {
             DialogPlace::SetupFiles,
             titled("Logo").filter("PNG", &["png"]),
             transaction,
-            move |state, path, _| state.send_draft_mut(slot).watermark.logo = Some(path),
+            move |state, path, _| {
+                if let Some(draft) = state.send_draft_mut(slot) {
+                    draft.watermark.logo = Some(path);
+                }
+            },
         );
     }
 
@@ -47,7 +55,11 @@ impl State {
             DialogPlace::Folders,
             title,
             transaction,
-            move |state, folder, _| apply(state.send_draft_mut(slot), folder),
+            move |state, folder, _| {
+                if let Some(draft) = state.send_draft_mut(slot) {
+                    apply(draft, folder);
+                }
+            },
         );
     }
 }
