@@ -36,13 +36,23 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
 - `photorig-app` starts on the last opened folder, or empty. For made-up sample photos pass
   `--synthetic N` (`--scene` and `--bench` bring 10,000 themselves). Give snapshots a temp
   `--config <dir>`, so they don't pick up your own settings.
+- Rune does not accept external pull requests. Before working around a limitation, check whether
+  a newer Rune already solves it. Never patch the checkout or vendor a fork.
 
 ## Code style (the owner's C# taste, adapted to Rust; reviewed on every PR)
 
-- **No comments.** No `//`, `///` or `//!`. Names and structure carry the meaning. The only
-  exception is a one-line `// why` for a surprising decision forced by something outside the
-  code (a file-format quirk, a platform bug); keep those rare. If a block needs a comment to
-  say *what* it does, extract it into a function whose name says it.
+- **Comments are rare and must earn their place.** They drift, so prefer code that cannot
+  drift: a name, a type, or a `debug_assert!` that fails hard in development. Three kinds are
+  allowed:
+  1. **Invariants** a reader must keep, next to the code that relies on them. State it as a
+     `debug_assert!` where possible; comment only what an assertion cannot express.
+  2. **Magic numbers and byte offsets**, always as named constants, with a one-line comment
+     citing where the value comes from (spec and section, observed camera behaviour, platform
+     quirk) when the name alone cannot.
+  3. **A one-line `// why`** for a surprising decision forced by something outside the code
+     (a file-format quirk, a platform bug).
+  Never narrate what the code does; if a block needs that, extract a function whose name says
+  it. No `///` or `//!` docs on crate-private items. `crates/app` allows only kind 3.
 - **Public functions read like orchestration.** A reader scans the steps without seeing the
   details:
   ```rust

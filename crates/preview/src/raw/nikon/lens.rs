@@ -7,10 +7,15 @@ use crate::tiff::Source;
 const LONGEST_LENS_DATA: u64 = 1024;
 const VERSION_LENGTH: usize = 4;
 const F_MOUNT_KEY_FIELDS: usize = 7;
+const F_MOUNT_0100_FIRST_FIELD: usize = 0x06;
+const F_MOUNT_0101_TO_0203_FIRST_FIELD: usize = 0x0B;
+const F_MOUNT_0204_FIRST_FIELD: usize = 0x0C;
 const Z_ADAPTED_F_LENS_FIRST_FIELD: usize = 0x0D;
 const Z_ADAPTED_F_LENS_BYTES: std::ops::Range<usize> = 0x04..0x14;
+// Nikon Z 6 NEF samples.
 const Z_LENS_BYTES: std::ops::Range<usize> = 0x30..0x40;
 const Z_LENS_ID_POSITION: usize = 0x30;
+const Z_LENS_ID_BYTES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LensDataLayout {
@@ -78,9 +83,15 @@ fn is_encrypted(lens_data: &[u8]) -> bool {
 
 fn layout_of(version: &[u8]) -> Option<LensDataLayout> {
     match version {
-        b"0100" => Some(LensDataLayout::FMount { first_field: 0x06 }),
-        b"0101" | b"0201" | b"0202" | b"0203" => Some(LensDataLayout::FMount { first_field: 0x0B }),
-        b"0204" => Some(LensDataLayout::FMount { first_field: 0x0C }),
+        b"0100" => Some(LensDataLayout::FMount {
+            first_field: F_MOUNT_0100_FIRST_FIELD,
+        }),
+        b"0101" | b"0201" | b"0202" | b"0203" => Some(LensDataLayout::FMount {
+            first_field: F_MOUNT_0101_TO_0203_FIRST_FIELD,
+        }),
+        b"0204" => Some(LensDataLayout::FMount {
+            first_field: F_MOUNT_0204_FIRST_FIELD,
+        }),
         b"0800" | b"0801" | b"0802" => Some(LensDataLayout::ZMount),
         _ => None,
     }
@@ -100,7 +111,7 @@ fn z_mount_lens_name(lens_data: &[u8]) -> Option<&'static str> {
     if !has_any_data(lens_data, Z_LENS_BYTES) {
         return None;
     }
-    let id_bytes = lens_data.get(Z_LENS_ID_POSITION..Z_LENS_ID_POSITION + 2)?;
+    let id_bytes = lens_data.get(Z_LENS_ID_POSITION..Z_LENS_ID_POSITION + Z_LENS_ID_BYTES)?;
     let lens_id = u16::from_le_bytes([id_bytes[0], id_bytes[1]]);
     let position = Z_MOUNT_LENSES
         .binary_search_by_key(&lens_id, |(known_id, _)| *known_id)

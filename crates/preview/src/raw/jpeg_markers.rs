@@ -7,6 +7,12 @@ const END_OF_IMAGE: u8 = 0xD9;
 const START_OF_SCAN: u8 = 0xDA;
 const APP1: u8 = 0xE1;
 const EXIF_SIGNATURE: &[u8; 6] = b"Exif\0\0";
+// ITU-T T.81 Annex B: a segment length counts itself; SOF0–2 carry precision, height, width.
+const SEGMENT_HEADER_BYTES: u64 = 4;
+const MARKER_BYTES: u64 = 2;
+const FIRST_SOF_MARKER: u8 = 0xC0;
+const LAST_SOF_MARKER: u8 = 0xC2;
+const FRAME_HEADER_BYTES: usize = 5;
 const NOT_A_VIEWABLE_JPEG: Error = Error::Corrupt("not a viewable JPEG");
 
 struct Segment {
@@ -17,11 +23,11 @@ struct Segment {
 
 impl Segment {
     fn payload_start(&self) -> u64 {
-        self.start + 4
+        self.start + SEGMENT_HEADER_BYTES
     }
 
     fn end(&self) -> u64 {
-        self.start + 2 + self.length
+        self.start + MARKER_BYTES + self.length
     }
 }
 
@@ -67,8 +73,8 @@ fn find_segment(
     is_wanted: impl Fn(u8) -> bool,
 ) -> Result<Option<Segment>> {
     let mut segment_start = first_segment_start;
-    while segment_start + 4 <= jpeg_end {
-        let mut segment_header = [0; 4];
+    while segment_start + SEGMENT_HEADER_BYTES <= jpeg_end {
+        let mut segment_header = [0; SEGMENT_HEADER_BYTES as usize];
         source.read_at(segment_start, &mut segment_header)?;
         let [prefix, marker, length_high, length_low] = segment_header;
         if prefix != MARKER_PREFIX {
@@ -90,7 +96,7 @@ fn find_segment(
 }
 
 fn first_segment_after_start_of_image(source: &mut impl Source, jpeg_start: u64) -> Result<u64> {
-    let mut first_bytes = [0; 2];
+    let mut first_bytes = [0; START_OF_IMAGE.len()];
     source.read_at(jpeg_start, &mut first_bytes)?;
     if first_bytes != START_OF_IMAGE {
         return Err(NOT_A_VIEWABLE_JPEG);
@@ -99,11 +105,11 @@ fn first_segment_after_start_of_image(source: &mut impl Source, jpeg_start: u64)
 }
 
 fn is_viewable_frame_marker(marker: u8) -> bool {
-    matches!(marker, 0xC0..=0xC2)
+    (FIRST_SOF_MARKER..=LAST_SOF_MARKER).contains(&marker)
 }
 
 fn read_frame_header_size(source: &mut impl Source, frame: &Segment) -> Result<(u32, u32)> {
-    let mut frame_header = [0; 5];
+    let mut frame_header = [0; FRAME_HEADER_BYTES];
     source.read_at(frame.payload_start(), &mut frame_header)?;
     let [_precision, height_high, height_low, width_high, width_low] = frame_header;
     let width = u32::from(u16::from_be_bytes([width_high, width_low]));

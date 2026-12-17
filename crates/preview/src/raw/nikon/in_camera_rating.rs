@@ -42,7 +42,7 @@ fn attribute_value(text_after_name: &str) -> Option<&str> {
         .chars()
         .next()
         .filter(|quote| matches!(quote, '"' | '\''))?;
-    after_equals[1..].split(quote).next()
+    after_equals[quote.len_utf8()..].split(quote).next()
 }
 
 fn star_rating(text: &str) -> Option<Rating> {

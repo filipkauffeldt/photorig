@@ -5,12 +5,14 @@ use crate::tiff::{ByteOrder, Source};
 
 const LONGEST_AF_INFO: u64 = 512;
 const VERSION_LENGTH: usize = 4;
+const SAMPLE_BYTES: usize = 2;
 const DETECTION_METHOD_BYTE: usize = 4;
 const CONTRAST_DETECT: u8 = 1;
 const POINT_SCHEMA_BYTE: usize = 6;
 const POINTS_USED_FIRST_BYTE: usize = 8;
 const COORDINATES_AVAILABLE_BYTE: usize = 7;
 const COORDINATES_AVAILABLE: u8 = 1;
+const NO_PRIMARY_POINT: u8 = 0;
 const UNKNOWN_AREA_SIZE_FRACTION: f32 = 0.05;
 const SENSOR_ASPECT: f32 = 1.5;
 
@@ -44,6 +46,7 @@ struct ImageSpaceOffsets {
     area_height: usize,
 }
 
+// Nikon Z 6 NEF samples.
 const EXPEED_6_AREA: ImageSpaceOffsets = ImageSpaceOffsets {
     image_width: 0x2A,
     image_height: 0x2C,
@@ -175,7 +178,7 @@ fn viewfinder_focus(
     let primary_label_number = af_info
         .get(layout.primary_point_byte)
         .copied()
-        .filter(|&number| number > 0)
+        .filter(|&number| number != NO_PRIMARY_POINT)
         .map(usize::from);
     let primary = primary_label_number.and_then(|number| point_in_grid(grid, number));
     FocusPoints {
@@ -235,7 +238,7 @@ fn area_in_image_space(
     offsets: ImageSpaceOffsets,
 ) -> Option<FocusArea> {
     let read = |offset: usize| -> Option<f32> {
-        let bytes = af_info.get(offset..offset + 2)?;
+        let bytes = af_info.get(offset..offset + SAMPLE_BYTES)?;
         Some(f32::from(byte_order.u16([bytes[0], bytes[1]])))
     };
     let (image_width, image_height) = (read(offsets.image_width)?, read(offsets.image_height)?);

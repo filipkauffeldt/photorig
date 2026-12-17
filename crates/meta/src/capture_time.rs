@@ -5,7 +5,10 @@ use chrono::NaiveDateTime;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::error::Result;
-use crate::jpeg::{self, JpegMetadataEmbed};
+use crate::jpeg::{
+    self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
+    SOS_MARKER,
+};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
 use crate::photo::read_photo_metadata;
 use crate::xml::XmlElement;
@@ -70,10 +73,20 @@ pub struct CaptureTimeShift {
 
 const EXIF_APP1_SIGNATURE: &[u8] = b"Exif\0\0";
 const ASCII_TYPE: u16 = 2;
+// CIPA DC-008: Exif date tags 0x9003/0x9004/0x8769 and 20-byte "YYYY:MM:DD HH:MM:SS\0" value.
 const EXIF_DATE_LENGTH: u32 = 20;
 const DATE_TIME_ORIGINAL_TAG: u16 = 0x9003;
 const DATE_TIME_DIGITIZED_TAG: u16 = 0x9004;
 const EXIF_IFD_TAG: u16 = 0x8769;
+// TIFF 6.0 §2: header fields, IFD count, 12-byte entries (tag, type, count, value).
+const FIRST_IFD_OFFSET_POSITION: usize = 4;
+const ENTRY_COUNT_BYTES: usize = 2;
+const ENTRY_BYTES: usize = 12;
+const ENTRY_TYPE_OFFSET: usize = 2;
+const ENTRY_COUNT_OFFSET: usize = 4;
+const ENTRY_VALUE_OFFSET: usize = 8;
+const SOI_BYTES: usize = 2;
+const MARKER_BYTES: usize = 2;
 
 pub fn sidecar_capture_time(path: &Path) -> Option<NaiveDateTime> {
     let packet = fs::read_to_string(sidecar_path_for(path)).ok()?;
@@ -317,7 +330,7 @@ fn patch_exif_capture_times(bytes: &mut [u8], after: NaiveDateTime) -> bool {
     let Some(endian) = Endian::of(block) else {
         return false;
     };
-    let Some(ifd0) = read_u32(block, endian, 4) else {
+    let Some(ifd0) = read_u32(block, endian, FIRST_IFD_OFFSET_POSITION) else {
         return false;
     };
     let Some(exif_ifd) = ifd_offset(block, endian, ifd0 as usize) else {
@@ -334,10 +347,10 @@ fn patch_exif_capture_times(bytes: &mut [u8], after: NaiveDateTime) -> bool {
 fn ifd_offset(block: &[u8], endian: Endian, ifd: usize) -> Option<u32> {
     let entries = read_u16(block, endian, ifd)?;
     for position in 0..entries as usize {
-        let entry = ifd + 2 + position * 12;
+        let entry = ifd + ENTRY_COUNT_BYTES + position * ENTRY_BYTES;
         let tag = read_u16(block, endian, entry)?;
         if tag == EXIF_IFD_TAG {
-            return read_u32(block, endian, entry + 8);
+            return read_u32(block, endian, entry + ENTRY_VALUE_OFFSET);
         }
     }
     None
@@ -349,16 +362,16 @@ fn patch_ascii_entry(block: &mut [u8], endian: Endian, ifd: usize, tag: u16, val
         None => return false,
     };
     for position in 0..entries {
-        let entry = ifd + 2 + position * 12;
+        let entry = ifd + ENTRY_COUNT_BYTES + position * ENTRY_BYTES;
         if read_u16(block, endian, entry) != Some(tag) {
             continue;
         }
-        let value_type = read_u16(block, endian, entry + 2).unwrap_or_default();
-        let count = read_u32(block, endian, entry + 4).unwrap_or_default();
+        let value_type = read_u16(block, endian, entry + ENTRY_TYPE_OFFSET).unwrap_or_default();
+        let count = read_u32(block, endian, entry + ENTRY_COUNT_OFFSET).unwrap_or_default();
         if value_type != ASCII_TYPE || count != EXIF_DATE_LENGTH {
             return false;
         }
-        let Some(offset) = read_u32(block, endian, entry + 8) else {
+        let Some(offset) = read_u32(block, endian, entry + ENTRY_VALUE_OFFSET) else {
             return false;
         };
         let offset = offset as usize;
@@ -388,23 +401,26 @@ fn exif_payload_mut(bytes: &mut [u8]) -> Option<&mut [u8]> {
 }
 
 fn exif_payload_range(bytes: &[u8]) -> Option<(usize, usize)> {
-    let mut cursor = 2;
-    while bytes.get(cursor) == Some(&0xff) {
+    let mut cursor = SOI_BYTES;
+    while bytes.get(cursor) == Some(&MARKER_PREFIX) {
         let marker = *bytes.get(cursor + 1)?;
-        if marker == 0xda || marker == 0xd9 {
+        if marker == SOS_MARKER || marker == EOI_MARKER {
             return None;
         }
-        let length_bytes = bytes.get(cursor + 2..cursor + 4)?;
+        let length_start = cursor + MARKER_BYTES;
+        let length_bytes =
+            bytes.get(length_start..length_start + usize::from(SEGMENT_LENGTH_FIELD_BYTES))?;
         let length = u16::from_be_bytes([length_bytes[0], length_bytes[1]]) as usize;
-        let payload = cursor + 4..cursor + 2 + length;
-        if marker == 0xe1
+        let payload_start = length_start + usize::from(SEGMENT_LENGTH_FIELD_BYTES);
+        let payload = payload_start..cursor + MARKER_BYTES + length;
+        if marker == APP1_MARKER
             && bytes
                 .get(payload.clone())
                 .is_some_and(|found| found.starts_with(EXIF_APP1_SIGNATURE))
         {
             return Some((payload.start, payload.end));
         }
-        cursor += 2 + length;
+        cursor += MARKER_BYTES + length;
     }
     None
 }

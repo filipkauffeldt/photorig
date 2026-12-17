@@ -2,6 +2,9 @@ use super::decryption_table::XLAT;
 
 const FIRST_ENCRYPTED_BYTE: usize = 4;
 const KEY_SEED: u8 = 0x60;
+const D50_SERIAL_KEY: u32 = 0x22;
+const SERIAL_KEY_ROW: usize = 0;
+const SHUTTER_COUNT_KEY_ROW: usize = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::raw) struct DecryptionKey {
@@ -18,7 +21,7 @@ impl DecryptionKey {
     }
 
     fn serial_byte(self) -> u8 {
-        XLAT[0][(self.serial_number & 0xFF) as usize]
+        XLAT[SERIAL_KEY_ROW][(self.serial_number & 0xFF) as usize]
     }
 
     fn count_byte(self) -> u8 {
@@ -27,14 +30,14 @@ impl DecryptionKey {
             .to_le_bytes()
             .iter()
             .fold(0, |folded, byte| folded ^ byte);
-        XLAT[1][usize::from(folded)]
+        XLAT[SHUTTER_COUNT_KEY_ROW][usize::from(folded)]
     }
 }
 
 pub(in crate::raw) fn serial_number_key(serial_text: &str, camera_model: Option<&str>) -> u32 {
     match serial_text.trim().parse::<u32>() {
         Ok(serial_number) => serial_number,
-        Err(_) if is_nikon_d50(camera_model) => 0x22,
+        Err(_) if is_nikon_d50(camera_model) => D50_SERIAL_KEY,
         Err(_) => u32::from(KEY_SEED),
     }
 }

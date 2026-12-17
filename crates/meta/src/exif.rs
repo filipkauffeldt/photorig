@@ -2,14 +2,16 @@ use chrono::{Datelike, NaiveDateTime, Timelike};
 use photorig_core::{CameraInfo, GpsFix, ShootingData};
 
 pub(crate) const EXIF_APP1_SIGNATURE: &[u8] = b"Exif\x00\x00";
+// TIFF 6.0 §2: magic 42, 8-byte header, 12-byte entries, 4-byte inline values, next-IFD offset.
 const TIFF_MAGIC: u16 = 42;
 const TIFF_HEADER_BYTES: u32 = 8;
 const ENTRY_BYTES: usize = 12;
 const INLINE_VALUE_BYTES: usize = 4;
 const UPRIGHT_ORIENTATION: u16 = 1;
+const Y_CB_CR_POSITIONING_CENTERED: u16 = 1;
+// CIPA DC-008 tag values; R03 is the index of an Adobe RGB file.
 const EXIF_VERSION: &[u8] = b"0231";
 const COMPONENTS_CONFIGURATION_Y_CB_CR: [u8; 4] = [1, 2, 3, 0];
-const Y_CB_CR_POSITIONING_CENTERED: u16 = 1;
 const SRGB_COLOR_SPACE: u16 = 1;
 const UNCALIBRATED_COLOR_SPACE: u16 = 0xFFFF;
 const OPTION_FILE_INDEX: &str = "R03";
@@ -21,10 +23,27 @@ const MICROARCSECONDS_PER_DEGREE: u64 = 3_600_000_000;
 const MICROARCSECONDS_PER_MINUTE: u64 = 60_000_000;
 const MICROARCSECONDS_PER_SECOND: u32 = 1_000_000;
 const MILLISECONDS_PER_SECOND: u32 = 1000;
+const NANOSECONDS_PER_SECOND: u32 = 1_000_000_000;
 const NANOSECONDS_PER_MILLISECOND: u32 = 1_000_000;
 const CONTINUED_FRACTION_TERMS: usize = 40;
 const RATIO_TOLERANCE: f64 = 1e-9;
 
+// TIFF 6.0 field types; EXIF (CIPA DC-008) uses the same encoding.
+mod field_type {
+    pub(super) const BYTE: u16 = 1;
+    pub(super) const ASCII: u16 = 2;
+    pub(super) const SHORT: u16 = 3;
+    pub(super) const LONG: u16 = 4;
+    pub(super) const RATIONAL: u16 = 5;
+    pub(super) const UNDEFINED: u16 = 7;
+    pub(super) const SIGNED_RATIONAL: u16 = 10;
+}
+
+const ENTRY_COUNT_BYTES: usize = 2;
+const NEXT_IFD_OFFSET_BYTES: usize = 4;
+const NO_NEXT_IFD: u32 = 0;
+
+// Baseline tags per TIFF 6.0; the EXIF, GPS and interoperability tags are per CIPA DC-008.
 mod tag {
     pub(super) const MAKE: u16 = 0x010F;
     pub(super) const MODEL: u16 = 0x0110;
@@ -257,7 +276,7 @@ fn push_capture_time(entries: &mut Vec<Entry>, facts: &ExifFacts) {
 }
 
 fn subsecond_digits(capture_time: NaiveDateTime) -> Option<String> {
-    let digits = format!("{:09}", capture_time.nanosecond() % 1_000_000_000);
+    let digits = format!("{:09}", capture_time.nanosecond() % NANOSECONDS_PER_SECOND);
     let significant = digits.trim_end_matches('0');
     (!significant.is_empty()).then(|| significant.to_owned())
 }
@@ -378,7 +397,7 @@ fn altitude_ratio(metres_from_sea_level: f64) -> Option<(u32, u32)> {
 
 fn time_of_day_ratios(time: chrono::NaiveTime) -> Vec<(u32, u32)> {
     let milliseconds = time.second() * MILLISECONDS_PER_SECOND
-        + time.nanosecond() % 1_000_000_000 / NANOSECONDS_PER_MILLISECOND;
+        + time.nanosecond() % NANOSECONDS_PER_SECOND / NANOSECONDS_PER_MILLISECOND;
     vec![
         (time.hour(), 1),
         (time.minute(), 1),
@@ -455,28 +474,28 @@ fn encode_value(value: &Value, byte_order: ExifByteOrder) -> EncodedValue {
             let mut bytes = text.as_bytes().to_vec();
             bytes.push(0);
             EncodedValue {
-                type_code: 2,
+                type_code: field_type::ASCII,
                 count: bytes.len() as u32,
                 bytes,
             }
         }
         Value::Byte(bytes) => EncodedValue {
-            type_code: 1,
+            type_code: field_type::BYTE,
             count: bytes.len() as u32,
             bytes: bytes.clone(),
         },
         Value::Short(number) => EncodedValue {
-            type_code: 3,
+            type_code: field_type::SHORT,
             count: 1,
             bytes: byte_order.u16_bytes(*number).to_vec(),
         },
         Value::Long(number) => EncodedValue {
-            type_code: 4,
+            type_code: field_type::LONG,
             count: 1,
             bytes: byte_order.u32_bytes(*number).to_vec(),
         },
         Value::Rational(ratios) => EncodedValue {
-            type_code: 5,
+            type_code: field_type::RATIONAL,
             count: ratios.len() as u32,
             bytes: ratios
                 .iter()
@@ -490,7 +509,7 @@ fn encode_value(value: &Value, byte_order: ExifByteOrder) -> EncodedValue {
                 .collect(),
         },
         Value::SignedRational(numerator, denominator) => EncodedValue {
-            type_code: 10,
+            type_code: field_type::SIGNED_RATIONAL,
             count: 1,
             bytes: [
                 byte_order.u32_bytes(*numerator as u32),
@@ -499,7 +518,7 @@ fn encode_value(value: &Value, byte_order: ExifByteOrder) -> EncodedValue {
             .concat(),
         },
         Value::Undefined(bytes) => EncodedValue {
-            type_code: 7,
+            type_code: field_type::UNDEFINED,
             count: bytes.len() as u32,
             bytes: bytes.clone(),
         },
@@ -513,7 +532,7 @@ fn ifd_block_length(entries: &[Entry], byte_order: ExifByteOrder) -> u32 {
 fn ifd_block(entries: &[Entry], block_start: u32, byte_order: ExifByteOrder) -> Vec<u8> {
     let mut ordered: Vec<&Entry> = entries.iter().collect();
     ordered.sort_by_key(|entry| entry.tag);
-    let table_bytes = 2 + ordered.len() * ENTRY_BYTES + 4;
+    let table_bytes = ENTRY_COUNT_BYTES + ordered.len() * ENTRY_BYTES + NEXT_IFD_OFFSET_BYTES;
     let mut table = byte_order.u16_bytes(ordered.len() as u16).to_vec();
     let mut data: Vec<u8> = Vec::new();
     for entry in ordered {
@@ -539,7 +558,8 @@ fn ifd_block(entries: &[Entry], block_start: u32, byte_order: ExifByteOrder) -> 
             }
         }
     }
-    table.extend(byte_order.u32_bytes(0));
+    table.extend(byte_order.u32_bytes(NO_NEXT_IFD));
+    debug_assert_eq!(table.len(), table_bytes);
     table.extend(data);
     table
 }

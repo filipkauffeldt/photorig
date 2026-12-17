@@ -41,6 +41,9 @@ mod previews;
 mod shooting;
 
 const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
+const RGB_CHANNELS: usize = 3;
+const OPAQUE_ALPHA: u8 = 255;
+const UPRIGHT_ORIENTATION: u16 = 1;
 const NIKON_MAKE: &str = "NIKON";
 const READABLE_RAW_EXTENSIONS: [&str; 10] = [
     "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "rw2", "srw",
@@ -162,16 +165,16 @@ impl Preview {
     fn expand_rgb_to_rgba(&self, rgb_bytes: &[u8]) -> Result<RgbaImage> {
         let rgb_length = (self.width as usize)
             .checked_mul(self.height as usize)
-            .and_then(|pixel_count| pixel_count.checked_mul(3))
+            .and_then(|pixel_count| pixel_count.checked_mul(RGB_CHANNELS))
             .ok_or(Error::Corrupt("thumbnail dimensions overflow"))?;
         let Some(rgb_pixels) = rgb_bytes.get(..rgb_length) else {
             return Err(Error::Corrupt("thumbnail is truncated"));
         };
         let pixels = rgb_pixels
-            .as_chunks::<3>()
+            .as_chunks::<RGB_CHANNELS>()
             .0
             .iter()
-            .flat_map(|&[red, green, blue]| [red, green, blue, 255])
+            .flat_map(|&[red, green, blue]| [red, green, blue, OPAQUE_ALPHA])
             .collect();
         Ok(RgbaImage {
             width: self.width,
@@ -506,7 +509,7 @@ fn read_orientation(source: &mut impl Source, directories: &Directories) -> Resu
             .tiff
             .first_unsigned_value(source, &directories.main_ifd, tag::ORIENTATION)?;
     Ok(exif_value.map_or_else(Orientation::default, |value| {
-        Orientation::from_exif(u16::try_from(value).unwrap_or(1))
+        Orientation::from_exif(u16::try_from(value).unwrap_or(UPRIGHT_ORIENTATION))
     }))
 }
 

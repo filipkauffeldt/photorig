@@ -4,6 +4,11 @@ use super::{Directories, tag};
 use crate::Result;
 use crate::tiff::{Ifd, Source, Tiff};
 
+const NANOSECOND_DIGITS: usize = 9;
+// CIPA DC-008: OffsetTimeOriginal is "±HH:MM".
+const UTC_OFFSET_SIGN_BYTES: usize = 1;
+const UTC_OFFSET_FIELD_DIGITS: usize = 2;
+
 pub(super) fn read_capture_time(
     source: &mut impl Source,
     directories: &Directories,
@@ -41,15 +46,15 @@ pub(super) fn read_capture_offset(
 }
 
 fn is_utc_offset(text: &str) -> bool {
-    let Some((sign, clock)) = text.split_at_checked(1) else {
+    let Some((sign, clock)) = text.split_at_checked(UTC_OFFSET_SIGN_BYTES) else {
         return false;
     };
     let Some((hours, minutes)) = clock.split_once(':') else {
         return false;
     };
     matches!(sign, "+" | "-")
-        && hours.len() == 2
-        && minutes.len() == 2
+        && hours.len() == UTC_OFFSET_FIELD_DIGITS
+        && minutes.len() == UTC_OFFSET_FIELD_DIGITS
         && hours
             .bytes()
             .chain(minutes.bytes())
@@ -94,9 +99,11 @@ fn parse_subseconds_as_nanoseconds(subseconds: &str) -> Option<u32> {
         .trim()
         .chars()
         .take_while(char::is_ascii_digit)
-        .take(9)
+        .take(NANOSECOND_DIGITS)
         .collect();
-    format!("{fraction_digits:0<9}").parse().ok()
+    format!("{fraction_digits:0<width$}", width = NANOSECOND_DIGITS)
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]

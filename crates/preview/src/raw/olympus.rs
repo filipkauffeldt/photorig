@@ -4,12 +4,15 @@ use super::{Preview, PreviewKind};
 use crate::Result;
 use crate::tiff::{Ifd, Source, none_if_damaged};
 
+// Olympus E-M1 ORF samples.
 const CAMERA_SETTINGS: u16 = 0x2020;
 const IMAGE_PROCESSING: u16 = 0x2040;
 const PREVIEW_IMAGE_VALID: u16 = 0x0100;
+const PREVIEW_IMAGE_OFFSET_TAG: u16 = 0x0101;
+const PREVIEW_IMAGE_LENGTH_TAG: u16 = 0x0102;
 const PREVIEW_IMAGE_TAGS: JpegTags = JpegTags {
-    offset: 0x0101,
-    length: 0x0102,
+    offset: PREVIEW_IMAGE_OFFSET_TAG,
+    length: PREVIEW_IMAGE_LENGTH_TAG,
 };
 const CROP_WIDTH: u16 = 0x0614;
 const CROP_HEIGHT: u16 = 0x0615;

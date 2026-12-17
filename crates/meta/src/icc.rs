@@ -1,9 +1,11 @@
 use crate::error::{MetaError, Result};
 use crate::jpeg::{JpegSegment, MAX_SEGMENT_PAYLOAD_BYTES};
 
+// ICC.1:2010: JPEG APP2 chunks carry ICC_PROFILE\0, a one-based number and the chunk count.
 pub(crate) const ICC_APP2_SIGNATURE: &[u8] = b"ICC_PROFILE\x00";
 pub(crate) const APP2_MARKER: u8 = 0xe2;
-const CHUNK_HEADER_BYTES: usize = ICC_APP2_SIGNATURE.len() + 2;
+const CHUNK_NUMBERING_BYTES: usize = 2;
+const CHUNK_HEADER_BYTES: usize = ICC_APP2_SIGNATURE.len() + CHUNK_NUMBERING_BYTES;
 const MAX_PROFILE_BYTES_PER_APP2: usize = MAX_SEGMENT_PAYLOAD_BYTES - CHUNK_HEADER_BYTES;
 const MAX_CHUNKS: usize = u8::MAX as usize;
 
@@ -27,6 +29,7 @@ pub(crate) fn icc_app2_segments(profile: &[u8]) -> Result<Vec<JpegSegment>> {
 }
 
 fn app2_segment_around(chunk: &[u8], sequence_number: u8, chunk_count: u8) -> JpegSegment {
+    debug_assert!(chunk.len() <= MAX_PROFILE_BYTES_PER_APP2);
     let mut payload = ICC_APP2_SIGNATURE.to_vec();
     payload.push(sequence_number);
     payload.push(chunk_count);

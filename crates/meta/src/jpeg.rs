@@ -8,15 +8,23 @@ use crate::iim::{ImageResource, PHOTOSHOP_SIGNATURE};
 use crate::xmp::{parse_xmp, serialize_packet};
 
 pub const XMP_APP1_SIGNATURE: &[u8] = b"http://ns.adobe.com/xap/1.0/\x00";
+// ITU-T T.81 Annex B: marker codes; a segment length counts itself, TEM and RST0–7 have none.
+pub(crate) const MARKER_PREFIX: u8 = 0xff;
 const SOI_MARKER: u8 = 0xd8;
-const EOI_MARKER: u8 = 0xd9;
-const SOS_MARKER: u8 = 0xda;
+pub(crate) const EOI_MARKER: u8 = 0xd9;
+pub(crate) const SOS_MARKER: u8 = 0xda;
 const APP0_MARKER: u8 = 0xe0;
-const APP1_MARKER: u8 = 0xe1;
+pub(crate) const APP1_MARKER: u8 = 0xe1;
 const APP13_MARKER: u8 = 0xed;
+const TEM_MARKER: u8 = 0x01;
+const FIRST_RESTART_MARKER: u8 = 0xd0;
+const LAST_RESTART_MARKER: u8 = 0xd7;
+pub(crate) const SEGMENT_LENGTH_FIELD_BYTES: u16 = 2;
+// Adobe Photoshop file formats: resource 0x0404 carries the IPTC-IIM block, 0x0425 its digest.
 const IPTC_RESOURCE_ID: u16 = 0x0404;
 const IPTC_DIGEST_RESOURCE_ID: u16 = 0x0425;
-pub(crate) const MAX_SEGMENT_PAYLOAD_BYTES: usize = u16::MAX as usize - 2;
+pub(crate) const MAX_SEGMENT_PAYLOAD_BYTES: usize =
+    u16::MAX as usize - SEGMENT_LENGTH_FIELD_BYTES as usize;
 const MAX_XMP_PACKET_BYTES: usize = MAX_SEGMENT_PAYLOAD_BYTES - XMP_APP1_SIGNATURE.len();
 const MAX_IRB_BYTES_PER_APP13: usize = (MAX_SEGMENT_PAYLOAD_BYTES - PHOTOSHOP_SIGNATURE.len()) & !1;
 const READ_CHUNK: usize = 64 * 1024;
@@ -78,7 +86,7 @@ impl JpegSegments {
 pub fn read_jpeg_segments<R: Read>(mut source: R) -> Result<JpegSegments> {
     let mut magic = [0u8; 2];
     read_exact(&mut source, &mut magic)?;
-    if magic != [0xff, SOI_MARKER] {
+    if magic != [MARKER_PREFIX, SOI_MARKER] {
         return Err(MetaError::JpegCorrupt(
             "the file does not start with a JPEG SOI marker".to_owned(),
         ));
@@ -128,12 +136,12 @@ pub fn embed_metadata_with_camera_parts<R: Read, W: Write>(
     };
     let segments_in_file_order = place_metadata_segments(&header.segments, &new_segments);
     let mut sink = CountingSink::new(sink);
-    sink.write_all(&[0xff, SOI_MARKER])?;
+    sink.write_all(&[MARKER_PREFIX, SOI_MARKER])?;
     for segment in segments_in_file_order {
         write_segment(&mut sink, segment)?;
     }
     if header.ended_at_eoi {
-        sink.write_all(&[0xff, EOI_MARKER])?;
+        sink.write_all(&[MARKER_PREFIX, EOI_MARKER])?;
     }
     stream_remaining(&mut source, &mut sink)?;
     let bytes_written = sink.bytes_written;
@@ -223,6 +231,7 @@ fn split_into_app13_segments(resources: &[ImageResource]) -> Vec<JpegSegment> {
 }
 
 fn app13_segment_around(resource_block: Vec<u8>) -> JpegSegment {
+    debug_assert!(resource_block.len() <= MAX_IRB_BYTES_PER_APP13);
     let mut payload = PHOTOSHOP_SIGNATURE.to_vec();
     payload.extend(resource_block);
     JpegSegment {
@@ -354,7 +363,7 @@ fn preserved_photoshop_resources(header: &JpegSegments) -> Result<Vec<ImageResou
 fn read_marker<R: Read>(source: &mut R) -> Result<u8> {
     let mut byte = [0u8; 1];
     read_exact(source, &mut byte)?;
-    if byte[0] != 0xff {
+    if byte[0] != MARKER_PREFIX {
         return Err(MetaError::jpeg_corrupt(format!(
             "expected a JPEG marker, found byte {:#04x}",
             byte[0]
@@ -362,7 +371,7 @@ fn read_marker<R: Read>(source: &mut R) -> Result<u8> {
     }
     loop {
         read_exact(source, &mut byte)?;
-        if byte[0] != 0xff {
+        if byte[0] != MARKER_PREFIX {
             return Ok(byte[0]);
         }
     }
@@ -372,23 +381,23 @@ fn read_segment_payload<R: Read>(source: &mut R, marker: u8) -> Result<JpegSegme
     let mut length_bytes = [0u8; 2];
     read_exact(source, &mut length_bytes)?;
     let length = u16::from_be_bytes(length_bytes);
-    if length < 2 {
+    if length < SEGMENT_LENGTH_FIELD_BYTES {
         return Err(MetaError::jpeg_corrupt(format!(
             "segment {marker:#04x} declares length {length}"
         )));
     }
-    let mut payload = vec![0u8; length as usize - 2];
+    let mut payload = vec![0u8; length as usize - usize::from(SEGMENT_LENGTH_FIELD_BYTES)];
     read_exact(source, &mut payload)?;
     Ok(JpegSegment { marker, payload })
 }
 
 fn is_parameterless_marker(marker: u8) -> bool {
-    marker == 0x01 || (0xd0..=0xd7).contains(&marker)
+    marker == TEM_MARKER || (FIRST_RESTART_MARKER..=LAST_RESTART_MARKER).contains(&marker)
 }
 
 fn write_segment<W: Write>(sink: &mut CountingSink<W>, segment: &JpegSegment) -> Result<()> {
     let length = segment_length_field(segment)?;
-    sink.write_all(&[0xff, segment.marker])?;
+    sink.write_all(&[MARKER_PREFIX, segment.marker])?;
     sink.write_all(&length.to_be_bytes())?;
     sink.write_all(&segment.payload)?;
     Ok(())
@@ -396,7 +405,7 @@ fn write_segment<W: Write>(sink: &mut CountingSink<W>, segment: &JpegSegment) ->
 
 fn segment_length_field(segment: &JpegSegment) -> Result<u16> {
     match segment.payload.len() <= MAX_SEGMENT_PAYLOAD_BYTES {
-        true => Ok((segment.payload.len() + 2) as u16),
+        true => Ok((segment.payload.len() + usize::from(SEGMENT_LENGTH_FIELD_BYTES)) as u16),
         false => Err(MetaError::JpegSegmentTooLarge {
             marker: segment.marker,
             payload_bytes: segment.payload.len(),

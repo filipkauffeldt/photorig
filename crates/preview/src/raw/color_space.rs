@@ -3,6 +3,7 @@ use super::{Directories, ExifDirectory, olympus, tag};
 use crate::Result;
 use crate::tiff::{Source, none_if_damaged};
 
+// CIPA DC-008: ColorSpace values, and InteroperabilityIndex R98 (sRGB) and R03 (Adobe RGB).
 const EXIF_SRGB: u32 = 1;
 const EXIF_UNCALIBRATED: u32 = 0xFFFF;
 const OPTION_FILE_ADOBE_RGB: &str = "R03";
@@ -10,6 +11,7 @@ const DEFAULT_FILE_SRGB: &str = "R98";
 const NIKON_SRGB: u32 = 1;
 const NIKON_ADOBE_RGB: u32 = 2;
 const OLYMPUS_SRGB: u32 = 0;
+// Olympus E-M1 ORF samples.
 const OLYMPUS_ADOBE_RGB: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
