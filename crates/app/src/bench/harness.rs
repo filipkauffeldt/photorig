@@ -102,7 +102,7 @@ impl Harness {
         );
         self.gpu
             .device
-            .poll(wgpu::PollType::wait_indefinitely())
+            .poll(rune::wgpu::PollType::wait_indefinitely())
             .map_err(|error| AppError::GpuWait {
                 reason: error.to_string(),
             })?;

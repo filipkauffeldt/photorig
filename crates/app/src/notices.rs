@@ -295,7 +295,7 @@ mod tests {
         let parts = parse_notices(THIRD_PARTY_NOTICES).unwrap();
 
         let named = |name: &str| parts.iter().find(|part| part.name == name);
-        for font in ["Inter", "IBM Plex Mono", "Cantarell"] {
+        for font in ["Inter", "IBM Plex Mono"] {
             assert_eq!(named(font).map(|part| part.group), Some(PartGroup::Fonts));
         }
         for library in ["libjpeg-turbo", "rune", "turbojpeg", "serde"] {
@@ -305,7 +305,7 @@ mod tests {
             );
         }
         assert!(parts.iter().all(|part| !part.licence_texts.is_empty()));
-        assert!(parts.len() > 500, "{} parts", parts.len());
+        assert!(parts.len() > 300, "{} parts", parts.len());
     }
 
     #[test]

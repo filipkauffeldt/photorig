@@ -26,11 +26,39 @@ private = { ignore = true }
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
+[rune-a11y.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-alloc.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-codecs.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
 [rune-core.clarify]
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
+[rune-dbus.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-deflate.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
 [rune-edit.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-el.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-font.clarify]
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
@@ -42,7 +70,19 @@ files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbd
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
+[rune-hunspell.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
 [rune-image.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-jpeg.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-json.clarify]
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
@@ -50,7 +90,31 @@ files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbd
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
+[rune-kit-core.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
 [rune-media.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-objc.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-paint.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-present.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-preview.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-render.clarify]
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
@@ -58,14 +122,48 @@ files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbd
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
-[rune-taffy.clarify]
-license = "MIT"
-files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+[rune-svg.clarify]
+license = "MIT AND BSD-3-Clause"
+files = [
+    { path = "../../LICENSE", license = "MIT", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" },
+    { path = "LICENSE-BSD-3-CLAUSE", license = "BSD-3-Clause", checksum = "5fb1e4a535731721f4ce7d0518479f928a154abb12147a958e372055bd1639d9" },
+]
 
 [rune-text.clarify]
+license = "MIT AND BSD-3-Clause AND OFL-1.1"
+files = [
+    { path = "../../LICENSE", license = "MIT", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" },
+    { path = "LICENSE-BSD-3-CLAUSE", license = "BSD-3-Clause", checksum = "5fb1e4a535731721f4ce7d0518479f928a154abb12147a958e372055bd1639d9" },
+    { path = "assets/Inter-LICENSE.txt", license = "OFL-1.1", checksum = "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a" },
+]
+
+[rune-theme-opencode.clarify]
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
-[rune-theme-opencode.clarify]
+[rune-transfer.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-unix.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-webp.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-win32.clarify]
+license = "MIT"
+files = [
+    { path = "../../LICENSE", license = "MIT", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" },
+    { path = "LICENSE-MIT", license = "MIT", checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383" },
+]
+
+[rune-window.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
+[rune-xkb.clarify]
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
