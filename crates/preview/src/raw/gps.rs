@@ -15,7 +15,10 @@ const ALTITUDE: u16 = 0x0006;
 const TIME_STAMP: u16 = 0x0007;
 const DATE_STAMP: u16 = 0x001D;
 const MEASUREMENT_VOID: &str = "V";
+// CIPA DC-008: GPSAltitudeRef 1 is below sea level; "S" and "W" negate the coordinate.
 const BELOW_SEA_LEVEL: u32 = 1;
+const SOUTH_REFERENCE: &str = "S";
+const WEST_REFERENCE: &str = "W";
 const DEGREES_MINUTES_SECONDS: usize = 3;
 const MINUTES_PER_DEGREE: f64 = 60.0;
 const SECONDS_PER_DEGREE: f64 = 3600.0;
@@ -43,8 +46,22 @@ fn read_fix(source: &mut impl Source, tiff: Tiff, gps_ifd: &Ifd) -> Result<Optio
     if tiff.read_text(source, gps_ifd, STATUS)?.as_deref() == Some(MEASUREMENT_VOID) {
         return Ok(None);
     }
-    let latitude = read_coordinate(source, tiff, gps_ifd, LATITUDE_REF, LATITUDE, "S")?;
-    let longitude = read_coordinate(source, tiff, gps_ifd, LONGITUDE_REF, LONGITUDE, "W")?;
+    let latitude = read_coordinate(
+        source,
+        tiff,
+        gps_ifd,
+        LATITUDE_REF,
+        LATITUDE,
+        SOUTH_REFERENCE,
+    )?;
+    let longitude = read_coordinate(
+        source,
+        tiff,
+        gps_ifd,
+        LONGITUDE_REF,
+        LONGITUDE,
+        WEST_REFERENCE,
+    )?;
     let (Some(latitude_degrees), Some(longitude_degrees)) = (latitude, longitude) else {
         return Ok(None);
     };

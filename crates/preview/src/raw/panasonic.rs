@@ -4,11 +4,13 @@ use super::{Preview, PreviewKind};
 use crate::Result;
 use crate::tiff::{Ifd, Source, Tiff};
 
+// DC-GH5 and DC-S5 RW2 samples.
 const JPG_FROM_RAW: u16 = 0x002E;
 const SENSOR_TOP_BORDER: u16 = 0x0004;
 const SENSOR_LEFT_BORDER: u16 = 0x0005;
 const SENSOR_BOTTOM_BORDER: u16 = 0x0006;
 const SENSOR_RIGHT_BORDER: u16 = 0x0007;
+
 const LENS_TYPE: u16 = 0x0051;
 
 pub(super) fn read_jpg_from_raw(

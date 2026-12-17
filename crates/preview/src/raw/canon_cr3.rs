@@ -9,6 +9,7 @@ use iso_boxes::{IsoBox, find, find_uuid, read_children, require, require_uuid};
 
 mod iso_boxes;
 
+// Canon EOS R5 CR3 fixture.
 const FILE_TYPE_POSITION: u64 = 4;
 const CANON_RAW_FILE_TYPE: &[u8; 8] = b"ftypcrx ";
 const CANON_METADATA_UUID: [u8; 16] = [
@@ -18,10 +19,24 @@ const CANON_PREVIEW_UUID: [u8; 16] = [
     0xEA, 0xF4, 0x2B, 0x5E, 0x1C, 0x98, 0x4B, 0x88, 0xB9, 0xFB, 0xB7, 0xDC, 0x40, 0x6E, 0x4D, 0x16,
 ];
 const PREVIEW_UUID_HEADER_LENGTH: u64 = 8;
-const FIRST_TRACK_PATH: [&str; 4] = ["trak", "mdia", "minf", "stbl"];
+const CAMERA_TIFF_BOX: &str = "CMT1";
+const EXIF_TIFF_BOX: &str = "CMT2";
+const THUMBNAIL_BOX: &str = "THMB";
+const PREVIEW_BOX: &str = "PRVW";
 const THUMBNAIL_JPEG_LENGTH_POSITION: u64 = 8;
 const PREVIEW_JPEG_LENGTH_POSITION: u64 = 12;
 const BOXED_JPEG_POSITION: u64 = 16;
+
+// ISO/IEC 14496-12 box type codes and sample table fields.
+const MOVIE_BOX: &str = "moov";
+const TRACK_BOX: &str = "trak";
+const MEDIA_BOX: &str = "mdia";
+const MEDIA_INFO_BOX: &str = "minf";
+const SAMPLE_TABLE_BOX: &str = "stbl";
+const SAMPLE_SIZE_BOX: &str = "stsz";
+const CHUNK_OFFSET_64_BOX: &str = "co64";
+const CHUNK_OFFSET_32_BOX: &str = "stco";
+const FIRST_TRACK_PATH: [&str; 4] = [TRACK_BOX, MEDIA_BOX, MEDIA_INFO_BOX, SAMPLE_TABLE_BOX];
 const UNIFORM_SAMPLE_LENGTH_POSITION: u64 = 4;
 const FIRST_SAMPLE_LENGTH_POSITION: u64 = 12;
 const FIRST_CHUNK_OFFSET_POSITION: u64 = 8;
@@ -52,14 +67,14 @@ pub(super) fn read_canon_cr3(source: &mut impl Source) -> Result<RawInfo> {
 
 fn locate_canon_boxes(source: &mut impl Source) -> Result<CanonBoxes> {
     let top_level = read_children(source, 0..source.byte_length())?;
-    let movie_box = require(&top_level, "moov")?;
+    let movie_box = require(&top_level, MOVIE_BOX)?;
     let movie = read_children(source, movie_box.body.clone())?;
     let metadata_box = require_uuid(source, &movie, CANON_METADATA_UUID, "Canon metadata")?;
     let metadata = read_children(source, metadata_box.body)?;
     Ok(CanonBoxes {
-        camera_tiff: require(&metadata, "CMT1")?.clone(),
-        exif_tiff: find(&metadata, "CMT2").cloned(),
-        thumbnail: find(&metadata, "THMB").cloned(),
+        camera_tiff: require(&metadata, CAMERA_TIFF_BOX)?.clone(),
+        exif_tiff: find(&metadata, EXIF_TIFF_BOX).cloned(),
+        thumbnail: find(&metadata, THUMBNAIL_BOX).cloned(),
         preview: none_if_damaged(locate_preview(source, &top_level))?.flatten(),
         first_track_sample: none_if_damaged(locate_first_track_sample(source, &movie))?.flatten(),
     })
@@ -71,7 +86,7 @@ fn locate_preview(source: &mut impl Source, top_level: &[IsoBox]) -> Result<Opti
     };
     let contents_start = preview_uuid.body.start + PREVIEW_UUID_HEADER_LENGTH;
     let contents = read_children(source, contents_start..preview_uuid.body.end)?;
-    Ok(find(&contents, "PRVW").cloned())
+    Ok(find(&contents, PREVIEW_BOX).cloned())
 }
 
 fn locate_first_track_sample(
@@ -107,7 +122,7 @@ fn read_first_sample_length(
     source: &mut impl Source,
     sample_table: &[IsoBox],
 ) -> Result<Option<u64>> {
-    let Some(sample_lengths) = find(sample_table, "stsz") else {
+    let Some(sample_lengths) = find(sample_table, SAMPLE_SIZE_BOX) else {
         return Ok(None);
     };
     let length = match sample_lengths.read_u32(source, UNIFORM_SAMPLE_LENGTH_POSITION)? {
@@ -121,12 +136,12 @@ fn read_first_chunk_offset(
     source: &mut impl Source,
     sample_table: &[IsoBox],
 ) -> Result<Option<u64>> {
-    if let Some(wide_offsets) = find(sample_table, "co64") {
+    if let Some(wide_offsets) = find(sample_table, CHUNK_OFFSET_64_BOX) {
         return Ok(Some(
             wide_offsets.read_u64(source, FIRST_CHUNK_OFFSET_POSITION)?,
         ));
     }
-    match find(sample_table, "stco") {
+    match find(sample_table, CHUNK_OFFSET_32_BOX) {
         Some(offsets) => Ok(Some(u64::from(
             offsets.read_u32(source, FIRST_CHUNK_OFFSET_POSITION)?,
         ))),
