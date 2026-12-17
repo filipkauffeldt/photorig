@@ -101,8 +101,8 @@ fn page_header(shown: SettingsTab) -> El {
             transaction.instant();
             state.close_overlay();
         })
-        .build(kit());
-    let close = ringed(close).key(CLOSE_SETTINGS);
+        .build(kit())
+        .key(CLOSE_SETTINGS);
     row()
         .w_full()
         .h(size::SETTINGS_ROW)

@@ -2,7 +2,6 @@ use rune::{El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use super::cards::progress_line;
-use super::stops::ringed;
 use crate::state::{State, UpdateAction, UpdatePlace, UpdateReading, read_update_status};
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -107,8 +106,8 @@ fn action_button(state: &State, action: UpdateAction, place: UpdatePlace) -> El 
             transaction.instant();
             take_update_action(state, action);
         })
-        .build(kit());
-    let button = ringed(button).key(format!("{}{key}", key_prefix(place)));
+        .build(kit())
+        .key(format!("{}{key}", key_prefix(place)));
     let waits = action == UpdateAction::RestartToUpdate && state.restart_waits_for_ingest();
     match waits {
         true => button.inert().opacity(size::DISABLED),

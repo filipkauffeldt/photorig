@@ -6,7 +6,7 @@ use crate::build_info;
 use crate::settings::SortOrder;
 use crate::state::State;
 use crate::theme::{self, colors, kit, space, type_};
-use crate::view::stops::{ringed, segment_stops, switch_stop};
+use crate::view::stops::{segment_stops, switch_stop};
 
 pub(super) fn general_settings(state: &State) -> El {
     col()
@@ -39,7 +39,7 @@ fn copy_diagnostics_button() -> El {
             state.copy_diagnostics(transaction);
         })
         .build(kit());
-    ringed(button).key("copy-diagnostics")
+    button.key("copy-diagnostics")
 }
 
 fn show_crop_switch(state: &State) -> El {
