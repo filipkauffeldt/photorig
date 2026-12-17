@@ -12,7 +12,6 @@ use crate::strip_geometry::{
 };
 use crate::theme::{self, colors, size, type_};
 
-// Rune has no horizontal virtual list, so only the frames that fit are built.
 pub(super) fn filmstrip(state: &State) -> El {
     let metrics = state.filmstrip_metrics();
     row()

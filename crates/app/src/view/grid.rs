@@ -116,7 +116,6 @@ fn empty_grid() -> El {
         .child(text("No images").font(type_::CRUMB).color(colors().muted))
 }
 
-// Rune virtualizes rows, not a 2D grid, so one row of cells is the virtual unit.
 fn virtual_rows_of_cells(state: &State) -> El {
     let layout = state.grid_layout();
     let lines = state.grid_lines();
