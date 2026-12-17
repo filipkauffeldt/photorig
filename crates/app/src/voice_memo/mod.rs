@@ -2,8 +2,6 @@
 mod pcm_output;
 #[cfg(not(target_os = "linux"))]
 mod platform_player;
-#[cfg(any(target_os = "linux", test))]
-pub(crate) mod wav;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -24,9 +22,6 @@ pub(crate) enum PlaybackError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[cfg(any(target_os = "linux", test))]
-    #[error(transparent)]
-    Format(#[from] wav::WavError),
     #[cfg(target_os = "linux")]
     #[error(transparent)]
     Clip(#[from] rune::AudioClipError),
@@ -118,4 +113,22 @@ impl VoiceMemos {
     pub(crate) fn take_failures(&self) -> Vec<PlaybackError> {
         self.failures.try_iter().collect()
     }
+}
+
+#[cfg(test)]
+pub(crate) fn wav_of(bits: u16, data: &[u8]) -> Vec<u8> {
+    const PCM: u16 = 1;
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
+    wav.extend(PCM.to_le_bytes());
+    wav.extend(1_u16.to_le_bytes());
+    wav.extend(8_000_u32.to_le_bytes());
+    wav.extend((8_000 * u32::from(bits) / 8).to_le_bytes());
+    wav.extend((bits / 8).to_le_bytes());
+    wav.extend(bits.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend((data.len() as u32).to_le_bytes());
+    wav.extend(data);
+    let riff_size = (wav.len() - 8) as u32;
+    wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    wav
 }

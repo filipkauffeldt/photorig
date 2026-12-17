@@ -4,7 +4,6 @@ use std::thread;
 
 use rune::{AudioClip, AudioClipPlayer, AudioOutputSpec, AudioOutputState, SampleFormat};
 
-use super::wav::{PcmClip, parse_wav};
 use super::{PlaybackError, Reports, Speaker};
 
 enum PlaybackState {
@@ -66,7 +65,7 @@ fn open_player(
         path: memo.to_owned(),
         source,
     })?;
-    let clip = to_audio_clip(&parse_wav(&bytes)?)?;
+    let clip = AudioClip::from_wav_bytes(&bytes)?;
     let spec = AudioOutputSpec::new(SampleFormat::F32, clip.sample_rate(), clip.channels())
         .app_name("PhotoRig")
         .stream_name("Voice memo")
@@ -76,13 +75,6 @@ fn open_player(
         Speaker::Silent => AudioClipPlayer::open_silent_with_spec(clip, spec)?,
     };
     Ok(player)
-}
-
-fn to_audio_clip(clip: &PcmClip) -> Result<AudioClip, PlaybackError> {
-    let channels = usize::from(clip.channels).max(1);
-    let whole_frames = &clip.samples[..clip.samples.len() / channels * channels];
-    let audio_clip = AudioClip::from_pcm_i16(clip.sample_rate, clip.channels, whole_frames)?;
-    Ok(audio_clip)
 }
 
 fn play_unless_stopped(player: AudioClipPlayer, state: &Mutex<PlaybackState>) {
@@ -116,9 +108,9 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::super::VoiceMemos;
-    use super::super::wav::WavError;
-    use super::super::wav::tests::wav_of;
+    use rune::AudioClipError;
+
+    use super::super::{VoiceMemos, wav_of};
     use super::*;
 
     const DEADLINE: Duration = Duration::from_secs(10);
@@ -216,11 +208,8 @@ mod tests {
         let (playback, state) = playback_still_opening();
 
         playback.stop();
-        report_unless_stopped(
-            PlaybackError::Format(WavError::NotAWavFile),
-            &state,
-            &voice_memos.reports,
-        );
+        let failure = AudioClipError::Decode("unreadable".into());
+        report_unless_stopped(failure.into(), &state, &voice_memos.reports);
 
         assert!(voice_memos.take_failures().is_empty());
     }
@@ -228,8 +217,10 @@ mod tests {
     #[test]
     fn a_truncated_stereo_recording_plays_what_is_whole() {
         const CHANNEL_COUNT_AT: usize = 22;
+        const FRAME_SIZE_AT: usize = 32;
         let mut stereo = wav_of(16, &[0; TENTH_OF_A_SECOND]);
         stereo[CHANNEL_COUNT_AT] = 2;
+        stereo[FRAME_SIZE_AT] = 2 * ONE_SAMPLE as u8;
         stereo.truncate(stereo.len() - ONE_SAMPLE);
         let (_folder, memo) = memo_file(&stereo);
         let (mut voice_memos, wakes) = silent_voice_memos();
@@ -250,7 +241,7 @@ mod tests {
         wait_for_a_wake_that_finds_it_over(&voice_memos, &memo, &wakes);
         assert!(matches!(
             voice_memos.take_failures().as_slice(),
-            [PlaybackError::Format(WavError::NotAWavFile)]
+            [PlaybackError::Clip(AudioClipError::Decode(_))]
         ));
     }
 }
