@@ -78,10 +78,10 @@ fn rotate_turns_the_selected_photos_both_ways() {
     let mut app = synthetic(10);
 
     app.key_with(Key::Right, command());
-    assert!(app.state().turns_of(0).swaps_sides());
+    assert!(app.state().photos.turns_of(0).swaps_sides());
     app.key_with(Key::Left, command());
 
-    assert!(!app.state().turns_of(0).swaps_sides());
+    assert!(!app.state().photos.turns_of(0).swaps_sides());
 }
 
 fn save_and_read_orientation(app: &mut Harness, folder: &TempDir, name: &str) -> Orientation {
@@ -115,7 +115,7 @@ fn rotation_is_saved_beside_the_photo_and_still_applies_after_reopening() {
     assert!(sidecar.contains("<tiff:Orientation>3</tiff:Orientation>"));
     let mut reopened = open(&folder);
     reopened.wait_until("the saved rotations", |state| {
-        state.turns_of(0).swaps_sides() && state.turns_of(1).swaps_sides()
+        state.photos.turns_of(0).swaps_sides() && state.photos.turns_of(1).swaps_sides()
     });
 }
 
@@ -134,7 +134,7 @@ fn a_moved_photo_leaves_no_rotation_behind_on_the_photo_that_takes_its_place() {
     });
     app.settle();
 
-    assert_eq!(app.state().orientation_of(0), Orientation::Normal);
+    assert_eq!(app.state().photos.orientation_of(0), Orientation::Normal);
 }
 
 #[test]
@@ -155,9 +155,9 @@ fn a_rotated_photo_keeps_its_rotation_when_an_earlier_photo_moves_out() {
     });
     app.settle();
 
-    assert_eq!(app.state().image_name(0), "b.jpg");
-    assert_eq!(app.state().orientation_of(0), Orientation::Rotate90);
-    assert_eq!(app.state().orientation_of(1), Orientation::Normal);
+    assert_eq!(app.state().photos.image_name(0), "b.jpg");
+    assert_eq!(app.state().photos.orientation_of(0), Orientation::Rotate90);
+    assert_eq!(app.state().photos.orientation_of(1), Orientation::Normal);
 }
 
 #[test]

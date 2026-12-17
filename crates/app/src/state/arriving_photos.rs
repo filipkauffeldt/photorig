@@ -53,7 +53,7 @@ impl State {
                 .set(placeholder, Placeholder::Withdrawn);
             return;
         }
-        let index = match (bound, self.index_of_path(&record.path)) {
+        let index = match (bound, self.photos.index_of_path(&record.path)) {
             (Some(placeholder), Some(listed)) if placeholder != listed => {
                 self.photos
                     .placeholders
@@ -92,7 +92,9 @@ impl State {
         };
         self.open_folder(receiving_folder, transaction);
         self.ingest.follows_arrivals = true;
-        if let (Some(preview), Some(index)) = (preview_jpeg, self.index_of_path(&record.path)) {
+        if let (Some(preview), Some(index)) =
+            (preview_jpeg, self.photos.index_of_path(&record.path))
+        {
             self.loader
                 .offer_preview(index, preview, record.orientation);
         }
@@ -119,12 +121,6 @@ impl State {
         if let Some(found) = scan_sidecar(photo, &path) {
             self.show_scanned_photo(found);
         }
-    }
-
-    pub(super) fn index_of_path(&self, path: &Path) -> Option<usize> {
-        (0..self.photos.records.len()).find(|&index| {
-            !self.photos.placeholders.contains(index) && self.photos.records[index].path == path
-        })
     }
 
     pub(super) fn append_record(&mut self, mut record: ImageRecord) -> usize {
@@ -198,7 +194,7 @@ impl State {
     }
 
     fn show_landed_arrival(&mut self, key: ArrivalKey, record: ImageRecord) {
-        let index = match self.index_of_path(&record.path) {
+        let index = match self.photos.index_of_path(&record.path) {
             Some(index) => index,
             None if record.path.is_file() => self.append_record(record.clone()),
             None => return,

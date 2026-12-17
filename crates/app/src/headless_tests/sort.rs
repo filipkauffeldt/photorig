@@ -32,7 +32,7 @@ fn index_of(app: &Harness, name: &str) -> usize {
 }
 
 fn cursor_name(app: &Harness) -> String {
-    app.state().image_name(app.state().cursor)
+    app.state().photos.image_name(app.state().cursor)
 }
 
 fn go_to(app: &mut Harness, name: &str) {
@@ -351,7 +351,7 @@ fn marks_found_on_disk_while_sorted_by_rating_move_the_photos() {
 
     app.wait_until("the rating on disk", |state| {
         let first = state.order.first();
-        first.is_some_and(|index| state.image_name(index) == "a.jpg")
+        first.is_some_and(|index| state.photos.image_name(index) == "a.jpg")
     });
 
     assert_eq!(

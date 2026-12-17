@@ -316,7 +316,7 @@ fn sorts_by_capture_time_first_and_by_name_from_the_sort_menu() {
     let mut app = open(&folder);
 
     assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "a.jpg"]);
-    assert_eq!(app.state().image_name(app.state().cursor), "b.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "b.jpg");
     app.choose_sort("sort-filename");
 
     assert_eq!(app.visible_names(), ["a.jpg", "b.jpg", "c.jpg"]);

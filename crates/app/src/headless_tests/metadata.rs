@@ -90,7 +90,7 @@ fn same_as_previous_takes_the_photo_before_in_the_sort_order() {
         },
     );
 
-    assert_eq!(app.state().image_name(app.state().cursor), "c.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "c.jpg");
     assert_eq!(caption(&app), "first by time");
 }
 
@@ -109,7 +109,7 @@ fn alt_right_follows_the_visible_order_and_keeps_the_field() {
         },
     );
 
-    assert_eq!(app.state().image_name(app.state().cursor), "c.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "c.jpg");
     assert_eq!(app.state().focused_field(), Some(Field::Description));
     assert_eq!(
         saved(&mut app, &folder, "b.jpg")

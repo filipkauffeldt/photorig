@@ -16,12 +16,12 @@ pub(super) fn focus_frames(
     if !state.settings.general.show_focus_point {
         return None;
     }
-    let focus = state.focus_points_of(index)?;
+    let focus = state.photos.focus_points_of(index)?;
     let aspect = decoded_shown_aspect(state, index)?;
     let (picture_width, picture_height) = fitted_size(aspect, frame_width, frame_height);
     let picture_left = (frame_width - picture_width) / 2.0;
     let picture_top = (frame_height - picture_height) / 2.0;
-    let orientation = state.orientation_of(index);
+    let orientation = state.photos.orientation_of(index);
     let frame = |area: FocusArea, key: String, color| {
         let rectangle =
             focus_rectangle_in_picture(area, orientation, picture_width, picture_height);

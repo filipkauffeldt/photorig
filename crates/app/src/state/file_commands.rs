@@ -1,27 +1,21 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use photorig_core::{ImageId, ImageRecord, Orientation};
-use photorig_meta::{Crop, expand_variables};
+use photorig_core::ImageRecord;
+use photorig_meta::expand_variables;
 use rune::{TextEdit, Tx};
 
-use super::{DialogPlace, Overlay, RenameWindow, State, ViewMode};
+use super::{DialogPlace, Overlay, Photos, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::{Loader, indices_of_files};
 use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep, expansion_context};
-use crate::state::{Placeholders, Selection, unculled_records};
+use crate::state::{Placeholders, Selection};
 
 #[derive(Debug, Clone)]
 pub(crate) struct FileUndoStep {
     pub(crate) moves: Vec<MovedFile>,
     pub(crate) left_the_folder: bool,
-}
-
-struct RememberedEdits {
-    orientations: HashMap<PathBuf, Orientation>,
-    crops: HashMap<PathBuf, Crop>,
 }
 
 const PREVIEWED_RENAMES: usize = 6;
@@ -67,24 +61,12 @@ impl State {
 
     pub(crate) fn open_rename(&mut self) -> bool {
         let targets = self.selected_indices();
-        let Some(seed) = self.rename_seed(&targets) else {
+        let Some(seed) = rename_seed(&self.photos, &targets) else {
             return false;
         };
         self.commit_open_field();
         self.overlay = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
         true
-    }
-
-    fn rename_seed(&self, targets: &[usize]) -> Option<String> {
-        match targets {
-            [] => None,
-            [only] => self
-                .photos
-                .records
-                .get(*only)
-                .map(|record| base_name_of(&record.path)),
-            _ => Some("{filenamebase}".to_owned()),
-        }
     }
 
     pub(crate) fn rename_template_mut(&mut self) -> Option<&mut TextEdit> {
@@ -345,7 +327,7 @@ impl State {
             .records
             .get(self.cursor)
             .map(|record| record.path.clone());
-        let remembered_edits = self.remember_edits_by_path();
+        let remembered_edits = self.photos.remember_edits_by_path();
         let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
             Ok(items) => items.into(),
             Err(error) => {
@@ -359,8 +341,9 @@ impl State {
         }
         self.loader = Arc::new(loader);
         self.photos.facts_awaited = indices_of_files(&items).len();
-        self.photos.records = unculled_records(&items);
-        self.reattach_edits_to_relisted_photos(remembered_edits);
+        self.photos.records = super::photos::unculled_records(&items);
+        self.photos
+            .reattach_edits_to_relisted_photos(remembered_edits);
         self.forget_caches_keyed_by_old_photo_ids();
         self.thumbnails = Default::default();
         self.loupe.images.clear();
@@ -372,60 +355,6 @@ impl State {
         }
         self.apply_metadata_settings();
         self.restore_view_after_reload(selected_paths, cursor_path, scroll, transaction);
-    }
-
-    fn remember_edits_by_path(&self) -> RememberedEdits {
-        RememberedEdits {
-            orientations: self.orientations_by_path(),
-            crops: self.crops_by_path(),
-        }
-    }
-
-    fn orientations_by_path(&self) -> HashMap<PathBuf, Orientation> {
-        (self.photos.orientations.iter())
-            .filter_map(|(&index, &orientation)| {
-                let record = self.photos.records.get(index)?;
-                Some((record.path.clone(), orientation))
-            })
-            .collect()
-    }
-
-    fn crops_by_path(&self) -> HashMap<PathBuf, Crop> {
-        (self.photos.records.iter())
-            .filter_map(|record| {
-                let crop = self.photos.crops.get(&record.id)?;
-                Some((record.path.clone(), *crop))
-            })
-            .collect()
-    }
-
-    fn reattach_edits_to_relisted_photos(&mut self, edits: RememberedEdits) {
-        self.photos.orientations = self.orientations_of_relisted_photos(edits.orientations);
-        self.photos.crops = self.crops_of_relisted_photos(edits.crops);
-    }
-
-    fn orientations_of_relisted_photos(
-        &self,
-        remembered: HashMap<PathBuf, Orientation>,
-    ) -> HashMap<usize, Orientation> {
-        (self.photos.records.iter().enumerate())
-            .filter_map(|(index, record)| {
-                let orientation = remembered.get(&record.path)?;
-                Some((index, *orientation))
-            })
-            .collect()
-    }
-
-    fn crops_of_relisted_photos(
-        &self,
-        remembered: HashMap<PathBuf, Crop>,
-    ) -> HashMap<ImageId, Crop> {
-        (self.photos.records.iter())
-            .filter_map(|record| {
-                let crop = remembered.get(&record.path)?;
-                Some((record.id, *crop))
-            })
-            .collect()
     }
 
     fn forget_caches_keyed_by_old_photo_ids(&mut self) {
@@ -443,16 +372,16 @@ impl State {
     ) {
         let selected: Vec<usize> = selected_paths
             .iter()
-            .filter_map(|path| self.index_in_records(path))
+            .filter_map(|path| self.photos.index_of_path(path))
             .collect();
         let cursor = cursor_path
             .as_deref()
-            .and_then(|path| self.index_in_records(path))
+            .and_then(|path| self.photos.index_of_path(path))
             .or_else(|| selected.first().copied())
             .unwrap_or(0);
         let mut selection = Selection::default();
         selection.select_each(selected);
-        if selection.is_empty() && cursor < self.image_count() {
+        if selection.is_empty() && cursor < self.photos.image_count() {
             selection = Selection::only(cursor);
         }
         self.save_open_field_and_adopt(cursor, selection);
@@ -463,14 +392,6 @@ impl State {
             transaction.scroll_to_instant("grid", 0.0, scroll);
             self.reveal_cursor_in_grid(transaction);
         }
-    }
-
-    fn index_in_records(&self, path: &Path) -> Option<usize> {
-        self.photos
-            .records
-            .iter()
-            .position(|record| record.path == path)
-            .filter(|&index| !self.photos.placeholders.contains(index))
     }
 }
 
@@ -507,6 +428,17 @@ fn counted(count: usize) -> String {
     match count {
         1 => "1 photo".to_owned(),
         _ => format!("{count} photos"),
+    }
+}
+
+fn rename_seed(photos: &Photos, targets: &[usize]) -> Option<String> {
+    match targets {
+        [] => None,
+        [only] => photos
+            .records
+            .get(*only)
+            .map(|record| base_name_of(&record.path)),
+        _ => Some("{filenamebase}".to_owned()),
     }
 }
 

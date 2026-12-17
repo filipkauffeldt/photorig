@@ -25,7 +25,7 @@ pub(super) fn decoded_shown_aspect(state: &State, index: usize) -> Option<f32> {
 }
 
 fn turned_aspect(state: &State, index: usize, upright: f32) -> f32 {
-    match state.turns_of(index).swaps_sides() {
+    match state.photos.turns_of(index).swaps_sides() {
         true => 1.0 / upright,
         false => upright,
     }

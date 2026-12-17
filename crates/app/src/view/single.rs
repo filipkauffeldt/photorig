@@ -102,7 +102,8 @@ pub(super) fn layered_picture(
     width: f32,
     height: f32,
 ) -> El {
-    let picture = turned_picture(texture, state.turns_of(index), width, height).key("picture");
+    let picture =
+        turned_picture(texture, state.photos.turns_of(index), width, height).key("picture");
     area.children(
         thumbnail_underlay(state, index, width, height)
             .into_iter()
@@ -123,7 +124,7 @@ pub(super) fn detail_layer(
         .size(detail_width, detail_height)
         .child(turned_picture(
             &detail.texture,
-            state.turns_of(index),
+            state.photos.turns_of(index),
             detail_width,
             detail_height,
         ))
@@ -133,7 +134,7 @@ fn thumbnail_underlay(state: &State, index: usize, width: f32, height: f32) -> O
     let thumbnail = state.thumbnails.peek(index)?;
     Some(turned_picture(
         &thumbnail,
-        state.turns_of(index),
+        state.photos.turns_of(index),
         width,
         height,
     ))

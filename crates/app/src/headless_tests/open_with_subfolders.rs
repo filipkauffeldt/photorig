@@ -255,7 +255,7 @@ fn a_chosen_folder_without_photos_opens_empty_with_its_subfolders_under_it() {
     app.open_tree(&tree.path("match"), 2);
 
     assert_eq!(app.listed(), rows(&[("match", 0), ("cards / one", 1)]));
-    assert_eq!(app.state().image_count(), 0);
+    assert_eq!(app.state().photos.image_count(), 0);
 }
 
 #[test]
@@ -810,7 +810,7 @@ fn while_viewing_all_folders_the_chosen_folders_join_the_view() {
 
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().recent_folders.len(), 4);
-    assert_eq!(app.state().image_count(), 5);
+    assert_eq!(app.state().photos.image_count(), 5);
 }
 
 #[test]
@@ -881,6 +881,6 @@ fn while_viewing_all_folders_one_that_cannot_open_is_reported_and_the_rest_join(
 
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().recent_folders.len(), 4);
-    assert_eq!(app.state().image_count(), 5);
+    assert_eq!(app.state().photos.image_count(), 5);
     assert_eq!(app.toast_message(), Some("Cannot open folder".to_owned()));
 }

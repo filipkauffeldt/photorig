@@ -1,10 +1,9 @@
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use rune::{TextEdit, Tx};
 
 use super::grid::PlaceInGrid;
-use super::{Filter, Search, Selection, State};
+use super::{Filter, Photos, Search, Selection, State};
 use crate::folder_identity::ViewedFolders;
 
 pub(super) const KEPT_FOLDER_VIEWS: usize = 200;
@@ -110,7 +109,7 @@ impl State {
     }
 
     pub(crate) fn apply_pending_view_once_loaded(&mut self, transaction: &mut Tx) -> bool {
-        if !self.has_read_every_photo() {
+        if !self.photos.has_read_every_photo() {
             return false;
         }
         let Some(view) = self.pending_view.take() else {
@@ -135,14 +134,6 @@ impl State {
     #[cfg(test)]
     pub(crate) fn is_waiting_to_restore_a_view(&self) -> bool {
         self.pending_view.is_some()
-    }
-
-    pub(crate) fn has_read_every_capture_fact(&self) -> bool {
-        self.photos.facts_awaited == 0
-    }
-
-    pub(crate) fn has_read_every_photo(&self) -> bool {
-        self.has_read_every_capture_fact() && self.photos.marks_loaded
     }
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {
@@ -201,42 +192,18 @@ impl State {
     }
 
     fn restore_selection_cursor_and_panes(&mut self, view: &RememberedView) {
-        let Some(restored) = self.restored_indices(view) else {
+        let Some(restored) = restored_indices(&self.photos, view) else {
             return;
         };
         self.compare_panes = restored.compare_panes;
         self.save_open_field_and_adopt(restored.cursor, restored.selection);
     }
 
-    fn restored_indices(&self, view: &RememberedView) -> Option<RestoredIndices> {
-        let index_of_path = self.indices_of_listed_photos_by_path();
-        let index_of = |path: &PathBuf| index_of_path.get(path.as_path()).copied();
-        let cursor = cursor_to_restore(view, &index_of)?;
-        let members: Vec<usize> = view.selected.iter().filter_map(index_of).collect();
-        let anchor = view.anchor.as_ref().and_then(index_of).unwrap_or(cursor);
-        let selection = match view.selected.is_empty() || !members.is_empty() {
-            true => Selection::of_members_and_anchor(members, anchor),
-            false => Selection::only(cursor),
-        };
-        Some(RestoredIndices {
-            cursor,
-            selection,
-            compare_panes: view.compare_panes.iter().filter_map(index_of).collect(),
-        })
-    }
-
-    pub(super) fn indices_of_listed_photos_by_path(&self) -> HashMap<&Path, usize> {
-        (self.photos.records.iter().enumerate())
-            .filter(|(index, _)| !self.photos.placeholders.contains(*index))
-            .map(|(index, record)| (record.path.as_path(), index))
-            .collect()
-    }
-
     fn show_remembered_place(&mut self, place: Option<&RememberedPlace>, transaction: &mut Tx) {
         let Some(place) = place else {
             return;
         };
-        match self.index_of_path(&place.photo) {
+        match self.photos.index_of_path(&place.photo) {
             Some(index) => self.keep_place_in_grid(
                 PlaceInGrid {
                     index,
@@ -273,4 +240,21 @@ fn search_showing(view: &RememberedView) -> Search {
         open: view.search_is_open,
         edit: TextEdit::new(view.filter.search_text.clone()),
     }
+}
+
+fn restored_indices(photos: &Photos, view: &RememberedView) -> Option<RestoredIndices> {
+    let index_of_path = photos.indices_of_listed_photos_by_path();
+    let index_of = |path: &PathBuf| index_of_path.get(path.as_path()).copied();
+    let cursor = cursor_to_restore(view, &index_of)?;
+    let members: Vec<usize> = view.selected.iter().filter_map(index_of).collect();
+    let anchor = view.anchor.as_ref().and_then(index_of).unwrap_or(cursor);
+    let selection = match view.selected.is_empty() || !members.is_empty() {
+        true => Selection::of_members_and_anchor(members, anchor),
+        false => Selection::only(cursor),
+    };
+    Some(RestoredIndices {
+        cursor,
+        selection,
+        compare_panes: view.compare_panes.iter().filter_map(index_of).collect(),
+    })
 }

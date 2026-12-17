@@ -119,7 +119,7 @@ fn pane_caption(state: &State, index: usize, record: &ImageRecord, active: bool)
         .gap(space::S)
         .center_y()
         .child(cut_name(
-            text(state.image_name(index))
+            text(state.photos.image_name(index))
                 .key(format!("pane-name{index}"))
                 .font(type_::MONO)
                 .color(ink),

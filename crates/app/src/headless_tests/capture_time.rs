@@ -35,7 +35,7 @@ fn shift_the_first_photo_by_half_a_minute(app: &mut Harness) {
 fn select_by_name(app: &mut Harness, name: &str) {
     app.runtime.update(|state, _| {
         let index = (0..state.photos.records.len())
-            .find(|&index| state.image_name(index) == name)
+            .find(|&index| state.photos.image_name(index) == name)
             .unwrap();
         state.click(index, Mods::default());
     });

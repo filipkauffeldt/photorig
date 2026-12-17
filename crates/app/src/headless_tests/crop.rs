@@ -54,7 +54,7 @@ fn open_with_crops_read(folder: &TempDir, cropped: usize) -> Harness {
 
 fn index_of(app: &Harness, name: &str) -> usize {
     (0..app.state().photos.records.len())
-        .find(|&index| app.state().image_name(index) == name)
+        .find(|&index| app.state().photos.image_name(index) == name)
         .unwrap()
 }
 

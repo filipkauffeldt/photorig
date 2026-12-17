@@ -24,7 +24,7 @@ pub(super) fn crop_outline(
     let (picture_width, picture_height) = fitted_size(aspect, frame_width, frame_height);
     let rectangle = crop_rectangle_in_picture(
         crop,
-        state.orientation_of(index),
+        state.photos.orientation_of(index),
         picture_width,
         picture_height,
     )?;

@@ -95,7 +95,7 @@ impl KnownReadings {
             .filter_map(|(index, reading)| Some((index, reading.as_deref()?)))
     }
 
-    fn readings_mut(&mut self) -> impl Iterator<Item = (usize, &mut PhotoReading)> {
+    pub(super) fn readings_mut(&mut self) -> impl Iterator<Item = (usize, &mut PhotoReading)> {
         (self.by_index.iter_mut().enumerate())
             .filter_map(|(index, reading)| Some((index, reading.as_deref_mut()?)))
     }
@@ -103,7 +103,7 @@ impl KnownReadings {
 
 impl State {
     pub(super) fn move_the_open_folder_readings_into_the_session(&mut self) {
-        if self.listed_open_folders().is_none() || !self.has_read_every_photo() {
+        if self.listed_open_folders().is_none() || !self.photos.has_read_every_photo() {
             return;
         }
         let read_at = self.folder.read_at;
@@ -129,25 +129,6 @@ impl State {
         match readings.is_empty() {
             true => KnownReadings::nothing(),
             false => readings_by_index(readings, items),
-        }
-    }
-
-    pub(super) fn show_known_facts_and_marks(&mut self, known: &mut KnownReadings) {
-        for (index, reading) in known.readings_mut() {
-            let Some(record) = self.photos.records.get_mut(index) else {
-                continue;
-            };
-            std::mem::take(&mut reading.facts).apply_to(record);
-            record.file_size = reading.file_size;
-            record.rating = reading.marks.rating;
-            record.label = reading.marks.label;
-            record.tagged = reading.marks.tagged;
-            if let Some(orientation) = reading.marks.orientation {
-                self.photos.orientations.insert(index, orientation);
-            }
-            if let Some(crop) = reading.crop {
-                self.photos.crops.insert(record.id, crop);
-            }
         }
     }
 

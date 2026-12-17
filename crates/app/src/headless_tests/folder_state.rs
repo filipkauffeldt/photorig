@@ -69,26 +69,26 @@ fn a_cell_fully_inside_the_grid(app: &Harness) -> usize {
 }
 
 fn name_of_cursor(app: &Harness) -> String {
-    app.state().image_name(app.state().cursor)
+    app.state().photos.image_name(app.state().cursor)
 }
 
 fn selected_names(app: &Harness) -> Vec<String> {
     app.selected()
         .into_iter()
-        .map(|index| app.state().image_name(index))
+        .map(|index| app.state().photos.image_name(index))
         .collect()
 }
 
 fn click_photo_named(app: &mut Harness, name: &str) {
-    let index = (0..app.state().image_count())
-        .find(|&index| app.state().image_name(index) == name)
+    let index = (0..app.state().photos.image_count())
+        .find(|&index| app.state().photos.image_name(index) == name)
         .unwrap_or_else(|| panic!("no photo {name}"));
     app.click(&format!("c{index}"));
 }
 
 fn command_click_photo_named(app: &mut Harness, name: &str) {
-    let index = (0..app.state().image_count())
-        .find(|&index| app.state().image_name(index) == name)
+    let index = (0..app.state().photos.image_count())
+        .find(|&index| app.state().photos.image_name(index) == name)
         .unwrap_or_else(|| panic!("no photo {name}"));
     app.click_holding(&format!("c{index}"), command());
 }
@@ -579,7 +579,7 @@ fn a_corrupt_state_file_starts_fresh_and_is_kept_as_bad() {
 
     let app = synthetic_with_config(5, config);
 
-    assert_eq!(app.state().photo_count(), 5);
+    assert_eq!(app.state().photos.photo_count(), 5);
     assert_eq!(
         std::fs::read_to_string(app.config_file("folder-views.toml.bad")).unwrap(),
         garbage

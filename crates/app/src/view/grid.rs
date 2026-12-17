@@ -254,7 +254,7 @@ fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
                 .child(placeholder())
                 .child(turned_picture(
                     &texture,
-                    state.turns_of(index),
+                    state.photos.turns_of(index),
                     layout.cell_width,
                     layout.frame_height,
                 ))
@@ -295,7 +295,7 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
         .center_y()
         .child(
             cut_name(
-                text(state.image_name(index))
+                text(state.photos.image_name(index))
                     .key(format!("name{index}"))
                     .grow(1.0),
                 NameKind::File,

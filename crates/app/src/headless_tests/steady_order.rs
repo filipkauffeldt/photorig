@@ -56,7 +56,7 @@ fn what_the_user_sees(app: &Harness) -> WhatTheUserSees {
     let state = app.state();
     WhatTheUserSees {
         order: app.visible_names(),
-        cursor: state.image_name(state.cursor),
+        cursor: state.photos.image_name(state.cursor),
         scroll_offset: state.grid.scroll_offset.get().round(),
     }
 }
@@ -175,7 +175,11 @@ fn a_photo_whose_file_changed_while_away_is_read_again_and_moves() {
     app.switch_to(&folder);
 
     app.wait_until("the changed photo to move first", |state| {
-        state.order.first().map(|index| state.image_name(index)) == Some(photo_name(20))
+        state
+            .order
+            .first()
+            .map(|index| state.photos.image_name(index))
+            == Some(photo_name(20))
     });
 }
 
@@ -192,7 +196,11 @@ fn a_photo_rated_on_disk_while_away_is_read_again_and_moves() {
     app.switch_to(&folder);
 
     app.wait_until("the rated photo to move first", |state| {
-        state.order.first().map(|index| state.image_name(index)) == Some(photo_name(5))
+        state
+            .order
+            .first()
+            .map(|index| state.photos.image_name(index))
+            == Some(photo_name(5))
     });
 }
 

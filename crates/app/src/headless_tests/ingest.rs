@@ -164,14 +164,14 @@ fn names_still_copying(state: &State) -> Vec<String> {
         .grid()
         .iter()
         .filter(|&&index| state.photos.placeholders.get(index) == Some(Placeholder::Copying))
-        .map(|&index| state.image_name(index))
+        .map(|&index| state.photos.image_name(index))
         .collect()
 }
 
 fn index_of(state: &State, name: &str) -> usize {
     (0..state.photos.records.len())
         .find(|&index| {
-            state.image_name(index) == name && !state.photos.placeholders.is_withdrawn(index)
+            state.photos.image_name(index) == name && !state.photos.placeholders.is_withdrawn(index)
         })
         .unwrap_or_else(|| panic!("no photo {name}"))
 }
@@ -575,7 +575,7 @@ fn ingesting_a_card_again_adds_nothing() {
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
     assert_eq!(app.state().order.grid().len(), 2);
-    assert_eq!(app.state().photo_count(), 2);
+    assert_eq!(app.state().photos.photo_count(), 2);
 }
 
 #[test]

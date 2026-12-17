@@ -27,9 +27,9 @@ fn rated_by_another_program(stars: u8) -> PhotoMetadata {
 }
 
 fn index_named(app: &Harness, name: &str) -> usize {
-    (0..app.state().image_count())
+    (0..app.state().photos.image_count())
         .find(|&index| {
-            app.state().image_name(index) == name
+            app.state().photos.image_name(index) == name
                 && !app.state().photos.placeholders.contains(index)
         })
         .unwrap_or_else(|| panic!("no photo {name}"))
@@ -38,7 +38,7 @@ fn index_named(app: &Harness, name: &str) -> usize {
 fn selected_names(app: &Harness) -> Vec<String> {
     app.selected()
         .into_iter()
-        .map(|index| app.state().image_name(index))
+        .map(|index| app.state().photos.image_name(index))
         .collect()
 }
 
@@ -71,7 +71,7 @@ fn f5_shows_a_file_added_to_the_folder_in_its_sorted_place() {
         app.visible_names(),
         ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
     );
-    assert_eq!(app.state().photo_count(), 5);
+    assert_eq!(app.state().photos.photo_count(), 5);
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn f5_drops_a_file_deleted_from_the_folder() {
     app.refresh_with_f5();
 
     assert_eq!(app.visible_names(), ["a.jpg", "c.jpg", "e.jpg"]);
-    assert_eq!(app.state().photo_count(), 3);
+    assert_eq!(app.state().photos.photo_count(), 3);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn refreshing_keeps_the_selection_by_photo_when_files_before_it_come_and_go() {
     app.refresh_with_f5();
 
     assert_eq!(selected_names(&app), ["c.jpg"]);
-    assert_eq!(app.state().image_name(app.state().cursor), "c.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "c.jpg");
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn the_cursor_of_a_photo_deleted_from_the_folder_moves_to_its_neighbour_on_refre
     app.refresh_with_f5();
 
     assert_eq!(selected_names(&app), ["c.jpg"]);
-    assert_eq!(app.state().image_name(app.state().cursor), "c.jpg");
+    assert_eq!(app.state().photos.image_name(app.state().cursor), "c.jpg");
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn a_remapped_key_refreshes_the_folder() {
     app.type_text("r");
     app.wait_for_the_refresh();
 
-    assert_eq!(app.state().photo_count(), 5);
+    assert_eq!(app.state().photos.photo_count(), 5);
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn refreshing_the_sample_photos_changes_nothing() {
     app.press(Key::Function(5));
     app.click("refresh-folder");
 
-    assert_eq!(app.state().photo_count(), 12);
+    assert_eq!(app.state().photos.photo_count(), 12);
     assert_eq!(app.state().cursor, 3);
     assert!(!app.state().is_refreshing_folder());
     assert!(app.state().toast.is_none());

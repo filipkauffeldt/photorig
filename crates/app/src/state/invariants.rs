@@ -154,7 +154,7 @@ impl State {
 
     fn check_library_counts_stay_within_the_photo_count(&self) {
         debug_assert!(
-            self.photos.counts.in_scope <= self.photo_count(),
+            self.photos.counts.in_scope <= self.photos.photo_count(),
             "the in-scope count never exceeds the photo count"
         );
         debug_assert!(

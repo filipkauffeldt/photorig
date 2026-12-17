@@ -644,7 +644,7 @@ fn removing_the_tree_that_holds_the_open_folder_opens_a_folder_left_in_the_list(
 
     assert_eq!(app.listed_paths(), [shoot.path(AWAY)]);
     assert_eq!(app.state().folder.path, Some(shoot.path(AWAY)));
-    assert_eq!(app.state().image_count(), 1);
+    assert_eq!(app.state().photos.image_count(), 1);
 }
 
 #[test]

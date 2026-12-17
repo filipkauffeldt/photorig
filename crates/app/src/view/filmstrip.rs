@@ -131,7 +131,7 @@ fn filmstrip_picture(state: &State, metrics: &StripMetrics, index: usize, width:
         .h(frame_height)
         .radius(size::IMAGE_RADIUS);
     let texture = state.thumbnails.any_texture(index, &state.loader);
-    let turns = state.turns_of(index);
+    let turns = state.photos.turns_of(index);
     let picture = match texture.size() {
         (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),
         _ => turned_picture(&texture, turns, width, frame_height),

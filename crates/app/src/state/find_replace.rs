@@ -284,7 +284,7 @@ impl State {
     }
 
     fn read_unknown_photos_in_background(&mut self) {
-        if self.has_scanned_every_sidecar() {
+        if self.photos.has_scanned_every_sidecar() {
             return;
         }
         let photos = self
@@ -452,7 +452,7 @@ impl State {
         replaced_text.replace_range(occurrence.range.clone(), replacement);
         let replaced_start = occurrence.range.start;
         Some(FindPreview {
-            file_name: self.image_name(current.record),
+            file_name: self.photos.image_name(current.record),
             number: report.current? + 1,
             total: report.matches.len(),
             found: excerpt_around(&text, occurrence.range.clone()),

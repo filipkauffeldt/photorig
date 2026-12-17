@@ -1,6 +1,6 @@
 use rune::{Drag, MagnifyEvent, Phase, Pixels, Tx, WheelEvent};
 
-use super::{State, ViewMode};
+use super::{Photos, State, ViewMode};
 use crate::detail_region::Region;
 use crate::zoom_geometry::{
     Spot, Viewport, fit_level, fitted_area, picture_origin, spot_after_pan, spot_keeping_anchor,
@@ -421,13 +421,13 @@ impl State {
     }
 
     fn open_each_frame_on_its_focus_point(&mut self) {
-        let active = self.focus_spot(self.cursor).unwrap_or(Spot::MIDDLE);
+        let active = focus_spot(&self.photos, self.cursor).unwrap_or(Spot::MIDDLE);
         self.loupe.zoom.spot = active;
         if self.is_compare() {
             self.loupe.zoom.pane_spots = self
                 .compare_panes
                 .iter()
-                .map(|&index| self.focus_spot(index).unwrap_or(active))
+                .map(|&index| focus_spot(&self.photos, index).unwrap_or(active))
                 .collect();
         }
     }
@@ -443,7 +443,7 @@ impl State {
     fn picture_at_actual_size(&self, index: usize, display_scale: f32) -> Option<[f32; 2]> {
         let (width, height) = self.full_size_or_expected(index)?;
         let points = |pixels: u32| pixels as f32 / display_scale.max(1.0);
-        match self.turns_of(index).swaps_sides() {
+        match self.photos.turns_of(index).swaps_sides() {
             true => Some([points(height), points(width)]),
             false => Some([points(width), points(height)]),
         }
@@ -460,25 +460,22 @@ impl State {
             .flatten()
             .find(is_decoded)?;
             let reference = self
+                .photos
                 .recorded_size_of(index)
                 .or(self.loupe.zoom.latest_full_size)?;
             Some(full_size_shaped_like(preview.size(), reference))
         })
     }
-
-    fn recorded_size_of(&self, index: usize) -> Option<(u32, u32)> {
-        let photo = self.photos.records.get(index)?.id;
-        self.photos.shooting_info.get(&photo)?.size
-    }
-
-    fn focus_spot(&self, index: usize) -> Option<Spot> {
-        self.focus_center_in_picture_of(index, 1.0, 1.0)
-            .map(|(across, down)| Spot([across, down]))
-    }
 }
 
 pub(super) fn scaled([width, height]: [f32; 2], level: f32) -> [f32; 2] {
     [width * level, height * level]
+}
+
+fn focus_spot(photos: &Photos, index: usize) -> Option<Spot> {
+    photos
+        .focus_center_in_picture_of(index, 1.0, 1.0)
+        .map(|(across, down)| Spot([across, down]))
 }
 
 #[cfg(test)]

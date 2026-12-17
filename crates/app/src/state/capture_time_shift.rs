@@ -9,7 +9,7 @@ use photorig_meta::{
 use rune::{TextEdit, Tx};
 
 use super::metadata_commands::counted;
-use super::{Overlay, State};
+use super::{Overlay, Photos, State};
 use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,7 +145,7 @@ impl State {
             return false;
         };
         self.metadata.wait_for_saves();
-        let failures = self.rewrite_files_of(&step, Direction::Backward);
+        let failures = rewrite_files_of(&self.photos, &step, Direction::Backward);
         self.adopt_capture_times(&step, Direction::Backward, transaction);
         self.capture_time_history.undone.push(step);
         self.metadata
@@ -160,7 +160,7 @@ impl State {
             return false;
         };
         self.metadata.wait_for_saves();
-        let failures = self.rewrite_files_of(&step, Direction::Forward);
+        let failures = rewrite_files_of(&self.photos, &step, Direction::Forward);
         self.adopt_capture_times(&step, Direction::Forward, transaction);
         self.capture_time_history.done.push(step);
         self.metadata
@@ -178,37 +178,6 @@ impl State {
             .collect()
     }
 
-    fn rewrite_files_of(&self, step: &CaptureTimeStep, direction: Direction) -> Vec<ShiftError> {
-        let mut failures = Vec::new();
-        for photo in &step.photos {
-            for (file, shift) in &photo.files {
-                let Some(path) = self.path_of(photo.photo, *file) else {
-                    continue;
-                };
-                let written = match direction {
-                    Direction::Forward => redo_capture_time_shift(&path, shift),
-                    Direction::Backward => undo_capture_time_shift(&path, shift),
-                };
-                if let Err(source) = written {
-                    failures.push(ShiftError::File { path, source });
-                }
-            }
-        }
-        failures
-    }
-
-    fn path_of(&self, photo: ImageId, file: ShiftedFile) -> Option<PathBuf> {
-        let record = self
-            .photos
-            .records
-            .get(photo.0 as usize)
-            .filter(|record| record.id == photo)?;
-        match file {
-            ShiftedFile::Primary => Some(record.path.clone()),
-            ShiftedFile::Companion => record.companion.clone(),
-        }
-    }
-
     fn adopt_capture_times(
         &mut self,
         step: &CaptureTimeStep,
@@ -220,7 +189,7 @@ impl State {
                 Direction::Forward => photo.after,
                 Direction::Backward => photo.before,
             };
-            self.show_capture_time_of(photo.photo, shown);
+            self.photos.show_capture_time_of(photo.photo, shown);
             if let Some(date_created) = date_created_after(photo, direction) {
                 self.metadata.adopt_date_created(photo.photo, date_created);
             }
@@ -229,17 +198,6 @@ impl State {
             self.refresh_order(transaction);
         }
         self.refresh_inspector();
-    }
-
-    fn show_capture_time_of(&mut self, photo: ImageId, time: NaiveDateTime) {
-        if let Some(record) = self
-            .photos
-            .records
-            .get_mut(photo.0 as usize)
-            .filter(|record| record.id == photo)
-        {
-            record.capture_time = Some(time);
-        }
     }
 
     fn show_capture_time_toast(&mut self, photo_count: usize) {
@@ -307,6 +265,37 @@ fn date_created_after(photo: &ShiftedPhoto, direction: Direction) -> Option<Opti
 
 fn has_a_clock_time(record: &ImageRecord) -> bool {
     record.capture_time.is_some()
+}
+
+fn rewrite_files_of(
+    photos: &Photos,
+    step: &CaptureTimeStep,
+    direction: Direction,
+) -> Vec<ShiftError> {
+    let mut failures = Vec::new();
+    for photo in &step.photos {
+        for (file, shift) in &photo.files {
+            let record = photos.record_of(photo.photo);
+            let Some(path) = record.and_then(|record| path_of(record, *file)) else {
+                continue;
+            };
+            let written = match direction {
+                Direction::Forward => redo_capture_time_shift(&path, shift),
+                Direction::Backward => undo_capture_time_shift(&path, shift),
+            };
+            if let Err(source) = written {
+                failures.push(ShiftError::File { path, source });
+            }
+        }
+    }
+    failures
+}
+
+fn path_of(record: &ImageRecord, file: ShiftedFile) -> Option<PathBuf> {
+    match file {
+        ShiftedFile::Primary => Some(record.path.clone()),
+        ShiftedFile::Companion => record.companion.clone(),
+    }
 }
 
 #[cfg(test)]

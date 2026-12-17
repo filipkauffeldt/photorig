@@ -289,7 +289,7 @@ impl State {
         let request = SendRequest {
             record: &record,
             fields: &fields,
-            orientation: self.orientation_of(send.photo),
+            orientation: self.photos.orientation_of(send.photo),
             crop: self.photos.crops.get(&record.id).copied(),
             options: send.options,
             sequence: send.sequence,
@@ -394,7 +394,7 @@ impl State {
                 Some(ExportEntry {
                     source: source_for_pair(record, pair_file),
                     record: record.clone(),
-                    orientation: self.orientation_of(photo),
+                    orientation: self.photos.orientation_of(photo),
                     rename: rename.clone(),
                     resize,
                 })

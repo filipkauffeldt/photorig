@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use photorig_core::{Action, ImageId};
+use photorig_core::Action;
 use rune::Tx;
 
 use super::toast::UndoTarget;
@@ -79,7 +79,7 @@ impl State {
     }
 
     fn show_photos_changed_by(&mut self, step: &Step, transaction: &mut Tx) {
-        let touched = self.indices_of(step.photos());
+        let touched = self.photos.indices_of(step.photos());
         self.adopt_orientations_of(&touched);
         if step.changes_marks() {
             self.reorder(transaction);
@@ -100,16 +100,6 @@ impl State {
 
     fn already_shows(&self, touched: &Selection) -> bool {
         touched.contains(self.cursor) && touched.has_same_members(&self.selection)
-    }
-
-    fn indices_of(&self, photos: impl Iterator<Item = ImageId>) -> Vec<usize> {
-        photos
-            .filter_map(|photo| {
-                let index = usize::try_from(photo.0).ok()?;
-                let record = self.photos.records.get(index)?;
-                (record.id == photo).then_some(index)
-            })
-            .collect()
     }
 
     fn adopt_orientations_of(&mut self, indices: &[usize]) {

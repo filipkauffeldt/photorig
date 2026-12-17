@@ -56,7 +56,9 @@ impl Harness {
     }
 
     fn wait_until_every_photo_is_read(&mut self) {
-        self.wait_until("every photo read", |state| state.has_read_every_photo());
+        self.wait_until("every photo read", |state| {
+            state.photos.has_read_every_photo()
+        });
     }
 
     fn row_of(&self, folder: &TempDir) -> String {
@@ -190,7 +192,7 @@ fn a_plain_click_views_only_that_folder() {
     app.click_folder(&shoots.hammarby, Mods::default());
 
     assert_eq!(app.viewed(), canonical_paths(&[&shoots.hammarby]));
-    assert_eq!(app.state().image_count(), 2);
+    assert_eq!(app.state().photos.image_count(), 2);
 }
 
 #[test]
@@ -202,7 +204,7 @@ fn control_click_adds_and_removes_a_folder_and_the_last_one_stays() {
         app.viewed(),
         canonical_paths(&[&shoots.aik, &shoots.degerfors])
     );
-    assert_eq!(app.state().image_count(), 3);
+    assert_eq!(app.state().photos.image_count(), 3);
     assert!(app.shows_text("3 photos · 2 folders · 0 tagged · 1 selected"));
 
     app.click_folder(&shoots.degerfors, command());
@@ -210,7 +212,7 @@ fn control_click_adds_and_removes_a_folder_and_the_last_one_stays() {
 
     app.click_folder(&shoots.aik, command());
     assert_eq!(app.viewed(), canonical_paths(&[&shoots.aik]));
-    assert_eq!(app.state().image_count(), 2);
+    assert_eq!(app.state().photos.image_count(), 2);
 }
 
 #[test]
@@ -269,7 +271,7 @@ fn shift_click_views_the_run_of_rows_from_the_anchor_nested_rows_included() {
     ];
     expected.sort();
     assert_eq!(app.viewed(), expected);
-    assert_eq!(app.state().image_count(), 3);
+    assert_eq!(app.state().photos.image_count(), 3);
 }
 
 #[test]
@@ -416,7 +418,7 @@ fn f5_refreshes_every_folder_in_the_view() {
     }
 
     app.press(Key::Function(5));
-    app.wait_until("the refresh", |state| state.photo_count() == 5);
+    app.wait_until("the refresh", |state| state.photos.photo_count() == 5);
 
     let paths = app.visible_paths();
     assert!(paths.contains(&in_folder(&shoots.aik, "late.jpg")));
@@ -489,13 +491,13 @@ fn all_views_every_folder_and_a_modified_click_on_it_is_a_plain_click() {
     app.wait_for_the_capture_facts();
 
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().image_count(), 5);
+    assert_eq!(app.state().photos.image_count(), 5);
     assert_eq!(app.state().folder.name, "All");
     assert!(app.shows_text("5 photos · 3 folders · 0 tagged · 1 selected"));
     app.click_holding("folder-all", command());
     app.click_holding("folder-all", shift());
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().image_count(), 5);
+    assert_eq!(app.state().photos.image_count(), 5);
 }
 
 #[test]
@@ -511,7 +513,7 @@ fn all_picks_up_a_newly_opened_folder() {
     app.wait_for_the_capture_facts();
 
     assert!(app.state().folder.shows_all);
-    assert_eq!(app.state().image_count(), 6);
+    assert_eq!(app.state().photos.image_count(), 6);
     assert!(app.state().folder.holds(&canonical(joining.path())));
 }
 
@@ -536,7 +538,7 @@ impl Harness {
         matches!(self.state().overlay, Overlay::None)
             && self.state().recent_folders.len() == 3
             && self.state().folder.shows_all
-            && self.state().image_count() == 5
+            && self.state().photos.image_count() == 5
     }
 }
 
@@ -572,7 +574,7 @@ fn confirming_close_all_empties_the_list_and_leaves_the_folders_on_disk() {
 
     assert!(matches!(app.state().overlay, Overlay::None));
     assert!(app.state().recent_folders.is_empty());
-    assert_eq!(app.state().image_count(), 0);
+    assert_eq!(app.state().photos.image_count(), 0);
     assert!(!app.shows("folder-all"));
     assert!(shoots.aik.path().join("_DSC0001.jpg").is_file());
     assert!(shoots.hammarby.path().join("_DSC0003.jpg").is_file());
@@ -589,7 +591,7 @@ fn command_w_on_all_asks_before_closing_every_folder() {
     app.settle();
 
     assert!(app.state().recent_folders.is_empty());
-    assert_eq!(app.state().image_count(), 0);
+    assert_eq!(app.state().photos.image_count(), 0);
 }
 
 #[test]
@@ -658,7 +660,7 @@ fn all_is_remembered_across_a_restart() {
     let reopened = restart(app);
 
     assert!(reopened.state().folder.shows_all);
-    assert_eq!(reopened.state().image_count(), 5);
+    assert_eq!(reopened.state().photos.image_count(), 5);
 }
 
 fn photos_taken_in_reverse_name_order(count: usize, first_minute: usize) -> TempDir {

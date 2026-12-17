@@ -4,9 +4,10 @@ use std::time::SystemTime;
 
 use rune::{Tx, Waker};
 
-use super::State;
+use super::refresh::MarksAfterReread;
 use super::refresh::{RescannedPhoto, inspect};
 use super::session_readings::KnownReadings;
+use super::{Photos, State};
 use crate::error::AppError;
 use crate::inbox::Inbox;
 use crate::library::Item;
@@ -84,7 +85,7 @@ impl State {
         let checked_since = std::mem::replace(&mut self.folder.read_at, known.read_at);
         let photos = PhotosToCheck {
             items: items.clone(),
-            photos: self.photos_to_check(&known),
+            photos: photos_to_check(&self.photos, &known),
             read_at: known.read_at,
             checked_since,
         };
@@ -107,18 +108,6 @@ impl State {
         view_changed
     }
 
-    fn photos_to_check(&self, known: &KnownReadings) -> Vec<PhotoToCheck> {
-        (known.readings())
-            .filter_map(|(index, reading)| {
-                Some(PhotoToCheck {
-                    index,
-                    known_size: reading.file_size,
-                    marks_shown: self.marks_shown_of(index)?,
-                })
-            })
-            .collect()
-    }
-
     fn show_changes_found_while_away(&mut self, found: ChangesFound, transaction: &mut Tx) {
         self.folder.read_at = found.checked_since;
         if found.changed.is_empty() {
@@ -126,7 +115,10 @@ impl State {
         }
         let place = self.place_to_keep_while_refreshing();
         for changed in found.changed {
-            let marks = self.marks_after_reread(changed.index, changed.marks_shown_when_checked);
+            let marks = MarksAfterReread::keeping_edits(
+                self.photos.marks_shown_of(changed.index),
+                changed.marks_shown_when_checked,
+            );
             self.update_photo(changed.index, changed.rescanned, marks);
         }
         self.reorder(transaction);
@@ -166,6 +158,18 @@ fn find_changes(
     })
 }
 
+fn photos_to_check(photos: &Photos, known: &KnownReadings) -> Vec<PhotoToCheck> {
+    (known.readings())
+        .filter_map(|(index, reading)| {
+            Some(PhotoToCheck {
+                index,
+                known_size: reading.file_size,
+                marks_shown: photos.marks_shown_of(index)?,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use photorig_core::{Action, Rating};
@@ -188,7 +192,7 @@ mod tests {
     #[test]
     fn a_rating_given_while_the_check_was_running_survives_its_result() {
         let mut state = five_column_state(3);
-        let marks_when_checked = state.marks_shown_of(0).unwrap();
+        let marks_when_checked = state.photos.marks_shown_of(0).unwrap();
         state.select(0);
         state.apply(Action::Rate3, &mut Tx::default());
         state.select(2);

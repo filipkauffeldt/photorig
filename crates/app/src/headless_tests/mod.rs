@@ -373,7 +373,7 @@ impl Harness {
             .order
             .visible()
             .iter()
-            .map(|&index| state.image_name(index))
+            .map(|&index| state.photos.image_name(index))
             .collect()
     }
 

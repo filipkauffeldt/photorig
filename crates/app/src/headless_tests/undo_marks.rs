@@ -45,7 +45,7 @@ pub(super) fn marks_shown(
         record.rating,
         record.label,
         record.tagged,
-        state.orientation_of(index),
+        state.photos.orientation_of(index),
     )
 }
 

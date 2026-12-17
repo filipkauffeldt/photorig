@@ -8,7 +8,7 @@ use rune::{Mods, Tx};
 use super::folder_nesting::nested_under_open_ancestors;
 use super::order::FolderRanks;
 use super::session_readings::KnownReadings;
-use super::{Filter, Nesting, Overlay, Placeholders, State, ViewMode, unculled_records};
+use super::{Filter, Nesting, Overlay, Placeholders, State, ViewMode};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, plain_folder, same_folder};
 use crate::library::{self, Item};
@@ -238,7 +238,7 @@ impl State {
 
     pub(crate) fn photo_count_of_every_folder(&self) -> Option<usize> {
         match self.folder.shows_all {
-            true => Some(self.photo_count()),
+            true => Some(self.photos.photo_count()),
             false => (self.recent_folders.iter())
                 .map(|row| self.photo_count_of_row(row))
                 .sum(),
@@ -248,7 +248,7 @@ impl State {
     pub(crate) fn photo_count_of_row(&self, row: &FolderRow) -> Option<usize> {
         match (self.folder.is_several(), self.folder.holds(&row.path)) {
             (_, false) => row.photo_count,
-            (false, true) => Some(self.photo_count()),
+            (false, true) => Some(self.photos.photo_count()),
             (true, true) => Some(self.photos.counts.photos_in_folder(&row.path)),
         }
     }
@@ -556,7 +556,7 @@ impl State {
         let next = match self.open_folder_row_reveal {
             SidebarRowReveal::Now => SidebarRowReveal::AgainOnceEveryCaptureFactIsRead,
             SidebarRowReveal::AgainOnceEveryCaptureFactIsRead
-                if self.has_read_every_capture_fact() =>
+                if self.photos.has_read_every_capture_fact() =>
             {
                 SidebarRowReveal::Done
             }
@@ -617,7 +617,7 @@ impl State {
         self.pending_view = None;
         self.refresh.cancel();
         self.away_check.cancel();
-        self.photos.records = unculled_records(items);
+        self.photos.records = super::photos::unculled_records(items);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
         self.photos.orientations.clear();
@@ -631,7 +631,7 @@ impl State {
         self.search = Default::default();
         self.grid.scroll_offset.set(0.0);
         self.grid.visible_positions = self.same_span_from_the_top(self.photos.records.len());
-        self.show_known_facts_and_marks(known);
+        self.photos.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }
 }

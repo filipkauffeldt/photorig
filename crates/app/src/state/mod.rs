@@ -18,7 +18,6 @@ mod external;
 mod file_commands;
 mod filter;
 mod find_replace;
-mod focus_point;
 mod folder;
 mod folder_counts;
 mod folder_memory;
@@ -81,17 +80,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
+use photorig_core::ImageId;
 use photorig_meta::MetadataTemplate;
 use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
-use crate::facts::synthetic_capture_facts;
 use crate::folder_identity::ViewedFolders;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
-use crate::library::{self, Item};
+use crate::library::Item;
 use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{CodeTables, EditedPhotos, MemoryStore};
 use crate::settings::{PanelEdge, Settings};
@@ -137,6 +135,7 @@ pub(crate) use overlay::{
     SettingsWindow, ShiftWindow, UploadDialog,
 };
 pub(crate) use paging::CursorMove;
+use photos::unculled_record;
 pub(crate) use photos::{LibraryCounts, Photos, Placeholder, Placeholders};
 pub(crate) use problem_details::ProblemSource;
 pub(crate) use refresh::Refresh;
@@ -339,26 +338,6 @@ impl State {
         state
     }
 
-    pub(crate) fn image_count(&self) -> usize {
-        self.photos.records.len()
-    }
-
-    pub(crate) fn image_name(&self, index: usize) -> String {
-        self.photos
-            .records
-            .get(index)
-            .map(|record| library::file_name(&record.path))
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn photo_count(&self) -> usize {
-        self.image_count() - self.photos.placeholders.withdrawn_count()
-    }
-
-    pub(crate) fn has_photos(&self) -> bool {
-        self.photo_count() > 0
-    }
-
     pub(crate) fn is_single_view(&self) -> bool {
         matches!(self.view_mode, ViewMode::Single { .. })
     }
@@ -369,31 +348,6 @@ impl State {
 
     pub(crate) fn focused_index(&self) -> Option<usize> {
         self.order.contains(self.cursor).then_some(self.cursor)
-    }
-
-    pub(crate) fn turns_of(&self, index: usize) -> QuarterTurns {
-        let wanted = self.photos.orientations.get(&index);
-        let stored = self
-            .photos
-            .records
-            .get(index)
-            .map(|record| record.orientation);
-        match (stored, wanted) {
-            (Some(stored), Some(&wanted)) => {
-                rotation::turns_from(stored, wanted).unwrap_or_default()
-            }
-            _ => QuarterTurns::default(),
-        }
-    }
-
-    pub(crate) fn orientation_of(&self, index: usize) -> Orientation {
-        let stored = self
-            .photos
-            .records
-            .get(index)
-            .map(|record| record.orientation);
-        let wanted = self.photos.orientations.get(&index).copied();
-        wanted.or(stored).unwrap_or_default()
     }
 
     pub(crate) fn grid_width_beside_panels(&self) -> f32 {
@@ -409,7 +363,7 @@ impl State {
     }
 
     pub(crate) fn select(&mut self, index: usize) {
-        if index < self.image_count() {
+        if index < self.photos.image_count() {
             self.save_open_field_and_adopt(index, Selection::only(index));
         }
     }
@@ -450,7 +404,7 @@ impl State {
     }
 
     pub(crate) fn focus(&mut self, index: usize) {
-        if index < self.image_count() {
+        if index < self.photos.image_count() {
             self.save_open_field_and_adopt(index, self.selection.clone());
         }
     }
@@ -531,7 +485,7 @@ impl State {
                     a_picture_arrived = true;
                 }
                 LoaderEvent::Failed { index, reason } => {
-                    eprintln!("loupe {}: {reason}", self.image_name(index));
+                    eprintln!("loupe {}: {reason}", self.photos.image_name(index));
                     a_photo_could_not_be_read = true;
                 }
                 LoaderEvent::FactsRead(facts) => {
@@ -638,42 +592,13 @@ impl State {
     }
 }
 
-fn unculled_records(items: &[Item]) -> Vec<ImageRecord> {
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| unculled_record(index, item))
-        .collect()
-}
-
-fn unculled_record(index: usize, item: &Item) -> ImageRecord {
-    let mut record = ImageRecord {
-        id: ImageId(index as u64),
-        path: item.path(),
-        companion: item.companion(),
-        voice_memo: item.voice_memo(),
-        source: None,
-        capture_time: None,
-        camera: CameraInfo::default(),
-        orientation: Orientation::Normal,
-        file_size: 0,
-        tagged: false,
-        rating: Rating(0),
-        label: None,
-        shooting: Default::default(),
-    };
-    if let Item::Synthetic(number) = item {
-        synthetic_capture_facts(*number).apply_to(&mut record);
-    }
-    record
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-    use photorig_core::Action;
+    use photorig_core::{Action, ImageRecord};
     use rune::PointerPress;
 
     use super::*;
+    use crate::facts::synthetic_capture_facts;
     use crate::loader::tests::synthetic_items;
     use crate::metadata::Field;
 

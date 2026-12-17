@@ -84,7 +84,7 @@ fn zoom_level(state: &State) -> Option<El> {
 }
 
 fn photo_counts(state: &State) -> El {
-    let total = state.photo_count();
+    let total = state.photos.photo_count();
     let shown = state.order.grid().len();
     let photos = match shown == total {
         true => grouped_thousands(total),

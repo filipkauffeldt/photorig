@@ -4,7 +4,6 @@ use rune::Tx;
 use super::marking::{AutoAdvance, Mark};
 use super::paging::CursorMove;
 use super::{MarkFilter, Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
-use crate::facts::read_capture_facts;
 use crate::{ingest, upload};
 
 impl State {
@@ -18,7 +17,7 @@ impl State {
         advance: AutoAdvance,
         transaction: &mut Tx,
     ) -> bool {
-        if !self.has_photos() && needs_photos(action) {
+        if !self.photos.has_photos() && needs_photos(action) {
             return false;
         }
         self.leave_the_cursor_to_the_user();
@@ -30,7 +29,9 @@ impl State {
 
     fn apply_window_action(&mut self, action: Action, transaction: &mut Tx) -> Option<bool> {
         match action {
-            Action::TogglePanels if self.has_photos() => self.toggle_both_panels(transaction),
+            Action::TogglePanels if self.photos.has_photos() => {
+                self.toggle_both_panels(transaction)
+            }
             Action::TogglePanels | Action::ToggleLeftSidebar => self.toggle_sidebar(transaction),
             Action::ToggleMetadataSidebar => self.toggle_metadata_panel(transaction),
             Action::ToggleFullScreen => self.toggle_full_screen(transaction),
@@ -222,21 +223,12 @@ impl State {
         self.select_several(tagged);
     }
 
-    fn read_camera_orientation_if_unknown(&mut self, index: usize) {
-        let Some(record) = self.photos.records.get_mut(index) else {
-            return;
-        };
-        if record.capture_time.is_none() {
-            record.orientation = read_capture_facts(&record.path).orientation;
-        }
-    }
-
     fn rotate_targets(&mut self, turn: Turn) {
         let targets = self.action_targets();
         for &index in &targets {
             self.open_metadata(index);
-            self.read_camera_orientation_if_unknown(index);
-            let turned = super::rotation::turned(self.orientation_of(index), turn);
+            self.photos.read_camera_orientation_if_unknown(index);
+            let turned = super::rotation::turned(self.photos.orientation_of(index), turn);
             self.photos.orientations.insert(index, turned);
         }
         self.save_marks_of(&targets);

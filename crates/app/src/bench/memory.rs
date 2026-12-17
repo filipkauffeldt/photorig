@@ -114,7 +114,7 @@ fn show_the_grid(harness: &mut Harness) -> Result<String, AppError> {
     let state = harness.state();
     Ok(format!(
         "{} photos, {} columns of {:.0} pt at {}x, {} px thumbnails, ready in {waited:.0} ms",
-        state.image_count(),
+        state.photos.image_count(),
         state.grid_layout().columns,
         state.grid_layout().cell_width,
         state.grid.display_scale,
@@ -157,7 +157,7 @@ fn sweep_the_grid_end_to_end(harness: &mut Harness) -> Result<String, AppError> 
 }
 
 fn has_rows_below_the_view(state: &State) -> bool {
-    state.grid.visible_positions.end < state.image_count()
+    state.grid.visible_positions.end < state.photos.image_count()
 }
 
 fn start_the_step_from_the_grid(harness: &mut Harness, step: &mut Step) -> Result<(), AppError> {
@@ -302,7 +302,7 @@ fn ingest(harness: &mut Harness, options: &Options) -> Result<String, AppError> 
     wait_for_thumbnails(harness)?;
     Ok(format!(
         "{} photos ingested in {:.1} s",
-        harness.state().image_count(),
+        harness.state().photos.image_count(),
         copied / 1000.0
     ))
 }
@@ -319,7 +319,7 @@ fn switch_folders(harness: &mut Harness, options: &Options) -> Result<String, Ap
     harness.run_paced(FRAMES_IN_EACH_FOLDER, |_, _| {})?;
     Ok(format!(
         "{memory_in_the_first} in the first folder, now {} photos",
-        harness.state().image_count()
+        harness.state().photos.image_count()
     ))
 }
 

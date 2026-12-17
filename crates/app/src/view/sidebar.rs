@@ -143,7 +143,7 @@ fn folder_section(state: &State) -> Vec<El> {
         let current = navigation_row(
             &icons::FOLDER,
             &state.folder.name,
-            Some(photo_count(state.photo_count())),
+            Some(photo_count(state.photos.photo_count())),
         );
         highlighted(current, true)
     });
