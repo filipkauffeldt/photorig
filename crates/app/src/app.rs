@@ -7,13 +7,12 @@ use rune::{
 use crate::config_files::{self, ConfigFiles};
 use crate::dispatch::{dispatch_key, dispatch_modifier_key};
 use crate::error::AppError;
-use crate::folder_dialog::MainWindow;
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::options::Options;
 use crate::settings::{Settings, SettingsError};
-use crate::state::{Folder, FolderOpening, Overlay, State};
+use crate::state::{Folder, Overlay, State};
 use crate::update_source::update_source_for_this_run;
 use crate::voice_memo::Speaker;
 use crate::{scenes, theme, view};
@@ -34,16 +33,10 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         families: theme::FAMILIES,
         ..AppSpec::new(WINDOW_TITLE, WINDOW, state_is_built_by_init, render)
     };
-    let main_window = MainWindow::default();
-    let remembered_window = main_window.clone();
     // Capture: a clicked cell takes focus and would otherwise swallow Return, Tab and arrows.
     Ok(App::new(spec)
         .maximized(true)
-        .init(move || {
-            let folder_opening = FolderOpening::through(options.folder_dialog, main_window.clone());
-            initial_state(&options, &items, folder_opening)
-        })
-        .on_window(move |window| remembered_window.remember(window))
+        .init(move || initial_state(&options, &items))
         .on_placement(note_full_screen)
         .on_key_capture(dispatch_key)
         .modifier_keys()
@@ -66,7 +59,7 @@ pub(crate) fn load_items(options: &Options) -> Result<Arc<[Item]>, AppError> {
     }
 }
 
-fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderOpening) -> State {
+fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     // `headless_run` only answers from `init` on, and a one-frame `--snap` needs inline decode.
     let is_headless_run = rune::tooling::headless_run().is_some();
     let mut config = config_files_for(options, is_headless_run);
@@ -84,7 +77,6 @@ fn initial_state(options: &Options, items: &Arc<[Item]>, folder_opening: FolderO
     state.config = config;
     state.note_the_keymap_file_as_seen();
     state.settings = settings;
-    state.folder_opening = folder_opening;
     state.restore_the_upload_presets();
     state.loupe.prefetch = options.loupe_prefetch;
     if is_headless_run {
@@ -254,7 +246,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let view_restored = state.apply_pending_view_once_loaded(transaction);
     let uploads_changed = state.apply_upload_events(transaction);
     let ingest_changed = state.apply_ingest_messages(transaction);
-    let folders_changed = state.apply_folder_messages(transaction);
+    let folders_changed = state.apply_found_subfolders(transaction);
     let folder_counts_arrived = state.apply_arrived_folder_counts();
     let refresh_changed = state.apply_refresh_messages(transaction);
     let folders_came_or_went = state.apply_folder_presence_reports(transaction);

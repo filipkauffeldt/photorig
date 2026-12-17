@@ -3,10 +3,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rune::{FileDialogKind, FileDialogOptions};
+use rune::{FileDialogCheckbox, FileDialogChoice, FileDialogKind};
 
 use super::*;
-use crate::folder_dialog::{FolderChoice, FolderDialogBackend, FolderDialogError};
 use crate::state::{canonical, folders_with_photos_below};
 
 const PARENT: &str = "20261129 Degerfors";
@@ -89,36 +88,26 @@ impl Harness {
     }
 
     fn answer_folder_dialog_with(&mut self, chosen: &[&Path], includes_subfolders: bool) {
-        let choice = FolderChoice {
-            folders: chosen.iter().map(|folder| folder.to_path_buf()).collect(),
-            includes_subfolders,
-        };
-        self.answer_folder_dialog_as_scripted(Some(choice));
+        let paths = chosen.iter().map(|folder| folder.to_path_buf()).collect();
+        let checked = includes_subfolders.then(|| "subfolders".to_owned());
+        let choice = FileDialogChoice::new(paths, None, checked.into_iter().collect());
+        self.answer_folder_dialog_as(Some(choice));
     }
 
     fn answer_folder_dialog_with_nothing(&mut self) {
-        self.answer_folder_dialog_as_scripted(None);
+        self.answer_folder_dialog_as(None);
     }
 
-    fn answer_folder_dialog_as_scripted(&mut self, choice: Option<FolderChoice>) {
-        assert!(
-            self.state().folder_opening.answer_as_scripted(Ok(choice)),
-            "no folder dialog is open"
-        );
-        self.settle();
-    }
-
-    pub(super) fn fail_folder_dialog(&mut self) {
-        let failure = Err(FolderDialogError::ScriptedFailure);
-        assert!(
-            self.state().folder_opening.answer_as_scripted(failure),
-            "no folder dialog is open"
-        );
+    fn answer_folder_dialog_as(&mut self, choice: Option<FileDialogChoice>) {
+        assert!(self.has_folder_dialog(), "no folder dialog is open");
+        self.runtime.resolve_file_dialog_choice(choice).unwrap();
         self.settle();
     }
 
     fn has_folder_dialog(&self) -> bool {
-        self.state().folder_opening.is_awaiting_the_dialog()
+        self.runtime.file_dialog().is_some_and(|(kind, options)| {
+            kind == FileDialogKind::Folder && !options.checkboxes.is_empty()
+        })
     }
 
     fn open_tree(&mut self, folder: &Path, expected_rows: usize) {
@@ -145,17 +134,6 @@ impl Harness {
             self.settle();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-    }
-
-    fn rune_dialog(&self) -> Option<FileDialogKind> {
-        self.runtime.file_dialog().map(|(kind, _)| kind)
-    }
-
-    fn answer_rune_dialog(&mut self, chosen: Option<&Path>) {
-        self.runtime
-            .resolve_file_dialog(chosen.map(Path::to_owned))
-            .unwrap();
-        self.settle();
     }
 
     fn scan_behind(&mut self, gate: &Arc<Mutex<()>>) -> Receiver<ScanEnd> {
@@ -373,6 +351,26 @@ fn the_folder_switcher_offers_ten_folders_of_a_large_tree() {
 }
 
 #[test]
+fn the_dialog_takes_several_folders_and_starts_with_include_subfolders_unticked() {
+    let mut app = empty_library();
+
+    app.command_key('o');
+
+    assert!(app.runtime.file_dialog_multiple());
+    let (kind, options) = app.runtime.file_dialog().expect("the dialog is open");
+    assert_eq!(kind, FileDialogKind::Folder);
+    assert_eq!(options.title, "Open folder");
+    assert_eq!(
+        options.checkboxes,
+        [FileDialogCheckbox {
+            id: "subfolders".into(),
+            label: "Include subfolders".into(),
+            checked: false,
+        }]
+    );
+}
+
+#[test]
 fn every_way_of_opening_a_folder_asks_with_the_same_dialog() {
     let tree = Tree::shoot();
     let ways: [fn(&mut Harness); 3] = [
@@ -385,7 +383,6 @@ fn every_way_of_opening_a_folder_asks_with_the_same_dialog() {
 
         open_the_dialog(&mut app);
         assert!(app.has_folder_dialog());
-        assert_eq!(app.rune_dialog(), None);
         app.answer_folder_dialog(Some(&tree.path(PARENT)), true);
 
         app.wait_until("the subfolders", |state| state.recent_folders.len() == 4);
@@ -414,70 +411,27 @@ fn cancelling_changes_nothing_and_the_dialog_can_be_opened_again() {
 
     assert!(app.state().library_is_empty());
     assert!(!app.has_folder_dialog());
-    assert_eq!(app.rune_dialog(), None);
     app.command_key('o');
     assert!(app.has_folder_dialog());
 }
 
 #[test]
-fn when_the_dialog_fails_runes_folder_dialog_opens_the_folder_without_subfolders() {
-    let tree = Tree::shoot();
+fn a_dialog_that_cannot_show_is_reported_and_can_be_asked_for_again() {
     let mut app = empty_library();
     app.command_key('o');
 
-    app.fail_folder_dialog();
-    assert_eq!(app.rune_dialog(), Some(FileDialogKind::Folder));
-    assert_eq!(app.toast_message(), None);
-    app.answer_rune_dialog(Some(&tree.path(PARENT)));
-    app.wait_a_moment();
-
-    assert_eq!(app.listed(), rows(&[(PARENT, 0)]));
-    assert_eq!(app.toast_message(), None);
-}
-
-#[test]
-fn cancelling_the_fallback_dialog_shows_no_error() {
-    let mut app = empty_library();
-    app.command_key('o');
-    app.fail_folder_dialog();
-
-    app.answer_rune_dialog(None);
-
-    assert!(app.state().library_is_empty());
-    assert_eq!(app.toast_message(), None);
-}
-
-#[test]
-fn the_failure_is_shown_only_when_the_fallback_fails_too() {
-    let mut app = empty_library();
-    app.command_key('o');
-    app.runtime.update(|_, transaction| {
-        let options = FileDialogOptions::default();
-        transaction.open_folder(options, |_: &mut State, _, _| {});
-    });
+    app.runtime.refuse_offscreen_dialogs();
     app.settle();
-
-    app.fail_folder_dialog();
 
     assert_eq!(app.toast_message(), Some("Folder dialog failed".to_owned()));
     let detail = app.state().toast.as_ref().unwrap().detail.clone().unwrap();
-    assert!(detail.contains("already open"), "{detail}");
-    assert!(detail.contains("scripted failure"), "{detail}");
-}
-
-#[test]
-fn without_a_native_window_runes_folder_dialog_is_asked_straight_away() {
-    let tree = Tree::shoot();
-    let mut app = launch(Options {
-        folder_dialog: FolderDialogBackend::Native,
-        ..Options::default()
-    });
-
+    assert!(
+        detail.contains("cannot open native file dialogs"),
+        "{detail}"
+    );
+    assert!(!app.has_folder_dialog());
     app.command_key('o');
-    assert_eq!(app.rune_dialog(), Some(FileDialogKind::Folder));
-    app.answer_rune_dialog(Some(&tree.path(PARENT)));
-
-    assert_eq!(app.listed(), rows(&[(PARENT, 0)]));
+    assert!(app.has_folder_dialog());
 }
 
 #[test]
@@ -868,10 +822,8 @@ fn the_dialog_next_opens_beside_the_first_chosen_folder() {
     app.answer_folder_dialog_with(&chosen_paths(&folders), false);
     app.command_key('o');
 
-    assert_eq!(
-        app.state().folder_opening.scripted_dialog_start(),
-        folders[0].parent()
-    );
+    let (_, options) = app.runtime.file_dialog().expect("the dialog is open");
+    assert_eq!(options.directory.as_deref(), folders[0].parent());
 }
 
 #[test]
