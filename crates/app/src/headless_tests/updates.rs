@@ -414,8 +414,11 @@ fn whats_new_from_about_closes_back_to_about() {
     assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
     app.click("close-release-notes");
 
-    assert!(matches!(app.state().overlay, Overlay::Settings));
-    assert_eq!(app.state().settings_window.tab, SettingsTab::About);
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::About
+    );
 }
 
 #[test]
@@ -451,8 +454,11 @@ fn whats_new_over_the_editor_closes_back_to_the_editor_then_settings() {
     assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
 
     app.click("editor-close");
-    assert!(matches!(app.state().overlay, Overlay::Settings));
-    assert_eq!(app.state().settings_window.tab, SettingsTab::Metadata);
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::Metadata
+    );
 }
 
 #[test]
@@ -474,7 +480,7 @@ fn closing_the_window_from_release_notes_uncovers_the_edited_template_once() {
     app.click("editor-close");
     app.click("unsaved-discard");
 
-    assert!(matches!(app.state().overlay, Overlay::Settings));
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
 }
 
 #[test]
@@ -489,7 +495,7 @@ fn whats_new_after_escaping_the_whole_stack_closes_to_no_dialog() {
     app.press(Key::Escape);
     assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
     app.click("editor-close");
-    assert!(matches!(app.state().overlay, Overlay::Settings));
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
     app.press(Key::Escape);
     assert!(matches!(app.state().overlay, Overlay::None));
 

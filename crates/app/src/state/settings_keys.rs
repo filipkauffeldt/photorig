@@ -42,7 +42,7 @@ impl State {
     }
 
     pub(crate) fn stop_typing_in_settings(&mut self, transaction: &mut Tx) -> bool {
-        let SettingsKeys::On(stop) = self.settings_window.keys.clone() else {
+        let Some(SettingsKeys::On(stop)) = self.settings_keys() else {
             return false;
         };
         let ring = transaction.focus_visible();
@@ -56,7 +56,7 @@ impl State {
     }
 
     pub(crate) fn keep_the_settings_keys_through_a_press(&mut self, transaction: &mut Tx) {
-        let SettingsKeys::On(pressed) = self.settings_window.keys.clone() else {
+        let Some(SettingsKeys::On(pressed)) = self.settings_keys() else {
             return;
         };
         if transaction.focused() != Some(pressed.as_str()) {
@@ -82,18 +82,42 @@ impl State {
         arrow: Arrow,
         transaction: &mut Tx,
     ) {
-        let on_a_page_stop = match &self.settings_window.keys {
-            SettingsKeys::On(key) if stops.iter().any(|stop| &stop.key == key) => Some(key.clone()),
+        let Some(shown) = self.shown_settings_tab() else {
+            return;
+        };
+        let on_a_page_stop = match self.settings_keys() {
+            Some(SettingsKeys::On(key)) if stops.iter().any(|stop| stop.key == key) => Some(key),
             _ => None,
         };
         match on_a_page_stop {
-            Some(current) => self.step_through_the_page(stops, &current, arrow, transaction),
-            None => self.step_through_the_tabs(stops, arrow, transaction),
+            Some(current) => {
+                self.step_through_the_page(shown, stops, &current, arrow, transaction);
+            }
+            None => self.step_through_the_tabs(shown, stops, arrow, transaction),
         }
     }
 
-    fn step_through_the_tabs(&mut self, stops: &[Stop], arrow: Arrow, transaction: &mut Tx) {
-        let shown = self.settings_window.tab;
+    fn settings_keys(&self) -> Option<SettingsKeys> {
+        self.settings_window().map(|window| window.keys.clone())
+    }
+
+    fn keep_the_settings_keys_on(&mut self, keys: SettingsKeys) {
+        if let Some(window) = self.settings_window_mut() {
+            window.keys = keys;
+        }
+    }
+
+    fn shown_settings_tab(&self) -> Option<SettingsTab> {
+        self.settings_window().map(|window| window.tab)
+    }
+
+    fn step_through_the_tabs(
+        &mut self,
+        shown: SettingsTab,
+        stops: &[Stop],
+        arrow: Arrow,
+        transaction: &mut Tx,
+    ) {
         match arrow {
             Arrow::Up => self.give_the_keys_to_the_tab(shown.previous(), transaction),
             Arrow::Down => self.give_the_keys_to_the_tab(shown.next(), transaction),
@@ -107,6 +131,7 @@ impl State {
 
     fn step_through_the_page(
         &mut self,
+        shown: SettingsTab,
         stops: &[Stop],
         current: &str,
         arrow: Arrow,
@@ -114,9 +139,7 @@ impl State {
     ) {
         match step_from(stops, current, arrow) {
             PageStep::To(key) => self.give_the_keys_to(&key, transaction),
-            PageStep::BackToTheTabs => {
-                self.give_the_keys_to_the_tab(self.settings_window.tab, transaction);
-            }
+            PageStep::BackToTheTabs => self.give_the_keys_to_the_tab(shown, transaction),
             PageStep::Stay => self.give_the_keys_to(current, transaction),
         }
     }
@@ -129,20 +152,26 @@ impl State {
     ) {
         match nearest_on_the_same_or_an_earlier_row(stops, place) {
             Some(stop) => self.give_the_keys_to(&stop.key, transaction),
-            None => self.give_the_keys_to_the_tab(self.settings_window.tab, transaction),
+            None => self.give_the_keys_to_the_shown_tab(transaction),
+        }
+    }
+
+    fn give_the_keys_to_the_shown_tab(&mut self, transaction: &mut Tx) {
+        if let Some(shown) = self.shown_settings_tab() {
+            self.give_the_keys_to_the_tab(shown, transaction);
         }
     }
 
     fn give_the_keys_to_the_tab(&mut self, tab: SettingsTab, transaction: &mut Tx) {
-        if tab != self.settings_window.tab {
+        if self.shown_settings_tab() != Some(tab) {
             self.show_settings_tab(tab);
         }
-        self.settings_window.keys = SettingsKeys::InTheTabs;
+        self.keep_the_settings_keys_on(SettingsKeys::InTheTabs);
         transaction.focus(tab.key(), true);
     }
 
     fn give_the_keys_to(&mut self, key: &str, transaction: &mut Tx) {
-        self.settings_window.keys = SettingsKeys::On(key.to_owned());
+        self.keep_the_settings_keys_on(SettingsKeys::On(key.to_owned()));
         transaction.focus(key, true);
         transaction.scroll_into_view(key);
     }

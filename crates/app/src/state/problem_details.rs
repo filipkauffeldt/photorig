@@ -94,8 +94,8 @@ impl State {
     }
 
     fn caption_start_rule_detail(&self, position: usize) -> Option<String> {
-        let shows_the_rules = matches!(self.overlay, Overlay::Settings)
-            && self.settings_window.tab == SettingsTab::Metadata;
+        let shows_the_rules = matches!(&self.overlay, Overlay::Settings(window)
+            if window.tab == SettingsTab::Metadata);
         if !shows_the_rules {
             return None;
         }
@@ -108,10 +108,11 @@ impl State {
     }
 
     fn connection_test_detail(&self) -> Option<String> {
-        match &self.settings_window.upload.draft.test {
-            ConnectionTest::Failed(problem) if matches!(self.overlay, Overlay::Settings) => {
-                problem.detail.clone()
-            }
+        let Overlay::Settings(window) = &self.overlay else {
+            return None;
+        };
+        match &window.upload.draft.test {
+            ConnectionTest::Failed(problem) => problem.detail.clone(),
             _ => None,
         }
     }

@@ -16,7 +16,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         return dispatch_to_problem_details(state, event, transaction);
     }
     let handled = match &state.overlay {
-        Overlay::Settings => dispatch_to_settings(state, event, transaction),
+        Overlay::Settings(_) => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
         Overlay::QuitConfirmation
@@ -313,7 +313,7 @@ fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut T
         record_or_cancel(state, event, transaction);
         return true;
     }
-    if state.settings_window.has_an_open_menu() {
+    if matches!(&state.overlay, Overlay::Settings(window) if window.has_an_open_menu()) {
         return false;
     }
     if transaction.text_focused() {

@@ -23,7 +23,12 @@ fn maximum(app: &Harness) -> usize {
 }
 
 fn box_text(app: &Harness) -> String {
-    app.state().settings_window.switcher_limit.text.clone()
+    app.state()
+        .settings_window()
+        .unwrap()
+        .switcher_limit
+        .text
+        .clone()
 }
 
 fn ring_is_on(app: &Harness, key: &str) -> bool {

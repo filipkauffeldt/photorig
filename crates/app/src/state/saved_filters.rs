@@ -73,24 +73,35 @@ impl SavedFilterDraft {
 
 impl State {
     pub(crate) fn start_new_saved_filter(&mut self) {
-        self.settings_window.saved_filter_editor = SavedFilterEditor {
+        self.show_saved_filter_editor(SavedFilterEditor {
             open: true,
             editing_index: None,
             draft: SavedFilterDraft::blank(),
             camera_open: false,
-        };
+        });
     }
 
     pub(crate) fn start_editing_saved_filter(&mut self, position: usize) {
         let Some(saved) = self.settings.saved_filters.get(position) else {
             return;
         };
-        self.settings_window.saved_filter_editor = SavedFilterEditor {
+        self.show_saved_filter_editor(SavedFilterEditor {
             open: true,
             editing_index: Some(position),
             draft: SavedFilterDraft::editing(saved),
             camera_open: false,
-        };
+        });
+    }
+
+    fn show_saved_filter_editor(&mut self, editor: SavedFilterEditor) {
+        if let Some(window) = self.settings_window_mut() {
+            window.saved_filter_editor = editor;
+        }
+    }
+
+    fn saved_filter_editor_mut(&mut self) -> Option<&mut SavedFilterEditor> {
+        self.settings_window_mut()
+            .map(|window| &mut window.saved_filter_editor)
     }
 
     pub(crate) fn remove_saved_filter(&mut self, position: usize) {
@@ -98,67 +109,85 @@ impl State {
             return;
         }
         self.settings.saved_filters.remove(position);
-        let editor = &mut self.settings_window.saved_filter_editor;
-        if let Some(editing) = editor.editing_index {
-            match editing.cmp(&position) {
-                std::cmp::Ordering::Equal => {
-                    editor.open = false;
-                    editor.editing_index = None;
-                    editor.camera_open = false;
-                }
-                std::cmp::Ordering::Greater => editor.editing_index = Some(editing - 1),
-                std::cmp::Ordering::Less => {}
-            }
-        }
+        self.keep_the_saved_filter_editor_on_its_filter(position);
         self.save_settings();
         self.refresh_counts();
     }
 
+    fn keep_the_saved_filter_editor_on_its_filter(&mut self, removed: usize) {
+        let Some(editor) = self.saved_filter_editor_mut() else {
+            return;
+        };
+        let Some(editing) = editor.editing_index else {
+            return;
+        };
+        match editing.cmp(&removed) {
+            std::cmp::Ordering::Equal => close_saved_filter_editor(editor),
+            std::cmp::Ordering::Greater => editor.editing_index = Some(editing - 1),
+            std::cmp::Ordering::Less => {}
+        }
+    }
+
     pub(crate) fn save_saved_filter_draft(&mut self) {
-        let editor = &mut self.settings_window.saved_filter_editor;
+        let Some(editor) = self.saved_filter_editor_mut() else {
+            return;
+        };
         if !editor.open {
             return;
         }
         let saved = editor.draft.to_saved_filter();
-        match editor.editing_index {
+        let editing_index = editor.editing_index;
+        close_saved_filter_editor(editor);
+        match editing_index {
             Some(position) if position < self.settings.saved_filters.len() => {
                 self.settings.saved_filters[position] = saved;
             }
             _ => self.settings.saved_filters.push(saved),
         }
-        editor.open = false;
-        editor.editing_index = None;
-        editor.camera_open = false;
         self.save_settings();
         self.refresh_counts();
     }
 
     pub(crate) fn cancel_saved_filter_draft(&mut self) {
-        let editor = &mut self.settings_window.saved_filter_editor;
-        editor.open = false;
-        editor.editing_index = None;
-        editor.camera_open = false;
+        if let Some(editor) = self.saved_filter_editor_mut() {
+            close_saved_filter_editor(editor);
+        }
     }
 
     pub(crate) fn change_saved_filter_draft_marks(&mut self, change: impl FnOnce(&mut MarkFilter)) {
-        change(&mut self.settings_window.saved_filter_editor.draft.marks);
+        if let Some(editor) = self.saved_filter_editor_mut() {
+            change(&mut editor.draft.marks);
+        }
     }
 
     pub(crate) fn set_saved_filter_draft_sent(&mut self, sent: SentFilter) {
-        self.settings_window.saved_filter_editor.draft.sent = sent;
+        if let Some(editor) = self.saved_filter_editor_mut() {
+            editor.draft.sent = sent;
+        }
     }
 
     pub(crate) fn toggle_saved_filter_camera_menu(&mut self) {
-        let open = &mut self.settings_window.saved_filter_editor.camera_open;
-        *open = !*open;
+        if let Some(editor) = self.saved_filter_editor_mut() {
+            editor.camera_open = !editor.camera_open;
+        }
     }
 
     pub(crate) fn close_saved_filter_camera_menu(&mut self) {
-        self.settings_window.saved_filter_editor.camera_open = false;
+        if let Some(editor) = self.saved_filter_editor_mut() {
+            editor.camera_open = false;
+        }
     }
 
     pub(crate) fn set_saved_filter_draft_camera(&mut self, camera: Option<String>) {
-        self.settings_window.saved_filter_editor.draft.camera = camera;
-        self.settings_window.saved_filter_editor.camera_open = false;
+        if let Some(editor) = self.saved_filter_editor_mut() {
+            editor.draft.camera = camera;
+            editor.camera_open = false;
+        }
     }
+}
+
+fn close_saved_filter_editor(editor: &mut SavedFilterEditor) {
+    editor.open = false;
+    editor.editing_index = None;
+    editor.camera_open = false;
 }

@@ -1,32 +1,37 @@
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, row};
+use rune::{El, FileDialogOptions, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, TextInput};
 
 use super::setting_row;
 use crate::settings::PairFile;
-use crate::state::State;
+use crate::state::{SettingsWindow, State};
 use crate::theme::{self, kit, space};
 use crate::view::stops::{segment_stops, typing_stop};
 
 const PAIR_FILES: [PairFile; 2] = [PairFile::Raw, PairFile::Jpeg];
 
-pub(super) fn editor_settings(state: &State) -> El {
+pub(super) fn editor_settings(state: &State, window: &SettingsWindow) -> El {
     col()
         .w_full()
         .gap(space::M)
-        .child(setting_row("Application", application_field(state)))
-        .child(setting_row("Arguments", arguments_field(state)))
+        .child(setting_row("Application", application_field(window)))
+        .child(setting_row("Arguments", arguments_field(window)))
         .child(setting_row("RAW + JPEG", pair_file_choice(state)))
 }
 
-fn application_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.editor_command)
+fn application_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.editor_command)
         .label("Application")
         .placeholder("System default")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.editor_command)
+        .on_edit_opt(|state: &mut State| {
+            state
+                .settings_window_mut()
+                .map(|window| &mut window.editor_command)
+        })
         .on_change(|state: &mut State, _: &mut Tx| {
-            let command = state.settings_window.editor_command.text.clone();
-            state.set_editor_command(command);
+            if let Some(command) = state.typed_editor_command() {
+                state.set_editor_command(command);
+            }
         })
         .build(kit());
     let browse = Button::new("Browse")
@@ -52,7 +57,7 @@ fn choose_application(transaction: &mut Tx) {
         match chosen {
             Ok(Some(path)) => {
                 let command = path.display().to_string();
-                state.settings_window.editor_command = TextEdit::new(&command);
+                state.show_the_editor_command(&command);
                 state.set_editor_command(command);
             }
             Ok(None) => {}
@@ -61,15 +66,20 @@ fn choose_application(transaction: &mut Tx) {
     });
 }
 
-fn arguments_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.editor_arguments)
+fn arguments_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.editor_arguments)
         .label("Arguments")
         .placeholder("{files}")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.editor_arguments)
+        .on_edit_opt(|state: &mut State| {
+            state
+                .settings_window_mut()
+                .map(|window| &mut window.editor_arguments)
+        })
         .on_change(|state: &mut State, _: &mut Tx| {
-            let arguments = state.settings_window.editor_arguments.text.clone();
-            state.set_editor_arguments(arguments);
+            if let Some(arguments) = state.typed_editor_arguments() {
+                state.set_editor_arguments(arguments);
+            }
         })
         .build(kit());
     typing_stop("editor-arguments", input).grow(1.0).min_w(0.0)

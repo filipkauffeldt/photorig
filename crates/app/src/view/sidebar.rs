@@ -126,7 +126,7 @@ fn settings_row(state: &State) -> El {
         None,
         Action::OpenSettings,
     );
-    highlighted(settings, matches!(state.overlay, Overlay::Settings))
+    highlighted(settings, matches!(state.overlay, Overlay::Settings(_)))
 }
 
 fn folder_section(state: &State) -> Vec<El> {

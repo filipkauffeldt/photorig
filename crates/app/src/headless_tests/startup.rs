@@ -147,6 +147,6 @@ fn the_sidebar_opens_ingest_and_settings_with_no_folder_open() {
 
     assert!(matches!(
         app.state().overlay,
-        crate::state::Overlay::Settings
+        crate::state::Overlay::Settings(_)
     ));
 }

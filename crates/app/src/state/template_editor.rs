@@ -132,16 +132,13 @@ impl State {
     fn open_the_template_editor_dialog(&mut self) {
         let editor = self.unsaved_template_edit.take().unwrap_or_default();
         let dialog = Overlay::TemplateEditor(editor);
-        match matches!(self.overlay, Overlay::Settings) {
+        match matches!(self.overlay, Overlay::Settings(_)) {
             true => self.open_dialog_over(dialog),
             false => self.overlay = dialog,
         }
     }
 
-    pub(super) fn set_aside_an_unsaved_template_edit(&mut self, closed: Overlay) {
-        let Overlay::TemplateEditor(mut editor) = closed else {
-            return;
-        };
+    pub(super) fn set_aside_an_unsaved_template_edit(&mut self, mut editor: Box<TemplateEditor>) {
         editor.draft.add_all_typed_items();
         if editor.is_dirty() {
             self.unsaved_template_edit = Some(editor);

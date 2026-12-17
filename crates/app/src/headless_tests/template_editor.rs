@@ -553,8 +553,11 @@ fn settings_opens_the_active_template_and_closing_returns_there() {
     assert!(app.state().template_editor().unwrap().edits(&harbour));
     app.click("editor-close");
 
-    assert!(matches!(app.state().overlay, Overlay::Settings));
-    assert_eq!(app.state().settings_window.tab, SettingsTab::Metadata);
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::Metadata
+    );
 }
 
 #[test]

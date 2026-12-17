@@ -24,7 +24,7 @@ pub(crate) enum Overlay {
     #[default]
     None,
     Shortcuts,
-    Settings,
+    Settings(Box<SettingsWindow>),
     Ingest,
     QuitConfirmation,
     ConfirmDelete,
@@ -69,6 +69,20 @@ impl Overlay {
     fn template_editor_mut(&mut self) -> Option<&mut TemplateEditor> {
         match self {
             Overlay::TemplateEditor(editor) => Some(editor),
+            _ => None,
+        }
+    }
+
+    fn settings_window(&self) -> Option<&SettingsWindow> {
+        match self {
+            Overlay::Settings(window) => Some(window),
+            _ => None,
+        }
+    }
+
+    fn settings_window_mut(&mut self) -> Option<&mut SettingsWindow> {
+        match self {
+            Overlay::Settings(window) => Some(window),
             _ => None,
         }
     }
@@ -270,6 +284,7 @@ impl Default for UploadSettingsWindow {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PresetDraft {
     pub(crate) id: String,
     pub(crate) pinned_certificate: Option<String>,
@@ -385,10 +400,8 @@ impl Default for ExportDialog {
 
 impl State {
     pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
-        self.close_every_dialog();
-        self.overlay = Overlay::Settings;
         self.reset_ingest_form();
-        self.settings_window = SettingsWindow {
+        let window = SettingsWindow {
             tab,
             editor_command: TextEdit::new(&self.settings.editor.command),
             editor_arguments: TextEdit::new(&self.settings.editor.arguments),
@@ -396,7 +409,27 @@ impl State {
             switcher_limit: TextEdit::new(self.settings.general.folders_in_switcher.name()),
             ..SettingsWindow::default()
         };
+        self.close_every_dialog();
+        self.forget_the_closed_trust_review();
+        self.overlay = Overlay::Settings(Box::new(window));
         self.refresh_the_switcher_preview();
+    }
+
+    pub(crate) fn settings_window(&self) -> Option<&SettingsWindow> {
+        self.find_in_the_stack(Overlay::settings_window)
+    }
+
+    pub(crate) fn settings_window_mut(&mut self) -> Option<&mut SettingsWindow> {
+        self.find_in_the_stack_mut(Overlay::settings_window_mut)
+    }
+
+    pub(crate) fn preset_draft(&self) -> Option<&PresetDraft> {
+        self.settings_window().map(|window| &window.upload.draft)
+    }
+
+    pub(crate) fn preset_draft_mut(&mut self) -> Option<&mut PresetDraft> {
+        self.settings_window_mut()
+            .map(|window| &mut window.upload.draft)
     }
 
     pub(crate) fn open_upload_dialog(&mut self) -> bool {
@@ -471,9 +504,12 @@ impl State {
     }
 
     pub(crate) fn show_settings_tab(&mut self, tab: SettingsTab) {
-        self.settings_window.tab = tab;
-        self.settings_window.capture = Capture::Idle;
-        self.settings_window.saved_filter_editor.camera_open = false;
+        let Some(window) = self.settings_window_mut() else {
+            return;
+        };
+        window.tab = tab;
+        window.capture = Capture::Idle;
+        window.saved_filter_editor.camera_open = false;
         self.reset_ingest_form();
         self.refresh_the_switcher_preview();
     }
@@ -508,13 +544,21 @@ impl State {
     pub(crate) fn close_the_top_dialog(&mut self) {
         let uncovered = self.beneath.pop().unwrap_or(Overlay::None);
         let closed = std::mem::replace(&mut self.overlay, uncovered);
-        self.set_aside_an_unsaved_template_edit(closed);
+        self.keep_what_outlives(closed);
     }
 
     pub(crate) fn close_every_dialog(&mut self) {
         let top = std::mem::take(&mut self.overlay);
         for closed in std::mem::take(&mut self.beneath).into_iter().chain([top]) {
-            self.set_aside_an_unsaved_template_edit(closed);
+            self.keep_what_outlives(closed);
+        }
+    }
+
+    fn keep_what_outlives(&mut self, closed: Overlay) {
+        match closed {
+            Overlay::Settings(window) => self.remember_a_closed_trust_review(&window),
+            Overlay::TemplateEditor(editor) => self.set_aside_an_unsaved_template_edit(editor),
+            _ => {}
         }
     }
 
@@ -541,25 +585,34 @@ impl State {
             self.return_focus_from_code_viewer();
         }
         self.close_every_dialog();
-        self.settings_window.capture = Capture::Idle;
-        self.refresh_the_switcher_preview();
     }
 
     pub(crate) fn is_recording_a_chord(&self) -> bool {
-        matches!(self.overlay, Overlay::Settings)
-            && matches!(self.settings_window.capture, Capture::Recording(_))
+        matches!(&self.overlay, Overlay::Settings(window)
+            if matches!(window.capture, Capture::Recording(_)))
     }
 
     pub(crate) fn start_recording(&mut self, action: Action) {
-        self.settings_window.capture = Capture::Recording(action);
+        self.set_capture(Capture::Recording(action));
     }
 
     pub(crate) fn cancel_recording(&mut self) {
-        self.settings_window.capture = Capture::Idle;
+        self.set_capture(Capture::Idle);
+    }
+
+    fn set_capture(&mut self, capture: Capture) {
+        if let Some(window) = self.settings_window_mut() {
+            window.capture = capture;
+        }
+    }
+
+    fn capture(&self) -> Capture {
+        self.settings_window()
+            .map_or(Capture::Idle, |window| window.capture)
     }
 
     pub(crate) fn record_chord(&mut self, event: &KeyEvent, transaction: &Tx) {
-        let Capture::Recording(action) = self.settings_window.capture else {
+        let Capture::Recording(action) = self.capture() else {
             return;
         };
         let Some(chord) = chord_from_event(event, transaction) else {
@@ -570,19 +623,17 @@ impl State {
             .action_with(chord)
             .filter(|&holder| holder != action)
         {
-            Some(holder) => {
-                self.settings_window.capture = Capture::Conflict {
-                    action,
-                    chord,
-                    holder,
-                };
-            }
+            Some(holder) => self.set_capture(Capture::Conflict {
+                action,
+                chord,
+                holder,
+            }),
             None => self.bind(action, chord),
         }
     }
 
     pub(crate) fn replace_conflicting_binding(&mut self) {
-        if let Capture::Conflict { action, chord, .. } = self.settings_window.capture {
+        if let Capture::Conflict { action, chord, .. } = self.capture() {
             self.bind(action, chord);
         }
     }

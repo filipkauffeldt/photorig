@@ -7,7 +7,9 @@ use super::updates::update_controls;
 use crate::build_info;
 use crate::licence_text::reflowed_for_reading;
 use crate::notices::{PHOTORIG_LICENCE, PHOTORIG_LICENCE_NAME, Part, PartGroup, third_party_parts};
-use crate::state::{LicenceListLine, PHOTORIG, ShownLicence, State, licence_list_lines};
+use crate::state::{
+    LicenceListLine, PHOTORIG, SettingsWindow, ShownLicence, State, licence_list_lines,
+};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::{ringed, typing_stop};
 
@@ -15,14 +17,14 @@ const COPYRIGHT: &str = "Copyright © 2026 Filip Kauffeldt";
 const LICENSED_UNDER: &str = "Licensed under GPL-3.0-or-later";
 const SOURCE_CODE: &str = "Source code";
 
-pub(super) fn about_settings(state: &State) -> El {
+pub(super) fn about_settings(state: &State, window: &SettingsWindow) -> El {
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(space::XL)
         .child(identity_and_updates(state))
-        .child(licences(state))
+        .child(licences(window))
 }
 
 fn identity_and_updates(state: &State) -> El {
@@ -71,20 +73,21 @@ fn source_code_link() -> El {
     link.key("about-source-code").keyboard_focus_only()
 }
 
-fn licences(state: &State) -> El {
+fn licences(window: &SettingsWindow) -> El {
     row()
         .key("licences")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(licence_list(state))
+        .child(licence_list(window))
         .child(el().w(size::HAIRLINE).h_full().fill(colors().line))
-        .child(shown_licence(state.settings_window.about.shown))
+        .child(shown_licence(window.about.shown))
 }
 
-fn licence_list(state: &State) -> El {
+fn licence_list(window: &SettingsWindow) -> El {
+    let shown = window.about.shown;
     let parts = third_party_parts();
-    let filter = state.settings_window.about.filter.text.clone();
+    let filter = window.about.filter.text.clone();
     let lines = Rc::new(licence_list_lines(parts, &filter));
     let keys = Rc::clone(&lines);
     let rows = col()
@@ -95,7 +98,7 @@ fn licence_list(state: &State) -> El {
             lines.len(),
             size::LICENCE_ROW,
             move |_: &State, index| line_key(keys[index]).into(),
-            move |state: &State, index| licence_list_line(state, lines[index]),
+            move |_: &State, index| licence_list_line(shown, lines[index]),
         )
         .virtual_rows_version(filter);
     col()
@@ -103,7 +106,7 @@ fn licence_list(state: &State) -> El {
         .h_full()
         .pr(space::L)
         .gap(space::M)
-        .child(filter_field(state, parts.len() + 1))
+        .child(filter_field(window, parts.len() + 1))
         .child(
             col()
                 .key("licence-list")
@@ -117,12 +120,16 @@ fn licence_list(state: &State) -> El {
         )
 }
 
-fn filter_field(state: &State, part_count: usize) -> El {
-    let input = TextInput::new(&state.settings_window.about.filter)
+fn filter_field(window: &SettingsWindow, part_count: usize) -> El {
+    let input = TextInput::new(&window.about.filter)
         .label("Filter parts")
         .placeholder(format!("Filter {part_count} parts"))
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.about.filter)
+        .on_edit_opt(|state: &mut State| {
+            state
+                .settings_window_mut()
+                .map(|window| &mut window.about.filter)
+        })
         .build(kit());
     typing_stop("licence-filter", input)
 }
@@ -145,8 +152,7 @@ fn part_key(index: usize) -> String {
         })
 }
 
-fn licence_list_line(state: &State, line: LicenceListLine) -> El {
-    let shown = state.settings_window.about.shown;
+fn licence_list_line(shown: ShownLicence, line: LicenceListLine) -> El {
     match line {
         LicenceListLine::PhotoRig => part_row(
             "licence-photorig".to_owned(),

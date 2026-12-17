@@ -1,12 +1,18 @@
 use photorig_transfer::{TransferError, known_hosts};
 
-use super::{ConnectionTest, SettingsTab, State};
-use crate::upload::connection_test::TrustAction;
+use super::{ConnectionTest, PresetDraft, SettingsTab, SettingsWindow, State};
+use crate::upload::connection_test::{TestOutcome, TrustAction};
+
+pub(super) struct ClosedTrustReview {
+    destination: String,
+    tested_as: String,
+    untrusted: bool,
+}
 
 impl State {
     pub(crate) fn trust_the_shown_identity(&mut self) {
-        let ConnectionTest::Untrusted(prompt) = self.settings_window.upload.draft.test.clone()
-        else {
+        let test = self.preset_draft().map(|draft| draft.test.clone());
+        let Some(ConnectionTest::Untrusted(prompt)) = test else {
             return;
         };
         let stored = match prompt.action {
@@ -32,9 +38,10 @@ impl State {
     }
 
     pub(crate) fn forget_pinned_certificate(&mut self) {
-        let draft = &mut self.settings_window.upload.draft;
-        draft.pinned_certificate = None;
-        draft.test = ConnectionTest::Idle;
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.pinned_certificate = None;
+            draft.test = ConnectionTest::Idle;
+        }
         self.save_pin_of_the_saved_preset();
     }
 
@@ -47,11 +54,7 @@ impl State {
         else {
             return;
         };
-        let upload = &self.settings_window.upload;
-        let already_reviewing = upload.editing
-            && upload.draft.original_name.as_deref() == Some(destination_name)
-            && matches!(upload.draft.test, ConnectionTest::Untrusted(_));
-        if already_reviewing {
+        if self.is_already_reviewing(destination_name) {
             return;
         }
         self.open_settings(SettingsTab::Upload);
@@ -59,15 +62,70 @@ impl State {
         self.test_preset_connection();
     }
 
+    fn is_already_reviewing(&self, destination_name: &str) -> bool {
+        let in_the_open_window = self.settings_window().is_some_and(|window| {
+            reviewed_draft(window).is_some_and(|draft| {
+                draft.original_name.as_deref() == Some(destination_name)
+                    && matches!(draft.test, ConnectionTest::Untrusted(_))
+            })
+        });
+        let in_a_closed_window = self
+            .closed_trust_review
+            .as_ref()
+            .is_some_and(|review| review.destination == destination_name && review.untrusted);
+        in_the_open_window || in_a_closed_window
+    }
+
+    pub(super) fn remember_a_closed_trust_review(&mut self, window: &SettingsWindow) {
+        let Some(draft) = reviewed_draft(window) else {
+            return;
+        };
+        let untrusted = matches!(draft.test, ConnectionTest::Untrusted(_));
+        let still_testing = draft.test == ConnectionTest::Running;
+        let Some(destination) = draft.original_name.clone() else {
+            return;
+        };
+        if untrusted || still_testing {
+            self.closed_trust_review = Some(ClosedTrustReview {
+                destination,
+                tested_as: draft.name.text.trim().to_owned(),
+                untrusted,
+            });
+        }
+    }
+
+    pub(super) fn note_the_test_of_a_closed_review(
+        &mut self,
+        preset_name: &str,
+        outcome: &TestOutcome,
+    ) {
+        if let Some(review) = &mut self.closed_trust_review
+            && review.tested_as == preset_name
+        {
+            review.untrusted = matches!(outcome, TestOutcome::Untrusted(_));
+        }
+    }
+
+    pub(super) fn remembers_a_closed_trust_review(&self) -> bool {
+        self.closed_trust_review.is_some()
+    }
+
+    pub(super) fn forget_the_closed_trust_review(&mut self) {
+        self.closed_trust_review = None;
+    }
+
     fn pin_certificate(&mut self, fingerprint: String) {
-        let draft = &mut self.settings_window.upload.draft;
-        draft.pinned_certificate = Some(fingerprint);
-        draft.pinned_host = draft.host.text.trim().to_owned();
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.pinned_certificate = Some(fingerprint);
+            draft.pinned_host = draft.host.text.trim().to_owned();
+        }
         self.save_pin_of_the_saved_preset();
     }
 
     fn save_pin_of_the_saved_preset(&mut self) {
-        let draft = &self.settings_window.upload.draft;
+        let Some(draft) = self.preset_draft() else {
+            return;
+        };
         let Some(saved) = draft
             .original_name
             .as_deref()
@@ -85,4 +143,8 @@ impl State {
             self.report_problem("Upload presets not saved", &error);
         }
     }
+}
+
+fn reviewed_draft(window: &SettingsWindow) -> Option<&PresetDraft> {
+    window.upload.editing.then_some(&window.upload.draft)
 }

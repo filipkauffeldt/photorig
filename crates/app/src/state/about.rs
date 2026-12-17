@@ -35,7 +35,9 @@ pub(crate) enum LicenceListLine {
 
 impl State {
     pub(crate) fn show_licence(&mut self, shown: ShownLicence) {
-        self.settings_window.about.shown = shown;
+        if let Some(window) = self.settings_window_mut() {
+            window.about.shown = shown;
+        }
     }
 }
 

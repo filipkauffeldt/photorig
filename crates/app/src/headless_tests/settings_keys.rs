@@ -48,11 +48,17 @@ fn settings_open_with_no_ring_and_down_switches_tabs_with_the_ring_on() {
     assert_eq!(ring(&app), None);
 
     app.press(Key::Down);
-    assert_eq!(app.state().settings_window.tab, SettingsTab::Display);
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::Display
+    );
     assert!(ring_is_on(&app, "tab-display"));
     app.press(Key::Up);
 
-    assert_eq!(app.state().settings_window.tab, SettingsTab::General);
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::General
+    );
     assert!(ring_is_on(&app, "tab-general"));
 }
 
@@ -130,7 +136,10 @@ fn left_from_the_first_stop_of_a_row_goes_back_to_the_current_tab() {
     app.press(Key::Left);
 
     assert!(ring_is_on(&app, "tab-metadata"));
-    assert_eq!(app.state().settings_window.tab, SettingsTab::Metadata);
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::Metadata
+    );
 }
 
 #[test]
@@ -197,10 +206,10 @@ fn enter_opens_a_dropdown_that_keeps_its_own_keys() {
     assert!(ring_is_on(&app, "multiple-folders-trigger"));
 
     app.press(Key::Enter);
-    assert!(app.state().settings_window.multiple_folders_open);
+    assert!(app.state().settings_window().unwrap().multiple_folders_open);
     app.press(Key::Escape);
-    assert!(!app.state().settings_window.multiple_folders_open);
-    assert!(matches!(app.state().overlay, Overlay::Settings));
+    assert!(!app.state().settings_window().unwrap().multiple_folders_open);
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
     space(&mut app);
     let other = MultipleFolders::ALL
         .into_iter()
@@ -218,7 +227,7 @@ fn enter_opens_a_dropdown_that_keeps_its_own_keys() {
     app.press(Key::Enter);
 
     assert_ne!(mode(&app), before);
-    assert!(matches!(app.state().overlay, Overlay::Settings));
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
 }
 
 #[test]
@@ -231,7 +240,10 @@ fn enter_starts_typing_in_a_field_and_enter_or_escape_hands_the_keys_back() {
     app.type_text("gimp");
     app.press(Key::Left);
     app.type_text("x");
-    assert_eq!(app.state().settings_window.editor_command.text, "gimxp");
+    assert_eq!(
+        app.state().settings_window().unwrap().editor_command.text,
+        "gimxp"
+    );
     app.press(Key::Enter);
     assert!(ring_is_on(&app, "editor-command"));
     app.press(Key::Enter);
@@ -239,8 +251,11 @@ fn enter_starts_typing_in_a_field_and_enter_or_escape_hands_the_keys_back() {
     app.press(Key::Escape);
 
     assert!(ring_is_on(&app, "editor-command"));
-    assert_eq!(app.state().settings_window.editor_command.text, "gimxyp");
-    assert!(matches!(app.state().overlay, Overlay::Settings));
+    assert_eq!(
+        app.state().settings_window().unwrap().editor_command.text,
+        "gimxyp"
+    );
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
     app.press(Key::Down);
     assert!(ring_is_on(&app, "editor-arguments"));
 }
@@ -293,4 +308,20 @@ fn removing_a_caption_rule_with_enter_on_its_remove_button_keeps_the_keys_nearby
         ["caption-start-add", "code-file-add"].contains(&landed.as_str()),
         "{landed}"
     );
+}
+
+#[test]
+fn an_application_chosen_after_settings_closed_is_still_saved() {
+    let mut app = synthetic(3);
+    app.command_key(',');
+    app.click("tab-editor");
+    app.click("editor-browse");
+    app.click("close-settings");
+
+    app.runtime
+        .resolve_file_dialog(Some("/usr/bin/gimp".into()))
+        .unwrap();
+    app.settle();
+
+    assert!(app.saved_settings().contains("/usr/bin/gimp"));
 }

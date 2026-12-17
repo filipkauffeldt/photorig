@@ -154,13 +154,16 @@ fn code_files_chosen_in_settings_apply_to_typing_at_once() {
     app.click("code-file-add");
     app.runtime.resolve_file_dialog(Some(codes)).unwrap();
     app.settle();
+    assert_eq!(
+        app.state().settings_window().unwrap().tab,
+        SettingsTab::Metadata
+    );
     app.click("close-settings");
     app.command_key('i');
     for character in "=jd=".chars() {
         app.type_text(&character.to_string());
     }
 
-    assert_eq!(app.state().settings_window.tab, SettingsTab::Metadata);
     assert_eq!(caption(&app), "Jane Doe");
     assert!(app.saved_settings().contains("codes.txt"));
 }

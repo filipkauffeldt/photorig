@@ -3,21 +3,21 @@ use rune::{Chord, El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, TextInput};
 
 use crate::action_names::{NAMED_ACTIONS, action_name};
-use crate::state::{Capture, State};
+use crate::state::{Capture, SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::{ringed, typing_stop};
 
-pub(super) fn keyboard_settings(state: &State) -> El {
+pub(super) fn keyboard_settings(state: &State, window: &SettingsWindow) -> El {
     let rows = NAMED_ACTIONS
         .iter()
-        .filter(|&&(action, name)| matches_search(state, action, name))
-        .map(|&(action, name)| binding_row(state, action, name));
+        .filter(|&&(action, name)| matches_search(state, window, action, name))
+        .map(|&(action, name)| binding_row(state, window, action, name));
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(space::M)
-        .child(toolbar(state))
+        .child(toolbar(window))
         .children(keymap_notes(state))
         .child(
             col()
@@ -32,8 +32,8 @@ pub(super) fn keyboard_settings(state: &State) -> El {
         )
 }
 
-fn matches_search(state: &State, action: Action, name: &str) -> bool {
-    let wanted = state.settings_window.action_search.text.to_lowercase();
+fn matches_search(state: &State, window: &SettingsWindow, action: Action, name: &str) -> bool {
+    let wanted = window.action_search.text.to_lowercase();
     name.to_lowercase().contains(&wanted)
         || state
             .keys
@@ -41,12 +41,16 @@ fn matches_search(state: &State, action: Action, name: &str) -> bool {
             .any(|chord| chord.label().to_lowercase() == wanted)
 }
 
-fn toolbar(state: &State) -> El {
-    let search = TextInput::new(&state.settings_window.action_search)
+fn toolbar(window: &SettingsWindow) -> El {
+    let search = TextInput::new(&window.action_search)
         .label("Search actions")
         .placeholder("Search actions")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.action_search)
+        .on_edit_opt(|state: &mut State| {
+            state
+                .settings_window_mut()
+                .map(|window| &mut window.action_search)
+        })
         .build(kit());
     let reset = Button::new("Reset to defaults")
         .variant(ButtonVariant::Neutral)
@@ -100,7 +104,7 @@ fn keymap_notes(state: &State) -> Option<El> {
     )
 }
 
-fn binding_row(state: &State, action: Action, name: &'static str) -> El {
+fn binding_row(state: &State, window: &SettingsWindow, action: Action, name: &'static str) -> El {
     let line = row()
         .key(format!("row-{action:?}"))
         .w_full()
@@ -110,7 +114,7 @@ fn binding_row(state: &State, action: Action, name: &'static str) -> El {
         .center_y()
         .child(text(name).font(type_::BODY).color(colors().muted))
         .child(spacer());
-    match state.settings_window.capture {
+    match window.capture {
         Capture::Conflict {
             action: wanting,
             chord,

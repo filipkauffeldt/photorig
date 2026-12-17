@@ -19,11 +19,12 @@ impl State {
     pub(crate) fn send_draft_mut(&mut self, slot: DraftSlot) -> Option<&mut SendOptionsDraft> {
         match slot {
             DraftSlot::UploadDialog => self.upload_dialog_mut().map(|dialog| &mut dialog.options),
-            DraftSlot::PresetEditor => Some(&mut self.settings_window.upload.draft.options),
+            DraftSlot::PresetEditor => self.preset_draft_mut().map(|draft| &mut draft.options),
         }
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct SendOptionsDraft {
     pub(crate) if_exists: IfExists,
     pub(crate) transmit: Transmit,

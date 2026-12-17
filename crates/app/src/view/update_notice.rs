@@ -28,7 +28,7 @@ pub(super) fn update_notice(state: &State) -> Option<El> {
 
 fn shows_the_update_notice(state: &State) -> bool {
     let says_it_already = match &state.overlay {
-        Overlay::Settings => state.settings_window.tab == SettingsTab::About,
+        Overlay::Settings(window) => window.tab == SettingsTab::About,
         Overlay::ReleaseNotes => true,
         _ => false,
     };

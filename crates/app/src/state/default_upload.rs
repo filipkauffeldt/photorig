@@ -59,7 +59,8 @@ impl State {
     }
 
     pub(crate) fn toggle_preset_default(&mut self) {
-        let draft = &mut self.settings_window.upload.draft;
-        draft.default_destination = !draft.default_destination;
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.default_destination = !draft.default_destination;
+        }
     }
 }

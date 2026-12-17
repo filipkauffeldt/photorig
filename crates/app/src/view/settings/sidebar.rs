@@ -7,7 +7,7 @@ use rune_theme_opencode::icons;
 
 use super::display::{ringed_while_closed, section};
 use crate::saved_filters::{SavedFilter, SentFilter};
-use crate::state::{LabelOption, MOST_STARS, MarkFilter, State, TagOption};
+use crate::state::{LabelOption, MOST_STARS, MarkFilter, SettingsWindow, State, TagOption};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::glyphs;
 use crate::view::mark_filters::{label_key_and_name, label_mark};
@@ -19,14 +19,14 @@ const ANY_CAMERA: &str = "Any";
 const SAMPLE_CAMERAS: [(&str, usize); 2] = [("NIKON D5", 219), ("NIKON Z 6", 75)];
 const SAMPLE_FILTERS: [(&str, usize); 2] = [("Picks", 34), ("To send", 12)];
 
-pub(super) fn sidebar_section(state: &State, popups: &mut Vec<El>) -> El {
+pub(super) fn sidebar_section(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     let filters = (state.settings.saved_filters.iter().enumerate())
-        .map(|(position, saved)| saved_filter_row(state, position, saved));
+        .map(|(position, saved)| saved_filter_row(window, position, saved));
     section("Sidebar")
         .child(sidebar_preview(state))
         .child(saved_filters_header())
         .children(filters)
-        .children(filter_editor(state, popups))
+        .children(filter_editor(state, window, popups))
 }
 
 fn sidebar_preview(state: &State) -> El {
@@ -181,9 +181,9 @@ fn saved_filters_header() -> El {
         .child(add)
 }
 
-fn saved_filter_row(state: &State, position: usize, saved: &SavedFilter) -> El {
-    let editing_this = state.settings_window.saved_filter_editor.open
-        && state.settings_window.saved_filter_editor.editing_index == Some(position);
+fn saved_filter_row(window: &SettingsWindow, position: usize, saved: &SavedFilter) -> El {
+    let editing_this = window.saved_filter_editor.open
+        && window.saved_filter_editor.editing_index == Some(position);
     let edit = IconButton::new(&icons::PENCIL_LINE)
         .variant(IconButtonVariant::Ghost)
         .label("Edit filter")
@@ -230,8 +230,8 @@ fn saved_filter_row(state: &State, position: usize, saved: &SavedFilter) -> El {
         .child(remove)
 }
 
-fn filter_editor(state: &State, popups: &mut Vec<El>) -> Option<El> {
-    if !state.settings_window.saved_filter_editor.open {
+fn filter_editor(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> Option<El> {
+    if !window.saved_filter_editor.open {
         return None;
     }
     Some(
@@ -244,13 +244,13 @@ fn filter_editor(state: &State, popups: &mut Vec<El>) -> Option<El> {
             .fill(colors().base)
             .border(size::HAIRLINE, colors().line_strong)
             .radius(size::INFO_PREVIEW_RADIUS)
-            .child(editor_row("Name", name_field(state)))
-            .child(editor_row("Tags", draft_tag_options(state)))
-            .child(editor_row("Stars", draft_star_options(state)))
-            .child(editor_row("Labels", draft_label_options(state)))
-            .child(editor_row("Sent", sent_choice(state)))
-            .child(editor_row("Camera", camera_choice(state, popups)))
-            .child(editor_row("Search", search_field(state)))
+            .child(editor_row("Name", name_field(window)))
+            .child(editor_row("Tags", draft_tag_options(window)))
+            .child(editor_row("Stars", draft_star_options(window)))
+            .child(editor_row("Labels", draft_label_options(window)))
+            .child(editor_row("Sent", sent_choice(window)))
+            .child(editor_row("Camera", camera_choice(state, window, popups)))
+            .child(editor_row("Search", search_field(window)))
             .child(editor_buttons()),
     )
 }
@@ -268,30 +268,38 @@ fn editor_row(name: &'static str, control: El) -> El {
         .child(control)
 }
 
-fn name_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.saved_filter_editor.draft.name)
+fn name_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.saved_filter_editor.draft.name)
         .label("Filter name")
         .placeholder("Name")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.saved_filter_editor.draft.name)
+        .on_edit_opt(|state: &mut State| {
+            state
+                .settings_window_mut()
+                .map(|window| &mut window.saved_filter_editor.draft.name)
+        })
         .build(kit());
     typing_stop("saved-filter-name", input).grow(1.0).min_w(0.0)
 }
 
-fn search_field(state: &State) -> El {
-    let input = TextInput::new(&state.settings_window.saved_filter_editor.draft.search)
+fn search_field(window: &SettingsWindow) -> El {
+    let input = TextInput::new(&window.saved_filter_editor.draft.search)
         .label("Filter search")
         .placeholder("Name, caption, keywords")
         .width(None)
-        .on_edit(|state: &mut State| &mut state.settings_window.saved_filter_editor.draft.search)
+        .on_edit_opt(|state: &mut State| {
+            state
+                .settings_window_mut()
+                .map(|window| &mut window.saved_filter_editor.draft.search)
+        })
         .build(kit());
     typing_stop("saved-filter-search", input)
         .grow(1.0)
         .min_w(0.0)
 }
 
-fn sent_choice(state: &State) -> El {
-    let current = state.settings_window.saved_filter_editor.draft.sent;
+fn sent_choice(window: &SettingsWindow) -> El {
+    let current = window.saved_filter_editor.draft.sent;
     let selected = SentFilter::ALL
         .iter()
         .position(|&candidate| candidate == current);
@@ -308,10 +316,9 @@ fn pick_sent(state: &mut State, picked: usize, transaction: &mut Tx) {
     }
 }
 
-fn camera_choice(state: &State, popups: &mut Vec<El>) -> El {
-    let open = state.settings_window.saved_filter_editor.camera_open;
-    let current = state
-        .settings_window
+fn camera_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
+    let open = window.saved_filter_editor.camera_open;
+    let current = window
         .saved_filter_editor
         .draft
         .camera
@@ -352,8 +359,8 @@ fn camera_choice(state: &State, popups: &mut Vec<El>) -> El {
     ringed_while_closed(choice, open)
 }
 
-fn draft_tag_options(state: &State) -> El {
-    let marks = &state.settings_window.saved_filter_editor.draft.marks;
+fn draft_tag_options(window: &SettingsWindow) -> El {
+    let marks = &window.saved_filter_editor.draft.marks;
     let options = [
         (TagOption::Tagged, "Tagged"),
         (TagOption::Untagged, "Untagged"),
@@ -378,8 +385,8 @@ fn draft_tag_options(state: &State) -> El {
     )
 }
 
-fn draft_star_options(state: &State) -> El {
-    let group = &state.settings_window.saved_filter_editor.draft.marks.stars;
+fn draft_star_options(window: &SettingsWindow) -> El {
+    let group = &window.saved_filter_editor.draft.marks.stars;
     let options = (0..=MOST_STARS).map(|stars| {
         let content = text(stars.to_string())
             .font(type_::MONO)
@@ -406,8 +413,8 @@ fn draft_star_options(state: &State) -> El {
     )
 }
 
-fn draft_label_options(state: &State) -> El {
-    let marks = &state.settings_window.saved_filter_editor.draft.marks;
+fn draft_label_options(window: &SettingsWindow) -> El {
+    let marks = &window.saved_filter_editor.draft.marks;
     let options = LabelOption::ALL.into_iter().map(|option| {
         let (key, name) = label_key_and_name(option);
         draft_option_cell(
