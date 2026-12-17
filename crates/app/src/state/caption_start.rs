@@ -56,7 +56,7 @@ impl State {
     }
 
     fn selected_caption(&self) -> Option<&str> {
-        self.focused_index()?;
+        self.browsing.focused_index()?;
         let caption = self.current_fields()?.description.as_deref()?;
         (!caption.trim().is_empty()).then_some(caption)
     }

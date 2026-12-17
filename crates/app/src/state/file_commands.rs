@@ -22,7 +22,7 @@ const PREVIEWED_RENAMES: usize = 6;
 
 impl State {
     pub(crate) fn open_delete_confirmation(&mut self) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         self.commit_open_field();
@@ -31,13 +31,14 @@ impl State {
     }
 
     pub(crate) fn delete_count(&self) -> usize {
-        self.selected_indices().len()
+        self.browsing.action_targets().len()
     }
 
     pub(crate) fn confirm_delete(&mut self, transaction: &mut Tx) {
         self.close_overlay();
         let targets: Vec<ImageRecord> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index).cloned())
             .collect();
@@ -60,7 +61,7 @@ impl State {
     }
 
     pub(crate) fn open_rename(&mut self) -> bool {
-        let targets = self.selected_indices();
+        let targets = self.browsing.action_targets();
         let Some(seed) = rename_seed(&self.photos, &targets) else {
             return false;
         };
@@ -77,15 +78,16 @@ impl State {
     }
 
     pub(crate) fn rename_target_count(&self) -> usize {
-        self.selected_indices().len()
+        self.browsing.action_targets().len()
     }
 
     pub(crate) fn rename_edits_one_photo(&self) -> bool {
-        self.selected_indices().len() == 1
+        self.browsing.action_targets().len() == 1
     }
 
     pub(crate) fn rename_preview(&self) -> Vec<(String, String)> {
-        self.selected_indices()
+        self.browsing
+            .action_targets()
             .into_iter()
             .take(PREVIEWED_RENAMES)
             .enumerate()
@@ -99,7 +101,7 @@ impl State {
     }
 
     pub(crate) fn apply_rename(&mut self, transaction: &mut Tx) {
-        let targets: Vec<usize> = self.selected_indices();
+        let targets: Vec<usize> = self.browsing.action_targets();
         if targets.is_empty() {
             self.close_overlay();
             return;
@@ -186,11 +188,12 @@ impl State {
     }
 
     pub(crate) fn copy_selection_to(&mut self, destination: &Path) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         let targets: Vec<ImageRecord> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index).cloned())
             .collect();
@@ -215,11 +218,12 @@ impl State {
     }
 
     pub(crate) fn move_selection_to(&mut self, destination: &Path, transaction: &mut Tx) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         let targets: Vec<ImageRecord> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index).cloned())
             .filter(|record| !is_in_folder(record, destination))
@@ -304,16 +308,17 @@ impl State {
         if self.folder.members.is_empty() {
             return;
         }
-        let scroll = self.grid.scroll_offset.get();
+        let scroll = self.browsing.grid().scroll_offset();
         let selected_paths: Vec<PathBuf> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index))
             .map(|record| record.path.clone())
             .collect();
         let cursor_path = self
             .photos
-            .record(self.cursor)
+            .record(self.browsing.cursor())
             .map(|record| record.path.clone());
         let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
             Ok(items) => items.into(),
@@ -369,8 +374,8 @@ impl State {
         self.save_open_field_and_adopt(cursor, selection);
         self.show_current_photo_in_inspector();
         self.refresh_order(transaction);
-        if self.view_mode == ViewMode::Grid {
-            self.grid.scroll_offset.set(scroll);
+        if self.browsing.view_mode() == ViewMode::Grid {
+            self.browsing.scroll_grid_to(scroll);
             transaction.scroll_to_instant("grid", 0.0, scroll);
             self.reveal_cursor_in_grid(transaction);
         }
@@ -435,7 +440,7 @@ mod tests {
         let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
-        state.grid.width = 868.0;
+        state.browsing.stage_grid_width(868.0);
         state.folder = Folder::at(folder);
         state
     }

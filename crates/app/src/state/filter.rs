@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
 use photorig_core::ImageRecord;
-use rune::{TextEdit, Tx};
+use rune::Tx;
 
-use super::{MarkFilter, Search, State, Uploads};
+use super::{MarkFilter, State, Uploads};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SentFilter;
 
@@ -97,7 +97,7 @@ impl State {
         change: impl FnOnce(&mut MarkFilter),
         transaction: &mut Tx,
     ) {
-        change(&mut self.filter.marks);
+        self.browsing.change_mark_filter(change);
         self.refresh_order(transaction);
     }
 
@@ -105,32 +105,31 @@ impl State {
         let Some(saved) = self.settings.saved_filters.get(position) else {
             return;
         };
-        self.filter = match saved.matches_active(&self.filter) {
-            true => Filter::default(),
-            false => saved.to_filter(),
-        };
-        self.sync_search_field_with_filter(transaction);
+        self.browsing.toggle_saved_filter(saved);
+        if !self.browsing.filter().searches() {
+            transaction.blur();
+        }
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn clear_mark_filters(&mut self, transaction: &mut Tx) {
+        self.browsing.clear_mark_filters();
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn toggle_camera_filter(&mut self, camera: &str, transaction: &mut Tx) {
+        self.browsing.toggle_camera_filter(camera);
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn clear_camera_filter(&mut self, transaction: &mut Tx) {
+        self.browsing.stop_filtering_by_camera();
         self.refresh_order(transaction);
     }
 
     pub(crate) fn clear_sent_filter(&mut self, transaction: &mut Tx) {
-        self.filter.sent = SentFilter::Any;
+        self.browsing.stop_filtering_by_sent_status();
         self.refresh_order(transaction);
-    }
-
-    fn sync_search_field_with_filter(&mut self, transaction: &mut Tx) {
-        match self.filter.searches() {
-            true => {
-                self.search = Search {
-                    open: true,
-                    edit: TextEdit::new(&self.filter.search_text),
-                };
-            }
-            false => {
-                self.search = Search::default();
-                transaction.blur();
-            }
-        }
     }
 }
 

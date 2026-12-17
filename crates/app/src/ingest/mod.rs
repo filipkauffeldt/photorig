@@ -64,7 +64,6 @@ pub(crate) struct IngestState {
     pub(crate) arrivals: Arrivals,
     pub(crate) record_of_arrival: HashMap<ArrivalKey, usize>,
     pub(crate) destination_of_card: HashMap<CardId, PathBuf>,
-    pub(crate) follows_arrivals: bool,
     pub(crate) ejecting: HashSet<CardId>,
     pub(crate) free_space: HashMap<PathBuf, u64>,
     pub(crate) problem: Option<Problem>,

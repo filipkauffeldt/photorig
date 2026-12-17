@@ -132,12 +132,17 @@ fn with_exif(jpeg: &[u8], taken: &str) -> Vec<u8> {
 
 fn kept_histogram_of_cursor(state: &State) -> Option<Histogram> {
     state
-        .histogram_of(state.photos.records()[state.cursor].id)
+        .histogram_of(state.photos.records()[state.browsing.cursor()].id)
         .cloned()
 }
 
 fn histogram_of_the_screen_picture(state: &State) -> Option<Histogram> {
-    let screen = &state.loupe.images.get(&state.cursor)?.textures.screen;
+    let screen = &state
+        .loupe
+        .images
+        .get(&state.browsing.cursor())?
+        .textures
+        .screen;
     screen.with_rgba(|_, _, rgba| Histogram::of_rgba_luminance(rgba))
 }
 
@@ -159,7 +164,11 @@ fn single_view_replaces_a_histogram_taken_from_a_grid_thumbnail_with_one_from_it
     });
     let thumbnail_pixels = {
         let state = app.state();
-        let (width, height) = state.thumbnails.peek(state.cursor).unwrap().size();
+        let (width, height) = state
+            .thumbnails
+            .peek(state.browsing.cursor())
+            .unwrap()
+            .size();
         u64::from(width) * u64::from(height)
     };
     let from_the_grid = kept_histogram_of_cursor(app.state()).unwrap();

@@ -43,7 +43,7 @@ impl State {
         let Some(photo) = self.current_photo() else {
             return;
         };
-        if self.photos.placeholders().contains(self.cursor) {
+        if self.photos.placeholders().contains(self.browsing.cursor()) {
             return;
         }
         let request = self.histogram_request_of_cursor();
@@ -61,21 +61,21 @@ impl State {
     fn histogram_request_of_cursor(&self) -> HistogramRequest {
         match self.picture_shown_of_cursor() {
             Some((picture, kind)) => HistogramRequest {
-                index: self.cursor,
+                index: self.browsing.cursor(),
                 shown: Some(picture),
                 kind,
             },
-            None => HistogramRequest::from_the_file(self.cursor),
+            None => HistogramRequest::from_the_file(self.browsing.cursor()),
         }
     }
 
     fn picture_shown_of_cursor(&self) -> Option<(Pixels, PictureKind)> {
-        let loupe_picture = (self.loupe.images.get(&self.cursor))
+        let loupe_picture = (self.loupe.images.get(&self.browsing.cursor()))
             .map(|image| image.textures.screen.clone())
             .filter(|picture| picture.size().0 > 0)
             .map(|picture| (picture, PictureKind::LoupeScreen));
         let grid_thumbnail = || {
-            (self.thumbnails.peek(self.cursor))
+            (self.thumbnails.peek(self.browsing.cursor()))
                 .filter(|picture| picture.size().0 > 0)
                 .map(|picture| (picture, PictureKind::GridThumbnail))
         };

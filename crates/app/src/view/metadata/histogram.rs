@@ -7,7 +7,7 @@ use crate::theme::{colors, size};
 const TOP_MARGIN: f32 = 3.0;
 
 pub(super) fn histogram_row(state: &State, histogram: Option<&Histogram>) -> Option<El> {
-    if state.has_several_selected() {
+    if state.browsing.has_several_selected() {
         return None;
     }
     state.current_photo()?;

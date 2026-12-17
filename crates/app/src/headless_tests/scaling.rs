@@ -64,9 +64,9 @@ fn command_wheel_scales_around_the_pointer() {
     app.runtime
         .wheel_xy(SIZE.0 / 2.0, SIZE.1 / 2.0, 0.0, -1_000.0);
     app.settle();
-    let under_pointer = app.state().grid.visible_positions.start + 12;
+    let under_pointer = app.state().browsing.grid().visible_positions().start + 12;
     app.runtime.update(move |state, _| {
-        state.cursor = under_pointer;
+        state.browsing.stage_cursor(under_pointer);
     });
     app.settle();
     let cell = format!("c{under_pointer}");
@@ -139,7 +139,7 @@ fn pointed_cell_after_scrolling(app: &mut Harness) -> (String, (f32, f32)) {
         .wheel_xy(SIZE.0 / 2.0, SIZE.1 / 2.0, 0.0, -1_000.0);
     app.settle();
     end_the_wheel_run(app);
-    let pointed = app.state().grid.visible_positions.start + 12;
+    let pointed = app.state().browsing.grid().visible_positions().start + 12;
     let cell = format!("c{pointed}");
     let (x, y) = app.position(&cell);
     (cell, (x, y))
@@ -299,7 +299,7 @@ fn a_ctrl_wheel_that_arrives_as_a_wheel_scales_too() {
 #[test]
 fn a_plain_wheel_still_scrolls_the_grid() {
     let mut app = synthetic(500);
-    let offset_before = app.state().grid.scroll_offset.get();
+    let offset_before = app.state().browsing.grid().scroll_offset();
 
     app.runtime.wheel_event(
         WheelEvent::new(0.0, -360.0)
@@ -309,6 +309,6 @@ fn a_plain_wheel_still_scrolls_the_grid() {
     app.settle();
     end_the_wheel_run(&mut app);
 
-    assert!(app.state().grid.scroll_offset.get() > offset_before);
+    assert!(app.state().browsing.grid().scroll_offset() > offset_before);
     assert_eq!(per_row(&app), 5.0);
 }

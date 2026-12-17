@@ -69,7 +69,7 @@ fn a_cell_fully_inside_the_grid(app: &Harness) -> usize {
 }
 
 fn name_of_cursor(app: &Harness) -> String {
-    app.state().photos.image_name(app.state().cursor)
+    app.state().photos.image_name(app.state().browsing.cursor())
 }
 
 fn selected_names(app: &Harness) -> Vec<String> {
@@ -97,7 +97,7 @@ impl Harness {
     pub(super) fn wait_until_the_folder_is_shown(&mut self) {
         self.wait_for_the_capture_facts();
         self.wait_until("the restored view", |state| {
-            !state.is_waiting_to_restore_a_view()
+            !state.browsing.is_waiting_to_restore_a_view()
         });
     }
 }
@@ -116,22 +116,22 @@ fn a_folder_comes_back_with_its_selection_cursor_filters_and_search() {
     app.type_text("p01");
     let before = (
         app.selected(),
-        app.state().cursor,
-        app.state().filter.clone(),
-        app.state().search.edit.text.clone(),
+        app.state().browsing.cursor(),
+        app.state().browsing.filter().clone(),
+        app.state().browsing.search().edit().text.clone(),
         app.visible_names(),
     );
     assert!(before.2.filters_marks() && before.2.camera.is_some() && before.2.searches());
 
     open_in_app(&mut app, &second);
-    assert_eq!(app.state().filter, Filter::default());
+    assert_eq!(app.state().browsing.filter(), &Filter::default());
     open_in_app(&mut app, &first);
 
     let after = (
         app.selected(),
-        app.state().cursor,
-        app.state().filter.clone(),
-        app.state().search.edit.text.clone(),
+        app.state().browsing.cursor(),
+        app.state().browsing.filter().clone(),
+        app.state().browsing.search().edit().text.clone(),
         app.visible_names(),
     );
     assert_eq!(after, before);
@@ -144,14 +144,14 @@ fn the_search_field_is_still_open_when_the_folder_comes_back() {
     let mut app = open(&first);
     app.command_key('f');
     app.type_text("p00");
-    assert!(app.state().search.open);
+    assert!(app.state().browsing.search().is_open());
 
     open_in_app(&mut app, &second);
-    assert!(!app.state().search.open);
+    assert!(!app.state().browsing.search().is_open());
     open_in_app(&mut app, &first);
 
-    assert!(app.state().search.open);
-    assert_eq!(app.state().filter.search_text, "p00");
+    assert!(app.state().browsing.search().is_open());
+    assert_eq!(app.state().browsing.filter().search_text, "p00");
     assert_eq!(app.visible_names().len(), 10);
 }
 
@@ -162,17 +162,17 @@ fn the_grid_scroll_comes_back_with_the_current_photo_where_it_was() {
     let mut app = open(&first);
     scroll_the_grid(&mut app, -1200.0);
     scroll_the_grid(&mut app, -1200.0);
-    let scrolled = app.state().grid.scroll_offset.get();
+    let scrolled = app.state().browsing.grid().scroll_offset();
     assert!(scrolled > 0.0);
     let visible_cell = a_cell_fully_inside_the_grid(&app);
     app.click(&format!("c{visible_cell}"));
-    assert_eq!(app.state().cursor, visible_cell);
+    assert_eq!(app.state().browsing.cursor(), visible_cell);
     let cursor_top = rect_of(&app, &format!("c{visible_cell}"))[1];
 
     open_in_app(&mut app, &second);
     open_in_app(&mut app, &first);
 
-    assert_eq!(app.state().cursor, visible_cell);
+    assert_eq!(app.state().browsing.cursor(), visible_cell);
     let restored_top = rect_of(&app, &format!("c{visible_cell}"))[1];
     assert!(
         (restored_top - cursor_top).abs() < 1.0,
@@ -191,9 +191,9 @@ fn a_folder_opened_for_the_first_time_starts_on_its_first_photo_without_filters(
 
     open_in_app(&mut app, &second);
 
-    assert_eq!(app.state().cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
     assert_eq!(app.selected(), [0]);
-    assert_eq!(app.state().filter, Filter::default());
+    assert_eq!(app.state().browsing.filter(), &Filter::default());
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_folder_closed_with_its_cross_and_opened_again_gets_its_place_back() {
     let mut app = open(&first);
     click_photo_named(&mut app, "d.jpg");
     app.click("filter-untagged");
-    let filter = app.state().filter.clone();
+    let filter = app.state().browsing.filter().clone();
     open_in_app(&mut app, &second);
 
     app.click("close-folder1");
@@ -305,7 +305,7 @@ fn a_folder_closed_with_its_cross_and_opened_again_gets_its_place_back() {
     open_in_app(&mut app, &first);
 
     assert_eq!(name_of_cursor(&app), "d.jpg");
-    assert_eq!(app.state().filter, filter);
+    assert_eq!(app.state().browsing.filter(), &filter);
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn a_folder_that_was_left_while_it_was_still_restoring_keeps_its_filters() {
     let mut app = open(&first);
     app.click("filter-untagged");
     app.click("camera0");
-    let filter = app.state().filter.clone();
+    let filter = app.state().browsing.filter().clone();
     open_in_app(&mut app, &second);
     app.runtime.update(|state, transaction| {
         state.open_folder(first.path(), transaction);
@@ -344,7 +344,7 @@ fn a_folder_that_was_left_while_it_was_still_restoring_keeps_its_filters() {
 
     open_in_app(&mut app, &first);
 
-    assert_eq!(app.state().filter, filter);
+    assert_eq!(app.state().browsing.filter(), &filter);
 }
 
 const SAVED_STATE_FILE: &str = "folder-views.toml";
@@ -374,10 +374,10 @@ impl Harness {
 fn what_the_user_sees(app: &Harness) -> (Vec<usize>, usize, Filter, String, bool, Vec<String>) {
     (
         app.selected(),
-        app.state().cursor,
-        app.state().filter.clone(),
-        app.state().search.edit.text.clone(),
-        app.state().search.open,
+        app.state().browsing.cursor(),
+        app.state().browsing.filter().clone(),
+        app.state().browsing.search().edit().text.clone(),
+        app.state().browsing.search().is_open(),
         app.visible_names(),
     )
 }
@@ -409,13 +409,13 @@ fn a_restart_brings_back_the_compare_panes() {
     click_photo_named(&mut app, "b.jpg");
     command_click_photo_named(&mut app, "d.jpg");
     app.type_text("v");
-    let before = app.state().compare_panes.clone();
+    let before = app.state().browsing.compare_panes().to_vec();
     assert_eq!(before.len(), 2);
     app.quit();
 
     let app = app.restarted();
 
-    assert_eq!(app.state().compare_panes, before);
+    assert_eq!(app.state().browsing.compare_panes(), before);
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn a_restart_brings_back_the_grid_scroll_with_the_current_photo_where_it_was() {
 
     let app = app.restarted();
 
-    assert_eq!(app.state().cursor, visible_cell);
+    assert_eq!(app.state().browsing.cursor(), visible_cell);
     let restored_top = rect_of(&app, &format!("c{visible_cell}"))[1];
     assert!(
         (restored_top - cursor_top).abs() < 1.0,
@@ -461,8 +461,8 @@ fn a_folder_given_on_the_command_line_comes_back_with_its_cursor_and_scroll() {
     );
     reopened.wait_until_the_folder_is_shown();
 
-    assert_eq!(reopened.state().cursor, visible_cell);
-    assert!(reopened.state().grid.scroll_offset.get() > 0.0);
+    assert_eq!(reopened.state().browsing.cursor(), visible_cell);
+    assert!(reopened.state().browsing.grid().scroll_offset() > 0.0);
     let restored_top = rect_of(&reopened, &format!("c{visible_cell}"))[1];
     assert!(
         (restored_top - cursor_top).abs() < 1.0,

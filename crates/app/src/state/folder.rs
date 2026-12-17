@@ -5,10 +5,10 @@ use std::time::SystemTime;
 
 use rune::{Mods, Tx};
 
+use super::browsing::FolderRanks;
 use super::folder_nesting::nested_under_open_ancestors;
-use super::order::FolderRanks;
 use super::session_readings::KnownReadings;
-use super::{Filter, Nesting, Overlay, State, ViewMode};
+use super::{Nesting, Overlay, State};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, plain_folder, same_folder};
 use crate::library::{self, Item};
@@ -614,19 +614,14 @@ impl State {
             loader.set_waker(waker.clone());
         }
         self.loader = Arc::new(loader);
-        self.pending_view = None;
         self.refresh.cancel();
         self.away_check.cancel();
         self.photos.replace_with(items, facts_awaited);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
-        self.compare_panes.clear();
         self.ingest.unbind_arrivals();
-        self.view_mode = ViewMode::Grid;
-        self.filter = Filter::default();
-        self.search = Default::default();
-        self.grid.scroll_offset.set(0.0);
-        self.grid.visible_positions = self.same_span_from_the_top(self.photos.image_count());
+        self.browsing
+            .start_on_another_folder(self.photos.image_count());
         self.photos.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }

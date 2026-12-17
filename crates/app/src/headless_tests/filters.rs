@@ -22,14 +22,14 @@ fn the_checkboxes_combine_and_clear_checks_everything_again() {
     let mut app = marked_app();
 
     app.click("filter-untagged");
-    assert_eq!(app.state().order.visible(), [1, 2]);
+    assert_eq!(app.state().browsing.order().visible(), [1, 2]);
     app.click("filter-star-0");
-    assert_eq!(app.state().order.visible(), [1]);
+    assert_eq!(app.state().browsing.order().visible(), [1]);
     app.click("filter-untagged");
-    assert_eq!(app.state().order.visible(), [1, 4]);
+    assert_eq!(app.state().browsing.order().visible(), [1, 4]);
     app.click("filter-clear");
 
-    assert_eq!(app.state().order.len(), 40);
+    assert_eq!(app.state().browsing.order().len(), 40);
 }
 
 #[test]
@@ -71,26 +71,26 @@ fn clear_checks_every_box_of_every_group_again() {
     app.click("filter-untagged");
     app.click("filter-red");
     app.click("filter-star-3");
-    assert!(app.state().filter.filters_marks());
+    assert!(app.state().browsing.filter().filters_marks());
 
     app.click("filter-clear");
 
-    assert_eq!(app.state().order.len(), 40);
-    assert!(!app.state().filter.filters_marks());
+    assert_eq!(app.state().browsing.order().len(), 40);
+    assert!(!app.state().browsing.filter().filters_marks());
 }
 
 #[test]
 fn the_tag_icon_switches_the_tag_filter_off_and_on() {
     let mut app = marked_app();
     app.click("filter-untagged");
-    assert_eq!(app.state().order.visible(), [1, 2]);
+    assert_eq!(app.state().browsing.order().visible(), [1, 2]);
 
     app.click("filter-tags");
-    assert_eq!(app.state().order.len(), 40);
+    assert_eq!(app.state().browsing.order().len(), 40);
     assert!(!app.shows("filter-clear"));
     app.click("filter-tags");
 
-    assert_eq!(app.state().order.visible(), [1, 2]);
+    assert_eq!(app.state().browsing.order().visible(), [1, 2]);
 }
 
 #[test]
@@ -98,28 +98,28 @@ fn unchecking_a_colour_hides_only_that_colour_and_no_label_hides_the_unlabelled(
     let mut app = marked_app();
 
     app.click("filter-red");
-    assert_eq!(app.state().order.len(), 39);
-    assert!(!app.state().order.contains(2));
+    assert_eq!(app.state().browsing.order().len(), 39);
+    assert!(!app.state().browsing.order().contains(2));
     app.click("filter-red");
     app.click("filter-no-label");
-    assert_eq!(app.state().order.visible(), [2, 4]);
+    assert_eq!(app.state().browsing.order().visible(), [2, 4]);
     app.click("filter-red");
 
-    assert_eq!(app.state().order.visible(), [4]);
+    assert_eq!(app.state().browsing.order().visible(), [4]);
 }
 
 #[test]
 fn switching_a_group_off_shows_everything_and_switching_it_on_restores_its_boxes() {
     let mut app = marked_app();
     app.click("filter-no-label");
-    assert_eq!(app.state().order.visible(), [2, 4]);
+    assert_eq!(app.state().browsing.order().visible(), [2, 4]);
 
     app.click("filter-labels");
-    assert_eq!(app.state().order.len(), 40);
+    assert_eq!(app.state().browsing.order().len(), 40);
     assert!(app.shows("filter-no-label"));
     app.click("filter-labels");
 
-    assert_eq!(app.state().order.visible(), [2, 4]);
+    assert_eq!(app.state().browsing.order().visible(), [2, 4]);
 }
 
 #[test]
@@ -129,9 +129,9 @@ fn navigation_and_the_filmstrip_stay_inside_the_filter() {
     app.press(Key::Home);
 
     app.press(Key::Right);
-    assert_eq!(app.state().cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
     app.press(Key::Right);
-    assert_eq!(app.state().cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
     app.press(Key::Enter);
 
     assert!(app.shows("s1") && app.shows("s2") && !app.shows("s3"));
@@ -145,10 +145,13 @@ fn a_photo_that_leaves_the_filter_hands_the_cursor_to_the_next_one() {
 
     app.type_text("t");
 
-    assert_eq!(app.state().order.visible(), [2]);
-    assert_eq!((app.state().cursor, app.selected()), (2, vec![2]));
+    assert_eq!(app.state().browsing.order().visible(), [2]);
+    assert_eq!(
+        (app.state().browsing.cursor(), app.selected()),
+        (2, vec![2])
+    );
     app.type_text("t");
-    assert!(app.state().order.is_empty() && !app.shows("inspector"));
+    assert!(app.state().browsing.order().is_empty() && !app.shows("inspector"));
 }
 
 #[test]
@@ -157,10 +160,13 @@ fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
     app.click("c3");
 
     app.click("filter-untagged");
-    assert!(app.state().order.is_empty());
+    assert!(app.state().browsing.order().is_empty());
     app.click("filter-clear");
 
-    assert_eq!((app.state().cursor, app.selected()), (3, vec![3]));
+    assert_eq!(
+        (app.state().browsing.cursor(), app.selected()),
+        (3, vec![3])
+    );
 }
 
 #[test]
@@ -182,7 +188,7 @@ fn search_narrows_by_file_name_and_escape_clears_it() {
     assert_eq!(app.visible_names(), ["_DSC8339.NEF"]);
     assert_eq!(app.state().photos.records()[0].rating.0, 0);
     app.press(Key::Escape);
-    assert_eq!(app.state().order.len(), 40);
+    assert_eq!(app.state().browsing.order().len(), 40);
     assert!(!app.shows("search"));
 }
 
@@ -210,11 +216,13 @@ fn search_also_finds_the_caption_and_keywords_saved_beside_the_photos() {
 
     app.command_key('f');
     app.type_text("derby");
-    app.wait_until("the keyword on disk", |state| state.order.len() == 1);
+    app.wait_until("the keyword on disk", |state| {
+        state.browsing.order().len() == 1
+    });
 
     assert_eq!(app.visible_names(), ["b.jpg"]);
     app.runtime.update(|state, transaction| {
-        state.search.edit.text = "away".into();
+        state.browsing.search_field_mut().text = "away".into();
         state.filter_by_search_field(transaction);
     });
     app.settle();
@@ -265,10 +273,12 @@ fn search_also_finds_the_city_headline_and_credit_saved_beside_the_photos() {
         ("reuters", "c.jpg"),
     ] {
         app.runtime.update(|state, transaction| {
-            state.search.edit.text = searched.into();
+            state.browsing.search_field_mut().text = searched.into();
             state.filter_by_search_field(transaction);
         });
-        app.wait_until("the saved fields on disk", |state| state.order.len() == 1);
+        app.wait_until("the saved fields on disk", |state| {
+            state.browsing.order().len() == 1
+        });
         assert_eq!(app.visible_names(), [found], "{searched}");
     }
 }
@@ -280,13 +290,13 @@ fn plain_keys_type_into_the_search_field_and_return_hands_them_back() {
 
     app.type_text("t");
     assert!(!app.state().photos.records()[0].tagged);
-    assert_eq!(app.state().search.edit.text, "t");
+    assert_eq!(app.state().browsing.search().edit().text, "t");
     app.key_with(Key::Backspace, rune::Mods::default());
     app.press(Key::Enter);
     app.type_text("t");
 
     assert!(app.state().photos.records()[0].tagged);
-    assert_eq!(app.state().view_mode, ViewMode::Grid);
+    assert_eq!(app.state().browsing.view_mode(), ViewMode::Grid);
 }
 
 #[test]
@@ -303,7 +313,7 @@ fn clicking_a_camera_shows_only_its_photos_until_clicked_again() {
     assert_eq!(app.visible_names(), ["b.jpg"]);
     app.click("camera0");
 
-    assert_eq!(app.state().order.len(), 3);
+    assert_eq!(app.state().browsing.order().len(), 3);
 }
 
 #[test]
@@ -316,7 +326,10 @@ fn sorts_by_capture_time_first_and_by_name_from_the_sort_menu() {
     let mut app = open(&folder);
 
     assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "a.jpg"]);
-    assert_eq!(app.state().photos.image_name(app.state().cursor), "b.jpg");
+    assert_eq!(
+        app.state().photos.image_name(app.state().browsing.cursor()),
+        "b.jpg"
+    );
     app.choose_sort("sort-filename");
 
     assert_eq!(app.visible_names(), ["a.jpg", "b.jpg", "c.jpg"]);

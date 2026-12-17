@@ -1,6 +1,7 @@
 mod about;
 mod actions;
 mod arriving_photos;
+mod browsing;
 mod caption_start;
 mod capture_time_shift;
 mod changed_while_away;
@@ -42,7 +43,6 @@ mod metadata_sources;
 mod missing_folders;
 mod mouse_buttons;
 mod name_samples;
-mod order;
 mod overlay;
 mod paging;
 mod pane_details;
@@ -98,6 +98,11 @@ use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 use crate::work_gate::WorkGate;
 
+use browsing::Travel;
+pub(crate) use browsing::{
+    Browsing, GridSection, Order, Selection, ViewMode, compare_in_sort_order,
+};
+
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
@@ -110,14 +115,14 @@ pub(crate) use folder::{
     ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, Reach, canonical, folder_row_key, reach_of,
 };
 pub(crate) use folder_counts::FolderCounts;
-use folder_memory::{FolderMemory, RememberedView};
+use folder_memory::FolderMemory;
 pub(crate) use folder_nesting::{Crumb, Nesting};
 use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{
     FOLDER_SWITCHER, FolderSwitcher, SwitcherCard, SwitcherStep, switcher_card_key,
     switcher_card_removal_key,
 };
-pub(crate) use grid::{GridLayout, GridViewport, PointerPosition, grid_line_key};
+pub(crate) use grid::{GridLayout, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
 use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
@@ -129,7 +134,6 @@ pub(crate) use mark_filter::{
 };
 pub(crate) use metadata_commands::CopiedMetadata;
 use missing_folders::FolderPresenceChecks;
-pub(crate) use order::{GridSection, Order, compare_in_sort_order};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
     SettingsWindow, ShiftWindow, UploadDialog,
@@ -143,8 +147,6 @@ pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use saved_filters::SavedFilterEditor;
 use saved_folder_views::SavingSchedule;
-pub(crate) use search::Search;
-pub(crate) use selection::Selection;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
 use session_readings::SessionReadings;
 pub(crate) use settings_keys::{
@@ -167,24 +169,14 @@ pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
-pub(crate) use zoom::{Zoom, ZoomStep, ZoomedDetail, ZoomedPicture};
+pub(crate) use zoom::{ZoomStep, ZoomedDetail, ZoomedPicture};
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ViewMode {
-    Grid,
-    Single { zoomed: bool },
-    Compare { zoomed: bool },
-}
 
 pub(crate) struct State {
     pub(crate) folder: Folder,
     pub(crate) photos: Photos,
-    pub(crate) cursor: usize,
-    cursor_follows_the_first_photo: bool,
-    pub(crate) view_mode: ViewMode,
-    pub(crate) grid: GridViewport,
+    pub(crate) browsing: Browsing,
     pub(crate) loupe: Loupe,
     pub(crate) stage_size: [f32; 2],
     header_width: f32,
@@ -196,12 +188,7 @@ pub(crate) struct State {
     keymap_file_watch: keymap::KeymapFileWatch,
     pub(crate) settings: Settings,
     pub(crate) config: ConfigFiles,
-    pub(crate) filter: Filter,
-    pub(crate) order: Order,
-    pub(crate) selection: Selection,
-    pub(crate) compare_panes: Vec<usize>,
     pub(crate) wheel_travel: WheelTravel,
-    pub(crate) search: Search,
     pub(crate) overlay: Overlay,
     beneath: Vec<Overlay>,
     closed_trust_review: Option<connection_trust::ClosedTrustReview>,
@@ -219,7 +206,6 @@ pub(crate) struct State {
     pub(crate) refresh: Refresh,
     pub(crate) away_check: AwayCheck,
     session_readings: SessionReadings,
-    pending_view: Option<RememberedView>,
     pub(crate) ingest: IngestState,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
@@ -261,10 +247,7 @@ impl State {
         let mut state = Self {
             folder: Folder::default(),
             photos: Photos::listing(items),
-            cursor: 0,
-            cursor_follows_the_first_photo: true,
-            view_mode: ViewMode::Grid,
-            grid: GridViewport::new(width_beside_panels),
+            browsing: Browsing::new(width_beside_panels),
             loupe: Loupe::default(),
             stage_size: [width_beside_panels, 600.0],
             header_width: window_width - size::SIDEBAR - size::INSET,
@@ -276,12 +259,7 @@ impl State {
             keys,
             settings: Settings::default(),
             config: ConfigFiles::default(),
-            filter: Filter::default(),
-            order: Order::default(),
-            selection: Selection::default(),
-            compare_panes: Vec::new(),
             wheel_travel: WheelTravel::default(),
-            search: Search::default(),
             overlay: Overlay::default(),
             beneath: Vec::new(),
             closed_trust_review: None,
@@ -299,7 +277,6 @@ impl State {
             refresh: Refresh::default(),
             away_check: AwayCheck::default(),
             session_readings: SessionReadings::default(),
-            pending_view: None,
             ingest: IngestState::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,
@@ -338,21 +315,9 @@ impl State {
         state
     }
 
-    pub(crate) fn is_single_view(&self) -> bool {
-        matches!(self.view_mode, ViewMode::Single { .. })
-    }
-
-    pub(crate) fn is_compare(&self) -> bool {
-        matches!(self.view_mode, ViewMode::Compare { .. })
-    }
-
-    pub(crate) fn focused_index(&self) -> Option<usize> {
-        self.order.contains(self.cursor).then_some(self.cursor)
-    }
-
     pub(crate) fn grid_width_beside_panels(&self) -> f32 {
         let panels = self.settings.panels;
-        let mut width = self.grid.width;
+        let mut width = self.browsing.grid().width();
         if !panels.sidebar {
             width -= self.panel_length(PanelEdge::Sidebar) - size::INSET;
         }
@@ -372,8 +337,8 @@ impl State {
         if self.photos.placeholders().contains(index) {
             return;
         }
-        self.leave_the_cursor_to_the_user();
-        if self.is_compare() {
+        self.browsing.leave_the_cursor_to_the_user();
+        if self.browsing.is_compare() {
             self.focus(index);
             return;
         }
@@ -386,31 +351,26 @@ impl State {
         }
     }
 
-    pub(crate) fn leave_the_cursor_to_the_user(&mut self) {
-        self.cursor_follows_the_first_photo = false;
-        self.ingest.follows_arrivals = false;
-    }
-
     pub(crate) fn extend_selection_to(&mut self, index: usize) {
-        let mut selection = self.selection.clone();
-        selection.extend_to(index, &self.order);
+        let mut selection = self.browsing.selection().clone();
+        selection.extend_to(index, self.browsing.order());
         self.save_open_field_and_adopt(index, selection);
     }
 
     fn toggle_selected(&mut self, index: usize) {
-        let mut selection = self.selection.clone();
+        let mut selection = self.browsing.selection().clone();
         selection.toggle(index);
         self.save_open_field_and_adopt(index, selection);
     }
 
     pub(crate) fn focus(&mut self, index: usize) {
         if index < self.photos.image_count() {
-            self.save_open_field_and_adopt(index, self.selection.clone());
+            self.save_open_field_and_adopt(index, self.browsing.selection().clone());
         }
     }
 
     pub(crate) fn move_cursor(&mut self, target: usize, transaction: &mut Tx) {
-        match self.view_mode {
+        match self.browsing.view_mode() {
             ViewMode::Compare { .. } => self.focus(target),
             ViewMode::Single { .. } => self.select(target),
             ViewMode::Grid => {
@@ -422,49 +382,49 @@ impl State {
 
     pub(crate) fn extend_cursor(&mut self, target: usize, transaction: &mut Tx) {
         self.extend_selection_to(target);
-        if self.view_mode == ViewMode::Grid {
+        if self.browsing.view_mode() == ViewMode::Grid {
             self.reveal_cursor_in_grid(transaction);
         }
     }
 
     pub(crate) fn open_single_view(&mut self) {
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return;
         }
-        self.view_mode = ViewMode::Single { zoomed: false };
+        self.browsing.show_single_view();
         self.keep_selection_around_the_cursor();
         self.load_loupe_window();
     }
 
     pub(crate) fn return_to_grid(&mut self, transaction: &mut Tx) {
-        self.view_mode = ViewMode::Grid;
+        self.browsing.show_grid();
         self.keep_selection_around_the_cursor();
         self.release_loupe_window();
-        transaction.scroll_to_instant("grid", 0.0, self.grid.scroll_offset.get());
+        transaction.scroll_to_instant("grid", 0.0, self.browsing.grid().scroll_offset());
         self.reveal_cursor_in_grid(transaction);
     }
 
     fn keep_selection_around_the_cursor(&mut self) {
-        if !self.selection.contains(self.cursor) {
-            let cursor = self.cursor;
+        if !self.browsing.selection().contains(self.browsing.cursor()) {
+            let cursor = self.browsing.cursor();
             self.save_open_field_and_adopt(cursor, Selection::only(cursor));
         }
     }
 
     pub(crate) fn refresh_order(&mut self, transaction: &mut Tx) {
         self.reorder(transaction);
-        if self.view_mode == ViewMode::Grid {
+        if self.browsing.view_mode() == ViewMode::Grid {
             self.reveal_cursor_in_grid(transaction);
         }
     }
 
     pub(crate) fn reorder(&mut self, transaction: &mut Tx) {
-        let previous = std::mem::take(&mut self.order);
         self.refresh_counts();
-        self.order = self.current_order();
-        self.keep_cursor_visible(&previous);
-        match self.view_mode {
-            ViewMode::Grid => self.forget_thumbnails_moved_out_of_view(&previous),
+        let order = self.current_order();
+        let reordering = self.browsing.show_in_order(order);
+        self.save_open_field_and_adopt(reordering.cursor, reordering.selection);
+        match self.browsing.view_mode() {
+            ViewMode::Grid => self.forget_thumbnails_moved_out_of_view(&reordering.previous),
             ViewMode::Single { .. } => self.reload_or_leave_single_view(transaction),
             ViewMode::Compare { .. } => self.reload_or_leave_compare(transaction),
         }
@@ -516,19 +476,17 @@ impl State {
     }
 
     fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
-        let untouched = self.cursor_follows_the_first_photo
-            && self.order.first() == Some(self.cursor)
-            && self.selection.len() <= 1;
+        let untouched = self.browsing.rests_untouched_on_the_first_photo();
         self.photos.record_capture_facts(facts);
         self.reorder(transaction);
-        if untouched && let Some(first) = self.order.first() {
+        if untouched && let Some(first) = self.browsing.order().first() {
             self.move_cursor(first, transaction);
         }
     }
 
     pub(crate) fn refresh_counts(&mut self) {
         self.photos.recount(
-            &self.filter,
+            self.browsing.filter(),
             &self.metadata,
             &self.uploads,
             &self.settings.saved_filters,
@@ -540,7 +498,7 @@ impl State {
         Order::of(
             self.photos.records(),
             self.photos.placeholders(),
-            &self.filter,
+            self.browsing.filter(),
             &self.metadata,
             &self.uploads,
             self.settings.general.sort,
@@ -549,47 +507,24 @@ impl State {
     }
 
     fn start_at_first_photo(&mut self) {
-        self.cursor_follows_the_first_photo = true;
         self.refresh_counts();
-        self.order = self.current_order();
-        self.cursor = self.order.first().unwrap_or(0);
-        self.selection = match self.order.first() {
-            Some(first) => Selection::only(first),
-            None => Selection::default(),
-        };
-    }
-
-    fn keep_cursor_visible(&mut self, previous: &Order) {
-        let mut selection = self.selection.clone();
-        selection.retain_visible(&self.order);
-        if self.order.contains(self.cursor) {
-            let came_back_into_view = !previous.contains(self.cursor);
-            if came_back_into_view && selection.is_empty() {
-                selection = Selection::only(self.cursor);
-            }
-            self.save_open_field_and_adopt(self.cursor, selection);
-            return;
-        }
-        let Some(survivor) = self.order.nearest_survivor(previous, self.cursor) else {
-            self.save_open_field_and_adopt(self.cursor, selection);
-            return;
-        };
-        if selection.is_empty() {
-            selection = Selection::only(survivor);
-        }
-        self.save_open_field_and_adopt(survivor, selection);
+        let order = self.current_order();
+        self.browsing.start_at_the_first_photo_of(order);
     }
 
     fn reload_or_leave_single_view(&mut self, transaction: &mut Tx) {
-        match self.order.is_empty() {
+        match self.browsing.order().is_empty() {
             true => self.return_to_grid(transaction),
             false => self.load_loupe_window(),
         }
     }
 
     fn reload_or_leave_compare(&mut self, transaction: &mut Tx) {
-        self.drop_hidden_panes();
-        match self.compare_panes.is_empty() {
+        self.browsing.drop_hidden_panes();
+        if let Some(pane) = self.browsing.pane_to_focus() {
+            self.focus(pane);
+        }
+        match self.browsing.compare_panes().is_empty() {
             true => self.return_to_grid(transaction),
             false => self.load_loupe_window(),
         }
@@ -610,7 +545,7 @@ pub(crate) mod tests {
         let items = synthetic_items(count);
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
-        state.grid.width = 868.0;
+        state.browsing.stage_grid_width(868.0);
         state
     }
 
@@ -640,7 +575,7 @@ pub(crate) mod tests {
 
         learn_that_the_first_photo_was_taken_last(&mut state);
 
-        assert_eq!(state.cursor, 1);
+        assert_eq!(state.browsing.cursor(), 1);
     }
 
     #[test]
@@ -650,7 +585,7 @@ pub(crate) mod tests {
 
         learn_that_the_first_photo_was_taken_last(&mut state);
 
-        assert_eq!(state.cursor, 0);
+        assert_eq!(state.browsing.cursor(), 0);
     }
 
     #[test]
@@ -660,7 +595,7 @@ pub(crate) mod tests {
 
         learn_that_the_first_photo_was_taken_last(&mut state);
 
-        assert_eq!(state.cursor, 0);
+        assert_eq!(state.browsing.cursor(), 0);
     }
 
     #[test]
@@ -670,6 +605,6 @@ pub(crate) mod tests {
 
         learn_that_the_first_photo_was_taken_last(&mut state);
 
-        assert_eq!(state.cursor, 0);
+        assert_eq!(state.browsing.cursor(), 0);
     }
 }

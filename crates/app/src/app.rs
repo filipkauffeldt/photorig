@@ -115,7 +115,7 @@ fn open_initial_folder(state: &mut State, options: &Options) {
     state.apply_metadata_settings();
     state.refresh_order(&mut Tx::default());
     if !reopened_a_folder {
-        state.select(state.order.first().unwrap_or(0));
+        state.select(state.browsing.order().first().unwrap_or(0));
     }
     state.show_current_photo_in_inspector();
     state.apply_loader_events(&mut Tx::default());

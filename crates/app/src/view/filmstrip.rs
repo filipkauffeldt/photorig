@@ -58,12 +58,12 @@ fn marks_under_frame(
 }
 
 fn filmstrip_window(state: &State, metrics: &StripMetrics) -> Vec<usize> {
-    let Some(current) = state.order.position_of(state.cursor) else {
+    let Some(current) = state.browsing.order().position_of(state.browsing.cursor()) else {
         return Vec::new();
     };
     let room = state.stage_size[0] - 2.0 * size::SHEET_PAD;
     let width_at = |position: usize| {
-        let index = state.order.get(position)?;
+        let index = state.browsing.order().get(position)?;
         let record = state.photos.record(index)?;
         let slot = marks_under_frame(state, metrics, index, record).slot_width;
         Some(slot + metrics.frame_gap)
@@ -87,7 +87,7 @@ fn filmstrip_window(state: &State, metrics: &StripMetrics) -> Vec<usize> {
             false => end += 1,
         }
     }
-    state.order.visible()[first..end].to_vec()
+    state.browsing.order().visible()[first..end].to_vec()
 }
 
 fn filmstrip_frame(
@@ -98,7 +98,7 @@ fn filmstrip_frame(
 ) -> El {
     let width = frame_width(state, metrics, index);
     let fitted = marks_under_frame(state, metrics, index, record);
-    let current = index == state.cursor;
+    let current = index == state.browsing.cursor();
     let picture = filmstrip_picture(state, metrics, index, width)
         .outline(
             size::OUTLINE,

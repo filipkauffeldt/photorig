@@ -58,7 +58,7 @@ impl Harness {
     fn wait_until_shown(&mut self) {
         self.wait_for_the_capture_facts();
         self.wait_until("the restored view", |state| {
-            !state.is_waiting_to_restore_a_view()
+            !state.browsing.is_waiting_to_restore_a_view()
         });
     }
 
@@ -90,7 +90,9 @@ impl Harness {
     }
 
     fn name_of_cursor(&self) -> String {
-        self.state().photos.image_name(self.state().cursor)
+        self.state()
+            .photos
+            .image_name(self.state().browsing.cursor())
     }
 
     fn quit_and_start_again(mut self) -> Harness {

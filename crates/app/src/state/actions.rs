@@ -20,7 +20,7 @@ impl State {
         if !self.photos.has_photos() && needs_photos(action) {
             return false;
         }
-        self.leave_the_cursor_to_the_user();
+        self.browsing.leave_the_cursor_to_the_user();
         match self.apply_window_action(action, transaction) {
             Some(handled) => handled,
             None => self.apply_photo_action(action, advance, transaction),
@@ -47,7 +47,7 @@ impl State {
             Action::ShowShortcuts => self.overlay = Overlay::Shortcuts,
             Action::OpenSettings => self.open_settings(SettingsTab::General),
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
-            Action::Search => self.open_search(),
+            Action::Search => self.browsing.open_search(),
             Action::FindReplace => return Some(self.open_find_replace(transaction)),
             Action::ShowCodeReplacements => return Some(self.open_code_replacements()),
             Action::OpenFolder => self.choose_folder(transaction),
@@ -60,7 +60,9 @@ impl State {
             Action::ToggleAutoAdvance => self.toggle_auto_advance(),
             Action::ToggleShowCrop => self.toggle_show_crop(),
             Action::ToggleFocusPoint => self.toggle_show_focus_point(),
-            Action::CloseLoupe if self.search.open => self.close_search(transaction),
+            Action::CloseLoupe if self.browsing.search().is_open() => {
+                self.close_search(transaction)
+            }
             Action::Ingest => return Some(ingest::open_ingest(self)),
             Action::OpenUploadDialog | Action::UploadSelection => {
                 return Some(upload::open_upload_dialog(self));
@@ -93,7 +95,7 @@ impl State {
         if self.switch_view(action, transaction) {
             return true;
         }
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return false;
         }
         if let Some(mark) = Mark::from_action(action) {
@@ -129,26 +131,27 @@ impl State {
     }
 
     pub(crate) fn navigation_target(&self, action: Action) -> Option<usize> {
-        if self.is_compare() {
+        if self.browsing.is_compare() {
             return match action {
                 Action::NextImage | Action::NextPage | Action::SaveAndNextImage => {
-                    self.neighbouring_pane(1)
+                    self.browsing.neighbouring_pane(1)
                 }
                 Action::PrevImage | Action::PrevPage | Action::SaveAndPreviousImage => {
-                    self.neighbouring_pane(-1)
+                    self.browsing.neighbouring_pane(-1)
                 }
                 _ => None,
             };
         }
-        let position = self.order.position_of(self.cursor)?;
-        let last = self.order.len() - 1;
+        let position = self.browsing.order().position_of(self.browsing.cursor())?;
+        let last = self.browsing.order().len() - 1;
         let columns = self.grid_layout().columns;
         let rows_away = |forward| {
-            self.order
-                .photo_rows_away(self.cursor, columns, forward)
-                .or(Some(self.cursor))
+            self.browsing
+                .order()
+                .photo_rows_away(self.browsing.cursor(), columns, forward)
+                .or(Some(self.browsing.cursor()))
         };
-        let in_grid = self.view_mode == ViewMode::Grid;
+        let in_grid = self.browsing.view_mode() == ViewMode::Grid;
         let target = match action {
             Action::NextRow if in_grid => return rows_away(true),
             Action::PrevRow if in_grid => return rows_away(false),
@@ -164,11 +167,11 @@ impl State {
             Action::LastImage => last,
             _ => return None,
         };
-        self.order.get(target)
+        self.browsing.order().get(target)
     }
 
     fn switch_view(&mut self, action: Action, transaction: &mut Tx) -> bool {
-        match (action, self.view_mode) {
+        match (action, self.browsing.view_mode()) {
             (Action::OpenLoupe | Action::SingleView, ViewMode::Grid | ViewMode::Compare { .. }) => {
                 self.open_single_view()
             }
@@ -202,19 +205,20 @@ impl State {
     }
 
     fn select_all(&mut self) {
-        let everything = self.order.visible().to_vec();
+        let everything = self.browsing.order().visible().to_vec();
         self.select_several(everything);
     }
 
     fn select_none(&mut self) {
-        let mut selection = self.selection.clone();
+        let mut selection = self.browsing.selection().clone();
         selection.clear();
-        self.save_open_field_and_adopt(self.cursor, selection);
+        self.save_open_field_and_adopt(self.browsing.cursor(), selection);
     }
 
     fn select_tagged(&mut self) {
         let tagged = self
-            .order
+            .browsing
+            .order()
             .visible()
             .iter()
             .copied()
@@ -224,7 +228,7 @@ impl State {
     }
 
     fn rotate_targets(&mut self, turn: Turn) {
-        let targets = self.action_targets();
+        let targets = self.browsing.action_targets();
         for &index in &targets {
             self.open_metadata(index);
             self.photos.read_camera_orientation_if_unknown(index);
@@ -265,14 +269,14 @@ mod tests {
         let mut state = five_column_state(12);
 
         apply(&mut state, Action::PrevRow);
-        assert_eq!(state.cursor, 0);
+        assert_eq!(state.browsing.cursor(), 0);
         apply(&mut state, Action::NextRow);
         apply(&mut state, Action::NextRow);
         apply(&mut state, Action::NextRow);
-        assert_eq!(state.cursor, 10);
+        assert_eq!(state.browsing.cursor(), 10);
         apply(&mut state, Action::LastImage);
         apply(&mut state, Action::NextImage);
-        assert_eq!(state.cursor, 11);
+        assert_eq!(state.browsing.cursor(), 11);
     }
 
     #[test]
@@ -311,7 +315,7 @@ mod tests {
         apply(&mut state, Action::Rate2);
 
         assert_eq!(state.photos.records()[1].rating, Rating(2));
-        assert_eq!(state.selection.len(), 0);
+        assert_eq!(state.browsing.selection().len(), 0);
     }
 
     #[test]
@@ -320,11 +324,11 @@ mod tests {
         apply(&mut state, Action::ToggleAutoAdvance);
 
         apply(&mut state, Action::ToggleTag);
-        assert_eq!(state.cursor, 1);
+        assert_eq!(state.browsing.cursor(), 1);
         apply(&mut state, Action::SelectAll);
         apply(&mut state, Action::Rate1);
 
-        assert_eq!(state.cursor, 1);
+        assert_eq!(state.browsing.cursor(), 1);
         assert!(state.photos.records()[0].tagged && !state.photos.records()[1].tagged);
     }
 
@@ -335,10 +339,13 @@ mod tests {
         apply(&mut state, Action::SingleView);
         apply(&mut state, Action::TogglePanels);
 
-        assert_eq!(state.view_mode, ViewMode::Single { zoomed: false });
+        assert_eq!(
+            state.browsing.view_mode(),
+            ViewMode::Single { zoomed: false }
+        );
         assert!(!state.settings.panels.sidebar && !state.settings.panels.metadata);
         apply(&mut state, Action::GridView);
-        assert_eq!(state.view_mode, ViewMode::Grid);
+        assert_eq!(state.browsing.view_mode(), ViewMode::Grid);
     }
 
     #[test]

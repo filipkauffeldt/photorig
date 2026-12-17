@@ -89,7 +89,7 @@ fn a_folder_opened_again_through_a_symlink_is_the_same_folder_with_its_selection
     app.click_holding("c3", shift());
     let before = (
         app.selected(),
-        app.state().cursor,
+        app.state().browsing.cursor(),
         shown_folder(&app),
         photo_paths(&app),
     );
@@ -99,7 +99,7 @@ fn a_folder_opened_again_through_a_symlink_is_the_same_folder_with_its_selection
 
     let after = (
         app.selected(),
-        app.state().cursor,
+        app.state().browsing.cursor(),
         shown_folder(&app),
         photo_paths(&app),
     );

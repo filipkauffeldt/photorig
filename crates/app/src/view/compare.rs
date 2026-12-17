@@ -23,7 +23,8 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
         .on_wheel(State::wheel_over_compare)
         .children(
             state
-                .compare_panes
+                .browsing
+                .compare_panes()
                 .iter()
                 .enumerate()
                 .filter_map(|(position, &index)| {
@@ -41,7 +42,7 @@ fn pane(
     [width, height]: [f32; 2],
     zoomed: Option<ZoomedPicture>,
 ) -> El {
-    let active = index == state.cursor;
+    let active = index == state.browsing.cursor();
     let outline = if active {
         colors().text
     } else {

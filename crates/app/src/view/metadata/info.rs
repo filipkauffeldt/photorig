@@ -204,11 +204,12 @@ fn strike_line() -> El {
 
 fn selection_described(state: &State) -> Described<'_> {
     let records: Vec<&ImageRecord> = state
-        .selected_indices()
+        .browsing
+        .action_targets()
         .into_iter()
         .filter_map(|index| state.photos.record(index))
         .collect();
-    let histogram = match state.has_several_selected() {
+    let histogram = match state.browsing.has_several_selected() {
         true => None,
         false => (state.current_photo()).and_then(|photo| state.histogram_of(photo)),
     };
@@ -216,7 +217,7 @@ fn selection_described(state: &State) -> Described<'_> {
 }
 
 fn cursor_described(state: &State) -> Option<Described<'_>> {
-    let record = state.photos.record(state.cursor)?;
+    let record = state.photos.record(state.browsing.cursor())?;
     let histogram = state.histogram_of(record.id);
     Some(described(state, vec![record], histogram))
 }
@@ -244,7 +245,7 @@ fn described<'state>(
 fn voice_memo_row(state: &State) -> Option<El> {
     let memo = state
         .voice_memo_of_focused_photo()
-        .filter(|_| !state.has_several_selected())?;
+        .filter(|_| !state.browsing.has_several_selected())?;
     let (glyph, label) = match state.voice_memos.is_playing(&memo) {
         true => (&icons::STOP, "Stop voice memo"),
         false => (&PLAY, "Play voice memo"),
@@ -263,7 +264,10 @@ fn voice_memo_row(state: &State) -> Option<El> {
 }
 
 pub(super) fn selection_count(state: &State) -> El {
-    let count = format!("{} selected", grouped_thousands(state.selection.len()));
+    let count = format!(
+        "{} selected",
+        grouped_thousands(state.browsing.selection().len())
+    );
     let file_row = (state.shows_info_row(InfoRow::File))
         .then(|| info_row(InfoRow::File.name(), value_text(count)).key(InfoRow::File.key()));
     col().key("info").w_full().children(file_row)

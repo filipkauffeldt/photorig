@@ -111,7 +111,7 @@ impl State {
     fn show_template_editor(&mut self) {
         self.commit_open_field();
         self.reload_code_tables();
-        self.open_metadata(self.cursor);
+        self.open_metadata(self.browsing.cursor());
         match self.template_editor().is_some() {
             true => self.close_the_dialogs_above_the_template_editor(),
             false => self.open_the_template_editor_dialog(),
@@ -431,7 +431,7 @@ impl State {
 
     pub(crate) fn fill_editor_from_photo(&mut self, transaction: &mut Tx) {
         transaction.blur();
-        let Some(photo) = self.open_metadata(self.cursor) else {
+        let Some(photo) = self.open_metadata(self.browsing.cursor()) else {
             return;
         };
         let (Some(fields), Some(marks)) = (self.metadata.fields(photo), self.metadata.marks(photo))
@@ -466,7 +466,7 @@ impl State {
 
     pub(crate) fn toggle_template_preview(&mut self) {
         self.reload_code_tables();
-        self.open_metadata(self.cursor);
+        self.open_metadata(self.browsing.cursor());
         self.previews_the_template = !self.previews_the_template;
     }
 
@@ -474,7 +474,7 @@ impl State {
         if !self.previews_the_template {
             return None;
         }
-        let record = self.photos.record(self.cursor)?;
+        let record = self.photos.record(self.browsing.cursor())?;
         Some(expansion_context(record, self.current_fields()?))
     }
 

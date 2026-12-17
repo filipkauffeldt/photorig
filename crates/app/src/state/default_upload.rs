@@ -5,7 +5,7 @@ use crate::send::SendOptions;
 
 impl State {
     pub(crate) fn send_to_default_destination(&mut self) -> bool {
-        if self.focused_index().is_none() {
+        if self.browsing.focused_index().is_none() {
             return false;
         }
         let Some(preset) = self.default_preset().cloned() else {

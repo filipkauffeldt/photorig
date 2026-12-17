@@ -370,7 +370,8 @@ impl Harness {
     fn visible_names(&self) -> Vec<String> {
         let state = self.state();
         state
-            .order
+            .browsing
+            .order()
             .visible()
             .iter()
             .map(|&index| state.photos.image_name(index))
@@ -378,7 +379,10 @@ impl Harness {
     }
 
     fn selected(&self) -> Vec<usize> {
-        self.state().selection.in_order(&self.state().order)
+        self.state()
+            .browsing
+            .selection()
+            .in_order(self.state().browsing.order())
     }
 
     fn config_file(&self, name: &str) -> PathBuf {

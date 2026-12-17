@@ -72,7 +72,7 @@ fn compare_with_keymap(panes: usize, keymap: Option<PathBuf>) -> Compare {
     }
     app.type_text("v");
     app.wait_until("every pane's preview", |state| {
-        state.compare_panes.iter().all(|index| {
+        state.browsing.compare_panes().iter().all(|index| {
             state
                 .loupe
                 .images
@@ -117,7 +117,7 @@ fn focus_at(app: &mut Harness, index: usize, (across, down): (f32, f32)) {
 }
 
 fn zoom_level(app: &Harness) -> Option<f32> {
-    app.state().zoomed_level()
+    app.state().browsing.zoomed_level()
 }
 
 fn pane_middle(app: &Harness, index: usize) -> (f32, f32) {
@@ -131,7 +131,8 @@ fn zoomed_pane(app: &Harness, index: usize) -> [f32; 4] {
 
 fn zoomed_panes(app: &Harness) -> Vec<[f32; 4]> {
     app.state()
-        .compare_panes
+        .browsing
+        .compare_panes()
         .iter()
         .map(|&index| zoomed_pane(app, index))
         .collect()
@@ -170,7 +171,7 @@ fn z_zooms_every_pane_to_actual_size_each_around_its_own_focus_point() {
 
     zoom_every_pane_to_actual_size(&mut app);
 
-    assert_eq!(app.state().cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
     assert_eq!(zoom_level(&app), Some(1.0));
     assert!(app.shows_text("100 %"));
     for (index, focus) in [(0, (0.6, 0.4)), (1, (0.3, 0.7)), (2, (0.3, 0.7))] {
@@ -273,7 +274,7 @@ fn a_trackpad_pans_every_zoomed_pane_and_a_mouse_wheel_does_not() {
 
     assert_eq!(zoomed_panes(&app), panned);
     assert_eq!(zoom_level(&app), Some(1.0));
-    assert_eq!(app.state().cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
 }
 
 #[test]
@@ -333,12 +334,12 @@ fn moving_the_active_pane_keeps_the_zoom_and_every_spot() {
     let panned = zoomed_panes(&app);
 
     app.press(Key::Left);
-    assert_eq!(app.state().cursor, 1);
+    assert_eq!(app.state().browsing.cursor(), 1);
     let_the_double_click_interval_pass(&mut app);
     let first_pane = pane_middle(&app, 0);
     app.click_at(first_pane);
 
-    assert_eq!(app.state().cursor, 0);
+    assert_eq!(app.state().browsing.cursor(), 0);
     assert_eq!(zoom_level(&app), Some(1.0));
     assert_eq!(zoomed_panes(&app), panned);
 }
@@ -353,7 +354,10 @@ fn leaving_compare_and_coming_back_starts_at_fit() {
         assert_eq!(zoom_level(&app), None, "left with {leave:?}");
         app.type_text("v");
 
-        assert_eq!(app.state().view_mode, ViewMode::Compare { zoomed: false });
+        assert_eq!(
+            app.state().browsing.view_mode(),
+            ViewMode::Compare { zoomed: false }
+        );
         assert!(!app.shows("zoomed-pane0") && !app.shows("zoom-level"));
     }
 }
@@ -367,6 +371,9 @@ fn a_double_click_on_a_zoomed_pane_opens_single_view_at_fit() {
     let first_pane = pane_middle(&app, 0);
     double_click(&mut app, first_pane);
 
-    assert_eq!(app.state().cursor, 0);
-    assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: false });
+    assert_eq!(app.state().browsing.cursor(), 0);
+    assert_eq!(
+        app.state().browsing.view_mode(),
+        ViewMode::Single { zoomed: false }
+    );
 }

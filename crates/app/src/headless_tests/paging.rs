@@ -12,7 +12,7 @@ fn grid_of(photos: u32) -> Harness {
     let layout = app.state().grid_layout();
     assert_eq!(layout.columns, COLUMNS);
     assert_eq!(
-        (app.state().grid.height / layout.row_height) as usize,
+        (app.state().browsing.grid().height() / layout.row_height) as usize,
         ROWS_PER_PAGE
     );
     app
@@ -93,12 +93,15 @@ fn page_keys_are_next_and_previous_photo_in_the_single_view() {
     app.type_text("e");
 
     app.press(Key::PageDown);
-    assert_eq!(app.state().cursor, 8);
+    assert_eq!(app.state().browsing.cursor(), 8);
     app.press(Key::PageUp);
     app.press(Key::PageUp);
 
-    assert_eq!(app.state().cursor, 6);
-    assert_eq!(app.state().view_mode, ViewMode::Single { zoomed: false });
+    assert_eq!(app.state().browsing.cursor(), 6);
+    assert_eq!(
+        app.state().browsing.view_mode(),
+        ViewMode::Single { zoomed: false }
+    );
 }
 
 #[test]
@@ -107,15 +110,15 @@ fn page_keys_move_the_active_pane_while_comparing() {
     app.click("c2");
     app.click_holding("c4", shift());
     app.type_text("v");
-    assert_eq!(app.state().cursor, 4);
+    assert_eq!(app.state().browsing.cursor(), 4);
 
     app.press(Key::PageUp);
-    assert_eq!(app.state().cursor, 3);
+    assert_eq!(app.state().browsing.cursor(), 3);
     app.press(Key::PageUp);
     app.press(Key::PageUp);
-    assert_eq!(app.state().cursor, 2);
+    assert_eq!(app.state().browsing.cursor(), 2);
     app.press(Key::PageDown);
 
-    assert_eq!(app.state().cursor, 3);
+    assert_eq!(app.state().browsing.cursor(), 3);
     assert_eq!(app.selected(), [2, 3, 4]);
 }

@@ -96,7 +96,9 @@ fn editor_content(field: Field, fields: &MetadataFields) -> String {
 
 impl State {
     pub(crate) fn current_photo(&self) -> Option<ImageId> {
-        self.photos.record(self.cursor).map(|record| record.id)
+        self.photos
+            .record(self.browsing.cursor())
+            .map(|record| record.id)
     }
 
     pub(crate) fn current_fields(&self) -> Option<&MetadataFields> {
@@ -104,7 +106,7 @@ impl State {
     }
 
     pub(crate) fn show_current_photo_in_inspector(&mut self) {
-        self.open_metadata(self.cursor);
+        self.open_metadata(self.browsing.cursor());
         self.want_histogram_of_cursor();
         let fields = self.current_fields().cloned().unwrap_or_default();
         self.inspector.show_photo(&fields);
@@ -118,7 +120,7 @@ impl State {
 
     pub(crate) fn field_focus_changed(&mut self, field: Field, focused: bool) {
         if focused {
-            self.leave_the_cursor_to_the_user();
+            self.browsing.leave_the_cursor_to_the_user();
             self.inspector.focused = Some(field);
             self.reload_code_tables();
             return;
@@ -164,7 +166,7 @@ impl State {
     }
 
     fn begin_typing(&mut self, field: Field) {
-        self.leave_the_cursor_to_the_user();
+        self.browsing.leave_the_cursor_to_the_user();
         if self.inspector.is_typing_in(field) {
             return;
         }
@@ -261,7 +263,7 @@ impl State {
 
     pub(crate) fn expand_field(&mut self, field: Field) {
         self.begin_typing(field);
-        let Some(record) = self.photos.record(self.cursor) else {
+        let Some(record) = self.photos.record(self.browsing.cursor()) else {
             return;
         };
         let Some(fields) = self.metadata.fields(record.id) else {
@@ -337,8 +339,8 @@ impl State {
     }
 
     fn can_edit_fields(&self) -> bool {
-        self.focused_index().is_some()
-            && !self.has_several_selected()
+        self.browsing.focused_index().is_some()
+            && !self.browsing.has_several_selected()
             && self.current_fields().is_some()
     }
 

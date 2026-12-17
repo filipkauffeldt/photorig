@@ -23,7 +23,7 @@ fn current_has_a_picture(state: &State) -> bool {
     state
         .loupe
         .images
-        .get(&state.cursor)
+        .get(&state.browsing.cursor())
         .is_some_and(|image| image.textures.screen.size() != (0, 0))
 }
 
@@ -80,7 +80,7 @@ fn report_cold_jumps(harness: &mut Harness) -> Result<(), AppError> {
     let image_count = harness.state().photos.image_count();
     for jump in 1..=5 {
         wait_for_neighbours(harness)?;
-        let index = (harness.state().cursor + 3 + jump * 97) % image_count;
+        let index = (harness.state().browsing.cursor() + 3 + jump * 97) % image_count;
         let started = Instant::now();
         harness.runtime.update(move |state, transaction| {
             transaction.instant();

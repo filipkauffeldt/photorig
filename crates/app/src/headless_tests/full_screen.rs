@@ -37,7 +37,7 @@ fn escape_leaves_the_single_view_before_full_screen() {
     app.type_text("e");
 
     app.press(Key::Escape);
-    assert_eq!(app.state().view_mode, ViewMode::Grid);
+    assert_eq!(app.state().browsing.view_mode(), ViewMode::Grid);
     assert!(app.state().full_screen);
     app.press(Key::Escape);
 
@@ -76,10 +76,10 @@ fn escape_closes_a_menu_before_full_screen() {
 fn escape_closes_the_search_before_full_screen() {
     let mut app = full_screen_app();
     app.command_key('f');
-    assert!(app.state().search.open);
+    assert!(app.state().browsing.search().is_open());
 
     app.press(Key::Escape);
-    assert!(!app.state().search.open);
+    assert!(!app.state().browsing.search().is_open());
     assert!(app.state().full_screen);
     app.press(Key::Escape);
 

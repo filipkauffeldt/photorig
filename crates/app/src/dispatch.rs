@@ -129,7 +129,7 @@ fn leave_full_screen_on_escape(state: &mut State, event: &KeyEvent, transaction:
 }
 
 fn extend_selection(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
-    if !event.mods.shift || state.is_compare() {
+    if !event.mods.shift || state.browsing.is_compare() {
         return false;
     }
     let without_shift = KeyEvent {

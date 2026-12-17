@@ -51,7 +51,7 @@ enum ShiftError {
 
 impl State {
     pub(crate) fn open_shift_time(&mut self) -> bool {
-        if self.selected_indices().is_empty() {
+        if self.browsing.action_targets().is_empty() {
             return false;
         }
         self.commit_open_field();
@@ -90,7 +90,7 @@ impl State {
         &self,
         offset: i64,
     ) -> Option<(NaiveDateTime, NaiveDateTime)> {
-        let record = self.photos.record(self.cursor)?;
+        let record = self.photos.record(self.browsing.cursor())?;
         let before = record.capture_time?;
         let after = before
             .checked_add_signed(chrono::TimeDelta::seconds(offset))
@@ -99,7 +99,8 @@ impl State {
     }
 
     pub(crate) fn shift_target_count(&self) -> usize {
-        self.selected_indices()
+        self.browsing
+            .action_targets()
             .into_iter()
             .filter(|&index| self.photos.record(index).is_some_and(has_a_clock_time))
             .count()
@@ -170,7 +171,8 @@ impl State {
     }
 
     fn shiftable_selection(&self) -> Vec<ImageRecord> {
-        self.selected_indices()
+        self.browsing
+            .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index))
             .filter(|record| has_a_clock_time(record))
@@ -341,7 +343,7 @@ mod tests {
         let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
-        state.grid.width = 868.0;
+        state.browsing.stage_grid_width(868.0);
         state.folder = Folder::at(folder);
         state.metadata = EditedPhotos::new(SidecarStore::new());
         for index in 0..state.photos.image_count() {

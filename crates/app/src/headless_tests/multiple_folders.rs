@@ -83,7 +83,7 @@ impl Harness {
 
     fn visible_paths(&self) -> Vec<PathBuf> {
         let state = self.state();
-        (state.order.visible().iter())
+        (state.browsing.order().visible().iter())
             .map(|&index| state.photos.records()[index].path.clone())
             .collect()
     }
@@ -98,7 +98,7 @@ impl Harness {
     fn put_cursor_on(&mut self, folder: &TempDir, name: &str) {
         let index = self.index_of(folder, name);
         self.runtime.update(|state, transaction| {
-            state.leave_the_cursor_to_the_user();
+            state.browsing.leave_the_cursor_to_the_user();
             state.move_cursor(index, transaction);
         });
         self.settle();
@@ -106,7 +106,7 @@ impl Harness {
 
     fn cursor_path(&self) -> PathBuf {
         let state = self.state();
-        state.photos.records()[state.cursor].path.clone()
+        state.photos.records()[state.browsing.cursor()].path.clone()
     }
 
     fn switch_with_control_tab(&mut self) {
@@ -314,7 +314,7 @@ fn mixed_folders_sort_as_one_set_and_ties_break_by_sidebar_order() {
             in_folder(&shoots.aik, "_DSC0002.jpg"),
         ]
     );
-    assert!(app.state().order.sections().is_empty());
+    assert!(app.state().browsing.order().sections().is_empty());
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn a_set_of_folders_returns_with_its_cursor_after_switching_away_and_after_a_res
     app.click_folder(&shoots.degerfors, command());
     assert_eq!(app.viewed(), set);
     app.wait_until("the restored view", |state| {
-        !state.is_waiting_to_restore_a_view()
+        !state.browsing.is_waiting_to_restore_a_view()
     });
     assert_eq!(app.cursor_path(), in_folder(&shoots.aik, "_DSC0002.jpg"));
 
@@ -606,7 +606,7 @@ fn a_folder_reopened_after_close_all_returns_to_its_saved_place() {
 
     app.view_in_turn(&[&shoots.aik]);
     app.wait_until("the restored view", |state| {
-        !state.is_waiting_to_restore_a_view()
+        !state.browsing.is_waiting_to_restore_a_view()
     });
 
     assert_eq!(app.cursor_path(), in_folder(&shoots.aik, "_DSC0002.jpg"));

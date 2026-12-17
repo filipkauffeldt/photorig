@@ -7,7 +7,7 @@ use crate::view::greyed_out_without_photos;
 
 pub(super) fn editor_footer(state: &State, editor: &TemplateEditor) -> El {
     let dirty = editor.is_dirty();
-    let targets = state.selected_indices().len();
+    let targets = state.browsing.action_targets().len();
     let from_photo = button("From photo", |state, transaction| {
         state.fill_editor_from_photo(transaction);
     })

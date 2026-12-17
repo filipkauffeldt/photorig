@@ -57,7 +57,7 @@ fn direction_of(travel: f32) -> Direction {
 
 impl State {
     pub(crate) fn wheel_through_photos(&mut self, wheel: WheelEvent, transaction: &mut Tx) -> bool {
-        if !self.is_single_view() {
+        if !self.browsing.is_single_view() {
             return false;
         }
         if let Some(direction) = self.wheel_travel.step(&wheel) {

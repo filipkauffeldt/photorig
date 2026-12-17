@@ -47,7 +47,7 @@ impl State {
     }
 
     fn refresh_after_upload_change(&mut self, transaction: &mut Tx) {
-        if self.filter.filters_sent() {
+        if self.browsing.filter().filters_sent() {
             self.refresh_order(transaction);
         } else if !self.settings.saved_filters.is_empty() {
             self.refresh_counts();
@@ -259,7 +259,7 @@ impl State {
             log_folder: options.upload_log_folder.clone(),
         };
         let codes = Arc::new(self.codes.set().clone());
-        let photos = self.selected_indices();
+        let photos = self.browsing.action_targets();
         for (position, &photo) in photos.iter().enumerate() {
             let sequence = options.next_sequence.saturating_add(position as u32);
             let photo_send = PhotoSend {
@@ -386,7 +386,8 @@ impl State {
         let resize = dialog.resize.pixels();
         let pair_file = PairFile::default();
         let entries: Vec<ExportEntry> = self
-            .selected_indices()
+            .browsing
+            .action_targets()
             .into_iter()
             .filter_map(|photo| {
                 let record = self.photos.record(photo)?;

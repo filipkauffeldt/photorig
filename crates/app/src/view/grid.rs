@@ -19,10 +19,10 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
     if state.library_is_empty() {
         return empty_library();
     }
-    if state.order.grid().is_empty() {
+    if state.browsing.order().grid().is_empty() {
         return empty_grid();
     }
-    let scroll_offset = state.grid.scroll_offset.clone();
+    let report_scroll_offset = state.browsing.grid().scroll_offset_reporter();
     col()
         .key("grid")
         .grow(1.0)
@@ -31,7 +31,7 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .on_scroll_offset(move |position| scroll_offset.set(position.offset[1]))
+        .on_scroll_offset(move |position| report_scroll_offset(position.offset[1]))
         .on_layout_tx(|state: &mut State, rect, transaction: &mut Tx| {
             let scale = transaction.scale();
             state.resize_grid(rect[2], rect[3], scale, transaction)
@@ -119,7 +119,7 @@ fn empty_grid() -> El {
 fn virtual_rows_of_cells(state: &State) -> El {
     let layout = state.grid_layout();
     let lines = state.grid_lines();
-    let section_starts: Vec<usize> = (state.order.sections().iter())
+    let section_starts: Vec<usize> = (state.browsing.order().sections().iter())
         .map(|section| section.positions.start)
         .collect();
     col()
@@ -135,7 +135,7 @@ fn virtual_rows_of_cells(state: &State) -> El {
         )
         .virtual_rows_version((
             layout.columns,
-            state.order.grid().len(),
+            state.browsing.order().grid().len(),
             layout.row_height.to_bits(),
             section_starts,
         ))
@@ -189,7 +189,12 @@ fn section_heading(state: &State, folder: usize, photo_count: usize) -> El {
 
 fn row_of_cells(state: &State, positions: std::ops::Range<usize>) -> El {
     let layout = state.grid_layout();
-    let indices = state.order.grid().get(positions).unwrap_or_default();
+    let indices = state
+        .browsing
+        .order()
+        .grid()
+        .get(positions)
+        .unwrap_or_default();
     row()
         .w_full()
         .h(layout.row_height)
@@ -229,8 +234,8 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
 }
 
 pub(super) fn selection_outline(state: &State, index: usize) -> Color {
-    let focused = index == state.cursor;
-    let selected = state.selection.contains(index);
+    let focused = index == state.browsing.cursor();
+    let selected = state.browsing.selection().contains(index);
     match (focused, selected) {
         (true, true) => colors().text,
         (false, true) => colors().muted,
@@ -285,7 +290,7 @@ fn placeholder() -> El {
 }
 
 fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
-    let ink = if index == state.cursor && !state.photos.placeholders().contains(index) {
+    let ink = if index == state.browsing.cursor() && !state.photos.placeholders().contains(index) {
         colors().text
     } else {
         colors().dim

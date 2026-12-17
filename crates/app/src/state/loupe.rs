@@ -2,17 +2,11 @@ use std::collections::HashMap;
 
 use rune::Pixels;
 
-use super::{State, Zoom};
+use super::{State, Travel};
 use crate::detail_region::{PixelBounds, Region};
 use crate::loader::{LoupeRequest, LoupeResolution, LoupeTextures};
 
 const FILMSTRIP_RETAINED_THUMBNAILS: usize = 200;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Travel {
-    Forward,
-    Backward,
-}
 
 pub(crate) struct LoupeImage {
     pub(crate) textures: LoupeTextures,
@@ -64,8 +58,6 @@ fn must_decode(held: LoupeResolution, wanted: LoupeResolution) -> bool {
 pub(crate) struct Loupe {
     pub(crate) images: HashMap<usize, LoupeImage>,
     pub(crate) prefetch: usize,
-    pub(crate) zoom: Zoom,
-    travel: Travel,
 }
 
 impl Default for Loupe {
@@ -73,23 +65,13 @@ impl Default for Loupe {
         Self {
             images: HashMap::new(),
             prefetch: 1,
-            zoom: Zoom::default(),
-            travel: Travel::Forward,
         }
     }
 }
 
 impl Loupe {
-    pub(super) fn note_travel(&mut self, from: usize, to: usize) {
-        self.travel = if to > from {
-            Travel::Forward
-        } else {
-            Travel::Backward
-        };
-    }
-
-    fn window(&self, position: usize, photo_count: usize) -> Vec<usize> {
-        let ahead: isize = match self.travel {
+    fn window(&self, position: usize, photo_count: usize, travel: Travel) -> Vec<usize> {
+        let ahead: isize = match travel {
             Travel::Forward => 1,
             Travel::Backward => -1,
         };
@@ -109,7 +91,7 @@ impl Loupe {
 
 impl State {
     pub(super) fn load_loupe_window(&mut self) {
-        self.photos.read_shooting_info_of(self.cursor);
+        self.photos.read_shooting_info_of(self.browsing.cursor());
         let wanted = self.photos_wanted_by_the_loupe();
         self.loupe
             .images
@@ -122,23 +104,28 @@ impl State {
     }
 
     fn photos_wanted_by_the_loupe(&self) -> Vec<(usize, LoupeResolution)> {
-        if self.is_compare() {
+        if self.browsing.is_compare() {
             return self.pane_resolutions();
         }
-        let Some(position) = self.order.position_of(self.cursor) else {
+        let Some(position) = self.browsing.order().position_of(self.browsing.cursor()) else {
             return Vec::new();
         };
         self.retain_thumbnails_around(position..position + 1, FILMSTRIP_RETAINED_THUMBNAILS);
         self.loupe
-            .window(position, self.order.len())
+            .window(
+                position,
+                self.browsing.order().len(),
+                self.browsing.travel(),
+            )
             .into_iter()
-            .filter_map(|position| self.order.get(position))
+            .filter_map(|position| self.browsing.order().get(position))
             .map(|index| (index, self.single_view_resolution_of(index)))
             .collect()
     }
 
     fn single_view_resolution_of(&self, index: usize) -> LoupeResolution {
-        let is_zoomed_in_on = index == self.cursor && self.zoomed_level().is_some();
+        let is_zoomed_in_on =
+            index == self.browsing.cursor() && self.browsing.zoomed_level().is_some();
         match is_zoomed_in_on {
             true => self
                 .detail_of_the_single_view()
@@ -157,7 +144,7 @@ impl State {
     pub(crate) fn current_photo_holds_what_it_asked_for(&self) -> bool {
         self.loupe
             .images
-            .get(&self.cursor)
+            .get(&self.browsing.cursor())
             .is_some_and(LoupeImage::holds_what_it_asked_for)
     }
 
@@ -204,7 +191,7 @@ impl State {
         }
         image.full_size = Some(full_size);
         image.detail = Some(bounds.as_region(full_size));
-        self.loupe.zoom.remember_full_size(full_size);
+        self.browsing.remember_full_size(full_size);
         self.load_loupe_window();
         true
     }
@@ -263,7 +250,10 @@ mod tests {
 
         state.apply(Action::PrevImage, &mut Tx::default());
 
-        assert_eq!(state.loupe.window(4, 10), [4, 3, 5]);
+        assert_eq!(
+            state.loupe.window(4, 10, state.browsing.travel()),
+            [4, 3, 5]
+        );
         let mut held: Vec<usize> = state.loupe.images.keys().copied().collect();
         held.sort_unstable();
         assert_eq!(held, [3, 4, 5]);

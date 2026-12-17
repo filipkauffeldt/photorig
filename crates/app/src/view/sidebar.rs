@@ -74,7 +74,10 @@ fn navigation(state: &State) -> [El; 3] {
     );
     [
         highlighted(ingest, matches!(state.overlay, Overlay::Ingest)),
-        greyed_out_without_photos(highlighted(search, state.search.open), state),
+        greyed_out_without_photos(
+            highlighted(search, state.browsing.search().is_open()),
+            state,
+        ),
         uploads_row(state),
     ]
 }
@@ -391,14 +394,13 @@ fn camera_section(state: &State) -> Vec<El> {
         .iter()
         .enumerate()
         .map(|(position, (model, &count))| {
-            let chosen = state.filter.camera.as_deref() == Some(model.as_str());
+            let chosen = state.browsing.filter().camera.as_deref() == Some(model.as_str());
             let camera = model.clone();
             let entry = navigation_row(&icons::PHOTO, model, Some(photo_count(count)))
                 .key(format!("camera{position}"))
                 .on_press(move |state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
-                    state.filter.toggle_camera(&camera);
-                    state.refresh_order(transaction);
+                    state.toggle_camera_filter(&camera, transaction);
                 });
             highlighted(entry, chosen)
         });
@@ -412,7 +414,7 @@ fn saved_filter_section(state: &State) -> Vec<El> {
         return Vec::new();
     }
     let rows = (state.settings.saved_filters.iter().enumerate()).map(|(position, saved)| {
-        let chosen = saved.matches_active(&state.filter);
+        let chosen = saved.matches_active(state.browsing.filter());
         let count = (state.photos.counts().by_saved_filter.get(position))
             .copied()
             .unwrap_or_default();

@@ -406,7 +406,7 @@ fn preview_expands_tokens_for_the_selected_photo() {
 
     app.click("editor-preview");
 
-    let name = app.state().photos.image_name(app.state().cursor);
+    let name = app.state().photos.image_name(app.state().browsing.cursor());
     let stem = Path::new(&name).file_stem().unwrap().to_string_lossy();
     assert!(app.shows("preview-description"));
     assert!(app.shows_text(&format!("Shot as {stem}")));

@@ -24,6 +24,7 @@ impl State {
 
     pub(crate) fn open_selection_with_default_app(&mut self, transaction: &mut Tx) {
         let files: Vec<PathBuf> = self
+            .browsing
             .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index))
@@ -34,6 +35,7 @@ impl State {
 
     pub(crate) fn reveal_selected_in_file_manager(&mut self, transaction: &mut Tx) {
         let folders: BTreeSet<PathBuf> = self
+            .browsing
             .action_targets()
             .into_iter()
             .filter_map(|index| self.photos.record(index))
@@ -48,7 +50,7 @@ impl State {
     }
 
     pub(crate) fn copy_selected_paths(&mut self, transaction: &mut Tx) {
-        let targets = self.action_targets();
+        let targets = self.browsing.action_targets();
         let text = targets
             .iter()
             .filter_map(|&index| self.photos.record(index))
@@ -77,7 +79,8 @@ impl State {
 
     fn files_to_open(&self) -> Vec<PathBuf> {
         let wants_jpeg = self.settings.editor.send == PairFile::Jpeg;
-        self.action_targets()
+        self.browsing
+            .action_targets()
             .into_iter()
             .map(|index| {
                 let record = &self.photos.records()[index];

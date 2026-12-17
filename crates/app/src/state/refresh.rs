@@ -176,7 +176,7 @@ impl State {
     }
 
     pub(super) fn place_to_keep_while_refreshing(&self) -> Option<super::grid::PlaceInGrid> {
-        match self.view_mode {
+        match self.browsing.view_mode() {
             ViewMode::Grid => self.place_to_keep_in_grid(),
             ViewMode::Single { .. } | ViewMode::Compare { .. } => None,
         }
