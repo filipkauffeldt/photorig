@@ -79,7 +79,7 @@ PhotoRig is built in Rust on [Rune](https://github.com/anomalyco/rune). Default 
 Ubuntu and Debian:
 
 ```sh
-sudo apt install build-essential cmake nasm libxkbcommon-dev libwayland-dev
+sudo apt install build-essential cmake nasm
 ```
 
 macOS:
