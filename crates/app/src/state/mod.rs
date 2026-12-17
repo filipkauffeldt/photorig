@@ -118,7 +118,7 @@ pub(crate) use folder::{
 pub(crate) use folder_counts::FolderCounts;
 use folder_memory::{FolderMemory, RememberedView};
 pub(crate) use folder_nesting::{Crumb, Nesting};
-pub(crate) use folder_opening::FolderOpening;
+use folder_opening::FolderOpening;
 pub(crate) use folder_switcher::{
     FOLDER_SWITCHER, FolderSwitcher, SwitcherCard, SwitcherStep, switcher_card_key,
     switcher_card_removal_key,

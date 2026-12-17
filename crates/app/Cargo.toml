@@ -49,14 +49,8 @@ russh = { version = "0.65", default-features = false, features = ["ring"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 
-# The folder dialog with a checkbox.
-[target.'cfg(target_os = "linux")'.dependencies]
-futures-lite = "2.6"
-percent-encoding = "2.3"
-zbus = { version = "5.19", default-features = false, features = ["async-io"] }
-
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"

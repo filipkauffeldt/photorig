@@ -21,7 +21,6 @@ mod external_editor;
 mod facts;
 mod file_ops;
 mod focus_geometry;
-mod folder_dialog;
 mod folder_identity;
 mod folder_views_file;
 mod freed_pictures;

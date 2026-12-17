@@ -39,11 +39,7 @@ impl Harness {
 
     fn open_folder_starts_in(&mut self) -> Option<PathBuf> {
         self.command_key('o');
-        let start = self
-            .state()
-            .folder_opening
-            .scripted_dialog_start()
-            .map(Path::to_owned);
+        let start = self.dialog_starts_in();
         self.answer_folder_dialog(None, false);
         start
     }
@@ -134,17 +130,13 @@ fn a_remembered_folder_that_is_gone_is_not_offered() {
 }
 
 #[test]
-fn the_fallback_folder_dialog_starts_in_and_remembers_the_folders_place() {
+fn a_remembered_folder_that_became_a_file_is_not_offered() {
     let places = Places::new();
     let mut app = synthetic(5);
     app.pick_ingest_destination(&places.path("shoots/20261206 Derby"));
-    app.command_key('o');
-    app.fail_folder_dialog();
 
-    assert_eq!(app.dialog_starts_in(), Some(places.path("shoots")));
-    app.choose_in_dialog(Some(&places.path("exports/web")));
-    app.command_key('g');
-    app.click("destination-browse");
+    std::fs::remove_dir_all(places.path("shoots")).unwrap();
+    std::fs::write(places.path("shoots"), "not a folder").unwrap();
 
-    assert_eq!(app.dialog_starts_in(), Some(places.path("exports")));
+    assert_eq!(app.open_folder_starts_in(), None);
 }
