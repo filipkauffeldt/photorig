@@ -146,14 +146,15 @@ fn mark_the_first_photos(state: &mut State) {
         ColorLabel::Blue,
         ColorLabel::Purple,
     ];
-    for (index, record) in state.photos.stage_records().iter_mut().enumerate().take(21) {
-        record.tagged = index % 5 == 0 || index == 2;
-        record.rating = Rating(if index % 2 == 0 {
+    for index in 0..21 {
+        let tagged = index % 5 == 0 || index == 2;
+        let rating = Rating(if index % 2 == 0 {
             (index % 5 + 1) as u8
         } else {
             0
         });
-        record.label = (index % 4 == 2).then(|| labels[index / 4 % labels.len()]);
+        let label = (index % 4 == 2).then(|| labels[index / 4 % labels.len()]);
+        state.photos.stage_marks(index, rating, label, tagged);
     }
 }
 
@@ -210,11 +211,8 @@ fn show_display_settings(state: &mut State) {
 
 fn sample_saved_filters(state: &mut State) {
     mark_the_first_photos(state);
-    for (index, record) in state.photos.stage_records().iter_mut().enumerate().take(6) {
-        if index == 0 || index == 4 {
-            record.tagged = true;
-            record.rating = Rating(5);
-        }
+    for index in [0, 4] {
+        state.photos.stage_marks(index, Rating(5), None, true);
     }
     for (index, record) in state.photos.records().iter().enumerate().take(6) {
         if index % 2 == 0 {
@@ -360,11 +358,9 @@ fn mark_the_portrait_photos(state: &mut State) {
         (10, 3, ColorLabel::Blue, true),
     ];
     for (index, rating, label, tagged) in marks {
-        if let Some(record) = state.photos.stage_records().get_mut(index) {
-            record.rating = Rating(rating);
-            record.label = Some(label);
-            record.tagged = tagged;
-        }
+        state
+            .photos
+            .stage_marks(index, Rating(rating), Some(label), tagged);
     }
 }
 
@@ -625,9 +621,10 @@ fn show_shifted_taken_row(state: &mut State) {
     let camera_time = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
         .and_then(|day| day.and_hms_milli_opt(17, 42, 8, 310))
         .expect("a valid sample time");
-    if let Some(record) = state.photos.stage_records().get_mut(2) {
-        record.capture_time = Some(camera_time + chrono::TimeDelta::seconds(3));
-        let photo = record.id;
+    state
+        .photos
+        .stage_capture_time(2, camera_time + chrono::TimeDelta::seconds(3));
+    if let Some(photo) = state.photos.record(2).map(|record| record.id) {
         let mut info = crate::sample::shooting_info();
         info.camera_time = Some(camera_time);
         *state.photos.stage_shooting_info(photo) = info;
@@ -776,8 +773,9 @@ fn show_ingest_failures(state: &mut State) {
 
 fn give_voice_memos(state: &mut State, indices: &[usize]) {
     for &index in indices {
-        if let Some(record) = state.photos.stage_records().get_mut(index) {
-            record.voice_memo = Some(record.path.with_extension("WAV"));
+        let record = state.photos.record(index);
+        if let Some(voice_memo) = record.map(|record| record.path.with_extension("WAV")) {
+            state.photos.stage_voice_memo(index, voice_memo);
         }
     }
 }

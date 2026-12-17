@@ -344,9 +344,11 @@ mod tests {
         state.grid.width = 868.0;
         state.folder = Folder::at(folder);
         state.metadata = EditedPhotos::new(SidecarStore::new());
-        for (index, record) in state.photos.stage_records().iter_mut().enumerate() {
+        for index in 0..state.photos.image_count() {
             let seconds = chrono::TimeDelta::seconds(index as i64 * 5);
-            record.capture_time = Some(at(FIRST_FRAME) + seconds);
+            state
+                .photos
+                .stage_capture_time(index, at(FIRST_FRAME) + seconds);
         }
         state
     }

@@ -61,11 +61,10 @@ fn single_view_at_scale(window: (f32, f32), scale: f32) -> Harness {
 
 fn mark_everything(app: &mut Harness, rating: u8) {
     app.runtime.update(|state, transaction| {
-        for record in state.photos.stage_records() {
-            record.rating = Rating(rating);
-            record.label = Some(ColorLabel::Red);
-            record.tagged = true;
-            record.voice_memo = Some("memo.m4a".into());
+        for index in 0..state.photos.image_count() {
+            let label = Some(ColorLabel::Red);
+            state.photos.stage_marks(index, Rating(rating), label, true);
+            state.photos.stage_voice_memo(index, "memo.m4a".into());
         }
         transaction.instant();
     });

@@ -1,13 +1,42 @@
-use photorig_core::{ImageId, ImageRecord};
+use std::path::PathBuf;
+
+use chrono::NaiveDateTime;
+use photorig_core::{ColorLabel, ImageId, Rating};
 use photorig_meta::Crop;
 
 use super::Photos;
 use crate::shooting_info::ShootingInfo;
-use crate::state::Placeholder;
+use crate::state::{Mark, Placeholder};
 
 impl Photos {
-    pub(crate) fn stage_records(&mut self) -> &mut [ImageRecord] {
-        &mut self.records
+    pub(crate) fn stage_marks(
+        &mut self,
+        index: usize,
+        rating: Rating,
+        label: Option<ColorLabel>,
+        tagged: bool,
+    ) {
+        let Some(record) = self.records.get(index) else {
+            return;
+        };
+        let tag_differs = record.tagged != tagged;
+        self.mark(&[index], Mark::Rate(rating));
+        self.mark(&[index], label.map_or(Mark::ClearLabel, Mark::Label));
+        if tag_differs {
+            self.mark(&[index], Mark::ToggleTag);
+        }
+    }
+
+    pub(crate) fn stage_capture_time(&mut self, index: usize, time: NaiveDateTime) {
+        if let Some(record) = self.records.get_mut(index) {
+            record.capture_time = Some(time);
+        }
+    }
+
+    pub(crate) fn stage_voice_memo(&mut self, index: usize, voice_memo: PathBuf) {
+        if let Some(record) = self.records.get_mut(index) {
+            record.voice_memo = Some(voice_memo);
+        }
     }
 
     pub(crate) fn stage_copying(&mut self, index: usize) {
