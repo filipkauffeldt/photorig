@@ -51,7 +51,7 @@ fn text_value(text: &str) -> Option<TemplateValue> {
 }
 
 fn fields_of(app: &Harness, index: usize) -> photorig_core::MetadataFields {
-    let photo = app.state().photos.records[index].id;
+    let photo = app.state().photos.records()[index].id;
     app.state().metadata.fields(photo).unwrap().clone()
 }
 

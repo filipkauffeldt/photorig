@@ -16,10 +16,7 @@ pub(super) fn crop_outline(
     if !state.settings.general.show_crop {
         return None;
     }
-    let crop = *state
-        .photos
-        .crops
-        .get(&state.photos.records.get(index)?.id)?;
+    let crop = state.photos.crop_of(index)?;
     let aspect = decoded_shown_aspect(state, index)?;
     let (picture_width, picture_height) = fitted_size(aspect, frame_width, frame_height);
     let rectangle = crop_rectangle_in_picture(

@@ -474,7 +474,7 @@ impl State {
         if !self.previews_the_template {
             return None;
         }
-        let record = self.photos.records.get(self.cursor)?;
+        let record = self.photos.record(self.cursor)?;
         Some(expansion_context(record, self.current_fields()?))
     }
 

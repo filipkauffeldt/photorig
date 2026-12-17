@@ -136,7 +136,7 @@ pub(crate) use overlay::{
 };
 pub(crate) use paging::CursorMove;
 use photos::unculled_record;
-pub(crate) use photos::{LibraryCounts, Photos, Placeholder, Placeholders};
+pub(crate) use photos::{Photos, Placeholder, Placeholders};
 pub(crate) use problem_details::ProblemSource;
 pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
@@ -369,7 +369,7 @@ impl State {
     }
 
     pub(crate) fn click(&mut self, index: usize, mods: Mods) {
-        if self.photos.placeholders.contains(index) {
+        if self.photos.placeholders().contains(index) {
             return;
         }
         self.leave_the_cursor_to_the_user();
@@ -516,26 +516,30 @@ impl State {
     }
 
     fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
-        self.photos.facts_awaited = self.photos.facts_awaited.saturating_sub(facts.len());
         let untouched = self.cursor_follows_the_first_photo
             && self.order.first() == Some(self.cursor)
             && self.selection.len() <= 1;
-        for read in facts {
-            if let Some(record) = self.photos.records.get_mut(read.index) {
-                read.facts.apply_to(record);
-                record.file_size = read.file_size;
-            }
-        }
+        self.photos.record_capture_facts(facts);
         self.reorder(transaction);
         if untouched && let Some(first) = self.order.first() {
             self.move_cursor(first, transaction);
         }
     }
 
+    pub(crate) fn refresh_counts(&mut self) {
+        self.photos.recount(
+            &self.filter,
+            &self.metadata,
+            &self.uploads,
+            &self.settings.saved_filters,
+            self.folder.is_several(),
+        );
+    }
+
     fn current_order(&self) -> Order {
         Order::of(
-            &self.photos.records,
-            &self.photos.placeholders,
+            self.photos.records(),
+            self.photos.placeholders(),
             &self.filter,
             &self.metadata,
             &self.uploads,

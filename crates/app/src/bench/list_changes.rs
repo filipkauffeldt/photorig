@@ -5,7 +5,7 @@ use rune::{Key, Tx};
 use super::harness::Harness;
 use super::report::{median_and_worst, milliseconds, percentile};
 use crate::error::AppError;
-use crate::state::{LibraryCounts, State, TagOption};
+use crate::state::{State, TagOption};
 
 const REPEATS: usize = 6;
 const RECOUNTS: usize = 50;
@@ -35,9 +35,7 @@ fn print_recount(harness: &Harness) {
     let mut times = Vec::new();
     for _ in 0..RECOUNTS {
         let started = Instant::now();
-        let counts = LibraryCounts::of(
-            &state.photos.records,
-            &state.photos.placeholders,
+        let counts = state.photos.counts_as_listed_now(
             &state.filter,
             &state.metadata,
             &state.uploads,

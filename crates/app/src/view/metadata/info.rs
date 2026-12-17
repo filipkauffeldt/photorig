@@ -206,7 +206,7 @@ fn selection_described(state: &State) -> Described<'_> {
     let records: Vec<&ImageRecord> = state
         .selected_indices()
         .into_iter()
-        .filter_map(|index| state.photos.records.get(index))
+        .filter_map(|index| state.photos.record(index))
         .collect();
     let histogram = match state.has_several_selected() {
         true => None,
@@ -216,7 +216,7 @@ fn selection_described(state: &State) -> Described<'_> {
 }
 
 fn cursor_described(state: &State) -> Option<Described<'_>> {
-    let record = state.photos.records.get(state.cursor)?;
+    let record = state.photos.record(state.cursor)?;
     let histogram = state.histogram_of(record.id);
     Some(described(state, vec![record], histogram))
 }
@@ -228,7 +228,7 @@ fn described<'state>(
 ) -> Described<'state> {
     let infos = (records.iter())
         .map(|record| {
-            (state.photos.shooting_info.get(&record.id))
+            (state.photos.shooting_info_of(record.id))
                 .cloned()
                 .unwrap_or_default()
         })

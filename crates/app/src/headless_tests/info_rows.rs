@@ -31,8 +31,8 @@ fn open_the_exposure_jpeg_with_config(folder: &TempDir, config: TempDir) -> Harn
     app.wait_until("the photo", |state| {
         state
             .photos
-            .shooting_info
-            .contains_key(&state.photos.records[0].id)
+            .shooting_info_of(state.photos.records()[0].id)
+            .is_some()
     });
     app
 }
@@ -191,7 +191,7 @@ fn the_preview_shows_the_values_of_the_photo_under_the_cursor() {
 #[test]
 fn with_no_photo_open_the_preview_shows_sample_values() {
     let mut app = launch(Options::default());
-    assert!(app.state().photos.records.is_empty());
+    assert!(app.state().photos.records().is_empty());
 
     app.open_display_tab();
 
@@ -283,7 +283,7 @@ fn hiding_the_histogram_stops_computing_it_until_it_is_shown_again() {
         app.settle();
     }
 
-    let photo = app.state().photos.records[0].id;
+    let photo = app.state().photos.records()[0].id;
     assert!(app.state().histogram_of(photo).is_none());
     assert!(!app.inspector_shows(InfoRow::Histogram));
 

@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
 
-use super::Placeholders;
+use super::{Photos, Placeholders};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SavedFilter;
 use crate::state::mark_filter::{LabelOption, MOST_STARS};
-use crate::state::{Filter, State, Uploads};
+use crate::state::{Filter, Uploads};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LibraryCounts {
@@ -22,7 +22,7 @@ pub(crate) struct LibraryCounts {
 }
 
 impl LibraryCounts {
-    pub(crate) fn of(
+    fn of(
         records: &[ImageRecord],
         placeholders: &Placeholders,
         filter: &Filter,
@@ -96,21 +96,50 @@ impl LibraryCounts {
     }
 }
 
-impl State {
-    pub(crate) fn refresh_counts(&mut self) {
-        let counts = LibraryCounts::of(
-            &self.photos.records,
-            &self.photos.placeholders,
-            &self.filter,
-            &self.metadata,
-            &self.uploads,
-            &self.settings.saved_filters,
-        );
-        self.photos.counts = match self.folder.is_several() {
-            true => counts.count_by_folder(&self.photos.records, &self.photos.placeholders),
+impl Photos {
+    pub(crate) fn counts(&self) -> &LibraryCounts {
+        &self.counts
+    }
+
+    pub(crate) fn counts_as_listed_now(
+        &self,
+        filter: &Filter,
+        metadata: &EditedPhotos,
+        uploads: &Uploads,
+        saved_filters: &[SavedFilter],
+    ) -> LibraryCounts {
+        LibraryCounts::of(
+            &self.records,
+            &self.placeholders,
+            filter,
+            metadata,
+            uploads,
+            saved_filters,
+        )
+    }
+
+    pub(in crate::state) fn recount(
+        &mut self,
+        filter: &Filter,
+        metadata: &EditedPhotos,
+        uploads: &Uploads,
+        saved_filters: &[SavedFilter],
+        by_folder: bool,
+    ) {
+        let counts = self.counts_as_listed_now(filter, metadata, uploads, saved_filters);
+        self.counts = match by_folder {
+            true => counts.count_by_folder(&self.records, &self.placeholders),
             false => counts,
         };
-        self.photos.counts_stale = false;
+        self.counts_stale = false;
+    }
+
+    pub(in crate::state) fn invalidate_counts(&mut self) {
+        self.counts_stale = true;
+    }
+
+    pub(in crate::state) fn counts_are_stale(&self) -> bool {
+        self.counts_stale
     }
 }
 

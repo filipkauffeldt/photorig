@@ -67,7 +67,7 @@ impl State {
     }
 
     fn show_history_change(&mut self, step: Option<Step>, transaction: &mut Tx) -> bool {
-        self.adopt_marks_of_open_photos();
+        self.photos.adopt_marks_of_open_photos(&self.metadata);
         let Some(step) = step else {
             self.refresh_inspector();
             return false;
@@ -104,13 +104,10 @@ impl State {
 
     fn adopt_orientations_of(&mut self, indices: &[usize]) {
         for &index in indices {
-            let Some(marks) = self.metadata.marks(self.photos.records[index].id) else {
+            let Some(marks) = self.metadata.marks(self.photos.records()[index].id) else {
                 continue;
             };
-            match marks.orientation {
-                Some(orientation) => self.photos.orientations.insert(index, orientation),
-                None => self.photos.orientations.remove(&index),
-            };
+            self.photos.adopt_orientation(index, marks.orientation);
         }
     }
 

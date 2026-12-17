@@ -84,13 +84,13 @@ impl Harness {
     fn visible_paths(&self) -> Vec<PathBuf> {
         let state = self.state();
         (state.order.visible().iter())
-            .map(|&index| state.photos.records[index].path.clone())
+            .map(|&index| state.photos.records()[index].path.clone())
             .collect()
     }
 
     fn index_of(&self, folder: &TempDir, name: &str) -> usize {
         let wanted = canonical(folder.path()).join(name);
-        (self.state().photos.records.iter())
+        (self.state().photos.records().iter())
             .position(|record| record.path == wanted)
             .unwrap_or_else(|| panic!("{wanted:?} is not shown"))
     }
@@ -106,7 +106,7 @@ impl Harness {
 
     fn cursor_path(&self) -> PathBuf {
         let state = self.state();
-        state.photos.records[state.cursor].path.clone()
+        state.photos.records()[state.cursor].path.clone()
     }
 
     fn switch_with_control_tab(&mut self) {
@@ -386,8 +386,8 @@ fn the_same_file_name_in_two_folders_is_marked_renamed_and_selected_on_its_own()
 
     let hammarby_index = app.index_of(&shoots.hammarby, "_DSC0001.jpg");
     let aik_index = app.index_of(&shoots.aik, "_DSC0001.jpg");
-    assert_eq!(app.state().photos.records[aik_index].rating.0, 3);
-    assert_eq!(app.state().photos.records[hammarby_index].rating.0, 0);
+    assert_eq!(app.state().photos.records()[aik_index].rating.0, 3);
+    assert_eq!(app.state().photos.records()[hammarby_index].rating.0, 0);
     assert_eq!(std::fs::read(&hammarby_photo).unwrap(), untouched);
     assert_eq!(app.selected(), [aik_index]);
 
@@ -402,7 +402,7 @@ fn the_same_file_name_in_two_folders_is_marked_renamed_and_selected_on_its_own()
     assert!(!aik_photo.exists());
     assert!(hammarby_photo.exists());
     assert_eq!(
-        app.state().photos.records[hammarby_index].path,
+        app.state().photos.records()[hammarby_index].path,
         hammarby_photo,
         "the other folder's photo keeps its name"
     );

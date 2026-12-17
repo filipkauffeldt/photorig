@@ -46,8 +46,7 @@ pub(super) fn fitted_size(aspect: f32, width: f32, height: f32) -> (f32, f32) {
 fn assumed_aspect(state: &State, index: usize) -> f32 {
     let is_portrait = state
         .photos
-        .records
-        .get(index)
+        .record(index)
         .is_some_and(|record| record.orientation.swaps_dimensions());
     match is_portrait {
         true => 1.0 / ASSUMED_ASPECT,

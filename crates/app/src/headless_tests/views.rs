@@ -42,8 +42,8 @@ fn compare_shows_the_selection_and_arrows_move_the_active_pane() {
     assert_eq!(app.state().cursor, 5);
     app.type_text("t");
 
-    assert!(app.state().photos.records[5].tagged);
-    assert!(!app.state().photos.records[3].tagged && !app.state().photos.records[9].tagged);
+    assert!(app.state().photos.records()[5].tagged);
+    assert!(!app.state().photos.records()[3].tagged && !app.state().photos.records()[9].tagged);
     assert_eq!(app.selected(), [3, 5, 9]);
 }
 
@@ -141,7 +141,7 @@ fn question_mark_and_f1_open_the_shortcut_list_and_it_swallows_keys() {
     app.key_with(Key::Text("?".into()), shift());
     assert!(app.shows("shortcuts"));
     app.type_text("t");
-    assert!(!app.state().photos.records[0].tagged);
+    assert!(!app.state().photos.records()[0].tagged);
     app.press(Key::Escape);
     assert!(!app.shows("shortcuts"));
     app.press(Key::Function(1));
@@ -206,7 +206,7 @@ fn the_wheel_stays_inside_the_filter_and_saves_the_open_field() {
 
     assert_eq!(app.state().cursor, 5);
     app.runtime.update(|state, _| state.save_before_closing());
-    let first = app.state().photos.records[2].id;
+    let first = app.state().photos.records()[2].id;
     let saved = app.state().metadata.fields(first).unwrap();
     assert!(saved.description.as_deref().unwrap().contains("Kickoff"));
 }

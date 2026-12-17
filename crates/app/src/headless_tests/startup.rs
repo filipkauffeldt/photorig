@@ -45,7 +45,7 @@ fn a_first_start_shows_an_empty_library_without_sample_content() {
 
     assert_shows_an_empty_library(&app);
     assert!(app.state().recent_folders.is_empty());
-    assert!(!app.state().photos.shows_sample_content);
+    assert!(!app.state().photos.shows_sample_content());
 }
 
 #[test]

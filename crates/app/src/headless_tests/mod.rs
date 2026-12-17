@@ -222,7 +222,7 @@ impl Harness {
         self.wait_until("capture facts", |state| {
             state
                 .photos
-                .records
+                .records()
                 .iter()
                 .all(|record| record.capture_time.is_some())
         });
@@ -230,7 +230,7 @@ impl Harness {
 
     fn wait_for_the_decoded_thumbnails(&mut self) {
         self.wait_until("the decoded thumbnails", |state| {
-            (0..state.photos.records.len()).all(|index| state.thumbnails.decoded(index).is_some())
+            (0..state.photos.image_count()).all(|index| state.thumbnails.decoded(index).is_some())
         });
     }
 

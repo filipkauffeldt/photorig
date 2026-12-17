@@ -226,8 +226,7 @@ impl State {
             .copied()
             .filter(|&index| {
                 self.photos
-                    .records
-                    .get(index)
+                    .record(index)
                     .is_some_and(|record| record.tagged)
             })
             .collect();
@@ -278,7 +277,7 @@ impl State {
     }
 
     fn send_photo(&mut self, send: &PhotoSend) {
-        let Some(record) = self.photos.records.get(send.photo).cloned() else {
+        let Some(record) = self.photos.record(send.photo).cloned() else {
             return;
         };
         let fields = self
@@ -290,7 +289,7 @@ impl State {
             record: &record,
             fields: &fields,
             orientation: self.photos.orientation_of(send.photo),
-            crop: self.photos.crops.get(&record.id).copied(),
+            crop: self.photos.crop_of(send.photo),
             options: send.options,
             sequence: send.sequence,
             include_sidecar: send.include_sidecar,
@@ -390,7 +389,7 @@ impl State {
             .selected_indices()
             .into_iter()
             .filter_map(|photo| {
-                let record = self.photos.records.get(photo)?;
+                let record = self.photos.record(photo)?;
                 Some(ExportEntry {
                     source: source_for_pair(record, pair_file),
                     record: record.clone(),

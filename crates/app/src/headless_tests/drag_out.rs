@@ -39,7 +39,7 @@ fn open_without_waiting_for_facts(folder: &TempDir) -> Harness {
         ..Options::default()
     });
     app.wait_until("every photo listed", |state| {
-        state.photos.records.len() == 4
+        state.photos.image_count() == 4
     });
     app
 }
@@ -47,7 +47,7 @@ fn open_without_waiting_for_facts(folder: &TempDir) -> Harness {
 fn index_of(app: &Harness, file_name: &str) -> usize {
     app.state()
         .photos
-        .records
+        .records()
         .iter()
         .position(|record| {
             record

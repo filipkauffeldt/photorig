@@ -195,9 +195,11 @@ fn row_of_cells(state: &State, positions: std::ops::Range<usize>) -> El {
         .h(layout.row_height)
         .pl(layout.side_margin)
         .gap(size::GAP_X)
-        .children(indices.iter().filter_map(|&index| {
-            Some(cell(state, index, state.photos.records.get(index)?, layout))
-        }))
+        .children(
+            indices
+                .iter()
+                .filter_map(|&index| Some(cell(state, index, state.photos.record(index)?, layout))),
+        )
 }
 
 fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -> El {
@@ -207,7 +209,7 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
         .gap(size::CAPTION_GAP)
         .child(picture_frame(state, index, layout))
         .child(caption(state, index, record));
-    if state.photos.placeholders.contains(index) {
+    if state.photos.placeholders().contains(index) {
         return cell;
     }
     cell.hover_group()
@@ -239,7 +241,7 @@ pub(super) fn selection_outline(state: &State, index: usize) -> Color {
 
 fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
     let frame = el().w_full().h(layout.frame_height);
-    let frame = match state.photos.placeholders.contains(index) {
+    let frame = match state.photos.placeholders().contains(index) {
         true => frame
             .key(format!("placeholder{index}"))
             .fill(colors().raised)
@@ -283,7 +285,7 @@ fn placeholder() -> El {
 }
 
 fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
-    let ink = if index == state.cursor && !state.photos.placeholders.contains(index) {
+    let ink = if index == state.cursor && !state.photos.placeholders().contains(index) {
         colors().text
     } else {
         colors().dim
@@ -305,7 +307,7 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
             .color(ink)
             .group_color(colors().text),
         );
-    match state.photos.placeholders.get(index) {
+    match state.photos.placeholders().get(index) {
         Some(placeholder) => caption.child(
             text(placeholder_label(placeholder))
                 .font(type_::SMALL)

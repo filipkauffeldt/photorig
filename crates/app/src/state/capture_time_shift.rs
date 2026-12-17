@@ -90,7 +90,7 @@ impl State {
         &self,
         offset: i64,
     ) -> Option<(NaiveDateTime, NaiveDateTime)> {
-        let record = self.photos.records.get(self.cursor)?;
+        let record = self.photos.record(self.cursor)?;
         let before = record.capture_time?;
         let after = before
             .checked_add_signed(chrono::TimeDelta::seconds(offset))
@@ -101,7 +101,7 @@ impl State {
     pub(crate) fn shift_target_count(&self) -> usize {
         self.selected_indices()
             .into_iter()
-            .filter(|&index| self.photos.records.get(index).is_some_and(has_a_clock_time))
+            .filter(|&index| self.photos.record(index).is_some_and(has_a_clock_time))
             .count()
     }
 
@@ -172,7 +172,7 @@ impl State {
     fn shiftable_selection(&self) -> Vec<ImageRecord> {
         self.selected_indices()
             .into_iter()
-            .filter_map(|index| self.photos.records.get(index))
+            .filter_map(|index| self.photos.record(index))
             .filter(|record| has_a_clock_time(record))
             .cloned()
             .collect()
@@ -344,7 +344,7 @@ mod tests {
         state.grid.width = 868.0;
         state.folder = Folder::at(folder);
         state.metadata = EditedPhotos::new(SidecarStore::new());
-        for (index, record) in state.photos.records.iter_mut().enumerate() {
+        for (index, record) in state.photos.stage_records().iter_mut().enumerate() {
             let seconds = chrono::TimeDelta::seconds(index as i64 * 5);
             record.capture_time = Some(at(FIRST_FRAME) + seconds);
         }
@@ -365,7 +365,7 @@ mod tests {
     fn capture_times(state: &State) -> Vec<NaiveDateTime> {
         state
             .photos
-            .records
+            .records()
             .iter()
             .map(|record| record.capture_time.unwrap())
             .collect()

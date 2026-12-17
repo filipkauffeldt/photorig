@@ -317,7 +317,7 @@ fn a_raw_and_its_jpeg_open_as_one_cell_whatever_the_case_of_the_extension() {
 
         assert_eq!(app.visible_names(), ["ND5_0829.NEF"], "{jpeg_name}");
         assert_eq!(
-            app.state().photos.records[0].companion,
+            app.state().photos.records()[0].companion,
             Some(canonical_of(&folder).join(jpeg_name)),
             "{jpeg_name}"
         );
@@ -337,7 +337,7 @@ fn marks_on_a_pair_go_to_its_one_cell_and_come_back_on_reopening() {
     assert!(!folder.path().join("ND5_0829.jpg.xmp").exists());
     let mut reopened = open(&folder);
     reopened.wait_until("the saved rating", |state| {
-        state.photos.records[0].rating == photorig_core::Rating(3)
+        state.photos.records()[0].rating == photorig_core::Rating(3)
     });
     assert_eq!(reopened.visible_names(), ["ND5_0829.NEF"]);
 }
@@ -353,17 +353,17 @@ fn folder_of_raws_rated_in_camera(photos: &[(&str, u8)]) -> TempDir {
 }
 
 fn rating_shown_for(app: &Harness, name: &str) -> photorig_core::Rating {
-    let index = (0..app.state().photos.records.len())
+    let index = (0..app.state().photos.image_count())
         .find(|&index| app.state().photos.image_name(index) == name)
         .unwrap_or_else(|| panic!("no photo {name}"));
-    app.state().photos.records[index].rating
+    app.state().photos.records()[index].rating
 }
 
 fn wait_for_rating_shown_for(app: &mut Harness, name: &str, stars: u8) {
     app.wait_until("the rating to show", |state| {
-        (0..state.photos.records.len()).any(|index| {
+        (0..state.photos.image_count()).any(|index| {
             state.photos.image_name(index) == name
-                && state.photos.records[index].rating == photorig_core::Rating(stars)
+                && state.photos.records()[index].rating == photorig_core::Rating(stars)
         })
     });
 }

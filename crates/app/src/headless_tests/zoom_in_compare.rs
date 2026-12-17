@@ -103,8 +103,8 @@ fn zoom_every_pane_to_actual_size(app: &mut Harness) {
 
 fn focus_at(app: &mut Harness, index: usize, (across, down): (f32, f32)) {
     app.runtime.update(move |state, _| {
-        let photo = state.photos.records[index].id;
-        state.photos.shooting_info.entry(photo).or_default().focus = FocusPoints {
+        let photo = state.photos.records()[index].id;
+        state.photos.stage_shooting_info(photo).focus = FocusPoints {
             primary: Some(FocusArea {
                 center_x: across,
                 center_y: down,

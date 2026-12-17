@@ -26,7 +26,7 @@ impl State {
         let files: Vec<PathBuf> = self
             .action_targets()
             .into_iter()
-            .filter_map(|index| self.photos.records.get(index))
+            .filter_map(|index| self.photos.record(index))
             .map(|record| record.path.clone())
             .collect();
         self.open_with_system(&files, transaction);
@@ -36,7 +36,7 @@ impl State {
         let folders: BTreeSet<PathBuf> = self
             .action_targets()
             .into_iter()
-            .filter_map(|index| self.photos.records.get(index))
+            .filter_map(|index| self.photos.record(index))
             .flat_map(file_set_of)
             .filter_map(|path| path.parent().map(PathBuf::from))
             .collect();
@@ -51,7 +51,7 @@ impl State {
         let targets = self.action_targets();
         let text = targets
             .iter()
-            .filter_map(|&index| self.photos.records.get(index))
+            .filter_map(|&index| self.photos.record(index))
             .map(|record| record.path.display().to_string())
             .collect::<Vec<_>>()
             .join("\n");
@@ -80,7 +80,7 @@ impl State {
         self.action_targets()
             .into_iter()
             .map(|index| {
-                let record = &self.photos.records[index];
+                let record = &self.photos.records()[index];
                 match &record.companion {
                     Some(companion) if wants_jpeg == is_jpeg(companion) => companion.clone(),
                     _ => record.path.clone(),

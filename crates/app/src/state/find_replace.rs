@@ -194,7 +194,7 @@ impl State {
         let Some(current) = self.current_match_to_replace() else {
             return;
         };
-        let photo = self.photos.records[current.record].id;
+        let photo = self.photos.records()[current.record].id;
         let Some(before) = self.metadata.fields(photo) else {
             return;
         };
@@ -238,7 +238,7 @@ impl State {
             .records_with_matches(&report)
             .into_iter()
             .filter_map(|record| {
-                let photo = self.photos.records[record].id;
+                let photo = self.photos.records()[record].id;
                 let before = self.metadata.fields(photo)?;
                 Some((
                     photo,
@@ -291,8 +291,8 @@ impl State {
             .find_targets()
             .1
             .into_iter()
-            .filter(|&index| !self.photos.placeholders.contains(index))
-            .filter_map(|index| self.photos.records.get(index))
+            .filter(|&index| !self.photos.placeholders().contains(index))
+            .filter_map(|index| self.photos.record(index))
             .map(|record| (record.id, record.path.clone()))
             .collect();
         self.metadata.read_in_background(photos);
@@ -328,8 +328,7 @@ impl State {
         for index in photos {
             let Some(fields) = self
                 .photos
-                .records
-                .get(index)
+                .record(index)
                 .and_then(|record| self.metadata.searchable_fields(record.id))
             else {
                 continue;
@@ -443,7 +442,7 @@ impl State {
         report: &FindReport,
     ) -> Option<FindPreview> {
         let current = report.current_match()?;
-        let record = self.photos.records.get(current.record)?;
+        let record = self.photos.record(current.record)?;
         let fields = self.metadata.searchable_fields(record.id)?;
         let occurrence = &current.occurrence;
         let text = item_text(fields, occurrence.field, occurrence.item)?;
@@ -475,7 +474,7 @@ mod tests {
         let mut state = five_column_state(captions.len() as u32);
         for (index, caption) in captions.iter().enumerate() {
             state.open_fields_of(index);
-            let photo = state.photos.records[index].id;
+            let photo = state.photos.records()[index].id;
             if let Some(fields) = state.metadata.unsaved_fields_mut(photo) {
                 fields.description = Some((*caption).to_owned());
             }

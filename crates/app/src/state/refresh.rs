@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rune::Tx;
 
-use super::{Photos, Placeholder, State, ViewMode, unculled_record};
+use super::{Photos, State, ViewMode, unculled_record};
 use crate::error::AppError;
 use crate::facts::{CaptureFacts, read_capture_facts};
 use crate::inbox::{Inbox, Post};
@@ -165,7 +165,7 @@ impl State {
         let place = self.place_to_keep_while_refreshing();
         let unlisted = self.update_listed_photos(rescan.photos);
         for index in unlisted {
-            self.photos.placeholders.set(index, Placeholder::Withdrawn);
+            self.photos.withdraw(index);
         }
         self.folder.read_at = rescan.listed_at;
         self.reorder(transaction);
@@ -210,7 +210,7 @@ impl State {
     }
 
     fn add_photo(&mut self, photo: RescannedPhoto) {
-        let mut record = unculled_record(self.photos.records.len(), &photo.item);
+        let mut record = unculled_record(self.photos.image_count(), &photo.item);
         record.file_size = photo.size;
         let index = self.append_record(record);
         if let Some(reread) = photo.reread {
@@ -229,12 +229,9 @@ impl State {
         photo: RescannedPhoto,
         marks: MarksAfterReread,
     ) {
-        let Some(record) = self.photos.records.get_mut(index) else {
+        if !self.photos.update_files(index, photo.size, &photo.item) {
             return;
-        };
-        record.file_size = photo.size;
-        record.companion = photo.item.companion();
-        record.voice_memo = photo.item.voice_memo();
+        }
         self.loader.replace(index, photo.item);
         if let Some(reread) = photo.reread {
             self.forget_what_was_shown_of(index);
@@ -243,24 +240,17 @@ impl State {
     }
 
     fn forget_what_was_shown_of(&mut self, index: usize) {
-        let Some(photo) = self.photos.records.get(index).map(|record| record.id) else {
+        let Some(photo) = self.photos.forget_what_was_read_of(index) else {
             return;
         };
         self.thumbnails.forget(index);
         self.loupe.images.remove(&index);
         self.loader.forget_offered_preview(index);
-        self.photos.shooting_info.remove(&photo);
         self.histograms.remove(&photo);
         self.metadata.forget_what_was_read_of(photo);
-        self.photos.orientations.remove(&index);
-        self.photos.crops.remove(&photo);
     }
 
     fn show_reread(&mut self, index: usize, reread: Reread, marks_policy: MarksAfterReread) {
-        let Some(record) = self.photos.records.get_mut(index) else {
-            return;
-        };
-        reread.facts.apply_to(record);
         let marks = match marks_policy {
             MarksAfterReread::KeepWhatIsShown(shown) => shown,
             MarksAfterReread::ReadFromFile => reread
@@ -269,24 +259,13 @@ impl State {
                 .map(|scanned| scanned.marks)
                 .unwrap_or_default(),
         };
-        record.rating = marks.rating;
-        record.label = marks.label;
-        record.tagged = marks.tagged;
-        let photo = record.id;
-        self.photos.counts_stale = true;
-        if let Some(orientation) = marks.orientation {
-            self.photos.orientations.insert(index, orientation);
-        }
+        let crop = reread.scanned.as_ref().and_then(|scanned| scanned.crop);
+        let Some(photo) = self.photos.show_reread(index, reread.facts, marks, crop) else {
+            return;
+        };
         if let Some(scanned) = reread.scanned {
-            self.keep_what_was_scanned(photo, scanned);
+            self.metadata.note_scanned_fields(photo, scanned.fields);
         }
-    }
-
-    fn keep_what_was_scanned(&mut self, photo: photorig_core::ImageId, scanned: ScannedPhoto) {
-        if let Some(crop) = scanned.crop {
-            self.photos.crops.insert(photo, crop);
-        }
-        self.metadata.note_scanned_fields(photo, scanned.fields);
     }
 }
 
@@ -373,6 +352,7 @@ mod tests {
     use photorig_core::{Action, Rating};
 
     use super::*;
+    use crate::state::Placeholder;
     use crate::state::tests::five_column_state;
 
     fn stamp(size: u64, seconds_after_reading: Option<i64>, read_at: SystemTime) -> FileStamp {
@@ -475,7 +455,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
-        assert_eq!(state.photos.records[0].rating, Rating(3));
+        assert_eq!(state.photos.records()[0].rating, Rating(3));
     }
 
     #[test]
@@ -486,7 +466,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
-        assert!(!state.photos.placeholders.contains(landed));
+        assert!(!state.photos.placeholders().contains(landed));
         assert_eq!(state.photos.photo_count(), 4);
     }
 
@@ -500,7 +480,7 @@ mod tests {
         state.remember_what_is_shown_as_the_refresh_starts();
         state.show_rescan(rescan_of_every_photo_read_before(4), &mut Tx::default());
 
-        assert_eq!(state.photos.records.len(), 4);
+        assert_eq!(state.photos.image_count(), 4);
         assert_eq!(state.photos.photo_count(), 4);
     }
 
@@ -511,7 +491,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
 
-        assert!(state.photos.placeholders.is_withdrawn(2));
+        assert!(state.photos.placeholders().is_withdrawn(2));
         assert_eq!(state.photos.photo_count(), 2);
     }
 
@@ -519,13 +499,13 @@ mod tests {
     fn a_photo_still_copying_when_the_refresh_started_keeps_copying() {
         let mut state = five_column_state(2);
         let copying = state.append_record(unculled_record(2, &Item::Synthetic(2)));
-        state.photos.placeholders.set(copying, Placeholder::Copying);
+        state.photos.stage_copying(copying);
         state.remember_what_is_shown_as_the_refresh_starts();
 
         state.show_rescan(rescan_of_every_photo_read_before(2), &mut Tx::default());
 
         assert_eq!(
-            state.photos.placeholders.get(copying),
+            state.photos.placeholders().get(copying),
             Some(Placeholder::Copying)
         );
     }

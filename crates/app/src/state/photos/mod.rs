@@ -1,8 +1,10 @@
 mod counts;
+mod files;
+mod invariants;
 mod marks;
 mod placeholders;
 mod readings;
-mod relisting;
+mod staging;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -19,17 +21,17 @@ use crate::metadata::MarkScan;
 use crate::shooting_info::ShootingInfo;
 
 pub(crate) struct Photos {
-    pub(crate) records: Vec<ImageRecord>,
-    pub(crate) placeholders: Placeholders,
-    pub(crate) counts: LibraryCounts,
-    pub(crate) counts_stale: bool,
-    pub(crate) orientations: HashMap<usize, Orientation>,
-    pub(crate) crops: HashMap<ImageId, Crop>,
-    pub(crate) shooting_info: HashMap<ImageId, ShootingInfo>,
-    pub(crate) facts_awaited: usize,
-    pub(crate) mark_scan: Option<MarkScan>,
-    pub(crate) marks_loaded: bool,
-    pub(crate) shows_sample_content: bool,
+    records: Vec<ImageRecord>,
+    placeholders: Placeholders,
+    counts: LibraryCounts,
+    counts_stale: bool,
+    orientations: HashMap<usize, Orientation>,
+    crops: HashMap<ImageId, Crop>,
+    shooting_info: HashMap<ImageId, ShootingInfo>,
+    facts_awaited: usize,
+    mark_scan: Option<MarkScan>,
+    marks_loaded: bool,
+    shows_sample_content: bool,
 }
 
 impl Photos {
@@ -47,6 +49,18 @@ impl Photos {
             marks_loaded: true,
             shows_sample_content: false,
         }
+    }
+
+    pub(crate) fn records(&self) -> &[ImageRecord] {
+        &self.records
+    }
+
+    pub(crate) fn record(&self, index: usize) -> Option<&ImageRecord> {
+        self.records.get(index)
+    }
+
+    pub(crate) fn placeholders(&self) -> &Placeholders {
+        &self.placeholders
     }
 
     pub(crate) fn image_count(&self) -> usize {
@@ -107,14 +121,38 @@ impl Photos {
             .filter_map(|(path, index)| Some((path.to_owned(), self.records.get(index)?.file_size)))
             .collect()
     }
-}
 
-pub(super) fn unculled_records(items: &[Item]) -> Vec<ImageRecord> {
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| unculled_record(index, item))
-        .collect()
+    pub(super) fn append(&mut self, mut record: ImageRecord) -> usize {
+        let index = self.records.len();
+        record.id = ImageId(index as u64);
+        self.records.push(record);
+        index
+    }
+
+    pub(super) fn show_placeholder(&mut self, index: usize, placeholder: Placeholder) {
+        self.placeholders.set(index, placeholder);
+    }
+
+    pub(super) fn withdraw(&mut self, index: usize) {
+        self.placeholders.set(index, Placeholder::Withdrawn);
+    }
+
+    pub(super) fn fill_placeholder(
+        &mut self,
+        index: usize,
+        landed: ImageRecord,
+    ) -> Option<(ImageId, PathBuf)> {
+        self.placeholders.remove(index);
+        let record = self.records.get_mut(index)?;
+        *record = ImageRecord {
+            id: record.id,
+            tagged: record.tagged,
+            rating: record.rating,
+            label: record.label,
+            ..landed
+        };
+        Some((record.id, record.path.clone()))
+    }
 }
 
 pub(super) fn unculled_record(index: usize, item: &Item) -> ImageRecord {
@@ -137,4 +175,12 @@ pub(super) fn unculled_record(index: usize, item: &Item) -> ImageRecord {
         synthetic_capture_facts(*number).apply_to(&mut record);
     }
     record
+}
+
+fn unculled_records(items: &[Item]) -> Vec<ImageRecord> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| unculled_record(index, item))
+        .collect()
 }

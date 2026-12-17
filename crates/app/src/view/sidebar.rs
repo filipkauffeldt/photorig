@@ -139,7 +139,7 @@ fn folder_section(state: &State) -> Vec<El> {
         })
         .build(kit())
         .key("open-folder");
-    let sample_folder = state.photos.shows_sample_content.then(|| {
+    let sample_folder = state.photos.shows_sample_content().then(|| {
         let current = navigation_row(
             &icons::FOLDER,
             &state.folder.name,
@@ -383,7 +383,7 @@ fn camera_section(state: &State) -> Vec<El> {
     if !state.settings.general.show_cameras_in_sidebar {
         return Vec::new();
     }
-    let cameras = &state.photos.counts.by_camera;
+    let cameras = &state.photos.counts().by_camera;
     if cameras.is_empty() {
         return Vec::new();
     }
@@ -413,7 +413,7 @@ fn saved_filter_section(state: &State) -> Vec<El> {
     }
     let rows = (state.settings.saved_filters.iter().enumerate()).map(|(position, saved)| {
         let chosen = saved.matches_active(&state.filter);
-        let count = (state.photos.counts.by_saved_filter.get(position))
+        let count = (state.photos.counts().by_saved_filter.get(position))
             .copied()
             .unwrap_or_default();
         let entry = navigation_row(&glyphs::FILTER, &saved.name, Some(photo_count(count)))

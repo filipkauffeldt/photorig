@@ -524,7 +524,7 @@ fn refuse_an_upload(
     trust_problem: TrustProblem,
 ) {
     app.runtime.update(|state, _| {
-        let source = state.photos.records[0].path.clone();
+        let source = state.photos.records()[0].path.clone();
         state.upload_presets.presets = vec![DestinationPreset {
             id: "agency-id".into(),
             name: "agency".into(),

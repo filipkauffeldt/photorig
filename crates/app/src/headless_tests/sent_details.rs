@@ -21,7 +21,7 @@ fn minute(seconds: i64) -> String {
 
 fn record_send(app: &mut Harness, index: usize, outcome: KeptMark, seconds: i64, place: &str) {
     app.runtime.update(|state, _| {
-        let photo = state.photos.records[index].path.clone();
+        let photo = state.photos.records()[index].path.clone();
         let attempt = SendAttempt {
             outcome,
             details: Some(SendDetails {

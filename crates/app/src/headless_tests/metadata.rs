@@ -214,7 +214,7 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
     app.key_with(Key::Text("0".into()), alt());
     app.key_with(Key::Text("4".into()), alt());
 
-    assert_eq!(app.state().photos.records[0].rating, Rating(4));
+    assert_eq!(app.state().photos.records()[0].rating, Rating(4));
     assert_eq!(app.state().focused_field(), Some(Field::Description));
     let after = app
         .state()
@@ -225,7 +225,7 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
         .clone();
     assert_eq!(after, typed);
     app.type_text("5");
-    assert_eq!(app.state().photos.records[0].rating, Rating(4));
+    assert_eq!(app.state().photos.records()[0].rating, Rating(4));
     let with_five = app
         .state()
         .inspector
@@ -237,7 +237,7 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
 }
 
 pub(super) fn set_headline_and_city(app: &mut Harness, index: usize, headline: &str, city: &str) {
-    let photo = app.state().photos.records[index].id;
+    let photo = app.state().photos.records()[index].id;
     let (headline, city) = (headline.to_owned(), city.to_owned());
     app.runtime.update(move |state, _| {
         let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
@@ -248,7 +248,7 @@ pub(super) fn set_headline_and_city(app: &mut Harness, index: usize, headline: &
 }
 
 pub(super) fn fields_of(app: &Harness, index: usize) -> photorig_core::MetadataFields {
-    let photo = app.state().photos.records[index].id;
+    let photo = app.state().photos.records()[index].id;
     app.state().metadata.fields(photo).unwrap().clone()
 }
 
@@ -411,8 +411,8 @@ fn two_photos_one_already_captioned(app: &mut Harness) {
     set_headline_and_city(app, 1, "Warm-up", "Bonn");
     app.click("c0");
     let (blank, captioned) = (
-        app.state().photos.records[0].id,
-        app.state().photos.records[1].id,
+        app.state().photos.records()[0].id,
+        app.state().photos.records()[1].id,
     );
     app.runtime.update(move |state, _| {
         let fields = state.metadata.unsaved_fields_mut(blank).unwrap();
@@ -430,7 +430,7 @@ fn assert_every_field_was_applied_in_its_own_mode(app: &Harness) {
     assert_eq!(blank.headline.as_deref(), Some("Cup final"));
     assert_eq!(captioned.headline.as_deref(), Some("Cup final"));
     assert_eq!(captioned.keywords, ["training", "football"]);
-    assert!((0..2).all(|index| app.state().photos.records[index].rating.0 == 4));
+    assert!((0..2).all(|index| app.state().photos.records()[index].rating.0 == 4));
 }
 
 #[test]
@@ -764,12 +764,12 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
 
     assert_eq!(app.selected().len(), 2);
     for index in app.selected() {
-        let record = &app.state().photos.records[index];
+        let record = &app.state().photos.records()[index];
         assert_eq!(record.rating, photorig_core::Rating(4));
         assert_eq!(record.label, Some(photorig_core::ColorLabel::Red));
         assert!(!record.tagged);
     }
-    let applied = app.state().photos.records[app.selected()[0]].path.clone();
+    let applied = app.state().photos.records()[app.selected()[0]].path.clone();
     let name = applied.file_name().unwrap().to_string_lossy().into_owned();
     let on_disk = saved_on_disk(&mut app, &folder, &name);
     assert!(
@@ -784,7 +784,7 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
     app.click_text("Undo");
 
     for index in app.selected() {
-        let record = &app.state().photos.records[index];
+        let record = &app.state().photos.records()[index];
         assert_eq!(
             (record.rating, record.label),
             (photorig_core::Rating(0), None)

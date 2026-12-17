@@ -275,7 +275,7 @@ fn keys_do_not_reach_the_photos_behind_the_switcher() {
     app.type_text("t");
 
     assert!(app.switcher_is_open());
-    assert!(!app.state().photos.records[0].tagged);
+    assert!(!app.state().photos.records()[0].tagged);
 }
 
 #[test]

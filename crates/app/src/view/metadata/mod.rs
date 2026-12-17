@@ -58,7 +58,7 @@ fn scrolling_panel(state: &State) -> El {
         .pt(space::S)
         .pb(space::XL)
         .gap(space::XXL);
-    if state.photos.records.is_empty() {
+    if state.photos.records().is_empty() {
         return sidebar;
     }
     if state.has_too_many_selected_to_summarize() {

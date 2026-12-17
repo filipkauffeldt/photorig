@@ -61,7 +61,7 @@ fn single_view_at_scale(window: (f32, f32), scale: f32) -> Harness {
 
 fn mark_everything(app: &mut Harness, rating: u8) {
     app.runtime.update(|state, transaction| {
-        for record in &mut state.photos.records {
+        for record in state.photos.stage_records() {
             record.rating = Rating(rating);
             record.label = Some(ColorLabel::Red);
             record.tagged = true;

@@ -64,7 +64,7 @@ impl Mark {
     }
 }
 
-fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark: Mark) {
+pub(super) fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark: Mark) {
     let all_tagged = targets.iter().all(|&index| records[index].tagged);
     let all_share_label = |label| {
         targets
@@ -109,8 +109,8 @@ impl State {
         let tags_photos = matches!(mark, Mark::ToggleTag | Mark::Tag)
             && targets
                 .iter()
-                .any(|&index| !self.photos.records[index].tagged);
-        apply_to_each(&mut self.photos.records, &targets, mark);
+                .any(|&index| !self.photos.records()[index].tagged);
+        self.photos.mark(&targets, mark);
         self.save_marks_of(&targets);
         self.refresh_counts();
         if tags_photos {

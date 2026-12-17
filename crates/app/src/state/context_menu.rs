@@ -25,7 +25,7 @@ impl State {
         press: PointerPress,
         transaction: &mut Tx,
     ) {
-        if self.photos.placeholders.contains(index) {
+        if self.photos.placeholders().contains(index) {
             return;
         }
         transaction.instant();

@@ -134,8 +134,7 @@ impl State {
 
     pub(super) fn show_known_fields(&mut self, known: &mut KnownReadings) {
         for (index, reading) in known.readings_mut() {
-            let (Some(record), Some(fields)) =
-                (self.photos.records.get(index), reading.fields.take())
+            let (Some(record), Some(fields)) = (self.photos.record(index), reading.fields.take())
             else {
                 continue;
             };
@@ -144,12 +143,8 @@ impl State {
     }
 
     fn move_readings_out_of_the_records(&mut self) -> HashMap<PathBuf, PhotosByFileName> {
-        let records = std::mem::take(&mut self.photos.records);
         let mut photos_by_folder: HashMap<PathBuf, PhotosByFileName> = HashMap::new();
-        for (index, record) in records.into_iter().enumerate() {
-            if self.photos.placeholders.contains(index) {
-                continue;
-            }
+        for (record, orientation, crop) in self.photos.take_listed() {
             let (Some(folder), Some(file_name)) = (record.path.parent(), record.path.file_name())
             else {
                 continue;
@@ -161,10 +156,10 @@ impl State {
                     rating: record.rating,
                     label: record.label,
                     tagged: record.tagged,
-                    orientation: self.photos.orientations.get(&index).copied(),
+                    orientation,
                 },
                 fields: self.metadata.take_searchable_fields(record.id),
-                crop: self.photos.crops.get(&record.id).copied(),
+                crop,
                 facts: CaptureFacts::taken_from(record),
             };
             (photos_by_folder.entry(folder).or_default()).insert(file_name, Box::new(reading));

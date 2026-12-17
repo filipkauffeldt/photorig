@@ -17,7 +17,7 @@ fn photo_in(folder: &TempDir, name: &str) -> PathBuf {
 }
 
 fn index_of(app: &Harness, photo: &Path) -> usize {
-    (app.state().photos.records.iter())
+    (app.state().photos.records().iter())
         .position(|record| record.path == photo)
         .unwrap_or_else(|| panic!("{} is not shown", photo.display()))
 }

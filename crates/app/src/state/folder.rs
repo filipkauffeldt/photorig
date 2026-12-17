@@ -8,7 +8,7 @@ use rune::{Mods, Tx};
 use super::folder_nesting::nested_under_open_ancestors;
 use super::order::FolderRanks;
 use super::session_readings::KnownReadings;
-use super::{Filter, Nesting, Overlay, Placeholders, State, ViewMode};
+use super::{Filter, Nesting, Overlay, State, ViewMode};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, plain_folder, same_folder};
 use crate::library::{self, Item};
@@ -249,7 +249,7 @@ impl State {
         match (self.folder.is_several(), self.folder.holds(&row.path)) {
             (_, false) => row.photo_count,
             (false, true) => Some(self.photos.photo_count()),
-            (true, true) => Some(self.photos.counts.photos_in_folder(&row.path)),
+            (true, true) => Some(self.photos.counts().photos_in_folder(&row.path)),
         }
     }
 
@@ -260,7 +260,7 @@ impl State {
             return ranks;
         }
         (self.ingest.record_of_arrival.iter())
-            .filter(|(_, index)| self.photos.placeholders.contains(**index))
+            .filter(|(_, index)| self.photos.placeholders().contains(**index))
             .filter_map(|(&key, &index)| Some((index, self.ingest.arrivals.get(key)?)))
             .fold(ranks, |ranks, (index, arrival)| {
                 ranks.with_arrival_in(index, &arrival.destination)
@@ -388,7 +388,7 @@ impl State {
     }
 
     pub(crate) fn library_is_empty(&self) -> bool {
-        self.folder.members.is_empty() && !self.photos.shows_sample_content
+        self.folder.members.is_empty() && !self.photos.shows_sample_content()
     }
 
     pub(crate) fn close_open_folder(&mut self, transaction: &mut Tx) {
@@ -398,7 +398,7 @@ impl State {
         }
         match self.folder.members.is_empty() {
             false => self.close_folders(&self.folder.members.clone(), transaction),
-            true if self.photos.shows_sample_content => {
+            true if self.photos.shows_sample_content() => {
                 let successors = self.views_to_open_after_closing(&[]);
                 self.open_the_first_still_listed(&successors, transaction);
             }
@@ -577,7 +577,7 @@ impl State {
     }
 
     fn forget_upload_marks_of_photos_gone_from_the_open_folders(&mut self) {
-        let listed: HashSet<&Path> = (self.photos.records.iter())
+        let listed: HashSet<&Path> = (self.photos.records().iter())
             .map(|record| record.path.as_path())
             .collect();
         for folder in &self.folder.members {
@@ -586,7 +586,7 @@ impl State {
     }
 
     fn read_metadata_of_the_new_photos(&mut self, known: &mut KnownReadings) {
-        let photos_to_scan = (self.photos.records.iter().enumerate())
+        let photos_to_scan = (self.photos.records().iter().enumerate())
             .filter(|(index, _)| !known.knows(*index))
             .map(|(_, record)| (record.id, record.path.clone()))
             .collect();
@@ -603,7 +603,7 @@ impl State {
         let facts_to_read: Vec<usize> = (indices_of_files(items).into_iter())
             .filter(|&index| !known.knows(index))
             .collect();
-        self.photos.facts_awaited = facts_to_read.len();
+        let facts_awaited = facts_to_read.len();
         let loader = Loader::reading_facts_of(
             items.clone(),
             self.loader.decodes_inline(),
@@ -617,20 +617,16 @@ impl State {
         self.pending_view = None;
         self.refresh.cancel();
         self.away_check.cancel();
-        self.photos.records = super::photos::unculled_records(items);
+        self.photos.replace_with(items, facts_awaited);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
-        self.photos.orientations.clear();
-        self.photos.crops.clear();
         self.compare_panes.clear();
-        self.photos.placeholders = Placeholders::default();
         self.ingest.unbind_arrivals();
-        self.photos.shows_sample_content = false;
         self.view_mode = ViewMode::Grid;
         self.filter = Filter::default();
         self.search = Default::default();
         self.grid.scroll_offset.set(0.0);
-        self.grid.visible_positions = self.same_span_from_the_top(self.photos.records.len());
+        self.grid.visible_positions = self.same_span_from_the_top(self.photos.image_count());
         self.photos.show_known_facts_and_marks(known);
         self.start_at_first_photo();
     }
@@ -644,8 +640,9 @@ mod tests {
     fn state_between_its_two_reveals(facts_awaited: usize, marks_loaded: bool) -> State {
         let mut state = five_column_state(3);
         state.open_folder_row_reveal = SidebarRowReveal::AgainOnceEveryCaptureFactIsRead;
-        state.photos.facts_awaited = facts_awaited;
-        state.photos.marks_loaded = marks_loaded;
+        state
+            .photos
+            .stage_awaited_readings(facts_awaited, marks_loaded);
         state
     }
 

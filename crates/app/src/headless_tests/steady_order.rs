@@ -145,7 +145,7 @@ fn returning_to_a_folder_sorted_by_rating_shows_its_settled_order_from_the_first
     app.wait_until("marks from disk", |state| {
         state
             .photos
-            .records
+            .records()
             .iter()
             .any(|record| record.rating.0 > 0)
     });

@@ -44,7 +44,7 @@ impl Harness {
         let started = Instant::now();
         let (mut harness, first_frame) = Self::open(options)?;
         let to_first_frame = milliseconds(started.elapsed());
-        if harness.state().photos.records.is_empty() {
+        if harness.state().photos.records().is_empty() {
             return Err(AppError::NothingToBenchmark);
         }
         harness.render_frame()?;
@@ -118,7 +118,7 @@ impl Harness {
         let visible_count = visible.len().max(1);
         let blank = visible
             .filter_map(|position| state.order.grid().get(position).copied())
-            .filter(|&index| !state.photos.placeholders.contains(index))
+            .filter(|&index| !state.photos.placeholders().contains(index))
             .filter(|&index| {
                 state
                     .thumbnails

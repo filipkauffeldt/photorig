@@ -15,7 +15,7 @@ impl State {
     }
 
     fn file_name_sample(&self) -> String {
-        match self.photos.records.get(self.cursor) {
+        match self.photos.record(self.cursor) {
             Some(record) => library::file_name(&record.path),
             None => PLACEHOLDER_FILE_NAME.to_owned(),
         }

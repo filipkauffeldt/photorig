@@ -2,11 +2,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use photorig_core::{ImageId, Orientation};
+use photorig_meta::Crop;
 
 use super::Photos;
-use crate::facts::read_capture_facts;
-use crate::metadata::Marks;
-use crate::state::rotation::{self, QuarterTurns};
+use crate::facts::{CaptureFacts, read_capture_facts};
+use crate::metadata::{EditedPhotos, Marks};
+use crate::state::marking::{self, Mark};
+use crate::state::rotation::{self, QuarterTurns, Turn};
 
 impl Photos {
     pub(crate) fn turns_of(&self, index: usize) -> QuarterTurns {
@@ -26,13 +28,9 @@ impl Photos {
         wanted.or(stored).unwrap_or_default()
     }
 
-    pub(in crate::state) fn read_camera_orientation_if_unknown(&mut self, index: usize) {
-        let Some(record) = self.records.get_mut(index) else {
-            return;
-        };
-        if record.capture_time.is_none() {
-            record.orientation = read_capture_facts(&record.path).orientation;
-        }
+    pub(crate) fn crop_of(&self, index: usize) -> Option<Crop> {
+        let record = self.records.get(index)?;
+        self.crops.get(&record.id).copied()
     }
 
     pub(in crate::state) fn marks_shown_of(&self, index: usize) -> Option<Marks> {
@@ -52,6 +50,47 @@ impl Photos {
             .collect()
     }
 
+    pub(in crate::state) fn mark(&mut self, targets: &[usize], mark: Mark) {
+        marking::apply_to_each(&mut self.records, targets, mark);
+        self.counts_stale = true;
+    }
+
+    pub(in crate::state) fn rotate(&mut self, index: usize, turn: Turn) {
+        let turned = rotation::turned(self.orientation_of(index), turn);
+        self.orientations.insert(index, turned);
+    }
+
+    pub(in crate::state) fn adopt_orientation(
+        &mut self,
+        index: usize,
+        orientation: Option<Orientation>,
+    ) {
+        match orientation {
+            Some(orientation) => self.orientations.insert(index, orientation),
+            None => self.orientations.remove(&index),
+        };
+    }
+
+    pub(in crate::state) fn read_camera_orientation_if_unknown(&mut self, index: usize) {
+        let Some(record) = self.records.get_mut(index) else {
+            return;
+        };
+        if record.capture_time.is_none() {
+            record.orientation = read_capture_facts(&record.path).orientation;
+        }
+    }
+
+    pub(in crate::state) fn adopt_marks_of_open_photos(&mut self, metadata: &EditedPhotos) {
+        for record in &mut self.records {
+            if let Some(marks) = metadata.marks(record.id) {
+                record.rating = marks.rating;
+                record.label = marks.label;
+                record.tagged = marks.tagged;
+            }
+        }
+        self.counts_stale = true;
+    }
+
     pub(in crate::state) fn show_marks_read_from_disk(&mut self, photo: ImageId, marks: Marks) {
         let at_its_ingest_position = self.records.get_mut(photo.0 as usize);
         let Some(record) = at_its_ingest_position.filter(|record| record.id == photo) else {
@@ -69,5 +108,32 @@ impl Photos {
             record.tagged = marks.tagged;
             self.counts_stale = true;
         }
+    }
+
+    pub(in crate::state) fn show_crop_read_from_disk(&mut self, photo: ImageId, crop: Crop) {
+        self.crops.insert(photo, crop);
+    }
+
+    pub(in crate::state) fn show_reread(
+        &mut self,
+        index: usize,
+        facts: CaptureFacts,
+        marks: Marks,
+        crop: Option<Crop>,
+    ) -> Option<ImageId> {
+        let record = self.records.get_mut(index)?;
+        facts.apply_to(record);
+        record.rating = marks.rating;
+        record.label = marks.label;
+        record.tagged = marks.tagged;
+        let photo = record.id;
+        self.counts_stale = true;
+        if let Some(orientation) = marks.orientation {
+            self.orientations.insert(index, orientation);
+        }
+        if let Some(crop) = crop {
+            self.crops.insert(photo, crop);
+        }
+        Some(photo)
     }
 }

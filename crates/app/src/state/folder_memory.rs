@@ -153,12 +153,7 @@ impl State {
     }
 
     fn view_as_shown(&self, folders: ViewedFolders) -> RememberedView {
-        let path_of = |index: usize| {
-            self.photos
-                .records
-                .get(index)
-                .map(|record| record.path.clone())
-        };
+        let path_of = |index: usize| self.photos.record(index).map(|record| record.path.clone());
         let unsettled = self.pending_view.as_ref();
         RememberedView {
             folders,
@@ -184,7 +179,7 @@ impl State {
 
     fn place_to_remember(&self) -> Option<RememberedPlace> {
         let place = self.place_to_keep_in_grid()?;
-        let record = self.photos.records.get(place.index)?;
+        let record = self.photos.record(place.index)?;
         Some(RememberedPlace {
             photo: record.path.clone(),
             screen_y: place.screen_y,
