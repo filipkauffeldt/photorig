@@ -97,7 +97,7 @@ fn multi_line_input(state: &State, field: Field) -> El {
         )
         .on_change(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.field_typed(field);
+            state.field_typed(field, transaction.input_cause());
         })
         .on_focus_change(move |state: &mut State, focused, _: &mut Tx| {
             state.field_focus_changed(field, focused);
@@ -129,7 +129,7 @@ pub(super) fn single_line_input(state: &State, field: Field) -> El {
         )
         .on_change(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.field_typed(field);
+            state.field_typed(field, transaction.input_cause());
         })
         .on_focus_change(move |state: &mut State, focused, _: &mut Tx| {
             state.field_focus_changed(field, focused);

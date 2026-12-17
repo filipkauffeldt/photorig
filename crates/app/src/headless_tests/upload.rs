@@ -599,6 +599,25 @@ fn the_export_dialog_resizes_nothing_until_its_resize_switch_is_turned_on() {
 }
 
 #[test]
+fn closing_the_export_dialog_while_typing_the_size_drops_what_was_typed() {
+    let mut app = synthetic(5);
+    app.key_with(Key::Command('e'), shift_command());
+    app.click("export-resize-toggle");
+    let untouched = app.state().export_dialog().unwrap().resize.pixels();
+    app.click("export-resize");
+    app.type_text("12");
+
+    app.click("close-export");
+    app.key_with(Key::Command('e'), shift_command());
+    app.click("export-resize-toggle");
+
+    assert_eq!(
+        app.state().export_dialog().unwrap().resize.pixels(),
+        untouched
+    );
+}
+
+#[test]
 fn a_reopened_export_dialog_starts_from_nothing_chosen() {
     let folder = two_photo_library();
     let mut app = open(&folder);

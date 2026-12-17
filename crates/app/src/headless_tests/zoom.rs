@@ -13,7 +13,7 @@ const SHORT_EDGE: u32 = 2000;
 const ASPECT: f32 = LONG_EDGE as f32 / SHORT_EDGE as f32;
 const PORTRAIT_PHOTO: usize = 3;
 const PHOTOS: usize = 6;
-const ONE_NOTCH_IN: f32 = 0.2;
+const ONE_NOTCH_IN: f32 = 1.0;
 const SCREEN_WIDTH: u32 = 2560;
 const WIDER_THAN_THE_LARGEST_TEXTURE: u32 = 8256;
 
@@ -146,9 +146,14 @@ pub(super) fn assert_within_a_pixel((x, y): (f32, f32), (wanted_x, wanted_y): (f
     );
 }
 
-fn ctrl_wheel(app: &mut Harness, (x, y): (f32, f32), delta: f32) {
-    app.runtime
-        .magnify_event(MagnifyEvent::new(delta).at(x, y).wheel(true));
+fn ctrl_wheel(app: &mut Harness, (x, y): (f32, f32), ticks: f32) {
+    let delta = 1.2_f32.powf(ticks) - 1.0;
+    app.runtime.magnify_event(
+        MagnifyEvent::new(delta)
+            .at(x, y)
+            .wheel(true)
+            .ticks(Some(ticks)),
+    );
     app.settle();
 }
 
@@ -218,7 +223,7 @@ fn ctrl_wheel_from_fit_zooms_in_around_the_pointed_spot() {
     let fitted = fitted_picture_rect(&app);
     let pointed = fraction_at(fitted, pointer);
 
-    ctrl_wheel(&mut app, pointer, 4.0);
+    ctrl_wheel(&mut app, pointer, 9.0);
 
     assert!(zoom_level(&app).is_some());
     assert!(zoomed_rect(&app)[2] > fitted[2] * 4.9);
@@ -279,7 +284,7 @@ fn continuous_zoom_stops_at_four_hundred_percent() {
 fn zooming_out_past_fit_returns_to_fit() {
     let mut app = single_view_of_decoded_photos();
     let pointer = off_middle(&app);
-    ctrl_wheel(&mut app, pointer, 2.0);
+    ctrl_wheel(&mut app, pointer, 6.0);
 
     pinch(&mut app, pointer, -0.9);
 

@@ -12,8 +12,8 @@ use crate::state::{GridLayout, GridLine, Placeholder, PointerPosition, State, gr
 use crate::theme::{colors, kit, size, space, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
-const CTRL_WHEEL_NOTCH_FACTOR: f32 = 1.2;
-const NOTCH_TOLERANCE: f32 = 0.001;
+const NOTCHES_ACROSS_THE_WHOLE_SIZE_RANGE: u32 =
+    (ThumbnailsPerRow::MOST - ThumbnailsPerRow::FEWEST) as u32;
 
 pub(super) fn thumbnail_grid(state: &State) -> El {
     if state.library_is_empty() {
@@ -58,7 +58,7 @@ fn scale_on_command_wheel(state: &mut State, wheel: WheelEvent, transaction: &mu
 
 fn scale_on_pinch(state: &mut State, pinch: MagnifyEvent, transaction: &mut Tx) -> bool {
     let current = state.settings.general.thumbnails_per_row;
-    let per_row = match whole_wheel_notches(&pinch) {
+    let per_row = match whole_notches(&pinch) {
         Some(notches) => stepped_by_notches(current, notches),
         None => ThumbnailsPerRow::new(current.count() / (1.0 + pinch.delta).max(0.1)),
     };
@@ -66,18 +66,18 @@ fn scale_on_pinch(state: &mut State, pinch: MagnifyEvent, transaction: &mut Tx) 
     true
 }
 
-fn whole_wheel_notches(pinch: &MagnifyEvent) -> Option<i32> {
-    if !pinch.wheel {
-        return None;
-    }
-    let notches = (1.0 + pinch.delta).max(f32::MIN_POSITIVE).ln() / CTRL_WHEEL_NOTCH_FACTOR.ln();
-    let whole = notches.round();
-    let is_whole = whole != 0.0 && (notches - whole).abs() < NOTCH_TOLERANCE;
-    is_whole.then_some(whole as i32)
+fn whole_notches(pinch: &MagnifyEvent) -> Option<i32> {
+    pinch
+        .ticks
+        .filter(|ticks| ticks.is_finite() && *ticks != 0.0 && ticks.fract() == 0.0)
+        .map(|ticks| ticks as i32)
 }
 
 fn stepped_by_notches(current: ThumbnailsPerRow, notches: i32) -> ThumbnailsPerRow {
-    (0..notches.unsigned_abs()).fold(current, |per_row, _| match notches > 0 {
+    let steps = notches
+        .unsigned_abs()
+        .min(NOTCHES_ACROSS_THE_WHOLE_SIZE_RANGE);
+    (0..steps).fold(current, |per_row, _| match notches > 0 {
         true => per_row.one_fewer(),
         false => per_row.one_more(),
     })
@@ -116,7 +116,6 @@ fn empty_grid() -> El {
         .child(text("No images").font(type_::CRUMB).color(colors().muted))
 }
 
-// Rune virtualizes rows, not a 2D grid, so one row of cells is the virtual unit.
 fn virtual_rows_of_cells(state: &State) -> El {
     let layout = state.grid_layout();
     let lines = state.grid_lines();
