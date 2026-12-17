@@ -270,7 +270,7 @@ fn file_types_choice(state: &State) -> El {
             state.set_ingest_file_types(file_types);
         }
     };
-    segment_stops(control, "ingest-file-types", &labels, pick)
+    segment_stops(control, "ingest-file-types", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("ingest-file-types")
 }
@@ -289,7 +289,7 @@ fn locks_choice(state: &State) -> El {
             state.set_ingest_locks(locks);
         }
     };
-    segment_stops(control, "ingest-locks", &labels, pick)
+    segment_stops(control, "ingest-locks", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("ingest-locks")
 }

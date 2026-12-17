@@ -297,7 +297,8 @@ fn sent_choice(state: &State) -> El {
         .position(|&candidate| candidate == current);
     let labels = SentFilter::ALL.map(SentFilter::name);
     let control = SegmentedControl::new(&labels, selected).label("Sent").fit();
-    segment_stops(control, "saved-filter-sent", &labels, pick_sent).build(theme::segmented_kit())
+    segment_stops(control, "saved-filter-sent", labels.len(), pick_sent)
+        .build(theme::segmented_kit())
 }
 
 fn pick_sent(state: &mut State, picked: usize, transaction: &mut Tx) {

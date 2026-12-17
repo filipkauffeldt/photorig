@@ -83,7 +83,7 @@ fn pair_file_choice(state: &State) -> El {
     let control = SegmentedControl::new(&labels, selected)
         .label("File to send")
         .fit();
-    segment_stops(control, "editor-pair-file", &labels, pick_pair_file)
+    segment_stops(control, "editor-pair-file", labels.len(), pick_pair_file)
         .build(theme::segmented_kit())
 }
 

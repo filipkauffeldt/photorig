@@ -43,37 +43,16 @@ where
 pub(crate) fn segment_stops<Pick>(
     control: SegmentedControl,
     key: &str,
-    labels: &[&str],
+    segment_count: usize,
     pick: Pick,
 ) -> SegmentedControl
 where
     Pick: Fn(&mut State, usize, &mut Tx) + Clone + 'static,
 {
-    let control = control.on_pick(pick.clone());
-    labels
-        .iter()
-        .enumerate()
-        .fold(control, |control, (segment, label)| {
-            let stop = segment_stop(key, segment, label, pick.clone());
-            control.trailing(segment, stop)
-        })
-}
-
-fn segment_stop<Pick>(key: &str, segment: usize, label: &str, pick: Pick) -> El
-where
-    Pick: Fn(&mut State, usize, &mut Tx) + 'static,
-{
-    ringed(el())
-        .key(format!("{key}-segment{segment}"))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(size::SEGMENTED_RADIUS - size::SEGMENT_INSET)
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .keyboard_focus_only()
-        .on_press(move |state: &mut State, transaction: &mut Tx| {
-            pick(state, segment, transaction);
-        })
+    let manual = control.on_pick(pick).no_focus_follows();
+    (0..segment_count).fold(manual, |control, segment| {
+        control.segment_key(segment, format!("{key}-segment{segment}"))
+    })
 }
 
 fn is_plain_enter(event: &KeyEvent) -> bool {

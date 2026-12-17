@@ -53,7 +53,7 @@ fn kind_choice(choice: &WatermarkChoice, slot: DraftSlot) -> El {
             state.send_draft_mut(slot).watermark.kind = kind;
         }
     };
-    segment_stops(control, "send-watermark-kind", &labels, pick)
+    segment_stops(control, "send-watermark-kind", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("send-watermark-kind")
 }

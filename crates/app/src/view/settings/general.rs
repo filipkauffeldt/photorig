@@ -91,7 +91,7 @@ fn sort_choice(state: &State) -> El {
     let control = SegmentedControl::new(&names, selected)
         .label("Sort")
         .width(None);
-    segment_stops(control, "sort-choice", &names, pick_sort).build(theme::segmented_kit())
+    segment_stops(control, "sort-choice", names.len(), pick_sort).build(theme::segmented_kit())
 }
 
 fn pick_sort(state: &mut State, picked: usize, transaction: &mut Tx) {

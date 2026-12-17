@@ -64,7 +64,7 @@ fn kind_choice(position: usize, kind: RuleKind) -> El {
             state.choose_caption_start_kind(position, kind);
         }
     };
-    let control = segment_stops(control, &key, &labels, pick).build(theme::segmented_kit());
+    let control = segment_stops(control, &key, labels.len(), pick).build(theme::segmented_kit());
     el().key(key).child(control)
 }
 

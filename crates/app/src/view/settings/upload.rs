@@ -247,7 +247,8 @@ fn protocol_choice(state: &State) -> El {
     let control = SegmentedControl::new(&labels, selected)
         .label("Protocol")
         .fit();
-    segment_stops(control, "preset-protocol", &labels, pick_protocol).build(theme::segmented_kit())
+    segment_stops(control, "preset-protocol", labels.len(), pick_protocol)
+        .build(theme::segmented_kit())
 }
 
 fn pick_protocol(state: &mut State, picked: usize, transaction: &mut Tx) {

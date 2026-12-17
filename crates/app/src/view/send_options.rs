@@ -56,7 +56,7 @@ pub(super) fn if_exists_row(state: &State, slot: DraftSlot) -> El {
             state.send_draft_mut(slot).if_exists = choice;
         }
     };
-    let control = segment_stops(control, "send-if-exists", &labels, pick)
+    let control = segment_stops(control, "send-if-exists", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("send-if-exists");
     labelled_row("If it exists", control)
@@ -121,7 +121,7 @@ fn transmit_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             state.send_draft_mut(slot).transmit = choice;
         }
     };
-    segment_stops(control, "send-transmit", &labels, pick)
+    segment_stops(control, "send-transmit", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("send-transmit")
 }
@@ -140,7 +140,7 @@ fn paired_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             state.send_draft_mut(slot).paired_files = choice;
         }
     };
-    segment_stops(control, "send-paired", &labels, pick)
+    segment_stops(control, "send-paired", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("send-paired")
 }
