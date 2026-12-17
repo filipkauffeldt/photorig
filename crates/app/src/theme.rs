@@ -4,8 +4,8 @@ use photorig_core::ColorLabel;
 use rune::color::hex;
 use rune::{Color, HelpLook, TextStyle};
 use rune_kit::{
-    BySize, CheckboxColors, FieldMetrics, KeybindMetrics, Kit, SegmentedMetrics, SwitchLook,
-    SwitchMetrics, TextAreaMetrics,
+    BySize, CheckboxColors, FieldMetrics, KeybindMetrics, Kit, ProgressMetrics, SegmentedMetrics,
+    SwitchLook, SwitchMetrics, TextAreaMetrics,
 };
 
 pub(crate) use rune_theme_opencode::{FAMILIES, FONTS};
@@ -62,7 +62,17 @@ fn monochrome_opencode_kit() -> Kit {
     use_white_as_accent(&mut kit);
     shape_keycaps(&mut kit);
     shape_segmented_control(&mut kit);
+    flatten_progress_bars(&mut kit);
     kit
+}
+
+fn flatten_progress_bars(kit: &mut Kit) {
+    kit.metrics.progress = Some(ProgressMetrics {
+        height: size::PROGRESS,
+        border_width: 0.0,
+        track_radius: 0.0,
+        fill_radius: 0.0,
+    });
 }
 
 fn paint_surfaces_and_ink(kit: &mut Kit) {

@@ -1,5 +1,5 @@
 use rune::{El, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{IconButton, IconButtonVariant};
+use rune_kit::{IconButton, IconButtonVariant, Progress};
 use rune_theme_opencode::icons;
 
 use super::problem::{details_button, problem_line};
@@ -135,12 +135,10 @@ fn speed_or_cancel(position: usize, card: &CardProgress) -> El {
 }
 
 pub(super) fn progress_line(fraction: f32) -> El {
-    row()
-        .w_full()
-        .h(size::PROGRESS)
-        .radius(size::PROGRESS / 2.0)
-        .fill(colors().line_strong)
-        .child(el().w_frac(fraction).h_full().fill(colors().text))
+    Progress::new(Some(fraction))
+        .color(colors().text)
+        .track_color(colors().line_strong)
+        .build(kit())
 }
 
 fn card_status(card: &CardProgress) -> El {
