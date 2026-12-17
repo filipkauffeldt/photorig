@@ -534,6 +534,24 @@ fn the_watermark_is_off_until_its_switch_is_turned_on_and_only_offered_for_jpeg(
 }
 
 #[test]
+fn arrows_move_along_a_segmented_choice_without_picking_it_and_space_picks_it() {
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state.upload_presets.presets =
+            vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
+    });
+    app.key_with(Key::Command('u'), alt_command());
+    let transmit = |app: &Harness| app.state().upload_dialog.options.to_options().transmit;
+    app.click("send-transmit-segment0");
+
+    app.press(Key::Right);
+    assert_eq!(transmit(&app), Transmit::Original);
+    app.type_text(" ");
+
+    assert_eq!(transmit(&app), Transmit::SavedAsJpeg);
+}
+
+#[test]
 fn sending_without_the_resize_switch_uploads_the_original_file_as_is() {
     let folder = two_photo_library();
     let mut app = open(&folder);

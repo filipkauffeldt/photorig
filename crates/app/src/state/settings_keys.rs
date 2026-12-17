@@ -11,7 +11,6 @@ pub(crate) const CLOSE_SETTINGS: &str = "close-settings";
 pub(crate) const SWITCHER_LIMIT_SLIDER: &str = "switcher-limit-slider";
 pub(crate) const SWITCHER_LIMIT_BOX: &str = "switcher-limit";
 const TYPING_ROLES: [&str; 2] = ["textbox", "spinbutton"];
-const KIT_SEGMENT: &str = "segment";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum SettingsKeys {
@@ -182,19 +181,7 @@ fn page_stops(elements: &[ElementInfo]) -> Vec<Stop> {
 }
 
 fn is_a_stop(element: &ElementInfo) -> bool {
-    element.focusable
-        && !element.exiting
-        && !element.inert
-        && !TYPING_ROLES.contains(&element.role)
-        && !is_a_kit_segment(element)
-}
-
-fn is_a_kit_segment(element: &ElementInfo) -> bool {
-    element
-        .key
-        .as_deref()
-        .and_then(|key| key.strip_prefix(KIT_SEGMENT))
-        .is_some_and(|index| index.parse::<usize>().is_ok())
+    element.focusable && !element.exiting && !element.inert && !TYPING_ROLES.contains(&element.role)
 }
 
 fn rect_of(elements: &[ElementInfo], key: &str) -> Option<[f32; 4]> {

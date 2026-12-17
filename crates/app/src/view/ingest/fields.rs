@@ -12,7 +12,7 @@ use crate::settings::{IngestFileTypes, IngestLocks, NameKind};
 use crate::state::{IngestPath, State};
 use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
-use crate::view::stops::{ringed, segment_stops, switch_stop, typing_stop};
+use crate::view::stops::{segment_stops, switch_stop, typing_stop};
 
 const FILE_TYPES: [IngestFileTypes; 3] = [
     IngestFileTypes::Raw,
@@ -126,7 +126,7 @@ fn path_choice(
                 state.set_ingest_path(which, None);
             })
             .build(kit());
-        ringed(remove).key(format!("{key}-clear"))
+        remove.key(format!("{key}-clear"))
     });
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Neutral)
@@ -135,8 +135,8 @@ fn path_choice(
             transaction.instant();
             state.choose_ingest_path(which, transaction);
         })
-        .build(kit());
-    let browse = ringed(browse).key(format!("{key}-browse"));
+        .build(kit())
+        .key(format!("{key}-browse"));
     row()
         .grow(1.0)
         .min_w(0.0)
@@ -270,7 +270,7 @@ fn file_types_choice(state: &State) -> El {
             state.set_ingest_file_types(file_types);
         }
     };
-    segment_stops(control, "ingest-file-types", &labels, pick)
+    segment_stops(control, "ingest-file-types", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("ingest-file-types")
 }
@@ -289,7 +289,7 @@ fn locks_choice(state: &State) -> El {
             state.set_ingest_locks(locks);
         }
     };
-    segment_stops(control, "ingest-locks", &labels, pick)
+    segment_stops(control, "ingest-locks", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("ingest-locks")
 }

@@ -7,7 +7,7 @@ use crate::metadata::{CaptionPreview, CaptionStartRule, RuleKind};
 use crate::state::{ProblemSource, State};
 use crate::theme::{self, colors, kit, size, type_};
 use crate::view::problem::problem_line;
-use crate::view::stops::{ringed, segment_stops, typing_stop};
+use crate::view::stops::{segment_stops, typing_stop};
 
 const KINDS: [RuleKind; 2] = [RuleKind::Text, RuleKind::Pattern];
 
@@ -30,8 +30,8 @@ fn add_rule_button() -> El {
             transaction.instant();
             state.add_caption_start_rule();
         })
-        .build(kit());
-    let add = ringed(add).key("caption-start-add");
+        .build(kit())
+        .key("caption-start-add");
     row().grow(1.0).center_y().child(spacer()).child(add)
 }
 
@@ -43,8 +43,8 @@ fn rule_row(position: usize, kind: RuleKind, input: &TextEdit) -> El {
             transaction.instant();
             state.remove_caption_start_rule(position);
         })
-        .build(kit());
-    let remove = ringed(remove).key(format!("caption-rule-remove{position}"));
+        .build(kit())
+        .key(format!("caption-rule-remove{position}"));
     unlabelled_row()
         .child(kind_choice(position, kind))
         .child(value_field(position, input))
@@ -64,7 +64,7 @@ fn kind_choice(position: usize, kind: RuleKind) -> El {
             state.choose_caption_start_kind(position, kind);
         }
     };
-    let control = segment_stops(control, &key, &labels, pick).build(theme::segmented_kit());
+    let control = segment_stops(control, &key, labels.len(), pick).build(theme::segmented_kit());
     el().key(key).child(control)
 }
 

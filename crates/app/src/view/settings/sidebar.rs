@@ -166,8 +166,8 @@ fn saved_filters_header() -> El {
             state.start_new_saved_filter();
             transaction.scroll_into_view("saved-filter-editor");
         })
-        .build(kit());
-    let add = ringed(add).key("saved-filter-add");
+        .build(kit())
+        .key("saved-filter-add");
     row()
         .w(size::INFO_PREVIEW)
         .h(size::SETTINGS_ROW)
@@ -192,8 +192,8 @@ fn saved_filter_row(state: &State, position: usize, saved: &SavedFilter) -> El {
             state.start_editing_saved_filter(position);
             transaction.scroll_into_view("saved-filter-editor");
         })
-        .build(kit());
-    let edit = ringed(edit).key(format!("saved-filter-edit{position}"));
+        .build(kit())
+        .key(format!("saved-filter-edit{position}"));
     let remove = IconButton::new(&icons::CLOSE_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Remove filter")
@@ -201,8 +201,8 @@ fn saved_filter_row(state: &State, position: usize, saved: &SavedFilter) -> El {
             transaction.instant();
             state.remove_saved_filter(position);
         })
-        .build(kit());
-    let remove = ringed(remove).key(format!("saved-filter-remove{position}"));
+        .build(kit())
+        .key(format!("saved-filter-remove{position}"));
     let summary_ink = match editing_this {
         true => colors().text,
         false => colors().dim,
@@ -297,7 +297,8 @@ fn sent_choice(state: &State) -> El {
         .position(|&candidate| candidate == current);
     let labels = SentFilter::ALL.map(SentFilter::name);
     let control = SegmentedControl::new(&labels, selected).label("Sent").fit();
-    segment_stops(control, "saved-filter-sent", &labels, pick_sent).build(theme::segmented_kit())
+    segment_stops(control, "saved-filter-sent", labels.len(), pick_sent)
+        .build(theme::segmented_kit())
 }
 
 fn pick_sent(state: &mut State, picked: usize, transaction: &mut Tx) {
@@ -497,16 +498,16 @@ fn editor_buttons() -> El {
             transaction.instant();
             state.save_saved_filter_draft();
         })
-        .build(kit());
-    let save = ringed(save).key("saved-filter-save");
+        .build(kit())
+        .key("saved-filter-save");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_saved_filter_draft();
         })
-        .build(kit());
-    let cancel = ringed(cancel).key("saved-filter-cancel");
+        .build(kit())
+        .key("saved-filter-cancel");
     row()
         .w_full()
         .gap(space::M)

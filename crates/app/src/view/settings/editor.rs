@@ -5,7 +5,7 @@ use super::setting_row;
 use crate::settings::PairFile;
 use crate::state::State;
 use crate::theme::{self, kit, space};
-use crate::view::stops::{ringed, segment_stops, typing_stop};
+use crate::view::stops::{segment_stops, typing_stop};
 
 const PAIR_FILES: [PairFile; 2] = [PairFile::Raw, PairFile::Jpeg];
 
@@ -39,7 +39,7 @@ fn application_field(state: &State) -> El {
         .gap(space::M)
         .center_y()
         .child(typing_stop("editor-command", input).grow(1.0).min_w(0.0))
-        .child(ringed(browse).key("editor-browse"))
+        .child(browse.key("editor-browse"))
 }
 
 fn choose_application(transaction: &mut Tx) {
@@ -83,7 +83,7 @@ fn pair_file_choice(state: &State) -> El {
     let control = SegmentedControl::new(&labels, selected)
         .label("File to send")
         .fit();
-    segment_stops(control, "editor-pair-file", &labels, pick_pair_file)
+    segment_stops(control, "editor-pair-file", labels.len(), pick_pair_file)
         .build(theme::segmented_kit())
 }
 

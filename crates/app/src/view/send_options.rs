@@ -7,7 +7,7 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
-use super::stops::{ringed, segment_stops, switch_stop, typing_stop};
+use super::stops::{segment_stops, switch_stop, typing_stop};
 use super::watermark_control::watermark_rows;
 use crate::send::{LOWEST_JPEG_QUALITY, PairedFiles, SIZE_LIMIT_MEGABYTES, Transmit};
 use crate::state::{DraftSlot, SendOptionsDraft, State};
@@ -56,7 +56,7 @@ pub(super) fn if_exists_row(state: &State, slot: DraftSlot) -> El {
             state.send_draft_mut(slot).if_exists = choice;
         }
     };
-    let control = segment_stops(control, "send-if-exists", &labels, pick)
+    let control = segment_stops(control, "send-if-exists", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("send-if-exists");
     labelled_row("If it exists", control)
@@ -121,7 +121,7 @@ fn transmit_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             state.send_draft_mut(slot).transmit = choice;
         }
     };
-    segment_stops(control, "send-transmit", &labels, pick)
+    segment_stops(control, "send-transmit", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("send-transmit")
 }
@@ -140,7 +140,7 @@ fn paired_choice(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
             state.send_draft_mut(slot).paired_files = choice;
         }
     };
-    segment_stops(control, "send-paired", &labels, pick)
+    segment_stops(control, "send-paired", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("send-paired")
 }
@@ -269,8 +269,8 @@ pub(super) fn path_control(
             transaction.instant();
             choose(state, transaction);
         })
-        .build(kit());
-    let button = ringed(button).key(control.choose_key);
+        .build(kit())
+        .key(control.choose_key);
     let name = control.chosen.map(|name| {
         text(name)
             .grow(1.0)
@@ -288,7 +288,7 @@ pub(super) fn path_control(
                 clear(state);
             })
             .build(kit());
-        ringed(remove).key(control.clear_key)
+        remove.key(control.clear_key)
     });
     row()
         .grow(1.0)
@@ -353,7 +353,7 @@ fn copy_control(draft: &SendOptionsDraft, slot: DraftSlot) -> El {
                 state.choose_send_copy_folder(slot, transaction);
             })
             .build(kit());
-        ringed(choose).key("send-copy-choose")
+        choose.key("send-copy-choose")
     });
     row()
         .grow(1.0)

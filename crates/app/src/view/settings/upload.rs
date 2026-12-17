@@ -11,7 +11,7 @@ use crate::state::{ConnectionTest, DraftSlot, ProblemSource, State};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::problem::problem_line;
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
-use crate::view::stops::{ringed, segment_stops, switch_stop, typing_stop};
+use crate::view::stops::{segment_stops, switch_stop, typing_stop};
 
 const GROUP_LENGTH: usize = 4;
 const GROUPS_PER_ROW: usize = 8;
@@ -46,8 +46,8 @@ fn add_preset_button() -> El {
             transaction.instant();
             state.start_new_preset();
         })
-        .build(kit());
-    let add = ringed(add).key("preset-add");
+        .build(kit())
+        .key("preset-add");
     row().grow(1.0).center_y().child(spacer()).child(add)
 }
 
@@ -61,8 +61,8 @@ fn preset_row(state: &State, position: usize, preset: &DestinationPreset) -> El 
             transaction.instant();
             state.remove_preset(position);
         })
-        .build(kit());
-    let remove = ringed(remove).key(format!("preset-remove{position}"));
+        .build(kit())
+        .key(format!("preset-remove{position}"));
     let edit = IconButton::new(&icons::PENCIL_LINE)
         .variant(IconButtonVariant::Ghost)
         .label("Edit preset")
@@ -70,8 +70,8 @@ fn preset_row(state: &State, position: usize, preset: &DestinationPreset) -> El 
             transaction.instant();
             state.start_editing_preset(position);
         })
-        .build(kit());
-    let edit = ringed(edit).key(format!("preset-edit{position}"));
+        .build(kit())
+        .key(format!("preset-edit{position}"));
     let ink = match editing_this {
         true => colors().text,
         false => colors().dim,
@@ -247,7 +247,8 @@ fn protocol_choice(state: &State) -> El {
     let control = SegmentedControl::new(&labels, selected)
         .label("Protocol")
         .fit();
-    segment_stops(control, "preset-protocol", &labels, pick_protocol).build(theme::segmented_kit())
+    segment_stops(control, "preset-protocol", labels.len(), pick_protocol)
+        .build(theme::segmented_kit())
 }
 
 fn pick_protocol(state: &mut State, picked: usize, transaction: &mut Tx) {
@@ -313,8 +314,8 @@ fn test_row(state: &State) -> El {
                 state.test_preset_connection();
             }),
     }
-    .build(kit());
-    let test = ringed(test).key("preset-test");
+    .build(kit())
+    .key("preset-test");
     row()
         .w_full()
         .min_h(size::SETTINGS_ROW)
@@ -370,8 +371,8 @@ fn pinned_row(state: &State) -> Option<El> {
             transaction.instant();
             state.forget_pinned_certificate();
         })
-        .build(kit());
-    let forget = ringed(forget).key("preset-forget-pin");
+        .build(kit())
+        .key("preset-forget-pin");
     let pinned = row()
         .grow(1.0)
         .center_y()
@@ -445,7 +446,7 @@ fn trust_button() -> El {
             state.trust_the_shown_identity();
         })
         .build(kit());
-    ringed(trust).key("preset-trust")
+    trust.key("preset-trust")
 }
 
 fn fingerprint_rows(fingerprint: &str) -> Vec<String> {
@@ -466,16 +467,16 @@ fn editor_buttons() -> El {
             transaction.instant();
             state.save_preset_draft();
         })
-        .build(kit());
-    let save = ringed(save).key("preset-save");
+        .build(kit())
+        .key("preset-save");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_preset_draft();
         })
-        .build(kit());
-    let cancel = ringed(cancel).key("preset-cancel");
+        .build(kit())
+        .key("preset-cancel");
     row()
         .w_full()
         .gap(space::M)

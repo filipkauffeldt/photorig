@@ -17,8 +17,7 @@ use crate::ingest::{CardOrigin, IngestMessage, Media, WriterWrapper};
 use crate::metadata::Field;
 use crate::settings::IngestFileTypes;
 use crate::state::{Overlay, Placeholder};
-use crate::voice_memo::Speaker;
-use crate::voice_memo::wav::tests::wav_of;
+use crate::voice_memo::{Speaker, wav_of};
 
 const LONGEST_HELD: Duration = Duration::from_secs(20);
 

@@ -3,7 +3,7 @@ use rune_kit::{Button, ButtonVariant, Switch};
 
 use crate::state::{State, UpdatePlace};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::stops::{ringed, switch_stop};
+use crate::view::stops::switch_stop;
 use crate::view::update_status::{update_reading, update_status};
 
 pub(crate) const UPDATE_CONTROLS: &str = "update-controls";
@@ -53,8 +53,8 @@ fn check_now_button(state: &State) -> El {
             transaction.instant();
             state.check_for_updates_now();
         })
-        .build(kit());
-    let button = ringed(button).key("check-for-updates");
+        .build(kit())
+        .key("check-for-updates");
     match state.updates.status.is_busy() {
         true => button.inert().opacity(size::DISABLED),
         false => button,

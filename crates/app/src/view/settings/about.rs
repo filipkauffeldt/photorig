@@ -68,7 +68,7 @@ fn source_code_link() -> El {
             let _ = transaction.open_url(&build_info::source_code_url());
         })
         .build(kit());
-    ringed(link).key("about-source-code").keyboard_focus_only()
+    link.key("about-source-code").keyboard_focus_only()
 }
 
 fn licences(state: &State) -> El {

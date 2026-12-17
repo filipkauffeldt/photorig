@@ -67,8 +67,8 @@ fn toolbar(state: &State) -> El {
         .gap(space::M)
         .center_y()
         .child(typing_stop("action-search", search).grow(1.0))
-        .child(ringed(edit_file).key("edit-keymap-file"))
-        .child(ringed(reset).key("reset-keymap"))
+        .child(edit_file.key("edit-keymap-file"))
+        .child(reset.key("reset-keymap"))
 }
 
 fn keymap_notes(state: &State) -> Option<El> {
@@ -177,8 +177,8 @@ fn conflict(chord: Chord, holder: Action) -> [El; 4] {
             transaction.instant();
             state.replace_conflicting_binding();
         })
-        .build(kit());
-    let replace = ringed(replace).key("replace-binding");
+        .build(kit())
+        .key("replace-binding");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
@@ -186,8 +186,8 @@ fn conflict(chord: Chord, holder: Action) -> [El; 4] {
             transaction.instant();
             state.cancel_recording();
         })
-        .build(kit());
-    let cancel = ringed(cancel).key("cancel-binding");
+        .build(kit())
+        .key("cancel-binding");
     let holder_name = text(action_name(holder))
         .key("conflict")
         .font(type_::SECONDARY)
