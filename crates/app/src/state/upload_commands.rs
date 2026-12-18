@@ -506,7 +506,7 @@ impl State {
         }
         self.store_draft_password(&preset.id, &draft.password.text);
         if preset.default_destination {
-            self.clear_default_destination_flags();
+            self.uploads_ui.clear_default_destination_flags();
         }
         self.store_draft_options(&preset.name, &draft);
         self.uploads_ui.upload_presets.upsert(preset);
@@ -533,12 +533,6 @@ impl State {
             .options
             .insert(preset_name.to_owned(), options);
         self.save_settings();
-    }
-
-    fn clear_default_destination_flags(&mut self) {
-        for preset in &mut self.uploads_ui.upload_presets.presets {
-            preset.default_destination = false;
-        }
     }
 
     pub(crate) fn remove_preset(&mut self, position: usize) {
@@ -604,7 +598,8 @@ impl State {
 
     fn record_connection_test(&mut self, preset: String, outcome: TestOutcome) {
         let Some(window) = self.settings_window_mut() else {
-            self.note_the_test_of_a_closed_review(&preset, &outcome);
+            self.uploads_ui
+                .note_the_test_of_a_closed_review(&preset, &outcome);
             return;
         };
         let upload_settings = &mut window.upload;

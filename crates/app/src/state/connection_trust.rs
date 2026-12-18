@@ -1,13 +1,7 @@
 use photorig_transfer::{TransferError, known_hosts};
 
 use super::{ConnectionTest, PresetDraft, SettingsTab, SettingsWindow, State};
-use crate::upload::connection_test::{TestOutcome, TrustAction};
-
-pub(crate) struct ClosedTrustReview {
-    destination: String,
-    tested_as: String,
-    untrusted: bool,
-}
+use crate::upload::connection_test::TrustAction;
 
 impl State {
     pub(crate) fn trust_the_shown_identity(&mut self) {
@@ -72,48 +66,8 @@ impl State {
         });
         let in_a_closed_window = self
             .uploads_ui
-            .closed_trust_review
-            .as_ref()
-            .is_some_and(|review| review.destination == destination_name && review.untrusted);
+            .remembers_an_untrusted_review_of(destination_name);
         in_the_open_window || in_a_closed_window
-    }
-
-    pub(super) fn remember_a_closed_trust_review(&mut self, window: &SettingsWindow) {
-        let Some(draft) = reviewed_draft(window) else {
-            return;
-        };
-        let untrusted = matches!(draft.test, ConnectionTest::Untrusted(_));
-        let still_testing = draft.test == ConnectionTest::Running;
-        let Some(destination) = draft.original_name.clone() else {
-            return;
-        };
-        if untrusted || still_testing {
-            self.uploads_ui.closed_trust_review = Some(ClosedTrustReview {
-                destination,
-                tested_as: draft.name.text.trim().to_owned(),
-                untrusted,
-            });
-        }
-    }
-
-    pub(super) fn note_the_test_of_a_closed_review(
-        &mut self,
-        preset_name: &str,
-        outcome: &TestOutcome,
-    ) {
-        if let Some(review) = &mut self.uploads_ui.closed_trust_review
-            && review.tested_as == preset_name
-        {
-            review.untrusted = matches!(outcome, TestOutcome::Untrusted(_));
-        }
-    }
-
-    pub(super) fn remembers_a_closed_trust_review(&self) -> bool {
-        self.uploads_ui.closed_trust_review.is_some()
-    }
-
-    pub(super) fn forget_the_closed_trust_review(&mut self) {
-        self.uploads_ui.closed_trust_review = None;
     }
 
     fn pin_certificate(&mut self, fingerprint: String) {
@@ -150,6 +104,6 @@ impl State {
     }
 }
 
-fn reviewed_draft(window: &SettingsWindow) -> Option<&PresetDraft> {
+pub(super) fn reviewed_draft(window: &SettingsWindow) -> Option<&PresetDraft> {
     window.upload.editing.then_some(&window.upload.draft)
 }

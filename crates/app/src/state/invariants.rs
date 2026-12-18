@@ -65,7 +65,7 @@ impl State {
             return;
         }
         debug_assert!(
-            !self.remembers_a_closed_trust_review(),
+            !self.uploads_ui.remembers_a_closed_trust_review(),
             "an open settings window holds the only trust review"
         );
     }
