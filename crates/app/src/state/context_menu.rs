@@ -2,9 +2,21 @@ use std::path::PathBuf;
 
 use rune::{PointerPress, Tx};
 
-use super::State;
 use super::folder_list::folder_with_those_nested_under_it;
+use super::{FolderList, FolderMenuTarget, State};
 use crate::state::FolderRow;
+
+pub(crate) fn folders_removed_with_the_subfolders_of_the_menu_target(
+    target: FolderMenuTarget,
+    folder_list: &FolderList,
+) -> Option<usize> {
+    let position = match target {
+        FolderMenuTarget::Row(position) => position,
+        FolderMenuTarget::All => return None,
+    };
+    let removed = folder_with_those_nested_under_it(folder_list.rows(), position).len();
+    (removed > 1).then_some(removed)
+}
 
 impl State {
     pub(crate) fn open_photo_menu(
@@ -49,12 +61,6 @@ impl State {
             return;
         };
         self.close_folder(&folder.path, transaction);
-    }
-
-    pub(crate) fn folders_removed_with_the_subfolders_of_the_menu_target(&self) -> Option<usize> {
-        let position = self.menus.folder_menu_row()?;
-        let removed = folder_with_those_nested_under_it(self.folder_list.rows(), position).len();
-        (removed > 1).then_some(removed)
     }
 
     pub(crate) fn remove_folder_menu_target_with_subfolders(&mut self, transaction: &mut Tx) {

@@ -1,9 +1,14 @@
+use std::path::Path;
+
 use photorig_core::{Action, ColorLabel, Rating};
 use rune::{El, Tx, el, row, text};
 use rune_kit::{Menu, MenuItem, Placement};
 
 use crate::settings::SortOrder;
-use crate::state::{AutoAdvance, EditorStep, FolderMenuTarget, Mark, State};
+use crate::state::{
+    AutoAdvance, Browsing, EditorStep, FolderMenuTarget, Mark, Photos, State,
+    folders_removed_with_the_subfolders_of_the_menu_target,
+};
 use crate::theme::{colors, kit, size, space, type_};
 
 const SORTS_BY_PHOTO_DATA: usize = 2;
@@ -12,6 +17,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
     let Some((x, y)) = state.menus.photo_menu() else {
         return Vec::new();
     };
+    let can_paste_metadata = state.metadata_tools.copied_metadata().is_some();
     let mut layer = Vec::new();
     let trigger = Menu::new("photo-menu")
         .label("Photo")
@@ -20,9 +26,9 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         .open(true)
         .modal_secondary_repost(true)
         .on_close_tx(|state: &mut State, _: &mut Tx| state.menus.close_photo_menu())
-        .item(tag_item(state))
-        .item(rating_item(state))
-        .item(label_item(state))
+        .item(tag_item(&state.photos, &state.browsing))
+        .item(rating_item(shared_rating(&state.photos, &state.browsing)))
+        .item(label_item(shared_label(&state.photos, &state.browsing)))
         .separator_keyed("menu-marks-sep")
         .item(action_item(
             "menu-copy-metadata",
@@ -32,7 +38,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         .item(
             MenuItem::new("Paste metadata")
                 .key("menu-paste-metadata")
-                .disabled(state.metadata_tools.copied_metadata().is_none())
+                .disabled(!can_paste_metadata)
                 .on_select_tx(run_action(Action::PasteMetadata)),
         )
         .item(action_item(
@@ -42,7 +48,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         ))
         .item(action_item(
             "menu-apply-template",
-            apply_template_label(state),
+            apply_template_label(state.settings.metadata_template.as_deref()),
             Action::ApplyTemplate,
         ))
         .separator_keyed("menu-metadata-sep")
@@ -132,10 +138,15 @@ pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
     let Some(menu) = state.menus.folder_menu() else {
         return Vec::new();
     };
+    let point = menu.point;
+    let target = menu.target;
     let mut layer = Vec::new();
-    let folder_menu = match menu.target {
-        FolderMenuTarget::All => all_folders_menu(menu.point),
-        FolderMenuTarget::Row(_) => one_folder_menu(state, menu.point),
+    let folder_menu = match target {
+        FolderMenuTarget::All => all_folders_menu(point),
+        FolderMenuTarget::Row(_) => one_folder_menu(
+            point,
+            folders_removed_with_the_subfolders_of_the_menu_target(target, &state.folder_list),
+        ),
     };
     let trigger = folder_menu.build(kit(), &mut layer);
     layer.push(trigger);
@@ -163,7 +174,7 @@ fn open_folder_menu_at(label: &'static str, point: (f32, f32)) -> Menu {
         .on_close_tx(|state: &mut State, _: &mut Tx| state.menus.close_folder_menu())
 }
 
-fn one_folder_menu(state: &State, point: (f32, f32)) -> Menu {
+fn one_folder_menu(point: (f32, f32), removed: Option<usize>) -> Menu {
     let folder_menu = open_folder_menu_at("Folder", point)
         .item(folder_item(
             "folder-menu-reveal",
@@ -181,7 +192,7 @@ fn one_folder_menu(state: &State, point: (f32, f32)) -> Menu {
                 state.remove_folder_menu_target_from_list(transaction);
             },
         ));
-    match state.folders_removed_with_the_subfolders_of_the_menu_target() {
+    match removed {
         Some(removed) => folder_menu.item(remove_with_subfolders_item(removed)),
         None => folder_menu,
     }
@@ -208,6 +219,7 @@ pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
     if !state.menus.sort_menu_is_open() {
         return Vec::new();
     }
+    let current_sort = state.settings.general.sort;
     let mut layer = Vec::new();
     let mut menu = Menu::new("sort-menu")
         .label("Sort")
@@ -220,16 +232,16 @@ pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
         if position == SORTS_BY_PHOTO_DATA {
             menu = menu.separator_keyed("sort-menu-sep");
         }
-        menu = menu.item(sort_item(state, sort));
+        menu = menu.item(sort_item(current_sort == sort, sort));
     }
     menu.build(kit(), &mut layer);
     layer
 }
 
-fn sort_item(state: &State, sort: SortOrder) -> MenuItem {
+fn sort_item(checked: bool, sort: SortOrder) -> MenuItem {
     MenuItem::new(sort.name())
         .key(sort_item_key(sort))
-        .checked(state.settings.general.sort == sort)
+        .checked(checked)
         .on_select_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.menus.close_sort_menu();
@@ -285,8 +297,8 @@ fn run_action(action: Action) -> impl Fn(&mut State, &mut Tx) {
     }
 }
 
-fn apply_template_label(state: &State) -> &'static str {
-    match state.settings.metadata_template {
+fn apply_template_label(template: Option<&Path>) -> &'static str {
+    match template {
         Some(_) => "Apply template",
         None => "Apply template…",
     }
@@ -308,13 +320,11 @@ fn command_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut
         })
 }
 
-fn tag_item(state: &State) -> MenuItem {
-    let all_tagged = state.browsing.action_targets().iter().all(|&index| {
-        state
-            .photos
-            .record(index)
-            .is_some_and(|record| record.tagged)
-    });
+fn tag_item(photos: &Photos, browsing: &Browsing) -> MenuItem {
+    let all_tagged = browsing
+        .action_targets()
+        .iter()
+        .all(|&index| photos.record(index).is_some_and(|record| record.tagged));
     let label = match all_tagged {
         true => "Untag",
         false => "Tag",
@@ -325,20 +335,19 @@ fn tag_item(state: &State) -> MenuItem {
         .on_select_tx(run_action(Action::ToggleTag))
 }
 
-fn rating_item(state: &State) -> MenuItem {
+fn rating_item(shared: Option<Rating>) -> MenuItem {
     MenuItem::new("Rating")
         .key("menu-rating")
-        .lead(rating_swatches(state))
+        .lead(rating_swatches(shared))
 }
 
-fn label_item(state: &State) -> MenuItem {
+fn label_item(shared: Option<ColorLabel>) -> MenuItem {
     MenuItem::new("Label")
         .key("menu-label")
-        .lead(label_swatches(state))
+        .lead(label_swatches(shared))
 }
 
-fn rating_swatches(state: &State) -> El {
-    let shared = shared_rating(state);
+fn rating_swatches(shared: Option<Rating>) -> El {
     row()
         .key("menu-rating-swatches")
         .gap(space::XS)
@@ -373,8 +382,7 @@ fn rating_swatch(shared: Option<Rating>, rating: u8) -> El {
         .child(text(shown).font(type_::MONO).color(ink))
 }
 
-fn label_swatches(state: &State) -> El {
-    let shared = shared_label(state);
+fn label_swatches(shared: Option<ColorLabel>) -> El {
     let mut swatches: Vec<El> = [
         ColorLabel::Red,
         ColorLabel::Yellow,
@@ -440,28 +448,22 @@ fn clear_label_swatch(shared: Option<ColorLabel>) -> El {
         .child(text("·").font(type_::MONO).color(ink))
 }
 
-fn shared_rating(state: &State) -> Option<Rating> {
-    let targets = state.browsing.action_targets();
-    let first = targets
-        .first()
-        .and_then(|&index| state.photos.record(index))?;
+fn shared_rating(photos: &Photos, browsing: &Browsing) -> Option<Rating> {
+    let targets = browsing.action_targets();
+    let first = targets.first().and_then(|&index| photos.record(index))?;
     let shared = targets.iter().all(|&index| {
-        state
-            .photos
+        photos
             .record(index)
             .is_some_and(|record| record.rating == first.rating)
     });
     shared.then_some(first.rating)
 }
 
-fn shared_label(state: &State) -> Option<ColorLabel> {
-    let targets = state.browsing.action_targets();
-    let first = targets
-        .first()
-        .and_then(|&index| state.photos.record(index))?;
+fn shared_label(photos: &Photos, browsing: &Browsing) -> Option<ColorLabel> {
+    let targets = browsing.action_targets();
+    let first = targets.first().and_then(|&index| photos.record(index))?;
     let shared = targets.iter().all(|&index| {
-        state
-            .photos
+        photos
             .record(index)
             .is_some_and(|record| record.label == first.label)
     });
