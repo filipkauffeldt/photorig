@@ -4,10 +4,11 @@ use super::crop::crop_outline;
 use super::filmstrip::filmstrip;
 use super::focus::focus_frames;
 use super::marks::cover;
-use super::picture::{PictureSources, turned_picture};
+use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
+use crate::loader::ThumbnailCache;
 use crate::settings::PanelEdge;
-use crate::state::{State, ZoomedDetail};
+use crate::state::{PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture};
 use crate::zoom_geometry::fitted_area;
 
 pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El {
@@ -22,8 +23,22 @@ pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El
 }
 
 fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
-    let picture =
-        zoomed_picture(state, display_scale).unwrap_or_else(|| fitted_picture(state, !zoomed));
+    let pictures = state.picture_sources();
+    let cursor = state.browsing.cursor();
+    let show_focus_point = state.settings.general.show_focus_point;
+    let picture = state
+        .zoomed_picture(display_scale)
+        .map(|picture| zoomed_picture(picture, pictures, cursor, show_focus_point))
+        .unwrap_or_else(|| {
+            fitted_picture(
+                pictures,
+                state.window.stage_size(),
+                cursor,
+                state.settings.general.show_crop,
+                show_focus_point,
+                !zoomed,
+            )
+        });
     let stage = el()
         .key("stage")
         .w_full()
@@ -41,93 +56,136 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
     match zoomed {
         true => stage
             .on_drag(State::drag_zoomed_picture)
-            .cursor(pan_cursor(state)),
+            .cursor(pan_cursor(state.browsing.zoom_is_grabbed())),
         false => stage,
     }
 }
 
-pub(super) fn pan_cursor(state: &State) -> Cursor {
-    match state.browsing.zoom_is_grabbed() {
+pub(super) fn pan_cursor(zoom_is_grabbed: bool) -> Cursor {
+    match zoom_is_grabbed {
         true => Cursor::Grabbing,
         false => Cursor::Grab,
     }
 }
 
-fn zoomed_picture(state: &State, display_scale: f32) -> Option<El> {
-    let picture = state.zoomed_picture(display_scale)?;
+fn zoomed_picture(
+    picture: ZoomedPicture,
+    pictures: PictureSources,
+    index: usize,
+    show_focus_point: bool,
+) -> El {
     let ([left, top], [width, height]) = (picture.origin, picture.size);
     let area = el()
         .key("zoomed-picture")
         .absolute(left, top)
         .size(width, height);
+    let turns = pictures.photos.turns_of(index);
     let detail = picture
         .detail
-        .map(|detail| detail_layer(state, state.browsing.cursor(), &detail, [width, height]));
+        .map(|detail| detail_layer(index, turns, &detail, [width, height]));
     let layers = layered_picture(
-        state,
-        state.browsing.cursor(),
+        pictures.thumbnails,
+        turns,
+        index,
         &picture.texture,
         area,
         width,
         height,
     )
     .children(detail)
-    .children(focus_frames(state, state.browsing.cursor(), width, height));
-    Some(cover().key("zoom").clip_rounded(0.0).child(layers))
+    .children(focus_frames(
+        show_focus_point,
+        pictures,
+        index,
+        width,
+        height,
+    ));
+    cover().key("zoom").clip_rounded(0.0).child(layers)
 }
 
-fn fitted_picture(state: &State, draggable_out: bool) -> El {
-    let fitted = fitted_area(state.window.stage_size());
+fn fitted_picture(
+    pictures: PictureSources,
+    stage_size: [f32; 2],
+    index: usize,
+    show_crop: bool,
+    show_focus_point: bool,
+    draggable_out: bool,
+) -> El {
+    let fitted = fitted_area(stage_size);
     let ([left, top], [width, height]) = (fitted.origin, fitted.size);
     let area = el().key("fitted").absolute(left, top).size(width, height);
     let outline = crop_outline(
-        state.settings.general.show_crop,
-        PictureSources::of(state),
-        state.browsing.cursor(),
+        show_crop,
+        pictures,
+        index,
         width,
         height,
         "stage-crop".to_owned(),
     );
-    let picture = photo_layers(state, state.browsing.cursor(), area, width, height)
+    let picture = photo_layers(pictures, index, area, width, height)
         .children(outline)
-        .children(focus_frames(state, state.browsing.cursor(), width, height))
+        .children(focus_frames(
+            show_focus_point,
+            pictures,
+            index,
+            width,
+            height,
+        ))
         .on_double_press(State::double_click_fitted_picture);
     match draggable_out {
-        true => {
-            let index = state.browsing.cursor();
-            picture.drag_out(move |state: &State| state.drag_out_of_photo(index))
-        }
+        true => picture.drag_out(move |state: &State| state.drag_out_of_photo(index)),
         false => picture,
     }
 }
 
-pub(super) fn photo_layers(state: &State, index: usize, area: El, width: f32, height: f32) -> El {
-    match state.loupe.images.get(&index) {
-        Some(image) => layered_picture(state, index, &image.textures.screen, area, width, height),
-        None => area.children(thumbnail_underlay(state, index, width, height)),
+pub(super) fn photo_layers(
+    pictures: PictureSources,
+    index: usize,
+    area: El,
+    width: f32,
+    height: f32,
+) -> El {
+    let turns = pictures.photos.turns_of(index);
+    match pictures.loupe.images.get(&index) {
+        Some(image) => layered_picture(
+            pictures.thumbnails,
+            turns,
+            index,
+            &image.textures.screen,
+            area,
+            width,
+            height,
+        ),
+        None => area.children(thumbnail_underlay(
+            pictures.thumbnails,
+            turns,
+            index,
+            width,
+            height,
+        )),
     }
 }
 
 pub(super) fn layered_picture(
-    state: &State,
+    thumbnails: &ThumbnailCache,
+    turns: QuarterTurns,
     index: usize,
     texture: &Pixels,
     area: El,
     width: f32,
     height: f32,
 ) -> El {
-    let picture =
-        turned_picture(texture, state.photos.turns_of(index), width, height).key("picture");
+    let picture = turned_picture(texture, turns, width, height).key("picture");
     area.children(
-        thumbnail_underlay(state, index, width, height)
+        thumbnail_underlay(thumbnails, turns, index, width, height)
             .into_iter()
             .chain([picture]),
     )
 }
 
 pub(super) fn detail_layer(
-    state: &State,
     index: usize,
+    turns: QuarterTurns,
     detail: &ZoomedDetail,
     [width, height]: [f32; 2],
 ) -> El {
@@ -138,18 +196,19 @@ pub(super) fn detail_layer(
         .size(detail_width, detail_height)
         .child(turned_picture(
             &detail.texture,
-            state.photos.turns_of(index),
+            turns,
             detail_width,
             detail_height,
         ))
 }
 
-fn thumbnail_underlay(state: &State, index: usize, width: f32, height: f32) -> Option<El> {
-    let thumbnail = state.thumbnails.peek(index)?;
-    Some(turned_picture(
-        &thumbnail,
-        state.photos.turns_of(index),
-        width,
-        height,
-    ))
+fn thumbnail_underlay(
+    thumbnails: &ThumbnailCache,
+    turns: QuarterTurns,
+    index: usize,
+    width: f32,
+    height: f32,
+) -> Option<El> {
+    let thumbnail = thumbnails.peek(index)?;
+    Some(turned_picture(&thumbnail, turns, width, height))
 }

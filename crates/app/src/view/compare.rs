@@ -82,7 +82,7 @@ fn pane(
     match is_zoomed {
         true => pane
             .on_drag(State::drag_zoomed_picture)
-            .cursor(pan_cursor(state)),
+            .cursor(pan_cursor(state.browsing.zoom_is_grabbed())),
         false => pane.drag_out(move |state: &State| state.drag_out_of_photo(index)),
     }
 }
@@ -93,11 +93,18 @@ fn fitted_pane_picture(
     [width, height]: [f32; 2],
     outline: Color,
 ) -> El {
-    let (photo_width, photo_height) = fitted_size(shown_aspect(state, index), width, height);
+    let (photo_width, photo_height) =
+        fitted_size(shown_aspect(state.picture_sources(), index), width, height);
     let area = el().size(photo_width, photo_height);
-    photo_layers(state, index, area, photo_width, photo_height)
-        .radius(size::IMAGE_RADIUS)
-        .outline(size::OUTLINE, size::OUTLINE_OFFSET, outline)
+    photo_layers(
+        state.picture_sources(),
+        index,
+        area,
+        photo_width,
+        photo_height,
+    )
+    .radius(size::IMAGE_RADIUS)
+    .outline(size::OUTLINE, size::OUTLINE_OFFSET, outline)
 }
 
 fn zoomed_pane_picture(state: &State, index: usize, zoomed: ZoomedPicture) -> El {
@@ -106,10 +113,24 @@ fn zoomed_pane_picture(state: &State, index: usize, zoomed: ZoomedPicture) -> El
         .key(format!("zoomed-pane{index}"))
         .absolute(left, top)
         .size(width, height);
-    let detail = zoomed
-        .detail
-        .map(|detail| detail_layer(state, index, &detail, [width, height]));
-    layered_picture(state, index, &zoomed.texture, area, width, height).children(detail)
+    let detail = zoomed.detail.map(|detail| {
+        detail_layer(
+            index,
+            state.photos.turns_of(index),
+            &detail,
+            [width, height],
+        )
+    });
+    layered_picture(
+        &state.thumbnails,
+        state.photos.turns_of(index),
+        index,
+        &zoomed.texture,
+        area,
+        width,
+        height,
+    )
+    .children(detail)
 }
 
 fn pane_caption(state: &State, index: usize, record: &ImageRecord, active: bool) -> El {

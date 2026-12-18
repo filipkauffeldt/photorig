@@ -9,12 +9,12 @@ use super::crop::crop_outline;
 use super::marks::grouped_thousands;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::name_cut::cut_to;
-use super::picture::{PictureSources, turned_picture};
+use super::picture::turned_picture;
 use crate::loader::{Loader, ThumbnailCache};
 use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
 use crate::state::{
-    GridLayout, GridLine, GridLines, Loupe, Order, Photos, Placeholder, PointerPosition, Selection,
-    State, Uploads, grid_line_key,
+    GridLayout, GridLine, GridLines, Loupe, Order, Photos, PictureSources, Placeholder,
+    PointerPosition, Selection, State, Uploads, grid_line_key,
 };
 use crate::theme::{colors, kit, size, space, type_};
 

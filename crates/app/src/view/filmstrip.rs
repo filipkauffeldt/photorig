@@ -4,7 +4,7 @@ use rune::{El, SurfaceFit, Tx, col, el, row, spacer, text};
 use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, speaker_mark, upload_mark_of};
-use super::picture::{PictureSources, shown_aspect, turned_picture};
+use super::picture::{shown_aspect, turned_picture};
 use crate::settings::PanelEdge;
 use crate::state::State;
 use crate::strip_geometry::{
@@ -39,7 +39,7 @@ pub(super) fn filmstrip(state: &State) -> El {
 }
 
 fn frame_width(state: &State, metrics: &StripMetrics, index: usize) -> f32 {
-    metrics.frame_width(shown_aspect(state, index))
+    metrics.frame_width(shown_aspect(state.picture_sources(), index))
 }
 
 fn marks_under_frame(
@@ -138,7 +138,7 @@ fn filmstrip_picture(state: &State, metrics: &StripMetrics, index: usize, width:
     };
     let outline = crop_outline(
         state.settings.general.show_crop,
-        PictureSources::of(state),
+        state.picture_sources(),
         index,
         width,
         frame_height,

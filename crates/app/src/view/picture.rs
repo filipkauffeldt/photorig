@@ -1,33 +1,14 @@
 use rune::{El, Pixels, SurfaceFit, el};
 
 use super::marks::cover;
-use crate::loader::ThumbnailCache;
-use crate::state::{Loupe, Photos, QuarterTurns, State};
+use crate::state::{Photos, PictureSources, QuarterTurns};
 
 const ASSUMED_ASPECT: f32 = 1.5;
 
-#[derive(Clone, Copy)]
-pub(super) struct PictureSources<'a> {
-    pub(super) photos: &'a Photos,
-    pub(super) loupe: &'a Loupe,
-    pub(super) thumbnails: &'a ThumbnailCache,
-}
-
-impl<'a> PictureSources<'a> {
-    pub(super) fn of(state: &'a State) -> Self {
-        Self {
-            photos: &state.photos,
-            loupe: &state.loupe,
-            thumbnails: &state.thumbnails,
-        }
-    }
-}
-
-pub(super) fn shown_aspect(state: &State, index: usize) -> f32 {
-    let pictures = PictureSources::of(state);
+pub(super) fn shown_aspect(pictures: PictureSources, index: usize) -> f32 {
     decoded_shown_aspect(pictures, index).unwrap_or_else(|| {
-        let upright = assumed_aspect(&state.photos, index);
-        turned_aspect(&state.photos, index, upright)
+        let upright = assumed_aspect(pictures.photos, index);
+        turned_aspect(pictures.photos, index, upright)
     })
 }
 
