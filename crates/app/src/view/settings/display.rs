@@ -7,7 +7,6 @@ use super::{setting_row_with_label_width, sidebar, switcher};
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
 use crate::state::{SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::stops::ringed;
 
 const SAMPLE_SHARE: f32 = 0.6;
 
@@ -56,7 +55,7 @@ pub(super) fn display_row(name: &'static str, control: El) -> El {
 
 fn multiple_folders_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     let names = MultipleFolders::ALL.map(MultipleFolders::name);
-    let choice = Select::new("multiple-folders", &names)
+    Select::new("multiple-folders", &names)
         .appearance(SelectAppearance::Field)
         .width(size::SETTINGS_SELECT)
         .menu_width(size::SETTINGS_SELECT)
@@ -78,15 +77,7 @@ fn multiple_folders_choice(state: &State, window: &SettingsWindow, popups: &mut 
                 state.show_multiple_folders(mode, transaction);
             }
         })
-        .build(kit(), popups);
-    ringed_while_closed(choice, window.multiple_folders_open)
-}
-
-pub(super) fn ringed_while_closed(trigger: El, open: bool) -> El {
-    match open {
-        true => trigger,
-        false => ringed(trigger),
-    }
+        .build(kit(), popups)
 }
 
 fn truncation_choice(
@@ -117,7 +108,7 @@ fn truncation_choice(
 
 fn truncation_trigger(names: NameKind, current: NameTruncation, open: bool) -> El {
     let options = NameTruncation::ALL.map(NameTruncation::name);
-    let trigger = Select::new(truncation_key(names), &options)
+    Select::new(truncation_key(names), &options)
         .appearance(SelectAppearance::Field)
         .width(size::SETTINGS_SELECT)
         .current(Some(current.name()))
@@ -127,8 +118,7 @@ fn truncation_trigger(names: NameKind, current: NameTruncation, open: bool) -> E
             transaction.instant();
             state.toggle_truncation_menu(names);
         })
-        .trigger(kit());
-    ringed_while_closed(trigger, open)
+        .trigger(kit())
 }
 
 fn truncation_option(

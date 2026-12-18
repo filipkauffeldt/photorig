@@ -5,7 +5,7 @@ use rune_kit::{
 };
 use rune_theme_opencode::icons;
 
-use super::display::{ringed_while_closed, section};
+use super::display::section;
 use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::state::{LabelOption, MOST_STARS, MarkFilter, SettingsWindow, State, TagOption};
 use crate::theme::{self, colors, kit, size, space, type_};
@@ -337,7 +337,7 @@ fn camera_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -
         names.push(current.to_owned());
     }
     let option_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let choice = Select::new("saved-filter-camera", &option_refs)
+    Select::new("saved-filter-camera", &option_refs)
         .appearance(SelectAppearance::Field)
         .width(size::SAVED_FILTER_SELECT)
         .menu_width(size::SAVED_FILTER_SELECT)
@@ -360,8 +360,7 @@ fn camera_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -
             };
             state.set_saved_filter_draft_camera(camera);
         })
-        .build(kit(), popups);
-    ringed_while_closed(choice, open)
+        .build(kit(), popups)
 }
 
 fn draft_tag_options(window: &SettingsWindow) -> El {
