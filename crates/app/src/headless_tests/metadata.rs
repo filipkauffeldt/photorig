@@ -266,7 +266,7 @@ fn the_picker_chooses_which_fields_copy_and_paste_carries_only_those() {
     set_headline_and_city(&mut app, 1, "Elsewhere", "Bonn");
     app.click("c0");
     set_headline_and_city(&mut app, 0, "Copied", "Leipzig");
-    assert!(app.state().copied_metadata.is_none());
+    assert!(app.state().metadata_tools.copied_metadata().is_none());
 
     app.click("copy-fields");
     app.click("copy-fields-none");

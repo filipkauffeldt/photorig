@@ -13,7 +13,7 @@ pub(super) fn editor_footer(state: &State, editor: &TemplateEditor) -> El {
     })
     .build(kit())
     .key("editor-from-photo");
-    let preview = Switch::new(state.previews_the_template)
+    let preview = Switch::new(state.metadata_tools.previews_the_template())
         .label("Preview")
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();

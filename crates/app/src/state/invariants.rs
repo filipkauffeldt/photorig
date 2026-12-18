@@ -13,7 +13,8 @@ impl State {
         self.check_the_stack_beneath_is_empty_when_no_dialog_is_open();
         self.check_the_stack_holds_at_most_one_upload_dialog();
         self.check_the_stack_holds_at_most_one_template_editor();
-        self.check_no_template_edit_is_set_aside_while_the_editor_is_open();
+        self.metadata_tools
+            .check_invariants(self.template_editor().is_some());
         self.check_the_stack_holds_at_most_one_settings_window();
         self.check_no_closed_trust_review_is_remembered_while_settings_is_open();
     }
@@ -62,16 +63,6 @@ impl State {
         debug_assert!(
             self.count_open_dialogs(|dialog| matches!(dialog, Overlay::TemplateEditor(_))) <= 1,
             "the stack holds at most one template editor"
-        );
-    }
-
-    fn check_no_template_edit_is_set_aside_while_the_editor_is_open(&self) {
-        if self.template_editor().is_none() {
-            return;
-        }
-        debug_assert!(
-            self.unsaved_template_edit.is_none(),
-            "an open template editor holds the only unsaved edit"
         );
     }
 
@@ -174,16 +165,6 @@ mod tests {
         let mut state = five_column_state(3);
         state.overlay = Overlay::TemplateEditor(Box::default());
         state.beneath.push(Overlay::TemplateEditor(Box::default()));
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "an open template editor holds the only unsaved edit")]
-    fn check_invariants_rejects_an_edit_set_aside_while_the_template_editor_is_open() {
-        let mut state = five_column_state(3);
-        state.overlay = Overlay::TemplateEditor(Box::default());
-        state.unsaved_template_edit = Some(Box::default());
 
         state.check_invariants();
     }

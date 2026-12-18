@@ -32,7 +32,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         .item(
             MenuItem::new("Paste metadata")
                 .key("menu-paste-metadata")
-                .disabled(state.copied_metadata.is_none())
+                .disabled(state.metadata_tools.copied_metadata().is_none())
                 .on_select_tx(run_action(Action::PasteMetadata)),
         )
         .item(action_item(
@@ -242,7 +242,7 @@ fn sort_item_key(sort: SortOrder) -> String {
 }
 
 pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
-    let Some((x, y)) = state.template_menu else {
+    let Some((x, y)) = state.metadata_tools.template_menu() else {
         return Vec::new();
     };
     let mut layer = Vec::new();
@@ -252,14 +252,14 @@ pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
         .at(x, y)
         .open(true)
         .modal_secondary_repost(true)
-        .on_close_tx(|state: &mut State, _: &mut Tx| state.close_template_menu())
+        .on_close_tx(|state: &mut State, _: &mut Tx| state.metadata_tools.close_template_menu())
         .item(
             MenuItem::new("Edit template")
                 .key("template-menu-edit")
                 .disabled(state.settings.metadata_template.is_none())
                 .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
-                    state.close_template_menu();
+                    state.metadata_tools.close_template_menu();
                     state.edit_active_template(transaction);
                 }),
         )
@@ -268,7 +268,7 @@ pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
                 .key("template-menu-new")
                 .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
-                    state.close_template_menu();
+                    state.metadata_tools.close_template_menu();
                     state.edit_template(EditorStep::New, transaction);
                 }),
         )

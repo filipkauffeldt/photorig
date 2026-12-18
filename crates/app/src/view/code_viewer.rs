@@ -16,7 +16,7 @@ pub(super) fn code_viewer_dialog(state: &State, viewer: &CodeViewer) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(super::dialog_header("Code replacements", "close-codes"));
-    match state.has_code_files() {
+    match state.metadata_tools.has_code_files() {
         true => dialog
             .child(search_field(viewer))
             .child(sections(state, viewer)),

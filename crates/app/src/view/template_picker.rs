@@ -23,7 +23,7 @@ pub(super) fn template_dialog(state: &State) -> El {
 }
 
 fn title_row(state: &State) -> El {
-    let title = match state.template_picker_purpose {
+    let title = match state.metadata_tools.template_picker_purpose() {
         TemplatePickerPurpose::ChooseActive => "Choose template",
         TemplatePickerPurpose::ApplyOnce => "Apply template",
     };
@@ -42,13 +42,14 @@ fn choices(state: &State) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    if state.template_choices.is_empty() {
+    if state.metadata_tools.template_choices().is_empty() {
         let none = text("No templates").font(type_::BODY).color(colors().dim);
         return list.h(size::CARD_ROW * 3.0).center().child(none);
     }
     list.children(
         state
-            .template_choices
+            .metadata_tools
+            .template_choices()
             .iter()
             .enumerate()
             .map(|(position, choice)| choice_row(position, choice)),

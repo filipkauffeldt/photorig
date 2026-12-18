@@ -3,6 +3,7 @@ use photorig_transfer::{Protocol, ServerIdentity};
 use rune::{Chord, KeyEvent, TextEdit, Tx};
 use rune_kit::NumberFieldState;
 
+use super::TemplateEditor;
 use super::about::AboutTab;
 use super::caption_start::caption_start_inputs;
 use super::code_viewer::CodeViewer;
@@ -10,7 +11,6 @@ use super::find_replace::FindReplace;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
-use super::template_editor::TemplateEditor;
 use super::{SavedFilterEditor, State, SwitcherCard};
 use crate::chords::chord_from_event;
 use crate::problem::Problem;
@@ -557,7 +557,9 @@ impl State {
     fn keep_what_outlives(&mut self, closed: Overlay) {
         match closed {
             Overlay::Settings(window) => self.remember_a_closed_trust_review(&window),
-            Overlay::TemplateEditor(editor) => self.set_aside_an_unsaved_template_edit(editor),
+            Overlay::TemplateEditor(editor) => self
+                .metadata_tools
+                .set_aside_an_unsaved_template_edit(editor),
             _ => {}
         }
     }

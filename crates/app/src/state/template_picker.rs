@@ -8,29 +8,10 @@ use rune::Tx;
 
 use super::metadata_commands::counted;
 use super::overlay::Overlay;
-use super::{DialogPlace, State, titled};
+use super::{DialogPlace, State, TemplateChoice, TemplatePickerPurpose, TemplateSource, titled};
 use crate::metadata::{Marks, TemplatedWrite, expansion_context};
 
 const TEMPLATE_EXTENSIONS: [&str; 2] = ["toml", "xmp"];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TemplateSource {
-    Saved,
-    Recent,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TemplateChoice {
-    pub(crate) path: PathBuf,
-    pub(crate) source: TemplateSource,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum TemplatePickerPurpose {
-    #[default]
-    ChooseActive,
-    ApplyOnce,
-}
 
 impl State {
     pub(crate) fn open_template_chooser(&mut self) {
@@ -50,8 +31,9 @@ impl State {
 
     fn show_template_picker(&mut self, purpose: TemplatePickerPurpose) {
         self.commit_open_field();
-        self.template_choices = self.templates_to_choose_from();
-        self.template_picker_purpose = purpose;
+        let choices = self.templates_to_choose_from();
+        self.metadata_tools
+            .prepare_template_picker(choices, purpose);
         self.overlay = Overlay::TemplatePicker;
     }
 
@@ -65,7 +47,7 @@ impl State {
     }
 
     pub(crate) fn pick_template_file(&mut self, path: &Path) {
-        match self.template_picker_purpose {
+        match self.metadata_tools.template_picker_purpose() {
             TemplatePickerPurpose::ChooseActive => self.choose_active_template(path),
             TemplatePickerPurpose::ApplyOnce => self.apply_template_file(path),
         }
@@ -130,7 +112,12 @@ impl State {
         let record = self.photos.record(index)?;
         let current = self.metadata.fields(photo)?;
         let context = expansion_context(record, current);
-        let applied = apply_template(template, current, &context, Some(self.codes.set()));
+        let applied = apply_template(
+            template,
+            current,
+            &context,
+            Some(self.metadata_tools.codes().set()),
+        );
         Some(TemplatedWrite {
             photo,
             marks: marks_after(self.metadata.marks(photo)?, &applied),

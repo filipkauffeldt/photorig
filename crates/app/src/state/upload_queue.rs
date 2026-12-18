@@ -22,7 +22,7 @@ impl State {
         self.uploads.keep_the_queue_in(path.clone());
         match queue_file::load(&path) {
             Ok(Some(file)) => {
-                let codes = Arc::new(self.codes.set().clone());
+                let codes = Arc::new(self.metadata_tools.codes().set().clone());
                 self.uploads.restore(file, &codes);
             }
             Ok(None) => {}

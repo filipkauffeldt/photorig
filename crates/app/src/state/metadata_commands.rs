@@ -5,12 +5,6 @@ use rune::Tx;
 use super::State;
 use crate::metadata::Written;
 
-#[derive(Debug, Clone)]
-pub(crate) struct CopiedMetadata {
-    pub(crate) fields: MetadataFields,
-    pub(crate) selection: FieldSelection,
-}
-
 impl State {
     pub(super) fn apply_metadata_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
         match action {
@@ -44,15 +38,14 @@ impl State {
 
     fn copy_current_metadata(&mut self) -> bool {
         let selection = self.settings.copy_fields.selection();
-        self.copied_metadata = self.current_fields().map(|fields| CopiedMetadata {
-            fields: copy_metadata(fields, &selection),
-            selection,
-        });
-        self.copied_metadata.is_some()
+        let fields = self
+            .current_photo()
+            .and_then(|photo| self.metadata.fields(photo));
+        self.metadata_tools.copy_fields_of(fields, selection)
     }
 
     fn paste_copied_metadata(&mut self) -> bool {
-        let Some(copied) = self.copied_metadata.clone() else {
+        let Some(copied) = self.metadata_tools.copied_metadata().cloned() else {
             return false;
         };
         self.paste_onto_selection(&copied.fields, &copied.selection)

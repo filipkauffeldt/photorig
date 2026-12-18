@@ -49,7 +49,7 @@ fn template_name_button(name: String, color: Color) -> El {
         })
         .on_secondary_press(|state: &mut State, press, transaction: &mut Tx| {
             transaction.instant();
-            state.open_template_menu(press);
+            state.metadata_tools.open_template_menu(press);
         })
         .child(
             text(name)
@@ -62,8 +62,8 @@ fn template_name_button(name: String, color: Color) -> El {
 }
 
 pub(super) fn action_bar(state: &State) -> El {
-    let paste =
-        action_button("Paste", Action::PasteMetadata).disabled(state.copied_metadata.is_none());
+    let paste = action_button("Paste", Action::PasteMetadata)
+        .disabled(state.metadata_tools.copied_metadata().is_none());
     let buttons = row()
         .w_full()
         .gap(space::M)

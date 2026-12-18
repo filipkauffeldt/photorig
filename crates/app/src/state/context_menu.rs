@@ -68,14 +68,6 @@ impl State {
         self.sort_menu_open = false;
     }
 
-    pub(crate) fn open_template_menu(&mut self, press: PointerPress) {
-        self.template_menu = Some((press.x, press.y));
-    }
-
-    pub(crate) fn close_template_menu(&mut self) {
-        self.template_menu = None;
-    }
-
     fn take_folder_menu_target(&mut self) -> Option<FolderRow> {
         let position = self.row_of_the_folder_menu()?;
         self.folder_menu = None;

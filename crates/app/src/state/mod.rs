@@ -40,6 +40,7 @@ mod mark_filter;
 mod marking;
 mod metadata_commands;
 mod metadata_sources;
+mod metadata_tools;
 mod missing_folders;
 mod mouse_buttons;
 mod name_samples;
@@ -81,7 +82,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use photorig_core::ImageId;
-use photorig_meta::MetadataTemplate;
 use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
@@ -91,7 +91,7 @@ use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::Item;
 use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
-use crate::metadata::{CodeTables, EditedPhotos, MemoryStore};
+use crate::metadata::{EditedPhotos, MemoryStore};
 use crate::settings::{PanelEdge, Settings};
 use crate::sidebar_layout::SidebarLayout;
 use crate::theme::size;
@@ -132,7 +132,10 @@ pub(crate) use mark_filter::{
     CheckGroup, LABEL_OPTIONS, LabelOption, MOST_STARS, MarkFilter, STAR_OPTIONS, TAG_OPTIONS,
     TagOption,
 };
-pub(crate) use metadata_commands::CopiedMetadata;
+pub(crate) use metadata_tools::{
+    EditorStep, MetadataTools, TemplateChoice, TemplateEditor, TemplatePickerPurpose,
+    TemplateSource, UnsavedAnswer,
+};
 use missing_folders::FolderPresenceChecks;
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
@@ -154,8 +157,6 @@ pub(crate) use settings_keys::{
 };
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
-pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};
-pub(crate) use template_picker::{TemplateChoice, TemplatePickerPurpose, TemplateSource};
 pub(crate) use toast::Toast;
 pub(crate) use update_status::{
     UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
@@ -211,20 +212,13 @@ pub(crate) struct State {
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
     pub(crate) inspector: Inspector,
-    pub(crate) codes: CodeTables,
-    pub(crate) copied_metadata: Option<CopiedMetadata>,
-    pub(crate) template_choices: Vec<TemplateChoice>,
-    pub(crate) template_picker_purpose: TemplatePickerPurpose,
-    unsaved_template_edit: Option<Box<TemplateEditor>>,
-    pub(crate) previews_the_template: bool,
-    pub(crate) template_menu: Option<(f32, f32)>,
+    pub(crate) metadata_tools: MetadataTools,
     pub(crate) toast: Option<Toast>,
     problem_history: ProblemHistory,
     pub(crate) window_size: [f32; 2],
     pub(crate) full_screen: bool,
     pub(crate) display_scale: f32,
     pub(crate) problem_details: Option<ProblemSource>,
-    template: Option<MetadataTemplate>,
     histograms: HashMap<ImageId, KeptHistogram>,
     histogram_awaited: Option<AwaitedHistogram>,
     pub(crate) uploads: Uploads,
@@ -282,20 +276,13 @@ impl State {
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),
             inspector: Inspector::default(),
-            codes: CodeTables::default(),
-            copied_metadata: None,
-            template_choices: Vec::new(),
-            template_picker_purpose: TemplatePickerPurpose::default(),
-            unsaved_template_edit: None,
-            previews_the_template: false,
-            template_menu: None,
+            metadata_tools: MetadataTools::new(),
             toast: None,
             problem_history: ProblemHistory::default(),
             window_size: [window_width, 0.0],
             full_screen: false,
             display_scale: 1.0,
             problem_details: None,
-            template: None,
             histograms: HashMap::new(),
             histogram_awaited: None,
             uploads: Uploads::new(),
