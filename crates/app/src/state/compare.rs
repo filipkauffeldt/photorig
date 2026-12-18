@@ -15,8 +15,8 @@ impl State {
     pub(crate) fn compare_pane_size(&self) -> [f32; 2] {
         let panes = self.browsing.compare_panes().len().max(1) as f32;
         let gaps = (panes - 1.0) * size::GAP_X;
-        let width = (self.stage_size[0] - 2.0 * size::SHEET_PAD - gaps) / panes;
-        let height = self.stage_size[1] - 2.0 * space::L - size::CAPTION - size::CAPTION_GAP;
+        let width = (self.window.stage_size[0] - 2.0 * size::SHEET_PAD - gaps) / panes;
+        let height = self.window.stage_size[1] - 2.0 * space::L - size::CAPTION - size::CAPTION_GAP;
         [width.floor().max(0.0), height.max(0.0)]
     }
 }

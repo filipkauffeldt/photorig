@@ -6,20 +6,20 @@ use crate::state::{Overlay, ViewMode};
 fn full_screen_app() -> Harness {
     let mut app = synthetic(40);
     app.press(Key::Function(11));
-    assert!(app.state().full_screen);
+    assert!(app.state().window.full_screen);
     app
 }
 
 #[test]
 fn f11_goes_full_screen_and_back() {
     let mut app = synthetic(40);
-    assert!(!app.state().full_screen);
+    assert!(!app.state().window.full_screen);
 
     app.press(Key::Function(11));
-    assert!(app.state().full_screen);
+    assert!(app.state().window.full_screen);
     app.press(Key::Function(11));
 
-    assert!(!app.state().full_screen);
+    assert!(!app.state().window.full_screen);
 }
 
 #[test]
@@ -28,7 +28,7 @@ fn escape_leaves_full_screen_when_the_grid_has_nothing_else_open() {
 
     app.press(Key::Escape);
 
-    assert!(!app.state().full_screen);
+    assert!(!app.state().window.full_screen);
 }
 
 #[test]
@@ -38,10 +38,10 @@ fn escape_leaves_the_single_view_before_full_screen() {
 
     app.press(Key::Escape);
     assert_eq!(app.state().browsing.view_mode(), ViewMode::Grid);
-    assert!(app.state().full_screen);
+    assert!(app.state().window.full_screen);
     app.press(Key::Escape);
 
-    assert!(!app.state().full_screen);
+    assert!(!app.state().window.full_screen);
 }
 
 #[test]
@@ -52,10 +52,10 @@ fn escape_closes_a_dialog_before_full_screen() {
 
     app.press(Key::Escape);
     assert!(matches!(app.state().overlay, Overlay::None));
-    assert!(app.state().full_screen);
+    assert!(app.state().window.full_screen);
     app.press(Key::Escape);
 
-    assert!(!app.state().full_screen);
+    assert!(!app.state().window.full_screen);
 }
 
 #[test]
@@ -66,10 +66,10 @@ fn escape_closes_a_menu_before_full_screen() {
 
     app.press(Key::Escape);
     assert!(!app.state().sort_menu_open);
-    assert!(app.state().full_screen);
+    assert!(app.state().window.full_screen);
     app.press(Key::Escape);
 
-    assert!(!app.state().full_screen);
+    assert!(!app.state().window.full_screen);
 }
 
 #[test]
@@ -80,10 +80,10 @@ fn escape_closes_the_search_before_full_screen() {
 
     app.press(Key::Escape);
     assert!(!app.state().browsing.search().is_open());
-    assert!(app.state().full_screen);
+    assert!(app.state().window.full_screen);
     app.press(Key::Escape);
 
-    assert!(!app.state().full_screen);
+    assert!(!app.state().window.full_screen);
 }
 
 #[test]
@@ -92,5 +92,5 @@ fn full_screen_is_not_remembered_after_a_restart() {
 
     let reopened = restart(app);
 
-    assert!(!reopened.state().full_screen);
+    assert!(!reopened.state().window.full_screen);
 }

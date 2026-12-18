@@ -69,6 +69,7 @@ pub(crate) mod uploads;
 mod voice_memo;
 mod watermark_choice;
 mod wheel_travel;
+mod window;
 mod zoom;
 
 use std::collections::HashMap;
@@ -153,17 +154,15 @@ pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
+use window::{WindowLayout, width_beside_the_panels};
 pub(crate) use zoom::{ZoomStep, ZoomedDetail, ZoomedPicture};
-
-const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
 
 pub(crate) struct State {
     pub(crate) folder: Folder,
     pub(crate) photos: Photos,
     pub(crate) browsing: Browsing,
     pub(crate) loupe: Loupe,
-    pub(crate) stage_size: [f32; 2],
-    header_width: f32,
+    pub(crate) window: WindowLayout,
     pub(crate) loader: Arc<Loader>,
     pub(crate) facts_gate: WorkGate,
     pub(crate) thumbnails: ThumbnailCache,
@@ -187,9 +186,6 @@ pub(crate) struct State {
     pub(crate) metadata_tools: MetadataTools,
     pub(crate) toast: Option<Toast>,
     problem_history: ProblemHistory,
-    pub(crate) window_size: [f32; 2],
-    pub(crate) full_screen: bool,
-    pub(crate) display_scale: f32,
     pub(crate) problem_details: Option<ProblemSource>,
     histograms: HashMap<ImageId, KeptHistogram>,
     histogram_awaited: Option<AwaitedHistogram>,
@@ -209,14 +205,13 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn new(items: &[Item], loader: Arc<Loader>, keys: Keys, window_width: f32) -> Self {
-        let width_beside_panels = window_width - SIDE_PANELS_WIDTH;
+        let width_beside_panels = width_beside_the_panels(window_width);
         let mut state = Self {
             folder: Folder::default(),
             photos: Photos::listing(items),
             browsing: Browsing::new(width_beside_panels),
             loupe: Loupe::default(),
-            stage_size: [width_beside_panels, 600.0],
-            header_width: window_width - size::SIDEBAR - size::INSET,
+            window: WindowLayout::new(window_width),
             loader,
             facts_gate: WorkGate::default(),
             thumbnails: ThumbnailCache::default(),
@@ -240,9 +235,6 @@ impl State {
             metadata_tools: MetadataTools::new(),
             toast: None,
             problem_history: ProblemHistory::default(),
-            window_size: [window_width, 0.0],
-            full_screen: false,
-            display_scale: 1.0,
             problem_details: None,
             histograms: HashMap::new(),
             histogram_awaited: None,

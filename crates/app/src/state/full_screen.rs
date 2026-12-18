@@ -4,11 +4,11 @@ use super::State;
 
 impl State {
     pub(crate) fn toggle_full_screen(&mut self, transaction: &mut Tx) {
-        self.ask_for_full_screen(!self.full_screen, transaction);
+        self.ask_for_full_screen(!self.window.full_screen, transaction);
     }
 
     pub(crate) fn leave_full_screen(&mut self, transaction: &mut Tx) -> bool {
-        let leaves = self.full_screen && !self.has_a_menu_open();
+        let leaves = self.window.full_screen && !self.has_a_menu_open();
         if leaves {
             self.ask_for_full_screen(false, transaction);
         }
@@ -16,11 +16,11 @@ impl State {
     }
 
     pub(crate) fn note_window_placement(&mut self, placement: WindowPlacement) {
-        self.full_screen = placement.full_screen;
+        self.window.full_screen = placement.full_screen;
     }
 
     fn ask_for_full_screen(&mut self, full_screen: bool, transaction: &mut Tx) {
-        self.full_screen = full_screen;
+        self.window.full_screen = full_screen;
         transaction.set_full_screen(full_screen);
     }
 
@@ -51,9 +51,9 @@ mod tests {
 
         state.note_window_placement(placement(false));
 
-        assert!(!state.full_screen);
+        assert!(!state.window.full_screen);
         state.note_window_placement(placement(true));
-        assert!(state.full_screen);
+        assert!(state.window.full_screen);
     }
 
     #[test]
@@ -63,6 +63,6 @@ mod tests {
         state.sort_menu_open = true;
 
         assert!(!state.leave_full_screen(&mut Tx::default()));
-        assert!(state.full_screen);
+        assert!(state.window.full_screen);
     }
 }

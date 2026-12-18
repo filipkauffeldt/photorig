@@ -71,8 +71,8 @@ impl State {
             commit: build_info::COMMIT.to_owned(),
             operating_system: operating_system::description().to_owned(),
             architecture: std::env::consts::ARCH.to_owned(),
-            window_size: self.window_size,
-            display_scale: self.display_scale,
+            window_size: self.window.window_size,
+            display_scale: self.window.display_scale,
             open_folder: self.open_folder_for_diagnostics(),
             folders_in_list: self.folder_list.listed_folder_count(),
             running_ingests: self
