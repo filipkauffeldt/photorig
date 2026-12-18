@@ -171,7 +171,7 @@ impl State {
 
     pub(crate) fn double_click_fitted_picture(&mut self, transaction: &mut Tx) {
         if let Some(press) = transaction.press_point() {
-            let [left, top] = fitted_area(self.window.stage_size).origin;
+            let [left, top] = fitted_area(self.window.stage_size()).origin;
             self.toggle_zoom_around([left + press.x, top + press.y], transaction);
         }
     }
@@ -339,7 +339,7 @@ impl State {
             ViewMode::Grid | ViewMode::Single { .. } => {
                 vec![frame(
                     self.browsing.cursor(),
-                    Viewport::stage(self.window.stage_size),
+                    Viewport::stage(self.window.stage_size()),
                 )]
             }
         }

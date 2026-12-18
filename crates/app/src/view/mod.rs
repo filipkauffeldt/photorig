@@ -70,8 +70,9 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
     el().w_full()
         .h_full()
         .on_layout_tx(|state: &mut State, rect, transaction: &mut Tx| {
-            state.window.window_size = [rect[2], rect[3]];
-            state.window.display_scale = transaction.scale();
+            state
+                .window
+                .resize_window(rect[2], rect[3], transaction.scale());
         })
         .on_button(State::step_through_photos_by_mouse_button)
         .child(backdrop.child(sheet(state, display_scale)))

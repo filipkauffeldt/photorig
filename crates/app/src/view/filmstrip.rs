@@ -61,7 +61,7 @@ fn filmstrip_window(state: &State, metrics: &StripMetrics) -> Vec<usize> {
     let Some(current) = state.browsing.order().position_of(state.browsing.cursor()) else {
         return Vec::new();
     };
-    let room = state.window.stage_size[0] - 2.0 * size::SHEET_PAD;
+    let room = state.window.stage_size()[0] - 2.0 * size::SHEET_PAD;
     let width_at = |position: usize| {
         let index = state.browsing.order().get(position)?;
         let record = state.photos.record(index)?;
