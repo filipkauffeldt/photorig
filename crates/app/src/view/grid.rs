@@ -1,3 +1,6 @@
+use std::ops::Range;
+use std::path::PathBuf;
+
 use photorig_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 use rune_kit::{Button, ButtonVariant};
@@ -5,10 +8,14 @@ use rune_kit::{Button, ButtonVariant};
 use super::crop::crop_outline;
 use super::marks::grouped_thousands;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
-use super::name_cut::cut_name;
-use super::picture::turned_picture;
-use crate::settings::{NameKind, ThumbnailsPerRow};
-use crate::state::{GridLayout, GridLine, Placeholder, PointerPosition, State, grid_line_key};
+use super::name_cut::cut_to;
+use super::picture::{PictureSources, turned_picture};
+use crate::loader::{Loader, ThumbnailCache};
+use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
+use crate::state::{
+    GridLayout, GridLine, GridLines, Loupe, Order, Photos, Placeholder, PointerPosition, Selection,
+    State, Uploads, grid_line_key,
+};
 use crate::theme::{colors, kit, size, space, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
@@ -37,7 +44,11 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         })
         .on_wheel(scale_on_command_wheel)
         .on_magnify(scale_on_pinch)
-        .child(virtual_rows_of_cells(state))
+        .child(virtual_rows_of_cells(
+            state.grid_layout(),
+            &state.grid_lines(),
+            state.browsing.order(),
+        ))
 }
 
 fn scale_on_command_wheel(state: &mut State, wheel: WheelEvent, transaction: &mut Tx) -> bool {
@@ -115,10 +126,8 @@ fn empty_grid() -> El {
         .child(text("No images").font(type_::CRUMB).color(colors().muted))
 }
 
-fn virtual_rows_of_cells(state: &State) -> El {
-    let layout = state.grid_layout();
-    let lines = state.grid_lines();
-    let section_starts: Vec<usize> = (state.browsing.order().sections().iter())
+fn virtual_rows_of_cells(layout: GridLayout, lines: &GridLines, order: &Order) -> El {
+    let section_starts: Vec<usize> = (order.sections().iter())
         .map(|section| section.positions.start)
         .collect();
     col()
@@ -134,7 +143,7 @@ fn virtual_rows_of_cells(state: &State) -> El {
         )
         .virtual_rows_version((
             layout.columns,
-            state.browsing.order().grid().len(),
+            order.grid().len(),
             layout.row_height.to_bits(),
             section_starts,
         ))
@@ -145,34 +154,47 @@ fn virtual_rows_of_cells(state: &State) -> El {
 }
 
 fn line_of_the_grid(state: &State, line: usize) -> El {
+    let layout = state.grid_layout();
     match state.grid_lines().line(line) {
         Some(GridLine::Heading {
             folder,
             photo_count,
-        }) => section_heading(state, folder, photo_count),
-        Some(GridLine::Photos { positions }) => row_of_cells(state, positions),
+        }) => section_heading(
+            &state.folder.members,
+            state.settings.general.truncation_of(NameKind::Folder),
+            layout.side_margin,
+            folder,
+            photo_count,
+        ),
+        Some(GridLine::Photos { positions }) => {
+            row_of_cells(&CellParts::of(state, layout), positions)
+        }
         None => el(),
     }
 }
 
-fn section_heading(state: &State, folder: usize, photo_count: usize) -> El {
-    let layout = state.grid_layout();
-    let name = (state.folder.members.get(folder))
+fn section_heading(
+    folders: &[PathBuf],
+    folder_name_truncation: NameTruncation,
+    side_margin: f32,
+    folder: usize,
+    photo_count: usize,
+) -> El {
+    let name = (folders.get(folder))
         .map(|path| crate::library::file_name(path))
         .unwrap_or_default();
     row()
         .w_full()
         .h(size::GROUP_HEADING)
-        .pl(layout.side_margin)
-        .pr(layout.side_margin)
+        .pl(side_margin)
+        .pr(side_margin)
         .pt(space::L)
         .gap(space::M)
         .center_y()
         .child(
-            cut_name(
+            cut_to(
                 text(name).key(format!("section{folder}-name")).shrink(),
-                NameKind::Folder,
-                state,
+                folder_name_truncation,
             )
             .font(type_::SECONDARY)
             .color(colors().muted),
@@ -186,34 +208,73 @@ fn section_heading(state: &State, folder: usize, photo_count: usize) -> El {
         .child(el().grow(1.0).h(size::HAIRLINE).fill(colors().line))
 }
 
-fn row_of_cells(state: &State, positions: std::ops::Range<usize>) -> El {
-    let layout = state.grid_layout();
-    let indices = state
-        .browsing
-        .order()
-        .grid()
+struct CellParts<'a> {
+    photos: &'a Photos,
+    loupe: &'a Loupe,
+    thumbnails: &'a ThumbnailCache,
+    loader: &'a Loader,
+    uploads: &'a Uploads,
+    photos_in_grid_order: &'a [usize],
+    cursor: usize,
+    selection: &'a Selection,
+    layout: GridLayout,
+    thumbnail_edge: u32,
+    file_name_truncation: NameTruncation,
+    show_crop: bool,
+}
+
+impl<'a> CellParts<'a> {
+    fn of(state: &'a State, layout: GridLayout) -> Self {
+        Self {
+            photos: &state.photos,
+            loupe: &state.loupe,
+            thumbnails: &state.thumbnails,
+            loader: &state.loader,
+            uploads: &state.uploads,
+            photos_in_grid_order: state.browsing.order().grid(),
+            cursor: state.browsing.cursor(),
+            selection: state.browsing.selection(),
+            layout,
+            thumbnail_edge: layout.thumbnail_edge(state.window.display_scale()),
+            file_name_truncation: state.settings.general.truncation_of(NameKind::File),
+            show_crop: state.settings.general.show_crop,
+        }
+    }
+
+    fn pictures(&self) -> PictureSources<'a> {
+        PictureSources {
+            photos: self.photos,
+            loupe: self.loupe,
+            thumbnails: self.thumbnails,
+        }
+    }
+}
+
+fn row_of_cells(parts: &CellParts, positions: Range<usize>) -> El {
+    let indices = parts
+        .photos_in_grid_order
         .get(positions)
         .unwrap_or_default();
     row()
         .w_full()
-        .h(layout.row_height)
-        .pl(layout.side_margin)
+        .h(parts.layout.row_height)
+        .pl(parts.layout.side_margin)
         .gap(size::GAP_X)
         .children(
             indices
                 .iter()
-                .filter_map(|&index| Some(cell(state, index, state.photos.record(index)?, layout))),
+                .filter_map(|&index| Some(cell(parts, index, parts.photos.record(index)?))),
         )
 }
 
-fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -> El {
+fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
     let cell = col()
         .key(format!("c{index}"))
-        .w(layout.cell_width)
+        .w(parts.layout.cell_width)
         .gap(size::CAPTION_GAP)
-        .child(picture_frame(state, index, layout))
-        .child(caption(state, index, record));
-    if state.photos.placeholders().contains(index) {
+        .child(picture_frame(parts, index))
+        .child(caption(parts, index, record));
+    if parts.photos.placeholders().contains(index) {
         return cell;
     }
     cell.hover_group()
@@ -232,9 +293,9 @@ fn cell(state: &State, index: usize, record: &ImageRecord, layout: GridLayout) -
         })
 }
 
-pub(super) fn selection_outline(state: &State, index: usize) -> Color {
-    let focused = index == state.browsing.cursor();
-    let selected = state.browsing.selection().contains(index);
+pub(super) fn selection_outline(cursor: usize, selection: &Selection, index: usize) -> Color {
+    let focused = index == cursor;
+    let selected = selection.contains(index);
     match (focused, selected) {
         (true, true) => colors().text,
         (false, true) => colors().muted,
@@ -243,29 +304,30 @@ pub(super) fn selection_outline(state: &State, index: usize) -> Color {
     }
 }
 
-fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
+fn picture_frame(parts: &CellParts, index: usize) -> El {
+    let layout = parts.layout;
     let frame = el().w_full().h(layout.frame_height);
-    let frame = match state.photos.placeholders().contains(index) {
+    let frame = match parts.photos.placeholders().contains(index) {
         true => frame
             .key(format!("placeholder{index}"))
             .fill(colors().raised)
             .radius(size::PLACEHOLDER_RADIUS),
         false => {
-            let texture =
-                state
-                    .thumbnails
-                    .texture_at(index, state.grid_thumbnail_edge(), &state.loader);
+            let texture = parts
+                .thumbnails
+                .texture_at(index, parts.thumbnail_edge, parts.loader);
             frame
                 .radius(size::IMAGE_RADIUS)
                 .child(placeholder())
                 .child(turned_picture(
                     &texture,
-                    state.photos.turns_of(index),
+                    parts.photos.turns_of(index),
                     layout.cell_width,
                     layout.frame_height,
                 ))
                 .children(crop_outline(
-                    state,
+                    parts.show_crop,
+                    parts.pictures(),
                     index,
                     layout.cell_width,
                     layout.frame_height,
@@ -276,7 +338,7 @@ fn picture_frame(state: &State, index: usize, layout: GridLayout) -> El {
     frame.outline(
         size::OUTLINE,
         size::OUTLINE_OFFSET,
-        selection_outline(state, index),
+        selection_outline(parts.cursor, parts.selection, index),
     )
 }
 
@@ -288,8 +350,9 @@ fn placeholder() -> El {
     )
 }
 
-fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
-    let ink = if index == state.browsing.cursor() && !state.photos.placeholders().contains(index) {
+fn caption(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
+    let placeholders = parts.photos.placeholders();
+    let ink = if index == parts.cursor && !placeholders.contains(index) {
         colors().text
     } else {
         colors().dim
@@ -300,18 +363,17 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
         .gap(size::MARKS_GAP)
         .center_y()
         .child(
-            cut_name(
-                text(state.photos.image_name(index))
+            cut_to(
+                text(parts.photos.image_name(index))
                     .key(format!("name{index}"))
                     .grow(1.0),
-                NameKind::File,
-                state,
+                parts.file_name_truncation,
             )
             .font(type_::MONO)
             .color(ink)
             .group_color(colors().text),
         );
-    match state.photos.placeholders().get(index) {
+    match placeholders.get(index) {
         Some(placeholder) => caption.child(
             text(placeholder_label(placeholder))
                 .font(type_::SMALL)
@@ -322,7 +384,7 @@ fn caption(state: &State, index: usize, record: &ImageRecord) -> El {
                 .key(format!("marks{index}"))
                 .gap(size::MARKS_GAP)
                 .center_y()
-                .children(culling_marks(state, index, record)),
+                .children(culling_marks(parts.uploads, index, record)),
         ),
     }
 }
@@ -335,14 +397,18 @@ fn placeholder_label(placeholder: Placeholder) -> &'static str {
     }
 }
 
-fn culling_marks(state: &State, index: usize, record: &ImageRecord) -> impl Iterator<Item = El> {
+fn culling_marks(
+    uploads: &Uploads,
+    index: usize,
+    record: &ImageRecord,
+) -> impl Iterator<Item = El> {
     let memo = record
         .voice_memo
         .is_some()
         .then(|| speaker_mark(size::MEMO_MARK).key(format!("memo{index}")));
     let stars = earned_stars(record.rating.0, type_::CELL_STARS);
     let dot = record.label.map(label_dot);
-    let upload = upload_mark_of(state, &record.path, size::UPLOAD_MARK, "", index);
+    let upload = upload_mark_of(uploads, &record.path, size::UPLOAD_MARK, "", index);
     [memo, stars, dot, upload, Some(tag_square(record.tagged))]
         .into_iter()
         .flatten()

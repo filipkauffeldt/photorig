@@ -4,7 +4,7 @@ use rune::{El, SurfaceFit, Tx, col, el, row, spacer, text};
 use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, speaker_mark, upload_mark_of};
-use super::picture::{shown_aspect, turned_picture};
+use super::picture::{PictureSources, shown_aspect, turned_picture};
 use crate::settings::PanelEdge;
 use crate::state::State;
 use crate::strip_geometry::{
@@ -103,7 +103,7 @@ fn filmstrip_frame(
         .outline(
             size::OUTLINE,
             metrics.outline_offset,
-            selection_outline(state, index),
+            selection_outline(state.browsing.cursor(), state.browsing.selection(), index),
         )
         .opacity(if current { 1.0 } else { size::STRIP_DIMMED });
     col()
@@ -137,7 +137,8 @@ fn filmstrip_picture(state: &State, metrics: &StripMetrics, index: usize, width:
         _ => turned_picture(&texture, turns, width, frame_height),
     };
     let outline = crop_outline(
-        state,
+        state.settings.general.show_crop,
+        PictureSources::of(state),
         index,
         width,
         frame_height,
@@ -158,8 +159,14 @@ fn filmstrip_marks(
         mark_spacing,
         ..
     } = fitted;
-    let upload = upload_mark_of(state, &record.path, metrics.upload, "strip-", index)
-        .filter(|_| shown.upload);
+    let upload = upload_mark_of(
+        &state.uploads,
+        &record.path,
+        metrics.upload,
+        "strip-",
+        index,
+    )
+    .filter(|_| shown.upload);
     let stars =
         stars_mark(shown.stars, metrics).map(|stars| stars.key(format!("strip-stars{index}")));
     let dot = record

@@ -1,27 +1,27 @@
 use rune::{El, el};
 
 use super::marks::cover;
-use super::picture::{decoded_shown_aspect, fitted_size};
+use super::picture::{PictureSources, decoded_shown_aspect, fitted_size};
 use crate::crop_geometry::crop_rectangle_in_picture;
-use crate::state::State;
 use crate::theme::{colors, size};
 
 pub(super) fn crop_outline(
-    state: &State,
+    show_crop: bool,
+    pictures: PictureSources,
     index: usize,
     frame_width: f32,
     frame_height: f32,
     key: String,
 ) -> Option<El> {
-    if !state.settings.general.show_crop {
+    if !show_crop {
         return None;
     }
-    let crop = state.photos.crop_of(index)?;
-    let aspect = decoded_shown_aspect(state, index)?;
+    let crop = pictures.photos.crop_of(index)?;
+    let aspect = decoded_shown_aspect(pictures, index)?;
     let (picture_width, picture_height) = fitted_size(aspect, frame_width, frame_height);
     let rectangle = crop_rectangle_in_picture(
         crop,
-        state.photos.orientation_of(index),
+        pictures.photos.orientation_of(index),
         picture_width,
         picture_height,
     )?;

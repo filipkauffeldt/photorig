@@ -41,6 +41,10 @@ impl GridLayout {
         }
     }
 
+    pub(crate) fn thumbnail_edge(&self, display_scale: f32) -> u32 {
+        thumbnail_edge_covering(self.cell_width * display_scale.max(1.0))
+    }
+
     fn column_at(&self, x: f32) -> usize {
         let column = (x - self.side_margin) / (self.cell_width + size::GAP_X);
         (column.max(0.0) as usize).min(self.columns - 1)
@@ -71,9 +75,8 @@ impl State {
     }
 
     pub(crate) fn grid_thumbnail_edge(&self) -> u32 {
-        thumbnail_edge_covering(
-            self.grid_layout().cell_width * self.window.display_scale().max(1.0),
-        )
+        self.grid_layout()
+            .thumbnail_edge(self.window.display_scale())
     }
 
     pub(crate) fn show_grid_rows(&mut self, lines: Range<usize>) {
