@@ -100,19 +100,28 @@ impl Refresh {
     }
 }
 
+pub(crate) fn is_refreshing_folder(refresh: &Refresh) -> bool {
+    refresh.running.is_some()
+}
+
+pub(crate) fn refresh_turns(refresh: &Refresh) -> u32 {
+    refresh.turns
+}
+
+pub(crate) fn refresh_turn_is_playing(refresh: &Refresh) -> bool {
+    refresh
+        .turned_at
+        .is_some_and(|turned_at| turned_at.elapsed().as_secs_f32() < size::REFRESH_TURN_SECONDS)
+}
+
 impl State {
     pub(crate) fn is_refreshing_folder(&self) -> bool {
-        self.refresh.running.is_some()
+        is_refreshing_folder(&self.refresh)
     }
 
+    #[cfg(test)]
     pub(crate) fn refresh_turns(&self) -> u32 {
-        self.refresh.turns
-    }
-
-    pub(crate) fn refresh_turn_is_playing(&self) -> bool {
-        self.refresh
-            .turned_at
-            .is_some_and(|turned_at| turned_at.elapsed().as_secs_f32() < size::REFRESH_TURN_SECONDS)
+        refresh_turns(&self.refresh)
     }
 
     pub(crate) fn refresh_folder(&mut self) {

@@ -16,7 +16,7 @@ pub(crate) use list::{
 };
 use memory::FolderMemory;
 pub(crate) use memory::RememberedView;
-pub(crate) use nesting::{Crumb, folder_with_those_nested_under_it};
+pub(crate) use nesting::{Crumb, folder_with_those_nested_under_it, folders_above_the_open_folder};
 use presence::FolderPresenceChecks;
 pub(crate) use readings::KnownReadings;
 use saved_views::SavingSchedule;

@@ -1,6 +1,6 @@
 use photorig_core::Action;
 use photorig_core::path::display_path;
-use rune::{Beat, Easing, El, Icon, Sequence, Tx, el, icon, row, spacer, text};
+use rune::{Beat, Easing, El, Icon, Sequence, TextEdit, Tx, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,
 };
@@ -10,11 +10,15 @@ use super::folded_filters::filter_button;
 use super::glyphs;
 use super::mark_filters::mark_filters;
 use super::marks::grouped_thousands;
-use super::name_cut::cut_name;
+use super::name_cut::cut_to;
 use super::sidebar::sidebar_toggle;
 use super::{giving_way_first, greyed_out_without_photos};
-use crate::settings::NameKind;
-use crate::state::{Crumb, State, ViewMode};
+use crate::settings::{NameTruncation, SortOrder};
+use crate::state::{
+    Browsing, Crumb, Filter, Folder, FolderList, Overlay, Photos, Refresh, State, ViewMode,
+    folders_above_the_open_folder, header_folds_its_filters, is_refreshing_folder,
+    library_is_empty, refresh_turn_is_playing, refresh_turns,
+};
 use crate::theme::{self, colors, kit, size, space, type_};
 
 pub(super) const SORT_MENU_ANCHOR: &str = "sort-menu-trigger";
@@ -44,8 +48,22 @@ const VIEW_SEGMENTS: [ViewSegment; 3] = [
 ];
 
 pub(super) fn sheet_header(state: &State) -> El {
-    let [filters, sort] = filters_and_sort(state);
-    let controls = [filters, sort, view_switcher(state), metadata_toggle(state)];
+    let general = &state.settings.general;
+    let panels = &state.settings.panels;
+    let [filters, sort] = filters_and_sort(
+        header_folds_its_filters(state.window.header_width(), panels.sidebar),
+        &state.photos,
+        state.browsing.filter(),
+        &state.overlay,
+        general.sort,
+        state.menus.sort_menu_is_open(),
+    );
+    let controls = [
+        filters,
+        sort,
+        view_switcher(state.browsing.view_mode()),
+        metadata_toggle(panels.metadata),
+    ];
     row()
         .key("header")
         .w_full()
@@ -57,8 +75,15 @@ pub(super) fn sheet_header(state: &State) -> El {
             transaction.instant();
             state.resize_header(rect[2]);
         })
-        .children((!state.settings.panels.sidebar).then(sidebar_toggle_slot))
-        .child(title_area(state))
+        .children((!panels.sidebar).then(sidebar_toggle_slot))
+        .child(title_area(
+            &state.browsing,
+            &state.folder,
+            &state.folder_list,
+            &state.photos,
+            &state.refresh,
+            general.folder_name_truncation,
+        ))
         .children(controls.map(|control| greyed_out_without_photos(control, &state.photos)))
 }
 
@@ -69,23 +94,34 @@ fn sidebar_toggle_slot() -> El {
         .child(sidebar_toggle())
 }
 
-fn filters_and_sort(state: &State) -> [El; 2] {
-    match state.header_folds_its_filters() {
-        true => [
-            filter_button(state.browsing.filter(), &state.overlay),
-            sort_icon_button(state),
-        ],
+fn filters_and_sort(
+    folds_filters: bool,
+    photos: &Photos,
+    filter: &Filter,
+    overlay: &Overlay,
+    sort: SortOrder,
+    sort_menu_is_open: bool,
+) -> [El; 2] {
+    match folds_filters {
+        true => [filter_button(filter, overlay), sort_icon_button(sort)],
         false => [
-            mark_filters(&state.photos, state.browsing.filter()),
-            sort_button(state),
+            mark_filters(photos, filter),
+            sort_button(sort, sort_menu_is_open),
         ],
     }
 }
 
-fn title_area(state: &State) -> El {
-    let title = match state.browsing.search().is_open() {
-        true => search_field(state),
-        false => breadcrumb(state),
+fn title_area(
+    browsing: &Browsing,
+    folder: &Folder,
+    folder_list: &FolderList,
+    photos: &Photos,
+    refresh: &Refresh,
+    folder_name_truncation: NameTruncation,
+) -> El {
+    let title = match browsing.search().is_open() {
+        true => search_field(browsing.search().edit()),
+        false => breadcrumb(folder, folder_list, photos, refresh, folder_name_truncation),
     };
     row()
         .grow(1.0)
@@ -96,34 +132,40 @@ fn title_area(state: &State) -> El {
         .clip_rounded(0.0)
         .child(title)
         .child(spacer())
-        .children(sent_filter(state))
-        .children(camera_filter(state))
+        .children(sent_filter(browsing.filter()))
+        .children(camera_filter(browsing.filter()))
 }
 
-fn breadcrumb(state: &State) -> El {
+fn breadcrumb(
+    folder: &Folder,
+    folder_list: &FolderList,
+    photos: &Photos,
+    refresh: &Refresh,
+    folder_name_truncation: NameTruncation,
+) -> El {
     let library = crumb_button("Library", colors().muted)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_folder(transaction);
         })
         .key("library");
-    let folder = text(state.folder.name.clone())
+    let folder_name = text(folder.name.clone())
         .font(type_::CRUMB)
         .color(colors().text);
-    let folder = cut_name(folder, NameKind::Folder, state)
+    let folder_name = cut_to(folder_name, folder_name_truncation)
         .on_press(|state: &mut State, transaction: &mut Tx| state.reveal_folder(transaction))
         .key("folder-name");
-    let folder = match state.folder.members.as_slice() {
-        [] => folder,
-        members => folder.help(
+    let folder_name = match folder.members.as_slice() {
+        [] => folder_name,
+        members => folder_name.help(
             (members.iter().map(|path| display_path(path)))
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
     };
-    let ancestors = state.folders_above_the_open_folder();
-    let open_folder =
-        (!state.library_is_empty()).then(|| trail_to_the_open_folder(state, ancestors, folder));
+    let ancestors = folders_above_the_open_folder(folder, folder_list);
+    let open_folder_crumb = (!library_is_empty(folder, photos))
+        .then(|| trail_to_the_open_folder(refresh, folder_name_truncation, ancestors, folder_name));
     row()
         .key("breadcrumb")
         .shrink()
@@ -132,10 +174,15 @@ fn breadcrumb(state: &State) -> El {
         .gap(space::M)
         .center_y()
         .child(library)
-        .children(open_folder)
+        .children(open_folder_crumb)
 }
 
-fn trail_to_the_open_folder(state: &State, ancestors: Vec<Crumb>, folder_name: El) -> El {
+fn trail_to_the_open_folder(
+    refresh: &Refresh,
+    folder_name_truncation: NameTruncation,
+    ancestors: Vec<Crumb>,
+    folder_name: El,
+) -> El {
     let folder_slot = row().max_w(size::CRUMB_FOLDER).shrink().child(folder_name);
     let tail = row()
         .shrink()
@@ -143,12 +190,16 @@ fn trail_to_the_open_folder(state: &State, ancestors: Vec<Crumb>, folder_name: E
         .center_y()
         .child(separator())
         .child(folder_slot)
-        .child(refresh_button(state));
+        .child(refresh_button(refresh));
     if ancestors.is_empty() {
         return tail;
     }
-    let ancestors = (ancestors.into_iter().enumerate())
-        .flat_map(|(position, crumb)| [separator(), ancestor_crumb(state, position, crumb)]);
+    let ancestors = (ancestors.into_iter().enumerate()).flat_map(|(position, crumb)| {
+        [
+            separator(),
+            ancestor_crumb(folder_name_truncation, position, crumb),
+        ]
+    });
     giving_way_first(ancestors, tail, space::M)
 }
 
@@ -159,14 +210,14 @@ const REFRESH_TURN: &[Beat] = &[
         .easing(Easing::EASE_IN_OUT),
 ];
 
-fn refresh_button(state: &State) -> El {
-    let ink = match state.is_refreshing_folder() {
+fn refresh_button(refresh: &Refresh) -> El {
+    let ink = match is_refreshing_folder(refresh) {
         true => colors().text,
         false => colors().muted,
     };
-    let turns = state.refresh_turns();
+    let turns = refresh_turns(refresh);
     let refresh_icon = icon(&icons::REFRESH, size::ICON).color(ink);
-    let turning_icon = match state.refresh_turn_is_playing() {
+    let turning_icon = match refresh_turn_is_playing(refresh) {
         false => refresh_icon,
         true => el()
             .key(format!("refresh-turn{turns}"))
@@ -191,11 +242,11 @@ fn separator() -> El {
     text("/").font(type_::CRUMB).color(colors().dim)
 }
 
-fn ancestor_crumb(state: &State, position: usize, crumb: Crumb) -> El {
+fn ancestor_crumb(folder_name_truncation: NameTruncation, position: usize, crumb: Crumb) -> El {
     let path = crumb.path;
     let full_path = display_path(&path);
     let name = crumb_button(crumb.name, colors().muted).min_w(0.0);
-    cut_name(name, NameKind::Folder, state)
+    cut_to(name, folder_name_truncation)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_folder(&path, transaction);
@@ -212,8 +263,8 @@ fn crumb_button(label: impl Into<String>, ink: rune::Color) -> El {
         .hit()
 }
 
-fn search_field(state: &State) -> El {
-    let input = TextInput::new(state.browsing.search().edit())
+fn search_field(edit: &TextEdit) -> El {
+    let input = TextInput::new(edit)
         .label("Search")
         .placeholder("Name, caption, keywords")
         .width(None)
@@ -270,11 +321,11 @@ pub(super) fn pill(label: &str, count: Option<usize>, active: bool) -> Button {
         })
 }
 
-fn sent_filter(state: &State) -> Option<El> {
-    if !state.browsing.filter().filters_sent() {
+fn sent_filter(filter: &Filter) -> Option<El> {
+    if !filter.filters_sent() {
         return None;
     }
-    let chip = removable_pill(state.browsing.filter().sent.name())
+    let chip = removable_pill(filter.sent.name())
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.clear_sent_filter(transaction);
@@ -283,8 +334,8 @@ fn sent_filter(state: &State) -> Option<El> {
     Some(chip.key("filter-sent").shrink())
 }
 
-fn camera_filter(state: &State) -> Option<El> {
-    let camera = state.browsing.filter().camera.as_ref()?;
+fn camera_filter(filter: &Filter) -> Option<El> {
+    let camera = filter.camera.as_ref()?;
     let chip = removable_pill(camera)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -323,9 +374,9 @@ fn removable_pill(name: &str) -> Button {
         })
 }
 
-fn sort_button(state: &State) -> El {
-    let button = pill(state.settings.general.sort.name(), None, false)
-        .expanded(state.menus.sort_menu_is_open())
+fn sort_button(sort: SortOrder, sort_menu_is_open: bool) -> El {
+    let button = pill(sort.name(), None, false)
+        .expanded(sort_menu_is_open)
         .on_press(open_sort_menu)
         .build(kit())
         .key("sort")
@@ -333,11 +384,11 @@ fn sort_button(state: &State) -> El {
     sort_menu_anchor(button)
 }
 
-fn sort_icon_button(state: &State) -> El {
+fn sort_icon_button(sort: SortOrder) -> El {
     let button = IconButton::new(&glyphs::SORT)
         .variant(IconButtonVariant::GhostMuted)
         .label("Sort")
-        .help(state.settings.general.sort.name())
+        .help(sort.name())
         .on_press(open_sort_menu)
         .build(kit())
         .key("sort");
@@ -352,8 +403,8 @@ fn open_sort_menu(state: &mut State, transaction: &mut Tx) {
     state.open_sort_menu(transaction);
 }
 
-fn view_switcher(state: &State) -> El {
-    let selected = match state.browsing.view_mode() {
+fn view_switcher(view_mode: ViewMode) -> El {
+    let selected = match view_mode {
         ViewMode::Grid => 0,
         ViewMode::Single { .. } => 1,
         ViewMode::Compare { .. } => 2,
@@ -379,8 +430,8 @@ fn view_switcher(state: &State) -> El {
     row().key("view-switcher").child(switcher)
 }
 
-fn metadata_toggle(state: &State) -> El {
-    let ink = match state.settings.panels.metadata {
+fn metadata_toggle(metadata_panel_is_shown: bool) -> El {
+    let ink = match metadata_panel_is_shown {
         true => colors().text,
         false => colors().dim,
     };
