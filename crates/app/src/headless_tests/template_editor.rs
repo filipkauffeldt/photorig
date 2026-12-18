@@ -608,6 +608,7 @@ fn listed_in_the_picker(app: &mut Harness) -> Vec<PathBuf> {
     app.click("template-name");
     let listed = app
         .state()
+        .metadata_tools
         .template_choices
         .iter()
         .map(|choice| choice.path.clone())

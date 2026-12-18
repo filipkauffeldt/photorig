@@ -69,11 +69,11 @@ impl State {
     }
 
     pub(crate) fn open_template_menu(&mut self, press: PointerPress) {
-        self.template_menu = Some((press.x, press.y));
+        self.metadata_tools.template_menu = Some((press.x, press.y));
     }
 
     pub(crate) fn close_template_menu(&mut self) {
-        self.template_menu = None;
+        self.metadata_tools.template_menu = None;
     }
 
     fn take_folder_menu_target(&mut self) -> Option<FolderRow> {

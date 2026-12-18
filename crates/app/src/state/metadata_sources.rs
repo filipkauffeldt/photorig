@@ -16,7 +16,7 @@ impl State {
         self.photos.mark_as_sample_content();
         let sample_fields = sample::metadata_fields();
         self.metadata = EditedPhotos::new(MemoryStore::with_unsaved_photos_holding(sample_fields));
-        self.template = Some(sample_template());
+        self.metadata_tools.template = Some(sample_template());
     }
 
     pub(crate) fn read_metadata_from_files(&mut self) {
@@ -36,9 +36,10 @@ impl State {
     }
 
     pub(crate) fn apply_metadata_settings(&mut self) {
-        self.codes = CodeTables::from_files(self.settings.code_replacement_files.clone());
+        self.metadata_tools.codes =
+            CodeTables::from_files(self.settings.code_replacement_files.clone());
         self.reload_code_tables();
-        self.template = self.configured_template();
+        self.metadata_tools.template = self.configured_template();
     }
 
     fn configured_template(&mut self) -> Option<MetadataTemplate> {
@@ -55,7 +56,7 @@ impl State {
     }
 
     pub(super) fn reload_code_tables(&mut self) {
-        for error in self.codes.reload_if_changed() {
+        for error in self.metadata_tools.codes.reload_if_changed() {
             self.report_problem("Unreadable code replacements", &error);
         }
     }

@@ -70,7 +70,7 @@ impl State {
             return;
         }
         debug_assert!(
-            self.unsaved_template_edit.is_none(),
+            self.metadata_tools.unsaved_template_edit.is_none(),
             "an open template editor holds the only unsaved edit"
         );
     }
@@ -183,7 +183,7 @@ mod tests {
     fn check_invariants_rejects_an_edit_set_aside_while_the_template_editor_is_open() {
         let mut state = five_column_state(3);
         state.overlay = Overlay::TemplateEditor(Box::default());
-        state.unsaved_template_edit = Some(Box::default());
+        state.metadata_tools.unsaved_template_edit = Some(Box::default());
 
         state.check_invariants();
     }

@@ -44,15 +44,15 @@ impl State {
 
     fn copy_current_metadata(&mut self) -> bool {
         let selection = self.settings.copy_fields.selection();
-        self.copied_metadata = self.current_fields().map(|fields| CopiedMetadata {
+        self.metadata_tools.copied_metadata = self.current_fields().map(|fields| CopiedMetadata {
             fields: copy_metadata(fields, &selection),
             selection,
         });
-        self.copied_metadata.is_some()
+        self.metadata_tools.copied_metadata.is_some()
     }
 
     fn paste_copied_metadata(&mut self) -> bool {
-        let Some(copied) = self.copied_metadata.clone() else {
+        let Some(copied) = self.metadata_tools.copied_metadata.clone() else {
             return false;
         };
         self.paste_onto_selection(&copied.fields, &copied.selection)

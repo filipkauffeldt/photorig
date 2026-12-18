@@ -572,7 +572,7 @@ fn show_code_viewer(state: &mut State) {
         name: name.to_owned(),
         table: parse_code_replacement_file(text),
     };
-    state.codes = CodeTables::from_tables(vec![
+    state.metadata_tools.codes = CodeTables::from_tables(vec![
         file(
             "match-day-codes.txt",
             "dif\tDegerfors IF\tDegerfors\tDIF\n\
@@ -596,7 +596,7 @@ fn show_code_viewer(state: &mut State) {
 
 fn show_wide_code_viewer(state: &mut State) {
     show_marked_grid(state);
-    state.codes = CodeTables::from_tables(vec![CodeFile {
+    state.metadata_tools.codes = CodeTables::from_tables(vec![CodeFile {
         name: "player-variations.txt".to_owned(),
         table: parse_code_replacement_file(
             "jd23\tJane Doe (23)\tDoe\tJane Doe\tJ. Doe\tJane D. (23)\tDoe, Jane\n\
@@ -811,7 +811,7 @@ fn show_template_picker(state: &mut State) {
         path: path.into(),
         source,
     };
-    state.template_choices = vec![
+    state.metadata_tools.template_choices = vec![
         choice("/home/alex/templates/match-day.toml", TemplateSource::Saved),
         choice("/home/alex/templates/press-room.xmp", TemplateSource::Saved),
         choice(
@@ -824,7 +824,7 @@ fn show_template_picker(state: &mut State) {
 
 fn show_template_editor(state: &mut State) {
     show_single_view(state);
-    state.codes = CodeTables::holding(CodeReplacementSet::merged(
+    state.metadata_tools.codes = CodeTables::holding(CodeReplacementSet::merged(
         &[parse_code_replacement_file("fce\tFC Example")],
         None,
         None,

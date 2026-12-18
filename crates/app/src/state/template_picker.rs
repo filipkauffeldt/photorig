@@ -50,8 +50,8 @@ impl State {
 
     fn show_template_picker(&mut self, purpose: TemplatePickerPurpose) {
         self.commit_open_field();
-        self.template_choices = self.templates_to_choose_from();
-        self.template_picker_purpose = purpose;
+        self.metadata_tools.template_choices = self.templates_to_choose_from();
+        self.metadata_tools.template_picker_purpose = purpose;
         self.overlay = Overlay::TemplatePicker;
     }
 
@@ -65,7 +65,7 @@ impl State {
     }
 
     pub(crate) fn pick_template_file(&mut self, path: &Path) {
-        match self.template_picker_purpose {
+        match self.metadata_tools.template_picker_purpose {
             TemplatePickerPurpose::ChooseActive => self.choose_active_template(path),
             TemplatePickerPurpose::ApplyOnce => self.apply_template_file(path),
         }
@@ -130,7 +130,12 @@ impl State {
         let record = self.photos.record(index)?;
         let current = self.metadata.fields(photo)?;
         let context = expansion_context(record, current);
-        let applied = apply_template(template, current, &context, Some(self.codes.set()));
+        let applied = apply_template(
+            template,
+            current,
+            &context,
+            Some(self.metadata_tools.codes.set()),
+        );
         Some(TemplatedWrite {
             photo,
             marks: marks_after(self.metadata.marks(photo)?, &applied),

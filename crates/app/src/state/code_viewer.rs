@@ -79,11 +79,11 @@ impl State {
         let Some(viewer) = self.code_viewer() else {
             return Vec::new();
         };
-        code_sections(&self.codes, &viewer.search.text)
+        code_sections(&self.metadata_tools.codes, &viewer.search.text)
     }
 
     pub(crate) fn has_code_files(&self) -> bool {
-        !self.codes.loaded().is_empty()
+        !self.metadata_tools.codes.loaded().is_empty()
     }
 
     pub(crate) fn code_search_changed(&mut self) {
