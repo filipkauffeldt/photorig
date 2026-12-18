@@ -3,21 +3,21 @@ use rune_kit::{IconButton, IconButtonVariant, Progress};
 use rune_theme_opencode::icons;
 
 use super::problem::{details_button, problem_line};
-use crate::ingest::{CardProgress, CardRun, cards_in_progress, summary_of};
+use crate::ingest::{CardProgress, CardRun, IngestState, cards_in_progress, summary_of};
 use crate::problem::Problem;
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn card_section(state: &State, title: El) -> Vec<El> {
-    if state.ingest.runs.is_empty() {
+pub(super) fn card_section(ingest: &IngestState, title: El) -> Vec<El> {
+    if ingest.runs.is_empty() {
         return Vec::new();
     }
-    if state.ingest.is_idle() {
-        return vec![title, summary_line(state)];
+    if ingest.is_idle() {
+        return vec![title, summary_line(ingest)];
     }
     std::iter::once(title)
         .chain(
-            cards_in_progress(state)
+            cards_in_progress(&ingest.runs)
                 .iter()
                 .enumerate()
                 .map(|(position, card)| card_progress(position, card)),
@@ -25,9 +25,8 @@ pub(super) fn card_section(state: &State, title: El) -> Vec<El> {
         .collect()
 }
 
-fn summary_line(state: &State) -> El {
-    let details = state
-        .ingest
+fn summary_line(ingest: &IngestState) -> El {
+    let details = ingest
         .runs
         .iter()
         .any(CardRun::has_problem_details)
@@ -41,7 +40,7 @@ fn summary_line(state: &State) -> El {
         .center_y()
         .radius(size::NAV_RADIUS)
         .child(
-            text(summary_of(&state.ingest.runs))
+            text(summary_of(&ingest.runs))
                 .grow(1.0)
                 .shrink()
                 .wrap()

@@ -4,24 +4,27 @@ use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use super::name_cut::cut_to;
 use super::problem::details_button;
-use crate::settings::{NameKind, NameTruncation};
-use crate::state::{ProblemSource, State, UploadJobView, UploadPhase};
+use crate::settings::NameTruncation;
+use crate::state::{ProblemSource, State, UploadJobView, UploadPhase, Uploads};
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn uploads_list(state: &State) -> Option<El> {
+pub(super) fn uploads_list(
+    uploads: &Uploads,
+    panel_is_open: bool,
+    file_names: NameTruncation,
+) -> Option<El> {
     let list = col()
         .key("uploads-panel")
         .w_full()
         .px(space::L)
         .gap(space::S)
-        .child(job_rows(state))
+        .child(job_rows(uploads, file_names))
         .child(choose_destination_button());
-    state.uploads_ui.panel_is_open().then_some(list)
+    panel_is_open.then_some(list)
 }
 
-fn job_rows(state: &State) -> El {
-    let jobs = state.uploads.jobs();
-    let file_names = state.settings.general.truncation_of(NameKind::File);
+fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
+    let jobs = uploads.jobs();
     match jobs.is_empty() {
         true => text("Nothing sent yet")
             .font(type_::SECONDARY)

@@ -6,17 +6,35 @@ use rune_theme_opencode::icons;
 
 use super::glyphs;
 use super::marks::grouped_thousands;
-use super::name_cut::cut_name;
+use super::name_cut::cut_to;
 use super::{cards, uploads_list};
 use super::{giving_way_first, greyed_out_without_photos};
-use crate::settings::{NameKind, PanelEdge};
-use crate::state::{ALL_FOLDERS_ROW, FOLDER_LIST, FolderRow, Overlay, State, folder_row_key};
+use crate::saved_filters::SavedFilter;
+use crate::settings::{NameKind, NameTruncation, PanelEdge};
+use crate::state::{
+    ALL_FOLDERS_ROW, Browsing, FOLDER_LIST, Filter, Folder, FolderList, FolderRow, Overlay, Photos,
+    State, Uploads, folder_row_key, photo_count_of_every_folder, photo_count_of_row,
+};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::{finished_over_total, sending_fraction};
 
 const FOLDER_ROWS_ALWAYS_SHOWN: usize = 3;
 
+struct FolderListParts<'a> {
+    photos: &'a Photos,
+    folder: &'a Folder,
+    folder_list: &'a FolderList,
+    folder_name_truncation: NameTruncation,
+}
+
 pub(super) fn sidebar(state: &State) -> El {
+    let general = &state.settings.general;
+    let folder_list = FolderListParts {
+        photos: &state.photos,
+        folder: &state.folder,
+        folder_list: &state.folder_list,
+        folder_name_truncation: general.truncation_of(NameKind::Folder),
+    };
     col()
         .key("sidebar")
         .w(state.panel_length(PanelEdge::Sidebar))
@@ -36,13 +54,32 @@ pub(super) fn sidebar(state: &State) -> El {
                 .child(spacer())
                 .child(sidebar_toggle()),
         )
-        .children(navigation(state))
-        .children(cards::card_section(state, section_title("Cards", None)))
-        .children(folder_section(state))
-        .children(camera_section(state))
-        .children(saved_filter_section(state))
+        .children(navigation(
+            &state.overlay,
+            &state.browsing,
+            &state.photos,
+            &state.uploads,
+            state.uploads_ui.panel_is_open(),
+            general.truncation_of(NameKind::File),
+        ))
+        .children(cards::card_section(
+            &state.ingest,
+            section_title("Cards", None),
+        ))
+        .children(folder_section(&folder_list))
+        .children(camera_section(
+            general.show_cameras_in_sidebar,
+            &state.photos,
+            state.browsing.filter(),
+        ))
+        .children(saved_filter_section(
+            general.show_filters_in_sidebar,
+            &state.settings.saved_filters,
+            &state.photos,
+            state.browsing.filter(),
+        ))
         .child(spacer())
-        .child(settings_row(state))
+        .child(settings_row(&state.overlay))
 }
 
 pub(super) fn sidebar_toggle() -> El {
@@ -57,7 +94,14 @@ pub(super) fn sidebar_toggle() -> El {
         .key("toggle-sidebar")
 }
 
-fn navigation(state: &State) -> [El; 3] {
+fn navigation(
+    overlay: &Overlay,
+    browsing: &Browsing,
+    photos: &Photos,
+    uploads: &Uploads,
+    uploads_panel_open: bool,
+    upload_file_names: NameTruncation,
+) -> [El; 3] {
     let ingest = action_row(
         "nav-ingest",
         &icons::DOWNLOAD,
@@ -73,18 +117,15 @@ fn navigation(state: &State) -> [El; 3] {
         Action::Search,
     );
     [
-        highlighted(ingest, matches!(state.overlay, Overlay::Ingest)),
-        greyed_out_without_photos(
-            highlighted(search, state.browsing.search().is_open()),
-            state,
-        ),
-        uploads_row(state),
+        highlighted(ingest, matches!(overlay, Overlay::Ingest)),
+        greyed_out_without_photos(highlighted(search, browsing.search().is_open()), photos),
+        uploads_row(uploads, uploads_panel_open, upload_file_names),
     ]
 }
 
-fn uploads_row(state: &State) -> El {
-    let trailing = finished_over_total(state).map(dim_mono_count);
-    let uploads = navigation_row(&icons::ARROW_UP, "Uploads", trailing)
+fn uploads_row(uploads: &Uploads, panel_is_open: bool, file_names: NameTruncation) -> El {
+    let trailing = finished_over_total(uploads).map(dim_mono_count);
+    let uploads_entry = navigation_row(&icons::ARROW_UP, "Uploads", trailing)
         .key("nav-uploads")
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -93,8 +134,8 @@ fn uploads_row(state: &State) -> El {
     let entry = col()
         .w_full()
         .gap(space::XXS)
-        .child(highlighted(uploads, state.uploads_ui.panel_is_open()));
-    let entry = match sending_fraction(state) {
+        .child(highlighted(uploads_entry, panel_is_open));
+    let entry = match sending_fraction(uploads) {
         Some(fraction) => entry.child(
             row()
                 .w_full()
@@ -103,7 +144,11 @@ fn uploads_row(state: &State) -> El {
         ),
         None => entry,
     };
-    entry.children(uploads_list::uploads_list(state))
+    entry.children(uploads_list::uploads_list(
+        uploads,
+        panel_is_open,
+        file_names,
+    ))
 }
 
 fn action_row(
@@ -121,7 +166,7 @@ fn action_row(
     )
 }
 
-fn settings_row(state: &State) -> El {
+fn settings_row(overlay: &Overlay) -> El {
     let settings = action_row(
         "nav-settings",
         &icons::SETTINGS_GEAR,
@@ -129,10 +174,10 @@ fn settings_row(state: &State) -> El {
         None,
         Action::OpenSettings,
     );
-    highlighted(settings, matches!(state.overlay, Overlay::Settings(_)))
+    highlighted(settings, matches!(overlay, Overlay::Settings(_)))
 }
 
-fn folder_section(state: &State) -> Vec<El> {
+fn folder_section(parts: &FolderListParts) -> Vec<El> {
     let open_button = IconButton::new(&icons::PLUS_SMALL)
         .variant(IconButtonVariant::Ghost)
         .label("Open folder")
@@ -142,29 +187,29 @@ fn folder_section(state: &State) -> Vec<El> {
         })
         .build(kit())
         .key("open-folder");
-    let sample_folder = state.photos.shows_sample_content().then(|| {
+    let sample_folder = parts.photos.shows_sample_content().then(|| {
         let current = navigation_row(
             &icons::FOLDER,
-            &state.folder.name,
-            Some(photo_count(state.photos.photo_count())),
+            &parts.folder.name,
+            Some(photo_count(parts.photos.photo_count())),
         );
         highlighted(current, true)
     });
     std::iter::once(section_title("Folders", Some(open_button)))
         .chain(sample_folder)
-        .chain(recent_folder_list(state))
+        .chain(recent_folder_list(parts))
         .collect()
 }
 
-fn recent_folder_list(state: &State) -> Option<El> {
-    let all = state
+fn recent_folder_list(parts: &FolderListParts) -> Option<El> {
+    let all = parts
         .folder_list
         .lists_the_all_row()
-        .then(|| all_folders_row(state));
-    let row_count = state.folder_list.rows().len() + usize::from(all.is_some());
-    let rows = (state.folder_list.rows().iter())
+        .then(|| all_folders_row(parts));
+    let row_count = parts.folder_list.rows().len() + usize::from(all.is_some());
+    let rows = (parts.folder_list.rows().iter())
         .enumerate()
-        .map(|(position, folder)| recent_folder_row(state, position, folder));
+        .map(|(position, folder)| recent_folder_row(parts, position, folder));
     let list = col()
         .key(FOLDER_LIST)
         .w_full()
@@ -176,7 +221,7 @@ fn recent_folder_list(state: &State) -> Option<El> {
         })
         .children(all)
         .children(rows);
-    (!state.folder_list.rows().is_empty()).then_some(list)
+    (!parts.folder_list.rows().is_empty()).then_some(list)
 }
 
 fn height_of_rows(row_count: usize) -> f32 {
@@ -184,14 +229,14 @@ fn height_of_rows(row_count: usize) -> f32 {
     row_count as f32 * size::NAV_ROW + gaps_between
 }
 
-fn all_folders_row(state: &State) -> El {
-    let count = (state.photo_count_of_every_folder())
+fn all_folders_row(parts: &FolderListParts) -> El {
+    let count = (photo_count_of_every_folder(parts.folder, parts.folder_list, parts.photos))
         .map(|count| photo_count(count).key("folder-all-count"));
     let trailing = row()
         .gap(space::S)
         .center_y()
         .children(count)
-        .child(close_all_button(state.folder.shows_all));
+        .child(close_all_button(parts.folder.shows_all));
     let entry = labelled_row(
         &glyphs::STACKED_FOLDERS,
         text("All").truncate(),
@@ -211,7 +256,7 @@ fn all_folders_row(state: &State) -> El {
         transaction.instant();
         state.menus.open_all_folders_menu(press);
     });
-    highlighted(entry, state.folder.shows_all)
+    highlighted(entry, parts.folder.shows_all)
 }
 
 fn close_all_button(always_shown: bool) -> El {
@@ -227,16 +272,16 @@ fn close_all_button(always_shown: bool) -> El {
     close_button_slot(close, always_shown)
 }
 
-fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
-    let is_current = !state.folder.shows_all && state.folder.holds(&folder.path);
-    let shown_count = shown_count_of(state, position, folder);
+fn recent_folder_row(parts: &FolderListParts, position: usize, folder: &FolderRow) -> El {
+    let is_current = !parts.folder.shows_all && parts.folder.holds(&folder.path);
+    let shown_count = shown_count_of(parts, position, folder);
     let trailing = count_and_close_button(position, folder, shown_count, is_current);
     let open_path = folder.path.clone();
     let middle_path = folder.path.clone();
     let ink = ink_of(folder);
     let entry = inked_row(
         &icons::FOLDER,
-        folder_label(state, position, folder, ink),
+        folder_label(parts.folder_name_truncation, position, folder, ink),
         Some(trailing),
         ink,
     )
@@ -258,18 +303,18 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     });
     indented_under_its_parent(
         highlighted(entry, is_current),
-        state.folder_list.rows(),
+        parts.folder_list.rows(),
         position,
     )
 }
 
-fn shown_count_of(state: &State, position: usize, folder: &FolderRow) -> El {
-    let Some(count) = state.photo_count_of_row(folder) else {
+fn shown_count_of(parts: &FolderListParts, position: usize, folder: &FolderRow) -> El {
+    let Some(count) = photo_count_of_row(parts.folder, folder, parts.photos) else {
         return el();
     };
     match (
         folder.is_out_of_reach(),
-        state.folder_list.is_scanning_subfolders_of(&folder.path),
+        parts.folder_list.is_scanning_subfolders_of(&folder.path),
     ) {
         (true, _) => el(),
         (false, true) => count_hidden_behind_scan_dots(position, count),
@@ -284,9 +329,14 @@ fn ink_of(folder: &FolderRow) -> Color {
     }
 }
 
-fn folder_label(state: &State, position: usize, folder: &FolderRow, ink: Color) -> El {
+fn folder_label(
+    folder_name_truncation: NameTruncation,
+    position: usize,
+    folder: &FolderRow,
+    ink: Color,
+) -> El {
     let name = text(folder.name.clone()).key(format!("folder{position}-name"));
-    let name = cut_name(name, NameKind::Folder, state).color(ink);
+    let name = cut_to(name, folder_name_truncation).color(ink);
     let unopened = folder.dim_label_prefix();
     if unopened.is_empty() {
         return name;
@@ -385,11 +435,11 @@ fn close_button_slot(close: El, always_shown: bool) -> El {
         .child(close)
 }
 
-fn camera_section(state: &State) -> Vec<El> {
-    if !state.settings.general.show_cameras_in_sidebar {
+fn camera_section(show_cameras: bool, photos: &Photos, filter: &Filter) -> Vec<El> {
+    if !show_cameras {
         return Vec::new();
     }
-    let cameras = &state.photos.counts().by_camera;
+    let cameras = &photos.counts().by_camera;
     if cameras.is_empty() {
         return Vec::new();
     }
@@ -397,7 +447,7 @@ fn camera_section(state: &State) -> Vec<El> {
         .iter()
         .enumerate()
         .map(|(position, (model, &count))| {
-            let chosen = state.browsing.filter().camera.as_deref() == Some(model.as_str());
+            let chosen = filter.camera.as_deref() == Some(model.as_str());
             let camera = model.clone();
             let entry = navigation_row(&icons::PHOTO, model, Some(photo_count(count)))
                 .key(format!("camera{position}"))
@@ -412,13 +462,18 @@ fn camera_section(state: &State) -> Vec<El> {
         .collect()
 }
 
-fn saved_filter_section(state: &State) -> Vec<El> {
-    if !state.settings.general.show_filters_in_sidebar || state.settings.saved_filters.is_empty() {
+fn saved_filter_section(
+    show_filters: bool,
+    saved_filters: &[SavedFilter],
+    photos: &Photos,
+    filter: &Filter,
+) -> Vec<El> {
+    if !show_filters || saved_filters.is_empty() {
         return Vec::new();
     }
-    let rows = (state.settings.saved_filters.iter().enumerate()).map(|(position, saved)| {
-        let chosen = saved.matches_active(state.browsing.filter());
-        let count = (state.photos.counts().by_saved_filter.get(position))
+    let rows = saved_filters.iter().enumerate().map(|(position, saved)| {
+        let chosen = saved.matches_active(filter);
+        let count = (photos.counts().by_saved_filter.get(position))
             .copied()
             .unwrap_or_default();
         let entry = navigation_row(&glyphs::FILTER, &saved.name, Some(photo_count(count)))

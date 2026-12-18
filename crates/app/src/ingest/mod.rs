@@ -199,12 +199,7 @@ pub(crate) fn open_ingest(state: &mut State) -> bool {
     true
 }
 
-pub(crate) fn cards_in_progress(state: &State) -> Vec<CardProgress> {
+pub(crate) fn cards_in_progress(runs: &[CardRun]) -> Vec<CardProgress> {
     let now = Instant::now();
-    state
-        .ingest
-        .runs
-        .iter()
-        .map(|run| run.progress(now))
-        .collect()
+    runs.iter().map(|run| run.progress(now)).collect()
 }

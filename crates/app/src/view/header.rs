@@ -59,7 +59,7 @@ pub(super) fn sheet_header(state: &State) -> El {
         })
         .children((!state.settings.panels.sidebar).then(sidebar_toggle_slot))
         .child(title_area(state))
-        .children(controls.map(|control| greyed_out_without_photos(control, state)))
+        .children(controls.map(|control| greyed_out_without_photos(control, &state.photos)))
 }
 
 fn sidebar_toggle_slot() -> El {
@@ -71,8 +71,14 @@ fn sidebar_toggle_slot() -> El {
 
 fn filters_and_sort(state: &State) -> [El; 2] {
     match state.header_folds_its_filters() {
-        true => [filter_button(state), sort_icon_button(state)],
-        false => [mark_filters(state), sort_button(state)],
+        true => [
+            filter_button(state.browsing.filter(), &state.overlay),
+            sort_icon_button(state),
+        ],
+        false => [
+            mark_filters(&state.photos, state.browsing.filter()),
+            sort_button(state),
+        ],
     }
 }
 

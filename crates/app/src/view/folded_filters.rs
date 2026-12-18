@@ -2,18 +2,18 @@ use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover};
 
 use super::mark_filters::{clear_slot, label_options, star_options, tag_options};
-use crate::state::{Overlay, State};
+use crate::state::{Filter, Overlay, Photos, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 const FILTER_BUTTON: &str = "filter-button";
 pub(super) const FILTER_POPOVER_CORNER: &str = "filter-popover-corner";
 
-pub(super) fn filter_button(state: &State) -> El {
-    let hiding_groups = state.browsing.filter().marks.groups_hiding_something();
+pub(super) fn filter_button(filter: &Filter, overlay: &Overlay) -> El {
+    let hiding_groups = filter.marks.groups_hiding_something();
     Button::new("Filter")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
-        .expanded(matches!(state.overlay, Overlay::Filters))
+        .expanded(matches!(overlay, Overlay::Filters))
         .label_with(move |style, _| name_and_count(style, hiding_groups))
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -42,13 +42,13 @@ fn name_and_count(style: rune::TextStyle, hiding_groups: usize) -> El {
         .child(row().w(size::FILTER_COUNT).children(count))
 }
 
-pub(super) fn filter_popover(state: &State) -> El {
+pub(super) fn filter_popover(photos: &Photos, filter: &Filter) -> El {
     let tags_and_clear = row()
         .w_full()
         .center_y()
-        .child(tag_options(state))
+        .child(tag_options(photos, filter))
         .child(spacer())
-        .child(clear_slot(state));
+        .child(clear_slot(filter));
     let surface = col()
         .key("filter-popover")
         .w(size::FILTER_POPOVER)
@@ -56,8 +56,8 @@ pub(super) fn filter_popover(state: &State) -> El {
         .py(space::L)
         .gap(space::M)
         .child(tags_and_clear)
-        .child(star_options(state))
-        .child(label_options(state))
+        .child(star_options(photos, filter))
+        .child(label_options(photos, filter))
         .child(corner_the_notices_sit_beside());
     let surface = popover::raised(kit(), surface, size::SHEET_RADIUS).modal_tx(
         true,

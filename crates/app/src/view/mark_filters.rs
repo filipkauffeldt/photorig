@@ -3,30 +3,30 @@ use rune::{Color, El, Icon, Tx, el, icon, row, text};
 
 use super::glyphs;
 use super::marks::{label_dot, tag_square};
-use crate::state::{LabelOption, MOST_STARS, MarkFilter, State, TagOption};
+use crate::state::{Filter, LabelOption, MOST_STARS, MarkFilter, Photos, State, TagOption};
 use crate::theme::{colors, size, space, type_};
 
-pub(super) fn mark_filters(state: &State) -> El {
+pub(super) fn mark_filters(photos: &Photos, filter: &Filter) -> El {
     row()
         .key("mark-filters")
         .gap(space::XL)
         .center_y()
-        .child(tag_options(state))
-        .child(star_options(state))
-        .child(label_options(state))
-        .child(clear_slot(state))
+        .child(tag_options(photos, filter))
+        .child(star_options(photos, filter))
+        .child(label_options(photos, filter))
+        .child(clear_slot(filter))
 }
 
-pub(super) fn clear_slot(state: &State) -> El {
+pub(super) fn clear_slot(filter: &Filter) -> El {
     row()
         .w(size::FILTER_CLEAR)
         .justify_end()
-        .child(clear_action(state))
+        .child(clear_action(filter))
 }
 
-fn clear_action(state: &State) -> El {
+fn clear_action(filter: &Filter) -> El {
     let label = text("Clear").font(type_::SECONDARY);
-    match state.browsing.filter().filters_marks() {
+    match filter.filters_marks() {
         true => label
             .key("filter-clear")
             .color(colors().muted)
@@ -41,9 +41,9 @@ fn clear_action(state: &State) -> El {
     }
 }
 
-pub(super) fn tag_options(state: &State) -> El {
-    let marks = &state.browsing.filter().marks;
-    let counts = &state.photos.counts();
+pub(super) fn tag_options(photos: &Photos, filter: &Filter) -> El {
+    let marks = &filter.marks;
+    let counts = photos.counts();
     let options = [
         (TagOption::Tagged, "Tagged", counts.tagged_in_scope),
         (TagOption::Untagged, "Untagged", counts.untagged_in_scope()),
@@ -70,14 +70,15 @@ pub(super) fn tag_options(state: &State) -> El {
     )
 }
 
-pub(super) fn star_options(state: &State) -> El {
-    let group = &state.browsing.filter().marks.stars;
+pub(super) fn star_options(photos: &Photos, filter: &Filter) -> El {
+    let group = &filter.marks.stars;
+    let counts = photos.counts();
     let options = (0..=MOST_STARS).map(|stars| {
         let content = text(stars.to_string())
             .font(type_::MONO)
             .color(colors().text);
         let name = format!("{stars} stars");
-        let count = state.photos.counts().by_stars[stars];
+        let count = counts.by_stars[stars];
         option_cell(
             &format!("filter-star-{stars}"),
             content,
@@ -102,15 +103,17 @@ pub(super) fn star_options(state: &State) -> El {
     )
 }
 
-pub(super) fn label_options(state: &State) -> El {
-    let group = &state.browsing.filter().marks.labels;
+pub(super) fn label_options(photos: &Photos, filter: &Filter) -> El {
+    let marks = &filter.marks;
+    let group = &marks.labels;
+    let counts = photos.counts();
     let options = LabelOption::ALL.into_iter().map(|option| {
         let (key, name) = label_key_and_name(option);
-        let count = state.photos.counts().by_label[option.position()];
+        let count = counts.by_label[option.position()];
         option_cell(
             key,
             label_mark(option),
-            state.browsing.filter().marks.is_label_checked(option),
+            marks.is_label_checked(option),
             name,
             count,
         )

@@ -22,7 +22,7 @@ mod filter;
 mod find_replace;
 mod folder;
 mod folder_list;
-use folder_list::FolderList;
+pub(crate) use folder_list::FolderList;
 mod full_screen;
 mod grid;
 mod grid_lines;
@@ -109,7 +109,7 @@ pub(crate) use dialog_places::{DialogPlace, titled};
 use file_history::FileHistory;
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
-pub(crate) use folder::{Folder, canonical};
+pub(crate) use folder::{Folder, canonical, photo_count_of_every_folder, photo_count_of_row};
 pub(crate) use folder_list::{
     ALL_FOLDERS_ROW, Crumb, FOLDER_LIST, FOLDER_SWITCHER, FolderRow, Reach, SwitcherCard,
     SwitcherStep, folder_row_key, reach_of, switcher_card_key, switcher_card_removal_key,
