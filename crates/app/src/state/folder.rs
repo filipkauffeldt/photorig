@@ -257,11 +257,6 @@ impl State {
         self.cancel_scans_of_unlisted_folders();
     }
 
-    pub(super) fn list_recent_folders_without_recounting(&mut self, newly_counted: Vec<FolderRow>) {
-        self.folder_list
-            .list_recent_folders_without_recounting(newly_counted, &self.settings.recent_folders);
-    }
-
     pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) -> bool {
         self.refresh_recent_folders();
         let Some(wanted) = self.settings.view_to_reopen() else {
@@ -407,7 +402,9 @@ impl State {
         self.save_the_folder_views();
         self.forget_metadata_of_the_open_folder();
         self.move_the_open_folder_readings_into_the_session();
-        let mut known = self.take_what_was_read_of(&folder.members, items);
+        let mut known = self
+            .folder_list
+            .take_what_was_read_of(&folder.members, items);
         self.folder = folder;
         self.replace_photos(items, &mut known);
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();

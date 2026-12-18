@@ -16,7 +16,7 @@ struct FolderPresence {
 }
 
 #[derive(Default)]
-pub(crate) struct FolderPresenceChecks {
+pub(super) struct FolderPresenceChecks {
     next_at: Option<f64>,
     wake_is_pending: bool,
     is_checking: bool,
@@ -25,7 +25,7 @@ pub(crate) struct FolderPresenceChecks {
 }
 
 impl FolderPresenceChecks {
-    pub(crate) fn wake_through(&self, waker: rune::Waker) {
+    pub(super) fn wake_through(&self, waker: rune::Waker) {
         self.inbox.wake_through(waker);
     }
 }

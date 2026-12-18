@@ -33,7 +33,7 @@ pub(in crate::state) struct FolderReadings {
 }
 
 #[derive(Default)]
-pub(in crate::state) struct SessionReadings {
+pub(super) struct SessionReadings {
     folders_least_recently_used_first: Vec<FolderReadings>,
 }
 
@@ -124,6 +124,18 @@ impl FolderList {
             .collect()
     }
 
+    pub(in crate::state) fn take_what_was_read_of(
+        &mut self,
+        folders: &[PathBuf],
+        items: &[Item],
+    ) -> KnownReadings {
+        let readings = self.take_readings_of(folders);
+        match readings.is_empty() {
+            true => KnownReadings::nothing(),
+            false => readings_by_index(readings, items),
+        }
+    }
+
     pub(in crate::state) fn forget_the_readings_of(&mut self, folder: &Path) {
         self.session_readings.forget(folder);
     }
@@ -140,18 +152,6 @@ impl State {
             let photos_by_file_name = photos_by_folder.remove(&folder).unwrap_or_default();
             self.folder_list
                 .keep_readings_of(folder, read_at, photos_by_file_name);
-        }
-    }
-
-    pub(in crate::state) fn take_what_was_read_of(
-        &mut self,
-        folders: &[PathBuf],
-        items: &[Item],
-    ) -> KnownReadings {
-        let readings = self.folder_list.take_readings_of(folders);
-        match readings.is_empty() {
-            true => KnownReadings::nothing(),
-            false => readings_by_index(readings, items),
         }
     }
 

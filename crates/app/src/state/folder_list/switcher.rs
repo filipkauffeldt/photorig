@@ -37,7 +37,7 @@ pub(crate) struct SwitcherCard {
 }
 
 #[derive(Default)]
-pub(crate) struct FolderSwitcher {
+pub(super) struct FolderSwitcher {
     cards: Vec<SwitcherCard>,
     selected: usize,
 }

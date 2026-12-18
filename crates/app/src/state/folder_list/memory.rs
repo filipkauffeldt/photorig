@@ -29,7 +29,7 @@ pub(crate) struct RememberedView {
 }
 
 #[derive(Default)]
-pub(in crate::state) struct FolderMemory {
+pub(super) struct FolderMemory {
     views: Vec<RememberedView>,
 }
 

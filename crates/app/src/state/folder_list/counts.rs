@@ -70,7 +70,7 @@ fn last_modified(folder: &Path) -> Option<SystemTime> {
 }
 
 #[derive(Default)]
-pub(crate) struct FolderCounts {
+pub(super) struct FolderCounts {
     known: HashMap<PathBuf, CountedFolder>,
     awaited: HashSet<PathBuf>,
     worker: Option<Sender<PathBuf>>,
@@ -79,17 +79,17 @@ pub(crate) struct FolderCounts {
 }
 
 impl FolderCounts {
-    pub(crate) fn wake_through(&self, waker: Waker) {
+    pub(super) fn wake_through(&self, waker: Waker) {
         self.inbox.wake_through(waker);
     }
 
     #[cfg(test)]
-    pub(crate) fn hold(&self) {
+    pub(super) fn hold(&self) {
         self.gate.hold();
     }
 
     #[cfg(test)]
-    pub(crate) fn release(&self) {
+    pub(super) fn release(&self) {
         self.gate.release();
     }
 
@@ -150,7 +150,7 @@ impl FolderCounts {
         };
     }
 
-    pub(crate) fn remember_counted_rows(&mut self, rows: &[FolderRow]) {
+    pub(super) fn remember_counted_rows(&mut self, rows: &[FolderRow]) {
         for row in rows {
             if let Some(photo_count) = row.photo_count {
                 let counted = CountedFolder::without_a_stamp(&row.path, photo_count);

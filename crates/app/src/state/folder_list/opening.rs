@@ -20,20 +20,20 @@ pub(in crate::state) struct FoundSubfolders {
 }
 
 #[derive(Default)]
-pub(crate) struct FolderOpening {
+pub(super) struct FolderOpening {
     inbox: Inbox<FoundSubfolders>,
     awaits_the_dialog: bool,
     find_subfolders: SubfolderFinder,
-    pub(in crate::state) scans: RunningScans,
+    scans: RunningScans,
 }
 
 impl FolderOpening {
-    pub(crate) fn wake_through(&self, waker: Waker) {
+    pub(super) fn wake_through(&self, waker: Waker) {
         self.inbox.wake_through(waker);
     }
 
     #[cfg(test)]
-    pub(crate) fn find_subfolders_with(
+    fn find_subfolders_with(
         &mut self,
         find: impl Fn(&Path, &Cancellation) -> Option<Vec<FolderRow>> + Send + Sync + 'static,
     ) {
@@ -150,7 +150,8 @@ impl State {
         self.settings.remember_subfolders(parent, &found);
         self.save_settings();
         self.close_folder_menu();
-        self.list_recent_folders_without_recounting(subfolders);
+        self.folder_list
+            .list_recent_folders_without_recounting(subfolders, &self.settings.recent_folders);
     }
 
     fn apply_folder_dialog_answer(&mut self, answer: FileDialogChoiceResult, transaction: &mut Tx) {

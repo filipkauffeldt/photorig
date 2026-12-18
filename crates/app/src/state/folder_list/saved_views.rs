@@ -14,7 +14,7 @@ const SECONDS_BETWEEN_SAVES: f64 = 1.0;
 const PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR: usize = 100;
 
 #[derive(Default)]
-pub(in crate::state) struct SavingSchedule {
+pub(super) struct SavingSchedule {
     last_checked_at: Option<f64>,
     wake_is_pending: bool,
 }
@@ -56,6 +56,11 @@ impl FolderList {
             wake_is_pending: false,
         };
     }
+
+    fn remember_the_folder_views_of(&mut self, file: FolderViewsFile) {
+        let views = file.folders.into_iter().map(restored_view_of).collect();
+        self.restore_the_folder_views(views);
+    }
 }
 
 impl State {
@@ -64,7 +69,7 @@ impl State {
             return;
         };
         match folder_views_file::load(&path) {
-            Ok(Some(file)) => self.remember_the_folder_views_of(file),
+            Ok(Some(file)) => self.folder_list.remember_the_folder_views_of(file),
             Ok(None) => {}
             Err(_) => {
                 folder_views_file::set_aside_as_bad(&path).ok();
@@ -118,11 +123,6 @@ impl State {
         if self.remember_changes_to_the_open_folder_view() {
             self.save_the_folder_views();
         }
-    }
-
-    fn remember_the_folder_views_of(&mut self, file: FolderViewsFile) {
-        let views = file.folders.into_iter().map(restored_view_of).collect();
-        self.folder_list.restore_the_folder_views(views);
     }
 }
 
