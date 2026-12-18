@@ -205,7 +205,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
 }
 
 fn note_full_screen(state: &mut State, placement: WindowPlacement, _: &mut Tx) -> bool {
-    state.note_window_placement(placement);
+    state.window.note_window_placement(placement);
     state.check_invariants();
     false
 }

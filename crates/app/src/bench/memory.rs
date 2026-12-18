@@ -117,7 +117,7 @@ fn show_the_grid(harness: &mut Harness) -> Result<String, AppError> {
         state.photos.image_count(),
         state.grid_layout().columns,
         state.grid_layout().cell_width,
-        state.browsing.grid().display_scale(),
+        state.window.display_scale().max(1.0),
         state.grid_thumbnail_edge(),
     ))
 }

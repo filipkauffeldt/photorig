@@ -877,7 +877,7 @@ fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
 }
 
 fn window_rect(app: &Harness) -> [f32; 4] {
-    let [width, height] = app.state().window_size;
+    let [width, height] = app.state().window.window_size();
     [0.0, 0.0, width, height]
 }
 
@@ -983,7 +983,7 @@ fn the_cards_are_laid_out_as_the_fit_rule_says() {
     let folders = ten_folders();
     let mut app = in_a_window_of(SIZE, &folders);
     app.control_tab();
-    let [width, height] = app.state().window_size;
+    let [width, height] = app.state().window.window_size();
     let fit = crate::switcher_fit::fit_switcher(
         10,
         crate::switcher_fit::Room {

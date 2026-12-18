@@ -29,7 +29,7 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .on_layout(|state: &mut State, rect| state.stage_size = [rect[2], rect[3]])
+        .on_layout(|state: &mut State, rect| state.window.resize_stage(rect[2], rect[3]))
         .on_wheel(State::wheel_over_stage)
         .on_magnify(State::magnify_stage)
         .on_double_press(State::double_click_stage)
@@ -77,7 +77,7 @@ fn zoomed_picture(state: &State, display_scale: f32) -> Option<El> {
 }
 
 fn fitted_picture(state: &State, draggable_out: bool) -> El {
-    let fitted = fitted_area(state.stage_size);
+    let fitted = fitted_area(state.window.stage_size());
     let ([left, top], [width, height]) = (fitted.origin, fitted.size);
     let area = el().key("fitted").absolute(left, top).size(width, height);
     let outline = crop_outline(

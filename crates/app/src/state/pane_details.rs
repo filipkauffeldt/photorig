@@ -15,7 +15,7 @@ impl State {
     }
 
     pub(super) fn pane_resolutions(&self) -> Vec<(usize, LoupeResolution)> {
-        let frames = self.zoom_frames(self.display_scale);
+        let frames = self.zoom_frames(self.window.display_scale());
         frames
             .iter()
             .enumerate()
@@ -30,7 +30,10 @@ impl State {
     }
 
     pub(super) fn detail_of_the_single_view(&self) -> Option<Region> {
-        let frame = self.zoom_frames(self.display_scale).into_iter().next()?;
+        let frame = self
+            .zoom_frames(self.window.display_scale())
+            .into_iter()
+            .next()?;
         self.detail_to_hold(0, &frame)
     }
 
@@ -41,7 +44,8 @@ impl State {
         let shown = match frame.picture_at_actual_size {
             Some(picture) => {
                 let size = scaled(picture, level);
-                if !self.outgrows_the_screen_preview(frame.index, size, self.display_scale) {
+                if !self.outgrows_the_screen_preview(frame.index, size, self.window.display_scale())
+                {
                     return None;
                 }
                 let origin = picture_origin(spot, size, frame.viewport);

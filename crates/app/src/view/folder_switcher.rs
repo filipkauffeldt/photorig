@@ -30,7 +30,7 @@ pub(super) fn switcher_panel(state: &State) -> El {
 }
 
 fn room_in_the_window(state: &State) -> Room {
-    let [width, height] = state.window_size;
+    let [width, height] = state.window.window_size();
     Room {
         width: width - 2.0 * space::XL,
         height: height - 2.0 * space::XL,
