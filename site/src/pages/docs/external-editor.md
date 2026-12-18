@@ -13,10 +13,10 @@ Open **Settings → Editor**.
 | Setting | Description |
 | --- | --- |
 | Application | Path or command name of the editor to launch. Leave blank to use the operating system's default application for the file type. |
-| Arguments | Command-line arguments passed to the editor. The `{files}` placeholder expands to the selected file paths (defaults to `{files}`). |
+| Arguments | Command-line arguments passed to the editor. Write `{files}` as a word of its own where the selected file paths should go. Arguments after it follow the files, and without it the files come last (defaults to `{files}`). |
 | RAW + JPEG | Controls which file is sent when a photo is a paired RAW + JPEG. |
 
-On macOS, you can select an `.app` bundle directly; PhotoRig launches it with `open -a`.
+On macOS, you can select an `.app` bundle directly. The files open in it as documents, and the arguments only apply when the app starts a new instance. An editor that is already running just receives the files.
 
 ## Examples
 
