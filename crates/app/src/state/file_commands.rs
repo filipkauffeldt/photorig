@@ -265,7 +265,7 @@ impl State {
     }
 
     pub(crate) fn undo_latest_file_operation(&mut self, transaction: &mut Tx) -> bool {
-        let Some(step) = self.file_undo.pop() else {
+        let Some(step) = self.file_history.file_undo.pop() else {
             return false;
         };
         match file_ops::rename_back(&step.moves) {
@@ -281,7 +281,7 @@ impl State {
             }
             Err(failure) => {
                 self.notices.report_problem("Cannot undo", &failure);
-                self.file_undo.push(step);
+                self.file_history.file_undo.push(step);
                 return false;
             }
         }
@@ -289,9 +289,9 @@ impl State {
     }
 
     fn remember_file_undo(&mut self, step: FileUndoStep) {
-        self.file_undo.push(step);
-        if self.file_undo.len() > KEPT_UNDO_STEPS {
-            self.file_undo.remove(0);
+        self.file_history.file_undo.push(step);
+        if self.file_history.file_undo.len() > KEPT_UNDO_STEPS {
+            self.file_history.file_undo.remove(0);
         }
         self.metadata.record_outside(OutsideStep::FileOperation);
     }

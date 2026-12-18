@@ -17,6 +17,7 @@ mod drag_out;
 mod eject;
 mod external;
 mod file_commands;
+mod file_history;
 mod filter;
 mod find_replace;
 mod folder;
@@ -106,6 +107,7 @@ pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lin
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use dialog_places::{DialogPlace, titled};
+use file_history::FileHistory;
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
 pub(crate) use folder::{Folder, canonical};
@@ -151,8 +153,6 @@ pub(crate) use update_status::{
 pub(crate) use updates::Updates;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
-pub(crate) use capture_time_shift::CaptureTimeHistory;
-pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use menus::FolderMenuTarget;
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
@@ -193,8 +193,7 @@ pub(crate) struct State {
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) menus: Menus,
-    pub(crate) file_undo: Vec<FileUndoStep>,
-    pub(crate) capture_time_history: CaptureTimeHistory,
+    pub(crate) file_history: FileHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
     pub(crate) updates: Updates,
 }
@@ -235,8 +234,7 @@ impl State {
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
             menus: Menus::new(),
-            file_undo: Vec::new(),
-            capture_time_history: CaptureTimeHistory::default(),
+            file_history: FileHistory::new(),
             trash: crate::file_ops::trash_files,
             updates: Updates::default(),
         };

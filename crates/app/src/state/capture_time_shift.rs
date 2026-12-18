@@ -133,7 +133,7 @@ impl State {
     }
 
     fn remember_capture_time_step(&mut self, step: CaptureTimeStep) {
-        let history = &mut self.capture_time_history;
+        let history = &mut self.file_history.capture_time_history;
         history.done.push(step);
         history.undone.clear();
         if history.done.len() > KEPT_UNDO_STEPS {
@@ -143,13 +143,13 @@ impl State {
     }
 
     pub(crate) fn undo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
-        let Some(step) = self.capture_time_history.done.pop() else {
+        let Some(step) = self.file_history.capture_time_history.done.pop() else {
             return false;
         };
         self.metadata.wait_for_saves();
         let failures = rewrite_files_of(&self.photos, &step, Direction::Backward);
         self.adopt_capture_times(&step, Direction::Backward, transaction);
-        self.capture_time_history.undone.push(step);
+        self.file_history.capture_time_history.undone.push(step);
         self.metadata
             .note_outside_undone(OutsideStep::CaptureTimeShift);
         self.notices.dismiss_undo_toast();
@@ -158,13 +158,13 @@ impl State {
     }
 
     pub(super) fn redo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
-        let Some(step) = self.capture_time_history.undone.pop() else {
+        let Some(step) = self.file_history.capture_time_history.undone.pop() else {
             return false;
         };
         self.metadata.wait_for_saves();
         let failures = rewrite_files_of(&self.photos, &step, Direction::Forward);
         self.adopt_capture_times(&step, Direction::Forward, transaction);
-        self.capture_time_history.done.push(step);
+        self.file_history.capture_time_history.done.push(step);
         self.metadata
             .note_outside_redone(OutsideStep::CaptureTimeShift);
         self.report_shift_failures(failures);
