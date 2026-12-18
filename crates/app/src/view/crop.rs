@@ -1,8 +1,9 @@
 use rune::{El, el};
 
 use super::marks::cover;
-use super::picture::{PictureSources, decoded_shown_aspect, fitted_size};
+use super::picture::{decoded_shown_aspect, fitted_size};
 use crate::crop_geometry::crop_rectangle_in_picture;
+use crate::state::PictureSources;
 use crate::theme::{colors, size};
 
 pub(super) fn crop_outline(

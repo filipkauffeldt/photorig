@@ -47,6 +47,7 @@ mod overlay;
 mod paging;
 mod pane_details;
 mod photos;
+mod picture_sources;
 mod preferences;
 mod problem_details;
 mod refresh;
@@ -136,6 +137,7 @@ pub(crate) use overlay::{
 pub(crate) use paging::CursorMove;
 use photos::unculled_record;
 pub(crate) use photos::{Photos, Placeholder, Placeholders};
+pub(crate) use picture_sources::PictureSources;
 pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};

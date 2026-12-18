@@ -2,15 +2,29 @@ use photorig_core::ImageRecord;
 use rune::{Color, El, Tx, col, el, row, spacer, text};
 
 use super::marks::{label_dot, rating_stars, tag_square};
-use super::name_cut::cut_name;
+use super::name_cut::cut_to;
 use super::picture::{fitted_size, shown_aspect};
 use super::single::{detail_layer, layered_picture, pan_cursor, photo_layers};
-use crate::settings::NameKind;
-use crate::state::{State, ZoomedPicture};
+use crate::loader::ThumbnailCache;
+use crate::settings::{NameKind, NameTruncation};
+use crate::state::{PictureSources, QuarterTurns, State, ZoomedPicture};
 use crate::theme::{colors, size, space, type_};
+
+struct PaneParts<'a> {
+    pictures: PictureSources<'a>,
+    cursor: usize,
+    file_name_truncation: NameTruncation,
+    zoom_is_grabbed: bool,
+}
 
 pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
     let pane_size = state.compare_pane_size();
+    let parts = PaneParts {
+        pictures: state.picture_sources(),
+        cursor: state.browsing.cursor(),
+        file_name_truncation: state.settings.general.truncation_of(NameKind::File),
+        zoom_is_grabbed: state.browsing.zoom_is_grabbed(),
+    };
     row()
         .key("compare")
         .grow(1.0)
@@ -28,21 +42,21 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
                 .iter()
                 .enumerate()
                 .filter_map(|(position, &index)| {
-                    let record = state.photos.record(index)?;
+                    let record = parts.pictures.photos.record(index)?;
                     let zoomed = state.zoomed_pane_picture(position, display_scale);
-                    Some(pane(state, index, record, pane_size, zoomed))
+                    Some(pane(&parts, index, record, pane_size, zoomed))
                 }),
         )
 }
 
 fn pane(
-    state: &State,
+    parts: &PaneParts,
     index: usize,
     record: &ImageRecord,
     [width, height]: [f32; 2],
     zoomed: Option<ZoomedPicture>,
 ) -> El {
-    let active = index == state.browsing.cursor();
+    let active = index == parts.cursor;
     let outline = if active {
         colors().text
     } else {
@@ -60,16 +74,32 @@ fn pane(
             .child(
                 el().size(width, height)
                     .clip_rounded(size::IMAGE_RADIUS)
-                    .child(zoomed_pane_picture(state, index, zoomed)),
+                    .child(zoomed_pane_picture(
+                        parts.pictures.thumbnails,
+                        parts.pictures.photos.turns_of(index),
+                        index,
+                        zoomed,
+                    )),
             ),
-        None => stage.child(fitted_pane_picture(state, index, [width, height], outline)),
+        None => stage.child(fitted_pane_picture(
+            parts.pictures,
+            index,
+            [width, height],
+            outline,
+        )),
     };
     let pane = col()
         .key(format!("pane{index}"))
         .w(width)
         .gap(size::CAPTION_GAP)
         .child(stage)
-        .child(pane_caption(state, index, record, active))
+        .child(pane_caption(
+            parts.pictures.photos.image_name(index),
+            parts.file_name_truncation,
+            index,
+            record,
+            active,
+        ))
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             let mods = transaction.mods();
@@ -82,25 +112,30 @@ fn pane(
     match is_zoomed {
         true => pane
             .on_drag(State::drag_zoomed_picture)
-            .cursor(pan_cursor(state)),
+            .cursor(pan_cursor(parts.zoom_is_grabbed)),
         false => pane.drag_out(move |state: &State| state.drag_out_of_photo(index)),
     }
 }
 
 fn fitted_pane_picture(
-    state: &State,
+    pictures: PictureSources,
     index: usize,
     [width, height]: [f32; 2],
     outline: Color,
 ) -> El {
-    let (photo_width, photo_height) = fitted_size(shown_aspect(state, index), width, height);
+    let (photo_width, photo_height) = fitted_size(shown_aspect(pictures, index), width, height);
     let area = el().size(photo_width, photo_height);
-    photo_layers(state, index, area, photo_width, photo_height)
+    photo_layers(pictures, index, area, photo_width, photo_height)
         .radius(size::IMAGE_RADIUS)
         .outline(size::OUTLINE, size::OUTLINE_OFFSET, outline)
 }
 
-fn zoomed_pane_picture(state: &State, index: usize, zoomed: ZoomedPicture) -> El {
+fn zoomed_pane_picture(
+    thumbnails: &ThumbnailCache,
+    turns: QuarterTurns,
+    index: usize,
+    zoomed: ZoomedPicture,
+) -> El {
     let ([left, top], [width, height]) = (zoomed.origin, zoomed.size);
     let area = el()
         .key(format!("zoomed-pane{index}"))
@@ -108,24 +143,38 @@ fn zoomed_pane_picture(state: &State, index: usize, zoomed: ZoomedPicture) -> El
         .size(width, height);
     let detail = zoomed
         .detail
-        .map(|detail| detail_layer(state, index, &detail, [width, height]));
-    layered_picture(state, index, &zoomed.texture, area, width, height).children(detail)
+        .map(|detail| detail_layer(index, turns, &detail, [width, height]));
+    layered_picture(
+        thumbnails,
+        turns,
+        index,
+        &zoomed.texture,
+        area,
+        width,
+        height,
+    )
+    .children(detail)
 }
 
-fn pane_caption(state: &State, index: usize, record: &ImageRecord, active: bool) -> El {
+fn pane_caption(
+    name: String,
+    truncation: NameTruncation,
+    index: usize,
+    record: &ImageRecord,
+    active: bool,
+) -> El {
     let ink = if active { colors().text } else { colors().dim };
     row()
         .w_full()
         .h(size::CAPTION)
         .gap(space::S)
         .center_y()
-        .child(cut_name(
-            text(state.photos.image_name(index))
+        .child(cut_to(
+            text(name)
                 .key(format!("pane-name{index}"))
                 .font(type_::MONO)
                 .color(ink),
-            NameKind::File,
-            state,
+            truncation,
         ))
         .child(spacer())
         .children((record.rating.0 > 0).then(|| rating_stars(record.rating.0)))
