@@ -63,13 +63,13 @@ impl Harness {
     }
 
     fn listed_row_of(&self, folder: &Path) -> usize {
-        (self.state().recent_folders.iter())
+        (self.state().folder_list.rows().iter())
             .position(|row| row.path == folder)
             .unwrap_or_else(|| panic!("{} is not listed", folder.display()))
     }
 
     fn row_is_missing(&self, folder: &Path) -> bool {
-        self.state().recent_folders[self.listed_row_of(folder)].is_out_of_reach()
+        self.state().folder_list.rows()[self.listed_row_of(folder)].is_out_of_reach()
     }
 
     fn click_row_of(&mut self, folder: &Path, mods: Mods) {
@@ -137,7 +137,7 @@ fn a_folder_on_an_unplugged_drive_stays_listed_dimmed_and_without_a_count() {
 
     let hammarby = drive.folder("hammarby");
     let row = app.listed_row_of(&hammarby);
-    assert_eq!(app.state().recent_folders.len(), 3);
+    assert_eq!(app.state().folder_list.rows().len(), 3);
     assert!(app.row_is_missing(&hammarby));
     assert!(app.shows(&format!("folder{row}")));
     assert!(!app.shows(&format!("folder{row}-count")));
@@ -235,7 +235,7 @@ fn a_start_with_every_folder_missing_shows_the_empty_library() {
 
     assert!(app.state().library_is_empty());
     assert!(app.shows("open-folder-empty"));
-    assert_eq!(app.state().recent_folders.len(), 3);
+    assert_eq!(app.state().folder_list.rows().len(), 3);
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn plugging_the_drive_back_in_after_switching_folders_does_not_switch() {
     drive.plug_in("aik");
     let aik = drive.folder("aik");
     app.wait_until("aik is back", |state| {
-        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_out_of_reach())
+        (state.folder_list.rows().iter()).any(|row| row.path == aik && !row.is_out_of_reach())
     });
 
     assert_eq!(app.shown_folder(), Some(drive.folder("mjallby")));
@@ -365,7 +365,7 @@ fn a_folder_unplugged_while_open_dims_and_the_view_falls_back_without_switching_
     assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
     drive.plug_in("aik");
     app.wait_until("aik is back", |state| {
-        (state.recent_folders.iter()).any(|row| row.path == aik && !row.is_out_of_reach())
+        (state.folder_list.rows().iter()).any(|row| row.path == aik && !row.is_out_of_reach())
     });
     assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
 }
@@ -394,17 +394,17 @@ fn a_plain_drive_unplugged_while_its_folder_is_open_is_noticed_without_a_refresh
         state.loader.thumbnails_outstanding() == 0
     });
     let aik = drive.folder("aik");
-    let checks_before = app.state().folder_presence_checks();
+    let checks_before = app.state().folder_list.folder_presence_checks();
     let refreshes_before = app.state().refresh_turns();
 
     drive.unplug("aik");
     app.wait_until("aik dims", |state| {
-        (state.recent_folders.iter()).any(|row| row.path == aik && row.is_out_of_reach())
+        (state.folder_list.rows().iter()).any(|row| row.path == aik && row.is_out_of_reach())
     });
     app.wait_until_shown();
 
     assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
-    assert!(app.state().folder_presence_checks() > checks_before);
+    assert!(app.state().folder_list.folder_presence_checks() > checks_before);
     assert_eq!(app.state().refresh_turns(), refreshes_before);
 }
 
@@ -415,5 +415,5 @@ fn nothing_is_checked_with_no_folder_open_and_none_missing() {
     app.runtime.frame(30.0);
     app.settle();
 
-    assert_eq!(app.state().folder_presence_checks(), 0);
+    assert_eq!(app.state().folder_list.folder_presence_checks(), 0);
 }

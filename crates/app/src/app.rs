@@ -197,11 +197,9 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.ingest.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
     state.uploads.connect_waker(waker.clone());
-    state.folder_opening.wake_through(waker.clone());
-    state.folder_counts.wake_through(waker.clone());
+    state.folder_list.wake_through(waker.clone());
     state.refresh.wake_through(waker.clone());
     state.away_check.wake_through(waker.clone());
-    state.folder_presence.wake_through(waker.clone());
     state.updates.wake_through(waker.clone());
     state.waker = Some(waker);
 }
@@ -247,7 +245,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let uploads_changed = state.apply_upload_events(transaction);
     let ingest_changed = state.apply_ingest_messages(transaction);
     let folders_changed = state.apply_found_subfolders(transaction);
-    let folder_counts_arrived = state.apply_arrived_folder_counts();
+    let folder_counts_arrived = state.folder_list.apply_arrived_folder_counts();
     let refresh_changed = state.apply_refresh_messages(transaction);
     let folders_came_or_went = state.apply_folder_presence_reports(transaction);
     let changes_found_while_away = state.apply_changes_found_while_away(transaction);

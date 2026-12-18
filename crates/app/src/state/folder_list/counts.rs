@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use rune::Waker;
 
-use super::{FolderRow, Reach, State, reach_of};
+use super::{FolderList, FolderRow, Reach, reach_of};
 use crate::error::{AppError, describe};
 use crate::folder_identity::plain_folder;
 use crate::inbox::{Inbox, Post};
@@ -70,7 +70,7 @@ fn last_modified(folder: &Path) -> Option<SystemTime> {
 }
 
 #[derive(Default)]
-pub(crate) struct FolderCounts {
+pub(super) struct FolderCounts {
     known: HashMap<PathBuf, CountedFolder>,
     awaited: HashSet<PathBuf>,
     worker: Option<Sender<PathBuf>>,
@@ -79,17 +79,17 @@ pub(crate) struct FolderCounts {
 }
 
 impl FolderCounts {
-    pub(crate) fn wake_through(&self, waker: Waker) {
+    pub(super) fn wake_through(&self, waker: Waker) {
         self.inbox.wake_through(waker);
     }
 
     #[cfg(test)]
-    pub(crate) fn hold(&self) {
+    pub(super) fn hold(&self) {
         self.gate.hold();
     }
 
     #[cfg(test)]
-    pub(crate) fn release(&self) {
+    pub(super) fn release(&self) {
         self.gate.release();
     }
 
@@ -150,7 +150,7 @@ impl FolderCounts {
         };
     }
 
-    fn remember_counted_rows(&mut self, rows: &[FolderRow]) {
+    pub(super) fn remember_counted_rows(&mut self, rows: &[FolderRow]) {
         for row in rows {
             if let Some(photo_count) = row.photo_count {
                 let counted = CountedFolder::without_a_stamp(&row.path, photo_count);
@@ -202,22 +202,21 @@ fn count_each_folder_sent(folders: &Receiver<PathBuf>, post: &Post<CountReport>,
     }
 }
 
-impl State {
-    pub(super) fn rows_of_the_listed_folders(&mut self) -> Vec<FolderRow> {
-        let counts_inline = self.loader.decodes_inline();
-        (self.settings.recent_folders.iter())
-            .map(|listed| self.folder_counts.row_of(listed, counts_inline))
+impl FolderList {
+    pub(in crate::state) fn rows_of_listed_folders(
+        &mut self,
+        listed: &[PathBuf],
+        counts_inline: bool,
+    ) -> Vec<FolderRow> {
+        (listed.iter())
+            .map(|listed| self.counts.row_of(listed, counts_inline))
             .collect()
     }
 
-    pub(super) fn remember_counts_of(&mut self, rows: &[FolderRow]) {
-        self.folder_counts.remember_counted_rows(rows);
-    }
-
     pub(crate) fn apply_arrived_folder_counts(&mut self) -> bool {
-        let arrived = self.folder_counts.take_arrived_counts();
+        let arrived = self.counts.take_arrived_counts();
         for (folder, photo_count) in &arrived {
-            let listed = (self.recent_folders.iter_mut()).filter(|row| row.path == *folder);
+            let listed = (self.folders.iter_mut()).filter(|row| row.path == *folder);
             for row in listed {
                 show_the_count_or_that_it_cannot_be_read(row, *photo_count);
             }

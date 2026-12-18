@@ -3,8 +3,9 @@ use std::cmp::Ordering;
 use photorig_core::path::display_path;
 use rune::Tx;
 
-use super::folder::{ALL_FOLDERS, names_of};
-use super::{FolderRow, Overlay, SettingsTab, State};
+use super::super::{Overlay, SettingsTab, State};
+use super::list::{ALL_FOLDERS, names_of};
+use super::{FolderList, FolderRow};
 use crate::folder_identity::ViewedFolders;
 use crate::loader::{CoverRequest, CoverTiles};
 use crate::settings::SortOrder;
@@ -36,13 +37,13 @@ pub(crate) struct SwitcherCard {
 }
 
 #[derive(Default)]
-pub(crate) struct FolderSwitcher {
-    pub(crate) cards: Vec<SwitcherCard>,
-    pub(crate) selected: usize,
+pub(super) struct FolderSwitcher {
+    cards: Vec<SwitcherCard>,
+    selected: usize,
 }
 
 impl FolderSwitcher {
-    pub(crate) fn step(&mut self, step: SwitcherStep) {
+    fn step(&mut self, step: SwitcherStep) {
         let count = self.cards.len();
         let places_ahead = match step {
             SwitcherStep::Forward => 1,
@@ -58,6 +59,58 @@ impl FolderSwitcher {
     }
 }
 
+impl FolderList {
+    pub(crate) fn switcher_cards(&self) -> &[SwitcherCard] {
+        &self.switcher.cards
+    }
+
+    pub(crate) fn switcher_selected(&self) -> usize {
+        self.switcher.selected
+    }
+
+    pub(crate) fn switcher_card_at(&self, position: usize) -> Option<&SwitcherCard> {
+        self.switcher.cards.get(position)
+    }
+
+    pub(in crate::state) fn show_the_switcher(
+        &mut self,
+        cards: Vec<SwitcherCard>,
+        selected: usize,
+    ) {
+        self.switcher = FolderSwitcher { cards, selected };
+    }
+
+    pub(crate) fn step_through_the_switcher(&mut self, step: SwitcherStep) {
+        self.switcher.step(step);
+    }
+
+    fn take_switcher_card(&mut self, position: usize) -> SwitcherCard {
+        self.switcher.take_card(position)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stage_switcher_selection(&mut self, selected: usize) {
+        self.switcher.selected = selected;
+    }
+
+    fn cover_cards(&mut self, cards: &mut [SwitcherCard], decode_inline: bool) {
+        let (positions, requests): (Vec<usize>, Vec<CoverRequest>) = (cards.iter())
+            .enumerate()
+            .filter_map(|(position, card)| Some((position, card.cover.clone()?)))
+            .unzip();
+        let tiles = self.covers.tiles_for(&requests, decode_inline);
+        for (position, tiles) in positions.into_iter().zip(tiles) {
+            cards[position].tiles = Some(tiles);
+        }
+    }
+
+    fn refresh_covers_of_remaining_switcher_cards(&mut self, decode_inline: bool) {
+        let mut cards = std::mem::take(&mut self.switcher.cards);
+        self.cover_cards(&mut cards, decode_inline);
+        self.switcher.cards = cards;
+    }
+}
+
 impl State {
     pub(crate) fn open_folder_switcher(&mut self, step: SwitcherStep, transaction: &mut Tx) {
         let views = self.views_the_switcher_would_show();
@@ -67,12 +120,8 @@ impl State {
         let selected = self.first_selected_card(&views, step);
         let cards = self.covered_switcher_cards(views);
         self.leave_menus_and_text_fields(transaction);
-        self.folder_switcher = FolderSwitcher { cards, selected };
+        self.folder_list.show_the_switcher(cards, selected);
         self.overlay = Overlay::FolderSwitcher;
-    }
-
-    pub(crate) fn step_through_the_folder_switcher(&mut self, step: SwitcherStep) {
-        self.folder_switcher.step(step);
     }
 
     pub(crate) fn refresh_the_switcher_preview(&mut self) {
@@ -102,47 +151,34 @@ impl State {
     }
 
     fn covered_switcher_cards(&mut self, views: Vec<ViewedFolders>) -> Vec<SwitcherCard> {
-        let mut cards = self.switcher_cards(views);
-        self.cover(&mut cards);
+        let mut cards = self.cards_for_views(views);
+        self.folder_list
+            .cover_cards(&mut cards, self.loader.decodes_inline());
         cards
     }
 
-    fn cover(&mut self, cards: &mut [SwitcherCard]) {
-        let (positions, requests): (Vec<usize>, Vec<CoverRequest>) = (cards.iter())
-            .enumerate()
-            .filter_map(|(position, card)| Some((position, card.cover.clone()?)))
-            .unzip();
-        let tiles = self
-            .folder_covers
-            .tiles_for(&requests, self.loader.decodes_inline());
-        for (position, tiles) in positions.into_iter().zip(tiles) {
-            cards[position].tiles = Some(tiles);
-        }
-    }
-
     pub(crate) fn remove_selected_switcher_card(&mut self) {
-        self.remove_switcher_card(self.folder_switcher.selected);
+        let selected = self.folder_list.switcher_selected();
+        self.remove_switcher_card(selected);
     }
 
     pub(crate) fn remove_switcher_card(&mut self, position: usize) {
-        let removable = (self.folder_switcher.cards.get(position))
+        let removable = self
+            .folder_list
+            .switcher_card_at(position)
             .is_some_and(|card| !self.is_the_open_view(card));
         if !removable {
             return;
         }
-        let removed = self.folder_switcher.take_card(position);
+        let removed = self.folder_list.take_switcher_card(position);
         self.settings.remove_from_the_switcher(&removed.folders);
         self.save_settings();
-        match self.folder_switcher.cards.is_empty() {
+        match self.folder_list.switcher_cards().is_empty() {
             true => self.close_overlay(),
-            false => self.keep_covers_of_the_remaining_cards(),
+            false => self
+                .folder_list
+                .refresh_covers_of_remaining_switcher_cards(self.loader.decodes_inline()),
         }
-    }
-
-    fn keep_covers_of_the_remaining_cards(&mut self) {
-        let mut cards = std::mem::take(&mut self.folder_switcher.cards);
-        self.cover(&mut cards);
-        self.folder_switcher.cards = cards;
     }
 
     pub(crate) fn is_the_open_view(&self, card: &SwitcherCard) -> bool {
@@ -150,11 +186,12 @@ impl State {
     }
 
     pub(crate) fn switch_to_selected_folder(&mut self, transaction: &mut Tx) {
-        self.switch_to_folder_card(self.folder_switcher.selected, transaction);
+        let selected = self.folder_list.switcher_selected();
+        self.switch_to_folder_card(selected, transaction);
     }
 
     pub(crate) fn switch_to_folder_card(&mut self, position: usize, transaction: &mut Tx) {
-        let Some(card) = self.folder_switcher.cards.get(position) else {
+        let Some(card) = self.folder_list.switcher_card_at(position) else {
             return;
         };
         let chosen = card.folders.clone();
@@ -170,7 +207,7 @@ impl State {
 
     fn views_to_switch_between(&self) -> Vec<ViewedFolders> {
         (self.settings.views_most_recently_opened_first().into_iter())
-            .filter(|viewed| self.can_open(viewed))
+            .filter(|viewed| self.folder_list.can_open(viewed))
             .filter(|viewed| !self.settings.hides_from_the_switcher(viewed))
             .take(self.settings.general.folders_in_switcher.most_views())
             .collect()
@@ -185,11 +222,11 @@ impl State {
         }
     }
 
-    fn switcher_cards(&self, views: Vec<ViewedFolders>) -> Vec<SwitcherCard> {
+    fn cards_for_views(&self, views: Vec<ViewedFolders>) -> Vec<SwitcherCard> {
         let sort = self.settings.general.sort;
         (views.into_iter())
             .map(|viewed| {
-                let rows = self.rows_in(&viewed);
+                let rows = self.folder_list.rows_in(&viewed);
                 card_of(viewed, &rows, sort)
             })
             .collect()

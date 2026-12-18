@@ -52,13 +52,13 @@ impl Harness {
     }
 
     fn every_listed_path(&self) -> Vec<PathBuf> {
-        (self.state().recent_folders.iter())
+        (self.state().folder_list.rows().iter())
             .map(|row| row.path.clone())
             .collect()
     }
 
     fn sidebar_row_of(&self, folder: &TempDir) -> String {
-        let position = (self.state().recent_folders.iter())
+        let position = (self.state().folder_list.rows().iter())
             .position(|row| row.path == canonical(folder.path()))
             .expect("the folder is listed");
         format!("folder{position}")
@@ -190,7 +190,7 @@ impl Harness {
 
     fn wait_for_every_folder_count(&mut self) {
         self.wait_until("every folder count", |state| {
-            (state.recent_folders.iter()).all(|row| row.photo_count.is_some())
+            (state.folder_list.rows().iter()).all(|row| row.photo_count.is_some())
         });
     }
 }
@@ -201,7 +201,8 @@ fn rows_show_at_once_and_a_changed_folder_count_fills_in_when_it_arrives() {
     let mut app = listing(&folders, SIZE);
     app.wait_for_every_folder_count();
     let changed = app.sidebar_row_of(&folders[4]);
-    app.runtime.update(|state, _| state.folder_counts.hold());
+    app.runtime
+        .update(|state, _| state.folder_list.hold_folder_counts());
     std::fs::write(
         folders[4].path().join("b.jpg"),
         jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:01", 1),
@@ -212,9 +213,10 @@ fn rows_show_at_once_and_a_changed_folder_count_fills_in_when_it_arrives() {
 
     assert!((0..6).all(|position| app.shows(&format!("folder{position}"))));
     assert_eq!(app.count_shown_for(&changed).as_deref(), Some("1"));
-    app.runtime.update(|state, _| state.folder_counts.release());
+    app.runtime
+        .update(|state, _| state.folder_list.release_folder_counts());
     app.wait_until("the new count", |state| {
-        (state.recent_folders.iter()).any(|row| row.photo_count == Some(2))
+        (state.folder_list.rows().iter()).any(|row| row.photo_count == Some(2))
     });
     assert_eq!(app.count_shown_for(&changed).as_deref(), Some("2"));
 }

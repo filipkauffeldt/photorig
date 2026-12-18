@@ -21,7 +21,7 @@ pub(crate) use view::ViewMode;
 use zoom::Zoom;
 
 use super::Filter;
-use super::folder_memory::RememberedView;
+use super::folder_list::RememberedView;
 
 pub(crate) struct Browsing {
     cursor: usize,

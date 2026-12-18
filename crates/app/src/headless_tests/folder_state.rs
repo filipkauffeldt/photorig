@@ -39,7 +39,8 @@ fn open_in_app(app: &mut Harness, folder: &TempDir) {
 fn click_folder_row_of(app: &mut Harness, folder: &TempDir) {
     let row = app
         .state()
-        .recent_folders
+        .folder_list
+        .rows()
         .iter()
         .position(|row| row.path == canonical(folder.path()))
         .expect("the folder is listed");
@@ -301,7 +302,7 @@ fn a_folder_closed_with_its_cross_and_opened_again_gets_its_place_back() {
 
     app.click("close-folder1");
     app.wait_until_the_folder_is_shown();
-    assert_eq!(app.state().recent_folders.len(), 1);
+    assert_eq!(app.state().folder_list.rows().len(), 1);
     open_in_app(&mut app, &first);
 
     assert_eq!(name_of_cursor(&app), "d.jpg");

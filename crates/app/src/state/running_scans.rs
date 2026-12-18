@@ -83,11 +83,11 @@ impl RunningScans {
             .retain(|scan| !scan.cancellation.is_the_same_as(ended));
     }
 
-    fn keep_only(&mut self, is_still_wanted: impl Fn(&Path) -> bool) {
+    pub(super) fn keep_only(&mut self, is_still_wanted: impl Fn(&Path) -> bool) {
         self.0.retain(|scan| is_still_wanted(&scan.parent));
     }
 
-    fn include(&self, folder: &Path) -> bool {
+    pub(super) fn include(&self, folder: &Path) -> bool {
         self.0.iter().any(|scan| same_folder(&scan.parent, folder))
     }
 }
@@ -95,12 +95,7 @@ impl RunningScans {
 impl State {
     pub(super) fn cancel_scans_of_unlisted_folders(&mut self) {
         let settings = &self.settings;
-        self.folder_opening
-            .scans
-            .keep_only(|parent| settings.lists_folder(parent));
-    }
-
-    pub(crate) fn is_scanning_subfolders_of(&self, folder: &Path) -> bool {
-        self.folder_opening.scans.include(folder)
+        self.folder_list
+            .cancel_scans_except(|parent| settings.lists_folder(parent));
     }
 }

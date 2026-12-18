@@ -69,7 +69,7 @@ impl Harness {
     }
 
     fn folder_labels(&self) -> Vec<String> {
-        (self.state().recent_folders.iter().enumerate())
+        (self.state().folder_list.rows().iter().enumerate())
             .map(|(position, row)| {
                 let mut texts = self.texts_within(&format!("folder{position}"));
                 texts.sort_by(|(_, left), (_, right)| left[0].total_cmp(&right[0]));
@@ -143,10 +143,10 @@ impl Harness {
     }
 
     fn indent_steps(&self) -> Vec<f32> {
-        let top_level = (0..self.state().recent_folders.len())
+        let top_level = (0..self.state().folder_list.rows().len())
             .map(|position| self.label_indent(position))
             .fold(f32::MAX, f32::min);
-        (0..self.state().recent_folders.len())
+        (0..self.state().folder_list.rows().len())
             .map(|position| {
                 ((self.label_indent(position) - top_level) / 24.0 * 10.0).round() / 10.0
             })
@@ -155,7 +155,8 @@ impl Harness {
 
     fn listed_paths(&self) -> Vec<PathBuf> {
         self.state()
-            .recent_folders
+            .folder_list
+            .rows()
             .iter()
             .map(|row| row.path.clone())
             .collect()
@@ -259,8 +260,11 @@ fn unopened_folders_in_between_are_part_of_the_label_under_the_nearest_open_ance
 
     assert_eq!(app.folder_labels(), ["match", "edits / web"]);
     assert_eq!(app.indent_steps(), [0.0, 1.0]);
-    assert_eq!(app.state().recent_folders[1].dim_label_prefix(), "edits /");
-    assert_eq!(app.state().recent_folders[0].dim_label_prefix(), "");
+    assert_eq!(
+        app.state().folder_list.rows()[1].dim_label_prefix(),
+        "edits /"
+    );
+    assert_eq!(app.state().folder_list.rows()[0].dim_label_prefix(), "");
 }
 
 #[test]

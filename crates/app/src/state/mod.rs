@@ -20,11 +20,8 @@ mod file_commands;
 mod filter;
 mod find_replace;
 mod folder;
-mod folder_counts;
-mod folder_memory;
-mod folder_nesting;
-mod folder_opening;
-mod folder_switcher;
+mod folder_list;
+use folder_list::FolderList;
 mod full_screen;
 mod grid;
 mod grid_lines;
@@ -41,7 +38,6 @@ mod marking;
 mod metadata_commands;
 mod metadata_sources;
 mod metadata_tools;
-mod missing_folders;
 mod mouse_buttons;
 mod name_samples;
 mod overlay;
@@ -55,12 +51,10 @@ mod resize_choice;
 mod rotation;
 mod running_scans;
 mod saved_filters;
-mod saved_folder_views;
 mod search;
 mod selection;
 mod send_option_choices;
 mod send_options_draft;
-mod session_readings;
 mod settings_keys;
 mod subfolder_scan;
 mod template_editor;
@@ -86,11 +80,10 @@ use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
-use crate::folder_identity::ViewedFolders;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::Item;
-use crate::loader::{FolderCovers, Loader, LoaderEvent, ReadFacts, ThumbnailCache};
+use crate::loader::{Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{EditedPhotos, MemoryStore};
 use crate::settings::{PanelEdge, Settings};
 use crate::sidebar_layout::SidebarLayout;
@@ -110,17 +103,10 @@ use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
-use folder::SidebarRowReveal;
-pub(crate) use folder::{
-    ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, Reach, canonical, folder_row_key, reach_of,
-};
-pub(crate) use folder_counts::FolderCounts;
-use folder_memory::FolderMemory;
-pub(crate) use folder_nesting::{Crumb, Nesting};
-use folder_opening::FolderOpening;
-pub(crate) use folder_switcher::{
-    FOLDER_SWITCHER, FolderSwitcher, SwitcherCard, SwitcherStep, switcher_card_key,
-    switcher_card_removal_key,
+pub(crate) use folder::{Folder, canonical};
+pub(crate) use folder_list::{
+    ALL_FOLDERS_ROW, Crumb, FOLDER_LIST, FOLDER_SWITCHER, FolderRow, Reach, SwitcherCard,
+    SwitcherStep, folder_row_key, reach_of, switcher_card_key, switcher_card_removal_key,
 };
 pub(crate) use grid::{GridLayout, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
@@ -136,7 +122,6 @@ pub(crate) use metadata_tools::{
     EditorStep, MetadataTools, TemplateChoice, TemplateEditor, TemplatePickerPurpose,
     TemplateSource, UnsavedAnswer,
 };
-use missing_folders::FolderPresenceChecks;
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
     SettingsWindow, ShiftWindow, UploadDialog,
@@ -149,9 +134,7 @@ pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use saved_filters::SavedFilterEditor;
-use saved_folder_views::SavingSchedule;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
-use session_readings::SessionReadings;
 pub(crate) use settings_keys::{
     CLOSE_SETTINGS, SETTINGS_PAGE, SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, typing_key,
 };
@@ -193,20 +176,9 @@ pub(crate) struct State {
     pub(crate) overlay: Overlay,
     beneath: Vec<Overlay>,
     closed_trust_review: Option<connection_trust::ClosedTrustReview>,
-    pub(crate) recent_folders: Vec<FolderRow>,
-    folder_anchor: Option<PathBuf>,
-    view_waiting_for_its_drive: Option<ViewedFolders>,
-    pub(crate) folder_presence: FolderPresenceChecks,
-    pub(crate) folder_switcher: FolderSwitcher,
-    pub(crate) folder_opening: FolderOpening,
-    pub(crate) folder_counts: FolderCounts,
-    open_folder_row_reveal: SidebarRowReveal,
-    folder_covers: FolderCovers,
-    folder_memory: FolderMemory,
-    saving_folder_views: SavingSchedule,
+    pub(crate) folder_list: FolderList,
     pub(crate) refresh: Refresh,
     pub(crate) away_check: AwayCheck,
-    session_readings: SessionReadings,
     pub(crate) ingest: IngestState,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
@@ -257,20 +229,9 @@ impl State {
             overlay: Overlay::default(),
             beneath: Vec::new(),
             closed_trust_review: None,
-            recent_folders: Vec::new(),
-            folder_anchor: None,
-            view_waiting_for_its_drive: None,
-            folder_presence: FolderPresenceChecks::default(),
-            folder_switcher: FolderSwitcher::default(),
-            folder_opening: FolderOpening::default(),
-            folder_counts: FolderCounts::default(),
-            open_folder_row_reveal: SidebarRowReveal::Done,
-            folder_covers: FolderCovers::default(),
-            folder_memory: FolderMemory::default(),
-            saving_folder_views: SavingSchedule::default(),
+            folder_list: FolderList::new(),
             refresh: Refresh::default(),
             away_check: AwayCheck::default(),
-            session_readings: SessionReadings::default(),
             ingest: IngestState::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,

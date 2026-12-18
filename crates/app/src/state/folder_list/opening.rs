@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use rune::{FileDialogChoice, FileDialogChoiceResult, FileDialogRequest, Tx, Waker};
 
-use super::running_scans::{Cancellation, RunningScans, SubfolderFinder};
-use super::{DialogPlace, FolderRow, State, canonical, titled};
+use super::super::running_scans::{Cancellation, RunningScans, SubfolderFinder};
+use super::super::{DialogPlace, State, canonical, titled};
+use super::{FolderList, FolderRow};
 use crate::error::{AppError, describe};
 use crate::folder_identity::ViewedFolders;
 use crate::inbox::Inbox;
@@ -12,27 +13,27 @@ use crate::problem::Problem;
 
 const SUBFOLDERS_CHECKBOX: &str = "subfolders";
 
-struct FoundSubfolders {
+pub(in crate::state) struct FoundSubfolders {
     parent: PathBuf,
     scan: Cancellation,
     subfolders: Vec<FolderRow>,
 }
 
 #[derive(Default)]
-pub(crate) struct FolderOpening {
+pub(super) struct FolderOpening {
     inbox: Inbox<FoundSubfolders>,
     awaits_the_dialog: bool,
     find_subfolders: SubfolderFinder,
-    pub(super) scans: RunningScans,
+    scans: RunningScans,
 }
 
 impl FolderOpening {
-    pub(crate) fn wake_through(&self, waker: Waker) {
+    pub(super) fn wake_through(&self, waker: Waker) {
         self.inbox.wake_through(waker);
     }
 
     #[cfg(test)]
-    pub(crate) fn find_subfolders_with(
+    fn find_subfolders_with(
         &mut self,
         find: impl Fn(&Path, &Cancellation) -> Option<Vec<FolderRow>> + Send + Sync + 'static,
     ) {
@@ -40,9 +41,69 @@ impl FolderOpening {
     }
 }
 
+impl FolderList {
+    pub(in crate::state) fn begin_choosing_folders(&mut self) -> bool {
+        if self.opening.awaits_the_dialog {
+            return false;
+        }
+        self.opening.awaits_the_dialog = true;
+        true
+    }
+
+    pub(in crate::state) fn folder_dialog_closed(&mut self) {
+        self.opening.awaits_the_dialog = false;
+    }
+
+    pub(in crate::state) fn take_found_subfolders(&mut self) -> Vec<FoundSubfolders> {
+        self.opening.inbox.take()
+    }
+
+    pub(in crate::state) fn end_subfolder_scan(&mut self, scan: &Cancellation) {
+        self.opening.scans.forget(scan);
+    }
+
+    pub(crate) fn is_scanning_subfolders_of(&self, folder: &Path) -> bool {
+        self.opening.scans.include(folder)
+    }
+
+    pub(crate) fn cancel_scans_except(&mut self, is_still_wanted: impl Fn(&Path) -> bool) {
+        self.opening.scans.keep_only(is_still_wanted);
+    }
+
+    pub(crate) fn start_subfolder_scan(&mut self, parent: PathBuf) -> std::io::Result<()> {
+        let post = self.opening.inbox.post();
+        let finder = self.opening.find_subfolders.clone();
+        let scan = self.opening.scans.start(&parent);
+        let started_scan = scan.clone();
+        let spawned = std::thread::Builder::new()
+            .name("subfolder-scan".into())
+            .spawn(move || {
+                if let Some(subfolders) = finder.find(&parent, &scan) {
+                    post.send(FoundSubfolders {
+                        parent,
+                        scan,
+                        subfolders,
+                    });
+                }
+            });
+        if spawned.is_err() {
+            self.opening.scans.forget(&started_scan);
+        }
+        spawned.map(drop)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stage_subfolder_finder(
+        &mut self,
+        find: impl Fn(&Path, &Cancellation) -> Option<Vec<FolderRow>> + Send + Sync + 'static,
+    ) {
+        self.opening.find_subfolders_with(find);
+    }
+}
+
 impl State {
     pub(crate) fn choose_folder(&mut self, transaction: &mut Tx) {
-        if self.folder_opening.awaits_the_dialog {
+        if !self.folder_list.begin_choosing_folders() {
             return;
         }
         let options = self.dialog_options(DialogPlace::Folders, titled("Open folder"));
@@ -51,12 +112,11 @@ impl State {
             "Include subfolders",
             false,
         );
-        self.folder_opening.awaits_the_dialog = true;
         transaction.show_file_dialog(request, State::apply_folder_dialog_answer);
     }
 
     pub(crate) fn apply_found_subfolders(&mut self, transaction: &mut Tx) -> bool {
-        let messages = self.folder_opening.inbox.take();
+        let messages = self.folder_list.take_found_subfolders();
         let received_any = !messages.is_empty();
         for found in messages {
             self.finish_subfolder_scan(&found.parent, &found.scan, found.subfolders, transaction);
@@ -74,7 +134,7 @@ impl State {
         if scan.is_cancelled() {
             return;
         }
-        self.folder_opening.scans.forget(scan);
+        self.folder_list.end_subfolder_scan(scan);
         let found_any = !subfolders.is_empty();
         self.list_found_subfolders(parent, subfolders);
         if found_any && self.folder.shows_all {
@@ -90,11 +150,12 @@ impl State {
         self.settings.remember_subfolders(parent, &found);
         self.save_settings();
         self.close_folder_menu();
-        self.list_recent_folders_without_recounting(subfolders);
+        self.folder_list
+            .list_recent_folders_without_recounting(subfolders, &self.settings.recent_folders);
     }
 
     fn apply_folder_dialog_answer(&mut self, answer: FileDialogChoiceResult, transaction: &mut Tx) {
-        self.folder_opening.awaits_the_dialog = false;
+        self.folder_list.folder_dialog_closed();
         transaction.instant();
         match answer {
             Ok(Some(choice)) => {
@@ -204,30 +265,8 @@ impl State {
     }
 
     fn scan_subfolders_of(&mut self, parent: PathBuf) {
-        if let Err(error) = self.spawn_subfolder_scan(parent) {
+        if let Err(error) = self.folder_list.start_subfolder_scan(parent) {
             self.report_problem("Cannot look for subfolders", &error);
         }
-    }
-
-    fn spawn_subfolder_scan(&mut self, parent: PathBuf) -> std::io::Result<()> {
-        let post = self.folder_opening.inbox.post();
-        let finder = self.folder_opening.find_subfolders.clone();
-        let scan = self.folder_opening.scans.start(&parent);
-        let started_scan = scan.clone();
-        let spawned = std::thread::Builder::new()
-            .name("subfolder-scan".into())
-            .spawn(move || {
-                if let Some(subfolders) = finder.find(&parent, &scan) {
-                    post.send(FoundSubfolders {
-                        parent,
-                        scan,
-                        subfolders,
-                    });
-                }
-            });
-        if spawned.is_err() {
-            self.folder_opening.scans.forget(&started_scan);
-        }
-        spawned.map(drop)
     }
 }

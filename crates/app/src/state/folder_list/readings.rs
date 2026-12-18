@@ -6,7 +6,8 @@ use std::time::SystemTime;
 use photorig_core::MetadataFields;
 use photorig_meta::Crop;
 
-use super::State;
+use super::super::State;
+use super::FolderList;
 use crate::facts::CaptureFacts;
 use crate::folder_identity::same_folder;
 use crate::library::Item;
@@ -15,17 +16,17 @@ use crate::metadata::Marks;
 const MOST_PHOTOS_KEPT: usize = 50_000;
 
 #[derive(Debug, Clone)]
-pub(super) struct PhotoReading {
-    pub(super) file_size: u64,
-    pub(super) facts: CaptureFacts,
-    pub(super) marks: Marks,
-    pub(super) fields: Option<MetadataFields>,
-    pub(super) crop: Option<Crop>,
+pub(crate) struct PhotoReading {
+    pub(in crate::state) file_size: u64,
+    pub(in crate::state) facts: CaptureFacts,
+    pub(in crate::state) marks: Marks,
+    pub(in crate::state) fields: Option<MetadataFields>,
+    pub(in crate::state) crop: Option<Crop>,
 }
 
 type PhotosByFileName = HashMap<OsString, Box<PhotoReading>>;
 
-pub(super) struct FolderReadings {
+pub(in crate::state) struct FolderReadings {
     folder: PathBuf,
     read_at: SystemTime,
     photos_by_file_name: PhotosByFileName,
@@ -51,7 +52,7 @@ impl SessionReadings {
         Some(folders.remove(position))
     }
 
-    pub(super) fn forget(&mut self, folder: &Path) {
+    pub(in crate::state) fn forget(&mut self, folder: &Path) {
         self.folders_least_recently_used_first
             .retain(|readings| !same_folder(&readings.folder, folder));
     }
@@ -69,8 +70,8 @@ impl SessionReadings {
     }
 }
 
-pub(super) struct KnownReadings {
-    pub(super) read_at: SystemTime,
+pub(crate) struct KnownReadings {
+    pub(in crate::state) read_at: SystemTime,
     by_index: Vec<Option<Box<PhotoReading>>>,
 }
 
@@ -82,27 +83,66 @@ impl KnownReadings {
         }
     }
 
-    pub(super) fn knows(&self, index: usize) -> bool {
+    pub(in crate::state) fn knows(&self, index: usize) -> bool {
         self.by_index.get(index).is_some_and(Option::is_some)
     }
 
-    pub(super) fn knows_nothing(&self) -> bool {
+    pub(in crate::state) fn knows_nothing(&self) -> bool {
         self.by_index.iter().all(Option::is_none)
     }
 
-    pub(super) fn readings(&self) -> impl Iterator<Item = (usize, &PhotoReading)> {
+    pub(in crate::state) fn readings(&self) -> impl Iterator<Item = (usize, &PhotoReading)> {
         (self.by_index.iter().enumerate())
             .filter_map(|(index, reading)| Some((index, reading.as_deref()?)))
     }
 
-    pub(super) fn readings_mut(&mut self) -> impl Iterator<Item = (usize, &mut PhotoReading)> {
+    pub(in crate::state) fn readings_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (usize, &mut PhotoReading)> {
         (self.by_index.iter_mut().enumerate())
             .filter_map(|(index, reading)| Some((index, reading.as_deref_mut()?)))
     }
 }
 
+impl FolderList {
+    fn keep_readings_of(
+        &mut self,
+        folder: PathBuf,
+        read_at: SystemTime,
+        photos_by_file_name: PhotosByFileName,
+    ) {
+        self.session_readings.keep(FolderReadings {
+            folder,
+            read_at,
+            photos_by_file_name,
+        });
+    }
+
+    fn take_readings_of(&mut self, folders: &[PathBuf]) -> HashMap<PathBuf, FolderReadings> {
+        (folders.iter())
+            .filter_map(|folder| Some((folder.clone(), self.session_readings.take(folder)?)))
+            .collect()
+    }
+
+    pub(in crate::state) fn take_what_was_read_of(
+        &mut self,
+        folders: &[PathBuf],
+        items: &[Item],
+    ) -> KnownReadings {
+        let readings = self.take_readings_of(folders);
+        match readings.is_empty() {
+            true => KnownReadings::nothing(),
+            false => readings_by_index(readings, items),
+        }
+    }
+
+    pub(in crate::state) fn forget_the_readings_of(&mut self, folder: &Path) {
+        self.session_readings.forget(folder);
+    }
+}
+
 impl State {
-    pub(super) fn move_the_open_folder_readings_into_the_session(&mut self) {
+    pub(in crate::state) fn move_the_open_folder_readings_into_the_session(&mut self) {
         if self.listed_open_folders().is_none() || !self.photos.has_read_every_photo() {
             return;
         }
@@ -110,29 +150,12 @@ impl State {
         let mut photos_by_folder = self.move_readings_out_of_the_records();
         for folder in self.folder.members.clone() {
             let photos_by_file_name = photos_by_folder.remove(&folder).unwrap_or_default();
-            self.session_readings.keep(FolderReadings {
-                folder,
-                read_at,
-                photos_by_file_name,
-            });
+            self.folder_list
+                .keep_readings_of(folder, read_at, photos_by_file_name);
         }
     }
 
-    pub(super) fn take_what_was_read_of(
-        &mut self,
-        folders: &[PathBuf],
-        items: &[Item],
-    ) -> KnownReadings {
-        let readings: HashMap<PathBuf, FolderReadings> = (folders.iter())
-            .filter_map(|folder| Some((folder.clone(), self.session_readings.take(folder)?)))
-            .collect();
-        match readings.is_empty() {
-            true => KnownReadings::nothing(),
-            false => readings_by_index(readings, items),
-        }
-    }
-
-    pub(super) fn show_known_fields(&mut self, known: &mut KnownReadings) {
+    pub(in crate::state) fn show_known_fields(&mut self, known: &mut KnownReadings) {
         for (index, reading) in known.readings_mut() {
             let (Some(record), Some(fields)) = (self.photos.record(index), reading.fields.take())
             else {

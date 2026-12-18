@@ -11,7 +11,7 @@ use crate::loader::ReadFacts;
 use crate::metadata::{MarkScan, ScannedPhoto};
 use crate::sample;
 use crate::shooting_info::{ShootingInfo, read_shooting_info};
-use crate::state::session_readings::KnownReadings;
+use crate::state::folder_list::KnownReadings;
 
 impl Photos {
     pub(crate) fn shows_sample_content(&self) -> bool {

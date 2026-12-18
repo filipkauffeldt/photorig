@@ -15,15 +15,17 @@ use crate::theme::{colors, size, space, type_};
 const TILES_PER_ROW: usize = 2;
 
 pub(super) fn switcher_panel(state: &State) -> El {
-    let switcher = &state.folder_switcher;
+    let switcher_cards = state.folder_list.switcher_cards();
+    let selected = state.folder_list.switcher_selected();
     let fit = fit_switcher(
-        switcher.cards.len(),
+        switcher_cards.len(),
         room_in_the_window(state),
         FitRules::overview(),
     );
-    let cards = switcher.cards.iter().enumerate().map(|(position, card)| {
-        folder_card(state, position, card, position == switcher.selected, &fit)
-    });
+    let cards = switcher_cards
+        .iter()
+        .enumerate()
+        .map(|(position, card)| folder_card(state, position, card, position == selected, &fit));
     switcher_frame(&fit, cards).key(FOLDER_SWITCHER)
 }
 
