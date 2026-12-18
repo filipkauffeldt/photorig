@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use rune::Tx;
+use rune::{OpenPathError, OpenWithRequest, Tx};
 
 use super::State;
-use crate::external_editor::{Launch, plan_launch, start_program};
+use crate::external_editor::{Launch, plan_launch};
 use crate::facts::is_jpeg;
 use crate::file_ops::file_set_of;
 use crate::settings::PairFile;
@@ -12,13 +12,12 @@ use crate::settings::PairFile;
 impl State {
     pub(crate) fn open_in_editor(&mut self, transaction: &mut Tx) {
         let files = self.files_to_open();
+        if files.is_empty() {
+            return;
+        }
         match plan_launch(&self.settings.editor, &files) {
             Launch::SystemOpener(files) => self.open_with_system(&files, transaction),
-            Launch::Program { program, arguments } => {
-                if let Err(error) = start_program(&program, &arguments) {
-                    self.notices.report_problem("Cannot start editor", &error);
-                }
-            }
+            Launch::Application(request) => self.launch_editor(request, transaction),
         }
     }
 
@@ -90,6 +89,21 @@ impl State {
                 }
             })
             .collect()
+    }
+
+    fn launch_editor(&mut self, request: OpenWithRequest, transaction: &mut Tx) {
+        let queued = transaction.open_with(request, |state: &mut State, outcome, _: &mut Tx| {
+            if let Err(error) = outcome {
+                state.report_editor_not_started(&error);
+            }
+        });
+        if let Err(error) = queued {
+            self.report_editor_not_started(&error);
+        }
+    }
+
+    fn report_editor_not_started(&mut self, error: &OpenPathError) {
+        self.notices.report_problem("Cannot start editor", error);
     }
 
     fn open_with_system(&mut self, files: &[PathBuf], transaction: &mut Tx) {

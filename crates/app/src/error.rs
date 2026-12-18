@@ -24,11 +24,6 @@ pub(crate) enum AppError {
     },
     #[error("cannot encode the settings")]
     EncodeSettings { source: toml::ser::Error },
-    #[error("cannot start {program}")]
-    StartEditor {
-        program: String,
-        source: std::io::Error,
-    },
     #[error("no preview from {}", photorig_core::path::display_path(path))]
     Preview {
         path: PathBuf,
