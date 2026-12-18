@@ -5,68 +5,82 @@ use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, speaker_mark, upload_mark_of};
 use super::picture::{shown_aspect, turned_picture};
+use crate::loader::Loader;
 use crate::settings::PanelEdge;
-use crate::state::State;
+use crate::state::{Browsing, PictureSources, State, Uploads};
 use crate::strip_geometry::{
     FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
 };
 use crate::theme::{self, colors, size, type_};
 
+struct StripParts<'a> {
+    metrics: StripMetrics,
+    pictures: PictureSources<'a>,
+    uploads: &'a Uploads,
+    loader: &'a Loader,
+    browsing: &'a Browsing,
+    stage_width: f32,
+    show_crop: bool,
+}
+
 pub(super) fn filmstrip(state: &State) -> El {
-    let metrics = state.filmstrip_metrics();
+    let parts = StripParts {
+        metrics: state.filmstrip_metrics(),
+        pictures: state.picture_sources(),
+        uploads: &state.uploads,
+        loader: &state.loader,
+        browsing: &state.browsing,
+        stage_width: state.window.stage_size()[0],
+        show_crop: state.settings.general.show_crop,
+    };
     row()
         .key("filmstrip")
         .w_full()
         .h(state.panel_length(PanelEdge::Filmstrip))
         .px(size::SHEET_PAD)
-        .gap(metrics.frame_gap)
+        .gap(parts.metrics.frame_gap)
         .center_y()
         .justify_center()
         .clip_rounded(0.0)
         .on_wheel(State::wheel_through_photos)
-        .children(
-            filmstrip_window(state, &metrics)
-                .into_iter()
-                .filter_map(|index| {
-                    Some(filmstrip_frame(
-                        state,
-                        &metrics,
-                        index,
-                        state.photos.record(index)?,
-                    ))
-                }),
-        )
+        .children(filmstrip_window(&parts).into_iter().filter_map(|index| {
+            Some(filmstrip_frame(
+                &parts,
+                index,
+                parts.pictures.photos.record(index)?,
+            ))
+        }))
 }
 
-fn frame_width(state: &State, metrics: &StripMetrics, index: usize) -> f32 {
-    metrics.frame_width(shown_aspect(state.picture_sources(), index))
+fn frame_width(metrics: &StripMetrics, pictures: PictureSources, index: usize) -> f32 {
+    metrics.frame_width(shown_aspect(pictures, index))
 }
 
-fn marks_under_frame(
-    state: &State,
-    metrics: &StripMetrics,
-    index: usize,
-    record: &ImageRecord,
-) -> FittedMarks {
+fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> FittedMarks {
     let wanted = MarksWanted {
         rating: record.rating.0,
         label: record.label.is_some(),
-        upload: state.uploads.mark_of(&record.path).is_some(),
+        upload: parts.uploads.mark_of(&record.path).is_some(),
         memo: record.voice_memo.is_some(),
     };
-    marks_that_fit(metrics, frame_width(state, metrics, index), wanted)
+    marks_that_fit(
+        &parts.metrics,
+        frame_width(&parts.metrics, parts.pictures, index),
+        wanted,
+    )
 }
 
-fn filmstrip_window(state: &State, metrics: &StripMetrics) -> Vec<usize> {
-    let Some(current) = state.browsing.order().position_of(state.browsing.cursor()) else {
+fn filmstrip_window(parts: &StripParts) -> Vec<usize> {
+    let order = parts.browsing.order();
+    let Some(current) = order.position_of(parts.browsing.cursor()) else {
         return Vec::new();
     };
-    let room = state.window.stage_size()[0] - 2.0 * size::SHEET_PAD;
+    let room = parts.stage_width - 2.0 * size::SHEET_PAD;
     let width_at = |position: usize| {
-        let index = state.browsing.order().get(position)?;
-        let record = state.photos.record(index)?;
-        let slot = marks_under_frame(state, metrics, index, record).slot_width;
-        Some(slot + metrics.frame_gap)
+        let index = order.get(position)?;
+        let record = parts.pictures.photos.record(index)?;
+        let slot = marks_under_frame(parts, index, record).slot_width;
+        Some(slot + parts.metrics.frame_gap)
     };
     let (mut first, mut end) = (current, current + 1);
     let mut used = width_at(current).unwrap_or_default();
@@ -87,23 +101,19 @@ fn filmstrip_window(state: &State, metrics: &StripMetrics) -> Vec<usize> {
             false => end += 1,
         }
     }
-    state.browsing.order().visible()[first..end].to_vec()
+    order.visible()[first..end].to_vec()
 }
 
-fn filmstrip_frame(
-    state: &State,
-    metrics: &StripMetrics,
-    index: usize,
-    record: &ImageRecord,
-) -> El {
-    let width = frame_width(state, metrics, index);
-    let fitted = marks_under_frame(state, metrics, index, record);
-    let current = index == state.browsing.cursor();
-    let picture = filmstrip_picture(state, metrics, index, width)
+fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El {
+    let metrics = &parts.metrics;
+    let width = frame_width(metrics, parts.pictures, index);
+    let fitted = marks_under_frame(parts, index, record);
+    let current = index == parts.browsing.cursor();
+    let picture = filmstrip_picture(parts, index, width)
         .outline(
             size::OUTLINE,
             metrics.outline_offset,
-            selection_outline(state.browsing.cursor(), state.browsing.selection(), index),
+            selection_outline(parts.browsing.cursor(), parts.browsing.selection(), index),
         )
         .opacity(if current { 1.0 } else { size::STRIP_DIMMED });
     col()
@@ -111,7 +121,13 @@ fn filmstrip_frame(
         .w(fitted.slot_width)
         .gap(metrics.marks_gap)
         .child(row().w_full().justify_center().child(picture))
-        .child(filmstrip_marks(state, metrics, index, record, fitted))
+        .child(filmstrip_marks(
+            metrics,
+            parts.uploads,
+            index,
+            record,
+            fitted,
+        ))
         .drag_out(move |state: &State| state.drag_out_from_thumbnail(index))
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -123,22 +139,22 @@ fn filmstrip_frame(
         })
 }
 
-fn filmstrip_picture(state: &State, metrics: &StripMetrics, index: usize, width: f32) -> El {
-    let frame_height = metrics.frame_height;
+fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
+    let frame_height = parts.metrics.frame_height;
     let frame = el()
         .key(format!("strip-picture{index}"))
         .w(width)
         .h(frame_height)
         .radius(size::IMAGE_RADIUS);
-    let texture = state.thumbnails.any_texture(index, &state.loader);
-    let turns = state.photos.turns_of(index);
+    let texture = parts.pictures.thumbnails.any_texture(index, parts.loader);
+    let turns = parts.pictures.photos.turns_of(index);
     let picture = match texture.size() {
         (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),
         _ => turned_picture(&texture, turns, width, frame_height),
     };
     let outline = crop_outline(
-        state.settings.general.show_crop,
-        state.picture_sources(),
+        parts.show_crop,
+        parts.pictures,
         index,
         width,
         frame_height,
@@ -148,8 +164,8 @@ fn filmstrip_picture(state: &State, metrics: &StripMetrics, index: usize, width:
 }
 
 fn filmstrip_marks(
-    state: &State,
     metrics: &StripMetrics,
+    uploads: &Uploads,
     index: usize,
     record: &ImageRecord,
     fitted: FittedMarks,
@@ -159,14 +175,8 @@ fn filmstrip_marks(
         mark_spacing,
         ..
     } = fitted;
-    let upload = upload_mark_of(
-        &state.uploads,
-        &record.path,
-        metrics.upload,
-        "strip-",
-        index,
-    )
-    .filter(|_| shown.upload);
+    let upload = upload_mark_of(uploads, &record.path, metrics.upload, "strip-", index)
+        .filter(|_| shown.upload);
     let stars =
         stars_mark(shown.stars, metrics).map(|stars| stars.key(format!("strip-stars{index}")));
     let dot = record
