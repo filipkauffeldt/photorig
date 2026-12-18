@@ -252,14 +252,14 @@ pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
         .at(x, y)
         .open(true)
         .modal_secondary_repost(true)
-        .on_close_tx(|state: &mut State, _: &mut Tx| state.close_template_menu())
+        .on_close_tx(|state: &mut State, _: &mut Tx| state.metadata_tools.close_template_menu())
         .item(
             MenuItem::new("Edit template")
                 .key("template-menu-edit")
                 .disabled(state.settings.metadata_template.is_none())
                 .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
-                    state.close_template_menu();
+                    state.metadata_tools.close_template_menu();
                     state.edit_active_template(transaction);
                 }),
         )
@@ -268,7 +268,7 @@ pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
                 .key("template-menu-new")
                 .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
-                    state.close_template_menu();
+                    state.metadata_tools.close_template_menu();
                     state.edit_template(EditorStep::New, transaction);
                 }),
         )

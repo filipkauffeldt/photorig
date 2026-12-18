@@ -82,10 +82,6 @@ impl State {
         code_sections(&self.metadata_tools.codes, &viewer.search.text)
     }
 
-    pub(crate) fn has_code_files(&self) -> bool {
-        !self.metadata_tools.codes.loaded().is_empty()
-    }
-
     pub(crate) fn code_search_changed(&mut self) {
         if let Overlay::CodeViewer(viewer) = &mut self.overlay {
             viewer.row = 0;

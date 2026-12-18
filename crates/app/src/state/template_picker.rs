@@ -8,29 +8,10 @@ use rune::Tx;
 
 use super::metadata_commands::counted;
 use super::overlay::Overlay;
-use super::{DialogPlace, State, titled};
+use super::{DialogPlace, State, TemplateChoice, TemplatePickerPurpose, TemplateSource, titled};
 use crate::metadata::{Marks, TemplatedWrite, expansion_context};
 
 const TEMPLATE_EXTENSIONS: [&str; 2] = ["toml", "xmp"];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TemplateSource {
-    Saved,
-    Recent,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TemplateChoice {
-    pub(crate) path: PathBuf,
-    pub(crate) source: TemplateSource,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum TemplatePickerPurpose {
-    #[default]
-    ChooseActive,
-    ApplyOnce,
-}
 
 impl State {
     pub(crate) fn open_template_chooser(&mut self) {

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use photorig_core::ColorLabel;
 use photorig_meta::{
@@ -7,79 +7,15 @@ use photorig_meta::{
 };
 use rune::{FileDialogOptions, Key, KeyEvent, Tx};
 
-use super::{DialogPlace, Overlay, State, TemplateChoice, TemplateSource};
+use super::metadata_tools::OpenedFile;
+use super::{
+    DialogPlace, EditorStep, Overlay, State, TemplateChoice, TemplateEditor, TemplateSource,
+    UnsavedAnswer,
+};
 use crate::metadata::{Field, expansion_context, is_multiline};
 use crate::template_draft::{EditorTab, TemplateDraft};
 
 const UNTITLED: &str = "Untitled";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum EditorStep {
-    Open(PathBuf),
-    New,
-    Close,
-    Quit,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnsavedAnswer {
-    Save,
-    Discard,
-    Cancel,
-}
-
-#[derive(Clone)]
-pub(crate) struct OpenedFile {
-    pub(crate) path: PathBuf,
-    original_xmp: Option<String>,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct TemplateEditor {
-    pub(crate) draft: TemplateDraft,
-    saved: MetadataTemplate,
-    pub(crate) file: Option<OpenedFile>,
-    pub(crate) tab: EditorTab,
-    pub(crate) asking: Option<EditorStep>,
-    pub(crate) open_mode_menu: Option<Field>,
-    pub(crate) choices: Vec<TemplateChoice>,
-}
-
-impl TemplateEditor {
-    pub(crate) fn is_dirty(&self) -> bool {
-        self.draft.template() != self.saved
-    }
-
-    pub(crate) fn title(&self) -> String {
-        match &self.file {
-            Some(file) => crate::template_name::template_name(&file.path),
-            None => UNTITLED.to_owned(),
-        }
-    }
-
-    pub(crate) fn edits(&self, path: &Path) -> bool {
-        self.file.as_ref().is_some_and(|file| file.path == path)
-    }
-
-    pub(crate) fn show_as_read_from(&mut self, template: &MetadataTemplate, path: PathBuf) {
-        let file = OpenedFile {
-            path,
-            original_xmp: None,
-        };
-        self.show(template, Some(file));
-    }
-
-    fn show(&mut self, template: &MetadataTemplate, file: Option<OpenedFile>) {
-        self.draft = TemplateDraft::of(template);
-        self.saved = self.draft.template();
-        self.file = file;
-        self.open_mode_menu = None;
-    }
-
-    fn discard_changes(&mut self) {
-        self.draft = TemplateDraft::of(&self.saved);
-    }
-}
 
 impl State {
     pub(crate) fn edit_template(&mut self, step: EditorStep, transaction: &mut Tx) {
@@ -139,13 +75,6 @@ impl State {
         match matches!(self.overlay, Overlay::Settings(_)) {
             true => self.open_dialog_over(dialog),
             false => self.overlay = dialog,
-        }
-    }
-
-    pub(super) fn set_aside_an_unsaved_template_edit(&mut self, mut editor: Box<TemplateEditor>) {
-        editor.draft.add_all_typed_items();
-        if editor.is_dirty() {
-            self.metadata_tools.unsaved_template_edit = Some(editor);
         }
     }
 
@@ -243,10 +172,7 @@ impl State {
 
     fn load_into_editor(&mut self, path: &Path) {
         if let Some((template, original_xmp)) = self.read_template_or_report(path) {
-            let file = OpenedFile {
-                path: path.to_owned(),
-                original_xmp,
-            };
+            let file = OpenedFile::new(path.to_owned(), original_xmp);
             if let Some(editor) = self.template_editor_mut() {
                 editor.show(&template, Some(file));
             }
@@ -389,10 +315,7 @@ impl State {
         if !editor.edits(path) && editor.file.is_some() {
             template.name = None;
         }
-        let original_xmp = editor
-            .file
-            .as_ref()
-            .and_then(|file| file.original_xmp.as_deref());
+        let original_xmp = editor.file.as_ref().and_then(OpenedFile::original_xmp);
         let written = match save_template(path, &template, original_xmp) {
             Ok(written) => written,
             Err(error) => {
@@ -411,12 +334,7 @@ impl State {
         let Some(editor) = self.edited_template_mut() else {
             return;
         };
-        editor.draft.name = template.name.clone();
-        editor.saved = template;
-        editor.file = Some(OpenedFile {
-            path: path.to_owned(),
-            original_xmp: photorig_meta::is_xmp_path(path).then_some(written),
-        });
+        editor.mark_saved(path, template, written);
     }
 
     fn use_the_saved_template(&mut self, path: &Path) {

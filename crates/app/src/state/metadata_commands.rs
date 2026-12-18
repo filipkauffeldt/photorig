@@ -2,14 +2,8 @@ use photorig_core::{Action, ImageId, MetadataFields};
 use photorig_meta::{FieldSelection, copy_metadata, paste_metadata};
 use rune::Tx;
 
-use super::State;
+use super::{CopiedMetadata, State};
 use crate::metadata::Written;
-
-#[derive(Debug, Clone)]
-pub(crate) struct CopiedMetadata {
-    pub(crate) fields: MetadataFields,
-    pub(crate) selection: FieldSelection,
-}
 
 impl State {
     pub(super) fn apply_metadata_action(&mut self, action: Action, transaction: &mut Tx) -> bool {

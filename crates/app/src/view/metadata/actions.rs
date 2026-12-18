@@ -49,7 +49,7 @@ fn template_name_button(name: String, color: Color) -> El {
         })
         .on_secondary_press(|state: &mut State, press, transaction: &mut Tx| {
             transaction.instant();
-            state.open_template_menu(press);
+            state.metadata_tools.open_template_menu(press);
         })
         .child(
             text(name)

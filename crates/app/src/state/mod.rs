@@ -132,8 +132,10 @@ pub(crate) use mark_filter::{
     CheckGroup, LABEL_OPTIONS, LabelOption, MOST_STARS, MarkFilter, STAR_OPTIONS, TAG_OPTIONS,
     TagOption,
 };
-pub(crate) use metadata_commands::CopiedMetadata;
-pub(crate) use metadata_tools::MetadataTools;
+pub(crate) use metadata_tools::{
+    CopiedMetadata, EditorStep, MetadataTools, TemplateChoice, TemplateEditor,
+    TemplatePickerPurpose, TemplateSource, UnsavedAnswer,
+};
 use missing_folders::FolderPresenceChecks;
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
@@ -155,8 +157,6 @@ pub(crate) use settings_keys::{
 };
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
-pub(crate) use template_editor::{EditorStep, TemplateEditor, UnsavedAnswer};
-pub(crate) use template_picker::{TemplateChoice, TemplatePickerPurpose, TemplateSource};
 pub(crate) use toast::Toast;
 pub(crate) use update_status::{
     UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,

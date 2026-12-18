@@ -1,6 +1,15 @@
+mod codes;
+mod metadata_commands;
+mod template_editor;
+mod template_menu;
+mod template_picker;
+
+pub(crate) use metadata_commands::CopiedMetadata;
+pub(crate) use template_editor::{EditorStep, OpenedFile, TemplateEditor, UnsavedAnswer};
+pub(crate) use template_picker::{TemplateChoice, TemplatePickerPurpose, TemplateSource};
+
 use photorig_meta::MetadataTemplate;
 
-use super::{CopiedMetadata, TemplateChoice, TemplateEditor, TemplatePickerPurpose};
 use crate::metadata::CodeTables;
 
 pub(crate) struct MetadataTools {
