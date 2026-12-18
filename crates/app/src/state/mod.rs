@@ -116,6 +116,7 @@ pub(crate) use folder_list::{
 };
 pub(crate) use grid::{GridLayout, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
+pub(crate) use histograms::Histograms;
 use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
@@ -140,6 +141,7 @@ pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use saved_filters::SavedFilterEditor;
+pub(crate) use selection::selected_photos;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
 pub(crate) use settings_keys::{
     CLOSE_SETTINGS, SETTINGS_PAGE, SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, typing_key,
@@ -151,6 +153,7 @@ pub(crate) use update_status::{
 };
 pub(crate) use updates::Updates;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
+pub(crate) use voice_memo::voice_memo_of_focused_photo;
 
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use menus::FolderMenuTarget;

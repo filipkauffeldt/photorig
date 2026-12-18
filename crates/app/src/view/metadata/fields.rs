@@ -3,14 +3,14 @@ use rune_kit::{TextArea, TextInput};
 
 use super::{Panel, keywords};
 use crate::metadata::{Field, Shared, field_label, field_slug, is_multiline};
-use crate::state::State;
+use crate::state::{Inspector, State};
 use crate::theme::{colors, field_kit, size, space, type_};
 
 pub(super) fn labelled_field(panel: &Panel, field: Field) -> El {
     let control = match (field, panel.edits_one_photo()) {
         (Field::Keywords, true) => keywords::keyword_editor(panel),
         (Field::Keywords, false) => keywords::shared_keyword_chips(panel),
-        (_, true) => editable_box(panel.state, field),
+        (_, true) => editable_box(panel.inspector, field),
         (_, false) => read_only_box(panel, field),
     };
     col()
@@ -23,7 +23,7 @@ pub(super) fn labelled_field(panel: &Panel, field: Field) -> El {
 }
 
 fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
-    let editor = panel.state.inspector.editor(field);
+    let editor = panel.inspector.editor(field);
     let replaced = editor
         .just_replaced_code()
         .filter(|_| editor.text.focused && panel.edits_one_photo())?;
@@ -54,8 +54,8 @@ fn label_line(field: Field) -> El {
         .color(colors().muted)
 }
 
-pub(super) fn input_box(state: &State, field: Field) -> El {
-    let focused = state.inspector.editor(field).text.focused;
+pub(super) fn input_box(inspector: &Inspector, field: Field) -> El {
+    let focused = inspector.editor(field).text.focused;
     let boxed = col()
         .key(format!("field-{}", field_slug(field)))
         .w_full()
@@ -67,20 +67,20 @@ pub(super) fn input_box(state: &State, field: Field) -> El {
     }
 }
 
-fn editable_box(state: &State, field: Field) -> El {
+fn editable_box(inspector: &Inspector, field: Field) -> El {
     let input = match is_multiline(field) {
-        true => multi_line_input(state, field),
-        false => single_line_input(state, field),
+        true => multi_line_input(inspector, field),
+        false => single_line_input(inspector, field),
     };
-    input_box(state, field).child(input)
+    input_box(inspector, field).child(input)
 }
 
-fn multi_line_input(state: &State, field: Field) -> El {
+fn multi_line_input(inspector: &Inspector, field: Field) -> El {
     let (fewest_lines, most_lines) = match field {
         Field::Description => size::CAPTION_LINES,
         _ => size::INSTRUCTION_LINES,
     };
-    TextArea::new(&state.inspector.editor(field).text)
+    TextArea::new(&inspector.editor(field).text)
         .plain()
         .width(None)
         .auto_grow(fewest_lines, most_lines)
@@ -105,12 +105,12 @@ fn multi_line_input(state: &State, field: Field) -> El {
         .build(field_kit())
 }
 
-pub(super) fn single_line_input(state: &State, field: Field) -> El {
+pub(super) fn single_line_input(inspector: &Inspector, field: Field) -> El {
     let placeholder = match field {
         Field::Keywords => "Add…",
         _ => "",
     };
-    TextInput::new(&state.inspector.editor(field).text)
+    TextInput::new(&inspector.editor(field).text)
         .plain()
         .width(None)
         .height(size::FIELD)
@@ -161,7 +161,7 @@ fn read_only_box(panel: &Panel, field: Field) -> El {
 }
 
 fn unresolved_tokens(panel: &Panel, field: Field) -> Option<El> {
-    let unresolved = panel.state.inspector.unresolved(field);
+    let unresolved = panel.inspector.unresolved(field);
     if unresolved.is_empty() || !panel.edits_one_photo() {
         return None;
     }

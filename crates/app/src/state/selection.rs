@@ -1,17 +1,17 @@
 use photorig_core::ImageId;
 
-use super::{Selection, State};
+use super::{Browsing, Photos, Selection, State};
+
+pub(crate) fn selected_photos(photos: &Photos, browsing: &Browsing) -> Vec<ImageId> {
+    browsing
+        .action_targets()
+        .into_iter()
+        .filter_map(|index| photos.record(index))
+        .map(|record| record.id)
+        .collect()
+}
 
 impl State {
-    pub(crate) fn selected_photos(&self) -> Vec<ImageId> {
-        self.browsing
-            .action_targets()
-            .into_iter()
-            .filter_map(|index| self.photos.record(index))
-            .map(|record| record.id)
-            .collect()
-    }
-
     pub(crate) fn select_several(&mut self, indices: Vec<usize>) {
         let mut selection = Selection::default();
         selection.select_each(

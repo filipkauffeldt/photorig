@@ -1,14 +1,16 @@
+use std::path::Path;
+
 use photorig_core::Action;
 use rune::{Color, El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;
 
-use crate::state::State;
+use crate::state::{MetadataTools, State};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
 
-fn template_header(state: &State) -> El {
-    let name = match &state.settings.metadata_template {
+fn template_header(template: Option<&Path>) -> El {
+    let name = match template {
         Some(path) => (template_name(path), colors().muted),
         None => ("No template".to_owned(), colors().dim),
     };
@@ -61,9 +63,9 @@ fn template_name_button(name: String, color: Color) -> El {
         .child(icon(&icons::CHEVRON_DOWN, size::ICON).color(colors().dim))
 }
 
-pub(super) fn action_bar(state: &State) -> El {
+pub(super) fn action_bar(metadata_tools: &MetadataTools, template: Option<&Path>) -> El {
     let paste = action_button("Paste", Action::PasteMetadata)
-        .disabled(state.metadata_tools.copied_metadata().is_none());
+        .disabled(metadata_tools.copied_metadata().is_none());
     let buttons = row()
         .w_full()
         .gap(space::M)
@@ -81,7 +83,7 @@ pub(super) fn action_bar(state: &State) -> El {
         .px(space::XL)
         .py(space::L)
         .gap(space::M)
-        .child(template_header(state))
+        .child(template_header(template))
         .child(buttons)
 }
 

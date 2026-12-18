@@ -35,6 +35,22 @@ pub(super) struct AwaitedHistogram {
     fineness: Fineness,
 }
 
+pub(crate) struct Histograms<'a> {
+    kept: &'a std::collections::HashMap<ImageId, KeptHistogram>,
+}
+
+impl<'a> Histograms<'a> {
+    pub(crate) fn of(state: &'a State) -> Self {
+        Self {
+            kept: &state.histograms,
+        }
+    }
+
+    pub(crate) fn of_photo(&self, photo: ImageId) -> Option<&'a Histogram> {
+        self.kept.get(&photo).map(|kept| &kept.histogram)
+    }
+}
+
 impl State {
     pub(super) fn want_histogram_of_cursor(&mut self) {
         if !self.shows_info_row(InfoRow::Histogram) {
@@ -123,8 +139,9 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn histogram_of(&self, photo: ImageId) -> Option<&Histogram> {
-        self.histograms.get(&photo).map(|kept| &kept.histogram)
+        Histograms::of(self).of_photo(photo)
     }
 }
 
