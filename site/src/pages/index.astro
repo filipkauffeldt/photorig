@@ -179,7 +179,7 @@ function firstChordOf(action: string) {
 
   .hero {
     position: relative;
-    min-height: calc(100svh - 64px);
+    min-height: calc(100svh - 64px - var(--early-release-height, 0px));
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -254,7 +254,7 @@ function firstChordOf(action: string) {
   }
 
   .stage {
-    --shot-width: clamp(600px, min(52vw, (100svh - 440px) * 1.6), 960px);
+    --shot-width: clamp(600px, min(52vw, (100svh - 440px - var(--early-release-height, 0px)) * 1.6), 960px);
     --shot-height: calc(var(--shot-width) * 0.625);
     --label-width: 270px;
     --label-gap: 48px;

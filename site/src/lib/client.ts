@@ -3,6 +3,7 @@ import type { Release } from "./release";
 
 const latestReleaseApi = "https://api.github.com/repos/filipkauffeldt/photorig/releases/latest";
 const keyPlatformStorageKey = "photorig-key-platform";
+const earlyReleaseDismissedStorageKey = "photorig-early-release-dismissed";
 
 export type Platform = "windows" | "mac" | "linux";
 export type KeyPlatform = "windows" | "mac";
@@ -61,4 +62,27 @@ export async function showLatestReleaseVersion() {
   for (const element of document.querySelectorAll("[data-latest-version]")) {
     element.textContent = releaseVersion(release);
   }
+}
+
+export function enableEarlyReleaseBanner() {
+  const banner = document.querySelector<HTMLElement>("[data-early-release]");
+  if (!banner) return;
+  const bannerHeight = new ResizeObserver(() => setEarlyReleaseHeight(banner.offsetHeight));
+  bannerHeight.observe(banner);
+  banner.querySelector("[data-dismiss-early-release]")?.addEventListener("click", () => {
+    bannerHeight.disconnect();
+    banner.remove();
+    setEarlyReleaseHeight(0);
+    rememberEarlyReleaseDismissed();
+  });
+}
+
+function setEarlyReleaseHeight(pixels: number) {
+  document.documentElement.style.setProperty("--early-release-height", `${pixels}px`);
+}
+
+function rememberEarlyReleaseDismissed() {
+  try {
+    localStorage.setItem(earlyReleaseDismissedStorageKey, bakedReleaseVersion());
+  } catch {}
 }
