@@ -3,12 +3,11 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
+use rune::TrashError;
 
 use crate::durable_copy::{self, DurableCopyError};
 
 type MoveFile = fn(&Path, &Path) -> Result<(), FileOpError>;
-
-pub(crate) type TrashFiles = fn(&[PathBuf]) -> std::io::Result<()>;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum FileOpError {
@@ -29,11 +28,8 @@ pub(crate) enum FileOpError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("cannot delete {path}")]
-    Delete {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    #[error("cannot delete {}", photorig_core::path::display_path(path))]
+    Delete { path: PathBuf, source: TrashError },
     #[error("{} appeared while it was being copied", .path.display())]
     NameTakenMeanwhile { path: PathBuf },
     #[error("{path}: {reason}")]
@@ -46,11 +42,63 @@ pub(crate) struct MovedFile {
     pub(crate) to: PathBuf,
 }
 
-pub(crate) fn trash_files(paths: &[PathBuf]) -> std::io::Result<()> {
-    for path in paths {
-        trash::delete(path).map_err(|error| std::io::Error::other(error.to_string()))?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PhotoFiles {
+    pub(crate) photo: PathBuf,
+    pub(crate) files: Vec<PathBuf>,
+}
+
+pub(crate) fn photo_files_of(record: &ImageRecord) -> PhotoFiles {
+    PhotoFiles {
+        photo: record.path.clone(),
+        files: file_set_of(record),
     }
-    Ok(())
+}
+
+pub(crate) fn any_file_trashed(outcome: &Result<(), TrashError>) -> bool {
+    match outcome {
+        Ok(()) => true,
+        Err(TrashError::Batch { succeeded, .. }) => !succeeded.is_empty(),
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn failed_deletions(
+    photos: &[PhotoFiles],
+    outcome: &Result<(), TrashError>,
+) -> Vec<FileOpError> {
+    match outcome {
+        Ok(()) => Vec::new(),
+        Err(TrashError::Batch { succeeded, failed }) => photos
+            .iter()
+            .filter_map(|photo| {
+                let failed_here: Vec<_> = failed
+                    .iter()
+                    .filter(|failure| photo.files.contains(&failure.path))
+                    .cloned()
+                    .collect();
+                let succeeded_here = succeeded
+                    .iter()
+                    .filter(|path| photo.files.contains(path))
+                    .cloned()
+                    .collect();
+                (!failed_here.is_empty()).then(|| FileOpError::Delete {
+                    path: photo.photo.clone(),
+                    source: TrashError::Batch {
+                        succeeded: succeeded_here,
+                        failed: failed_here,
+                    },
+                })
+            })
+            .collect(),
+        Err(whole_request_failure) => photos
+            .iter()
+            .map(|photo| FileOpError::Delete {
+                path: photo.photo.clone(),
+                source: whole_request_failure.clone(),
+            })
+            .collect(),
+    }
 }
 
 pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
@@ -132,14 +180,6 @@ fn remove_copies(copies: &[PathBuf]) {
     for copy in copies {
         durable_copy::remove_copy(copy);
     }
-}
-
-pub(crate) fn delete_photo(record: &ImageRecord, trash: TrashFiles) -> Result<(), FileOpError> {
-    let files = file_set_of(record);
-    trash(&files).map_err(|source| FileOpError::Delete {
-        path: record.path.clone(),
-        source,
-    })
 }
 
 pub(crate) fn rename_back(moves: &[MovedFile]) -> Result<(), FileOpError> {
@@ -421,24 +461,94 @@ mod tests {
     }
 
     #[test]
-    fn a_delete_trashes_the_photo_and_its_companions_through_the_injected_trash() {
+    fn the_files_of_a_photo_are_its_pair_voice_memo_and_sidecar() {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
         let record = photo_with_companions(folder.path(), "a");
 
-        delete_photo(&record, remove_instead_of_trashing).unwrap();
+        let photo = photo_files_of(&record);
 
-        assert!(!existing(folder.path(), "a.NEF"));
-        assert!(!existing(folder.path(), "a.jpg"));
-        assert!(!existing(folder.path(), "a.WAV"));
-        assert!(!existing(folder.path(), "a.xmp"));
+        assert_eq!(photo.photo, record.path);
+        assert_eq!(
+            photo.files,
+            ["a.NEF", "a.jpg", "a.WAV", "a.xmp"].map(|name| folder.path().join(name))
+        );
     }
 
-    fn remove_instead_of_trashing(paths: &[PathBuf]) -> std::io::Result<()> {
-        for path in paths {
-            std::fs::remove_file(path)?;
+    fn photo_files(base: &str) -> PhotoFiles {
+        PhotoFiles {
+            photo: format!("/shoot/{base}.NEF").into(),
+            files: ["NEF", "jpg", "xmp"]
+                .map(|extension| format!("/shoot/{base}.{extension}").into())
+                .to_vec(),
         }
-        Ok(())
+    }
+
+    fn failure_of(path: &str) -> rune::TrashFailure {
+        rune::TrashFailure {
+            path: path.into(),
+            reason: "locked".into(),
+        }
+    }
+
+    #[test]
+    fn a_trash_that_succeeds_fails_no_photo() {
+        let photos = [photo_files("a"), photo_files("b")];
+
+        assert!(failed_deletions(&photos, &Ok(())).is_empty());
+    }
+
+    #[test]
+    fn a_failed_companion_fails_only_the_photo_it_belongs_to() {
+        let photos = [photo_files("a"), photo_files("b")];
+        let outcome = Err(TrashError::Batch {
+            succeeded: vec!["/shoot/a.NEF".into(), "/shoot/b.NEF".into()],
+            failed: vec![failure_of("/shoot/a.xmp")],
+        });
+
+        let failures = failed_deletions(&photos, &outcome);
+
+        assert_eq!(failures.len(), 1);
+        let FileOpError::Delete { path, source } = &failures[0] else {
+            panic!("expected a delete failure");
+        };
+        assert_eq!(path, &PathBuf::from("/shoot/a.NEF"));
+        assert_eq!(
+            source,
+            &TrashError::Batch {
+                succeeded: vec!["/shoot/a.NEF".into()],
+                failed: vec![failure_of("/shoot/a.xmp")],
+            }
+        );
+    }
+
+    #[test]
+    fn files_are_trashed_when_the_request_succeeded_or_a_batch_moved_some() {
+        let moved_some = Err(TrashError::Batch {
+            succeeded: vec!["/shoot/a.NEF".into()],
+            failed: vec![failure_of("/shoot/a.xmp")],
+        });
+        let moved_none = Err(TrashError::Batch {
+            succeeded: Vec::new(),
+            failed: vec![failure_of("/shoot/a.xmp")],
+        });
+
+        assert!(any_file_trashed(&Ok(())));
+        assert!(any_file_trashed(&moved_some));
+        assert!(!any_file_trashed(&moved_none));
+        assert!(!any_file_trashed(&Err(TrashError::Failed(
+            "no trash".into()
+        ))));
+    }
+
+    #[test]
+    fn a_request_that_failed_as_a_whole_fails_every_photo() {
+        let photos = [photo_files("a"), photo_files("b")];
+        let outcome = Err(TrashError::Failed("no trash".into()));
+
+        let failures = failed_deletions(&photos, &outcome);
+
+        assert_eq!(failures.len(), 2);
     }
 
     #[test]

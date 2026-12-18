@@ -203,7 +203,6 @@ pub(crate) struct State {
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) menus: Menus,
     pub(crate) file_history: FileHistory,
-    pub(crate) trash: crate::file_ops::TrashFiles,
     pub(crate) updates: Updates,
 }
 
@@ -244,7 +243,6 @@ impl State {
             sidebar_layout_file: None,
             menus: Menus::new(),
             file_history: FileHistory::new(),
-            trash: crate::file_ops::trash_files,
             updates: Updates::default(),
         };
         state.start_at_first_photo();

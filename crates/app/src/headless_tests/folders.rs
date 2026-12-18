@@ -1,4 +1,5 @@
 use super::*;
+use rune::OpenPathError;
 
 const TWO_PHOTOS: &[(&str, &str, &str)] = &[
     ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
@@ -53,13 +54,46 @@ fn command_e_hands_the_selected_files_to_the_system_opener() {
     assert_eq!(opened, ["a.jpg", "b.jpg"]);
 }
 
+fn use_editor(app: &mut Harness, command: &str, arguments: &str) {
+    app.runtime.update(|state, _| {
+        state.settings.editor.command = command.into();
+        state.settings.editor.arguments = arguments.into();
+    });
+}
+
+#[test]
+fn command_e_launches_the_configured_editor_with_the_files_between_its_arguments() {
+    let folder = photo_folder(TWO_PHOTOS);
+    let mut app = open(&folder);
+    use_editor(&mut app, "darktable", "--style 'News desk' {files} --end");
+    app.command_key('a');
+
+    app.command_key('e');
+
+    let requests = app.runtime.take_open_with_requests();
+    assert_eq!(requests.len(), 1);
+    let launched = &requests[0];
+    assert_eq!(launched.application, PathBuf::from("darktable"));
+    assert_eq!(
+        launched
+            .paths
+            .iter()
+            .filter_map(|path| path.file_name()?.to_str())
+            .collect::<Vec<_>>(),
+        ["a.jpg", "b.jpg"]
+    );
+    assert_eq!(launched.args_before, ["--style", "News desk"]);
+    assert_eq!(launched.args_after, ["--end"]);
+    assert!(app.runtime.take_path_requests().is_empty());
+}
+
 #[test]
 fn an_editor_that_cannot_start_is_reported() {
     let folder = photo_folder(TWO_PHOTOS);
     let mut app = open(&folder);
-    app.runtime.update(|state, _| {
-        state.settings.editor.command = "/no/such/editor".into();
-    });
+    use_editor(&mut app, "/no/such/editor", "{files}");
+    app.runtime
+        .set_headless_open_with_error(Some(OpenPathError::Failed("not found".into())));
 
     app.command_key('e');
 

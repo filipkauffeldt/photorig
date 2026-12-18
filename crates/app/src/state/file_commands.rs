@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use photorig_core::ImageRecord;
 use photorig_meta::expand_variables;
-use rune::{TextEdit, Tx};
+use rune::{TextEdit, TrashError, Tx};
 
 use super::file_history::FileUndoStep;
 use super::{DialogPlace, Overlay, Photos, RenameWindow, State, ViewMode};
-use crate::file_ops::{self, MovedFile, base_name_of};
+use crate::file_ops::{self, MovedFile, PhotoFiles, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::metadata::{OutsideStep, expansion_context};
@@ -37,17 +37,39 @@ impl State {
             .into_iter()
             .filter_map(|index| self.photos.record(index).cloned())
             .collect();
+        if targets.is_empty() {
+            return;
+        }
         self.save_open_field_and_wait_for_metadata();
-        let mut deleted = 0;
-        let mut failures = Vec::new();
-        for record in &targets {
-            match file_ops::delete_photo(record, self.trash) {
-                Ok(()) => deleted += 1,
-                Err(failure) => failures.push(failure),
-            }
+        let photos: Vec<PhotoFiles> = targets.iter().map(file_ops::photo_files_of).collect();
+        let files: Vec<PathBuf> = (photos.iter())
+            .flat_map(|photo| photo.files.iter().cloned())
+            .collect();
+        let folders_when_asked = self.folder.members.clone();
+        let queued = transaction.trash_paths(
+            files,
+            move |state: &mut State, outcome, transaction: &mut Tx| {
+                state.report_trashed_photos(&photos, &folders_when_asked, &outcome, transaction);
+            },
+        );
+        if let Err(error) = queued {
+            self.notices.report_problem("Cannot delete", &error);
+        }
+    }
+
+    fn report_trashed_photos(
+        &mut self,
+        photos: &[PhotoFiles],
+        folders_when_asked: &[PathBuf],
+        outcome: &Result<(), TrashError>,
+        transaction: &mut Tx,
+    ) {
+        let failures = file_ops::failed_deletions(photos, outcome);
+        let deleted = photos.len() - failures.len();
+        if file_ops::any_file_trashed(outcome) && self.folder.members == folders_when_asked {
+            self.reload_folder_keeping_view(transaction);
         }
         if deleted > 0 {
-            self.reload_folder_keeping_view(transaction);
             self.notices
                 .show_notice(format!("Deleted {}", counted(deleted)));
         }
@@ -450,13 +472,6 @@ mod tests {
             .unwrap()
     }
 
-    fn remove_instead_of_trashing(paths: &[PathBuf]) -> std::io::Result<()> {
-        for path in paths {
-            std::fs::remove_file(path)?;
-        }
-        Ok(())
-    }
-
     fn exists(folder: &Path, name: &str) -> bool {
         folder.join(name).exists()
     }
@@ -555,27 +570,6 @@ mod tests {
             b"already here"
         );
         assert!(exists(destination.path(), "a_1.NEF"));
-    }
-
-    #[test]
-    fn deleting_trashes_the_photo_with_its_companions_and_keeps_the_others() {
-        let folder = tempfile::tempdir().unwrap();
-        write_photo_with_companions(folder.path(), "a");
-        write_photo_with_companions(folder.path(), "b");
-        let mut state = state_over(folder.path());
-        state.trash = remove_instead_of_trashing;
-        let position = photo_position(&state, "a.NEF");
-        state.click(position, Mods::default());
-        let mut transaction = Tx::default();
-
-        state.open_delete_confirmation();
-        state.confirm_delete(&mut transaction);
-
-        for extension in ["NEF", "jpg", "WAV", "xmp"] {
-            assert!(!exists(folder.path(), &format!("a.{extension}")));
-            assert!(exists(folder.path(), &format!("b.{extension}")));
-        }
-        assert_eq!(state.photos.image_count(), 1);
     }
 
     #[test]
