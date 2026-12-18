@@ -8,10 +8,10 @@ use rune::{Mods, Tx};
 use super::browsing::FolderRanks;
 use super::folder_list::KnownReadings;
 use super::folder_list::{
-    ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderRow, folder_click_at,
+    ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderList, FolderRow, folder_click_at,
     folder_row_key, names_of, reach_notice,
 };
-use super::{Overlay, State};
+use super::{Overlay, Photos, State};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
 use crate::library::{self, Item};
@@ -90,6 +90,31 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
     photorig_core::path::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
+pub(crate) fn photo_count_of_every_folder(
+    folder: &Folder,
+    folder_list: &FolderList,
+    photos: &Photos,
+) -> Option<usize> {
+    match folder.shows_all {
+        true => Some(photos.photo_count()),
+        false => (folder_list.rows().iter())
+            .map(|row| photo_count_of_row(folder, row, photos))
+            .sum(),
+    }
+}
+
+pub(crate) fn photo_count_of_row(
+    folder: &Folder,
+    row: &FolderRow,
+    photos: &Photos,
+) -> Option<usize> {
+    match (folder.is_several(), folder.holds(&row.path)) {
+        (_, false) => row.photo_count,
+        (false, true) => Some(photos.photo_count()),
+        (true, true) => Some(photos.counts().photos_in_folder(&row.path)),
+    }
+}
+
 impl State {
     pub(crate) fn open_folder(&mut self, path: &Path, transaction: &mut Tx) {
         self.folder_list.stop_waiting_for_its_drive();
@@ -146,21 +171,9 @@ impl State {
         self.open_view(&ViewedFolders::All, transaction);
     }
 
+    #[cfg(test)]
     pub(crate) fn photo_count_of_every_folder(&self) -> Option<usize> {
-        match self.folder.shows_all {
-            true => Some(self.photos.photo_count()),
-            false => (self.folder_list.rows().iter())
-                .map(|row| self.photo_count_of_row(row))
-                .sum(),
-        }
-    }
-
-    pub(crate) fn photo_count_of_row(&self, row: &FolderRow) -> Option<usize> {
-        match (self.folder.is_several(), self.folder.holds(&row.path)) {
-            (_, false) => row.photo_count,
-            (false, true) => Some(self.photos.photo_count()),
-            (true, true) => Some(self.photos.counts().photos_in_folder(&row.path)),
-        }
+        photo_count_of_every_folder(&self.folder, &self.folder_list, &self.photos)
     }
 
     pub(super) fn folder_ranks(&self) -> FolderRanks {

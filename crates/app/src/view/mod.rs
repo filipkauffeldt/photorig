@@ -50,8 +50,8 @@ use rune_theme_opencode::icons;
 
 use resize_handle::resize_handle;
 
-use crate::settings::PanelEdge;
-use crate::state::{Overlay, State, ViewMode};
+use crate::settings::{PanelEdge, Panels};
+use crate::state::{Overlay, Photos, State, ViewMode};
 use crate::theme::{colors, kit, size, type_};
 
 pub(crate) fn window(state: &State, display_scale: f32) -> El {
@@ -76,7 +76,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         })
         .on_button(State::step_through_photos_by_mouse_button)
         .child(backdrop.child(sheet(state, display_scale)))
-        .children(sidebar_handle(state))
+        .children(sidebar_handle(&state.settings.panels))
         .children(overlay)
         .children(context_menu::photo_menu_layer(state))
         .children(context_menu::folder_menu_layer(state))
@@ -87,8 +87,8 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .children(problem::problem_details_layer(state))
 }
 
-fn greyed_out_without_photos(control: El, state: &State) -> El {
-    match state.photos.has_photos() {
+fn greyed_out_without_photos(control: El, photos: &Photos) -> El {
+    match photos.has_photos() {
         true => control,
         false => control.inert().opacity(size::DISABLED),
     }
@@ -107,22 +107,27 @@ fn giving_way_first(leading: impl IntoIterator<Item = El>, kept: El, gap: f32) -
     row().shrink().center_y().child(leading).child(kept)
 }
 
-fn sidebar_handle(state: &State) -> Option<El> {
-    let seam = state.panel_length(PanelEdge::Sidebar);
+fn sidebar_handle(panels: &Panels) -> Option<El> {
+    let seam = panels.length_of(PanelEdge::Sidebar);
     let handle = resize_handle(PanelEdge::Sidebar).pin(
         Some(seam - size::HANDLE / 2.0),
         Some(size::INSET),
         None,
         Some(size::INSET),
     );
-    state.settings.panels.sidebar.then_some(handle)
+    panels.sidebar.then_some(handle)
 }
 
 fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
     let dialog = match &state.overlay {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
-        Overlay::Filters => return Some(folded_filters::filter_popover(state)),
+        Overlay::Filters => {
+            return Some(folded_filters::filter_popover(
+                &state.photos,
+                state.browsing.filter(),
+            ));
+        }
         Overlay::FindReplace(dialog) => {
             return Some(find_replace::find_replace_sheet(state, dialog));
         }

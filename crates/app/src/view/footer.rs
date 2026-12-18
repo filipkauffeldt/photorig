@@ -23,7 +23,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .child(photo_counts(state))
         .children(
             [auto_advance_toggle(state), view_control(state)]
-                .map(|control| greyed_out_without_photos(control, state)),
+                .map(|control| greyed_out_without_photos(control, &state.photos)),
         )
 }
 

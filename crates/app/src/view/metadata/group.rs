@@ -8,7 +8,7 @@ use crate::state::State;
 use crate::theme::{colors, size, space, type_};
 
 pub(super) fn folded_group(panel: &Panel, group: FoldedGroup) -> El {
-    let open = panel.state.sidebar_layout.open_groups.contains(&group);
+    let open = panel.sidebar_layout.open_groups.contains(&group);
     let body = col()
         .w_full()
         .gap(space::L)

@@ -24,8 +24,8 @@ pub(super) fn keyword_editor(panel: &Panel) -> El {
         .grow(1.0)
         .min_w(size::KEYWORD_INPUT)
         .child(
-            input_box(panel.state, Field::Keywords)
-                .child(single_line_input(panel.state, Field::Keywords)),
+            input_box(panel.inspector, Field::Keywords)
+                .child(single_line_input(panel.inspector, Field::Keywords)),
         );
     chip_row().children(chips).child(input)
 }

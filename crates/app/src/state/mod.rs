@@ -22,7 +22,7 @@ mod filter;
 mod find_replace;
 mod folder;
 mod folder_list;
-use folder_list::FolderList;
+pub(crate) use folder_list::FolderList;
 mod full_screen;
 mod grid;
 mod grid_lines;
@@ -110,13 +110,14 @@ pub(crate) use dialog_places::{DialogPlace, titled};
 use file_history::FileHistory;
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
-pub(crate) use folder::{Folder, canonical};
+pub(crate) use folder::{Folder, canonical, photo_count_of_every_folder, photo_count_of_row};
 pub(crate) use folder_list::{
     ALL_FOLDERS_ROW, Crumb, FOLDER_LIST, FOLDER_SWITCHER, FolderRow, Reach, SwitcherCard,
     SwitcherStep, folder_row_key, reach_of, switcher_card_key, switcher_card_removal_key,
 };
 pub(crate) use grid::{GridLayout, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
+pub(crate) use histograms::Histograms;
 use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
@@ -142,6 +143,7 @@ pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use saved_filters::SavedFilterEditor;
+pub(crate) use selection::selected_photos;
 pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
 pub(crate) use settings_keys::{
     CLOSE_SETTINGS, SETTINGS_PAGE, SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, typing_key,
@@ -153,6 +155,7 @@ pub(crate) use update_status::{
 };
 pub(crate) use updates::Updates;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
+pub(crate) use voice_memo::voice_memo_of_focused_photo;
 
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use menus::FolderMenuTarget;

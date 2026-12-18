@@ -1,13 +1,14 @@
 use std::path::PathBuf;
 
-use super::State;
+use super::{Browsing, Photos, State};
+
+pub(crate) fn voice_memo_of_focused_photo(photos: &Photos, browsing: &Browsing) -> Option<PathBuf> {
+    photos.record(browsing.focused_index()?)?.voice_memo.clone()
+}
 
 impl State {
     pub(crate) fn voice_memo_of_focused_photo(&self) -> Option<PathBuf> {
-        self.photos
-            .record(self.browsing.focused_index()?)?
-            .voice_memo
-            .clone()
+        voice_memo_of_focused_photo(&self.photos, &self.browsing)
     }
 
     pub(crate) fn play_voice_memo(&mut self) -> bool {

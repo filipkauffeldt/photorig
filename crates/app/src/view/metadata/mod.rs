@@ -12,19 +12,24 @@ pub(super) use info::info_preview;
 use photorig_core::{ImageId, MetadataFields};
 use rune::{El, ScrollSpec, col};
 
-use crate::metadata::{ALWAYS_SHOWN, Field, FoldedGroup, Shared, field_text, shared};
-use crate::settings::PanelEdge;
-use crate::state::State;
+use crate::info_rows::HiddenInfoRows;
+use crate::metadata::{ALWAYS_SHOWN, EditedPhotos, Field, FoldedGroup, Shared, field_text, shared};
+use crate::settings::{NameKind, NameTruncation, PanelEdge};
+use crate::sidebar_layout::SidebarLayout;
+use crate::state::{Browsing, Histograms, Inspector, Photos, State, selected_photos};
 use crate::theme::space;
+use crate::voice_memo::VoiceMemos;
 
 struct Panel<'state> {
-    state: &'state State,
     photos: Vec<(ImageId, &'state MetadataFields)>,
+    browsing: &'state Browsing,
+    inspector: &'state Inspector,
+    sidebar_layout: &'state SidebarLayout,
 }
 
 impl Panel<'_> {
     fn edits_one_photo(&self) -> bool {
-        !self.state.browsing.has_several_selected()
+        !self.browsing.has_several_selected()
     }
 
     fn shared_text(&self, field: Field) -> Shared<String> {
@@ -36,16 +41,48 @@ impl Panel<'_> {
     }
 }
 
+struct InspectorParts<'a> {
+    photos: &'a Photos,
+    browsing: &'a Browsing,
+    metadata: &'a EditedPhotos,
+    inspector: &'a Inspector,
+    sidebar_layout: &'a SidebarLayout,
+    histograms: Histograms<'a>,
+    hidden_info_rows: &'a HiddenInfoRows,
+    voice_memos: &'a VoiceMemos,
+    file_name_truncation: NameTruncation,
+}
+
+impl<'a> InspectorParts<'a> {
+    fn of(state: &'a State) -> Self {
+        Self {
+            photos: &state.photos,
+            browsing: &state.browsing,
+            metadata: &state.metadata,
+            inspector: &state.inspector,
+            sidebar_layout: &state.sidebar_layout,
+            histograms: Histograms::of(state),
+            hidden_info_rows: &state.settings.general.hidden_info_rows,
+            voice_memos: &state.voice_memos,
+            file_name_truncation: state.settings.general.truncation_of(NameKind::File),
+        }
+    }
+}
+
 pub(super) fn metadata_sidebar(state: &State) -> El {
+    let parts = InspectorParts::of(state);
     col()
         .key("inspector")
         .w(state.panel_length(PanelEdge::Metadata))
         .h_full()
-        .child(scrolling_panel(state))
-        .child(actions::action_bar(state))
+        .child(scrolling_panel(&parts))
+        .child(actions::action_bar(
+            &state.metadata_tools,
+            state.settings.metadata_template.as_deref(),
+        ))
 }
 
-fn scrolling_panel(state: &State) -> El {
+fn scrolling_panel(parts: &InspectorParts) -> El {
     let sidebar = col()
         .key("inspector-scroll")
         .w_full()
@@ -58,21 +95,22 @@ fn scrolling_panel(state: &State) -> El {
         .pt(space::S)
         .pb(space::XL)
         .gap(space::XXL);
-    if state.photos.records().is_empty() {
+    if parts.photos.records().is_empty() {
         return sidebar;
     }
-    if state.browsing.has_too_many_selected_to_summarize() {
-        return sidebar.child(info::selection_count(state));
+    if parts.browsing.has_too_many_selected_to_summarize() {
+        return sidebar.child(info::selection_count(parts));
     }
     let panel = Panel {
-        state,
-        photos: state
-            .selected_photos()
+        photos: selected_photos(parts.photos, parts.browsing)
             .into_iter()
-            .filter_map(|photo| Some((photo, state.metadata.fields(photo)?)))
+            .filter_map(|photo| Some((photo, parts.metadata.fields(photo)?)))
             .collect(),
+        browsing: parts.browsing,
+        inspector: parts.inspector,
+        sidebar_layout: parts.sidebar_layout,
     };
-    let sidebar = sidebar.child(info::info_rows(state));
+    let sidebar = sidebar.child(info::info_rows(parts));
     if panel.photos.is_empty() {
         return sidebar;
     }

@@ -6,7 +6,8 @@ use rune_kit::{IconButton, IconButtonVariant, Switch};
 use rune_theme_opencode::icons;
 
 use super::super::marks::grouped_thousands;
-use super::super::name_cut::cut_name;
+use super::super::name_cut::cut_to;
+use super::InspectorParts;
 use super::histogram::{histogram_area, histogram_row};
 use super::info_sample::sample_photo;
 use super::marks_row::{Marks, marks_row, marks_width};
@@ -14,9 +15,8 @@ use crate::histogram::Histogram;
 use crate::info_rows::InfoRow;
 use crate::library;
 use crate::metadata::{Shared, shared};
-use crate::settings::NameKind;
 use crate::shooting_info::{ShootingInfo, camera_clock_note, taken_text};
-use crate::state::State;
+use crate::state::{Photos, State, voice_memo_of_focused_photo};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::switch_stop;
 
@@ -47,21 +47,22 @@ enum Look {
     Preview { struck: bool },
 }
 
-pub(super) fn info_rows(state: &State) -> El {
-    let described = selection_described(state);
+pub(super) fn info_rows(parts: &InspectorParts) -> El {
+    let described = selection_described(parts);
     col()
         .key("info")
         .w_full()
         .gap(space::S)
         .children(
-            (state.settings.general.hidden_info_rows.shown())
-                .flat_map(|shown| inspector_lines(shown, &described, state)),
+            (parts.hidden_info_rows.shown())
+                .flat_map(|shown| inspector_lines(shown, &described, parts)),
         )
-        .children(voice_memo_row(state))
+        .children(voice_memo_row(parts))
 }
 
 pub(in crate::view) fn info_preview(state: &State) -> El {
-    let described = cursor_described(state).unwrap_or_else(sample_photo);
+    let parts = InspectorParts::of(state);
+    let described = cursor_described(&parts).unwrap_or_else(sample_photo);
     col()
         .key("info-preview")
         .w(size::INFO_PREVIEW)
@@ -70,13 +71,13 @@ pub(in crate::view) fn info_preview(state: &State) -> El {
         .fill(colors().raised)
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::INFO_PREVIEW_RADIUS)
-        .children(InfoRow::ALL.map(|shown| preview_line(shown, &described, state)))
+        .children(InfoRow::ALL.map(|shown| preview_line(shown, &described, &parts)))
 }
 
-fn preview_line(shown: InfoRow, described: &Described, state: &State) -> El {
-    let showing = state.shows_info_row(shown);
+fn preview_line(shown: InfoRow, described: &Described, parts: &InspectorParts) -> El {
+    let showing = parts.hidden_info_rows.shows(shown);
     let look = Look::Preview { struck: !showing };
-    let line = labelled_line(shown, value_of(shown, described), look, state)
+    let line = labelled_line(shown, value_of(shown, described), look, parts)
         .key(shown.key())
         .grow(1.0)
         .min_w(0.0)
@@ -110,26 +111,28 @@ fn row_switch(shown: InfoRow, showing: bool) -> El {
     switch_stop(&format!("{}-switch", shown.key()), switch, toggle)
 }
 
-fn inspector_lines(shown: InfoRow, described: &Described, state: &State) -> Vec<El> {
+fn inspector_lines(shown: InfoRow, described: &Described, parts: &InspectorParts) -> Vec<El> {
     match shown {
-        InfoRow::Histogram => histogram_row(state, described.histogram.as_deref())
-            .map(|histogram| el().key(shown.key()).w_full().child(histogram))
-            .into_iter()
-            .collect(),
-        InfoRow::Taken => [labelled_inspector_line(shown, described, state)]
+        InfoRow::Histogram => {
+            histogram_row(parts.photos, parts.browsing, described.histogram.as_deref())
+                .map(|histogram| el().key(shown.key()).w_full().child(histogram))
+                .into_iter()
+                .collect()
+        }
+        InfoRow::Taken => [labelled_inspector_line(shown, described, parts)]
             .into_iter()
             .chain(camera_clock_row(described))
             .collect(),
-        _ => vec![labelled_inspector_line(shown, described, state)],
+        _ => vec![labelled_inspector_line(shown, described, parts)],
     }
 }
 
-fn labelled_inspector_line(shown: InfoRow, described: &Described, state: &State) -> El {
-    labelled_line(shown, value_of(shown, described), Look::Inspector, state).key(shown.key())
+fn labelled_inspector_line(shown: InfoRow, described: &Described, parts: &InspectorParts) -> El {
+    labelled_line(shown, value_of(shown, described), Look::Inspector, parts).key(shown.key())
 }
 
-fn labelled_line(shown: InfoRow, value: RowValue, look: Look, state: &State) -> El {
-    info_row(shown.name(), value_el(value, look, state))
+fn labelled_line(shown: InfoRow, value: RowValue, look: Look, parts: &InspectorParts) -> El {
+    info_row(shown.name(), value_el(value, look, parts))
 }
 
 fn value_of<'described>(shown: InfoRow, described: &'described Described) -> RowValue<'described> {
@@ -147,19 +150,18 @@ fn value_of<'described>(shown: InfoRow, described: &'described Described) -> Row
     }
 }
 
-fn value_el(value: RowValue, look: Look, state: &State) -> El {
+fn value_el(value: RowValue, look: Look, parts: &InspectorParts) -> El {
     let struck = look == Look::Preview { struck: true };
     match value {
         RowValue::Text(shown) => value_line(shown, struck).truncate(),
-        RowValue::FileName(name) => cut_name(
+        RowValue::FileName(name) => cut_to(
             value_line(name, struck).key("inspector-file-name"),
-            NameKind::File,
-            state,
+            parts.file_name_truncation,
         ),
         RowValue::Differs => differs_text(struck),
         RowValue::Marks(marks) => {
             let hovered = match look {
-                Look::Inspector => state.inspector.hovered_star(),
+                Look::Inspector => parts.inspector.hovered_star(),
                 Look::Preview { .. } => None,
             };
             let line = strike_line().w(marks_width());
@@ -202,34 +204,40 @@ fn strike_line() -> El {
     el().h(size::HAIRLINE).fill(colors().muted)
 }
 
-fn selection_described(state: &State) -> Described<'_> {
-    let records: Vec<&ImageRecord> = state
+fn selection_described<'a>(parts: &InspectorParts<'a>) -> Described<'a> {
+    let records: Vec<&'a ImageRecord> = parts
         .browsing
         .action_targets()
         .into_iter()
-        .filter_map(|index| state.photos.record(index))
+        .filter_map(|index| parts.photos.record(index))
         .collect();
-    let histogram = match state.browsing.has_several_selected() {
+    let histogram = match parts.browsing.has_several_selected() {
         true => None,
-        false => (state.current_photo()).and_then(|photo| state.histogram_of(photo)),
+        false => {
+            let photo = parts
+                .photos
+                .record(parts.browsing.cursor())
+                .map(|record| record.id);
+            photo.and_then(|photo| parts.histograms.of_photo(photo))
+        }
     };
-    described(state, records, histogram)
+    described(parts.photos, records, histogram)
 }
 
-fn cursor_described(state: &State) -> Option<Described<'_>> {
-    let record = state.photos.record(state.browsing.cursor())?;
-    let histogram = state.histogram_of(record.id);
-    Some(described(state, vec![record], histogram))
+fn cursor_described<'a>(parts: &InspectorParts<'a>) -> Option<Described<'a>> {
+    let record = parts.photos.record(parts.browsing.cursor())?;
+    let histogram = parts.histograms.of_photo(record.id);
+    Some(described(parts.photos, vec![record], histogram))
 }
 
 fn described<'state>(
-    state: &'state State,
+    photos: &'state Photos,
     records: Vec<&'state ImageRecord>,
     histogram: Option<&'state Histogram>,
 ) -> Described<'state> {
     let infos = (records.iter())
         .map(|record| {
-            (state.photos.shooting_info_of(record.id))
+            (photos.shooting_info_of(record.id))
                 .cloned()
                 .unwrap_or_default()
         })
@@ -242,11 +250,10 @@ fn described<'state>(
     }
 }
 
-fn voice_memo_row(state: &State) -> Option<El> {
-    let memo = state
-        .voice_memo_of_focused_photo()
-        .filter(|_| !state.browsing.has_several_selected())?;
-    let (glyph, label) = match state.voice_memos.is_playing(&memo) {
+fn voice_memo_row(parts: &InspectorParts) -> Option<El> {
+    let memo = voice_memo_of_focused_photo(parts.photos, parts.browsing)
+        .filter(|_| !parts.browsing.has_several_selected())?;
+    let (glyph, label) = match parts.voice_memos.is_playing(&memo) {
         true => (&icons::STOP, "Stop voice memo"),
         false => (&PLAY, "Play voice memo"),
     };
@@ -263,12 +270,12 @@ fn voice_memo_row(state: &State) -> Option<El> {
     Some(info_row("Memo", controls))
 }
 
-pub(super) fn selection_count(state: &State) -> El {
+pub(super) fn selection_count(parts: &InspectorParts) -> El {
     let count = format!(
         "{} selected",
-        grouped_thousands(state.browsing.selection().len())
+        grouped_thousands(parts.browsing.selection().len())
     );
-    let file_row = (state.shows_info_row(InfoRow::File))
+    let file_row = (parts.hidden_info_rows.shows(InfoRow::File))
         .then(|| info_row(InfoRow::File.name(), value_text(count)).key(InfoRow::File.key()));
     col().key("info").w_full().children(file_row)
 }
