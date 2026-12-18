@@ -410,7 +410,7 @@ impl State {
             ..SettingsWindow::default()
         };
         self.close_every_dialog();
-        self.forget_the_closed_trust_review();
+        self.uploads_ui.forget_the_closed_trust_review();
         self.overlay = Overlay::Settings(Box::new(window));
         self.refresh_the_switcher_preview();
     }
@@ -469,10 +469,6 @@ impl State {
         if let Some(dialog) = self.upload_dialog_mut() {
             dialog.destination_open = false;
         }
-    }
-
-    pub(crate) fn toggle_uploads_panel(&mut self) {
-        self.uploads_panel_open = !self.uploads_panel_open;
     }
 
     pub(crate) fn open_export_dialog(&mut self) -> bool {
@@ -556,7 +552,7 @@ impl State {
 
     fn keep_what_outlives(&mut self, closed: Overlay) {
         match closed {
-            Overlay::Settings(window) => self.remember_a_closed_trust_review(&window),
+            Overlay::Settings(window) => self.uploads_ui.remember_a_closed_trust_review(&window),
             Overlay::TemplateEditor(editor) => self
                 .metadata_tools
                 .set_aside_an_unsaved_template_edit(editor),

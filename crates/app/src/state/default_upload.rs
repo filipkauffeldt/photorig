@@ -44,7 +44,7 @@ impl State {
     }
 
     fn default_preset(&self) -> Option<&DestinationPreset> {
-        let presets = &self.upload_presets;
+        let presets = self.uploads_ui.presets();
         let marked_default = presets
             .presets
             .iter()

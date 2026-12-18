@@ -929,8 +929,8 @@ fn agency_preset(
     }
 }
 
-fn sample_upload_presets(state: &mut State) {
-    state.upload_presets.presets = vec![
+fn sample_destination_presets(second_host: &str) -> Vec<DestinationPreset> {
+    let mut presets = vec![
         agency_preset(
             "ImageFrank",
             Protocol::Ftp,
@@ -938,15 +938,16 @@ fn sample_upload_presets(state: &mut State) {
             false,
             true,
         ),
-        agency_preset(
-            "Reuters",
-            Protocol::Sftp,
-            "sftp.reuters.example",
-            true,
-            false,
-        ),
+        agency_preset("Reuters", Protocol::Sftp, second_host, true, false),
     ];
-    state.upload_presets.presets[0].default_destination = true;
+    presets[0].default_destination = true;
+    presets
+}
+
+fn sample_upload_presets(state: &mut State) {
+    state
+        .uploads_ui
+        .stage_presets(sample_destination_presets("sftp.reuters.example"));
 }
 
 fn show_upload_settings(state: &mut State) {
@@ -959,8 +960,9 @@ fn show_upload_settings(state: &mut State) {
 const SCENE_HOST_KEY_FINGERPRINT: &str = "SHA256:k3Qv9TfA2mXcLp0eHs7WbN4ryG1uZq8dEj5oVt6i";
 
 fn edit_the_sftp_destination_of_a_desk(state: &mut State) {
-    sample_upload_presets(state);
-    state.upload_presets.presets[1].host = "ftp.example-desk.com".into();
+    state
+        .uploads_ui
+        .stage_presets(sample_destination_presets("ftp.example-desk.com"));
     state.open_settings(SettingsTab::Upload);
     state.start_editing_preset(1);
 }
@@ -1069,7 +1071,7 @@ fn show_uploads_mid_send(state: &mut State) {
         let photo = state.photos.records()[image].path.clone();
         state.uploads.set_mark(photo, mark);
     }
-    state.uploads_panel_open = true;
+    state.uploads_ui.stage_panel_open(true);
 }
 
 fn show_uploads_after_a_restart(state: &mut State) {
@@ -1098,7 +1100,7 @@ fn show_uploads_after_a_restart(state: &mut State) {
         let photo = state.photos.records()[image].path.clone();
         state.uploads.set_mark(photo, mark);
     }
-    state.uploads_panel_open = true;
+    state.uploads_ui.stage_panel_open(true);
 }
 
 fn show_photos_sent_twice_and_failed(state: &mut State) {

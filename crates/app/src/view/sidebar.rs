@@ -88,12 +88,12 @@ fn uploads_row(state: &State) -> El {
         .key("nav-uploads")
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.toggle_uploads_panel();
+            state.uploads_ui.toggle_panel();
         });
     let entry = col()
         .w_full()
         .gap(space::XXS)
-        .child(highlighted(uploads, state.uploads_panel_open));
+        .child(highlighted(uploads, state.uploads_ui.panel_is_open()));
     let entry = match sending_fraction(state) {
         Some(fraction) => entry.child(
             row()

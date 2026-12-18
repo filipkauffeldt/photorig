@@ -17,7 +17,8 @@ impl State {
         self.metadata_tools
             .check_invariants(self.template_editor().is_some());
         self.check_the_stack_holds_at_most_one_settings_window();
-        self.check_no_closed_trust_review_is_remembered_while_settings_is_open();
+        self.uploads_ui
+            .check_invariants(self.settings_window().is_some());
     }
 
     fn check_the_stack_beneath_holds_real_dialogs(&self) {
@@ -60,16 +61,6 @@ impl State {
         );
     }
 
-    fn check_no_closed_trust_review_is_remembered_while_settings_is_open(&self) {
-        if self.settings_window().is_none() {
-            return;
-        }
-        debug_assert!(
-            !self.remembers_a_closed_trust_review(),
-            "an open settings window holds the only trust review"
-        );
-    }
-
     fn count_open_dialogs(&self, is_counted: fn(&Overlay) -> bool) -> usize {
         std::iter::once(&self.overlay)
             .chain(&self.beneath)
@@ -81,8 +72,8 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::SettingsTab;
     use crate::state::tests::five_column_state;
-    use crate::state::{ConnectionTest, SettingsTab};
 
     #[test]
     fn check_invariants_accepts_a_freshly_built_state() {
@@ -137,21 +128,6 @@ mod tests {
         let mut state = five_column_state(3);
         state.open_settings(SettingsTab::General);
         state.beneath.push(Overlay::Settings(Box::default()));
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "an open settings window holds the only trust review")]
-    fn check_invariants_rejects_a_closed_review_kept_while_settings_is_open() {
-        let mut state = five_column_state(3);
-        state.open_settings(SettingsTab::Upload);
-        state.start_new_preset();
-        let draft = state.preset_draft_mut().unwrap();
-        draft.original_name = Some("agency".to_owned());
-        draft.test = ConnectionTest::Running;
-        state.close_every_dialog();
-        state.overlay = Overlay::Settings(Box::default());
 
         state.check_invariants();
     }

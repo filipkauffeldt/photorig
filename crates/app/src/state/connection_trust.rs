@@ -1,13 +1,7 @@
 use photorig_transfer::{TransferError, known_hosts};
 
 use super::{ConnectionTest, PresetDraft, SettingsTab, SettingsWindow, State};
-use crate::upload::connection_test::{TestOutcome, TrustAction};
-
-pub(super) struct ClosedTrustReview {
-    destination: String,
-    tested_as: String,
-    untrusted: bool,
-}
+use crate::upload::connection_test::TrustAction;
 
 impl State {
     pub(crate) fn trust_the_shown_identity(&mut self) {
@@ -47,7 +41,8 @@ impl State {
 
     pub(crate) fn review_untrusted_destination(&mut self, destination_name: &str) {
         let Some(position) = self
-            .upload_presets
+            .uploads_ui
+            .presets()
             .presets
             .iter()
             .position(|preset| preset.name == destination_name)
@@ -70,48 +65,9 @@ impl State {
             })
         });
         let in_a_closed_window = self
-            .closed_trust_review
-            .as_ref()
-            .is_some_and(|review| review.destination == destination_name && review.untrusted);
+            .uploads_ui
+            .remembers_an_untrusted_review_of(destination_name);
         in_the_open_window || in_a_closed_window
-    }
-
-    pub(super) fn remember_a_closed_trust_review(&mut self, window: &SettingsWindow) {
-        let Some(draft) = reviewed_draft(window) else {
-            return;
-        };
-        let untrusted = matches!(draft.test, ConnectionTest::Untrusted(_));
-        let still_testing = draft.test == ConnectionTest::Running;
-        let Some(destination) = draft.original_name.clone() else {
-            return;
-        };
-        if untrusted || still_testing {
-            self.closed_trust_review = Some(ClosedTrustReview {
-                destination,
-                tested_as: draft.name.text.trim().to_owned(),
-                untrusted,
-            });
-        }
-    }
-
-    pub(super) fn note_the_test_of_a_closed_review(
-        &mut self,
-        preset_name: &str,
-        outcome: &TestOutcome,
-    ) {
-        if let Some(review) = &mut self.closed_trust_review
-            && review.tested_as == preset_name
-        {
-            review.untrusted = matches!(outcome, TestOutcome::Untrusted(_));
-        }
-    }
-
-    pub(super) fn remembers_a_closed_trust_review(&self) -> bool {
-        self.closed_trust_review.is_some()
-    }
-
-    pub(super) fn forget_the_closed_trust_review(&mut self) {
-        self.closed_trust_review = None;
     }
 
     fn pin_certificate(&mut self, fingerprint: String) {
@@ -126,25 +82,24 @@ impl State {
         let Some(draft) = self.preset_draft() else {
             return;
         };
-        let Some(saved) = draft
-            .original_name
-            .as_deref()
-            .and_then(|name| self.upload_presets.find(name))
-            .filter(|saved| saved.host == draft.pinned_host || draft.pinned_certificate.is_none())
-        else {
+        let Some(saved_name) = draft.original_name.clone() else {
             return;
         };
-        let repinned = photorig_transfer::DestinationPreset {
-            pinned_certificate: draft.pinned_certificate.clone(),
-            ..saved.clone()
-        };
-        self.upload_presets.upsert(repinned);
-        if let Err(error) = self.config.save_upload_presets(&self.upload_presets) {
+        let pinned_host = draft.pinned_host.clone();
+        let pinned_certificate = draft.pinned_certificate.clone();
+        if !self.uploads_ui.repin_saved_preset(
+            &saved_name,
+            &pinned_host,
+            pinned_certificate.as_deref(),
+        ) {
+            return;
+        }
+        if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
             self.report_problem("Upload presets not saved", &error);
         }
     }
 }
 
-fn reviewed_draft(window: &SettingsWindow) -> Option<&PresetDraft> {
+pub(super) fn reviewed_draft(window: &SettingsWindow) -> Option<&PresetDraft> {
     window.upload.editing.then_some(&window.upload.draft)
 }
