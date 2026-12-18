@@ -1,5 +1,5 @@
 use super::State;
-use super::folder::ALL_FOLDERS;
+use super::folder_list::ALL_FOLDERS;
 use crate::library;
 use crate::settings::NameKind;
 

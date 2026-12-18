@@ -1,48 +1,89 @@
+mod counts;
+mod invariants;
+mod list;
+mod memory;
+mod nesting;
+mod opening;
+mod presence;
+mod readings;
+mod saved_views;
+mod switcher;
+
+use list::SidebarRowReveal;
+pub(crate) use list::{
+    ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderRow, Reach, describe_folder,
+    folder_click_at, folder_row_key, names_of, reach_notice, reach_of,
+};
+use memory::FolderMemory;
+pub(crate) use memory::RememberedView;
+pub(crate) use nesting::{Crumb, folder_with_those_nested_under_it};
+use presence::FolderPresenceChecks;
+pub(crate) use readings::KnownReadings;
+use saved_views::SavingSchedule;
+use switcher::FolderSwitcher;
+pub(crate) use switcher::{
+    FOLDER_SWITCHER, SwitcherCard, SwitcherStep, switcher_card_key, switcher_card_removal_key,
+};
+
 use std::path::PathBuf;
+
+use rune::Waker;
 
 use crate::folder_identity::ViewedFolders;
 use crate::loader::FolderCovers;
 
-use super::FolderRow;
-use super::folder::SidebarRowReveal;
-use super::folder_counts::FolderCounts;
-use super::folder_memory::FolderMemory;
-use super::folder_opening::FolderOpening;
-use super::folder_switcher::FolderSwitcher;
-use super::missing_folders::FolderPresenceChecks;
-use super::saved_folder_views::SavingSchedule;
-use super::session_readings::SessionReadings;
+use counts::FolderCounts;
+use opening::FolderOpening;
+use readings::SessionReadings;
 
 pub(crate) struct FolderList {
-    pub(crate) recent_folders: Vec<FolderRow>,
-    pub(crate) folder_anchor: Option<PathBuf>,
-    pub(crate) view_waiting_for_its_drive: Option<ViewedFolders>,
-    pub(crate) folder_presence: FolderPresenceChecks,
-    pub(crate) folder_switcher: FolderSwitcher,
-    pub(crate) folder_opening: FolderOpening,
-    pub(crate) folder_counts: FolderCounts,
-    pub(super) open_folder_row_reveal: SidebarRowReveal,
-    pub(crate) folder_covers: FolderCovers,
-    pub(super) folder_memory: FolderMemory,
-    pub(super) saving_folder_views: SavingSchedule,
-    pub(super) session_readings: SessionReadings,
+    folders: Vec<FolderRow>,
+    anchor: Option<PathBuf>,
+    view_waiting_for_its_drive: Option<ViewedFolders>,
+    presence: FolderPresenceChecks,
+    switcher: FolderSwitcher,
+    opening: FolderOpening,
+    counts: FolderCounts,
+    open_folder_row_reveal: SidebarRowReveal,
+    covers: FolderCovers,
+    memory: FolderMemory,
+    saving_views: SavingSchedule,
+    session_readings: SessionReadings,
 }
 
 impl FolderList {
     pub(super) fn new() -> Self {
         Self {
-            recent_folders: Vec::new(),
-            folder_anchor: None,
+            folders: Vec::new(),
+            anchor: None,
             view_waiting_for_its_drive: None,
-            folder_presence: FolderPresenceChecks::default(),
-            folder_switcher: FolderSwitcher::default(),
-            folder_opening: FolderOpening::default(),
-            folder_counts: FolderCounts::default(),
+            presence: FolderPresenceChecks::default(),
+            switcher: FolderSwitcher::default(),
+            opening: FolderOpening::default(),
+            counts: FolderCounts::default(),
             open_folder_row_reveal: SidebarRowReveal::Done,
-            folder_covers: FolderCovers::default(),
-            folder_memory: FolderMemory::default(),
-            saving_folder_views: SavingSchedule::default(),
+            covers: FolderCovers::default(),
+            memory: FolderMemory::default(),
+            saving_views: SavingSchedule::default(),
             session_readings: SessionReadings::default(),
         }
+    }
+}
+
+impl FolderList {
+    pub(crate) fn wake_through(&self, waker: Waker) {
+        self.opening.wake_through(waker.clone());
+        self.counts.wake_through(waker.clone());
+        self.presence.wake_through(waker);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_folder_counts(&self) {
+        self.counts.hold();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_folder_counts(&self) {
+        self.counts.release();
     }
 }

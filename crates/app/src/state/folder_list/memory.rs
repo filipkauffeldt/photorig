@@ -2,38 +2,39 @@ use std::path::PathBuf;
 
 use rune::Tx;
 
-use super::grid::PlaceInGrid;
-use super::{Filter, Photos, Selection, State};
+use super::super::grid::PlaceInGrid;
+use super::super::{Filter, Photos, Selection, State};
+use super::FolderList;
 use crate::folder_identity::ViewedFolders;
 
-pub(super) const KEPT_FOLDER_VIEWS: usize = 200;
+pub(in crate::state) const KEPT_FOLDER_VIEWS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct RememberedPlace {
-    pub(super) photo: PathBuf,
-    pub(super) screen_y: f32,
+pub(crate) struct RememberedPlace {
+    pub(in crate::state) photo: PathBuf,
+    pub(in crate::state) screen_y: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct RememberedView {
-    pub(super) folders: ViewedFolders,
-    pub(super) selected: Vec<PathBuf>,
-    pub(super) anchor: Option<PathBuf>,
-    pub(super) cursor: Option<PathBuf>,
-    pub(super) photos_in_order: Vec<PathBuf>,
-    pub(super) compare_panes: Vec<PathBuf>,
-    pub(super) filter: Filter,
-    pub(super) search_is_open: bool,
-    pub(super) place: Option<RememberedPlace>,
+pub(crate) struct RememberedView {
+    pub(in crate::state) folders: ViewedFolders,
+    pub(in crate::state) selected: Vec<PathBuf>,
+    pub(in crate::state) anchor: Option<PathBuf>,
+    pub(in crate::state) cursor: Option<PathBuf>,
+    pub(in crate::state) photos_in_order: Vec<PathBuf>,
+    pub(in crate::state) compare_panes: Vec<PathBuf>,
+    pub(in crate::state) filter: Filter,
+    pub(in crate::state) search_is_open: bool,
+    pub(in crate::state) place: Option<RememberedPlace>,
 }
 
 #[derive(Default)]
-pub(super) struct FolderMemory {
+pub(in crate::state) struct FolderMemory {
     views: Vec<RememberedView>,
 }
 
 impl FolderMemory {
-    pub(super) fn restored(views: Vec<RememberedView>) -> Self {
+    pub(in crate::state) fn restored(views: Vec<RememberedView>) -> Self {
         let mut memory = Self::default();
         for view in views {
             memory.keep(view);
@@ -41,19 +42,40 @@ impl FolderMemory {
         memory
     }
 
-    pub(super) fn views_least_recently_used_first(&self) -> &[RememberedView] {
+    pub(in crate::state) fn views_least_recently_used_first(&self) -> &[RememberedView] {
         &self.views
     }
 
-    pub(super) fn keep(&mut self, view: RememberedView) {
+    pub(in crate::state) fn keep(&mut self, view: RememberedView) {
         self.views.retain(|known| known.folders != view.folders);
         self.views.push(view);
         let excess = self.views.len().saturating_sub(KEPT_FOLDER_VIEWS);
         self.views.drain(..excess);
     }
 
-    pub(super) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
+    pub(in crate::state) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
         self.views.iter().find(|view| view.folders == *folders)
+    }
+}
+
+impl FolderList {
+    pub(in crate::state) fn remembered_view_of(
+        &self,
+        folders: &ViewedFolders,
+    ) -> Option<&RememberedView> {
+        self.memory.view_of(folders)
+    }
+
+    pub(in crate::state) fn remember_view(&mut self, view: RememberedView) {
+        self.memory.keep(view);
+    }
+
+    pub(in crate::state) fn views_least_recently_used_first(&self) -> &[RememberedView] {
+        self.memory.views_least_recently_used_first()
+    }
+
+    pub(in crate::state) fn restore_the_folder_views(&mut self, views: Vec<RememberedView>) {
+        self.memory = FolderMemory::restored(views);
     }
 }
 
@@ -64,20 +86,20 @@ struct RestoredIndices {
 }
 
 impl State {
-    pub(super) fn remember_view_of_the_open_folder(&mut self) {
+    pub(in crate::state) fn remember_view_of_the_open_folder(&mut self) {
         let Some(view) = self.view_worth_remembering() else {
             return;
         };
-        self.keep_in_memory(view);
+        self.folder_list.remember_view(view);
     }
 
-    pub(super) fn remember_changes_to_the_open_folder_view(&mut self) -> bool {
+    pub(in crate::state) fn remember_changes_to_the_open_folder_view(&mut self) -> bool {
         let Some(view) = self.view_worth_remembering() else {
             return false;
         };
-        let is_news = self.folder_list.folder_memory.view_of(&view.folders) != Some(&view);
+        let is_news = self.folder_list.remembered_view_of(&view.folders) != Some(&view);
         if is_news {
-            self.keep_in_memory(view);
+            self.folder_list.remember_view(view);
         }
         is_news
     }
@@ -87,23 +109,20 @@ impl State {
         Some(self.view_of_the_open_folder(folders))
     }
 
-    pub(super) fn listed_open_folders(&self) -> Option<ViewedFolders> {
+    pub(in crate::state) fn listed_open_folders(&self) -> Option<ViewedFolders> {
         let folders = self.folder.viewed()?;
         self.settings.can_show(&folders).then_some(folders)
     }
 
-    fn keep_in_memory(&mut self, view: RememberedView) {
-        self.folder_list.folder_memory.keep(view);
-    }
-
-    pub(super) fn carry_the_view_over_to(&mut self, folders: &ViewedFolders) {
-        if self.folder_list.folder_memory.view_of(folders).is_some() {
+    pub(in crate::state) fn carry_the_view_over_to(&mut self, folders: &ViewedFolders) {
+        if self.folder_list.remembered_view_of(folders).is_some() {
             return;
         }
-        self.keep_in_memory(self.view_as_shown(folders.clone()));
+        let view = self.view_as_shown(folders.clone());
+        self.folder_list.remember_view(view);
     }
 
-    pub(super) fn restore_view_of_the_open_folder(&mut self, transaction: &mut Tx) {
+    pub(in crate::state) fn restore_view_of_the_open_folder(&mut self, transaction: &mut Tx) {
         let remembered = self.remembered_view_of_the_open_folder();
         self.browsing.wait_to_restore(remembered);
         self.apply_pending_view_once_loaded(transaction);
@@ -132,7 +151,7 @@ impl State {
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {
         let folders = self.folder.viewed()?;
-        self.folder_list.folder_memory.view_of(&folders).cloned()
+        self.folder_list.remembered_view_of(&folders).cloned()
     }
 
     fn view_of_the_open_folder(&self, folders: ViewedFolders) -> RememberedView {

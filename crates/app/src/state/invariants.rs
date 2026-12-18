@@ -8,7 +8,8 @@ impl State {
         self.browsing.check_invariants(self.photos.image_count());
         self.photos
             .check_invariants(self.settings.saved_filters.len());
-        self.check_the_folder_switcher_points_at_one_of_its_cards();
+        self.folder_list
+            .check_invariants(matches!(self.overlay, Overlay::FolderSwitcher));
         self.check_the_stack_beneath_holds_real_dialogs();
         self.check_the_stack_beneath_is_empty_when_no_dialog_is_open();
         self.check_the_stack_holds_at_most_one_upload_dialog();
@@ -17,21 +18,6 @@ impl State {
             .check_invariants(self.template_editor().is_some());
         self.check_the_stack_holds_at_most_one_settings_window();
         self.check_no_closed_trust_review_is_remembered_while_settings_is_open();
-    }
-
-    fn check_the_folder_switcher_points_at_one_of_its_cards(&self) {
-        if !matches!(self.overlay, Overlay::FolderSwitcher) {
-            return;
-        }
-        debug_assert!(
-            !self.folder_list.folder_switcher.cards.is_empty(),
-            "the folder switcher always offers at least one view"
-        );
-        debug_assert!(
-            self.folder_list.folder_switcher.selected
-                < self.folder_list.folder_switcher.cards.len(),
-            "the folder switcher highlights one of its cards"
-        );
     }
 
     fn check_the_stack_beneath_holds_real_dialogs(&self) {
@@ -94,39 +80,13 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use rune::Tx;
-
     use super::*;
     use crate::state::tests::five_column_state;
-    use crate::state::{ConnectionTest, SettingsTab, SwitcherStep};
+    use crate::state::{ConnectionTest, SettingsTab};
 
     #[test]
     fn check_invariants_accepts_a_freshly_built_state() {
         let state = five_column_state(3);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the folder switcher always offers at least one view")]
-    fn check_invariants_rejects_an_open_folder_switcher_without_any_card() {
-        let mut state = five_column_state(3);
-        state.overlay = Overlay::FolderSwitcher;
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "the folder switcher highlights one of its cards")]
-    fn check_invariants_rejects_a_folder_switcher_highlight_beyond_its_cards() {
-        let first = tempfile::tempdir().unwrap();
-        let second = tempfile::tempdir().unwrap();
-        let mut state = five_column_state(1);
-        state.view_only(first.path(), &mut Tx::default());
-        state.view_only(second.path(), &mut Tx::default());
-        state.open_folder_switcher(SwitcherStep::Forward, &mut Tx::default());
-        state.folder_list.folder_switcher.selected =
-            state.folder_list.folder_switcher.cards.len() + 1;
 
         state.check_invariants();
     }

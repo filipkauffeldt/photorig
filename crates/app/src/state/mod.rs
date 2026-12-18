@@ -20,12 +20,7 @@ mod file_commands;
 mod filter;
 mod find_replace;
 mod folder;
-mod folder_counts;
 mod folder_list;
-mod folder_memory;
-mod folder_nesting;
-mod folder_opening;
-mod folder_switcher;
 use folder_list::FolderList;
 mod full_screen;
 mod grid;
@@ -43,7 +38,6 @@ mod marking;
 mod metadata_commands;
 mod metadata_sources;
 mod metadata_tools;
-mod missing_folders;
 mod mouse_buttons;
 mod name_samples;
 mod overlay;
@@ -57,12 +51,10 @@ mod resize_choice;
 mod rotation;
 mod running_scans;
 mod saved_filters;
-mod saved_folder_views;
 mod search;
 mod selection;
 mod send_option_choices;
 mod send_options_draft;
-mod session_readings;
 mod settings_keys;
 mod subfolder_scan;
 mod template_editor;
@@ -111,12 +103,10 @@ use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
-pub(crate) use folder::{
-    ALL_FOLDERS_ROW, FOLDER_LIST, Folder, FolderRow, Reach, canonical, folder_row_key, reach_of,
-};
-pub(crate) use folder_nesting::{Crumb, Nesting};
-pub(crate) use folder_switcher::{
-    FOLDER_SWITCHER, SwitcherCard, SwitcherStep, switcher_card_key, switcher_card_removal_key,
+pub(crate) use folder::{Folder, canonical};
+pub(crate) use folder_list::{
+    ALL_FOLDERS_ROW, Crumb, FOLDER_LIST, FOLDER_SWITCHER, FolderRow, Reach, SwitcherCard,
+    SwitcherStep, folder_row_key, reach_of, switcher_card_key, switcher_card_removal_key,
 };
 pub(crate) use grid::{GridLayout, PointerPosition, grid_line_key};
 pub(crate) use grid_lines::{GridLine, GridLines};

@@ -1,7 +1,8 @@
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
-use super::{FolderRow, State};
+use super::super::State;
+use super::FolderRow;
 use crate::folder_identity::NamesFromTheRoot;
 
 const SEPARATOR: &str = " / ";
@@ -71,20 +72,20 @@ impl FolderRow {
 impl State {
     pub(crate) fn nested_name_of_the_open_folder(&self) -> Option<String> {
         let path = self.folder.path.as_deref()?;
-        let open = with_their_names(&self.folder_list.recent_folders);
+        let open = with_their_names(self.folder_list.rows());
         let nesting = nesting_below(&open_ancestors(&NamesFromTheRoot::of(path), &open))?;
         Some(nesting.name_with_parent(&self.folder.name))
     }
 
     pub(crate) fn folders_above_the_open_folder(&self) -> Vec<Crumb> {
         match self.folder.path.as_deref() {
-            Some(path) => crumbs_above(path, &self.folder_list.recent_folders),
+            Some(path) => crumbs_above(path, self.folder_list.rows()),
             None => Vec::new(),
         }
     }
 }
 
-pub(super) fn folder_with_those_nested_under_it(
+pub(crate) fn folder_with_those_nested_under_it(
     listed: &[FolderRow],
     position: usize,
 ) -> &[FolderRow] {
@@ -98,7 +99,7 @@ pub(super) fn folder_with_those_nested_under_it(
     &listed[position..=position + nested]
 }
 
-pub(super) fn nested_under_open_ancestors(listed: Vec<FolderRow>) -> Vec<FolderRow> {
+pub(crate) fn nested_under_open_ancestors(listed: Vec<FolderRow>) -> Vec<FolderRow> {
     let open = with_their_names(&listed);
     let mut placed: Vec<(Vec<usize>, FolderRow)> = open
         .iter()

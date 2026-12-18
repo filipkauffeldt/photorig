@@ -74,7 +74,7 @@ impl State {
             window_size: self.window_size,
             display_scale: self.display_scale,
             open_folder: self.open_folder_for_diagnostics(),
-            folders_in_list: self.folder_list.recent_folders.len(),
+            folders_in_list: self.folder_list.listed_folder_count(),
             running_ingests: self
                 .ingest
                 .runs

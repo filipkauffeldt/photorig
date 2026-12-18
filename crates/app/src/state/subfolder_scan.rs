@@ -3,7 +3,7 @@ use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 
 use super::FolderRow;
-use super::folder::describe_folder;
+use super::folder_list::describe_folder;
 use crate::library;
 
 pub(crate) fn folders_with_photos_below(

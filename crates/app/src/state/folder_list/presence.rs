@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use rune::Tx;
 
-use super::{Reach, State, reach_of};
+use super::super::{Reach, State, reach_of};
+use super::FolderList;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
 use crate::inbox::Inbox;
 
@@ -29,32 +30,99 @@ impl FolderPresenceChecks {
     }
 }
 
-impl State {
-    pub(crate) fn check_folder_presence_when_due(&mut self, now: f64, transaction: &mut Tx) {
-        let watched = self.folders_to_watch();
+impl FolderList {
+    pub(in crate::state) fn check_presence_when_due(
+        &mut self,
+        watched: Vec<PathBuf>,
+        now: f64,
+        transaction: &mut Tx,
+    ) {
         if watched.is_empty() {
-            self.folder_list.folder_presence.next_at = None;
+            self.presence.next_at = None;
             return;
         }
-        let due_at =
-            *(self.folder_list.folder_presence.next_at).get_or_insert(now + SECONDS_BETWEEN_CHECKS);
+        let due_at = *(self.presence.next_at).get_or_insert(now + SECONDS_BETWEEN_CHECKS);
         if now < due_at {
             self.wake_when_a_check_is_due(due_at - now, transaction);
             return;
         }
-        self.folder_list.folder_presence.next_at = Some(now + SECONDS_BETWEEN_CHECKS);
-        self.folder_list.folder_presence.wake_is_pending = false;
+        self.presence.next_at = Some(now + SECONDS_BETWEEN_CHECKS);
+        self.presence.wake_is_pending = false;
         self.start_checking_off_the_ui_thread(watched);
         self.wake_when_a_check_is_due(SECONDS_BETWEEN_CHECKS, transaction);
     }
 
-    pub(crate) fn apply_folder_presence_reports(&mut self, transaction: &mut Tx) -> bool {
-        let reports = self.folder_list.folder_presence.inbox.take();
+    pub(crate) fn apply_folder_presence_reports(&mut self) -> bool {
+        let reports = self.presence.inbox.take();
         let mut came_or_went = false;
         for report in reports {
-            self.folder_list.folder_presence.is_checking = false;
+            self.presence.is_checking = false;
             came_or_went |= self.differs_from_the_list(&report);
         }
+        came_or_went
+    }
+
+    pub(in crate::state) fn listed_folders_changed_reach(&self) -> bool {
+        (self.folders.iter()).any(|row| row.reach != reach_of(&row.path))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn folder_presence_checks(&self) -> usize {
+        self.presence.checks_made
+    }
+
+    fn start_checking_off_the_ui_thread(&mut self, watched: Vec<PathBuf>) {
+        if self.presence.is_checking {
+            return;
+        }
+        let post = self.presence.inbox.post();
+        let spawned = std::thread::Builder::new()
+            .name("folder-presence".into())
+            .spawn(move || post.send(presence_of(watched)));
+        match spawned {
+            Ok(_) => {
+                self.presence.is_checking = true;
+                self.presence.checks_made += 1;
+            }
+            Err(failure) => eprintln!("folder presence: {failure}"),
+        }
+    }
+
+    fn differs_from_the_list(&self, report: &[FolderPresence]) -> bool {
+        report.iter().any(|presence| {
+            let listed_reach = (self.folders.iter())
+                .find(|row| same_folder(&row.path, &presence.folder))
+                .map_or(Reach::Readable, |row| row.reach);
+            listed_reach != presence.reach
+        })
+    }
+
+    fn wake_when_a_check_is_due(&mut self, wait: f64, transaction: &mut Tx) {
+        if self.presence.wake_is_pending {
+            return;
+        }
+        self.presence.wake_is_pending = true;
+        transaction.wake_after(Duration::from_secs_f64(wait.max(0.0)));
+    }
+
+    pub(in crate::state) fn available_folders_of(&self, viewed: &ViewedFolders) -> FolderSet {
+        let available: Vec<PathBuf> = (self.rows_in(viewed).into_iter())
+            .filter(|row| !row.is_out_of_reach())
+            .map(|row| row.path)
+            .collect();
+        FolderSet::of(available)
+    }
+}
+
+impl State {
+    pub(crate) fn check_folder_presence_when_due(&mut self, now: f64, transaction: &mut Tx) {
+        let watched = self.folders_to_watch();
+        self.folder_list
+            .check_presence_when_due(watched, now, transaction);
+    }
+
+    pub(crate) fn apply_folder_presence_reports(&mut self, transaction: &mut Tx) -> bool {
+        let came_or_went = self.folder_list.apply_folder_presence_reports();
         if came_or_went {
             self.follow_the_folders_that_came_or_went(transaction);
         }
@@ -62,26 +130,20 @@ impl State {
     }
 
     pub(crate) fn check_the_listed_folders(&mut self, transaction: &mut Tx) {
-        let came_or_went =
-            (self.folder_list.recent_folders.iter()).any(|row| row.reach != reach_of(&row.path));
+        let came_or_went = self.folder_list.listed_folders_changed_reach();
         if came_or_went {
             self.follow_the_folders_that_came_or_went(transaction);
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn folder_presence_checks(&self) -> usize {
-        self.folder_list.folder_presence.checks_made
-    }
-
-    pub(super) fn fall_back_to_the_most_recent_available_view(
+    pub(in crate::state) fn fall_back_to_the_most_recent_available_view(
         &mut self,
         transaction: &mut Tx,
     ) -> bool {
         let shown = self.folder.viewed();
         let stand_in = (self.settings.views_most_recently_opened_first().into_iter())
             .filter(|viewed| Some(viewed) != shown.as_ref())
-            .find(|viewed| self.can_open(viewed));
+            .find(|viewed| self.folder_list.can_open(viewed));
         let Some(stand_in) = stand_in else {
             return false;
         };
@@ -90,44 +152,10 @@ impl State {
     }
 
     fn folders_to_watch(&self) -> Vec<PathBuf> {
-        let missing = (self.folder_list.recent_folders.iter())
+        let missing = (self.folder_list.rows().iter())
             .filter(|row| row.is_out_of_reach())
             .map(|row| row.path.clone());
         self.folder.members.iter().cloned().chain(missing).collect()
-    }
-
-    fn start_checking_off_the_ui_thread(&mut self, watched: Vec<PathBuf>) {
-        if self.folder_list.folder_presence.is_checking {
-            return;
-        }
-        let post = self.folder_list.folder_presence.inbox.post();
-        let spawned = std::thread::Builder::new()
-            .name("folder-presence".into())
-            .spawn(move || post.send(presence_of(watched)));
-        match spawned {
-            Ok(_) => {
-                self.folder_list.folder_presence.is_checking = true;
-                self.folder_list.folder_presence.checks_made += 1;
-            }
-            Err(failure) => eprintln!("folder presence: {failure}"),
-        }
-    }
-
-    fn differs_from_the_list(&self, report: &[FolderPresence]) -> bool {
-        report.iter().any(|presence| {
-            let listed_reach = (self.folder_list.recent_folders.iter())
-                .find(|row| same_folder(&row.path, &presence.folder))
-                .map_or(Reach::Readable, |row| row.reach);
-            listed_reach != presence.reach
-        })
-    }
-
-    fn wake_when_a_check_is_due(&mut self, wait: f64, transaction: &mut Tx) {
-        if self.folder_list.folder_presence.wake_is_pending {
-            return;
-        }
-        self.folder_list.folder_presence.wake_is_pending = true;
-        transaction.wake_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 
     fn follow_the_folders_that_came_or_went(&mut self, transaction: &mut Tx) {
@@ -138,10 +166,12 @@ impl State {
         let Some(shown) = self.folder.viewed() else {
             return;
         };
-        if FolderSet::of(self.folder.members.clone()) == self.available_folders_of(&shown) {
+        if FolderSet::of(self.folder.members.clone())
+            == self.folder_list.available_folders_of(&shown)
+        {
             return;
         }
-        if self.can_open(&shown) {
+        if self.folder_list.can_open(&shown) {
             self.show_view(&shown, transaction);
             return;
         }
@@ -151,23 +181,11 @@ impl State {
     }
 
     fn switch_to_the_view_waiting_for_its_drive(&mut self, transaction: &mut Tx) -> bool {
-        let Some(waiting) = self.folder_list.view_waiting_for_its_drive.clone() else {
+        let Some(waiting) = self.folder_list.take_the_waiting_view_if_it_can_open() else {
             return false;
         };
-        if !self.can_open(&waiting) {
-            return false;
-        }
-        self.folder_list.view_waiting_for_its_drive = None;
         self.show_view(&waiting, transaction);
         true
-    }
-
-    fn available_folders_of(&self, viewed: &ViewedFolders) -> FolderSet {
-        let available: Vec<PathBuf> = (self.rows_in(viewed).into_iter())
-            .filter(|row| !row.is_out_of_reach())
-            .map(|row| row.path)
-            .collect();
-        FolderSet::of(available)
     }
 
     fn show_without_changing_what_was_opened_last(

@@ -4,9 +4,9 @@ use std::time::SystemTime;
 
 use rune::{Tx, Waker};
 
+use super::folder_list::KnownReadings;
 use super::refresh::MarksAfterReread;
 use super::refresh::{RescannedPhoto, inspect};
-use super::session_readings::KnownReadings;
 use super::{Photos, State};
 use crate::error::AppError;
 use crate::inbox::Inbox;

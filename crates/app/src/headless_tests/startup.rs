@@ -44,7 +44,7 @@ fn a_first_start_shows_an_empty_library_without_sample_content() {
     let app = launch(Options::default());
 
     assert_shows_an_empty_library(&app);
-    assert!(app.state().folder_list.recent_folders.is_empty());
+    assert!(app.state().folder_list.rows().is_empty());
     assert!(!app.state().photos.shows_sample_content());
 }
 
@@ -96,7 +96,7 @@ fn a_start_whose_last_folder_is_gone_opens_the_one_still_there_and_keeps_both_li
         Some(crate::state::canonical(kept.path()))
     );
     assert!(app.state().toast.is_none());
-    assert_eq!(app.state().folder_list.recent_folders.len(), 2);
+    assert_eq!(app.state().folder_list.rows().len(), 2);
 }
 
 #[test]

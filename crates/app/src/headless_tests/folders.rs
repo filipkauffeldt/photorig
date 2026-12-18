@@ -144,7 +144,7 @@ fn canonical_of(folder: &TempDir) -> PathBuf {
 fn recent_folder_paths(app: &Harness) -> Vec<PathBuf> {
     app.state()
         .folder_list
-        .recent_folders
+        .rows()
         .iter()
         .map(|row| row.path.clone())
         .collect()
@@ -154,7 +154,7 @@ impl Harness {
     fn recent_folder_names(&self) -> Vec<String> {
         self.state()
             .folder_list
-            .recent_folders
+            .rows()
             .iter()
             .map(|row| row.name.clone())
             .collect()
@@ -259,7 +259,7 @@ fn closing_every_folder_shows_an_empty_library_with_an_open_folder_button() {
 
     assert!(app.state().library_is_empty());
     assert_eq!(app.state().photos.image_count(), 0);
-    assert!(app.state().folder_list.recent_folders.is_empty());
+    assert!(app.state().folder_list.rows().is_empty());
     assert!(app.shows("open-folder-empty"));
     assert!(!app.shows_text("No images"));
     assert!(app.saved_settings().contains("recent_folders = []"));
