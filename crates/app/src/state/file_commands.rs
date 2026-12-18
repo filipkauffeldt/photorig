@@ -5,18 +5,13 @@ use photorig_core::ImageRecord;
 use photorig_meta::expand_variables;
 use rune::{TextEdit, Tx};
 
+use super::file_history::FileUndoStep;
 use super::{DialogPlace, Overlay, Photos, RenameWindow, State, ViewMode};
 use crate::file_ops::{self, MovedFile, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::Loader;
-use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep, expansion_context};
+use crate::metadata::{OutsideStep, expansion_context};
 use crate::state::Selection;
-
-#[derive(Debug, Clone)]
-pub(crate) struct FileUndoStep {
-    pub(crate) moves: Vec<MovedFile>,
-    pub(crate) left_the_folder: bool,
-}
 
 const PREVIEWED_RENAMES: usize = 6;
 
@@ -265,7 +260,7 @@ impl State {
     }
 
     pub(crate) fn undo_latest_file_operation(&mut self, transaction: &mut Tx) -> bool {
-        let Some(step) = self.file_undo.pop() else {
+        let Some(step) = self.file_history.take_latest_file_undo() else {
             return false;
         };
         match file_ops::rename_back(&step.moves) {
@@ -281,7 +276,7 @@ impl State {
             }
             Err(failure) => {
                 self.notices.report_problem("Cannot undo", &failure);
-                self.file_undo.push(step);
+                self.file_history.restore_file_undo(step);
                 return false;
             }
         }
@@ -289,10 +284,7 @@ impl State {
     }
 
     fn remember_file_undo(&mut self, step: FileUndoStep) {
-        self.file_undo.push(step);
-        if self.file_undo.len() > KEPT_UNDO_STEPS {
-            self.file_undo.remove(0);
-        }
+        self.file_history.remember_file_undo(step);
         self.metadata.record_outside(OutsideStep::FileOperation);
     }
 
