@@ -54,6 +54,10 @@ files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbd
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
 
+[rune-devtools.clarify]
+license = "MIT"
+files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
+
 [rune-edit.clarify]
 license = "MIT"
 files = [{ path = "../../LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }]
