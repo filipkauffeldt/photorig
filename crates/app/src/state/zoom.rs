@@ -1,6 +1,8 @@
 use rune::{Drag, MagnifyEvent, Phase, Pixels, Tx, WheelEvent};
 
-use super::{Photos, State, ViewMode};
+use super::compare::compare_pane_size_in;
+use super::pane_details::zoomed_detail_of;
+use super::{Browsing, Loupe, Photos, PictureSources, State, ViewMode};
 use crate::detail_region::Region;
 use crate::zoom_geometry::{
     Spot, Viewport, fit_level, fitted_area, picture_origin, spot_after_pan, spot_keeping_anchor,
@@ -206,7 +208,7 @@ impl State {
     }
 
     pub(crate) fn zoomed_picture(&self, display_scale: f32) -> Option<ZoomedPicture> {
-        self.zoomed_frame(0, display_scale)
+        self.zoomed_pane_picture(0, display_scale)
     }
 
     pub(crate) fn zoomed_pane_picture(
@@ -214,36 +216,13 @@ impl State {
         position: usize,
         display_scale: f32,
     ) -> Option<ZoomedPicture> {
-        self.zoomed_frame(position, display_scale)
-    }
-
-    fn zoomed_frame(&self, position: usize, display_scale: f32) -> Option<ZoomedPicture> {
-        let level = self.browsing.zoomed_level()?;
-        let frame = self.zoom_frames(display_scale).into_iter().nth(position)?;
-        let spot = self.browsing.frame_spots().get(position).copied()?;
-        let size = scaled(frame.picture_at_actual_size?, level);
-        let image = self.loupe.images.get(&frame.index)?;
-        Some(ZoomedPicture {
-            origin: picture_origin(spot, size, frame.viewport),
-            size,
-            texture: image.textures.screen.clone(),
-            detail: self.zoomed_detail_of(frame.index),
-        })
-    }
-
-    pub(super) fn outgrows_the_screen_preview(
-        &self,
-        index: usize,
-        size: [f32; 2],
-        display_scale: f32,
-    ) -> bool {
-        let on_screen_long_edge = size[0].max(size[1]) * display_scale.max(1.0);
-        let screen_long_edge = self
-            .loupe
-            .images
-            .get(&index)
-            .map_or(0, |image| long_edge(&image.textures.screen));
-        on_screen_long_edge > screen_long_edge as f32
+        zoomed_frame(
+            &self.browsing,
+            self.picture_sources(),
+            self.window.stage_size(),
+            position,
+            display_scale,
+        )
     }
 
     fn zoom_by_key(&mut self, target: Option<f32>, display_scale: f32) {
@@ -322,27 +301,12 @@ impl State {
     }
 
     pub(super) fn zoom_frames(&self, display_scale: f32) -> Vec<ZoomFrame> {
-        let frame = |index: usize, viewport: Viewport| ZoomFrame {
-            index,
-            viewport,
-            picture_at_actual_size: self.picture_at_actual_size(index, display_scale),
-        };
-        match self.browsing.view_mode() {
-            ViewMode::Compare { .. } => {
-                let viewport = Viewport::pane(self.compare_pane_size());
-                self.browsing
-                    .compare_panes()
-                    .iter()
-                    .map(|&index| frame(index, viewport))
-                    .collect()
-            }
-            ViewMode::Grid | ViewMode::Single { .. } => {
-                vec![frame(
-                    self.browsing.cursor(),
-                    Viewport::stage(self.window.stage_size()),
-                )]
-            }
-        }
+        zoom_frames(
+            &self.browsing,
+            self.picture_sources(),
+            self.window.stage_size(),
+            display_scale,
+        )
     }
 
     fn open_each_frame_on_its_focus_point(&mut self) {
@@ -357,33 +321,110 @@ impl State {
             .find(|frame| frame.index == self.browsing.cursor())?;
         Some(fit_level(active.picture_at_actual_size?, active.viewport))
     }
+}
 
-    fn picture_at_actual_size(&self, index: usize, display_scale: f32) -> Option<[f32; 2]> {
-        let (width, height) = self.full_size_or_expected(index)?;
-        let points = |pixels: u32| pixels as f32 / display_scale.max(1.0);
-        match self.photos.turns_of(index).swaps_sides() {
-            true => Some([points(height), points(width)]),
-            false => Some([points(width), points(height)]),
+fn zoomed_frame(
+    browsing: &Browsing,
+    pictures: PictureSources,
+    stage_size: [f32; 2],
+    position: usize,
+    display_scale: f32,
+) -> Option<ZoomedPicture> {
+    let level = browsing.zoomed_level()?;
+    let frame = zoom_frames(browsing, pictures, stage_size, display_scale)
+        .into_iter()
+        .nth(position)?;
+    let spot = browsing.frame_spots().get(position).copied()?;
+    let size = scaled(frame.picture_at_actual_size?, level);
+    let image = pictures.loupe.images.get(&frame.index)?;
+    Some(ZoomedPicture {
+        origin: picture_origin(spot, size, frame.viewport),
+        size,
+        texture: image.textures.screen.clone(),
+        detail: zoomed_detail_of(pictures.photos, pictures.loupe, frame.index),
+    })
+}
+
+pub(super) fn zoom_frames(
+    browsing: &Browsing,
+    pictures: PictureSources,
+    stage_size: [f32; 2],
+    display_scale: f32,
+) -> Vec<ZoomFrame> {
+    let frame = |index: usize, viewport: Viewport| ZoomFrame {
+        index,
+        viewport,
+        picture_at_actual_size: picture_at_actual_size(
+            pictures,
+            browsing.latest_full_size(),
+            index,
+            display_scale,
+        ),
+    };
+    match browsing.view_mode() {
+        ViewMode::Compare { .. } => {
+            let pane_count = browsing.compare_panes().len();
+            let viewport = Viewport::pane(compare_pane_size_in(stage_size, pane_count));
+            browsing
+                .compare_panes()
+                .iter()
+                .map(|&index| frame(index, viewport))
+                .collect()
+        }
+        ViewMode::Grid | ViewMode::Single { .. } => {
+            vec![frame(browsing.cursor(), Viewport::stage(stage_size))]
         }
     }
+}
 
-    fn full_size_or_expected(&self, index: usize) -> Option<(u32, u32)> {
-        let image = self.loupe.images.get(&index)?;
-        image.full_size.or_else(|| {
-            let preview = [
-                Some(image.textures.screen.clone()),
-                self.thumbnails.peek(index),
-            ]
-            .into_iter()
-            .flatten()
-            .find(is_decoded)?;
-            let reference = self
-                .photos
-                .recorded_size_of(index)
-                .or(self.browsing.latest_full_size())?;
-            Some(full_size_shaped_like(preview.size(), reference))
-        })
+pub(super) fn outgrows_the_screen_preview(
+    loupe: &Loupe,
+    index: usize,
+    size: [f32; 2],
+    display_scale: f32,
+) -> bool {
+    let on_screen_long_edge = size[0].max(size[1]) * display_scale.max(1.0);
+    let screen_long_edge = loupe
+        .images
+        .get(&index)
+        .map_or(0, |image| long_edge(&image.textures.screen));
+    on_screen_long_edge > screen_long_edge as f32
+}
+
+fn picture_at_actual_size(
+    pictures: PictureSources,
+    latest_full_size: Option<(u32, u32)>,
+    index: usize,
+    display_scale: f32,
+) -> Option<[f32; 2]> {
+    let (width, height) = full_size_or_expected(pictures, latest_full_size, index)?;
+    let points = |pixels: u32| pixels as f32 / display_scale.max(1.0);
+    match pictures.photos.turns_of(index).swaps_sides() {
+        true => Some([points(height), points(width)]),
+        false => Some([points(width), points(height)]),
     }
+}
+
+fn full_size_or_expected(
+    pictures: PictureSources,
+    latest_full_size: Option<(u32, u32)>,
+    index: usize,
+) -> Option<(u32, u32)> {
+    let image = pictures.loupe.images.get(&index)?;
+    image.full_size.or_else(|| {
+        let preview = [
+            Some(image.textures.screen.clone()),
+            pictures.thumbnails.peek(index),
+        ]
+        .into_iter()
+        .flatten()
+        .find(is_decoded)?;
+        let reference = pictures
+            .photos
+            .recorded_size_of(index)
+            .or(latest_full_size)?;
+        Some(full_size_shaped_like(preview.size(), reference))
+    })
 }
 
 pub(super) fn scaled([width, height]: [f32; 2], level: f32) -> [f32; 2] {
