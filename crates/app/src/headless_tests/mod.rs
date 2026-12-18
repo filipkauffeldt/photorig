@@ -6,6 +6,7 @@ mod chrome_layout;
 mod code_viewer;
 mod crop;
 mod culling;
+mod deleting;
 mod destinations;
 mod diagnostics;
 mod dialog_places;

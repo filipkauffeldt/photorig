@@ -1,0 +1,141 @@
+use std::path::Path;
+
+use photorig_core::Action;
+use rune::{TrashError, TrashFailure, TrashRequest};
+
+use super::*;
+
+const COMPANION_EXTENSIONS: [&str; 4] = ["NEF", "jpg", "WAV", "xmp"];
+
+fn photos_with_companions(bases: &[&str]) -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for base in bases {
+        for extension in COMPANION_EXTENSIONS {
+            std::fs::write(folder.path().join(format!("{base}.{extension}")), b"bytes").unwrap();
+        }
+    }
+    folder
+}
+
+fn open_listing(folder: &TempDir, photo_count: usize) -> Harness {
+    let mut app = launch(Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    });
+    app.wait_until("the photos are listed", |state| {
+        state.photos.image_count() == photo_count
+    });
+    app
+}
+
+fn select_all_and_confirm_delete(app: &mut Harness) {
+    app.command_key('a');
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::DeleteSelection, transaction);
+    });
+    app.press(Key::Enter);
+}
+
+fn only_trash_request(app: &mut Harness) -> TrashRequest {
+    let mut requests = app.runtime.take_trash_requests();
+    assert_eq!(requests.len(), 1);
+    requests.remove(0)
+}
+
+fn file_names(paths: &[PathBuf]) -> Vec<String> {
+    let mut names: Vec<String> = paths
+        .iter()
+        .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+        .collect();
+    names.sort();
+    names
+}
+
+fn remove_from_disk(paths: &[PathBuf]) {
+    for path in paths {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+fn exists(folder: &Path, name: &str) -> bool {
+    folder.join(name).exists()
+}
+
+fn toast_message(app: &Harness) -> Option<String> {
+    app.state()
+        .notices
+        .toast()
+        .map(|toast| toast.message.clone())
+}
+
+#[test]
+fn deleting_photos_trashes_each_with_its_companions_then_reloads_without_them() {
+    let folder = photos_with_companions(&["a", "b"]);
+    let mut app = open_listing(&folder, 2);
+
+    select_all_and_confirm_delete(&mut app);
+
+    let request = only_trash_request(&mut app);
+    assert_eq!(
+        file_names(&request.paths),
+        [
+            "a.NEF", "a.WAV", "a.jpg", "a.xmp", "b.NEF", "b.WAV", "b.jpg", "b.xmp"
+        ]
+    );
+    assert_eq!(app.state().photos.image_count(), 2);
+    remove_from_disk(&request.paths);
+    assert!(app.runtime.complete_trash(request.id, Ok(())));
+    app.settle();
+    assert_eq!(app.state().photos.image_count(), 0);
+    assert_eq!(toast_message(&app).as_deref(), Some("Deleted 2 photos"));
+}
+
+#[test]
+fn a_photo_that_fails_to_trash_stays_while_the_others_are_deleted_and_the_failure_is_reported() {
+    let folder = photos_with_companions(&["a", "b"]);
+    let mut app = open_listing(&folder, 2);
+    select_all_and_confirm_delete(&mut app);
+    let request = only_trash_request(&mut app);
+    let (stuck, trashed): (Vec<PathBuf>, Vec<PathBuf>) = request
+        .paths
+        .iter()
+        .cloned()
+        .partition(|path| path.ends_with("a.NEF"));
+    remove_from_disk(&trashed);
+
+    app.runtime.complete_trash(
+        request.id,
+        Err(TrashError::Batch {
+            succeeded: trashed,
+            failed: vec![TrashFailure {
+                path: stuck[0].clone(),
+                reason: "locked".into(),
+            }],
+        }),
+    );
+    app.settle();
+
+    assert!(exists(folder.path(), "a.NEF"));
+    assert!(!exists(folder.path(), "b.NEF"));
+    assert_eq!(app.state().photos.image_count(), 1);
+    assert_eq!(toast_message(&app).as_deref(), Some("Cannot delete"));
+    let detail = app.state().notices.toast().unwrap().detail.clone();
+    assert!(detail.unwrap().contains("locked"));
+}
+
+#[test]
+fn a_delete_that_fails_as_a_whole_reports_the_failure_and_keeps_every_photo() {
+    let folder = photos_with_companions(&["a", "b"]);
+    let mut app = open_listing(&folder, 2);
+    select_all_and_confirm_delete(&mut app);
+    let request = only_trash_request(&mut app);
+
+    app.runtime.complete_trash(
+        request.id,
+        Err(TrashError::Failed("no trash folder".into())),
+    );
+    app.settle();
+
+    assert_eq!(app.state().photos.image_count(), 2);
+    assert_eq!(toast_message(&app).as_deref(), Some("Cannot delete"));
+}

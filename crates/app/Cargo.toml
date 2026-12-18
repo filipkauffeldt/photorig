@@ -32,7 +32,6 @@ fast_image_resize = "6"
 moxcms = "0.8"
 png = "0.18"
 regex = "1"
-trash = "5"
 
 [features]
 default = ["turbojpeg"]
