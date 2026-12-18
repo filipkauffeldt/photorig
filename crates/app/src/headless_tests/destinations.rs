@@ -141,7 +141,7 @@ fn saving_keeps_the_password_in_the_keychain_under_the_preset_id_through_a_renam
     let mut app = synthetic(5);
     fill_destination_form(&mut app, server.address.port(), PASSWORD);
     app.click("preset-save");
-    let id = app.state().uploads_ui.upload_presets.presets[0].id.clone();
+    let id = app.state().uploads_ui.presets().presets[0].id.clone();
     assert!(!id.is_empty());
     assert_eq!(keychain::password(&id).unwrap(), PASSWORD);
 
@@ -151,7 +151,7 @@ fn saving_keeps_the_password_in_the_keychain_under_the_preset_id_through_a_renam
     scroll_to_the_bottom_of_the_upload_settings(&mut app);
     app.click("preset-save");
 
-    let presets = &app.state().uploads_ui.upload_presets.presets;
+    let presets = &app.state().uploads_ui.presets().presets;
     assert_eq!(presets.len(), 1);
     assert_eq!(presets[0].name, "agency2");
     assert_eq!(presets[0].id, id);
@@ -172,7 +172,7 @@ fn removing_a_preset_removes_its_password() {
     let mut app = synthetic(5);
     fill_destination_form(&mut app, 21, PASSWORD);
     app.click("preset-save");
-    let id = app.state().uploads_ui.upload_presets.presets[0].id.clone();
+    let id = app.state().uploads_ui.presets().presets[0].id.clone();
 
     app.click("preset-remove0");
 
@@ -231,7 +231,7 @@ fn switching_protocol_keeps_a_port_the_user_chose() {
 fn app_editing_a_pinned_ftps_destination() -> Harness {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.uploads_ui.upload_presets.presets = vec![DestinationPreset {
+        state.uploads_ui.stage_presets(vec![DestinationPreset {
             id: "agency-id".into(),
             name: "agency".into(),
             protocol: Protocol::Ftps,
@@ -245,7 +245,7 @@ fn app_editing_a_pinned_ftps_destination() -> Harness {
             auto_send_tagged: false,
             include_xmp_sidecar: false,
             default_destination: false,
-        }];
+        }]);
         state.open_settings(crate::state::SettingsTab::Upload);
         state.start_editing_preset(0);
     });
@@ -300,7 +300,7 @@ fn trusting_pins_the_certificate_to_the_saved_preset_and_tests_again() {
         "{saved}"
     );
     assert_eq!(
-        app.state().uploads_ui.upload_presets.presets[0]
+        app.state().uploads_ui.presets().presets[0]
             .pinned_certificate
             .as_deref(),
         Some(SHOWN_FINGERPRINT)
@@ -328,7 +328,7 @@ fn a_pinned_preset_shows_pinned_and_forget_removes_the_pin() {
 
     assert!(!app.shows_text("Pinned"));
     assert_eq!(
-        app.state().uploads_ui.upload_presets.presets[0].pinned_certificate,
+        app.state().uploads_ui.presets().presets[0].pinned_certificate,
         None
     );
 }
@@ -525,7 +525,7 @@ fn refuse_an_upload(
 ) {
     app.runtime.update(|state, _| {
         let source = state.photos.records()[0].path.clone();
-        state.uploads_ui.upload_presets.presets = vec![DestinationPreset {
+        state.uploads_ui.stage_presets(vec![DestinationPreset {
             id: "agency-id".into(),
             name: "agency".into(),
             protocol,
@@ -539,10 +539,8 @@ fn refuse_an_upload(
             auto_send_tagged: false,
             include_xmp_sidecar: false,
             default_destination: false,
-        }];
-        let destination = state.uploads_ui.upload_presets.presets[0]
-            .resolve()
-            .unwrap();
+        }]);
+        let destination = state.uploads_ui.presets().presets[0].resolve().unwrap();
         let job = state.uploads.enqueue(QueuedUpload::an_untouched_file(
             source.clone(),
             photorig_transfer::UploadJob {
@@ -643,7 +641,7 @@ fn an_unreadable_presets_file_is_kept_as_bad_and_reported() {
 
     let app = synthetic_with_config(5, config);
 
-    assert!(app.state().uploads_ui.upload_presets.presets.is_empty());
+    assert!(app.state().uploads_ui.presets().presets.is_empty());
     assert!(app.shows_text("Upload destinations could not be read"));
     assert!(!app.config_file("upload-presets.toml").exists());
     assert_eq!(

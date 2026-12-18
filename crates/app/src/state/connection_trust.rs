@@ -42,7 +42,7 @@ impl State {
     pub(crate) fn review_untrusted_destination(&mut self, destination_name: &str) {
         let Some(position) = self
             .uploads_ui
-            .upload_presets
+            .presets()
             .presets
             .iter()
             .position(|preset| preset.name == destination_name)
@@ -82,23 +82,19 @@ impl State {
         let Some(draft) = self.preset_draft() else {
             return;
         };
-        let Some(saved) = draft
-            .original_name
-            .as_deref()
-            .and_then(|name| self.uploads_ui.upload_presets.find(name))
-            .filter(|saved| saved.host == draft.pinned_host || draft.pinned_certificate.is_none())
-        else {
+        let Some(saved_name) = draft.original_name.clone() else {
             return;
         };
-        let repinned = photorig_transfer::DestinationPreset {
-            pinned_certificate: draft.pinned_certificate.clone(),
-            ..saved.clone()
-        };
-        self.uploads_ui.upload_presets.upsert(repinned);
-        if let Err(error) = self
-            .config
-            .save_upload_presets(&self.uploads_ui.upload_presets)
-        {
+        let pinned_host = draft.pinned_host.clone();
+        let pinned_certificate = draft.pinned_certificate.clone();
+        if !self.uploads_ui.repin_saved_preset(
+            &saved_name,
+            &pinned_host,
+            pinned_certificate.as_deref(),
+        ) {
+            return;
+        }
+        if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
             self.report_problem("Upload presets not saved", &error);
         }
     }

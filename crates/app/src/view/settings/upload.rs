@@ -31,7 +31,7 @@ pub(super) fn upload_settings(state: &State, window: &SettingsWindow) -> El {
         .children(
             state
                 .uploads_ui
-                .upload_presets
+                .presets()
                 .presets
                 .iter()
                 .enumerate()

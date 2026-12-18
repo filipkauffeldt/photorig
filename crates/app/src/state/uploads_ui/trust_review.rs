@@ -3,7 +3,7 @@ use super::UploadsUi;
 use crate::state::{ConnectionTest, SettingsWindow};
 use crate::upload::connection_test::TestOutcome;
 
-pub(crate) struct ClosedTrustReview {
+pub(super) struct ClosedTrustReview {
     destination: String,
     tested_as: String,
     untrusted: bool,

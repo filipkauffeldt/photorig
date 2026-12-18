@@ -199,7 +199,7 @@ impl State {
             .options
             .insert(preset_name.clone(), options.clone());
         self.save_settings();
-        let Some(preset) = self.uploads_ui.upload_presets.find(&preset_name).cloned() else {
+        let Some(preset) = self.uploads_ui.presets().find(&preset_name).cloned() else {
             return;
         };
         match preset.resolve() {
@@ -216,7 +216,7 @@ impl State {
     pub(super) fn auto_send_newly_tagged(&mut self, targets: &[usize]) {
         let auto_send: Vec<DestinationPreset> = self
             .uploads_ui
-            .upload_presets
+            .presets()
             .presets
             .iter()
             .filter(|preset| preset.auto_send_tagged)
@@ -424,11 +424,11 @@ impl State {
     }
 
     pub(crate) fn start_editing_preset(&mut self, position: usize) {
-        let Some(preset) = self.uploads_ui.upload_presets.presets.get(position) else {
+        let Some(preset) = self.uploads_ui.presets().presets.get(position).cloned() else {
             return;
         };
         let options = self.saved_upload_options(Some(&preset.name));
-        self.show_in_the_preset_editor(super::PresetDraft::editing(preset, &options));
+        self.show_in_the_preset_editor(super::PresetDraft::editing(&preset, &options));
     }
 
     fn show_in_the_preset_editor(&mut self, draft: super::PresetDraft) {
@@ -472,7 +472,7 @@ impl State {
 
     pub(crate) fn restore_the_upload_presets(&mut self) {
         match self.config.load_upload_presets() {
-            Ok(presets) => self.uploads_ui.upload_presets = presets,
+            Ok(presets) => self.uploads_ui.replace_presets(presets),
             Err(failure) => self.report_unreadable_upload_presets(&failure),
         }
     }
@@ -505,15 +505,9 @@ impl State {
             return;
         }
         self.store_draft_password(&preset.id, &draft.password.text);
-        if preset.default_destination {
-            self.uploads_ui.clear_default_destination_flags();
-        }
         self.store_draft_options(&preset.name, &draft);
-        self.uploads_ui.upload_presets.upsert(preset);
-        if let Err(error) = self
-            .config
-            .save_upload_presets(&self.uploads_ui.upload_presets)
-        {
+        self.uploads_ui.save_preset(preset);
+        if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
             self.report_problem("Upload presets not saved", &error);
         }
         self.cancel_preset_draft();
@@ -536,22 +530,18 @@ impl State {
     }
 
     pub(crate) fn remove_preset(&mut self, position: usize) {
-        let Some(preset) = self.uploads_ui.upload_presets.presets.get(position) else {
+        let Some(preset) = self.uploads_ui.remove_preset_at(position) else {
             return;
         };
-        let name = preset.name.clone();
         if let Err(error) = photorig_transfer::keychain::delete_password(preset.keychain_account())
         {
             self.report_problem("Password not removed", &error);
         }
-        self.uploads_ui.upload_presets.remove(&name);
+        let name = preset.name;
         if self.settings.uploads.options.remove(&name).is_some() {
             self.save_settings();
         }
-        if let Err(error) = self
-            .config
-            .save_upload_presets(&self.uploads_ui.upload_presets)
-        {
+        if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
             self.report_problem("Upload presets not saved", &error);
         }
     }

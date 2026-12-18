@@ -16,7 +16,7 @@ pub(super) fn uploads_list(state: &State) -> Option<El> {
         .gap(space::S)
         .child(job_rows(state))
         .child(choose_destination_button());
-    state.uploads_ui.uploads_panel_open.then_some(list)
+    state.uploads_ui.panel_is_open().then_some(list)
 }
 
 fn job_rows(state: &State) -> El {

@@ -105,7 +105,7 @@ impl State {
 
     fn words_to_keep_private(&self) -> Vec<String> {
         self.uploads_ui
-            .upload_presets
+            .presets()
             .presets
             .iter()
             .map(|preset| preset.user.clone())

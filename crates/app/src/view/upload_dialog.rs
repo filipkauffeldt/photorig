@@ -49,7 +49,7 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
 fn destination_choice(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>) -> El {
     let names: Vec<String> = state
         .uploads_ui
-        .upload_presets
+        .presets()
         .presets
         .iter()
         .map(|preset| preset.name.clone())
