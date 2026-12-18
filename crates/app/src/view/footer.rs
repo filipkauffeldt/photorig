@@ -10,7 +10,7 @@ use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn sheet_footer(state: &State) -> El {
     let keymap_error =
-        (!state.keymap_problems.is_empty()).then(|| footer_text("Keymap error".into()));
+        (!state.notices.keymap_problems().is_empty()).then(|| footer_text("Keymap error".into()));
     row()
         .key("footer")
         .w_full()

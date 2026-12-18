@@ -61,7 +61,7 @@ fn choose_application(transaction: &mut Tx) {
                 state.set_editor_command(command);
             }
             Ok(None) => {}
-            Err(error) => state.report_problem("File dialog failed", &error),
+            Err(error) => state.notices.report_problem("File dialog failed", &error),
         }
     });
 }

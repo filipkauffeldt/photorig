@@ -126,7 +126,8 @@ impl State {
             self.remember_capture_time_step(step);
         }
         for failure in failures {
-            self.report_problem("Cannot shift capture time", &failure);
+            self.notices
+                .report_problem("Cannot shift capture time", &failure);
         }
         shifted
     }
@@ -151,7 +152,7 @@ impl State {
         self.capture_time_history.undone.push(step);
         self.metadata
             .note_outside_undone(OutsideStep::CaptureTimeShift);
-        self.dismiss_undo_toast();
+        self.notices.dismiss_undo_toast();
         self.report_shift_failures(failures);
         true
     }
@@ -203,12 +204,14 @@ impl State {
     }
 
     fn show_capture_time_toast(&mut self, photo_count: usize) {
-        self.show_capture_time_undo_toast(format!("Shifted {}", counted(photo_count, "photo")));
+        self.notices
+            .show_capture_time_undo_toast(format!("Shifted {}", counted(photo_count, "photo")));
     }
 
     fn report_shift_failures(&mut self, failures: Vec<ShiftError>) {
         for failure in failures {
-            self.report_problem("Cannot shift capture time", &failure);
+            self.notices
+                .report_problem("Cannot shift capture time", &failure);
         }
     }
 }

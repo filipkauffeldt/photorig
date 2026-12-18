@@ -1158,7 +1158,8 @@ fn mounted_card_ready_to_ingest(shoot: &Shoot, gate: &Gate) -> (Harness, photori
 
 fn notice_of(app: &Harness) -> String {
     app.state()
-        .toast
+        .notices
+        .toast()
         .as_ref()
         .map(|toast| toast.message.clone())
         .unwrap_or_default()
@@ -1176,7 +1177,8 @@ fn a_card_that_cannot_be_ejected_says_so_in_a_terse_notice() {
 
     app.wait_until("the eject notice", |state| {
         state
-            .toast
+            .notices
+            .toast()
             .as_ref()
             .is_some_and(|toast| toast.message == "Cannot eject NIKON D5")
     });
@@ -1219,7 +1221,8 @@ fn a_finished_card_is_ejected_when_the_switch_is_on() {
 
     app.wait_until("the eject attempt", |state| {
         state
-            .toast
+            .notices
+            .toast()
             .as_ref()
             .is_some_and(|toast| toast.message == "Cannot eject NIKON D5")
     });

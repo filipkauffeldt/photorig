@@ -82,7 +82,7 @@ fn copy_diagnostics_lists_the_last_twenty_problems_of_the_session() {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
         for number in 0..25 {
-            state.show_failure(Problem::new(
+            state.notices.show_failure(Problem::new(
                 format!("Problem number {number:02}"),
                 format!("details {number:02}"),
             ));
@@ -121,7 +121,7 @@ fn copy_diagnostics_never_holds_a_password_user_name_or_caption() {
         let mut preset = super::upload::ftp_preset("agency", "127.0.0.1", Some(1), false, false);
         preset.user = "photographer-7".into();
         state.uploads_ui.stage_presets(vec![preset]);
-        state.show_failure(Problem::new(
+        state.notices.show_failure(Problem::new(
             "Upload failed",
             "a.jpg: photographer-7 was refused by 127.0.0.1",
         ));

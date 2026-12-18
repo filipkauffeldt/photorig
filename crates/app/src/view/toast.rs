@@ -13,7 +13,7 @@ use crate::theme::{kit, space};
 pub(super) fn toast(state: &State) -> Option<El> {
     let notices: Vec<El> = update_notice(state)
         .into_iter()
-        .chain(state.toast.as_ref().map(passing_toast))
+        .chain(state.notices.toast().map(passing_toast))
         .collect();
     if notices.is_empty() {
         return None;

@@ -55,7 +55,7 @@ impl State {
 
     fn choose_active_template(&mut self, path: &Path) {
         if let Err(error) = load_template(path) {
-            self.report_problem("Unreadable template", &error);
+            self.notices.report_problem("Unreadable template", &error);
             return;
         }
         self.close_overlay();
@@ -66,7 +66,7 @@ impl State {
         let template = match load_template(path) {
             Ok(template) => template,
             Err(error) => {
-                self.report_problem("Unreadable template", &error);
+                self.notices.report_problem("Unreadable template", &error);
                 return;
             }
         };
@@ -97,9 +97,9 @@ impl State {
                     counted(written.field_count, "field"),
                     counted(written.photo_count, "photo")
                 );
-                self.show_undo_toast(message, written.step);
+                self.notices.show_undo_toast(message, written.step);
             }
-            None => self.show_notice("No changes".to_owned()),
+            None => self.notices.show_notice("No changes".to_owned()),
         }
     }
 

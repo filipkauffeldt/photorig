@@ -98,7 +98,8 @@ impl State {
         let Some(written) = written else {
             return false;
         };
-        self.show_undo_toast(pasted_message(written), written.step);
+        self.notices
+            .show_undo_toast(pasted_message(written), written.step);
         true
     }
 }

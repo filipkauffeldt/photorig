@@ -49,7 +49,7 @@ impl State {
         match load_template(&template_file) {
             Ok(template) => Some(template),
             Err(error) => {
-                self.report_problem("Unreadable template", &error);
+                self.notices.report_problem("Unreadable template", &error);
                 None
             }
         }
@@ -57,7 +57,8 @@ impl State {
 
     pub(super) fn reload_code_tables(&mut self) {
         for error in self.metadata_tools.reload_code_tables() {
-            self.report_problem("Unreadable code replacements", &error);
+            self.notices
+                .report_problem("Unreadable code replacements", &error);
         }
     }
 
@@ -73,7 +74,7 @@ impl State {
         let fields_read = self.metadata.take_background_reads();
         let changed = !failures.is_empty() || !scanned.is_empty() || fields_read;
         for failure in failures {
-            self.report::<()>(Err(failure));
+            self.notices.report::<()>(Err(failure));
         }
         let marks_arrived = !scanned.is_empty();
         for found in scanned {
@@ -140,7 +141,7 @@ impl State {
         let opened = self
             .metadata
             .open(photo, &record.path, record.companion.as_deref());
-        self.report(opened)?;
+        self.notices.report(opened)?;
         if let Some(marks) = self.metadata.marks(photo) {
             self.photos.show_marks_read_from_disk(photo, marks);
         }
@@ -161,7 +162,7 @@ impl State {
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
         self.save_before_closing();
         self.inspector = Default::default();
-        self.toast = None;
+        self.notices.clear_toast();
         self.histograms.clear();
     }
 

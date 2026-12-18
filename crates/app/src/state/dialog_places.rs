@@ -27,7 +27,7 @@ impl State {
                     use_folder(state, folder, transaction);
                 }
                 Ok(None) => {}
-                Err(error) => state.report_problem("Folder dialog failed", &error),
+                Err(error) => state.notices.report_problem("Folder dialog failed", &error),
             }
         });
     }
@@ -48,7 +48,7 @@ impl State {
                     use_file(state, file, transaction);
                 }
                 Ok(None) => {}
-                Err(error) => state.report_problem("File dialog failed", &error),
+                Err(error) => state.notices.report_problem("File dialog failed", &error),
             }
         });
     }

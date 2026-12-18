@@ -73,7 +73,8 @@ impl State {
                     self.uploads.fail_while_waiting(job, &reason);
                 }
                 (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
-                self.show_failure(upload_failure(&file_name, &reason));
+                self.notices
+                    .show_failure(upload_failure(&file_name, &reason));
                 self.write_upload_log_line(
                     target.log_folder.as_deref(),
                     &target.destination_name,
@@ -85,16 +86,17 @@ impl State {
                 self.record_connection_test(preset, outcome);
             }
             WorkNotice::CopyFailed { file_name, reason } => {
-                self.show_failure(Problem::new(
+                self.notices.show_failure(Problem::new(
                     "Sent copy not saved",
                     format!("{file_name}: {reason}"),
                 ));
             }
             WorkNotice::Exported { file_count } => {
-                self.show_message(exported_message(file_count));
+                self.notices.show_message(exported_message(file_count));
             }
             WorkNotice::ExportFailed { reason } => {
-                self.show_failure(Problem::new("Export failed", reason));
+                self.notices
+                    .show_failure(Problem::new("Export failed", reason));
             }
         }
         transaction.instant();
@@ -162,7 +164,8 @@ impl State {
             result,
         });
         if let Err(failure) = append_to_upload_log(folder, &line) {
-            self.show_failure(Problem::new("Upload log not written", failure.to_string()));
+            self.notices
+                .show_failure(Problem::new("Upload log not written", failure.to_string()));
         }
     }
 
@@ -209,7 +212,7 @@ impl State {
                 options,
                 preset.include_xmp_sidecar,
             ),
-            Err(error) => self.report_problem("Cannot send", &error),
+            Err(error) => self.notices.report_problem("Cannot send", &error),
         }
     }
 
@@ -241,7 +244,7 @@ impl State {
                 Ok(destination) => {
                     self.send_selection(destination, &name, options, preset.include_xmp_sidecar)
                 }
-                Err(error) => self.report_problem("Auto-send", &error),
+                Err(error) => self.notices.report_problem("Auto-send", &error),
             }
         }
     }
@@ -324,7 +327,8 @@ impl State {
         if let Err(reason) = self.uploads.prepare(request) {
             let destination = &send.target.destination_name;
             (self.uploads).record_send(photo.to_owned(), KeptMark::Failed, destination);
-            self.show_failure(upload_failure(&file_name, &reason));
+            self.notices
+                .show_failure(upload_failure(&file_name, &reason));
         }
     }
 
@@ -412,7 +416,7 @@ impl State {
             .spawn(move || run_export(request, sink))
         {
             Ok(_) => {}
-            Err(failure) => self.show_failure(Problem::new(
+            Err(failure) => self.notices.show_failure(Problem::new(
                 "Export failed",
                 format!("cannot start the export: {failure}"),
             )),
@@ -492,7 +496,8 @@ impl State {
             ),
             Some(Err(_)) | None => describe(failure),
         };
-        self.show_failure(Problem::new(UNREADABLE_PRESETS, detail));
+        self.notices
+            .show_failure(Problem::new(UNREADABLE_PRESETS, detail));
     }
 
     pub(crate) fn save_preset_draft(&mut self) {
@@ -501,14 +506,16 @@ impl State {
         };
         let preset = preset_from_draft(&draft);
         if let Err(error) = preset.validate() {
-            self.show_failure(Problem::new("Preset not saved", error.to_string()));
+            self.notices
+                .show_failure(Problem::new("Preset not saved", error.to_string()));
             return;
         }
         self.store_draft_password(&preset.id, &draft.password.text);
         self.store_draft_options(&preset.name, &draft);
         self.uploads_ui.save_preset(preset);
         if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
-            self.report_problem("Upload presets not saved", &error);
+            self.notices
+                .report_problem("Upload presets not saved", &error);
         }
         self.cancel_preset_draft();
     }
@@ -535,14 +542,15 @@ impl State {
         };
         if let Err(error) = photorig_transfer::keychain::delete_password(preset.keychain_account())
         {
-            self.report_problem("Password not removed", &error);
+            self.notices.report_problem("Password not removed", &error);
         }
         let name = preset.name;
         if self.settings.uploads.options.remove(&name).is_some() {
             self.save_settings();
         }
         if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
-            self.report_problem("Upload presets not saved", &error);
+            self.notices
+                .report_problem("Upload presets not saved", &error);
         }
     }
 
@@ -608,7 +616,7 @@ impl State {
             return;
         }
         if let Err(error) = photorig_transfer::keychain::store_password(preset_id, typed) {
-            self.report_problem("Password not saved", &error);
+            self.notices.report_problem("Password not saved", &error);
         }
     }
 
@@ -619,7 +627,8 @@ impl State {
     pub(crate) fn retry_upload_job(&mut self, job: photorig_transfer::JobId) {
         if let Err(reason) = self.uploads.retry(job) {
             let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
-            self.show_failure(upload_failure(&name.unwrap_or_default(), &reason));
+            self.notices
+                .show_failure(upload_failure(&name.unwrap_or_default(), &reason));
             return;
         }
         if let Some(photo) = self.uploads.photo_of(job) {

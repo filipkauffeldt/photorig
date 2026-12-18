@@ -9,7 +9,7 @@ use crate::theme::{colors, kit, size, space, type_};
 const SORTS_BY_PHOTO_DATA: usize = 2;
 
 pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
-    let Some((x, y)) = state.photo_menu else {
+    let Some((x, y)) = state.menus.photo_menu() else {
         return Vec::new();
     };
     let mut layer = Vec::new();
@@ -19,7 +19,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         .at(x, y)
         .open(true)
         .modal_secondary_repost(true)
-        .on_close_tx(|state: &mut State, _: &mut Tx| state.close_photo_menu())
+        .on_close_tx(|state: &mut State, _: &mut Tx| state.menus.close_photo_menu())
         .item(tag_item(state))
         .item(rating_item(state))
         .item(label_item(state))
@@ -129,7 +129,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
 }
 
 pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
-    let Some(menu) = &state.folder_menu else {
+    let Some(menu) = state.menus.folder_menu() else {
         return Vec::new();
     };
     let mut layer = Vec::new();
@@ -160,7 +160,7 @@ fn open_folder_menu_at(label: &'static str, point: (f32, f32)) -> Menu {
         .at(point.0, point.1)
         .open(true)
         .modal_secondary_repost(true)
-        .on_close_tx(|state: &mut State, _: &mut Tx| state.close_folder_menu())
+        .on_close_tx(|state: &mut State, _: &mut Tx| state.menus.close_folder_menu())
 }
 
 fn one_folder_menu(state: &State, point: (f32, f32)) -> Menu {
@@ -205,7 +205,7 @@ fn folder_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut 
 }
 
 pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
-    if !state.sort_menu_open {
+    if !state.menus.sort_menu_is_open() {
         return Vec::new();
     }
     let mut layer = Vec::new();
@@ -215,7 +215,7 @@ pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
         .placement(Placement::BottomEnd)
         .open(true)
         .modal_secondary_repost(true)
-        .on_close_tx(|state: &mut State, _: &mut Tx| state.close_sort_menu());
+        .on_close_tx(|state: &mut State, _: &mut Tx| state.menus.close_sort_menu());
     for (position, sort) in SortOrder::ALL.into_iter().enumerate() {
         if position == SORTS_BY_PHOTO_DATA {
             menu = menu.separator_keyed("sort-menu-sep");
@@ -232,7 +232,7 @@ fn sort_item(state: &State, sort: SortOrder) -> MenuItem {
         .checked(state.settings.general.sort == sort)
         .on_select_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.close_sort_menu();
+            state.menus.close_sort_menu();
             state.sort_by(sort, transaction);
         })
 }
@@ -280,7 +280,7 @@ pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
 fn run_action(action: Action) -> impl Fn(&mut State, &mut Tx) {
     move |state: &mut State, transaction: &mut Tx| {
         transaction.instant();
-        state.close_photo_menu();
+        state.menus.close_photo_menu();
         state.apply(action, transaction);
     }
 }
@@ -303,7 +303,7 @@ fn command_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut
         .key(key)
         .on_select_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.close_photo_menu();
+            state.menus.close_photo_menu();
             run(state, transaction);
         })
 }
@@ -363,7 +363,7 @@ fn rating_swatch(shared: Option<Rating>, rating: u8) -> El {
         .hit()
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.close_photo_menu();
+            state.menus.close_photo_menu();
             state.mark(
                 Mark::Rate(Rating(rating)),
                 AutoAdvance::FollowsSetting,
@@ -407,7 +407,7 @@ fn label_swatch(shared: Option<ColorLabel>, label: ColorLabel) -> El {
         .hit()
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.close_photo_menu();
+            state.menus.close_photo_menu();
             state.mark(
                 Mark::ToggleLabel(label),
                 AutoAdvance::FollowsSetting,
@@ -434,7 +434,7 @@ fn clear_label_swatch(shared: Option<ColorLabel>) -> El {
         .hit()
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.close_photo_menu();
+            state.menus.close_photo_menu();
             state.mark(Mark::ClearLabel, AutoAdvance::FollowsSetting, transaction);
         })
         .child(text("·").font(type_::MONO).color(ink))

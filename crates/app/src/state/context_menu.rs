@@ -6,18 +6,6 @@ use super::State;
 use super::folder_list::folder_with_those_nested_under_it;
 use crate::state::FolderRow;
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FolderMenu {
-    pub(crate) target: FolderMenuTarget,
-    pub(crate) point: (f32, f32),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FolderMenuTarget {
-    Row(usize),
-    All,
-}
-
 impl State {
     pub(crate) fn open_photo_menu(
         &mut self,
@@ -33,52 +21,18 @@ impl State {
         if !self.browsing.selection().contains(index) {
             self.click(index, rune::Mods::default());
         }
-        self.photo_menu = Some((press.x, press.y));
-    }
-
-    pub(crate) fn close_photo_menu(&mut self) {
-        self.photo_menu = None;
-    }
-
-    pub(crate) fn open_folder_menu(&mut self, position: usize, press: PointerPress) {
-        self.folder_menu = Some(FolderMenu {
-            target: FolderMenuTarget::Row(position),
-            point: (press.x, press.y),
-        });
-    }
-
-    pub(crate) fn open_all_folders_menu(&mut self, press: PointerPress) {
-        self.folder_menu = Some(FolderMenu {
-            target: FolderMenuTarget::All,
-            point: (press.x, press.y),
-        });
-    }
-
-    pub(crate) fn close_folder_menu(&mut self) {
-        self.folder_menu = None;
+        self.menus.open_photo_menu(press);
     }
 
     pub(crate) fn open_sort_menu(&mut self, transaction: &mut Tx) {
         transaction.instant();
         self.browsing.leave_the_cursor_to_the_user();
-        self.sort_menu_open = true;
-    }
-
-    pub(crate) fn close_sort_menu(&mut self) {
-        self.sort_menu_open = false;
+        self.menus.open_sort_menu();
     }
 
     fn take_folder_menu_target(&mut self) -> Option<FolderRow> {
-        let position = self.row_of_the_folder_menu()?;
-        self.folder_menu = None;
+        let position = self.menus.take_folder_row()?;
         self.folder_list.row_at(position).cloned()
-    }
-
-    fn row_of_the_folder_menu(&self) -> Option<usize> {
-        match self.folder_menu.as_ref()?.target {
-            FolderMenuTarget::Row(position) => Some(position),
-            FolderMenuTarget::All => None,
-        }
     }
 
     pub(crate) fn reveal_folder_menu_target(&mut self, transaction: &mut Tx) {
@@ -86,7 +40,7 @@ impl State {
             return;
         };
         if let Err(error) = transaction.open_path(&folder.path) {
-            self.report_problem("Cannot show folder", &error);
+            self.notices.report_problem("Cannot show folder", &error);
         }
     }
 
@@ -98,16 +52,16 @@ impl State {
     }
 
     pub(crate) fn folders_removed_with_the_subfolders_of_the_menu_target(&self) -> Option<usize> {
-        let position = self.row_of_the_folder_menu()?;
+        let position = self.menus.folder_menu_row()?;
         let removed = folder_with_those_nested_under_it(self.folder_list.rows(), position).len();
         (removed > 1).then_some(removed)
     }
 
     pub(crate) fn remove_folder_menu_target_with_subfolders(&mut self, transaction: &mut Tx) {
-        let Some(position) = self.row_of_the_folder_menu() else {
+        let Some(position) = self.menus.folder_menu_row() else {
             return;
         };
-        self.folder_menu = None;
+        self.menus.close_folder_menu();
         let removed: Vec<PathBuf> =
             folder_with_those_nested_under_it(self.folder_list.rows(), position)
                 .iter()
@@ -137,7 +91,9 @@ mod tests {
         state.settings.recent_folders = folders.clone();
         state.refresh_recent_folders();
 
-        state.open_folder_menu(1, rune::PointerPress { x: 10.0, y: 10.0 });
+        state
+            .menus
+            .open_folder_menu(1, rune::PointerPress { x: 10.0, y: 10.0 });
         state.remove_folder_menu_target_from_list(&mut rune::Tx::default());
 
         assert_eq!(

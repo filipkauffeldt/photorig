@@ -21,10 +21,7 @@ impl State {
     }
 
     fn has_a_menu_open(&self) -> bool {
-        self.photo_menu.is_some()
-            || self.folder_menu.is_some()
-            || self.metadata_tools.template_menu().is_some()
-            || self.sort_menu_open
+        self.menus.has_an_open_menu() || self.metadata_tools.template_menu().is_some()
     }
 }
 
@@ -58,7 +55,7 @@ mod tests {
     fn stays_in_full_screen_while_a_menu_takes_escape() {
         let mut state = five_column_state(3);
         state.toggle_full_screen(&mut Tx::default());
-        state.sort_menu_open = true;
+        state.menus.stage_sort_menu_open(true);
 
         assert!(!state.leave_full_screen(&mut Tx::default()));
         assert!(state.window.full_screen());

@@ -53,10 +53,11 @@ impl State {
         }
         if deleted > 0 {
             self.reload_folder_keeping_view(transaction);
-            self.show_notice(format!("Deleted {}", counted(deleted)));
+            self.notices
+                .show_notice(format!("Deleted {}", counted(deleted)));
         }
         for failure in failures {
-            self.report_problem("Cannot delete", &failure);
+            self.notices.report_problem("Cannot delete", &failure);
         }
     }
 
@@ -132,12 +133,13 @@ impl State {
                 moves,
                 left_the_folder: false,
             });
-            self.show_file_undo_toast(format!("Renamed {}", counted(renamed)));
+            self.notices
+                .show_file_undo_toast(format!("Renamed {}", counted(renamed)));
             self.refresh_order(transaction);
         }
         self.close_overlay();
         for failure in failures {
-            self.report_problem("Cannot rename", &failure);
+            self.notices.report_problem("Cannot rename", &failure);
         }
     }
 
@@ -209,10 +211,11 @@ impl State {
             if self.folder.holds(destination) {
                 self.reload_folder_keeping_view(&mut Tx::default());
             }
-            self.show_notice(format!("Copied {}", counted(copied)));
+            self.notices
+                .show_notice(format!("Copied {}", counted(copied)));
         }
         for failure in failures {
-            self.report_problem("Cannot copy", &failure);
+            self.notices.report_problem("Cannot copy", &failure);
         }
         copied > 0
     }
@@ -229,7 +232,7 @@ impl State {
             .filter(|record| !is_in_folder(record, destination))
             .collect();
         if targets.is_empty() {
-            self.show_notice("Already in this folder".into());
+            self.notices.show_notice("Already in this folder".into());
             return false;
         }
         self.save_open_field_and_wait_for_metadata();
@@ -252,10 +255,11 @@ impl State {
                 left_the_folder: true,
             });
             self.reload_folder_keeping_view(transaction);
-            self.show_file_undo_toast(format!("Moved {}", counted(moved)));
+            self.notices
+                .show_file_undo_toast(format!("Moved {}", counted(moved)));
         }
         for failure in failures {
-            self.report_problem("Cannot move", &failure);
+            self.notices.report_problem("Cannot move", &failure);
         }
         moved > 0
     }
@@ -273,10 +277,10 @@ impl State {
                     true => self.reload_folder_keeping_view(transaction),
                     false => self.adopt_reversed_renames(&step.moves, transaction),
                 }
-                self.dismiss_undo_toast();
+                self.notices.dismiss_undo_toast();
             }
             Err(failure) => {
-                self.report_problem("Cannot undo", &failure);
+                self.notices.report_problem("Cannot undo", &failure);
                 self.file_undo.push(step);
                 return false;
             }
@@ -323,7 +327,7 @@ impl State {
         let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
             Ok(items) => items.into(),
             Err(error) => {
-                self.report_problem("Cannot re-read folder", &error);
+                self.notices.report_problem("Cannot re-read folder", &error);
                 return;
             }
         };

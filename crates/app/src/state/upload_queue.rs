@@ -36,7 +36,8 @@ impl State {
                     ),
                     Err(_) => describe(&failure),
                 };
-                self.show_failure(Problem::new(UNREADABLE_QUEUE, detail));
+                self.notices
+                    .show_failure(Problem::new(UNREADABLE_QUEUE, detail));
             }
         }
     }
@@ -54,7 +55,8 @@ impl State {
 
     pub(crate) fn save_the_upload_queue(&mut self) {
         if let Err(failure) = self.uploads.save_the_queue_if_changed() {
-            self.show_failure(Problem::new(UNSAVED_QUEUE, describe(&failure)));
+            self.notices
+                .show_failure(Problem::new(UNSAVED_QUEUE, describe(&failure)));
         }
     }
 }

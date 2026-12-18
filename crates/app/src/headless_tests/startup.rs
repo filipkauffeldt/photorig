@@ -95,7 +95,7 @@ fn a_start_whose_last_folder_is_gone_opens_the_one_still_there_and_keeps_both_li
         app.state().folder.path,
         Some(crate::state::canonical(kept.path()))
     );
-    assert!(app.state().toast.is_none());
+    assert!(app.state().notices.toast().is_none());
     assert_eq!(app.state().folder_list.rows().len(), 2);
 }
 
@@ -108,7 +108,7 @@ fn a_start_whose_only_folder_is_gone_shows_an_empty_library() {
     let app = start_remembering(&[&gone_path]);
 
     assert_shows_an_empty_library(&app);
-    assert!(app.state().toast.is_none());
+    assert!(app.state().notices.toast().is_none());
 }
 
 #[test]

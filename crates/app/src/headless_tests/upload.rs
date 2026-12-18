@@ -339,7 +339,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
                 reuse: None,
             });
     });
-    app.wait_until("the notice", |state| state.toast.is_some());
+    app.wait_until("the notice", |state| state.notices.toast().is_some());
 
     assert!(app.shows_text("Upload failed"));
     app.click("toast-details");
@@ -460,7 +460,8 @@ fn export_copies_the_selection_with_a_rename_and_a_resized_jpeg() {
 
     app.wait_until("the export finishes", |state| {
         state
-            .toast
+            .notices
+            .toast()
             .as_ref()
             .is_some_and(|toast| toast.message.starts_with("Exported"))
     });

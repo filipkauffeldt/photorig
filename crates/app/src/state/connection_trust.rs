@@ -27,7 +27,7 @@ impl State {
             Ok(()) | Err(TransferError::OtherHostKeyRemembered { .. }) => {
                 self.test_preset_connection();
             }
-            Err(error) => self.report_problem("Host key not trusted", &error),
+            Err(error) => self.notices.report_problem("Host key not trusted", &error),
         }
     }
 
@@ -95,7 +95,8 @@ impl State {
             return;
         }
         if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
-            self.report_problem("Upload presets not saved", &error);
+            self.notices
+                .report_problem("Upload presets not saved", &error);
         }
     }
 }

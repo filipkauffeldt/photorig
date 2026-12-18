@@ -319,7 +319,7 @@ fn removable_pill(name: &str) -> Button {
 
 fn sort_button(state: &State) -> El {
     let button = pill(state.settings.general.sort.name(), None, false)
-        .expanded(state.sort_menu_open)
+        .expanded(state.menus.sort_menu_is_open())
         .on_press(open_sort_menu)
         .build(kit())
         .key("sort")

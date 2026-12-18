@@ -149,7 +149,7 @@ impl State {
         let found: Vec<PathBuf> = subfolders.iter().map(|row| row.path.clone()).collect();
         self.settings.remember_subfolders(parent, &found);
         self.save_settings();
-        self.close_folder_menu();
+        self.menus.close_folder_menu();
         self.folder_list
             .list_recent_folders_without_recounting(subfolders, &self.settings.recent_folders);
     }
@@ -163,7 +163,7 @@ impl State {
                 self.open_chosen_folders(&choice, transaction);
             }
             Ok(None) => {}
-            Err(error) => self.report_problem("Folder dialog failed", &error),
+            Err(error) => self.notices.report_problem("Folder dialog failed", &error),
         }
     }
 
@@ -254,19 +254,21 @@ impl State {
     fn report_failed_folders(&mut self, failures: &[AppError]) {
         match failures {
             [] => {}
-            [only] => self.report_problem("Cannot open folder", only),
+            [only] => self.notices.report_problem("Cannot open folder", only),
             several => {
                 let reasons: Vec<String> =
                     several.iter().map(|failure| describe(failure)).collect();
                 let summary = format!("Cannot open {} folders", several.len());
-                self.show_failure(Problem::new(summary, reasons.join("\n")));
+                self.notices
+                    .show_failure(Problem::new(summary, reasons.join("\n")));
             }
         }
     }
 
     fn scan_subfolders_of(&mut self, parent: PathBuf) {
         if let Err(error) = self.folder_list.start_subfolder_scan(parent) {
-            self.report_problem("Cannot look for subfolders", &error);
+            self.notices
+                .report_problem("Cannot look for subfolders", &error);
         }
     }
 }

@@ -19,7 +19,7 @@ impl State {
                 options,
                 preset.include_xmp_sidecar,
             ),
-            Err(error) => self.report_problem("Cannot send", &error),
+            Err(error) => self.notices.report_problem("Cannot send", &error),
         }
         true
     }

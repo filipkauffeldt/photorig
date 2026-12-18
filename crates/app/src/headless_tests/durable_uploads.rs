@@ -414,7 +414,9 @@ fn a_problem_shown_while_uploads_restore_still_reaches_the_diagnostics() {
     std::fs::write(config.path().join(QUEUE_FILE), "not a queue [").unwrap();
     let mut app = synthetic_with_config(5, config);
     app.runtime.update(|state, _| {
-        state.show_failure(Problem::new("Another problem", "with details"));
+        state
+            .notices
+            .show_failure(Problem::new("Another problem", "with details"));
     });
 
     let text = app.state().diagnostics_text();

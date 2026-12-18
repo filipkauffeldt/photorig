@@ -16,7 +16,7 @@ impl State {
             Launch::SystemOpener(files) => self.open_with_system(&files, transaction),
             Launch::Program { program, arguments } => {
                 if let Err(error) = start_program(&program, &arguments) {
-                    self.report_problem("Cannot start editor", &error);
+                    self.notices.report_problem("Cannot start editor", &error);
                 }
             }
         }
@@ -44,7 +44,7 @@ impl State {
             .collect();
         for folder in folders {
             if let Err(error) = transaction.open_path(&folder) {
-                self.report_problem("Cannot show folder", &error);
+                self.notices.report_problem("Cannot show folder", &error);
             }
         }
     }
@@ -65,7 +65,7 @@ impl State {
             1 => "Copied path".to_owned(),
             _ => format!("Copied {} paths", targets.len()),
         };
-        self.show_notice(message);
+        self.notices.show_notice(message);
     }
 
     pub(crate) fn reveal_folder(&mut self, transaction: &mut Tx) {
@@ -73,7 +73,7 @@ impl State {
             return;
         };
         if let Err(error) = transaction.open_path(&folder) {
-            self.report_problem("Cannot show folder", &error);
+            self.notices.report_problem("Cannot show folder", &error);
         }
     }
 
@@ -95,7 +95,7 @@ impl State {
     fn open_with_system(&mut self, files: &[PathBuf], transaction: &mut Tx) {
         for file in files {
             if let Err(error) = transaction.open_path(file) {
-                self.report_problem("Cannot open file", &error);
+                self.notices.report_problem("Cannot open file", &error);
             }
         }
     }

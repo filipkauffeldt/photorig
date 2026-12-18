@@ -200,7 +200,8 @@ impl Harness {
 
     fn toast_message(&self) -> Option<String> {
         self.state()
-            .toast
+            .notices
+            .toast()
             .as_ref()
             .map(|toast| toast.message.clone())
     }
@@ -429,7 +430,7 @@ fn a_dialog_that_cannot_show_is_reported_and_can_be_asked_for_again() {
     app.settle();
 
     assert_eq!(app.toast_message(), Some("Folder dialog failed".to_owned()));
-    let detail = app.state().toast.as_ref().unwrap().detail.clone().unwrap();
+    let detail = app.state().notices.toast().unwrap().detail.clone().unwrap();
     assert!(
         detail.contains("cannot open native file dialogs"),
         "{detail}"
@@ -533,9 +534,11 @@ fn removing_the_folder_from_its_menu_mid_scan_stops_the_scan_too() {
     app.open_with_subfolders(&parent);
 
     app.runtime.update(|state, transaction| {
-        state.open_folder_menu(0, rune::PointerPress { x: 10.0, y: 10.0 });
+        state
+            .menus
+            .open_folder_menu(0, rune::PointerPress { x: 10.0, y: 10.0 });
         state.remove_folder_menu_target_from_list(transaction);
-        state.close_folder_menu();
+        state.menus.close_folder_menu();
     });
     app.settle();
 
@@ -863,7 +866,7 @@ fn several_folders_that_cannot_open_are_reported_in_one_toast() {
         app.toast_message(),
         Some("Cannot open 2 folders".to_owned())
     );
-    let detail = app.state().toast.as_ref().unwrap().detail.clone().unwrap();
+    let detail = app.state().notices.toast().unwrap().detail.clone().unwrap();
     assert!(
         detail.contains("Heat Y") && detail.contains("Heat Z"),
         "{detail}"

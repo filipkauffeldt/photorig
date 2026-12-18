@@ -174,7 +174,7 @@ impl State {
         path: &Path,
     ) -> Option<(MetadataTemplate, Option<String>)> {
         read_template(path)
-            .map_err(|error| self.report_problem("Unreadable template", &error))
+            .map_err(|error| self.notices.report_problem("Unreadable template", &error))
             .ok()
     }
 
@@ -252,7 +252,7 @@ impl State {
                     state.write_to_chosen_path(&chosen, edited_when_asked, then, transaction);
                 }
                 Ok(None) => {}
-                Err(error) => state.report_problem("File dialog failed", &error),
+                Err(error) => state.notices.report_problem("File dialog failed", &error),
             }
         });
     }
@@ -289,7 +289,7 @@ impl State {
                 path: path.display().to_string(),
                 message: "the file already exists".to_owned(),
             };
-            self.report_problem("Template not saved", &taken);
+            self.notices.report_problem("Template not saved", &taken);
             return;
         }
         let edited = self.edited_template().cloned().unwrap_or(edited_when_asked);
@@ -311,7 +311,7 @@ impl State {
         let written = match save_template(path, &template, original_xmp) {
             Ok(written) => written,
             Err(error) => {
-                self.report_problem("Template not saved", &error);
+                self.notices.report_problem("Template not saved", &error);
                 return;
             }
         };

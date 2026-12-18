@@ -62,10 +62,10 @@ fn escape_closes_a_dialog_before_full_screen() {
 fn escape_closes_a_menu_before_full_screen() {
     let mut app = full_screen_app();
     app.click("sort");
-    assert!(app.state().sort_menu_open);
+    assert!(app.state().menus.sort_menu_is_open());
 
     app.press(Key::Escape);
-    assert!(!app.state().sort_menu_open);
+    assert!(!app.state().menus.sort_menu_is_open());
     assert!(app.state().window.full_screen());
     app.press(Key::Escape);
 

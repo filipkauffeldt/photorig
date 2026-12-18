@@ -27,7 +27,7 @@ pub(super) fn details_button(source: ProblemSource) -> El {
         .hover_fill(colors().hover)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.show_problem_details(source);
+            state.notices.show_problem_details(source);
         })
 }
 
@@ -54,7 +54,7 @@ pub(super) fn problem_details_layer(state: &State) -> Option<El> {
         true,
         |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.close_problem_details();
+            state.notices.close_problem_details();
         },
     );
     Some(popover::anchored(

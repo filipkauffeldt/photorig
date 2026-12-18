@@ -1,52 +1,20 @@
 use photorig_core::CardId;
 use photorig_transfer::JobId;
 
-use super::{ConnectionTest, Overlay, SettingsTab, State, UploadPhase};
+use super::{ConnectionTest, Overlay, ProblemSource, SettingsTab, State, UploadPhase};
 use crate::ingest::problem_details_of;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProblemSource {
-    Card(CardId),
-    IngestSummary,
-    IngestSheet,
-    UploadJob(JobId),
-    ConnectionTest,
-    CaptionStartRule(usize),
-    Toast,
-}
-
-impl ProblemSource {
-    pub(crate) fn button_key(self) -> String {
-        match self {
-            Self::Card(card) => format!("card{}-details", card.0),
-            Self::IngestSummary => "ingest-summary-details".to_owned(),
-            Self::IngestSheet => "ingest-problem-details".to_owned(),
-            Self::UploadJob(job) => format!("job{}-details", job.0),
-            Self::ConnectionTest => "preset-test-details".to_owned(),
-            Self::CaptionStartRule(position) => format!("caption-rule{position}-details"),
-            Self::Toast => "toast-details".to_owned(),
-        }
-    }
-}
-
 impl State {
-    pub(crate) fn show_problem_details(&mut self, source: ProblemSource) {
-        self.problem_details = Some(source);
-    }
-
-    pub(crate) fn close_problem_details(&mut self) {
-        self.problem_details = None;
-    }
-
     pub(crate) fn shown_problem_details(&self) -> Option<(ProblemSource, String)> {
-        let source = self.problem_details?;
+        let source = self.notices.problem_details()?;
         Some((source, self.detail_of(source)?))
     }
 
     pub(crate) fn forget_vanished_problem_details(&mut self) -> bool {
-        let vanished = self.problem_details.is_some() && self.shown_problem_details().is_none();
+        let vanished =
+            self.notices.problem_details().is_some() && self.shown_problem_details().is_none();
         if vanished {
-            self.close_problem_details();
+            self.notices.close_problem_details();
         }
         vanished
     }
@@ -59,7 +27,7 @@ impl State {
             ProblemSource::UploadJob(job) => self.upload_failure_of(job),
             ProblemSource::ConnectionTest => self.connection_test_detail(),
             ProblemSource::CaptionStartRule(position) => self.caption_start_rule_detail(position),
-            ProblemSource::Toast => self.toast.as_ref()?.detail.clone(),
+            ProblemSource::Toast => self.notices.toast()?.detail.clone(),
         }
     }
 

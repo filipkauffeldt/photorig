@@ -35,11 +35,13 @@ mod keymap;
 mod loupe;
 mod mark_filter;
 mod marking;
+mod menus;
 mod metadata_commands;
 mod metadata_sources;
 mod metadata_tools;
 mod mouse_buttons;
 mod name_samples;
+mod notices;
 mod overlay;
 mod paging;
 mod pane_details;
@@ -96,12 +98,13 @@ use browsing::Travel;
 pub(crate) use browsing::{
     Browsing, GridSection, Order, Selection, ViewMode, compare_in_sort_order,
 };
+use menus::Menus;
+use notices::Notices;
 use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
-use diagnostics::ProblemHistory;
 pub(crate) use dialog_places::{DialogPlace, titled};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
@@ -124,6 +127,7 @@ pub(crate) use metadata_tools::{
     EditorStep, MetadataTools, TemplateChoice, TemplateEditor, TemplatePickerPurpose,
     TemplateSource, UnsavedAnswer,
 };
+pub(crate) use notices::{ProblemSource, Toast};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
     SettingsWindow, ShiftWindow, UploadDialog,
@@ -131,7 +135,6 @@ pub(crate) use overlay::{
 pub(crate) use paging::CursorMove;
 use photos::unculled_record;
 pub(crate) use photos::{Photos, Placeholder, Placeholders};
-pub(crate) use problem_details::ProblemSource;
 pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
@@ -142,7 +145,6 @@ pub(crate) use settings_keys::{
 };
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
-pub(crate) use toast::Toast;
 pub(crate) use update_status::{
     UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
 };
@@ -150,9 +152,9 @@ pub(crate) use updates::Updates;
 pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
 
 pub(crate) use capture_time_shift::CaptureTimeHistory;
-pub(crate) use context_menu::{FolderMenu, FolderMenuTarget};
 pub(crate) use file_commands::FileUndoStep;
 pub(crate) use marking::{AutoAdvance, Mark};
+pub(crate) use menus::FolderMenuTarget;
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
 use window::{WindowLayout, width_beside_the_panels};
@@ -168,7 +170,6 @@ pub(crate) struct State {
     pub(crate) facts_gate: WorkGate,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
-    pub(crate) keymap_problems: Vec<String>,
     keymap_file_watch: keymap::KeymapFileWatch,
     pub(crate) settings: Settings,
     pub(crate) config: ConfigFiles,
@@ -184,18 +185,14 @@ pub(crate) struct State {
     pub(crate) metadata: EditedPhotos,
     pub(crate) inspector: Inspector,
     pub(crate) metadata_tools: MetadataTools,
-    pub(crate) toast: Option<Toast>,
-    problem_history: ProblemHistory,
-    pub(crate) problem_details: Option<ProblemSource>,
+    pub(crate) notices: Notices,
     histograms: HashMap<ImageId, KeptHistogram>,
     histogram_awaited: Option<AwaitedHistogram>,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_ui: UploadsUi,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
-    pub(crate) photo_menu: Option<(f32, f32)>,
-    pub(crate) folder_menu: Option<FolderMenu>,
-    pub(crate) sort_menu_open: bool,
+    pub(crate) menus: Menus,
     pub(crate) file_undo: Vec<FileUndoStep>,
     pub(crate) capture_time_history: CaptureTimeHistory,
     pub(crate) trash: crate::file_ops::TrashFiles,
@@ -214,7 +211,7 @@ impl State {
             loader,
             facts_gate: WorkGate::default(),
             thumbnails: ThumbnailCache::default(),
-            keymap_problems: keys.problems.clone(),
+            notices: Notices::new(keys.problems.clone()),
             keymap_file_watch: keymap::KeymapFileWatch::default(),
             keys,
             settings: Settings::default(),
@@ -231,18 +228,13 @@ impl State {
             metadata: EditedPhotos::new(MemoryStore::default()),
             inspector: Inspector::default(),
             metadata_tools: MetadataTools::new(),
-            toast: None,
-            problem_history: ProblemHistory::default(),
-            problem_details: None,
             histograms: HashMap::new(),
             histogram_awaited: None,
             uploads: Uploads::new(),
             uploads_ui: UploadsUi::new(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
-            photo_menu: None,
-            folder_menu: None,
-            sort_menu_open: false,
+            menus: Menus::new(),
             file_undo: Vec::new(),
             capture_time_history: CaptureTimeHistory::default(),
             trash: crate::file_ops::trash_files,
