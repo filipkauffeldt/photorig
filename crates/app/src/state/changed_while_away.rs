@@ -90,7 +90,7 @@ impl State {
             checked_since,
         };
         if let Err(source) = self.away_check.start(photos) {
-            self.report_problem(
+            self.notices.report_problem(
                 "Cannot check folder for changes",
                 &AppError::SpawnWorkerThread { source },
             );

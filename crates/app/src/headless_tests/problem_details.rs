@@ -77,7 +77,7 @@ fn a_reported_problem_keeps_its_cause_behind_the_toast_icon_for_as_long_as_it_is
     let mut app = synthetic(5);
     app.runtime.update(|state, transaction| {
         let cause = std::io::Error::other("the disk that holds the settings was unplugged");
-        state.report_problem("Settings not saved", &cause);
+        state.notices.report_problem("Settings not saved", &cause);
         transaction.instant();
     });
     app.settle();
@@ -102,7 +102,7 @@ fn a_reported_problem_keeps_its_cause_behind_the_toast_icon_for_as_long_as_it_is
 fn report_an_unsaved_setting(app: &mut Harness) {
     app.runtime.update(|state, transaction| {
         let cause = std::io::Error::other("the disk that holds the settings was unplugged");
-        state.report_problem("Settings not saved", &cause);
+        state.notices.report_problem("Settings not saved", &cause);
         transaction.instant();
     });
     app.settle();

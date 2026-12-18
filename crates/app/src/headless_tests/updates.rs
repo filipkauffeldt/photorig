@@ -342,7 +342,7 @@ fn a_passing_toast_shows_beside_the_notice_without_replacing_it() {
     let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
 
     app.runtime
-        .update(|state, _| state.show_notice("Copied".to_owned()));
+        .update(|state, _| state.notices.show_notice("Copied".to_owned()));
     app.settle();
 
     assert!(app.shows_text("Copied"));

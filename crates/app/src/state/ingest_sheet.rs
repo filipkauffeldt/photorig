@@ -139,7 +139,7 @@ impl State {
     pub(crate) fn add_card_folder(&mut self, folder: &Path) {
         match Card::open(folder) {
             Ok(card) => self.offer_card(card, Media::Folder, CardOrigin::AddedFolder),
-            Err(error) => self.report_problem("Cannot add folder", &error),
+            Err(error) => self.notices.report_problem("Cannot add folder", &error),
         }
     }
 

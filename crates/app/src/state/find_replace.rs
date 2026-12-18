@@ -252,8 +252,8 @@ impl State {
             counted(report.photos_with_matches, "photo")
         );
         match self.write_found_text(writes) {
-            Some(step) => self.show_undo_toast(message, step),
-            None => self.show_notice("No changes".to_owned()),
+            Some(step) => self.notices.show_undo_toast(message, step),
+            None => self.notices.show_notice("No changes".to_owned()),
         }
     }
 

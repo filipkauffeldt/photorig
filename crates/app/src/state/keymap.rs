@@ -34,13 +34,15 @@ impl State {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => {
-                self.report_problem("Cannot create keymap file", &error);
+                self.notices
+                    .report_problem("Cannot create keymap file", &error);
                 return;
             }
         };
         self.note_the_keymap_file_as_seen();
         if let Err(error) = transaction.open_path(&path) {
-            self.report_problem("Cannot open keymap file", &error);
+            self.notices
+                .report_problem("Cannot open keymap file", &error);
         }
     }
 
@@ -79,7 +81,8 @@ impl State {
         self.keys = Keys::load(self.config.keymap.as_deref());
         self.notices
             .replace_keymap_problems(self.keys.problems.clone());
-        self.show_notice("Reloaded keyboard shortcuts".into());
+        self.notices
+            .show_notice("Reloaded keyboard shortcuts".into());
         true
     }
 
@@ -95,7 +98,7 @@ impl State {
         if self.notices.has_keymap_problems()
             && let Err(error) = self.config.back_up_keymap()
         {
-            self.report_problem("Keymap not saved", &error);
+            self.notices.report_problem("Keymap not saved", &error);
             return;
         }
         self.notices.clear_keymap_problems();
@@ -104,7 +107,7 @@ impl State {
             .config
             .save_keymap(&self.keys.saved_toml(existing_toml.as_deref()))
         {
-            self.report_problem("Keymap not saved", &error);
+            self.notices.report_problem("Keymap not saved", &error);
         }
         self.note_the_keymap_file_as_seen();
     }

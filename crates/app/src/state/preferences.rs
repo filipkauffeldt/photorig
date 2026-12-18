@@ -12,7 +12,7 @@ use crate::strip_geometry::StripMetrics;
 impl State {
     pub(crate) fn save_settings(&mut self) {
         if let Err(error) = self.config.save_settings(&self.settings) {
-            self.report_problem("Settings not saved", &error);
+            self.notices.report_problem("Settings not saved", &error);
         }
     }
 

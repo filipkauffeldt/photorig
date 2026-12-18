@@ -133,7 +133,7 @@ impl State {
             });
         if let Err(source) = spawned {
             self.refresh.cancel();
-            self.report_problem(
+            self.notices.report_problem(
                 "Cannot refresh folder",
                 &AppError::SpawnWorkerThread { source },
             );
@@ -156,7 +156,7 @@ impl State {
             Ok(rescan) => self.show_rescan(rescan, transaction),
             Err(error) => {
                 self.check_the_listed_folders(transaction);
-                self.report_problem("Cannot refresh folder", &error);
+                self.notices.report_problem("Cannot refresh folder", &error);
             }
         }
     }

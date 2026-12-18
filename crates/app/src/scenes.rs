@@ -447,7 +447,9 @@ fn show_no_caption_start_rules(state: &mut State) {
 
 fn show_invalid_caption_start_pattern(state: &mut State) {
     show_caption_start_rules(state, [CaptionStartRule::new(RuleKind::Pattern, r"\d{6(")]);
-    state.show_problem_details(ProblemSource::CaptionStartRule(0));
+    state
+        .notices
+        .show_problem_details(ProblemSource::CaptionStartRule(0));
 }
 
 fn show_caption_start_rules(state: &mut State, rules: impl IntoIterator<Item = CaptionStartRule>) {
@@ -774,7 +776,9 @@ fn show_ingest_failures(state: &mut State) {
     }
     run.finish();
     state.ingest.runs.push(run);
-    state.show_problem_details(ProblemSource::IngestSummary);
+    state
+        .notices
+        .show_problem_details(ProblemSource::IngestSummary);
 }
 
 fn give_voice_memos(state: &mut State, indices: &[usize]) {
@@ -1133,7 +1137,7 @@ fn afternoon_of_the_seventh(minute: u32) -> DateTime<Utc> {
 
 fn show_crash_notice(state: &mut State) {
     mark_the_first_photos(state);
-    state.show_unannounced_crash(
+    state.notices.show_unannounced_crash(
         "PhotoRig crash log\nMessage: index out of bounds\nLocation: crates/app/src/state/grid.rs:88:9"
             .to_owned(),
     );

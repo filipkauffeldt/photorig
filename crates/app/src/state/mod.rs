@@ -42,7 +42,6 @@ mod metadata_tools;
 mod mouse_buttons;
 mod name_samples;
 mod notices;
-mod notices_wrappers;
 mod overlay;
 mod paging;
 mod pane_details;

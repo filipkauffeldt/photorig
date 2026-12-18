@@ -53,7 +53,8 @@ impl State {
             });
         if let Err(error) = ejecting {
             self.ingest.ejecting.remove(&card);
-            self.show_failure(Problem::new("Cannot eject", error.to_string()));
+            self.notices
+                .show_failure(Problem::new("Cannot eject", error.to_string()));
         }
     }
 
@@ -67,11 +68,12 @@ impl State {
         match result {
             Ok(()) => {
                 self.ingest.available.remove_volume(card);
-                self.show_notice(format!("Ejected {label}"));
+                self.notices.show_notice(format!("Ejected {label}"));
             }
             Err(error) => {
                 let summary = format!("Cannot eject {label}");
-                self.show_failure(Problem::new(summary, describe(&error)));
+                self.notices
+                    .show_failure(Problem::new(summary, describe(&error)));
             }
         }
     }

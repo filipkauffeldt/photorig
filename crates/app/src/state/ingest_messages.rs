@@ -69,7 +69,7 @@ impl State {
             }
             IngestMessage::TemplateSkipped { photo, reason } => {
                 let summary = format!("Template not applied: {photo}");
-                self.show_failure(Problem::new(summary, reason));
+                self.notices.show_failure(Problem::new(summary, reason));
             }
             IngestMessage::VolumeAppeared { card, media } => {
                 self.offer_card(card, media, CardOrigin::MountedVolume);
@@ -97,7 +97,7 @@ impl State {
     }
 
     fn reject_card(&mut self, card: CardId, problem: Problem) {
-        self.show_failure(problem.clone());
+        self.notices.show_failure(problem.clone());
         if let Some(run) = self.ingest.run_mut(card) {
             run.status = CardStatus::Rejected(problem);
         }
@@ -211,7 +211,7 @@ impl State {
         if let Some(run) = self.ingest.run_mut(card) {
             run.status = CardStatus::Removed;
         }
-        self.show_notice("Card removed".to_owned());
+        self.notices.show_notice("Card removed".to_owned());
         self.withdraw_unfinished(card);
     }
 }

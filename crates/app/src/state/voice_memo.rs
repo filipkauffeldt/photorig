@@ -22,7 +22,7 @@ impl State {
         let failures = self.voice_memos.take_failures();
         let failed = !failures.is_empty();
         for failure in failures {
-            self.report_problem("Cannot play memo", &failure);
+            self.notices.report_problem("Cannot play memo", &failure);
         }
         failed
     }

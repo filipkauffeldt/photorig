@@ -89,7 +89,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
         state.add_card_folder(folder);
     }
     if let Some(problem) = settings_problem {
-        state.report_problem("Settings error", &problem);
+        state.notices.report_problem("Settings error", &problem);
     }
     state.announce_the_crash_from_the_last_run();
     state.restore_the_upload_queue();

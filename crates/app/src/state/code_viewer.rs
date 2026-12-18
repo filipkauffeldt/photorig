@@ -135,7 +135,7 @@ impl State {
             Some(field) => self.paste_into_field(field, &text),
             None => {
                 transaction.copy(text);
-                self.show_notice(COPIED_NOTICE.to_owned());
+                self.notices.show_notice(COPIED_NOTICE.to_owned());
             }
         }
     }

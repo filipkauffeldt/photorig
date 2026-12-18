@@ -102,7 +102,7 @@ impl State {
     pub(crate) fn view_only(&mut self, path: &Path, transaction: &mut Tx) {
         self.folder_list.stop_waiting_for_its_drive();
         if let Err(error) = self.try_open_folder(path, transaction) {
-            self.report_problem("Cannot open folder", &error);
+            self.notices.report_problem("Cannot open folder", &error);
         }
     }
 
@@ -113,7 +113,7 @@ impl State {
 
     pub(super) fn show_view(&mut self, viewed: &ViewedFolders, transaction: &mut Tx) {
         if let Err(error) = self.try_open_view(viewed, transaction) {
-            self.report_problem("Cannot open folder", &error);
+            self.notices.report_problem("Cannot open folder", &error);
         }
     }
 
@@ -129,7 +129,7 @@ impl State {
         match (folder_click_at(mods), out_of_reach) {
             (FolderClick::Range, _) => self.view_the_rows_from_the_anchor_to(position, transaction),
             (FolderClick::Toggle | FolderClick::Plain, Some(notice)) => {
-                self.show_notice(notice.to_owned());
+                self.notices.show_notice(notice.to_owned());
             }
             (FolderClick::Toggle, None) => {
                 self.folder_list.remember_the_click_anchor(&clicked);

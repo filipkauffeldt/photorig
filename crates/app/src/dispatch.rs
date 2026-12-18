@@ -78,7 +78,7 @@ fn lets_go_of_a_chord_modifier(event: &KeyEvent) -> bool {
 fn dispatch_to_problem_details(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     let closes = event.key == Key::Escape;
     if closes {
-        state.close_problem_details();
+        state.notices.close_problem_details();
         transaction.instant();
     }
     closes
