@@ -5,9 +5,7 @@ use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::State;
-use crate::metadata::{
-    CodeTables, EditedPhotos, FoldedGroup, MemoryStore, ScannedPhoto, SidecarStore,
-};
+use crate::metadata::{EditedPhotos, FoldedGroup, MemoryStore, ScannedPhoto, SidecarStore};
 use crate::sample;
 use crate::sidebar_layout;
 
@@ -16,7 +14,8 @@ impl State {
         self.photos.mark_as_sample_content();
         let sample_fields = sample::metadata_fields();
         self.metadata = EditedPhotos::new(MemoryStore::with_unsaved_photos_holding(sample_fields));
-        self.metadata_tools.template = Some(sample_template());
+        self.metadata_tools
+            .use_active_template(Some(sample_template()));
     }
 
     pub(crate) fn read_metadata_from_files(&mut self) {
@@ -36,10 +35,11 @@ impl State {
     }
 
     pub(crate) fn apply_metadata_settings(&mut self) {
-        self.metadata_tools.codes =
-            CodeTables::from_files(self.settings.code_replacement_files.clone());
+        self.metadata_tools
+            .load_code_files(self.settings.code_replacement_files.clone());
         self.reload_code_tables();
-        self.metadata_tools.template = self.configured_template();
+        let template = self.configured_template();
+        self.metadata_tools.use_active_template(template);
     }
 
     fn configured_template(&mut self) -> Option<MetadataTemplate> {
@@ -56,7 +56,7 @@ impl State {
     }
 
     pub(super) fn reload_code_tables(&mut self) {
-        for error in self.metadata_tools.codes.reload_if_changed() {
+        for error in self.metadata_tools.reload_code_tables() {
             self.report_problem("Unreadable code replacements", &error);
         }
     }

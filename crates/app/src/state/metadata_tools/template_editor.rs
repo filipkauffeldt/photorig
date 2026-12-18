@@ -101,4 +101,45 @@ impl MetadataTools {
             self.unsaved_template_edit = Some(editor);
         }
     }
+
+    pub(in crate::state) fn take_unsaved_template_edit(&mut self) -> Box<TemplateEditor> {
+        self.unsaved_template_edit.take().unwrap_or_default()
+    }
+
+    pub(in crate::state) fn unsaved_template_edit(&self) -> Option<&TemplateEditor> {
+        self.unsaved_template_edit.as_deref()
+    }
+
+    pub(in crate::state) fn unsaved_template_edit_needs_saving(&mut self) -> bool {
+        let Some(editor) = self.unsaved_template_edit.as_deref_mut() else {
+            return false;
+        };
+        editor.draft.add_all_typed_items();
+        editor.draft.template() != editor.saved
+    }
+
+    pub(in crate::state) fn keep_unsaved_template_saved(
+        &mut self,
+        path: &Path,
+        template: MetadataTemplate,
+        written: String,
+    ) {
+        let Some(editor) = self.unsaved_template_edit.as_deref_mut() else {
+            return;
+        };
+        editor.draft.name = template.name.clone();
+        editor.saved = template;
+        editor.file = Some(OpenedFile::new(
+            path.to_owned(),
+            photorig_meta::is_xmp_path(path).then_some(written),
+        ));
+    }
+
+    pub(crate) fn previews_the_template(&self) -> bool {
+        self.previews_the_template
+    }
+
+    pub(in crate::state) fn toggle_template_preview(&mut self) {
+        self.previews_the_template = !self.previews_the_template;
+    }
 }

@@ -32,7 +32,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         .item(
             MenuItem::new("Paste metadata")
                 .key("menu-paste-metadata")
-                .disabled(state.metadata_tools.copied_metadata.is_none())
+                .disabled(state.metadata_tools.copied_metadata().is_none())
                 .on_select_tx(run_action(Action::PasteMetadata)),
         )
         .item(action_item(
@@ -242,7 +242,7 @@ fn sort_item_key(sort: SortOrder) -> String {
 }
 
 pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
-    let Some((x, y)) = state.metadata_tools.template_menu else {
+    let Some((x, y)) = state.metadata_tools.template_menu() else {
         return Vec::new();
     };
     let mut layer = Vec::new();

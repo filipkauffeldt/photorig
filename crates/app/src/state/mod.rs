@@ -133,8 +133,8 @@ pub(crate) use mark_filter::{
     TagOption,
 };
 pub(crate) use metadata_tools::{
-    CopiedMetadata, EditorStep, MetadataTools, TemplateChoice, TemplateEditor,
-    TemplatePickerPurpose, TemplateSource, UnsavedAnswer,
+    EditorStep, MetadataTools, TemplateChoice, TemplateEditor, TemplatePickerPurpose,
+    TemplateSource, UnsavedAnswer,
 };
 use missing_folders::FolderPresenceChecks;
 pub(crate) use overlay::{

@@ -66,11 +66,7 @@ impl State {
     }
 
     fn open_the_template_editor_dialog(&mut self) {
-        let editor = self
-            .metadata_tools
-            .unsaved_template_edit
-            .take()
-            .unwrap_or_default();
+        let editor = self.metadata_tools.take_unsaved_template_edit();
         let dialog = Overlay::TemplateEditor(editor);
         match matches!(self.overlay, Overlay::Settings(_)) {
             true => self.open_dialog_over(dialog),
@@ -80,14 +76,7 @@ impl State {
 
     fn edited_template(&self) -> Option<&TemplateEditor> {
         self.template_editor()
-            .or(self.metadata_tools.unsaved_template_edit.as_deref())
-    }
-
-    fn edited_template_mut(&mut self) -> Option<&mut TemplateEditor> {
-        match self.template_editor().is_some() {
-            true => self.template_editor_mut(),
-            false => self.metadata_tools.unsaved_template_edit.as_deref_mut(),
-        }
+            .or(self.metadata_tools.unsaved_template_edit())
     }
 
     fn list_templates_in_the_editor(&mut self) {
@@ -194,11 +183,14 @@ impl State {
     }
 
     pub(crate) fn ask_about_unsaved_template_before_closing(&mut self) -> bool {
-        let Some(editor) = self.edited_template_mut() else {
-            return false;
+        let dirty = match self.template_editor_mut() {
+            Some(editor) => {
+                editor.draft.add_all_typed_items();
+                editor.is_dirty()
+            }
+            None => self.metadata_tools.unsaved_template_edit_needs_saving(),
         };
-        editor.draft.add_all_typed_items();
-        if !editor.is_dirty() {
+        if !dirty {
             return false;
         }
         if !matches!(self.overlay, Overlay::TemplateEditor(_)) {
@@ -331,10 +323,14 @@ impl State {
     }
 
     fn keep_as_saved(&mut self, path: &Path, template: MetadataTemplate, written: String) {
-        let Some(editor) = self.edited_template_mut() else {
+        if self.template_editor().is_some() {
+            if let Some(editor) = self.template_editor_mut() {
+                editor.mark_saved(path, template, written);
+            }
             return;
-        };
-        editor.mark_saved(path, template, written);
+        }
+        self.metadata_tools
+            .keep_unsaved_template_saved(path, template, written);
     }
 
     fn use_the_saved_template(&mut self, path: &Path) {
@@ -389,11 +385,11 @@ impl State {
     pub(crate) fn toggle_template_preview(&mut self) {
         self.reload_code_tables();
         self.open_metadata(self.browsing.cursor());
-        self.metadata_tools.previews_the_template = !self.metadata_tools.previews_the_template;
+        self.metadata_tools.toggle_template_preview();
     }
 
     pub(crate) fn preview_context(&self) -> Option<ExpansionContext> {
-        if !self.metadata_tools.previews_the_template {
+        if !self.metadata_tools.previews_the_template() {
             return None;
         }
         let record = self.photos.record(self.browsing.cursor())?;
@@ -407,21 +403,15 @@ impl State {
     ) -> Option<String> {
         let row = self.template_editor()?.draft.row(field);
         let values = row.values(field);
-        let delimiter = self.metadata_tools.codes.set().delimiter();
+        let codes = self.metadata_tools.codes();
+        let delimiter = codes.set().delimiter();
         let has_tokens = values
             .iter()
             .any(|value| !token_ranges(value, delimiter).is_empty());
         (row.included && has_tokens).then(|| {
             values
                 .iter()
-                .map(|value| {
-                    expand_codes_then_variables(
-                        value,
-                        context,
-                        Some(self.metadata_tools.codes.set()),
-                    )
-                    .text
-                })
+                .map(|value| expand_codes_then_variables(value, context, Some(codes.set())).text)
                 .collect::<Vec<_>>()
                 .join(", ")
         })

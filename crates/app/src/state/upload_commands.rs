@@ -258,7 +258,7 @@ impl State {
             if_exists: options.if_exists,
             log_folder: options.upload_log_folder.clone(),
         };
-        let codes = Arc::new(self.metadata_tools.codes.set().clone());
+        let codes = Arc::new(self.metadata_tools.codes().set().clone());
         let photos = self.browsing.action_targets();
         for (position, &photo) in photos.iter().enumerate() {
             let sequence = options.next_sequence.saturating_add(position as u32);

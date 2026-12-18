@@ -27,7 +27,7 @@ impl State {
     fn has_a_menu_open(&self) -> bool {
         self.photo_menu.is_some()
             || self.folder_menu.is_some()
-            || self.metadata_tools.template_menu.is_some()
+            || self.metadata_tools.template_menu().is_some()
             || self.sort_menu_open
     }
 }

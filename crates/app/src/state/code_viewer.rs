@@ -79,7 +79,7 @@ impl State {
         let Some(viewer) = self.code_viewer() else {
             return Vec::new();
         };
-        code_sections(&self.metadata_tools.codes, &viewer.search.text)
+        code_sections(self.metadata_tools.codes(), &viewer.search.text)
     }
 
     pub(crate) fn code_search_changed(&mut self) {

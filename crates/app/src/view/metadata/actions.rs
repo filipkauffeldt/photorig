@@ -63,7 +63,7 @@ fn template_name_button(name: String, color: Color) -> El {
 
 pub(super) fn action_bar(state: &State) -> El {
     let paste = action_button("Paste", Action::PasteMetadata)
-        .disabled(state.metadata_tools.copied_metadata.is_none());
+        .disabled(state.metadata_tools.copied_metadata().is_none());
     let buttons = row()
         .w_full()
         .gap(space::M)

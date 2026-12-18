@@ -187,7 +187,7 @@ impl State {
         let editor = self.inspector.editor_mut(field);
         editor.forget_replacement();
         if field == Field::Description {
-            editor.replace_typed_code(self.metadata_tools.codes.set(), cause);
+            editor.replace_typed_code(self.metadata_tools.codes().set(), cause);
         }
         self.copy_editor_into_fields(field);
     }
@@ -273,7 +273,7 @@ impl State {
         let unresolved = self
             .inspector
             .editor_mut(field)
-            .expand_all(self.metadata_tools.codes.set(), &context);
+            .expand_all(self.metadata_tools.codes().set(), &context);
         match unresolved.is_empty() {
             true => self.inspector.unresolved.remove(&field),
             false => self.inspector.unresolved.insert(field, unresolved),

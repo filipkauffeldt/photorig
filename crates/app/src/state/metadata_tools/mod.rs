@@ -1,5 +1,8 @@
+mod active_template;
 mod codes;
+mod invariants;
 mod metadata_commands;
+mod staging;
 mod template_editor;
 mod template_menu;
 mod template_picker;
@@ -13,14 +16,14 @@ use photorig_meta::MetadataTemplate;
 use crate::metadata::CodeTables;
 
 pub(crate) struct MetadataTools {
-    pub(crate) codes: CodeTables,
-    pub(crate) copied_metadata: Option<CopiedMetadata>,
-    pub(crate) template_choices: Vec<TemplateChoice>,
-    pub(crate) template_picker_purpose: TemplatePickerPurpose,
-    pub(crate) unsaved_template_edit: Option<Box<TemplateEditor>>,
-    pub(crate) previews_the_template: bool,
-    pub(crate) template_menu: Option<(f32, f32)>,
-    pub(crate) template: Option<MetadataTemplate>,
+    codes: CodeTables,
+    copied_metadata: Option<CopiedMetadata>,
+    template_choices: Vec<TemplateChoice>,
+    template_picker_purpose: TemplatePickerPurpose,
+    unsaved_template_edit: Option<Box<TemplateEditor>>,
+    previews_the_template: bool,
+    template_menu: Option<(f32, f32)>,
+    template: Option<MetadataTemplate>,
 }
 
 impl MetadataTools {
