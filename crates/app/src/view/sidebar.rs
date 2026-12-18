@@ -209,7 +209,7 @@ fn all_folders_row(state: &State) -> El {
     })
     .on_secondary_press(|state: &mut State, press, transaction: &mut Tx| {
         transaction.instant();
-        state.open_all_folders_menu(press);
+        state.menus.open_all_folders_menu(press);
     });
     highlighted(entry, state.folder.shows_all)
 }
@@ -254,7 +254,7 @@ fn recent_folder_row(state: &State, position: usize, folder: &FolderRow) -> El {
     })
     .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
         transaction.instant();
-        state.open_folder_menu(position, press);
+        state.menus.open_folder_menu(position, press);
     });
     indented_under_its_parent(
         highlighted(entry, is_current),

@@ -1,37 +1,13 @@
-use std::collections::VecDeque;
-
 use rune::Tx;
 
 use super::State;
 use crate::crash_log::{self, CrashLog};
-use crate::diagnostics::{self, Diagnostics, OpenFolder, RECENT_PROBLEMS_SHOWN};
-use crate::problem::Problem;
+use crate::diagnostics::{self, Diagnostics, OpenFolder};
 use crate::{build_info, operating_system};
 
-const CRASH_NOTICE: &str = "PhotoRig quit unexpectedly last time.";
 const COPIED_NOTICE: &str = "Copied diagnostics";
 
-#[derive(Debug, Default)]
-pub(crate) struct ProblemHistory(VecDeque<Problem>);
-
-impl ProblemHistory {
-    fn remember(&mut self, problem: &Problem) {
-        self.0.push_back(problem.clone());
-        while self.0.len() > RECENT_PROBLEMS_SHOWN {
-            self.0.pop_front();
-        }
-    }
-
-    fn recent(&self) -> Vec<Problem> {
-        self.0.iter().cloned().collect()
-    }
-}
-
 impl State {
-    pub(super) fn remember_problem(&mut self, problem: &Problem) {
-        self.problem_history.remember(problem);
-    }
-
     pub(crate) fn announce_the_crash_from_the_last_run(&mut self) {
         if !self.config.writable {
             return;
@@ -42,12 +18,8 @@ impl State {
         let Some(crash) = crash_log::unannounced_crash_log(&folder) else {
             return;
         };
-        self.show_unannounced_crash(crash.text.clone());
+        self.notices.show_unannounced_crash(crash.text.clone());
         self.mark_announced(&folder, &crash);
-    }
-
-    pub(crate) fn show_unannounced_crash(&mut self, crash_text: String) {
-        self.show_crash_notice(CRASH_NOTICE.to_owned(), crash_text);
     }
 
     fn mark_announced(&mut self, folder: &std::path::Path, crash: &CrashLog) {
@@ -58,7 +30,7 @@ impl State {
 
     pub(crate) fn copy_diagnostics(&mut self, transaction: &mut Tx) {
         transaction.copy(self.diagnostics_text());
-        self.show_notice(COPIED_NOTICE.to_owned());
+        self.notices.show_notice(COPIED_NOTICE.to_owned());
     }
 
     pub(crate) fn diagnostics_text(&self) -> String {
@@ -82,7 +54,7 @@ impl State {
                 .filter(|run| run.is_copying())
                 .count(),
             running_uploads: self.uploads.unfinished_count(),
-            recent_problems: self.problem_history.recent(),
+            recent_problems: self.notices.recent_problems(),
             crash_log: self.newest_crash_log_text(),
         }
     }

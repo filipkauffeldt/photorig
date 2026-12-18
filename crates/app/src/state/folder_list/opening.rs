@@ -149,7 +149,7 @@ impl State {
         let found: Vec<PathBuf> = subfolders.iter().map(|row| row.path.clone()).collect();
         self.settings.remember_subfolders(parent, &found);
         self.save_settings();
-        self.close_folder_menu();
+        self.menus.close_folder_menu();
         self.folder_list
             .list_recent_folders_without_recounting(subfolders, &self.settings.recent_folders);
     }

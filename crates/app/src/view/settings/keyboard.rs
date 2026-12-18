@@ -77,7 +77,8 @@ fn toolbar(window: &SettingsWindow) -> El {
 
 fn keymap_notes(state: &State) -> Option<El> {
     let problems = state
-        .keymap_problems
+        .notices
+        .keymap_problems()
         .iter()
         .map(|problem| format!("keymap.toml: {problem}"));
     let displaced = state.keys.displaced_defaults.iter().map(|displaced| {

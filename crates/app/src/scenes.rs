@@ -197,7 +197,7 @@ fn show_sort_menu(state: &mut State) {
     mark_the_first_photos(state);
     state.settings.general.sort = SortOrder::Rating;
     state.refresh_order(&mut Tx::default());
-    state.sort_menu_open = true;
+    state.menus.stage_sort_menu_open(true);
 }
 
 fn show_general_settings(state: &mut State) {

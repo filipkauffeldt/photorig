@@ -161,7 +161,7 @@ impl State {
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
         self.save_before_closing();
         self.inspector = Default::default();
-        self.toast = None;
+        self.notices.clear_toast();
         self.histograms.clear();
     }
 

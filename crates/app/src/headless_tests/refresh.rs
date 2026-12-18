@@ -370,7 +370,7 @@ fn refreshing_the_sample_photos_changes_nothing() {
     assert_eq!(app.state().photos.photo_count(), 12);
     assert_eq!(app.state().browsing.cursor(), 3);
     assert!(!app.state().is_refreshing_folder());
-    assert!(app.state().toast.is_none());
+    assert!(app.state().notices.toast().is_none());
 }
 
 #[test]
@@ -384,7 +384,7 @@ fn refreshing_a_folder_that_is_gone_says_so_and_dims_its_row() {
     app.press(Key::Function(5));
     app.wait_for_the_refresh();
 
-    assert!(app.state().toast.is_some());
+    assert!(app.state().notices.toast().is_some());
     assert!(app.state().folder_list.rows()[0].is_out_of_reach());
     assert!(app.state().library_is_empty());
     std::fs::rename(&moved, &path).unwrap();

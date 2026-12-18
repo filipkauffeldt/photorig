@@ -66,7 +66,8 @@ fn an_editor_that_cannot_start_is_reported() {
     assert!(app.shows("toast"));
     assert_eq!(
         app.state()
-            .toast
+            .notices
+            .toast()
             .as_ref()
             .map(|toast| toast.message.as_str()),
         Some("Cannot start editor")

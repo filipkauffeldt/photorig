@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use photorig_core::Action;
 use rune::Tx;
 
-use super::toast::UndoTarget;
+use super::notices::UndoTarget;
 use super::{Selection, State, ViewMode};
 use crate::metadata::{NextStep, OutsideStep, Step};
 
@@ -17,7 +17,7 @@ impl State {
     }
 
     pub(crate) fn undo_from_toast(&mut self, transaction: &mut Tx) {
-        let Some(target) = self.toast.take().and_then(|toast| toast.undo) else {
+        let Some(target) = self.notices.take_undo_target() else {
             return;
         };
         self.commit_typing();
@@ -72,7 +72,7 @@ impl State {
             self.refresh_inspector();
             return false;
         };
-        self.dismiss_undo_toast();
+        self.notices.dismiss_undo_toast();
         self.show_photos_changed_by(&step, transaction);
         self.refresh_inspector();
         true
