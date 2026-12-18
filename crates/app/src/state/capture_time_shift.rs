@@ -10,7 +10,7 @@ use rune::{TextEdit, Tx};
 
 use super::metadata_commands::counted;
 use super::{Overlay, Photos, State};
-use crate::metadata::{KEPT_UNDO_STEPS, OutsideStep};
+use crate::metadata::OutsideStep;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShiftedFile {
@@ -29,12 +29,6 @@ struct ShiftedPhoto {
 #[derive(Debug, Clone)]
 pub(crate) struct CaptureTimeStep {
     photos: Vec<ShiftedPhoto>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct CaptureTimeHistory {
-    done: Vec<CaptureTimeStep>,
-    undone: Vec<CaptureTimeStep>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,23 +127,18 @@ impl State {
     }
 
     fn remember_capture_time_step(&mut self, step: CaptureTimeStep) {
-        let history = &mut self.file_history.capture_time_history;
-        history.done.push(step);
-        history.undone.clear();
-        if history.done.len() > KEPT_UNDO_STEPS {
-            history.done.remove(0);
-        }
+        self.file_history.remember_capture_time_shift(step);
         self.metadata.record_outside(OutsideStep::CaptureTimeShift);
     }
 
     pub(crate) fn undo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
-        let Some(step) = self.file_history.capture_time_history.done.pop() else {
+        let Some(step) = self.file_history.take_latest_capture_time_shift() else {
             return false;
         };
         self.metadata.wait_for_saves();
         let failures = rewrite_files_of(&self.photos, &step, Direction::Backward);
         self.adopt_capture_times(&step, Direction::Backward, transaction);
-        self.file_history.capture_time_history.undone.push(step);
+        self.file_history.note_capture_time_shift_undone(step);
         self.metadata
             .note_outside_undone(OutsideStep::CaptureTimeShift);
         self.notices.dismiss_undo_toast();
@@ -158,13 +147,13 @@ impl State {
     }
 
     pub(super) fn redo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
-        let Some(step) = self.file_history.capture_time_history.undone.pop() else {
+        let Some(step) = self.file_history.take_redone_capture_time_shift() else {
             return false;
         };
         self.metadata.wait_for_saves();
         let failures = rewrite_files_of(&self.photos, &step, Direction::Forward);
         self.adopt_capture_times(&step, Direction::Forward, transaction);
-        self.file_history.capture_time_history.done.push(step);
+        self.file_history.note_capture_time_shift_redone(step);
         self.metadata
             .note_outside_redone(OutsideStep::CaptureTimeShift);
         self.report_shift_failures(failures);

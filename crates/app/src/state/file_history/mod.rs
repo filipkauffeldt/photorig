@@ -1,9 +1,13 @@
-use super::capture_time_shift::CaptureTimeHistory;
-use super::file_commands::FileUndoStep;
+mod capture_time;
+mod file_operations;
+
+use capture_time::CaptureTimeHistory;
+
+pub(crate) use file_operations::FileUndoStep;
 
 pub(crate) struct FileHistory {
-    pub(crate) file_undo: Vec<FileUndoStep>,
-    pub(crate) capture_time_history: CaptureTimeHistory,
+    file_undo: Vec<FileUndoStep>,
+    capture_time_history: CaptureTimeHistory,
 }
 
 impl FileHistory {
