@@ -45,10 +45,11 @@ impl State {
         let files: Vec<PathBuf> = (photos.iter())
             .flat_map(|photo| photo.files.iter().cloned())
             .collect();
+        let folders_when_asked = self.folder.members.clone();
         let queued = transaction.trash_paths(
             files,
             move |state: &mut State, outcome, transaction: &mut Tx| {
-                state.report_trashed_photos(&photos, &outcome, transaction);
+                state.report_trashed_photos(&photos, &folders_when_asked, &outcome, transaction);
             },
         );
         if let Err(error) = queued {
@@ -59,13 +60,16 @@ impl State {
     fn report_trashed_photos(
         &mut self,
         photos: &[PhotoFiles],
+        folders_when_asked: &[PathBuf],
         outcome: &Result<(), TrashError>,
         transaction: &mut Tx,
     ) {
         let failures = file_ops::failed_deletions(photos, outcome);
         let deleted = photos.len() - failures.len();
-        if deleted > 0 {
+        if file_ops::any_file_trashed(outcome) && self.folder.members == folders_when_asked {
             self.reload_folder_keeping_view(transaction);
+        }
+        if deleted > 0 {
             self.notices
                 .show_notice(format!("Deleted {}", counted(deleted)));
         }

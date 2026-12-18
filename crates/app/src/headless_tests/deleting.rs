@@ -139,3 +139,56 @@ fn a_delete_that_fails_as_a_whole_reports_the_failure_and_keeps_every_photo() {
     assert_eq!(app.state().photos.image_count(), 2);
     assert_eq!(toast_message(&app).as_deref(), Some("Cannot delete"));
 }
+
+#[test]
+fn a_photo_whose_sidecar_fails_to_trash_still_leaves_the_listing_once_its_raw_is_gone() {
+    let folder = photos_with_companions(&["a"]);
+    let mut app = open_listing(&folder, 1);
+    select_all_and_confirm_delete(&mut app);
+    let request = only_trash_request(&mut app);
+    let (stuck, trashed): (Vec<PathBuf>, Vec<PathBuf>) = request
+        .paths
+        .iter()
+        .cloned()
+        .partition(|path| path.ends_with("a.xmp"));
+    remove_from_disk(&trashed);
+
+    app.runtime.complete_trash(
+        request.id,
+        Err(TrashError::Batch {
+            succeeded: trashed,
+            failed: vec![TrashFailure {
+                path: stuck[0].clone(),
+                reason: "locked".into(),
+            }],
+        }),
+    );
+    app.settle();
+
+    assert!(!exists(folder.path(), "a.NEF"));
+    assert_eq!(app.state().photos.image_count(), 0);
+    assert_eq!(toast_message(&app).as_deref(), Some("Cannot delete"));
+}
+
+#[test]
+fn a_folder_opened_while_the_trash_is_working_is_not_reloaded() {
+    let shoot = photos_with_companions(&["a", "b"]);
+    let elsewhere = photos_with_companions(&["c"]);
+    let mut app = open_listing(&shoot, 2);
+    select_all_and_confirm_delete(&mut app);
+    let request = only_trash_request(&mut app);
+    app.runtime.update(|state, transaction| {
+        state.open_folder(elsewhere.path(), transaction);
+    });
+    app.wait_until("the other folder is listed", |state| {
+        state.photos.image_count() == 1
+    });
+    remove_from_disk(&request.paths);
+    std::fs::write(elsewhere.path().join("d.NEF"), b"bytes").unwrap();
+
+    app.runtime.complete_trash(request.id, Ok(()));
+    app.settle();
+
+    assert_eq!(app.visible_names(), ["c.NEF"]);
+    assert_eq!(toast_message(&app).as_deref(), Some("Deleted 2 photos"));
+}

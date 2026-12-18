@@ -55,6 +55,14 @@ pub(crate) fn photo_files_of(record: &ImageRecord) -> PhotoFiles {
     }
 }
 
+pub(crate) fn any_file_trashed(outcome: &Result<(), TrashError>) -> bool {
+    match outcome {
+        Ok(()) => true,
+        Err(TrashError::Batch { succeeded, .. }) => !succeeded.is_empty(),
+        Err(_) => false,
+    }
+}
+
 pub(crate) fn failed_deletions(
     photos: &[PhotoFiles],
     outcome: &Result<(), TrashError>,
@@ -512,6 +520,25 @@ mod tests {
                 failed: vec![failure_of("/shoot/a.xmp")],
             }
         );
+    }
+
+    #[test]
+    fn files_are_trashed_when_the_request_succeeded_or_a_batch_moved_some() {
+        let moved_some = Err(TrashError::Batch {
+            succeeded: vec!["/shoot/a.NEF".into()],
+            failed: vec![failure_of("/shoot/a.xmp")],
+        });
+        let moved_none = Err(TrashError::Batch {
+            succeeded: Vec::new(),
+            failed: vec![failure_of("/shoot/a.xmp")],
+        });
+
+        assert!(any_file_trashed(&Ok(())));
+        assert!(any_file_trashed(&moved_some));
+        assert!(!any_file_trashed(&moved_none));
+        assert!(!any_file_trashed(&Err(TrashError::Failed(
+            "no trash".into()
+        ))));
     }
 
     #[test]
