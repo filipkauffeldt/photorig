@@ -99,14 +99,14 @@ fn upload_presets_are_added_edited_and_removed_and_persist() {
     scroll_upload_settings_down(&mut app);
     app.click("preset-save");
 
-    let presets = &app.state().upload_presets.presets;
+    let presets = &app.state().uploads_ui.upload_presets.presets;
     assert_eq!(presets.len(), 1);
     assert_eq!(presets[0].host, "ftp.example2");
     assert_eq!(presets[0].name, "agency");
 
     let config = app.config;
     let reopened = launch_with_config(Options::default(), config);
-    let presets = &reopened.state().upload_presets.presets;
+    let presets = &reopened.state().uploads_ui.upload_presets.presets;
     assert_eq!(presets.len(), 1);
     assert_eq!(presets[0].host, "ftp.example2");
 
@@ -115,7 +115,14 @@ fn upload_presets_are_added_edited_and_removed_and_persist() {
     reopened.click("tab-upload");
     reopened.click("preset-remove0");
 
-    assert!(reopened.state().upload_presets.presets.is_empty());
+    assert!(
+        reopened
+            .state()
+            .uploads_ui
+            .upload_presets
+            .presets
+            .is_empty()
+    );
 }
 
 #[test]
@@ -126,7 +133,7 @@ fn the_upload_dialog_enqueues_the_raw_and_its_sidecar_for_the_selection() {
         ..Options::default()
     });
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, true)];
     });
 
@@ -167,7 +174,7 @@ fn choosing_the_jpeg_of_a_pair_sends_the_companion_without_a_sidecar() {
         ..Options::default()
     });
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, true)];
     });
 
@@ -401,7 +408,7 @@ fn tagging_a_photo_auto_sends_to_the_preset_that_asks_for_it() {
     ]);
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), true, false)];
     });
 
@@ -465,7 +472,7 @@ fn the_upload_dialog_resizes_nothing_until_the_resize_switch_is_turned_on() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
 
@@ -500,7 +507,7 @@ fn the_watermark_is_off_until_its_switch_is_turned_on_and_only_offered_for_jpeg(
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     app.key_with(Key::Command('u'), alt_command());
@@ -549,7 +556,7 @@ fn the_watermark_is_off_until_its_switch_is_turned_on_and_only_offered_for_jpeg(
 fn arrows_move_along_a_segmented_choice_without_picking_it_and_space_picks_it() {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     app.key_with(Key::Command('u'), alt_command());
@@ -575,7 +582,7 @@ fn sending_without_the_resize_switch_uploads_the_original_file_as_is() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     app.key_with(Key::Command('u'), alt_command());
@@ -598,7 +605,7 @@ fn ctrl_u_resizes_only_for_a_destination_that_remembers_a_resize() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets = vec![
+        state.uploads_ui.upload_presets.presets = vec![
             ftp_preset("plain", "127.0.0.1", Some(1), false, false),
             ftp_preset("small", "127.0.0.1", Some(1), false, false),
         ];
@@ -688,7 +695,7 @@ fn the_photo_menu_sends_uploads_and_exports_through_the_same_actions() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
 
@@ -744,7 +751,7 @@ fn ctrl_u_sends_the_selection_to_the_default_preset_without_any_overlay() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets = vec![
+        state.uploads_ui.upload_presets.presets = vec![
             ftp_preset("agency", "127.0.0.1", Some(1), false, false),
             default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
         ];
@@ -771,7 +778,7 @@ fn culling_keys_keep_working_while_an_upload_runs_with_the_job_list_open() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     app.command_key('a');
@@ -822,7 +829,7 @@ fn queued_photos_carry_a_sending_mark_until_the_upload_is_canceled() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     let first_photo = app.state().photos.records()[0].path.clone();
@@ -846,7 +853,7 @@ fn an_upload_mark_stays_with_its_photo_when_another_folder_opens() {
     let other = two_photo_library();
     let mut app = open(&sent);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     let sent_photo = app.state().photos.records()[0].path.clone();
@@ -881,7 +888,7 @@ fn the_send_shortcut_sends_to_the_default_without_opening_the_job_list() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
 
@@ -897,7 +904,7 @@ fn the_marked_default_wins_over_the_last_used_destination() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets = vec![
+        state.uploads_ui.upload_presets.presets = vec![
             default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
             ftp_preset("agency", "127.0.0.1", Some(1), false, false),
         ];
@@ -914,7 +921,7 @@ fn without_a_marked_default_ctrl_u_uses_the_last_used_destination() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets = vec![
+        state.uploads_ui.upload_presets.presets = vec![
             ftp_preset("wire", "127.0.0.1", Some(1), false, false),
             ftp_preset("agency", "127.0.0.1", Some(1), false, false),
         ];
@@ -931,7 +938,7 @@ fn ctrl_u_reuses_the_rename_and_resize_options_last_sent_from_the_dialog() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     app.key_with(Key::Command('u'), alt_command());
@@ -950,7 +957,7 @@ fn ctrl_u_reuses_the_rename_and_resize_options_last_sent_from_the_dialog() {
 fn marking_a_preset_as_default_unmarks_the_previous_default() {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets = vec![
+        state.uploads_ui.upload_presets.presets = vec![
             default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
             ftp_preset("agency", "127.0.0.1", Some(1), false, false),
         ];
@@ -964,6 +971,7 @@ fn marking_a_preset_as_default_unmarks_the_previous_default() {
 
     let defaults: Vec<&str> = app
         .state()
+        .uploads_ui
         .upload_presets
         .presets
         .iter()
@@ -1076,7 +1084,7 @@ fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     app.runtime.update(|state, _| {
-        state.upload_presets.presets =
+        state.uploads_ui.upload_presets.presets =
             vec![ftp_preset("agency", "127.0.0.1", Some(1), false, false)];
     });
     app.key_with(Key::Command('u'), alt_command());

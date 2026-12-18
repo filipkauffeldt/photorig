@@ -3,7 +3,7 @@ use photorig_transfer::{TransferError, known_hosts};
 use super::{ConnectionTest, PresetDraft, SettingsTab, SettingsWindow, State};
 use crate::upload::connection_test::{TestOutcome, TrustAction};
 
-pub(super) struct ClosedTrustReview {
+pub(crate) struct ClosedTrustReview {
     destination: String,
     tested_as: String,
     untrusted: bool,
@@ -47,6 +47,7 @@ impl State {
 
     pub(crate) fn review_untrusted_destination(&mut self, destination_name: &str) {
         let Some(position) = self
+            .uploads_ui
             .upload_presets
             .presets
             .iter()
@@ -70,6 +71,7 @@ impl State {
             })
         });
         let in_a_closed_window = self
+            .uploads_ui
             .closed_trust_review
             .as_ref()
             .is_some_and(|review| review.destination == destination_name && review.untrusted);
@@ -86,7 +88,7 @@ impl State {
             return;
         };
         if untrusted || still_testing {
-            self.closed_trust_review = Some(ClosedTrustReview {
+            self.uploads_ui.closed_trust_review = Some(ClosedTrustReview {
                 destination,
                 tested_as: draft.name.text.trim().to_owned(),
                 untrusted,
@@ -99,7 +101,7 @@ impl State {
         preset_name: &str,
         outcome: &TestOutcome,
     ) {
-        if let Some(review) = &mut self.closed_trust_review
+        if let Some(review) = &mut self.uploads_ui.closed_trust_review
             && review.tested_as == preset_name
         {
             review.untrusted = matches!(outcome, TestOutcome::Untrusted(_));
@@ -107,11 +109,11 @@ impl State {
     }
 
     pub(super) fn remembers_a_closed_trust_review(&self) -> bool {
-        self.closed_trust_review.is_some()
+        self.uploads_ui.closed_trust_review.is_some()
     }
 
     pub(super) fn forget_the_closed_trust_review(&mut self) {
-        self.closed_trust_review = None;
+        self.uploads_ui.closed_trust_review = None;
     }
 
     fn pin_certificate(&mut self, fingerprint: String) {
@@ -129,7 +131,7 @@ impl State {
         let Some(saved) = draft
             .original_name
             .as_deref()
-            .and_then(|name| self.upload_presets.find(name))
+            .and_then(|name| self.uploads_ui.upload_presets.find(name))
             .filter(|saved| saved.host == draft.pinned_host || draft.pinned_certificate.is_none())
         else {
             return;
@@ -138,8 +140,11 @@ impl State {
             pinned_certificate: draft.pinned_certificate.clone(),
             ..saved.clone()
         };
-        self.upload_presets.upsert(repinned);
-        if let Err(error) = self.config.save_upload_presets(&self.upload_presets) {
+        self.uploads_ui.upload_presets.upsert(repinned);
+        if let Err(error) = self
+            .config
+            .save_upload_presets(&self.uploads_ui.upload_presets)
+        {
             self.report_problem("Upload presets not saved", &error);
         }
     }

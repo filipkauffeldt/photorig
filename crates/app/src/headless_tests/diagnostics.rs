@@ -120,7 +120,7 @@ fn copy_diagnostics_never_holds_a_password_user_name_or_caption() {
     app.runtime.update(|state, _| {
         let mut preset = super::upload::ftp_preset("agency", "127.0.0.1", Some(1), false, false);
         preset.user = "photographer-7".into();
-        state.upload_presets.presets = vec![preset];
+        state.uploads_ui.upload_presets.presets = vec![preset];
         state.show_failure(Problem::new(
             "Upload failed",
             "a.jpg: photographer-7 was refused by 127.0.0.1",

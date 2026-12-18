@@ -930,7 +930,7 @@ fn agency_preset(
 }
 
 fn sample_upload_presets(state: &mut State) {
-    state.upload_presets.presets = vec![
+    state.uploads_ui.upload_presets.presets = vec![
         agency_preset(
             "ImageFrank",
             Protocol::Ftp,
@@ -946,7 +946,7 @@ fn sample_upload_presets(state: &mut State) {
             false,
         ),
     ];
-    state.upload_presets.presets[0].default_destination = true;
+    state.uploads_ui.upload_presets.presets[0].default_destination = true;
 }
 
 fn show_upload_settings(state: &mut State) {
@@ -960,7 +960,7 @@ const SCENE_HOST_KEY_FINGERPRINT: &str = "SHA256:k3Qv9TfA2mXcLp0eHs7WbN4ryG1uZq8
 
 fn edit_the_sftp_destination_of_a_desk(state: &mut State) {
     sample_upload_presets(state);
-    state.upload_presets.presets[1].host = "ftp.example-desk.com".into();
+    state.uploads_ui.upload_presets.presets[1].host = "ftp.example-desk.com".into();
     state.open_settings(SettingsTab::Upload);
     state.start_editing_preset(1);
 }
@@ -1069,7 +1069,7 @@ fn show_uploads_mid_send(state: &mut State) {
         let photo = state.photos.records()[image].path.clone();
         state.uploads.set_mark(photo, mark);
     }
-    state.uploads_panel_open = true;
+    state.uploads_ui.uploads_panel_open = true;
 }
 
 fn show_uploads_after_a_restart(state: &mut State) {
@@ -1098,7 +1098,7 @@ fn show_uploads_after_a_restart(state: &mut State) {
         let photo = state.photos.records()[image].path.clone();
         state.uploads.set_mark(photo, mark);
     }
-    state.uploads_panel_open = true;
+    state.uploads_ui.uploads_panel_open = true;
 }
 
 fn show_photos_sent_twice_and_failed(state: &mut State) {

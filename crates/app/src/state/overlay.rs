@@ -472,7 +472,7 @@ impl State {
     }
 
     pub(crate) fn toggle_uploads_panel(&mut self) {
-        self.uploads_panel_open = !self.uploads_panel_open;
+        self.uploads_ui.uploads_panel_open = !self.uploads_ui.uploads_panel_open;
     }
 
     pub(crate) fn open_export_dialog(&mut self) -> bool {

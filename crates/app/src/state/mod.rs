@@ -66,6 +66,7 @@ mod updates;
 mod upload_commands;
 mod upload_queue;
 pub(crate) mod uploads;
+mod uploads_ui;
 mod voice_memo;
 mod watermark_choice;
 mod wheel_travel;
@@ -76,7 +77,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use photorig_core::ImageId;
-use photorig_transfer::PresetFile;
 use rune::{Mods, Tx, Waker};
 
 use crate::config_files::ConfigFiles;
@@ -95,6 +95,7 @@ use browsing::Travel;
 pub(crate) use browsing::{
     Browsing, GridSection, Order, Selection, ViewMode, compare_in_sort_order,
 };
+use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 use changed_while_away::AwayCheck;
@@ -175,7 +176,6 @@ pub(crate) struct State {
     pub(crate) wheel_travel: WheelTravel,
     pub(crate) overlay: Overlay,
     beneath: Vec<Overlay>,
-    closed_trust_review: Option<connection_trust::ClosedTrustReview>,
     pub(crate) folder_list: FolderList,
     pub(crate) refresh: Refresh,
     pub(crate) away_check: AwayCheck,
@@ -194,8 +194,7 @@ pub(crate) struct State {
     histograms: HashMap<ImageId, KeptHistogram>,
     histogram_awaited: Option<AwaitedHistogram>,
     pub(crate) uploads: Uploads,
-    pub(crate) uploads_panel_open: bool,
-    pub(crate) upload_presets: PresetFile,
+    pub(crate) uploads_ui: UploadsUi,
     pub(crate) sidebar_layout: SidebarLayout,
     sidebar_layout_file: Option<PathBuf>,
     pub(crate) photo_menu: Option<(f32, f32)>,
@@ -228,7 +227,6 @@ impl State {
             wheel_travel: WheelTravel::default(),
             overlay: Overlay::default(),
             beneath: Vec::new(),
-            closed_trust_review: None,
             folder_list: FolderList::new(),
             refresh: Refresh::default(),
             away_check: AwayCheck::default(),
@@ -247,8 +245,7 @@ impl State {
             histograms: HashMap::new(),
             histogram_awaited: None,
             uploads: Uploads::new(),
-            uploads_panel_open: false,
-            upload_presets: PresetFile::default(),
+            uploads_ui: UploadsUi::new(),
             sidebar_layout: SidebarLayout::default(),
             sidebar_layout_file: None,
             photo_menu: None,
