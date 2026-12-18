@@ -72,7 +72,7 @@ impl State {
 
     pub(crate) fn grid_thumbnail_edge(&self) -> u32 {
         thumbnail_edge_covering(
-            self.grid_layout().cell_width * self.browsing.grid().display_scale(),
+            self.grid_layout().cell_width * self.window.display_scale().max(1.0),
         )
     }
 
@@ -113,15 +113,9 @@ impl State {
         self.thumbnails.retain_only(&indices, &self.loader);
     }
 
-    pub(crate) fn resize_grid(
-        &mut self,
-        width: f32,
-        height: f32,
-        display_scale: f32,
-        transaction: &mut Tx,
-    ) {
+    pub(crate) fn resize_grid(&mut self, width: f32, height: f32, transaction: &mut Tx) {
         let columns_before = self.grid_layout().columns;
-        self.browsing.resize_grid(width, height, display_scale);
+        self.browsing.resize_grid(width, height);
         if self.grid_layout().columns != columns_before {
             transaction.instant();
             self.reveal_cursor_in_grid(transaction);

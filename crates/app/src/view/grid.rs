@@ -33,8 +33,7 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         })
         .on_scroll_offset(move |position| report_scroll_offset(position.offset[1]))
         .on_layout_tx(|state: &mut State, rect, transaction: &mut Tx| {
-            let scale = transaction.scale();
-            state.resize_grid(rect[2], rect[3], scale, transaction)
+            state.resize_grid(rect[2], rect[3], transaction)
         })
         .on_wheel(scale_on_command_wheel)
         .on_magnify(scale_on_pinch)

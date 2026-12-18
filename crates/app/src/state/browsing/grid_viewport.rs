@@ -7,7 +7,6 @@ use super::Browsing;
 pub(crate) struct GridViewport {
     width: f32,
     height: f32,
-    display_scale: f32,
     scroll_offset: Rc<Cell<f32>>,
     visible_positions: Range<usize>,
 }
@@ -17,7 +16,6 @@ impl GridViewport {
         Self {
             width,
             height: 600.0,
-            display_scale: 1.0,
             scroll_offset: Rc::default(),
             visible_positions: 0..0,
         }
@@ -29,10 +27,6 @@ impl GridViewport {
 
     pub(crate) fn height(&self) -> f32 {
         self.height
-    }
-
-    pub(crate) fn display_scale(&self) -> f32 {
-        self.display_scale
     }
 
     pub(crate) fn visible_positions(&self) -> &Range<usize> {
@@ -55,10 +49,9 @@ impl Browsing {
         &self.grid
     }
 
-    pub(in crate::state) fn resize_grid(&mut self, width: f32, height: f32, display_scale: f32) {
+    pub(in crate::state) fn resize_grid(&mut self, width: f32, height: f32) {
         self.grid.width = width;
         self.grid.height = height;
-        self.grid.display_scale = display_scale.max(1.0);
     }
 
     pub(in crate::state) fn show_grid_positions(&mut self, positions: Range<usize>) {
