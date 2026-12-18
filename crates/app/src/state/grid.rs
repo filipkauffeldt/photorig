@@ -2,9 +2,9 @@ use std::ops::Range;
 
 use rune::Tx;
 
-use super::{GridLine, GridLines, Order, State, ZoomStep};
-use crate::loader::thumbnail_edge_covering;
-use crate::settings::ThumbnailsPerRow;
+use super::{Browsing, GridLine, GridLines, Order, State, ZoomStep};
+use crate::loader::{Loader, ThumbnailCache, thumbnail_edge_covering};
+use crate::settings::{PanelEdge, Panels, ThumbnailsPerRow};
 use crate::theme::size;
 
 const RETAINED_VIEWPORTS: usize = 3;
@@ -59,9 +59,10 @@ pub(crate) struct PointerPosition {
 
 impl State {
     pub(crate) fn grid_layout(&self) -> GridLayout {
+        let grid_width = self.browsing.grid().width();
         GridLayout::new(
-            self.browsing.grid().width(),
-            self.grid_width_beside_panels(),
+            grid_width,
+            width_beside_panels(grid_width, &self.settings.panels),
             self.settings.general.thumbnails_per_row,
         )
     }
@@ -84,7 +85,13 @@ impl State {
         let positions = self.grid_lines().positions_on(lines);
         self.browsing.show_grid_positions(positions.clone());
         let margin = positions.len().max(columns * 4) * RETAINED_VIEWPORTS;
-        self.retain_grid_thumbnails_around(positions, margin);
+        retain_thumbnails_in(
+            &self.thumbnails,
+            &self.loader,
+            self.browsing.order().grid(),
+            positions,
+            margin,
+        );
     }
 
     pub(super) fn forget_thumbnails_moved_out_of_view(&self, previous: &Order) {
@@ -92,28 +99,23 @@ impl State {
         if visible.is_empty() || self.browsing.order().grid() == previous.grid() {
             return;
         }
-        self.retain_grid_thumbnails_around(visible, 0);
-    }
-
-    fn retain_grid_thumbnails_around(&self, positions: Range<usize>, margin: usize) {
-        self.retain_thumbnails_in(self.browsing.order().grid(), positions, margin);
+        retain_thumbnails_in(
+            &self.thumbnails,
+            &self.loader,
+            self.browsing.order().grid(),
+            visible,
+            0,
+        );
     }
 
     pub(super) fn retain_thumbnails_around(&self, positions: Range<usize>, margin: usize) {
-        self.retain_thumbnails_in(self.browsing.order().visible(), positions, margin);
-    }
-
-    fn retain_thumbnails_in(&self, shown: &[usize], positions: Range<usize>, margin: usize) {
-        let kept = positions.start.saturating_sub(margin)
-            ..positions.end.saturating_add(margin).min(shown.len());
-        let focus = positions.start + positions.len() / 2;
-        let mut nearest_first: Vec<usize> = kept.collect();
-        nearest_first.sort_by_key(|position| position.abs_diff(focus));
-        let indices: Vec<usize> = nearest_first
-            .into_iter()
-            .filter_map(|position| shown.get(position).copied())
-            .collect();
-        self.thumbnails.retain_only(&indices, &self.loader);
+        retain_thumbnails_in(
+            &self.thumbnails,
+            &self.loader,
+            self.browsing.order().visible(),
+            positions,
+            margin,
+        );
     }
 
     pub(crate) fn resize_grid(&mut self, width: f32, height: f32, transaction: &mut Tx) {
@@ -156,99 +158,30 @@ impl State {
             return;
         }
         let before = self.grid_layout();
-        let anchor = self.scroll_anchor(before, pointer);
-        let cursor_was_in_view = self.cursor_is_in_view(&self.grid_lines());
+        let lines_before = self.grid_lines();
+        let anchor = scroll_anchor(&self.browsing, &lines_before, before, pointer);
+        let cursor_was_in_view =
+            cursor_is_in_view(&self.browsing, &lines_before, before.frame_height);
         self.settings.general.thumbnails_per_row = per_row;
         self.save_settings();
-        self.restore_scroll_anchor(anchor, cursor_was_in_view, transaction);
-    }
-
-    fn scroll_anchor(&self, layout: GridLayout, pointer: Option<PointerPosition>) -> Anchor {
-        let offset = self.browsing.grid().scroll_offset();
+        let row_height = self.grid_layout().row_height;
         let lines = self.grid_lines();
-        match pointer {
-            Some(pointer) => {
-                let content_y = (offset + pointer.y).max(size::GRID_TOP);
-                let line = lines.line_at(content_y);
-                match lines.line(line) {
-                    Some(GridLine::Heading { .. }) => Anchor {
-                        position: lines.positions_on(line..line + 2).start,
-                        screen_y: lines.top_of_line(line + 1) - offset,
-                        depth_in_row: 0.0,
-                    },
-                    Some(GridLine::Photos { .. }) | None => {
-                        let on_the_line = lines.positions_on(line..line + 1);
-                        let position = on_the_line.start + layout.column_at(pointer.x);
-                        let depth = (content_y - lines.top_of_line(line)) / layout.row_height;
-                        Anchor {
-                            position: position.min(on_the_line.end.max(1) - 1),
-                            screen_y: pointer.y,
-                            depth_in_row: depth.clamp(0.0, 1.0),
-                        }
-                    }
-                }
-            }
-            None => {
-                let position = self
-                    .browsing
-                    .order()
-                    .grid_position_of(self.browsing.cursor())
-                    .unwrap_or(0);
-                let top = lines.top_of_line(lines.line_of_position(position)) - offset;
-                let lowest_top = (self.browsing.grid().height() - layout.row_height).max(0.0);
-                Anchor {
-                    position,
-                    screen_y: top.clamp(0.0, lowest_top),
-                    depth_in_row: 0.0,
-                }
-            }
-        }
-    }
-
-    fn restore_scroll_anchor(
-        &mut self,
-        anchor: Anchor,
-        keep_cursor_in_view: bool,
-        transaction: &mut Tx,
-    ) {
-        let lines = self.grid_lines();
-        let line = lines.line_of_position(anchor.position);
-        let mut offset =
-            lines.top_of_line(line) + anchor.depth_in_row * lines.height_of(line) - anchor.screen_y;
-        if keep_cursor_in_view
-            && let Some(position) = self
-                .browsing
-                .order()
-                .grid_position_of(self.browsing.cursor())
-        {
-            let top = lines.top_of_line(lines.line_of_position(position));
-            let bottom = top + self.grid_layout().row_height;
-            offset = offset.min(top).max(bottom - self.browsing.grid().height());
-        }
-        self.scroll_grid_to(offset, &lines, transaction);
-    }
-
-    fn scroll_grid_to(&mut self, offset: f32, lines: &GridLines, transaction: &mut Tx) {
-        let furthest = (lines.bottom() - self.browsing.grid().height()).max(0.0);
-        let offset = offset.clamp(0.0, furthest);
-        self.browsing.scroll_grid_to(offset);
-        transaction.scroll_to_instant("grid", 0.0, offset);
+        restore_scroll_anchor(
+            &mut self.browsing,
+            &lines,
+            row_height,
+            anchor,
+            cursor_was_in_view,
+            transaction,
+        );
     }
 
     pub(super) fn place_to_keep_in_grid(&self) -> Option<PlaceInGrid> {
-        let lines = self.grid_lines();
-        let offset = self.browsing.grid().scroll_offset();
-        let index = match self.cursor_is_in_view(&lines)
-            && self.browsing.order().contains(self.browsing.cursor())
-        {
-            true => self.browsing.cursor(),
-            false => self.first_photo_in_view(&lines)?,
-        };
-        let position = self.browsing.order().grid_position_of(index)?;
-        Some(PlaceInGrid {
-            index,
-            screen_y: lines.top_of_line(lines.line_of_position(position)) - offset,
-        })
+        place_to_keep(
+            &self.browsing,
+            &self.grid_lines(),
+            self.grid_layout().frame_height,
+        )
     }
 
     pub(super) fn keep_place_in_grid(&mut self, place: PlaceInGrid, transaction: &mut Tx) {
@@ -256,59 +189,182 @@ impl State {
             return;
         };
         let lines = self.grid_lines();
-        let line = lines.line_of_position(position);
-        let offset = lines.top_of_line(line) - place.screen_y;
-        self.scroll_grid_to(offset, &lines, transaction);
-        if !self.browsing.order().sections().is_empty() {
-            transaction.scroll_key_to(grid_line_key(&lines, line), place.screen_y);
-        }
+        keep_position_at(
+            &mut self.browsing,
+            &lines,
+            position,
+            place.screen_y,
+            transaction,
+        );
     }
 
     pub(super) fn cursor_place_on_screen(&self) -> Option<PlaceInGrid> {
-        let lines = self.grid_lines();
-        let position = self
-            .browsing
-            .order()
-            .grid_position_of(self.browsing.cursor())?;
-        let line = lines.line_of_position(position);
-        let top = lines.top_of_line(line) - self.browsing.grid().scroll_offset();
-        let lowest_top = (self.browsing.grid().height() - lines.height_of(line)).max(0.0);
-        Some(PlaceInGrid {
-            index: self.browsing.cursor(),
-            screen_y: top.clamp(0.0, lowest_top),
-        })
+        place_of_cursor_on_screen(&self.browsing, &self.grid_lines())
     }
+}
 
-    fn first_photo_in_view(&self, lines: &GridLines) -> Option<usize> {
-        let offset = self.browsing.grid().scroll_offset();
-        let line = lines.line_at(offset);
-        let first_line_in_view = match lines.top_of_line(line) < offset {
-            true => line + 1,
-            false => line,
-        };
-        let first_position = lines.positions_on(first_line_in_view..lines.count()).start;
-        (self
-            .browsing
-            .order()
-            .grid()
-            .iter()
-            .skip(first_position)
-            .copied())
-        .find(|&index| self.browsing.order().contains(index))
+fn width_beside_panels(grid_width: f32, panels: &Panels) -> f32 {
+    let mut width = grid_width;
+    if !panels.sidebar {
+        width -= panels.length_of(PanelEdge::Sidebar) - size::INSET;
     }
+    if !panels.metadata {
+        width -= panels.length_of(PanelEdge::Metadata) + size::HANDLE;
+    }
+    width
+}
 
-    fn cursor_is_in_view(&self, lines: &GridLines) -> bool {
-        let Some(position) = self
-            .browsing
-            .order()
-            .grid_position_of(self.browsing.cursor())
-        else {
-            return false;
-        };
-        let top = lines.top_of_line(lines.line_of_position(position))
-            - self.browsing.grid().scroll_offset();
-        top + self.grid_layout().frame_height > 0.0 && top < self.browsing.grid().height()
+fn retain_thumbnails_in(
+    thumbnails: &ThumbnailCache,
+    loader: &Loader,
+    shown: &[usize],
+    positions: Range<usize>,
+    margin: usize,
+) {
+    let kept = positions.start.saturating_sub(margin)
+        ..positions.end.saturating_add(margin).min(shown.len());
+    let focus = positions.start + positions.len() / 2;
+    let mut nearest_first: Vec<usize> = kept.collect();
+    nearest_first.sort_by_key(|position| position.abs_diff(focus));
+    let indices: Vec<usize> = nearest_first
+        .into_iter()
+        .filter_map(|position| shown.get(position).copied())
+        .collect();
+    thumbnails.retain_only(&indices, loader);
+}
+
+fn scroll_anchor(
+    browsing: &Browsing,
+    lines: &GridLines,
+    layout: GridLayout,
+    pointer: Option<PointerPosition>,
+) -> Anchor {
+    let offset = browsing.grid().scroll_offset();
+    match pointer {
+        Some(pointer) => {
+            let content_y = (offset + pointer.y).max(size::GRID_TOP);
+            let line = lines.line_at(content_y);
+            match lines.line(line) {
+                Some(GridLine::Heading { .. }) => Anchor {
+                    position: lines.positions_on(line..line + 2).start,
+                    screen_y: lines.top_of_line(line + 1) - offset,
+                    depth_in_row: 0.0,
+                },
+                Some(GridLine::Photos { .. }) | None => {
+                    let on_the_line = lines.positions_on(line..line + 1);
+                    let position = on_the_line.start + layout.column_at(pointer.x);
+                    let depth = (content_y - lines.top_of_line(line)) / layout.row_height;
+                    Anchor {
+                        position: position.min(on_the_line.end.max(1) - 1),
+                        screen_y: pointer.y,
+                        depth_in_row: depth.clamp(0.0, 1.0),
+                    }
+                }
+            }
+        }
+        None => {
+            let position = browsing
+                .order()
+                .grid_position_of(browsing.cursor())
+                .unwrap_or(0);
+            let top = lines.top_of_line(lines.line_of_position(position)) - offset;
+            let lowest_top = (browsing.grid().height() - layout.row_height).max(0.0);
+            Anchor {
+                position,
+                screen_y: top.clamp(0.0, lowest_top),
+                depth_in_row: 0.0,
+            }
+        }
     }
+}
+
+fn restore_scroll_anchor(
+    browsing: &mut Browsing,
+    lines: &GridLines,
+    row_height: f32,
+    anchor: Anchor,
+    keep_cursor_in_view: bool,
+    transaction: &mut Tx,
+) {
+    let line = lines.line_of_position(anchor.position);
+    let mut offset =
+        lines.top_of_line(line) + anchor.depth_in_row * lines.height_of(line) - anchor.screen_y;
+    if keep_cursor_in_view
+        && let Some(position) = browsing.order().grid_position_of(browsing.cursor())
+    {
+        let top = lines.top_of_line(lines.line_of_position(position));
+        let bottom = top + row_height;
+        offset = offset.min(top).max(bottom - browsing.grid().height());
+    }
+    scroll_grid_to(browsing, lines, offset, transaction);
+}
+
+fn scroll_grid_to(browsing: &mut Browsing, lines: &GridLines, offset: f32, transaction: &mut Tx) {
+    let furthest = (lines.bottom() - browsing.grid().height()).max(0.0);
+    let offset = offset.clamp(0.0, furthest);
+    browsing.scroll_grid_to(offset);
+    transaction.scroll_to_instant("grid", 0.0, offset);
+}
+
+fn place_to_keep(browsing: &Browsing, lines: &GridLines, frame_height: f32) -> Option<PlaceInGrid> {
+    let offset = browsing.grid().scroll_offset();
+    let index = match cursor_is_in_view(browsing, lines, frame_height)
+        && browsing.order().contains(browsing.cursor())
+    {
+        true => browsing.cursor(),
+        false => first_photo_in_view(browsing, lines)?,
+    };
+    let position = browsing.order().grid_position_of(index)?;
+    Some(PlaceInGrid {
+        index,
+        screen_y: lines.top_of_line(lines.line_of_position(position)) - offset,
+    })
+}
+
+fn keep_position_at(
+    browsing: &mut Browsing,
+    lines: &GridLines,
+    position: usize,
+    screen_y: f32,
+    transaction: &mut Tx,
+) {
+    let line = lines.line_of_position(position);
+    let offset = lines.top_of_line(line) - screen_y;
+    scroll_grid_to(browsing, lines, offset, transaction);
+    if !browsing.order().sections().is_empty() {
+        transaction.scroll_key_to(grid_line_key(lines, line), screen_y);
+    }
+}
+
+fn place_of_cursor_on_screen(browsing: &Browsing, lines: &GridLines) -> Option<PlaceInGrid> {
+    let position = browsing.order().grid_position_of(browsing.cursor())?;
+    let line = lines.line_of_position(position);
+    let top = lines.top_of_line(line) - browsing.grid().scroll_offset();
+    let lowest_top = (browsing.grid().height() - lines.height_of(line)).max(0.0);
+    Some(PlaceInGrid {
+        index: browsing.cursor(),
+        screen_y: top.clamp(0.0, lowest_top),
+    })
+}
+
+fn first_photo_in_view(browsing: &Browsing, lines: &GridLines) -> Option<usize> {
+    let offset = browsing.grid().scroll_offset();
+    let line = lines.line_at(offset);
+    let first_line_in_view = match lines.top_of_line(line) < offset {
+        true => line + 1,
+        false => line,
+    };
+    let first_position = lines.positions_on(first_line_in_view..lines.count()).start;
+    (browsing.order().grid().iter().skip(first_position).copied())
+        .find(|&index| browsing.order().contains(index))
+}
+
+fn cursor_is_in_view(browsing: &Browsing, lines: &GridLines, frame_height: f32) -> bool {
+    let Some(position) = browsing.order().grid_position_of(browsing.cursor()) else {
+        return false;
+    };
+    let top = lines.top_of_line(lines.line_of_position(position)) - browsing.grid().scroll_offset();
+    top + frame_height > 0.0 && top < browsing.grid().height()
 }
 
 #[derive(Debug, Clone, Copy)]
