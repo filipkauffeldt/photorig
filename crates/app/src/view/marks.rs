@@ -4,7 +4,7 @@ use photorig_core::ColorLabel;
 use rune::{Color, El, Icon, LoopSpec, TextStyle, Tx, el, icon, row, text};
 use rune_theme_opencode::icons;
 
-use crate::state::{State, UploadMark};
+use crate::state::{State, UploadMark, Uploads};
 use crate::theme::{self, colors, size, type_};
 use crate::upload::marks_file::{KeptMark, SendAttempt};
 pub(super) use crate::view_text::grouped_thousands;
@@ -136,14 +136,14 @@ fn upload_spinner(side: f32) -> El {
 }
 
 pub(super) fn upload_mark_of(
-    state: &State,
+    uploads: &Uploads,
     photo: &Path,
     side: f32,
     key_prefix: &str,
     index: usize,
 ) -> Option<El> {
-    let mark = state.uploads.mark_of(photo)?;
-    let sends_newest_first = state.uploads.sends_newest_first(photo);
+    let mark = uploads.mark_of(photo)?;
+    let sends_newest_first = uploads.sends_newest_first(photo);
     Some(upload_mark(
         mark,
         sends_newest_first,

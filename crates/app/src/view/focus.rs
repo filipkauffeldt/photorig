@@ -2,7 +2,7 @@ use photorig_preview::FocusArea;
 use rune::{El, el};
 
 use super::marks::cover;
-use super::picture::{decoded_shown_aspect, fitted_size};
+use super::picture::{PictureSources, decoded_shown_aspect, fitted_size};
 use crate::focus_geometry::focus_rectangle_in_picture;
 use crate::state::State;
 use crate::theme::{colors, size};
@@ -17,7 +17,7 @@ pub(super) fn focus_frames(
         return None;
     }
     let focus = state.photos.focus_points_of(index)?;
-    let aspect = decoded_shown_aspect(state, index)?;
+    let aspect = decoded_shown_aspect(PictureSources::of(state), index)?;
     let (picture_width, picture_height) = fitted_size(aspect, frame_width, frame_height);
     let picture_left = (frame_width - picture_width) / 2.0;
     let picture_top = (frame_height - picture_height) / 2.0;

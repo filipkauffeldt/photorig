@@ -89,9 +89,8 @@ use crate::keys::Keys;
 use crate::library::Item;
 use crate::loader::{Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{EditedPhotos, MemoryStore};
-use crate::settings::{PanelEdge, Settings};
+use crate::settings::Settings;
 use crate::sidebar_layout::SidebarLayout;
-use crate::theme::size;
 use crate::voice_memo::VoiceMemos;
 use crate::work_gate::WorkGate;
 
@@ -240,18 +239,6 @@ impl State {
         };
         state.start_at_first_photo();
         state
-    }
-
-    pub(crate) fn grid_width_beside_panels(&self) -> f32 {
-        let panels = self.settings.panels;
-        let mut width = self.browsing.grid().width();
-        if !panels.sidebar {
-            width -= self.panel_length(PanelEdge::Sidebar) - size::INSET;
-        }
-        if !panels.metadata {
-            width -= self.panel_length(PanelEdge::Metadata) + size::HANDLE;
-        }
-        width
     }
 
     pub(crate) fn select(&mut self, index: usize) {

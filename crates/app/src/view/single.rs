@@ -4,7 +4,7 @@ use super::crop::crop_outline;
 use super::filmstrip::filmstrip;
 use super::focus::focus_frames;
 use super::marks::cover;
-use super::picture::turned_picture;
+use super::picture::{PictureSources, turned_picture};
 use super::resize_handle::resize_handle;
 use crate::settings::PanelEdge;
 use crate::state::{State, ZoomedDetail};
@@ -81,7 +81,8 @@ fn fitted_picture(state: &State, draggable_out: bool) -> El {
     let ([left, top], [width, height]) = (fitted.origin, fitted.size);
     let area = el().key("fitted").absolute(left, top).size(width, height);
     let outline = crop_outline(
-        state,
+        state.settings.general.show_crop,
+        PictureSources::of(state),
         state.browsing.cursor(),
         width,
         height,

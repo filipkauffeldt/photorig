@@ -1,31 +1,50 @@
 use rune::{El, Pixels, SurfaceFit, el};
 
 use super::marks::cover;
-use crate::state::{QuarterTurns, State};
+use crate::loader::ThumbnailCache;
+use crate::state::{Loupe, Photos, QuarterTurns, State};
 
 const ASSUMED_ASPECT: f32 = 1.5;
 
+#[derive(Clone, Copy)]
+pub(super) struct PictureSources<'a> {
+    pub(super) photos: &'a Photos,
+    pub(super) loupe: &'a Loupe,
+    pub(super) thumbnails: &'a ThumbnailCache,
+}
+
+impl<'a> PictureSources<'a> {
+    pub(super) fn of(state: &'a State) -> Self {
+        Self {
+            photos: &state.photos,
+            loupe: &state.loupe,
+            thumbnails: &state.thumbnails,
+        }
+    }
+}
+
 pub(super) fn shown_aspect(state: &State, index: usize) -> f32 {
-    decoded_shown_aspect(state, index).unwrap_or_else(|| {
-        let upright = assumed_aspect(state, index);
-        turned_aspect(state, index, upright)
+    let pictures = PictureSources::of(state);
+    decoded_shown_aspect(pictures, index).unwrap_or_else(|| {
+        let upright = assumed_aspect(&state.photos, index);
+        turned_aspect(&state.photos, index, upright)
     })
 }
 
-pub(super) fn decoded_shown_aspect(state: &State, index: usize) -> Option<f32> {
-    let loupe_picture = state
+pub(super) fn decoded_shown_aspect(pictures: PictureSources, index: usize) -> Option<f32> {
+    let loupe_picture = pictures
         .loupe
         .images
         .get(&index)
         .map(|image| image.textures.screen.clone());
     let decoded = loupe_picture
         .and_then(|texture| aspect_of(&texture))
-        .or_else(|| aspect_of(&state.thumbnails.peek(index)?))?;
-    Some(turned_aspect(state, index, decoded))
+        .or_else(|| aspect_of(&pictures.thumbnails.peek(index)?))?;
+    Some(turned_aspect(pictures.photos, index, decoded))
 }
 
-fn turned_aspect(state: &State, index: usize, upright: f32) -> f32 {
-    match state.photos.turns_of(index).swaps_sides() {
+fn turned_aspect(photos: &Photos, index: usize, upright: f32) -> f32 {
+    match photos.turns_of(index).swaps_sides() {
         true => 1.0 / upright,
         false => upright,
     }
@@ -43,9 +62,8 @@ pub(super) fn fitted_size(aspect: f32, width: f32, height: f32) -> (f32, f32) {
     }
 }
 
-fn assumed_aspect(state: &State, index: usize) -> f32 {
-    let is_portrait = state
-        .photos
+fn assumed_aspect(photos: &Photos, index: usize) -> f32 {
+    let is_portrait = photos
         .record(index)
         .is_some_and(|record| record.orientation.swaps_dimensions());
     match is_portrait {
