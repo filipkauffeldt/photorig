@@ -4849,6 +4849,7 @@ rune-core 0.0.1 | MIT | https://github.com/anomalyco/rune
 rune-cpu-boot 0.0.1 | MIT | https://github.com/anomalyco/rune
 rune-dbus 0.0.1 | MIT | https://github.com/anomalyco/rune
 rune-deflate 0.1.0 | MIT | https://github.com/anomalyco/rune
+rune-devtools 0.0.1 | MIT | https://github.com/anomalyco/rune
 rune-edit 0.0.1 | MIT | https://github.com/anomalyco/rune
 rune-el 0.0.1 | MIT | https://github.com/anomalyco/rune
 rune-font 0.1.0 | MIT | https://github.com/anomalyco/rune
