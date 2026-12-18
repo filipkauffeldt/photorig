@@ -5,12 +5,13 @@ use rune_kit::{ControlSize, Slider};
 use super::greyed_out_without_photos;
 use super::marks::{grouped_thousands, tag_square};
 use crate::settings::ThumbnailsPerRow;
-use crate::state::{State, ViewMode};
+use crate::state::{Browsing, Photos, State, ViewMode};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn sheet_footer(state: &State) -> El {
     let keymap_error =
         (!state.notices.keymap_problems().is_empty()).then(|| footer_text("Keymap error".into()));
+    let general = &state.settings.general;
     row()
         .key("footer")
         .w_full()
@@ -20,10 +21,17 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .center_y()
         .children(keymap_error.map(|error| error.color(colors().text)))
         .child(spacer())
-        .child(photo_counts(state))
+        .child(photo_counts(
+            &state.photos,
+            &state.browsing,
+            state.folder.members.len(),
+        ))
         .children(
-            [auto_advance_toggle(state), view_control(state)]
-                .map(|control| greyed_out_without_photos(control, &state.photos)),
+            [
+                auto_advance_toggle(general.auto_advance),
+                view_control(&state.browsing, general.thumbnails_per_row),
+            ]
+            .map(|control| greyed_out_without_photos(control, &state.photos)),
         )
 }
 
@@ -31,13 +39,12 @@ fn footer_text(content: String) -> El {
     text(content).font(type_::SECONDARY).color(colors().dim)
 }
 
-fn auto_advance_toggle(state: &State) -> El {
-    let on = state.settings.general.auto_advance;
+fn auto_advance_toggle(auto_advance: bool) -> El {
     row()
         .key("auto-advance")
         .gap(space::S)
         .center_y()
-        .child(tag_square(on))
+        .child(tag_square(auto_advance))
         .child(footer_text("Auto-advance".into()))
         .role("switch")
         .label("Auto-advance")
@@ -47,9 +54,9 @@ fn auto_advance_toggle(state: &State) -> El {
         })
 }
 
-fn view_control(state: &State) -> El {
+fn view_control(browsing: &Browsing, thumbnails_per_row: ThumbnailsPerRow) -> El {
     let slider =
-        (state.browsing.view_mode() == ViewMode::Grid).then(|| thumbnail_size_slider(state));
+        (browsing.view_mode() == ViewMode::Grid).then(|| thumbnail_size_slider(thumbnails_per_row));
     row()
         .key("view-control")
         .w(size::SLIDER)
@@ -57,11 +64,11 @@ fn view_control(state: &State) -> El {
         .center_y()
         .justify_end()
         .children(slider)
-        .children(zoom_level(state))
+        .children(zoom_level(browsing.zoomed_level()))
 }
 
-fn thumbnail_size_slider(state: &State) -> El {
-    let fraction = state.settings.general.thumbnails_per_row.size_fraction();
+fn thumbnail_size_slider(thumbnails_per_row: ThumbnailsPerRow) -> El {
+    let fraction = thumbnails_per_row.size_fraction();
     let slider = Slider::new("thumbnail-size", fraction)
         .range(0.0..=1.0)
         .width(size::SLIDER)
@@ -77,17 +84,17 @@ fn thumbnail_size_slider(state: &State) -> El {
     el().child(slider)
 }
 
-fn zoom_level(state: &State) -> Option<El> {
-    let level = state.browsing.zoomed_level()?;
+fn zoom_level(zoomed_level: Option<f32>) -> Option<El> {
+    let level = zoomed_level?;
     let percent = format!("{:.0} %", level * 100.0);
     let shown = text(percent).font(type_::MONO).color(colors().dim);
     Some(row().key("zoom-level").w_full().justify_end().child(shown))
 }
 
-fn photo_counts(state: &State) -> El {
-    let total = state.photos.photo_count();
-    let shown = state.browsing.order().grid().len();
-    let photos = match shown == total {
+fn photo_counts(photos: &Photos, browsing: &Browsing, folder_count: usize) -> El {
+    let total = photos.photo_count();
+    let shown = browsing.order().grid().len();
+    let photos_text = match shown == total {
         true => grouped_thousands(total),
         false => format!(
             "{} / {}",
@@ -95,14 +102,14 @@ fn photo_counts(state: &State) -> El {
             grouped_thousands(total)
         ),
     };
-    let folders = match state.folder.members.len() {
+    let folders = match folder_count {
         several @ 2.. => format!(" · {} folders", grouped_thousands(several)),
         _ => String::new(),
     };
     let counts = format!(
-        "{photos} photos{folders} · {} tagged · {} selected",
-        grouped_thousands(state.photos.counts().tagged),
-        grouped_thousands(state.browsing.selection().len())
+        "{photos_text} photos{folders} · {} tagged · {} selected",
+        grouped_thousands(photos.counts().tagged),
+        grouped_thousands(browsing.selection().len())
     );
     text(counts)
         .key("counts")

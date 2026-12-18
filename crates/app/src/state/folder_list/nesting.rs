@@ -1,8 +1,8 @@
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
-use super::super::State;
-use super::FolderRow;
+use super::super::{Folder, State};
+use super::{FolderList, FolderRow};
 use crate::folder_identity::NamesFromTheRoot;
 
 const SEPARATOR: &str = " / ";
@@ -69,19 +69,22 @@ impl FolderRow {
     }
 }
 
+pub(crate) fn folders_above_the_open_folder(
+    folder: &Folder,
+    folder_list: &FolderList,
+) -> Vec<Crumb> {
+    match folder.path.as_deref() {
+        Some(path) => crumbs_above(path, folder_list.rows()),
+        None => Vec::new(),
+    }
+}
+
 impl State {
     pub(crate) fn nested_name_of_the_open_folder(&self) -> Option<String> {
         let path = self.folder.path.as_deref()?;
         let open = with_their_names(self.folder_list.rows());
         let nesting = nesting_below(&open_ancestors(&NamesFromTheRoot::of(path), &open))?;
         Some(nesting.name_with_parent(&self.folder.name))
-    }
-
-    pub(crate) fn folders_above_the_open_folder(&self) -> Vec<Crumb> {
-        match self.folder.path.as_deref() {
-            Some(path) => crumbs_above(path, self.folder_list.rows()),
-            None => Vec::new(),
-        }
     }
 }
 

@@ -90,6 +90,10 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
     photorig_core::path::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
+pub(crate) fn library_is_empty(folder: &Folder, photos: &Photos) -> bool {
+    folder.members.is_empty() && !photos.shows_sample_content()
+}
+
 pub(crate) fn photo_count_of_every_folder(
     folder: &Folder,
     folder_list: &FolderList,
@@ -285,7 +289,7 @@ impl State {
     }
 
     pub(crate) fn library_is_empty(&self) -> bool {
-        self.folder.members.is_empty() && !self.photos.shows_sample_content()
+        library_is_empty(&self.folder, &self.photos)
     }
 
     pub(crate) fn close_open_folder(&mut self, transaction: &mut Tx) {

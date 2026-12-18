@@ -9,29 +9,31 @@ const WRITTEN_OUT_FILTERS: f32 = FILTER_BOXES as f32 * size::FILTER_CELL
     + size::FILTER_CLEAR;
 const TITLE_ROOM: f32 = size::BREADCRUMB_MIN + 2.0 * space::M + size::CAMERA_CHIP_MIN;
 
+pub(crate) fn header_folds_its_filters(header_width: f32, sidebar_shown: bool) -> bool {
+    header_width < header_width_that_writes_out_the_filters(sidebar_shown)
+}
+
+fn header_width_that_writes_out_the_filters(sidebar_shown: bool) -> f32 {
+    let sidebar_toggle = (!sidebar_shown).then_some(size::HEADER_SIDEBAR_TOGGLE);
+    let parts = [
+        TITLE_ROOM,
+        WRITTEN_OUT_FILTERS,
+        size::SORT_BUTTON,
+        size::VIEW_SWITCHER,
+        size::DOT_BUTTON,
+    ];
+    let widths = sidebar_toggle.into_iter().chain(parts);
+    let widths_and_gaps: f32 = widths.map(|width| width + space::M).sum();
+    widths_and_gaps - space::M + 2.0 * size::SHEET_PAD
+}
+
 impl State {
     pub(crate) fn resize_header(&mut self, width: f32) {
         self.window.resize_header(width);
-        if matches!(self.overlay, Overlay::Filters) && !self.header_folds_its_filters() {
+        if matches!(self.overlay, Overlay::Filters)
+            && !header_folds_its_filters(self.window.header_width(), self.settings.panels.sidebar)
+        {
             self.close_overlay();
         }
-    }
-
-    pub(crate) fn header_folds_its_filters(&self) -> bool {
-        self.window.header_width() < self.header_width_that_writes_out_the_filters()
-    }
-
-    fn header_width_that_writes_out_the_filters(&self) -> f32 {
-        let sidebar_toggle = (!self.settings.panels.sidebar).then_some(size::HEADER_SIDEBAR_TOGGLE);
-        let parts = [
-            TITLE_ROOM,
-            WRITTEN_OUT_FILTERS,
-            size::SORT_BUTTON,
-            size::VIEW_SWITCHER,
-            size::DOT_BUTTON,
-        ];
-        let widths = sidebar_toggle.into_iter().chain(parts);
-        let widths_and_gaps: f32 = widths.map(|width| width + space::M).sum();
-        widths_and_gaps - space::M + 2.0 * size::SHEET_PAD
     }
 }
