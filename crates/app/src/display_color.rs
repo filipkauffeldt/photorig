@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use moxcms::{
     ColorProfile, DataColorSpace, Layout, RenderingIntent, Transform8BitExecutor, TransformOptions,
 };
-use photorig_meta::{adobe_rgb_1998_compatible_profile, icc_profile_is_srgb, read_jpeg_segments};
+use photorig_meta::{
+    JpegSegments, adobe_rgb_1998_compatible_profile, icc_profile_is_srgb, read_jpeg_segments,
+};
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawInfo, RgbaImage};
 use rune::Pixels;
 
@@ -24,6 +26,7 @@ const FNV_128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
 type SharedTransform = Option<Arc<Transform8BitExecutor>>;
 
+#[derive(Default)]
 pub(crate) struct DisplayColors {
     to_srgb: Option<Arc<Transform8BitExecutor>>,
 }
@@ -37,6 +40,17 @@ impl DisplayColors {
             Item::Synthetic(_) => None,
         };
         Self { to_srgb }
+    }
+
+    pub(crate) fn of_jpeg_header(
+        header: &JpegSegments,
+        camera_color_space: Option<CameraColorSpace>,
+    ) -> Self {
+        let embedded_profile = header.icc_profile();
+        let profile = source_profile(embedded_profile.as_deref(), camera_color_space);
+        Self {
+            to_srgb: profile.and_then(|profile| transform_to_srgb(&profile)),
+        }
     }
 
     pub(crate) fn changes_pixels(&self) -> bool {

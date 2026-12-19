@@ -116,15 +116,19 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
     let from_ingest = lock(&shared.previews)
         .get(index)
         .and_then(|preview| decode_ingest_preview(&preview, job.edge));
-    match from_ingest.map_or_else(|| item.thumbnail(job.edge), Ok) {
-        Ok(image) => {
+    let decoded = match from_ingest {
+        Some(image) => Ok((image, DisplayColors::of(&item))),
+        None => item.thumbnail_with_colors(job.edge),
+    };
+    match decoded {
+        Ok((image, colors)) => {
             let microseconds = started.elapsed().as_micros() as u64;
             shared
                 .decode_microseconds
                 .fetch_add(microseconds, Ordering::Relaxed);
             shared.decoded.fetch_add(1, Ordering::Relaxed);
             let aspect = image.width as f32 / image.height.max(1) as f32;
-            DisplayColors::of(&item).show(&job.texture, image);
+            colors.show(&job.texture, image);
             if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
                 shared.publish(LoaderEvent::PictureShapeChanged);
             }

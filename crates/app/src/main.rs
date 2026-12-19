@@ -30,6 +30,7 @@ mod histogram;
 mod inbox;
 mod info_rows;
 mod ingest;
+mod jpeg_thumbnail;
 mod keymap_file;
 mod keys;
 mod library;
