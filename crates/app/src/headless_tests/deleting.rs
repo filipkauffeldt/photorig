@@ -11,7 +11,12 @@ fn photos_with_companions(bases: &[&str]) -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     for base in bases {
         for extension in COMPANION_EXTENSIONS {
-            std::fs::write(folder.path().join(format!("{base}.{extension}")), b"bytes").unwrap();
+            let content: &[u8] = if extension == "xmp" {
+                b"<x:xmpmeta/>"
+            } else {
+                b"bytes"
+            };
+            std::fs::write(folder.path().join(format!("{base}.{extension}")), content).unwrap();
         }
     }
     folder
