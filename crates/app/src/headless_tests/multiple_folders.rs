@@ -249,11 +249,11 @@ fn shift_click_views_the_run_of_rows_from_the_anchor_nested_rows_included() {
     let other = shoot(&[("o.jpg", "01")]);
     let away = shoot(&[("w.jpg", "02")]);
     let mut app = open(&away);
-    app.runtime.update(|state, transaction| {
-        state.open_folder(other.path(), transaction);
-        state.open_folder(parent.path(), transaction);
-        state.open_folder(&export, transaction);
-    });
+    for folder in [other.path(), parent.path(), export.as_path()] {
+        app.runtime
+            .update(|state, transaction| state.open_folder(folder, transaction));
+        app.settle();
+    }
     app.wait_for_the_capture_facts();
     let names: Vec<String> = (app.state().folder_list.rows().iter())
         .map(|row| row.name.clone())
@@ -285,6 +285,7 @@ fn folders_read_before_sort_by_sidebar_order_the_moment_they_are_viewed_together
     app.runtime.update(|state, transaction| {
         state.click_folder_row(&hammarby, command(), transaction);
     });
+    app.settle();
 
     assert_eq!(
         app.visible_paths(),
@@ -718,7 +719,7 @@ fn returning_to_a_set_of_folders_shows_its_final_order_from_the_first_frame() {
     app.runtime.update(|state, _| state.facts_gate.hold());
     app.runtime
         .update(|state, transaction| state.open_view(&set, transaction));
-    app.runtime.frame(1.0 / 60.0);
+    app.settle();
     let first_frame = app.visible_paths();
     app.runtime.update(|state, _| state.facts_gate.release());
 

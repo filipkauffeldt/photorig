@@ -129,7 +129,8 @@ impl State {
             return;
         }
         let folders = self.folder.members.clone();
-        self.save_before_closing();
+        self.commit_open_field();
+        let saves_flushed = self.metadata.fence_saves();
         let known_sizes = self.photos.sizes_of_listed_photos_by_path();
         let read_at = self.folder.read_at;
         let (token, post) = self.refresh.begin();
@@ -137,6 +138,7 @@ impl State {
         let spawned = std::thread::Builder::new()
             .name("folder-refresh".into())
             .spawn(move || {
+                saves_flushed.wait();
                 let result = rescan_folders(&folders, &known_sizes, read_at);
                 post.send(RefreshMessage { token, result });
             });

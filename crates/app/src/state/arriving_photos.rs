@@ -87,6 +87,7 @@ impl State {
             return;
         };
         self.open_folder(receiving_folder, transaction);
+        self.finish_listing_folders(transaction);
         self.browsing.follow_arrivals();
         if let (Some(preview), Some(index)) =
             (preview_jpeg, self.photos.index_of_path(&record.path))

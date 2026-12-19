@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use rune::Tx;
 
+use super::super::folder_listing::RecencyToKeep;
 use super::super::{Reach, State, reach_of};
 use super::FolderList;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
@@ -58,12 +59,27 @@ impl FolderList {
         for report in reports {
             self.presence.is_checking = false;
             came_or_went |= self.differs_from_the_list(&report);
+            self.note_the_reported_reach(&report);
         }
         came_or_went
     }
 
-    pub(in crate::state) fn listed_folders_changed_reach(&self) -> bool {
-        (self.folders.iter()).any(|row| row.reach != reach_of(&row.path))
+    pub(in crate::state) fn probe_listed_folders_for_changed_reach(&mut self) -> bool {
+        let probed: Vec<(PathBuf, Reach)> = (self.folders.iter())
+            .map(|row| (row.path.clone(), reach_of(&row.path)))
+            .collect();
+        let changed =
+            (self.folders.iter().zip(&probed)).any(|(row, (_, reach))| row.reach != *reach);
+        for (folder, reach) in probed {
+            self.note_reach_of(&folder, reach);
+        }
+        changed
+    }
+
+    fn note_the_reported_reach(&mut self, report: &[FolderPresence]) {
+        for presence in report {
+            self.note_reach_of(&presence.folder, presence.reach);
+        }
     }
 
     #[cfg(test)]
@@ -130,7 +146,7 @@ impl State {
     }
 
     pub(crate) fn check_the_listed_folders(&mut self, transaction: &mut Tx) {
-        let came_or_went = self.folder_list.listed_folders_changed_reach();
+        let came_or_went = self.folder_list.probe_listed_folders_for_changed_reach();
         if came_or_went {
             self.follow_the_folders_that_came_or_went(transaction);
         }
@@ -193,12 +209,11 @@ impl State {
         viewed: &ViewedFolders,
         transaction: &mut Tx,
     ) {
-        let folders_by_recency = self.settings.folders_by_recency.clone();
-        let views_by_recency = self.settings.views_by_recency.clone();
+        let recency = RecencyToKeep::of(&self.settings);
+        self.folder_listing
+            .keep_the_recency_of_the_next_listing(recency);
         self.show_view(viewed, transaction);
-        self.settings.folders_by_recency = folders_by_recency;
-        self.settings.views_by_recency = views_by_recency;
-        self.save_settings();
+        self.restore_the_recency_nobody_listed_for();
     }
 }
 

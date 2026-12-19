@@ -72,6 +72,7 @@ fn last_modified(folder: &Path) -> Option<SystemTime> {
 #[derive(Default)]
 pub(super) struct FolderCounts {
     known: HashMap<PathBuf, CountedFolder>,
+    reach: HashMap<PathBuf, Reach>,
     awaited: HashSet<PathBuf>,
     worker: Option<Sender<PathBuf>>,
     inbox: Inbox<CountReport>,
@@ -95,7 +96,7 @@ impl FolderCounts {
 
     fn row_of(&mut self, listed: &Path, counts_inline: bool) -> FolderRow {
         let folder = plain_folder(listed);
-        let reach = reach_of(&folder);
+        let reach = self.reach_of_tracked(&folder);
         if reach != Reach::Readable {
             self.known.remove(&folder);
             return out_of_reach_row(folder, reach);
@@ -114,6 +115,21 @@ impl FolderCounts {
             nesting: None,
             reach,
         }
+    }
+
+    fn reach_of_tracked(&mut self, folder: &Path) -> Reach {
+        *(self.reach)
+            .entry(folder.to_owned())
+            .or_insert_with(|| reach_of(folder))
+    }
+
+    fn note_reach(&mut self, folder: &Path, reach: Reach) {
+        self.reach.insert(plain_folder(folder), reach);
+    }
+
+    fn stop_tracking_unlisted(&mut self, listed: &[PathBuf]) {
+        let listed: HashSet<PathBuf> = listed.iter().map(|folder| plain_folder(folder)).collect();
+        self.reach.retain(|folder, _| listed.contains(folder));
     }
 
     fn recount(&mut self, folder: &Path, counts_inline: bool) {
@@ -146,7 +162,10 @@ impl FolderCounts {
         self.awaited.remove(&report.folder);
         match report.counted {
             Some(counted) => self.known.insert(report.folder, counted),
-            None => self.known.remove(&report.folder),
+            None => {
+                self.reach.remove(&report.folder);
+                self.known.remove(&report.folder)
+            }
         };
     }
 
@@ -208,9 +227,14 @@ impl FolderList {
         listed: &[PathBuf],
         counts_inline: bool,
     ) -> Vec<FolderRow> {
+        self.counts.stop_tracking_unlisted(listed);
         (listed.iter())
             .map(|listed| self.counts.row_of(listed, counts_inline))
             .collect()
+    }
+
+    pub(in crate::state) fn note_reach_of(&mut self, folder: &Path, reach: Reach) {
+        self.counts.note_reach(folder, reach);
     }
 
     pub(crate) fn apply_arrived_folder_counts(&mut self) -> bool {
@@ -270,6 +294,53 @@ mod tests {
         let count = CountedFolder::without_a_stamp(Path::new("/day"), 3);
 
         assert!(!count.is_current_for(SystemTime::now()));
+    }
+
+    #[test]
+    fn a_listed_folder_keeps_its_reach_until_the_reach_is_noted_again() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("day");
+        std::fs::create_dir(&folder).unwrap();
+        let mut counts = FolderCounts::default();
+        assert_eq!(counts.row_of(&folder, true).reach, Reach::Readable);
+        std::fs::remove_dir(&folder).unwrap();
+
+        let reused = counts.row_of(&folder, true);
+        counts.note_reach(&folder, reach_of(&folder));
+        let probed = counts.row_of(&folder, true);
+
+        assert_eq!(reused.reach, Reach::Readable);
+        assert_eq!(probed.reach, Reach::NotConnected);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_counted_is_probed_again_by_the_next_row() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("day");
+        std::fs::create_dir(&folder).unwrap();
+        let mut counts = FolderCounts::default();
+        counts.row_of(&folder, true);
+        std::fs::remove_dir(&folder).unwrap();
+        counts.row_of(&folder, true);
+
+        let probed = counts.row_of(&folder, true);
+
+        assert_eq!(probed.reach, Reach::NotConnected);
+    }
+
+    #[test]
+    fn a_folder_dropped_from_the_list_is_probed_afresh_when_listed_again() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("day");
+        std::fs::create_dir(&folder).unwrap();
+        let mut counts = FolderCounts::default();
+        counts.row_of(&folder, true);
+        counts.stop_tracking_unlisted(&[]);
+        std::fs::remove_dir(&folder).unwrap();
+
+        let relisted = counts.row_of(&folder, true);
+
+        assert_eq!(relisted.reach, Reach::NotConnected);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use super::Photos;
 use crate::facts::CaptureFacts;
 use crate::focus_geometry::focus_center_in_picture;
 use crate::loader::ReadFacts;
-use crate::metadata::{MarkScan, ScannedPhoto};
+use crate::metadata::{MarkScan, SaveFence, ScannedPhoto};
 use crate::sample;
 use crate::shooting_info::{
     ShootingInfo, ShootingInfoRead, ShootingInfoRequest, read_shooting_info,
@@ -66,13 +66,15 @@ impl Photos {
     pub(in crate::state) fn start_reading_marks(
         &mut self,
         photos_to_scan: Vec<(ImageId, PathBuf)>,
+        saves_flushed: SaveFence,
     ) -> std::io::Result<()> {
         self.mark_scan = None;
         self.marks_loaded = photos_to_scan.is_empty();
         if self.marks_loaded {
             return Ok(());
         }
-        let scan = MarkScan::of(photos_to_scan).inspect_err(|_| self.marks_loaded = true)?;
+        let scan = MarkScan::of(photos_to_scan, saves_flushed)
+            .inspect_err(|_| self.marks_loaded = true)?;
         self.mark_scan = Some(scan);
         Ok(())
     }

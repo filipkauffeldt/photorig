@@ -91,7 +91,7 @@ impl Harness {
     fn first_frame_after_switching_to(&mut self, folder: &TempDir) -> WhatTheUserSees {
         self.hold_the_capture_facts();
         self.switch_to(folder);
-        self.runtime.frame(1.0 / 60.0);
+        self.settle();
         let seen = what_the_user_sees(self);
         self.release_the_capture_facts();
         seen

@@ -11,7 +11,7 @@ use super::{Photos, State};
 use crate::error::AppError;
 use crate::inbox::Inbox;
 use crate::library::Item;
-use crate::metadata::Marks;
+use crate::metadata::{Marks, SaveFence};
 
 struct PhotoToCheck {
     index: usize,
@@ -57,13 +57,14 @@ impl AwayCheck {
         self.latest.load(Ordering::Relaxed) == check
     }
 
-    fn start(&self, photos: PhotosToCheck) -> std::io::Result<()> {
+    fn start(&self, photos: PhotosToCheck, saves_flushed: SaveFence) -> std::io::Result<()> {
         let check = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
         let latest = self.latest.clone();
         let post = self.inbox.post();
         std::thread::Builder::new()
             .name("away-check".into())
             .spawn(move || {
+                saves_flushed.wait();
                 let is_superseded = || latest.load(Ordering::Relaxed) != check;
                 if let Some(found) = find_changes(photos, check, is_superseded) {
                     post.send(found);
@@ -78,6 +79,7 @@ impl State {
         &mut self,
         items: &Arc<[Item]>,
         known: KnownReadings,
+        saves_flushed: SaveFence,
     ) {
         if known.knows_nothing() {
             return;
@@ -89,7 +91,7 @@ impl State {
             read_at: known.read_at,
             checked_since,
         };
-        if let Err(source) = self.away_check.start(photos) {
+        if let Err(source) = self.away_check.start(photos, saves_flushed) {
             self.notices.report_problem(
                 "Cannot check folder for changes",
                 &AppError::SpawnWorkerThread { source },

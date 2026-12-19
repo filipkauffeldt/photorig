@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use photorig_core::MetadataFields;
@@ -18,15 +18,21 @@ pub(crate) struct SaveFailure {
     pub(crate) source: MetaError,
 }
 
-pub(crate) struct SaveFence(Option<Receiver<()>>);
+#[derive(Clone)]
+pub(crate) struct SaveFence(Arc<Mutex<Option<Receiver<()>>>>);
 
 impl SaveFence {
     pub(crate) fn already_passed() -> Self {
-        Self(None)
+        Self(Arc::new(Mutex::new(None)))
     }
 
-    pub(crate) fn wait(self) {
-        if let Some(passed) = self.0 {
+    fn passing_when_reported_on(passed: Receiver<()>) -> Self {
+        Self(Arc::new(Mutex::new(Some(passed))))
+    }
+
+    pub(crate) fn wait(&self) {
+        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(passed) = pending.take() {
             passed.recv().ok();
         }
     }
@@ -80,6 +86,9 @@ pub(crate) trait MetadataStore {
     fn save_wave(&mut self) -> Option<SaveWave> {
         None
     }
+    fn for_the_next_folder(self: Box<Self>, saves_flushed: SaveFence) -> Box<dyn MetadataStore> {
+        Box::new(SidecarStore::reading_after(saves_flushed))
+    }
 }
 
 #[derive(Default)]
@@ -131,11 +140,18 @@ pub(crate) struct SidecarStore {
     failure_sender: Sender<SaveFailure>,
     writer: Option<JoinHandle<()>>,
     counts: Arc<SaveCounts>,
+    reads_wait_for: SaveFence,
 }
 
 impl SidecarStore {
     pub(crate) fn new() -> Self {
         Self::with_write_gate(WorkGate::default())
+    }
+
+    fn reading_after(saves_flushed: SaveFence) -> Self {
+        let mut store = Self::new();
+        store.reads_wait_for = saves_flushed;
+        store
     }
 
     pub(crate) fn with_write_gate(gate: WorkGate) -> Self {
@@ -156,6 +172,7 @@ impl SidecarStore {
             failure_sender,
             writer: writer.ok(),
             counts,
+            reads_wait_for: SaveFence::already_passed(),
         }
     }
 
@@ -169,11 +186,16 @@ impl SidecarStore {
 
 impl MetadataStore for SidecarStore {
     fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata> {
+        self.reads_wait_for.wait();
         read_photo_metadata_showing_the_in_camera_rating(photo)
     }
 
     fn background_reader(&self) -> ReadMetadata {
-        Box::new(read_photo_metadata_showing_the_in_camera_rating)
+        let saves_flushed = self.reads_wait_for.clone();
+        Box::new(move |photo| {
+            saves_flushed.wait();
+            read_photo_metadata_showing_the_in_camera_rating(photo)
+        })
     }
 
     fn save(&mut self, photo: &Path, metadata: PhotoMetadata) {
@@ -200,7 +222,7 @@ impl MetadataStore for SidecarStore {
     fn fence_saves(&mut self) -> SaveFence {
         let (passed_sender, passed) = mpsc::channel();
         match self.send(Job::Report(passed_sender)) {
-            Ok(()) => SaveFence(Some(passed)),
+            Ok(()) => SaveFence::passing_when_reported_on(passed),
             Err(_) => SaveFence::already_passed(),
         }
     }
@@ -210,6 +232,14 @@ impl MetadataStore for SidecarStore {
             true => None,
             false => self.counts.wave_in_progress(),
         }
+    }
+
+    fn for_the_next_folder(
+        mut self: Box<Self>,
+        saves_flushed: SaveFence,
+    ) -> Box<dyn MetadataStore> {
+        self.reads_wait_for = saves_flushed;
+        self
     }
 }
 
@@ -255,6 +285,8 @@ fn write_or_report(photo: PathBuf, metadata: &PhotoMetadata, failures: &Sender<S
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn save_photos(store: &mut SidecarStore, folder: &Path, names: &[&str]) {
@@ -349,6 +381,28 @@ mod tests {
         fence.wait();
 
         assert!(folder.path().join("a.xmp").exists());
+    }
+
+    #[test]
+    fn reads_for_the_next_folder_wait_for_the_saves_flushed_before_the_switch() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut store, gate) = store_behind_a_closed_gate();
+        save_photos(&mut store, folder.path(), &["a.NEF"]);
+        let saves_flushed = store.fence_saves();
+        let next_folders_store = Box::new(store).for_the_next_folder(saves_flushed);
+        let read = next_folders_store.background_reader();
+        let photo = folder.path().join("a.NEF");
+        let sidecar = folder.path().join("a.xmp");
+        let (finished, reads) = mpsc::channel();
+        std::thread::spawn(move || {
+            read(&photo).ok();
+            finished.send(sidecar.exists()).ok();
+        });
+
+        assert!(reads.recv_timeout(Duration::from_millis(100)).is_err());
+        gate.release();
+
+        assert!(reads.recv_timeout(Duration::from_secs(30)).unwrap());
     }
 
     #[test]

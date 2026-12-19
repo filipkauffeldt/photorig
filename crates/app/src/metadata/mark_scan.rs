@@ -11,6 +11,7 @@ use rune::Waker;
 use super::edited_photos::Marks;
 use super::field::search_text_of;
 use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
+use super::store::SaveFence;
 
 const PHOTOS_PER_BATCH: usize = 128;
 const MOST_TIME_PER_BATCH: Duration = Duration::from_millis(50);
@@ -53,14 +54,18 @@ impl Drop for MarkScan {
 }
 
 impl MarkScan {
-    pub(crate) fn of(photos: Vec<(ImageId, PathBuf)>) -> std::io::Result<Self> {
-        Self::scanning_with(photos, scan_sidecar, MOST_TIME_PER_BATCH)
+    pub(crate) fn of(
+        photos: Vec<(ImageId, PathBuf)>,
+        saves_flushed: SaveFence,
+    ) -> std::io::Result<Self> {
+        Self::scanning_with(photos, scan_sidecar, MOST_TIME_PER_BATCH, saves_flushed)
     }
 
     fn scanning_with(
         photos: Vec<(ImageId, PathBuf)>,
         scan: impl Fn(ImageId, &Path) -> Option<ScannedPhoto> + Send + 'static,
         most_time_per_batch: Duration,
+        saves_flushed: SaveFence,
     ) -> std::io::Result<Self> {
         let (sender, found) = mpsc::channel();
         let signals = ScanSignals::default();
@@ -68,6 +73,7 @@ impl MarkScan {
         std::thread::Builder::new()
             .name("mark-scan".into())
             .spawn(move || {
+                saves_flushed.wait();
                 send_scanned_photos_in_batches(
                     photos,
                     &scan,
@@ -166,6 +172,8 @@ mod tests {
 
     use super::*;
     use crate::facts::tests::jpeg_taken_with;
+    use crate::metadata::store::{MetadataStore, SidecarStore};
+    use crate::work_gate::WorkGate;
 
     const PHOTO_COUNT: usize = 300;
     const NEVER: Duration = Duration::from_secs(3600);
@@ -215,6 +223,38 @@ mod tests {
     }
 
     #[test]
+    fn scans_only_after_the_saves_flushed_before_it_are_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = folder.path().join("a.NEF");
+        std::fs::write(&photo, b"raw bytes").unwrap();
+        let slow_disk = WorkGate::default();
+        slow_disk.hold();
+        let mut store = SidecarStore::with_write_gate(slow_disk.clone());
+        store.save(&photo, PhotoMetadata::default());
+        let sidecar = folder.path().join("a.xmp");
+        let (scanned, sidecars_seen) = mpsc::channel();
+        let _scan = MarkScan::scanning_with(
+            vec![(ImageId(0), photo)],
+            move |_, _| {
+                scanned.send(sidecar.exists()).ok();
+                None
+            },
+            NEVER,
+            store.fence_saves(),
+        )
+        .unwrap();
+
+        assert!(
+            sidecars_seen
+                .recv_timeout(Duration::from_millis(100))
+                .is_err()
+        );
+        slow_disk.release();
+
+        assert!(sidecars_seen.recv_timeout(Duration::from_secs(30)).unwrap());
+    }
+
+    #[test]
     fn delivers_every_photo_of_a_jpeg_folder_with_far_fewer_wakes_than_photos() {
         let (_folder, photos) = folder_of_rated_jpegs(PHOTO_COUNT);
         let (sender, found) = mpsc::channel();
@@ -251,7 +291,9 @@ mod tests {
     fn a_running_scan_hands_every_photo_over_in_order_and_then_finishes() {
         let (_folder, photos) = folder_of_rated_jpegs(PHOTO_COUNT);
         let expected: Vec<ImageId> = photos.iter().map(|(photo, _)| *photo).collect();
-        let scan = MarkScan::scanning_with(photos, scan_sidecar, NEVER).unwrap();
+        let scan =
+            MarkScan::scanning_with(photos, scan_sidecar, NEVER, SaveFence::already_passed())
+                .unwrap();
         let give_up = Instant::now() + Duration::from_secs(30);
         while !scan.has_found_everything() && Instant::now() < give_up {
             std::thread::sleep(Duration::from_millis(5));
@@ -286,7 +328,9 @@ mod tests {
 
     #[test]
     fn dropping_a_scan_cancels_it() {
-        let scan = MarkScan::scanning_with(Vec::new(), |_, _| None, NEVER).unwrap();
+        let scan =
+            MarkScan::scanning_with(Vec::new(), |_, _| None, NEVER, SaveFence::already_passed())
+                .unwrap();
         let signals = scan.signals.clone();
 
         drop(scan);

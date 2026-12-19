@@ -112,6 +112,7 @@ fn open_initial_folder(state: &mut State, options: &Options) {
         }
         None => state.reopen_last_folder(&mut Tx::default()),
     };
+    state.finish_listing_folders(&mut Tx::default());
     state.apply_metadata_settings();
     state.refresh_order(&mut Tx::default());
     if !reopened_a_folder {
@@ -202,6 +203,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.uploads.connect_waker(waker.clone());
     state.folder_list.wake_through(waker.clone());
     state.refresh.wake_through(waker.clone());
+    state.folder_listing.wake_through(waker.clone());
     state.away_check.wake_through(waker.clone());
     state.updates.wake_through(waker.clone());
     state.waker = Some(waker);
@@ -253,6 +255,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let file_operations_changed = state.apply_file_operation_reports(transaction);
     let folders_changed = state.apply_found_subfolders(transaction);
     let folder_counts_arrived = state.folder_list.apply_arrived_folder_counts();
+    let folder_listed = state.apply_folder_listings(transaction);
     let refresh_changed = state.apply_refresh_messages(transaction);
     let folders_came_or_went = state.apply_folder_presence_reports(transaction);
     let changes_found_while_away = state.apply_changes_found_while_away(transaction);
@@ -276,6 +279,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || file_operations_changed
         || folders_changed
         || folder_counts_arrived
+        || folder_listed
         || refresh_changed
         || folders_came_or_went
         || changes_found_while_away

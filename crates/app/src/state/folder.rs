@@ -8,9 +8,10 @@ use rune::{Mods, Tx};
 use super::browsing::FolderRanks;
 use super::folder_list::KnownReadings;
 use super::folder_list::{
-    ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderList, FolderRow, folder_click_at,
-    folder_row_key, names_of, reach_notice,
+    ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderList, FolderRow, Reach,
+    folder_click_at, folder_row_key, names_of, reach_notice,
 };
+use super::folder_listing::ListingTarget;
 use super::{Overlay, Photos, State};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
@@ -65,7 +66,7 @@ impl Folder {
         }
     }
 
-    fn missing_from_it(self, missing: Vec<PathBuf>) -> Self {
+    pub(super) fn missing_from_it(self, missing: Vec<PathBuf>) -> Self {
         Self { missing, ..self }
     }
 
@@ -244,11 +245,9 @@ impl State {
             [] => self.show_empty_library(transaction),
             [only] => self.try_open_folder_missing(&only.path.clone(), missing, transaction)?,
             several => {
-                let members: Vec<PathBuf> = several.iter().map(|row| row.path.clone()).collect();
-                let items: Arc<[Item]> = library::items_in_folders(&members)?.into();
                 let folder = Folder::of_several(several, *viewed == ViewedFolders::All)
                     .missing_from_it(missing);
-                self.show_photos(&items, folder, transaction);
+                self.show_listing_of(ListingTarget::Several(folder), transaction)?;
             }
         }
         Ok(())
@@ -272,6 +271,11 @@ impl State {
             .rows_of_listed_folders(&self.settings.recent_folders, counts_inline);
         self.folder_list.show_the_listed_folders(listed);
         self.cancel_scans_of_unlisted_folders();
+    }
+
+    pub(crate) fn probe_and_refresh_recent_folders(&mut self) {
+        self.folder_list.probe_listed_folders_for_changed_reach();
+        self.refresh_recent_folders();
     }
 
     pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) -> bool {
@@ -345,6 +349,8 @@ impl State {
             .collect();
         let touches_the_view = remaining.len() < self.folder.members.len();
         let successors = self.views_to_open_after_closing(closed);
+        self.folder_listing
+            .stop_awaiting_listings_that_involve(closed);
         self.remember_view_of_the_open_folder();
         for folder in closed {
             self.settings.forget_folder(folder);
@@ -404,17 +410,20 @@ impl State {
         missing: Vec<PathBuf>,
         transaction: &mut Tx,
     ) -> Result<(), AppError> {
-        let folder = canonical(path);
-        let items: Arc<[Item]> = library::items_in_folder(&folder)?.into();
-        self.show_photos(
-            &items,
-            Folder::at(&folder).missing_from_it(missing),
-            transaction,
-        );
-        Ok(())
+        let target = ListingTarget::Folder {
+            path: path.to_owned(),
+            missing,
+        };
+        self.show_listing_of(target, transaction)
     }
 
-    fn show_photos(&mut self, items: &Arc<[Item]>, folder: Folder, transaction: &mut Tx) {
+    pub(super) fn show_photos(
+        &mut self,
+        items: &Arc<[Item]>,
+        folder: Folder,
+        transaction: &mut Tx,
+    ) {
+        self.folder_listing.stop_awaiting();
         self.remember_view_of_the_open_folder();
         self.save_the_folder_views();
         self.forget_metadata_of_the_open_folder();
@@ -425,14 +434,21 @@ impl State {
         self.folder = folder;
         self.replace_photos(items, &mut known);
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();
+        self.note_the_open_folders_are_readable();
         self.remember_current_folder();
-        self.read_metadata_of_the_new_photos(&mut known);
-        self.check_what_changed_while_away(items, known);
+        let saves_flushed = self.read_metadata_of_the_new_photos(&mut known);
+        self.check_what_changed_while_away(items, known, saves_flushed);
         self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
         self.folder_list.show_the_open_folder_row();
+    }
+
+    fn note_the_open_folders_are_readable(&mut self) {
+        for folder in &self.folder.members {
+            self.folder_list.note_reach_of(folder, Reach::Readable);
+        }
     }
 
     pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
@@ -466,18 +482,22 @@ impl State {
         }
     }
 
-    fn read_metadata_of_the_new_photos(&mut self, known: &mut KnownReadings) {
+    fn read_metadata_of_the_new_photos(
+        &mut self,
+        known: &mut KnownReadings,
+    ) -> crate::metadata::SaveFence {
         let photos_to_scan = (self.photos.records().iter().enumerate())
             .filter(|(index, _)| !known.knows(*index))
             .map(|(_, record)| (record.id, record.path.clone()))
             .collect();
-        self.read_metadata_from_files_of(photos_to_scan);
+        let saves_flushed = self.read_metadata_from_files_of(photos_to_scan);
         self.show_known_fields(known);
         if let Some(waker) = self.waker.clone() {
             self.connect_metadata_waker(waker);
         }
         self.apply_metadata_settings();
         self.show_current_photo_in_inspector();
+        saves_flushed
     }
 
     fn replace_photos(&mut self, items: &Arc<[Item]>, known: &mut KnownReadings) {
