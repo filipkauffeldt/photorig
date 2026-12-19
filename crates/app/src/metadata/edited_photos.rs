@@ -12,7 +12,7 @@ use super::field::{changed_fields, search_text_of};
 use super::history::{
     History, NextStep, OutsideStep, PhotoChange, SideChange, Step, StepId, replace_where_unchanged,
 };
-use super::store::{MetadataStore, SaveFence};
+use super::store::{MetadataStore, SaveFence, SaveWave};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 
@@ -453,6 +453,10 @@ impl EditedPhotos {
 
     pub(crate) fn fence_saves(&mut self) -> SaveFence {
         self.store.fence_saves()
+    }
+
+    pub(crate) fn save_wave(&mut self) -> Option<SaveWave> {
+        self.store.save_wave()
     }
 
     fn replay(&mut self, step: &Step, direction: Direction) {

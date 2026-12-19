@@ -247,6 +247,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let uploads_changed = state.apply_upload_events(transaction);
     let ingest_changed = state.apply_ingest_messages(transaction);
     let capture_time_shifted = state.apply_capture_time_shift_events(transaction);
+    let metadata_saves_shown = state.show_metadata_saves_when_slow(now, transaction);
     let batch_jobs_changed = state.apply_batch_job_events();
     let folders_changed = state.apply_found_subfolders(transaction);
     let folder_counts_arrived = state.folder_list.apply_arrived_folder_counts();
@@ -268,6 +269,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || uploads_changed
         || ingest_changed
         || capture_time_shifted
+        || metadata_saves_shown
         || batch_jobs_changed
         || folders_changed
         || folder_counts_arrived

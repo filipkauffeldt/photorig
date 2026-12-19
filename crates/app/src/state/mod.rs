@@ -41,6 +41,7 @@ mod mark_filter;
 mod marking;
 mod menus;
 mod metadata_commands;
+mod metadata_save_progress;
 mod metadata_sources;
 mod metadata_tools;
 mod mouse_buttons;
@@ -105,6 +106,7 @@ pub(crate) use browsing::{
     Browsing, GridSection, Order, Selection, ViewMode, compare_in_sort_order,
 };
 use menus::Menus;
+use metadata_save_progress::SavingMetadata;
 use notices::Notices;
 use uploads_ui::UploadsUi;
 
@@ -200,6 +202,7 @@ pub(crate) struct State {
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
+    saving_metadata: SavingMetadata,
     pub(crate) inspector: Inspector,
     pub(crate) metadata_tools: MetadataTools,
     pub(crate) notices: Notices,
@@ -243,6 +246,7 @@ impl State {
             voice_memos: VoiceMemos::default(),
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),
+            saving_metadata: SavingMetadata::default(),
             inspector: Inspector::default(),
             metadata_tools: MetadataTools::new(),
             histograms: HashMap::new(),

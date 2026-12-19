@@ -36,6 +36,16 @@ impl JobProgress {
         }
     }
 
+    fn with_total(self, total: usize) -> Self {
+        match self {
+            JobProgress::Determinate { done, .. } => JobProgress::Determinate {
+                done: done.min(total),
+                total,
+            },
+            JobProgress::Indeterminate => JobProgress::Indeterminate,
+        }
+    }
+
     fn with_done(self, done: usize) -> Self {
         match self {
             JobProgress::Determinate { total, .. } => JobProgress::Determinate {
@@ -63,6 +73,10 @@ enum JobEvent {
         done: usize,
         detail: Option<String>,
     },
+    Resized {
+        id: BatchJobId,
+        total: usize,
+    },
     Finished(BatchJobId),
 }
 
@@ -87,6 +101,10 @@ impl BatchJobHandle {
             done,
             detail,
         });
+    }
+
+    pub(crate) fn resize(&self, total: usize) {
+        self.post.send(JobEvent::Resized { id: self.id, total });
     }
 
     pub(crate) fn finish(self) {
@@ -162,6 +180,7 @@ impl BatchJobs {
         for event in events {
             match event {
                 JobEvent::Advanced { id, done, detail } => self.record_progress(id, done, detail),
+                JobEvent::Resized { id, total } => self.record_total(id, total),
                 JobEvent::Finished(id) => self.active.retain(|entry| entry.view.id != id),
             }
         }
@@ -174,6 +193,13 @@ impl BatchJobs {
         };
         entry.view.progress = entry.view.progress.with_done(done);
         entry.view.detail = detail;
+    }
+
+    fn record_total(&mut self, id: BatchJobId, total: usize) {
+        let Some(entry) = self.active.iter_mut().find(|entry| entry.view.id == id) else {
+            return;
+        };
+        entry.view.progress = entry.view.progress.with_total(total);
     }
 
     pub(crate) fn is_idle(&self) -> bool {
@@ -267,6 +293,41 @@ mod tests {
         jobs.apply_events();
 
         assert_eq!(only_job(&jobs).detail, None);
+    }
+
+    #[test]
+    fn resizing_a_job_changes_its_total_and_keeps_the_count_done() {
+        let mut jobs = BatchJobs::default();
+        let handle = jobs.start("Saving metadata", determinate(2), false);
+        handle.advance(1, None);
+
+        handle.resize(5);
+        jobs.apply_events();
+
+        assert_eq!(only_job(&jobs).progress.counts(), Some((1, 5)));
+    }
+
+    #[test]
+    fn shrinking_a_job_below_the_count_done_holds_the_count_at_the_new_total() {
+        let mut jobs = BatchJobs::default();
+        let handle = jobs.start("Saving metadata", determinate(6), false);
+        handle.advance(5, None);
+
+        handle.resize(3);
+        jobs.apply_events();
+
+        assert_eq!(only_job(&jobs).progress.counts(), Some((3, 3)));
+    }
+
+    #[test]
+    fn resizing_an_indeterminate_job_changes_nothing() {
+        let mut jobs = BatchJobs::default();
+        let handle = jobs.start("Deleting", JobProgress::Indeterminate, false);
+
+        handle.resize(4);
+        jobs.apply_events();
+
+        assert_eq!(only_job(&jobs).progress, JobProgress::Indeterminate);
     }
 
     #[test]
