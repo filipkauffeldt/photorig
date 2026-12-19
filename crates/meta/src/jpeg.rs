@@ -28,6 +28,8 @@ pub(crate) const MAX_SEGMENT_PAYLOAD_BYTES: usize =
 const MAX_XMP_PACKET_BYTES: usize = MAX_SEGMENT_PAYLOAD_BYTES - XMP_APP1_SIGNATURE.len();
 const MAX_IRB_BYTES_PER_APP13: usize = (MAX_SEGMENT_PAYLOAD_BYTES - PHOTOSHOP_SIGNATURE.len()) & !1;
 const READ_CHUNK: usize = 64 * 1024;
+const LONGEST_SIGNATURE_BYTES: usize = XMP_APP1_SIGNATURE.len();
+const _: () = assert!(PHOTOSHOP_SIGNATURE.len() <= LONGEST_SIGNATURE_BYTES);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JpegSegment {
@@ -440,12 +442,14 @@ fn read_payload_when_xmp_or_photoshop<R: Read>(
     if payload_length < signature.len() {
         return skip_payload(source, payload_length).map(|()| None);
     }
-    let mut payload = vec![0u8; signature.len()];
-    read_exact(source, &mut payload)?;
-    if payload != signature {
-        let unread_length = payload_length - signature.len();
-        return skip_payload(source, unread_length).map(|()| None);
+    let mut prefix_storage = [0u8; LONGEST_SIGNATURE_BYTES];
+    let prefix = &mut prefix_storage[..signature.len()];
+    read_exact(source, prefix)?;
+    if prefix != signature {
+        return skip_payload(source, payload_length - signature.len()).map(|()| None);
     }
+    let mut payload = Vec::with_capacity(payload_length);
+    payload.extend_from_slice(prefix);
     payload.resize(payload_length, 0);
     read_exact(source, &mut payload[signature.len()..])?;
     Ok(Some(JpegSegment { marker, payload }))
