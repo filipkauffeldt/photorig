@@ -7,6 +7,7 @@ use super::send_options::{
 };
 use crate::state::{DraftSlot, State, UploadDialog};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 const SLOT: DraftSlot = DraftSlot::UploadDialog;
 
@@ -42,7 +43,7 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .py(space::L)
         .gap(space::M)
         .child(dialog_header("Upload", "close-upload"))
-        .child(options)
+        .child(overlay_scrolled(options))
         .child(send_row(dialog))
 }
 

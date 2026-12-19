@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::code_tables::CodeTables;
+use super::code_tables::{CodeTables, fresh_revision};
 use super::find_text::ranges_ignoring_case;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +34,89 @@ pub(crate) struct CodeSection {
     pub(crate) columns: usize,
     pub(crate) widest_code: String,
     pub(crate) rows: Vec<CodeRow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodeLine {
+    Heading(usize),
+    ColumnTitles(usize),
+    Row(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RowAt {
+    section: usize,
+    row: usize,
+}
+
+pub(crate) struct ShownRow<'shown> {
+    pub(crate) section_position: usize,
+    pub(crate) section: &'shown CodeSection,
+    pub(crate) row: &'shown CodeRow,
+}
+
+#[derive(Debug)]
+pub(crate) struct ShownCodes {
+    generation: u64,
+    search: String,
+    tables_revision: u64,
+    pub(crate) sections: Vec<CodeSection>,
+    pub(crate) lines: Vec<CodeLine>,
+    rows: Vec<RowAt>,
+}
+
+impl ShownCodes {
+    pub(crate) fn filtered(tables: &CodeTables, search: &str) -> Self {
+        let sections = code_sections(tables, search);
+        let (lines, rows) = lay_out_lines(&sections);
+        Self {
+            generation: fresh_revision(),
+            search: search.to_owned(),
+            tables_revision: tables.revision(),
+            sections,
+            lines,
+            rows,
+        }
+    }
+
+    pub(crate) fn answers(&self, tables: &CodeTables, search: &str) -> bool {
+        self.tables_revision == tables.revision() && self.search == search
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub(crate) fn row_at(&self, position: usize) -> Option<ShownRow<'_>> {
+        let at = self.rows.get(position)?;
+        let section = &self.sections[at.section];
+        Some(ShownRow {
+            section_position: at.section,
+            section,
+            row: &section.rows[at.row],
+        })
+    }
+}
+
+fn lay_out_lines(sections: &[CodeSection]) -> (Vec<CodeLine>, Vec<RowAt>) {
+    let mut lines = Vec::new();
+    let mut rows = Vec::new();
+    for (section_position, section) in sections.iter().enumerate() {
+        lines.push(CodeLine::Heading(section_position));
+        lines.push(CodeLine::ColumnTitles(section_position));
+        for row in 0..section.rows.len() {
+            lines.push(CodeLine::Row(rows.len()));
+            rows.push(RowAt {
+                section: section_position,
+                row,
+            });
+        }
+    }
+    (lines, rows)
 }
 
 pub(crate) fn code_sections(tables: &CodeTables, search: &str) -> Vec<CodeSection> {
@@ -175,6 +258,52 @@ mod tests {
         assert_eq!(sections[0].file_name, "first.txt");
         assert_eq!(sections[0].total, 1);
         assert_eq!(sections[1].rows[0].variations, ["New"]);
+    }
+
+    #[test]
+    fn the_shown_codes_answer_only_the_search_and_tables_they_were_filtered_for() {
+        let tables = tables_of(&[("a.txt", "a\tapple\n")]);
+        let other_tables = tables_of(&[("a.txt", "a\tapple\n")]);
+
+        let shown = ShownCodes::filtered(&tables, "app");
+
+        assert!(shown.answers(&tables, "app"));
+        assert!(!shown.answers(&tables, "ap"));
+        assert!(!shown.answers(&other_tables, "app"));
+    }
+
+    #[test]
+    fn every_section_lists_its_heading_then_its_column_titles_then_its_rows() {
+        let tables = tables_of(&[("a.txt", "a\tapple\nb\tbanana\n"), ("b.txt", "c\tcherry\n")]);
+
+        let shown = ShownCodes::filtered(&tables, "");
+
+        assert_eq!(
+            shown.lines,
+            [
+                CodeLine::Heading(0),
+                CodeLine::ColumnTitles(0),
+                CodeLine::Row(0),
+                CodeLine::Row(1),
+                CodeLine::Heading(1),
+                CodeLine::ColumnTitles(1),
+                CodeLine::Row(2),
+            ]
+        );
+        assert_eq!(shown.row_count(), 3);
+        assert_eq!(shown.row_at(2).unwrap().row.code, "c");
+        assert_eq!(shown.row_at(2).unwrap().section.file_name, "b.txt");
+        assert!(shown.row_at(3).is_none());
+    }
+
+    #[test]
+    fn each_filtering_gets_its_own_generation() {
+        let tables = tables_of(&[("a.txt", "a\tapple\n")]);
+
+        let first = ShownCodes::filtered(&tables, "");
+        let second = ShownCodes::filtered(&tables, "");
+
+        assert_ne!(first.generation(), second.generation());
     }
 
     #[test]

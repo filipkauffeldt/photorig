@@ -127,7 +127,7 @@ use background_opens::BackgroundOpens;
 pub(crate) use batch_jobs::{BatchJobHandle, BatchJobId, BatchJobView, BatchJobs, JobProgress};
 use capture_time_shift::CaptureTimeShifts;
 use changed_while_away::AwayCheck;
-pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
+pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key, code_row_key};
 pub(crate) use dialog_places::{DialogPlace, titled};
 use file_history::FileHistory;
 pub(crate) use filmstrip::{FILMSTRIP, filmstrip_frame_key};

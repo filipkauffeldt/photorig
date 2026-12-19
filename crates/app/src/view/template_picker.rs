@@ -4,6 +4,7 @@ use rune_kit::{Button, ButtonVariant};
 use crate::state::{EditorStep, State, TemplateChoice, TemplatePickerPurpose, TemplateSource};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 const MOST_ROWS_SHOWN: usize = 8;
 
@@ -18,7 +19,7 @@ pub(super) fn template_dialog(state: &State) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(title_row(state))
-        .child(choices(state))
+        .child(overlay_scrolled(choices(state)))
         .child(browse_row())
 }
 

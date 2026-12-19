@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use photorig_core::Action;
 use rune::{Chord, Key, Mods};
 use tempfile::TempDir;
 
 use super::*;
 use crate::metadata::Field;
-use crate::state::{Overlay, code_cell_key};
+use crate::state::{Overlay, code_cell_key, code_row_key};
 
 const CODES: &str = "fce\tFC Example\tFCE\n\
                      jd\tJane Doe (23)\tDoe\tJane Doe\n\
@@ -147,8 +149,28 @@ fn it_has_one_column_per_variation_of_the_widest_row_and_empty_cells_stay_empty(
     assert!(app.shows_text("#3") && !app.shows_text("#4"));
     assert!(app.shows("code-cell-0-3") && !app.shows("code-cell-0-4"));
     assert!(app.shows_text("=fce=") && app.shows_text("=jd="));
-    let sections = app.state().code_sections_shown();
-    assert_eq!(sections[0].rows[0].cell(3), None);
+    let shown = app.state().code_sections_shown().unwrap();
+    assert_eq!(shown.sections[0].rows[0].cell(3), None);
+}
+
+#[test]
+fn the_filtered_sections_are_reused_until_the_search_or_the_code_files_change() {
+    let (mut app, _files) = app_with_codes();
+    show_codes(&mut app);
+    let first = app.state().code_sections_shown().unwrap();
+
+    app.settle();
+    let unchanged = app.state().code_sections_shown().unwrap();
+    app.type_text("doe");
+    let searched = app.state().code_sections_shown().unwrap();
+    app.runtime.state.settings.code_replacement_files.clear();
+    app.runtime.state.apply_metadata_settings();
+    let without_files = app.state().code_sections_shown().unwrap();
+
+    assert!(Arc::ptr_eq(&first, &unchanged));
+    assert!(!Arc::ptr_eq(&unchanged, &searched));
+    assert_eq!(searched.sections[0].rows.len(), 1);
+    assert!(without_files.sections.is_empty());
 }
 
 #[test]
@@ -470,6 +492,98 @@ fn down_scrolls_the_list_to_keep_the_selected_row_in_view() {
     app.settle();
 
     assert!(fully_visible(&app, &code_cell_key(59, 1)));
+}
+
+const LONG_TABLE: usize = 5_000;
+
+fn app_with_a_long_table() -> (Harness, TempDir) {
+    let mut app = synthetic(5);
+    let long_table: String = (0..LONG_TABLE)
+        .map(|number| format!("c{number}\tName {number}\tAlias {number}\n"))
+        .collect();
+    let folder = load_code_files(&mut app, &[("codes.txt", &long_table)]);
+    show_codes(&mut app);
+    (app, folder)
+}
+
+fn mounted_code_rows(app: &Harness) -> usize {
+    (app.runtime.elements().iter())
+        .filter(|element| {
+            (element.key.as_deref()).is_some_and(|key| {
+                key.strip_prefix("code-row-")
+                    .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))
+            })
+        })
+        .count()
+}
+
+#[test]
+fn thousands_of_codes_build_only_the_rows_in_view() {
+    let (app, _files) = app_with_a_long_table();
+
+    assert!(app.shows("code-row-0") && app.shows(&code_cell_key(0, 1)));
+    assert!(!app.shows(&code_row_key(LONG_TABLE - 1)));
+    assert!(mounted_code_rows(&app) < 60, "{}", mounted_code_rows(&app));
+    assert!(app.shows("code-heading-0") && app.shows("code-titles-0"));
+}
+
+#[test]
+fn the_arrows_reach_a_row_that_is_not_built_yet() {
+    let (mut app, _files) = app_with_a_long_table();
+    app.runtime.state.select_code_cell(LONG_TABLE - 10, 1);
+
+    app.press(Key::Down);
+    app.settle();
+
+    assert_eq!(selected_cell(&app), Some((LONG_TABLE - 9, 1)));
+    assert!(fully_visible(&app, &code_cell_key(LONG_TABLE - 9, 1)));
+    assert!(!app.shows("code-row-0"));
+}
+
+#[test]
+fn a_far_row_reached_sideways_keeps_the_code_column_pinned_beside_it() {
+    let mut app = synthetic(5);
+    let rows: String = (0..2_000)
+        .map(|number| format!("c{number}\tOne\tTwo\tThree\tFour\tFive\tSix\n"))
+        .collect();
+    let _files = load_code_files(&mut app, &[("codes.txt", &rows)]);
+    show_codes(&mut app);
+    app.runtime.state.select_code_cell(1_500, 1);
+
+    for _ in 0..5 {
+        app.press(Key::Right);
+    }
+    app.settle();
+
+    assert!(fully_visible(&app, &code_cell_key(1_500, 6)));
+    assert!(fully_visible(&app, &code_cell_key(1_500, 0)));
+}
+
+#[test]
+fn every_section_keeps_its_own_heading_and_titles_while_scrolling_through_a_long_one() {
+    let mut app = synthetic(5);
+    let long_table: String = (0..300)
+        .map(|number| format!("a{number}\tName {number}\n"))
+        .collect();
+    let _files = load_code_files(
+        &mut app,
+        &[
+            ("teams.txt", "dif\tDegerfors IF\n"),
+            ("people.txt", &long_table),
+        ],
+    );
+    show_codes(&mut app);
+
+    app.runtime.state.select_code_cell(250, 1);
+    app.press(Key::Down);
+    app.settle();
+
+    assert!(!app.shows("code-heading-0"));
+    app.runtime.state.select_code_cell(1, 1);
+    app.press(Key::Up);
+    app.settle();
+    assert!(app.shows("code-heading-0") && app.shows("code-titles-0"));
+    assert!(app.shows_text("teams.txt") && app.shows_text("· 1 code · delimiter ="));
 }
 
 #[test]

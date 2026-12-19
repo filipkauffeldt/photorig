@@ -186,7 +186,8 @@ pub(crate) struct Uploads {
     incoming: Arc<Mutex<Vec<WorkNotice>>>,
     queue_events: Option<Receiver<UploadEvent>>,
     prepare_pool: PreparePool,
-    pub(crate) jobs: Vec<UploadJobView>,
+    jobs: Vec<UploadJobView>,
+    jobs_revision: u64,
     recipes: HashMap<JobId, Recipe>,
     preparing: HashMap<JobId, CancelFlag>,
     placeholders: HashMap<JobId, PathBuf>,
@@ -214,6 +215,7 @@ impl Uploads {
             queue_events: Some(queue_events),
             prepare_pool: PreparePool::new(prepare_worker_limit()),
             jobs: Vec::new(),
+            jobs_revision: 0,
             recipes: HashMap::new(),
             preparing: HashMap::new(),
             placeholders: HashMap::new(),
@@ -325,15 +327,18 @@ impl Uploads {
                 view.phase = phase;
                 view.failure = failure;
             }
-            None => self.jobs.push(UploadJobView {
-                job: job_id,
-                file_name: upload.planned.remote_file_name.clone(),
-                destination_name: upload.destination_name.clone(),
-                phase,
-                bytes_sent: 0,
-                bytes_total: 0,
-                failure,
-            }),
+            None => {
+                self.jobs.push(UploadJobView {
+                    job: job_id,
+                    file_name: upload.planned.remote_file_name.clone(),
+                    destination_name: upload.destination_name.clone(),
+                    phase,
+                    bytes_sent: 0,
+                    bytes_total: 0,
+                    failure,
+                });
+                self.jobs_revision += 1;
+            }
         }
     }
 
@@ -348,6 +353,7 @@ impl Uploads {
             bytes_total: 0,
             failure: None,
         });
+        self.jobs_revision += 1;
         self.placeholders
             .insert(placeholder, photo.record.path.clone());
         let cancel = CancelFlag::default();
@@ -359,6 +365,7 @@ impl Uploads {
         self.submit(placeholder, work, cancel).inspect_err(|_| {
             self.placeholders.remove(&placeholder);
             self.jobs.retain(|view| view.job != placeholder);
+            self.jobs_revision += 1;
         })
     }
 
@@ -382,6 +389,7 @@ impl Uploads {
             .collect();
         let new_rows: Vec<UploadJobView> = self.jobs.drain(first_new_row..).collect();
         self.jobs.splice(row..row, new_rows);
+        self.jobs_revision += 1;
         refused
     }
 
@@ -468,6 +476,7 @@ impl Uploads {
         cancel.cancel();
         if let Some(photo) = self.placeholders.remove(&job) {
             self.jobs.retain(|view| view.job != job);
+            self.jobs_revision += 1;
             return Some(CanceledPreparation::BeforePlanning { photo });
         }
         if let Some(view) = self.jobs.iter_mut().find(|view| view.job == job) {
@@ -517,6 +526,21 @@ impl Uploads {
 
     pub(crate) fn jobs(&self) -> &[UploadJobView] {
         &self.jobs
+    }
+
+    pub(crate) fn jobs_revision(&self) -> u64 {
+        self.jobs_revision
+    }
+
+    pub(crate) fn replace_jobs(&mut self, jobs: Vec<UploadJobView>) {
+        self.jobs = jobs;
+        self.jobs_revision += 1;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_job(&mut self, job: UploadJobView) {
+        self.jobs.push(job);
+        self.jobs_revision += 1;
     }
 
     pub(crate) fn unfinished_count(&self) -> usize {
@@ -1312,5 +1336,36 @@ mod tests {
                 PathBuf::from("/photos/1.NEF")
             ]
         );
+    }
+
+    #[test]
+    fn replacing_a_placeholder_in_place_bumps_the_jobs_revision() {
+        let mut uploads = Uploads::new();
+        let placeholder = uploads.queue.reserve_job_id();
+        uploads.jobs.push(UploadJobView {
+            job: placeholder,
+            file_name: "first.jpg".into(),
+            destination_name: "agency".into(),
+            phase: UploadPhase::Preparing,
+            bytes_sent: 0,
+            bytes_total: 0,
+            failure: None,
+        });
+        uploads
+            .placeholders
+            .insert(placeholder, PathBuf::from("/photos/first.jpg"));
+        uploads.enqueue(queued_send_of("/photos/second.jpg", "agency"));
+        let count_before = uploads.jobs().len();
+        let newest_before = uploads.jobs().last().unwrap().job;
+        let revision_before = uploads.jobs_revision();
+
+        uploads.start_planned_files(
+            placeholder,
+            vec![queued_send_of("/photos/first.jpg", "agency")],
+        );
+
+        assert_eq!(uploads.jobs().len(), count_before);
+        assert_eq!(uploads.jobs().last().unwrap().job, newest_before);
+        assert_ne!(uploads.jobs_revision(), revision_before);
     }
 }

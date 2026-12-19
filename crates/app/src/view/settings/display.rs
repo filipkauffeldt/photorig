@@ -7,34 +7,37 @@ use super::{setting_row_with_label_width, sidebar, switcher};
 use crate::settings::{MultipleFolders, NameKind, NameTruncation};
 use crate::state::{SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 const SAMPLE_SHARE: f32 = 0.6;
 
 pub(super) fn display_settings(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
-    col()
-        .key("display-settings")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .gap(space::M)
-        .child(display_row(
-            "Multiple folders",
-            multiple_folders_choice(state, window, popups),
-        ))
-        .child(display_row(
-            "File name truncation",
-            truncation_choice(state, window, NameKind::File, popups),
-        ))
-        .child(display_row(
-            "Folder name truncation",
-            truncation_choice(state, window, NameKind::Folder, popups),
-        ))
-        .child(switcher::switcher_section(state, window))
-        .child(sidebar::sidebar_section(state, window, popups))
-        .child(info_section(state))
+    overlay_scrolled(
+        col()
+            .key("display-settings")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .gap(space::M)
+            .child(display_row(
+                "Multiple folders",
+                multiple_folders_choice(state, window, popups),
+            ))
+            .child(display_row(
+                "File name truncation",
+                truncation_choice(state, window, NameKind::File, popups),
+            ))
+            .child(display_row(
+                "Folder name truncation",
+                truncation_choice(state, window, NameKind::Folder, popups),
+            ))
+            .child(switcher::switcher_section(state, window))
+            .child(sidebar::sidebar_section(state, window, popups))
+            .child(info_section(state)),
+    )
 }
 
 fn info_section(state: &State) -> El {

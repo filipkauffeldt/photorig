@@ -5,6 +5,7 @@ use crate::metadata::{Field, field_label, field_slug};
 use crate::settings::CopyFields;
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 const MOST_ROWS_SHOWN: usize = 12;
 pub(super) const COPY_FIELDS_CORNER: &str = "copy-fields-corner";
@@ -28,7 +29,7 @@ pub(super) fn copy_fields_popover(state: &State) -> El {
         .py(space::M)
         .gap(space::S)
         .child(everything_or_nothing())
-        .child(list)
+        .child(overlay_scrolled(list))
         .child(corner_the_notices_sit_beside());
     let surface = popover::raised(kit(), surface, size::SHEET_RADIUS)
         .modal(true, |state: &mut State| state.close_overlay());

@@ -9,28 +9,31 @@ use super::{setting_row, unlabelled_row};
 use crate::state::{DialogPlace, SettingsWindow, State, titled};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 pub(super) fn metadata_settings(state: &State, window: &SettingsWindow) -> El {
-    col()
-        .key("metadata-settings")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .gap(space::L)
-        .child(setting_row("Template", template_choice(state)))
-        .children(caption_start_settings(state, window))
-        .child(setting_row("Code files", add_code_file_button()))
-        .children(
-            state
-                .settings
-                .code_replacement_files
-                .iter()
-                .enumerate()
-                .map(|(position, file)| code_file_row(position, file)),
-        )
+    overlay_scrolled(
+        col()
+            .key("metadata-settings")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .gap(space::L)
+            .child(setting_row("Template", template_choice(state)))
+            .children(caption_start_settings(state, window))
+            .child(setting_row("Code files", add_code_file_button()))
+            .children(
+                state
+                    .settings
+                    .code_replacement_files
+                    .iter()
+                    .enumerate()
+                    .map(|(position, file)| code_file_row(position, file)),
+            ),
+    )
 }
 
 fn template_choice(state: &State) -> El {

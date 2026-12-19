@@ -18,6 +18,7 @@ use crate::settings::{NameKind, NameTruncation, PanelEdge};
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::{Browsing, Histograms, Inspector, Photos, State, selected_photos};
 use crate::theme::space;
+use crate::view::overlay_scroll::overlay_scrolled;
 use crate::voice_memo::VoiceMemos;
 
 struct Panel<'state> {
@@ -75,7 +76,7 @@ pub(super) fn metadata_sidebar(state: &State) -> El {
         .key("inspector")
         .w(state.panel_length(PanelEdge::Metadata))
         .h_full()
-        .child(scrolling_panel(&parts))
+        .child(overlay_scrolled(scrolling_panel(&parts)))
         .child(actions::action_bar(
             &state.metadata_tools,
             state.settings.metadata_template.as_deref(),

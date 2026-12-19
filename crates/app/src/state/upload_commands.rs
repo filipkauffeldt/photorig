@@ -183,7 +183,7 @@ impl State {
     fn review_the_destination_of(&mut self, job: JobId) {
         let destination_name = self
             .uploads
-            .jobs
+            .jobs()
             .iter()
             .find(|view| view.job == job)
             .map(|view| view.destination_name.clone());

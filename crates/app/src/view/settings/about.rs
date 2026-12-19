@@ -11,6 +11,7 @@ use crate::state::{
     LicenceListLine, PHOTORIG, SettingsWindow, ShownLicence, State, licence_list_lines,
 };
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view::stops::{ringed, typing_stop};
 
 const COPYRIGHT: &str = "Copyright © 2026 Filip Kauffeldt";
@@ -107,7 +108,7 @@ fn licence_list(window: &SettingsWindow) -> El {
         .pr(space::L)
         .gap(space::M)
         .child(filter_field(window, parts.len() + 1))
-        .child(
+        .child(overlay_scrolled(
             col()
                 .key("licence-list")
                 .w_full()
@@ -117,7 +118,7 @@ fn licence_list(window: &SettingsWindow) -> El {
                     stick_bottom: false,
                 })
                 .child(rows),
-        )
+        ))
 }
 
 fn filter_field(window: &SettingsWindow, part_count: usize) -> El {
@@ -270,7 +271,7 @@ fn shown_licence(shown: ShownLicence) -> El {
                 .truncate()
                 .selectable(true),
         )
-        .child(
+        .child(overlay_scrolled(
             col()
                 .key("licence-text")
                 .w_full()
@@ -289,7 +290,7 @@ fn shown_licence(shown: ShownLicence) -> El {
                         .wrap()
                         .selectable(true),
                 ),
-        )
+        ))
 }
 
 fn describe(shown: ShownLicence) -> (String, String, String) {

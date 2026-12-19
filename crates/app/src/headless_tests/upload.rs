@@ -304,12 +304,87 @@ fn the_uploads_panel_follows_queue_events() {
     assert!(app.shows_text("Retry"));
 }
 
+const QUEUED_JOBS: u64 = 3_000;
+
+pub(super) fn queue_of_queued_jobs(app: &mut Harness, count: u64) {
+    app.runtime.update(|state, _| {
+        state.uploads.replace_jobs(
+            (0..count)
+                .map(|id| UploadJobView {
+                    job: photorig_transfer::JobId(id),
+                    file_name: format!("photo{id}.jpg"),
+                    destination_name: "agency".into(),
+                    phase: UploadPhase::Queued,
+                    bytes_sent: 0,
+                    bytes_total: 1024,
+                    failure: None,
+                })
+                .collect(),
+        );
+    });
+}
+
+pub(super) fn mounted_job_rows(app: &Harness) -> usize {
+    (app.runtime.elements().iter())
+        .filter(|element| {
+            element.key.as_deref().is_some_and(|key| {
+                key.strip_prefix("job")
+                    .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))
+            })
+        })
+        .count()
+}
+
+#[test]
+fn a_long_queue_builds_only_the_jobs_in_view_newest_first() {
+    let mut app = synthetic(5);
+    queue_of_queued_jobs(&mut app, QUEUED_JOBS);
+
+    app.click("nav-uploads");
+
+    assert!(app.shows("job2999") && app.shows("job2999-cancel"));
+    assert!(!app.shows("job0"));
+    assert!(mounted_job_rows(&app) < 40, "{}", mounted_job_rows(&app));
+}
+
+#[test]
+fn scrolling_a_long_queue_reaches_its_oldest_job_and_a_new_job_waits_on_top() {
+    let mut app = synthetic(5);
+    queue_of_queued_jobs(&mut app, QUEUED_JOBS);
+    app.click("nav-uploads");
+
+    app.runtime
+        .update(|_, transaction| transaction.scroll_into_view("job0"));
+    app.settle();
+
+    assert!(app.shows("job0"));
+    assert!(!app.shows("job2999"));
+    app.runtime.update(|state, _| {
+        state.uploads.push_job(UploadJobView {
+            job: photorig_transfer::JobId(QUEUED_JOBS),
+            file_name: "latest.jpg".into(),
+            destination_name: "agency".into(),
+            phase: UploadPhase::Queued,
+            bytes_sent: 0,
+            bytes_total: 1024,
+            failure: None,
+        })
+    });
+    app.settle();
+
+    assert!(app.shows("job0") && !app.shows("job3000"));
+    app.runtime
+        .update(|_, transaction| transaction.scroll_into_view("job3000"));
+    app.settle();
+    assert!(app.shows("job3000") && !app.shows("job0"));
+}
+
 #[test]
 fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
     let reason = "the server rejected the request: 421 Could not listen for passive connection: invalid passive IP";
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.uploads.jobs = vec![UploadJobView {
+        state.uploads.replace_jobs(vec![UploadJobView {
             job: photorig_transfer::JobId(7),
             file_name: "a.jpg".into(),
             destination_name: "agency".into(),
@@ -317,7 +392,7 @@ fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
             bytes_sent: 0,
             bytes_total: 1024,
             failure: Some(reason.into()),
-        }];
+        }]);
     });
     app.click("nav-uploads");
     assert!(app.shows_text("failed") && app.shows("job7-retry"));

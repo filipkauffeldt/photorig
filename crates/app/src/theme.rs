@@ -142,12 +142,19 @@ fn shape_segmented_control(kit: &mut Kit) {
 }
 
 pub(crate) fn grid_scroll_bar_style(row_pitch: f32) -> ScrollBarStyle {
-    monochrome_overlay_scroll_bar().row_pitch(row_pitch)
+    monochrome_overlay_scroll_bar()
+        .hover_target()
+        .row_pitch(row_pitch)
+}
+
+pub(crate) fn panel_scroll_bar_style() -> ScrollBarStyle {
+    monochrome_overlay_scroll_bar()
 }
 
 pub(crate) fn filmstrip_scroll_bar_style() -> ScrollBarStyle {
     // A thicker strip would cover the marks under the frames and swallow their hover.
     monochrome_overlay_scroll_bar()
+        .hover_target()
         .horizontal()
         .webkit_parts(
             size::SCROLLBAR_HOVER_WIDTH,
@@ -161,7 +168,6 @@ pub(crate) fn filmstrip_scroll_bar_style() -> ScrollBarStyle {
 fn monochrome_overlay_scroll_bar() -> ScrollBarStyle {
     let colors = colors();
     ScrollBarStyle::scroll_view(kit())
-        .hover_target()
         .width(size::SCROLLBAR_WIDTH)
         .hover_width(size::SCROLLBAR_HOVER_WIDTH)
         .min_thumb(size::SCROLLBAR_MIN_THUMB)
@@ -461,6 +467,7 @@ pub(crate) mod size {
     pub(crate) const WATERMARK_CELL_GAP: f32 = 4.0;
     pub(crate) const WATERMARK_PERCENT: f32 = 40.0;
     pub(crate) const UPLOADS_LIST_MAX_HEIGHT: f32 = 180.0;
+    pub(crate) const UPLOAD_JOB_ROW: f32 = 20.0;
     pub(crate) const EXPORT_DIALOG: (f32, f32) = (420.0, 300.0);
 }
 

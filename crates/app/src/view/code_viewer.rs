@@ -1,9 +1,14 @@
-use rune::{El, ScrollSpec, Shadow, Span, Tx, col, el, row, text};
+use std::borrow::Cow;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use rune::{El, GrowthSpec, Shadow, Span, Tx, col, el, row, text};
 use rune_kit::TextInput;
 
-use crate::metadata::{CodeRow, CodeSection, ranges_ignoring_case};
-use crate::state::{CodeViewer, State, code_cell_key};
+use crate::metadata::{CodeLine, CodeRow, CodeSection, ShownCodes, ranges_ignoring_case};
+use crate::state::{CodeViewer, State, code_cell_key, code_row_key};
 use crate::theme::{colors, field_kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 pub(super) fn code_viewer_dialog(state: &State, viewer: &CodeViewer) -> El {
     let dialog = col()
@@ -43,53 +48,143 @@ fn search_field(viewer: &CodeViewer) -> El {
         .key("code-search")
 }
 
-fn sections(state: &State, viewer: &CodeViewer) -> El {
-    let shown = state.code_sections_shown();
-    let search = viewer.search.text.as_str();
-    let mut first_row = 0;
-    let mut blocks = Vec::new();
-    for section in &shown {
-        blocks.push(section_block(viewer, section, first_row, search));
-        first_row += section.rows.len();
+struct CodeTable {
+    shown: Arc<ShownCodes>,
+    code_widths: Vec<f32>,
+    search: String,
+}
+
+impl CodeTable {
+    fn measured(shown: Arc<ShownCodes>, search: &str) -> Self {
+        let code_widths = shown.sections.iter().map(code_column_width).collect();
+        Self {
+            shown,
+            code_widths,
+            search: search.to_owned(),
+        }
     }
+
+    fn min_width_of(&self, section: usize) -> f32 {
+        let variations = self.shown.sections[section].columns as f32;
+        self.code_widths[section] + variations * size::CODE_VARIATION
+    }
+
+    fn width_of_the_rows(&self) -> f32 {
+        (0..self.code_widths.len())
+            .map(|section| self.min_width_of(section))
+            .fold(dialog_content_width(), f32::max)
+    }
+
+    fn widest_code_column(&self) -> f32 {
+        self.code_widths.iter().copied().fold(0.0, f32::max)
+    }
+
+    fn height_of(&self, line: usize) -> f32 {
+        match self.shown.lines[line] {
+            CodeLine::Heading(section) => size::CODE_ROW + self.gap_above(section),
+            CodeLine::ColumnTitles(_) | CodeLine::Row(_) => size::CODE_ROW + size::HAIRLINE,
+        }
+    }
+
+    fn gap_above(&self, section: usize) -> f32 {
+        match section {
+            0 => 0.0,
+            _ => space::M,
+        }
+    }
+
+    fn key_of(&self, line: usize) -> Cow<'static, str> {
+        match self.shown.lines[line] {
+            CodeLine::Heading(section) => format!("code-heading-{section}").into(),
+            CodeLine::ColumnTitles(section) => format!("code-titles-{section}").into(),
+            CodeLine::Row(position) => code_row_key(position).into(),
+        }
+    }
+}
+
+fn dialog_content_width() -> f32 {
+    size::CODE_DIALOG.0 - 2.0 * space::XXL
+}
+
+fn sections(state: &State, viewer: &CodeViewer) -> El {
+    let shown = viewer.shown_codes(state.metadata_tools.codes());
     let list = col()
         .key("code-list")
         .w_full()
         .max_h(size::CODE_DIALOG.1 - size::CODE_CHROME)
-        .gap(space::M)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        });
-    match blocks.is_empty() {
-        true => list.child(text("No matches").font(type_::BODY).color(colors().dim)),
-        false => list.children(blocks),
+        .scroll_xy();
+    if shown.lines.is_empty() {
+        return overlay_scrolled(
+            list.child(text("No matches").font(type_::BODY).color(colors().dim)),
+        );
+    }
+    let table = Rc::new(CodeTable::measured(shown, &viewer.search.text));
+    overlay_scrolled(
+        list.scroll_margin(table.widest_code_column())
+            .child(virtual_lines(table)),
+    )
+}
+
+fn virtual_lines(table: Rc<CodeTable>) -> El {
+    let for_keys = Rc::clone(&table);
+    let for_heights = Rc::clone(&table);
+    let for_lines = Rc::clone(&table);
+    col()
+        .key("code-lines")
+        .w_full()
+        .min_w(table.width_of_the_rows())
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            table.shown.lines.len(),
+            size::CODE_ROW + size::HAIRLINE,
+            move |_: &State, line| for_keys.key_of(line),
+            move |state: &State, line| line_at(state, &for_lines, line),
+        )
+        .virtual_row_heights(move |_: &State, line| for_heights.height_of(line))
+        .virtual_rows_version(table.shown.generation())
+        .virtual_row_heights_version(table.shown.generation())
+}
+
+fn line_at(state: &State, table: &CodeTable, line: usize) -> El {
+    let Some(viewer) = state.code_viewer() else {
+        return el();
+    };
+    match table.shown.lines[line] {
+        CodeLine::Heading(section) => heading_line(table, section),
+        CodeLine::ColumnTitles(section) => {
+            header_row(&table.shown.sections[section], table.code_widths[section])
+                .min_w(table.min_width_of(section))
+        }
+        CodeLine::Row(position) => body_line(viewer, table, position),
     }
 }
 
-fn section_block(viewer: &CodeViewer, section: &CodeSection, first_row: usize, search: &str) -> El {
-    let code_width = code_column_width(section);
-    let rows = section.rows.iter().enumerate().map(|(position, code_row)| {
-        let line = TableLine {
-            code_width,
-            position: first_row + position,
-        };
-        body_row(viewer, section, code_row, line, search)
-    });
-    let table = col()
-        .w_full()
-        .gap(0.0)
-        .child(header_row(section, code_width))
-        .children(rows);
-    let sideways = row()
-        .w_full()
-        .scroll_x()
-        .scroll_margin(code_width)
-        .child(table);
+fn body_line(viewer: &CodeViewer, table: &CodeTable, position: usize) -> El {
+    let Some(shown_row) = table.shown.row_at(position) else {
+        return el();
+    };
+    let section = shown_row.section_position;
+    let line = TableLine {
+        code_width: table.code_widths[section],
+        position,
+    };
+    body_row(
+        viewer,
+        shown_row.section,
+        shown_row.row,
+        line,
+        &table.search,
+    )
+    .min_w(table.min_width_of(section))
+}
+
+fn heading_line(table: &CodeTable, section: usize) -> El {
+    let gap_above = table.gap_above(section);
     col()
         .w_full()
-        .gap(space::S)
-        .child(heading(section, search))
-        .child(sideways)
+        .h(size::CODE_ROW + gap_above)
+        .justify_end()
+        .child(heading(&table.shown.sections[section], &table.search).sticky_left(0.0))
 }
 
 fn code_column_width(section: &CodeSection) -> f32 {
@@ -167,7 +262,6 @@ fn body_row(
         }
     });
     let shown_line = row()
-        .key(format!("code-row-{}", line.position))
         .w_full()
         .h(size::CODE_ROW)
         .center_y()
