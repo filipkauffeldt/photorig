@@ -331,9 +331,8 @@ fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
 #[test]
 fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the_icon() {
     let mut app = synthetic(5);
-    let mut held_back = None;
     app.runtime.update(|state, _| {
-        held_back = Some(state.uploads.hold_back_preparation());
+        state.uploads.hold_back_preparation();
         let photo = state.photos.records()[0].path.clone();
         let destination = password_destination("127.0.0.1:21".parse().unwrap());
         let job = state
@@ -1275,9 +1274,7 @@ fn a_jpeg_to_render(photo: &Path, destination: &ResolvedDestination) -> QueuedUp
     upload
 }
 
-fn send_both_photos_as_jpegs_while_preparation_waits(
-    app: &mut Harness,
-) -> std::sync::mpsc::Receiver<crate::upload::work::PrepareWork> {
+fn send_both_photos_as_jpegs_while_preparation_waits(app: &mut Harness) {
     let options = SendOptions {
         transmit: Transmit::SavedAsJpeg,
         ..SendOptions::default()
@@ -1285,18 +1282,13 @@ fn send_both_photos_as_jpegs_while_preparation_waits(
     send_both_photos_while_preparation_waits(app, options)
 }
 
-fn send_both_photos_while_preparation_waits(
-    app: &mut Harness,
-    options: SendOptions,
-) -> std::sync::mpsc::Receiver<crate::upload::work::PrepareWork> {
-    let mut held_back = None;
+fn send_both_photos_while_preparation_waits(app: &mut Harness, options: SendOptions) {
     app.runtime.update(|state, _| {
-        held_back = Some(state.uploads.hold_back_preparation());
+        state.uploads.hold_back_preparation();
         state.select_several(vec![0, 1]);
         let destination = password_destination("127.0.0.1:21".parse().unwrap());
         state.send_selection(destination, "agency", options, false);
     });
-    held_back.expect("preparation was held back")
 }
 
 fn photo_path(app: &Harness, index: usize) -> PathBuf {
@@ -1308,7 +1300,7 @@ fn starting_an_upload_shows_a_preparing_job_per_file_and_marks_the_photos_as_sen
     let folder = two_photo_library();
     let mut app = open(&folder);
 
-    let _held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
 
     let phases: Vec<UploadPhase> = (app.state().uploads.jobs().iter())
         .map(|job| job.phase)
@@ -1326,13 +1318,9 @@ fn starting_an_upload_shows_a_preparing_job_per_file_and_marks_the_photos_as_sen
     assert!(app.shows_text("preparing"));
 }
 
-fn run_the_held_back_work(
-    app: &mut Harness,
-    held_back: &std::sync::mpsc::Receiver<crate::upload::work::PrepareWork>,
-) {
-    let works: Vec<_> = held_back.try_iter().collect();
+fn run_the_held_back_work(app: &mut Harness) {
     app.runtime.update(|state, _| {
-        for work in works {
+        for work in state.uploads.take_held_back_work() {
             if let Some(notice) = crate::upload::work::run_prepare_work(work) {
                 state.uploads.sink().deliver(notice);
             }
@@ -1345,13 +1333,13 @@ fn run_the_held_back_work(
 fn canceling_a_job_before_its_photo_is_planned_removes_it_and_clears_the_mark() {
     let folder = two_photo_library();
     let mut app = open(&folder);
-    let held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
     let first_job = app.state().uploads.jobs()[0].job;
     app.click("nav-uploads");
 
     app.click(&format!("job{}-cancel", first_job.0));
-    run_the_held_back_work(&mut app, &held_back);
-    run_the_held_back_work(&mut app, &held_back);
+    run_the_held_back_work(&mut app);
+    run_the_held_back_work(&mut app);
 
     assert_eq!(job_names(&mut app), ["b.jpg"]);
     assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
@@ -1366,8 +1354,8 @@ fn canceling_a_job_before_its_photo_is_planned_removes_it_and_clears_the_mark() 
 fn canceling_a_file_that_is_being_prepared_stops_it_and_leaves_no_file_behind() {
     let folder = two_photo_library();
     let mut app = open(&folder);
-    let held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
-    run_the_held_back_work(&mut app, &held_back);
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    run_the_held_back_work(&mut app);
     let first_job = app.state().uploads.jobs()[0].job;
     app.click("nav-uploads");
 
@@ -1378,7 +1366,7 @@ fn canceling_a_file_that_is_being_prepared_stops_it_and_leaves_no_file_behind() 
     assert_eq!(jobs[1].phase, UploadPhase::Preparing);
     assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
     assert!(app.shows(&format!("job{}-retry", first_job.0)));
-    let mut works = held_back.try_iter();
+    let mut works = app.runtime.state.uploads.take_held_back_work().into_iter();
     let canceled = works.next().expect("the first file's work");
     let waiting = works.next().expect("the second file's work");
     assert!(works.next().is_none());
@@ -1392,7 +1380,7 @@ fn canceling_a_file_that_is_being_prepared_stops_it_and_leaves_no_file_behind() 
 fn closing_asks_first_while_uploads_are_preparing_and_stops_asking_when_they_are_canceled() {
     let folder = two_photo_library();
     let mut app = open(&folder);
-    let _held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
 
     let mut response = None;
     app.runtime
@@ -1441,9 +1429,81 @@ fn a_rename_uses_the_fields_edited_in_memory_and_reads_the_others_only_when_plan
         ..SendOptions::default()
     };
 
-    let held_back = send_both_photos_while_preparation_waits(&mut app, options);
+    send_both_photos_while_preparation_waits(&mut app, options);
 
     assert_eq!(listed_names(&app), ["a.jpg", "b.jpg"]);
-    run_the_held_back_work(&mut app, &held_back);
+    run_the_held_back_work(&mut app);
     assert_eq!(listed_names(&app), ["Edited.jpg", "OnDisk.jpg"]);
+}
+
+#[test]
+fn a_batch_is_prepared_and_sent_even_when_one_photo_cannot_be_prepared() {
+    let photos: Vec<(String, &str, &str)> = (0..6)
+        .map(|number| {
+            (
+                format!("{number}.jpg"),
+                "NIKON Z 6",
+                ["2026:12:01 10:00:00", "2026:12:01 10:00:01"][number % 2],
+            )
+        })
+        .collect();
+    let described: Vec<(&str, &str, &str)> = photos
+        .iter()
+        .map(|(name, camera, time)| (name.as_str(), *camera, *time))
+        .collect();
+    let folder = photo_folder(&described);
+    let mut app = open(&folder);
+    std::fs::remove_file(folder.path().join("3.jpg")).unwrap();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+
+    app.runtime.update(|state, _| {
+        state.select_several((0..6).collect());
+        let options = SendOptions {
+            transmit: Transmit::SavedAsJpeg,
+            ..SendOptions::default()
+        };
+        state.send_selection(
+            password_destination(server.address),
+            "agency",
+            options,
+            false,
+        );
+    });
+    app.wait_until("every file to finish", |state| {
+        state.uploads.jobs().len() == 6
+            && state
+                .uploads
+                .jobs()
+                .iter()
+                .all(|job| job.phase.is_finished())
+    });
+
+    let failed: Vec<String> = (app.state().uploads.jobs().iter())
+        .filter(|job| job.phase == UploadPhase::Failed)
+        .map(|job| job.file_name.clone())
+        .collect();
+    assert_eq!(failed, ["3.jpg"]);
+    for number in [0, 1, 2, 4, 5] {
+        let uploaded = std::fs::read(server_root.path().join(format!("incoming/{number}.jpg")));
+        assert!(photorig_preview::decode_jpeg(&uploaded.unwrap(), None).is_ok());
+    }
+    let marks: Vec<Option<UploadMark>> = (0..6)
+        .map(|index| app.state().uploads.mark_of(&photo_path(&app, index)))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            Some(UploadMark::Sent),
+            Some(UploadMark::Sent),
+            Some(UploadMark::Sent),
+            Some(UploadMark::Failed),
+            Some(UploadMark::Sent),
+            Some(UploadMark::Sent),
+        ]
+    );
+    assert_eq!(app.state().uploads.staged_file_count(), 0);
 }

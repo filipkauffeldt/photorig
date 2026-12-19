@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +24,10 @@ use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
+const WORKERS_STOPPED: &str = "the preparation workers stopped";
+const FEWEST_PREPARE_WORKERS: usize = 2;
+// each worker holds a decoded photo while it renders, so more workers would spike memory
+const MOST_PREPARE_WORKERS: usize = 4;
 
 #[derive(Clone, Default)]
 pub(crate) struct CancelFlag(Arc<AtomicBool>);
@@ -186,23 +191,93 @@ pub(crate) fn relay_queue_events(events: Receiver<UploadEvent>, sink: NoticeSink
     }
 }
 
-pub(crate) fn start_prepare_worker(
-    sink: NoticeSink,
-) -> Option<(Sender<PrepareWork>, JoinHandle<()>)> {
-    let (requests, received) = mpsc::channel();
-    let worker = std::thread::Builder::new()
-        .name("upload-prepare".into())
-        .spawn(move || prepare_each(received, sink))
-        .ok()?;
-    Some((requests, worker))
+pub(crate) fn prepare_worker_limit() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    cores.clamp(FEWEST_PREPARE_WORKERS, MOST_PREPARE_WORKERS)
 }
 
-fn prepare_each(works: Receiver<PrepareWork>, sink: NoticeSink) {
-    for work in works {
+pub(crate) struct PreparePool {
+    requests: Option<Sender<PrepareWork>>,
+    received: Arc<Mutex<Receiver<PrepareWork>>>,
+    workers: Vec<JoinHandle<()>>,
+    worker_limit: usize,
+}
+
+impl PreparePool {
+    pub(crate) fn new(worker_limit: usize) -> Self {
+        let (requests, received) = mpsc::channel();
+        Self {
+            requests: Some(requests),
+            received: Arc::new(Mutex::new(received)),
+            workers: Vec::new(),
+            worker_limit,
+        }
+    }
+
+    pub(crate) fn submit(&mut self, work: PrepareWork, sink: &NoticeSink) -> Result<(), String> {
+        if self.requests.is_none() {
+            return Err(WORKERS_STOPPED.to_owned());
+        }
+        self.start_another_worker_if_below_the_limit(sink)?;
+        let sent = self.requests.as_ref().map(|requests| requests.send(work));
+        sent.and_then(Result::ok).ok_or(WORKERS_STOPPED.to_owned())
+    }
+
+    fn start_another_worker_if_below_the_limit(&mut self, sink: &NoticeSink) -> Result<(), String> {
+        if self.workers.len() >= self.worker_limit {
+            return Ok(());
+        }
+        let received = self.received.clone();
+        let sink = sink.clone();
+        let started = std::thread::Builder::new()
+            .name("upload-prepare".into())
+            .spawn(move || prepare_until_stopped(&received, &sink));
+        match started {
+            Ok(worker) => self.workers.push(worker),
+            Err(failure) if self.workers.is_empty() => {
+                return Err(format!("cannot start the preparation worker: {failure}"));
+            }
+            Err(_) => {}
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop_and_wait(&mut self) {
+        self.requests = None;
+        for worker in self.workers.drain(..) {
+            worker.join().ok();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_back_work(&mut self) {
+        self.worker_limit = 0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_held_back_work(&self) -> Vec<PrepareWork> {
+        match self.received.lock() {
+            Ok(received) => received.try_iter().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+}
+
+fn prepare_until_stopped(received: &Mutex<Receiver<PrepareWork>>, sink: &NoticeSink) {
+    while let Some(work) = next_work(received) {
         if let Some(notice) = run_prepare_work(work) {
             sink.deliver(notice);
         }
     }
+}
+
+fn next_work(received: &Mutex<Receiver<PrepareWork>>) -> Option<PrepareWork> {
+    received.lock().ok()?.recv().ok()
 }
 
 pub(crate) fn run_prepare_work(work: PrepareWork) -> Option<WorkNotice> {
@@ -643,6 +718,117 @@ mod tests {
         let work = plan_work_renamed_by_headline(&source, None, &cancel);
 
         assert!(run_prepare_work(work).is_none());
+    }
+
+    fn render_work_for(source: &Path, job: u64) -> PrepareWork {
+        let content = crate::send::Content::Rendered {
+            spec: crate::send::RenderSpec {
+                quality: 90,
+                size_limit_bytes: None,
+                crop: None,
+                long_edge: None,
+                watermark: None,
+                orientation: Orientation::Normal,
+            },
+            template: None,
+        };
+        PrepareWork::PrepareFile(Box::new(PrepareFile {
+            request: PrepareUpload {
+                photo: source.to_owned(),
+                planned: PlannedFile {
+                    source: source.to_owned(),
+                    metadata_source: None,
+                    content,
+                    remote_file_name: file_name_of(source),
+                },
+                copy_folder: None,
+                target: a_target(),
+                job: JobId(job),
+            },
+            cancel: CancelFlag::default(),
+        }))
+    }
+
+    fn a_sink_with_its_notices() -> (NoticeSink, Arc<Mutex<Vec<WorkNotice>>>) {
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        (NoticeSink::new(notices.clone(), None), notices)
+    }
+
+    #[test]
+    fn the_pool_prepares_every_photo_and_a_photo_that_fails_does_not_stop_the_others() {
+        let folder = tempfile::tempdir().unwrap();
+        let (sink, notices) = a_sink_with_its_notices();
+        let mut pool = PreparePool::new(3);
+        let missing = folder.path().join("missing.jpg");
+        let sources: Vec<PathBuf> = (1..=5)
+            .map(|number| jpeg_source(folder.path(), &format!("{number}.jpg")))
+            .chain([missing])
+            .collect();
+
+        for (job, source) in sources.iter().enumerate() {
+            pool.submit(render_work_for(source, job as u64), &sink)
+                .unwrap();
+        }
+        pool.stop_and_wait();
+
+        let delivered = std::mem::take(&mut *notices.lock().unwrap());
+        let mut prepared_jobs = Vec::new();
+        let mut failed_jobs = Vec::new();
+        for notice in delivered {
+            match notice {
+                WorkNotice::Prepared(prepared) => {
+                    assert!(prepared.local_path.is_file());
+                    prepared.discard_temporary_file();
+                    prepared_jobs.push(prepared.job.0);
+                }
+                WorkNotice::PrepareFailed { job, .. } => failed_jobs.push(job.0),
+                _ => panic!("only preparation notices"),
+            }
+        }
+        prepared_jobs.sort();
+        assert_eq!(prepared_jobs, [0, 1, 2, 3, 4]);
+        assert_eq!(failed_jobs, [5]);
+    }
+
+    #[test]
+    fn the_pool_starts_a_worker_per_waiting_file_up_to_its_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "1.jpg");
+        let (sink, notices) = a_sink_with_its_notices();
+        let mut pool = PreparePool::new(3);
+
+        for job in 0..2 {
+            pool.submit(render_work_for(&source, job), &sink).unwrap();
+        }
+        assert_eq!(pool.worker_count(), 2);
+        for job in 2..6 {
+            pool.submit(render_work_for(&source, job), &sink).unwrap();
+        }
+        assert_eq!(pool.worker_count(), 3);
+
+        pool.stop_and_wait();
+        for notice in std::mem::take(&mut *notices.lock().unwrap()) {
+            if let WorkNotice::Prepared(prepared) = notice {
+                prepared.discard_temporary_file();
+            }
+        }
+        assert_eq!(pool.worker_count(), 0);
+    }
+
+    #[test]
+    fn a_stopped_pool_refuses_more_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "1.jpg");
+        let (sink, _notices) = a_sink_with_its_notices();
+        let mut pool = PreparePool::new(2);
+        pool.stop_and_wait();
+
+        assert!(pool.submit(render_work_for(&source, 1), &sink).is_err());
+    }
+
+    #[test]
+    fn the_worker_limit_follows_the_cores_but_stays_between_two_and_four() {
+        assert!((FEWEST_PREPARE_WORKERS..=MOST_PREPARE_WORKERS).contains(&prepare_worker_limit()));
     }
 
     #[test]

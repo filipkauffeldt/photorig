@@ -2,7 +2,6 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use photorig_meta::CodeReplacementSet;
 use photorig_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
@@ -18,9 +17,9 @@ use crate::upload::queue_file::{
     SentRecord,
 };
 use crate::upload::work::{
-    CancelFlag, NoticeSink, PendingCopy, PhotoToPlan, PlanPhoto, PrepareFile, PrepareUpload,
-    PrepareWork, PreparedUpload, UploadTarget, WorkNotice, file_name_of, relay_queue_events,
-    save_copy_in_background, start_prepare_worker,
+    CancelFlag, NoticeSink, PendingCopy, PhotoToPlan, PlanPhoto, PrepareFile, PreparePool,
+    PrepareUpload, PrepareWork, PreparedUpload, UploadTarget, WorkNotice, file_name_of,
+    prepare_worker_limit, relay_queue_events, save_copy_in_background,
 };
 
 const SOURCE_MISSING: &str = "source file missing";
@@ -186,8 +185,7 @@ pub(crate) struct Uploads {
     shutdown_handle: Option<UploadQueue>,
     incoming: Arc<Mutex<Vec<WorkNotice>>>,
     queue_events: Option<Receiver<UploadEvent>>,
-    prepare_requests: Option<mpsc::Sender<PrepareWork>>,
-    prepare_worker: Option<JoinHandle<()>>,
+    prepare_pool: PreparePool,
     pub(crate) jobs: Vec<UploadJobView>,
     recipes: HashMap<JobId, Recipe>,
     preparing: HashMap<JobId, CancelFlag>,
@@ -214,8 +212,7 @@ impl Uploads {
             queue,
             incoming: Arc::new(Mutex::new(Vec::new())),
             queue_events: Some(queue_events),
-            prepare_requests: None,
-            prepare_worker: None,
+            prepare_pool: PreparePool::new(prepare_worker_limit()),
             jobs: Vec::new(),
             recipes: HashMap::new(),
             preparing: HashMap::new(),
@@ -456,20 +453,8 @@ impl Uploads {
     }
 
     fn submit(&mut self, job: JobId, work: PrepareWork, cancel: CancelFlag) -> Result<(), String> {
-        if self.prepare_requests.is_none() {
-            let (requests, worker) = match start_prepare_worker(self.sink()) {
-                Some(started) => started,
-                None => return Err("cannot start the preparation worker".to_owned()),
-            };
-            self.prepare_worker = Some(worker);
-            self.prepare_requests = Some(requests);
-        }
-        let Some(requests) = &self.prepare_requests else {
-            return Err("the preparation worker stopped".into());
-        };
-        requests
-            .send(work)
-            .map_err(|_| "the preparation worker stopped".to_owned())?;
+        let sink = self.sink();
+        self.prepare_pool.submit(work, &sink)?;
         self.preparing.insert(job, cancel);
         Ok(())
     }
@@ -570,10 +555,13 @@ impl Uploads {
     }
 
     #[cfg(test)]
-    pub(crate) fn hold_back_preparation(&mut self) -> Receiver<PrepareWork> {
-        let (requests, held_back) = mpsc::channel();
-        self.prepare_requests = Some(requests);
-        held_back
+    pub(crate) fn hold_back_preparation(&mut self) {
+        self.prepare_pool.hold_back_work();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_held_back_work(&self) -> Vec<PrepareWork> {
+        self.prepare_pool.take_held_back_work()
     }
 
     #[cfg(test)]
@@ -991,10 +979,7 @@ impl Drop for Uploads {
         for cancel in self.preparing.values() {
             cancel.cancel();
         }
-        self.prepare_requests = None;
-        if let Some(worker) = self.prepare_worker.take() {
-            worker.join().ok();
-        }
+        self.prepare_pool.stop_and_wait();
         if let Some(queue) = self.shutdown_handle.take() {
             queue.shutdown();
         }
@@ -1084,7 +1069,7 @@ mod tests {
     fn a_file_to_render_shows_as_preparing_until_its_prepared_copy_arrives() {
         let folder = tempfile::tempdir().unwrap();
         let mut uploads = Uploads::new();
-        let _held_back = uploads.hold_back_preparation();
+        uploads.hold_back_preparation();
         let upload = queued_render_of("/photos/1.NEF", "agency");
 
         let job = uploads.start_preparing(upload.clone()).unwrap();
@@ -1106,7 +1091,7 @@ mod tests {
     fn canceling_a_preparing_file_cancels_it_and_throws_away_a_copy_that_still_arrives() {
         let folder = tempfile::tempdir().unwrap();
         let mut uploads = Uploads::new();
-        let _held_back = uploads.hold_back_preparation();
+        uploads.hold_back_preparation();
         let upload = queued_render_of("/photos/1.NEF", "agency");
         let job = uploads.start_preparing(upload.clone()).unwrap();
 
@@ -1128,7 +1113,7 @@ mod tests {
     #[test]
     fn a_canceled_preparing_file_is_prepared_again_by_retry() {
         let mut uploads = Uploads::new();
-        let held_back = uploads.hold_back_preparation();
+        uploads.hold_back_preparation();
         let job = uploads
             .start_preparing(queued_render_of("/photos/1.NEF", "agency"))
             .unwrap();
@@ -1137,7 +1122,10 @@ mod tests {
         uploads.retry(job).unwrap();
 
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Preparing);
-        let [first, second] = [held_back.recv().unwrap(), held_back.recv().unwrap()];
+        let works = uploads.take_held_back_work();
+        let [first, second] = works.as_slice() else {
+            panic!("two works, not {}", works.len());
+        };
         assert!(first.cancel().is_cancelled());
         assert!(!second.cancel().is_cancelled());
     }
@@ -1147,7 +1135,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let queue_path = folder.path().join("queue.toml");
         let mut uploads = Uploads::new();
-        let _held_back = uploads.hold_back_preparation();
+        uploads.hold_back_preparation();
         uploads.keep_the_queue_in(queue_path.clone());
         uploads
             .start_preparing(queued_render_of("/photos/1.NEF", "agency"))
