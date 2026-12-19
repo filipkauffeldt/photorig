@@ -420,9 +420,9 @@ fn the_same_file_name_in_two_folders_is_marked_renamed_and_selected_on_its_own()
     app.runtime.update(|state, transaction| {
         state.apply(Action::RenameSelection, transaction);
         *state.rename_template_mut().unwrap() = TextEdit::new("renamed");
-        state.apply_rename(transaction);
+        state.apply_rename();
     });
-    app.settle();
+    app.wait_for_the_file_operation();
 
     assert!(in_folder(&shoots.aik, "renamed.jpg").exists());
     assert!(!aik_photo.exists());

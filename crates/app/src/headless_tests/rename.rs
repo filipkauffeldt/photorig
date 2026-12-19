@@ -65,7 +65,7 @@ fn a_character_typed_in_the_same_frame_as_the_rename_applies_leaves_no_trace_of_
 
     app.runtime.key(pressed(Key::Enter));
     app.runtime.key(typed("x"));
-    app.settle();
+    app.wait_for_the_file_operation();
 
     assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(rename_template_text(&mut app), None);

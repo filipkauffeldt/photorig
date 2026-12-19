@@ -197,6 +197,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.ingest.wake_through(waker.clone());
     state.batch_jobs.wake_through(waker.clone());
     state.capture_time_shifts.wake_through(waker.clone());
+    state.file_operations.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
     state.uploads.connect_waker(waker.clone());
     state.folder_list.wake_through(waker.clone());
@@ -249,6 +250,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let capture_time_shifted = state.apply_capture_time_shift_events(transaction);
     let metadata_saves_shown = state.show_metadata_saves_when_slow(now, transaction);
     let batch_jobs_changed = state.apply_batch_job_events();
+    let file_operations_changed = state.apply_file_operation_reports(transaction);
     let folders_changed = state.apply_found_subfolders(transaction);
     let folder_counts_arrived = state.folder_list.apply_arrived_folder_counts();
     let refresh_changed = state.apply_refresh_messages(transaction);
@@ -271,6 +273,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || capture_time_shifted
         || metadata_saves_shown
         || batch_jobs_changed
+        || file_operations_changed
         || folders_changed
         || folder_counts_arrived
         || refresh_changed

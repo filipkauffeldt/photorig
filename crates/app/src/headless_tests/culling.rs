@@ -132,10 +132,10 @@ fn a_moved_photo_leaves_no_rotation_behind_on_the_photo_that_takes_its_place() {
     let mut app = open(&folder);
 
     app.key_with(Key::Right, command());
-    app.runtime.update(|state, transaction| {
-        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+    app.runtime.update(|state, _| {
+        state.move_selection_to(&canonical(elsewhere.path()));
     });
-    app.settle();
+    app.wait_for_the_file_operation();
 
     assert_eq!(app.state().photos.orientation_of(0), Orientation::Normal);
 }
@@ -153,10 +153,10 @@ fn a_rotated_photo_keeps_its_rotation_when_an_earlier_photo_moves_out() {
     app.click("c1");
     app.key_with(Key::Right, command());
     app.click("c0");
-    app.runtime.update(|state, transaction| {
-        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+    app.runtime.update(|state, _| {
+        state.move_selection_to(&canonical(elsewhere.path()));
     });
-    app.settle();
+    app.wait_for_the_file_operation();
 
     assert_eq!(app.state().photos.image_name(0), "b.jpg");
     assert_eq!(app.state().photos.orientation_of(0), Orientation::Rotate90);

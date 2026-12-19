@@ -1,4 +1,3 @@
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -6,6 +5,9 @@ use photorig_core::ImageRecord;
 use photorig_meta::expand_variables;
 use rune::{TextEdit, TrashError, Tx};
 
+use super::background_file_operations::{
+    FileOperationReport, announce_each_photo_unless_cancelled,
+};
 use super::file_history::FileUndoStep;
 use super::file_operation::{FileOperation, counted};
 use super::{
@@ -125,7 +127,7 @@ impl State {
             .collect()
     }
 
-    pub(crate) fn apply_rename(&mut self, transaction: &mut Tx) {
+    pub(crate) fn apply_rename(&mut self) {
         if self.browsing.action_targets().is_empty() {
             self.close_overlay();
             return;
@@ -133,11 +135,26 @@ impl State {
         self.save_open_field_and_wait_for_metadata();
         let plans = self.planned_renames();
         self.close_overlay();
-        if plans.is_empty() {
+        if plans.is_empty() || self.refuse_while_a_file_operation_runs() {
             return;
         }
-        let outcome = file_ops::rename_photos(&plans, run_to_the_end);
-        self.report_renamed(outcome, transaction);
+        let folders_when_asked = self.folder.members.clone();
+        let label = format!("Renaming {}", counted(plans.len()));
+        self.start_file_operation(
+            FileOperation::Rename,
+            label,
+            plans.len(),
+            move |job, gate| {
+                let outcome = file_ops::rename_photos(
+                    &plans,
+                    announce_each_photo_unless_cancelled(job, gate),
+                );
+                FileOperationReport::Renamed {
+                    folders_when_asked,
+                    outcome,
+                }
+            },
+        );
     }
 
     fn planned_renames(&self) -> Vec<RenamePlan> {
@@ -156,15 +173,23 @@ impl State {
             .collect()
     }
 
-    fn report_renamed(&mut self, outcome: BatchOutcome, transaction: &mut Tx) {
-        let renamed = outcome.placed.len();
-        if renamed > 0 {
-            self.adopt_renamed_photos(&outcome);
+    pub(super) fn report_renamed(
+        &mut self,
+        folders_when_asked: &[PathBuf],
+        outcome: BatchOutcome,
+        transaction: &mut Tx,
+    ) {
+        if !outcome.placed.is_empty() {
+            let moves = outcome.moves();
+            self.uploads.carry_marks_along(&moves);
             self.remember_file_undo(FileUndoStep {
-                moves: outcome.moves(),
+                moves,
                 left_the_folder: false,
             });
-            self.refresh_order(transaction);
+            if self.folder.members == folders_when_asked {
+                self.adopt_renamed_photos(&outcome);
+                self.refresh_order(transaction);
+            }
         }
         self.show_operation_result(FileOperation::Rename, &outcome);
         self.report_failures(FileOperation::Rename, outcome.failures);
@@ -178,7 +203,6 @@ impl State {
         for (index, moves) in renamed {
             self.adopt_renamed_paths(index, moves);
         }
-        self.uploads.carry_marks_along(&outcome.moves());
     }
 
     fn expanded_rename_base(&self, record: &ImageRecord, position: usize) -> Option<String> {
@@ -216,23 +240,44 @@ impl State {
             DialogPlace::Folders,
             title,
             transaction,
-            move |state, destination, transaction| match moving {
-                true => state.move_selection_to(&destination, transaction),
-                false => state.copy_selection_to(&destination, transaction),
+            move |state, destination, _| match moving {
+                true => state.move_selection_to(&destination),
+                false => state.copy_selection_to(&destination),
             },
         );
     }
 
-    pub(crate) fn copy_selection_to(&mut self, destination: &Path, transaction: &mut Tx) {
+    pub(crate) fn copy_selection_to(&mut self, destination: &Path) {
         let targets = self.action_target_records();
-        if targets.is_empty() {
+        if targets.is_empty() || self.refuse_while_a_file_operation_runs() {
             return;
         }
-        let outcome = file_ops::copy_photos(&targets, destination, run_to_the_end);
-        self.report_copied(destination, outcome, transaction);
+        let destination = destination.to_owned();
+        let label = format!("Copying to {}", library::file_name(&destination));
+        self.start_file_operation(
+            FileOperation::Copy,
+            label,
+            targets.len(),
+            move |job, gate| {
+                let outcome = file_ops::copy_photos(
+                    &targets,
+                    &destination,
+                    announce_each_photo_unless_cancelled(job, gate),
+                );
+                FileOperationReport::Copied {
+                    destination,
+                    outcome,
+                }
+            },
+        );
     }
 
-    fn report_copied(&mut self, destination: &Path, outcome: BatchOutcome, transaction: &mut Tx) {
+    pub(super) fn report_copied(
+        &mut self,
+        destination: &Path,
+        outcome: BatchOutcome,
+        transaction: &mut Tx,
+    ) {
         if !outcome.placed.is_empty() && self.folder.holds(destination) {
             self.reload_folder_keeping_view(transaction);
         }
@@ -240,7 +285,7 @@ impl State {
         self.report_failures(FileOperation::Copy, outcome.failures);
     }
 
-    pub(crate) fn move_selection_to(&mut self, destination: &Path, transaction: &mut Tx) {
+    pub(crate) fn move_selection_to(&mut self, destination: &Path) {
         let targets: Vec<ImageRecord> = (self.action_target_records().into_iter())
             .filter(|record| !is_in_folder(record, destination))
             .collect();
@@ -248,19 +293,49 @@ impl State {
             self.notices.show_notice("Already in this folder".into());
             return;
         }
+        if self.refuse_while_a_file_operation_runs() {
+            return;
+        }
         self.save_open_field_and_wait_for_metadata();
-        let outcome = file_ops::move_photos(&targets, destination, run_to_the_end);
-        self.report_moved(outcome, transaction);
+        let folders_when_asked = self.folder.members.clone();
+        let destination = destination.to_owned();
+        let label = format!("Moving to {}", library::file_name(&destination));
+        self.start_file_operation(
+            FileOperation::Move,
+            label,
+            targets.len(),
+            move |job, gate| {
+                let outcome = file_ops::move_photos(
+                    &targets,
+                    &destination,
+                    announce_each_photo_unless_cancelled(job, gate),
+                );
+                FileOperationReport::Moved {
+                    destination,
+                    folders_when_asked,
+                    outcome,
+                }
+            },
+        );
     }
 
-    fn report_moved(&mut self, outcome: BatchOutcome, transaction: &mut Tx) {
+    pub(super) fn report_moved(
+        &mut self,
+        destination: &Path,
+        folders_when_asked: &[PathBuf],
+        outcome: BatchOutcome,
+        transaction: &mut Tx,
+    ) {
         if !outcome.placed.is_empty() {
-            self.uploads.carry_marks_along(&outcome.moves());
+            let moves = outcome.moves();
+            self.uploads.carry_marks_along(&moves);
             self.remember_file_undo(FileUndoStep {
-                moves: outcome.moves(),
+                moves,
                 left_the_folder: true,
             });
-            self.reload_folder_keeping_view(transaction);
+            if self.folder.members == folders_when_asked || self.folder.holds(destination) {
+                self.reload_folder_keeping_view(transaction);
+            }
         }
         self.show_operation_result(FileOperation::Move, &outcome);
         self.report_failures(FileOperation::Move, outcome.failures);
@@ -293,6 +368,9 @@ impl State {
     }
 
     pub(crate) fn undo_latest_file_operation(&mut self, transaction: &mut Tx) -> bool {
+        if self.refuse_while_a_file_operation_runs() {
+            return false;
+        }
         let Some(step) = self.file_history.take_latest_file_undo() else {
             return false;
         };
@@ -433,10 +511,6 @@ fn item_of(record: &ImageRecord) -> Item {
     }
 }
 
-fn run_to_the_end(_: usize, _: &Path) -> ControlFlow<()> {
-    ControlFlow::Continue(())
-}
-
 fn rename_seed(photos: &Photos, targets: &[usize]) -> Option<String> {
     match targets {
         [] => None,
@@ -496,7 +570,8 @@ mod tests {
 
         state.open_rename();
         *state.rename_template_mut().unwrap() = TextEdit::new("final");
-        state.apply_rename(&mut transaction);
+        state.apply_rename();
+        state.finish_the_file_operation_in_place(&mut transaction);
 
         let renamed = photo_position(&state, "final.NEF");
         assert_eq!(
@@ -546,7 +621,8 @@ mod tests {
         state.click(position, Mods::default());
         let mut transaction = Tx::default();
 
-        state.move_selection_to(destination.path(), &mut transaction);
+        state.move_selection_to(destination.path());
+        state.finish_the_file_operation_in_place(&mut transaction);
 
         for extension in ["NEF", "jpg", "WAV", "xmp"] {
             assert!(exists(destination.path(), &format!("a.{extension}")));
@@ -571,7 +647,8 @@ mod tests {
         let mut state = state_over(folder.path());
         state.click(0, Mods::default());
 
-        state.move_selection_to(destination.path(), &mut Tx::default());
+        state.move_selection_to(destination.path());
+        state.finish_the_file_operation_in_place(&mut Tx::default());
 
         assert_eq!(
             std::fs::read(destination.path().join("a.NEF")).unwrap(),

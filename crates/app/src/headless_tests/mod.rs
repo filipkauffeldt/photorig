@@ -1,4 +1,5 @@
 mod about;
+mod background_file_operations;
 mod batch_progress;
 mod camera_data;
 mod caption_start;
@@ -232,6 +233,10 @@ impl Harness {
                 .iter()
                 .all(|record| record.capture_time.is_some())
         });
+    }
+
+    fn wait_for_the_file_operation(&mut self) {
+        self.wait_until("the file operation", |state| state.batch_jobs.is_idle());
     }
 
     fn wait_for_the_current_fields(&mut self) {

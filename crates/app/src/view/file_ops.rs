@@ -145,7 +145,7 @@ fn rename_footer() -> El {
         .variant(ButtonVariant::Contrast)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.apply_rename(transaction);
+            state.apply_rename();
         })
         .build(kit())
         .key("confirm-rename");

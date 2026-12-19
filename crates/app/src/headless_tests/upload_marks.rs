@@ -87,9 +87,9 @@ fn a_photo_renamed_in_cull_keeps_its_mark_across_a_restart() {
         state.select(index);
         state.apply(Action::RenameSelection, transaction);
         *state.rename_template_mut().unwrap() = TextEdit::new("renamed");
-        state.apply_rename(transaction);
+        state.apply_rename();
     });
-    app.settle();
+    app.wait_for_the_file_operation();
     let renamed = photo_in(&folder, "renamed.jpg");
     assert!(renamed.is_file());
     assert_eq!(mark_of(&app, &renamed), Some(UploadMark::Sent));
@@ -110,11 +110,11 @@ fn a_photo_moved_by_cull_keeps_its_mark() {
     mark_photo(&mut app, &photo, UploadMark::Failed);
     let index = index_of(&app, &photo);
 
-    app.runtime.update(|state, transaction| {
+    app.runtime.update(|state, _| {
         state.select(index);
-        state.move_selection_to(&canonical(destination.path()), transaction);
+        state.move_selection_to(&canonical(destination.path()));
     });
-    app.settle();
+    app.wait_for_the_file_operation();
 
     assert_eq!(
         mark_of(&app, &photo_in(&destination, "a.jpg")),

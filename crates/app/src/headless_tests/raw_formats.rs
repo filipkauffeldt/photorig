@@ -144,11 +144,11 @@ fn moving_an_arw_pair_moves_the_jpeg_and_the_sidecar_with_it() {
     let mut app = open(&folder);
     rate_and_save(&mut app, "2");
 
-    app.runtime.update(|state, transaction| {
+    app.runtime.update(|state, _| {
         state.select(0);
-        state.move_selection_to(&canonical(destination.path()), transaction);
+        state.move_selection_to(&canonical(destination.path()));
     });
-    app.settle();
+    app.wait_for_the_file_operation();
 
     assert_eq!(names_in(folder.path()), Vec::<String>::new());
     assert_eq!(
@@ -195,11 +195,11 @@ fn moving_a_cr3_pair_moves_the_jpeg_and_the_sidecar_with_it() {
     let mut app = open(&folder);
     rate_and_save(&mut app, "3");
 
-    app.runtime.update(|state, transaction| {
+    app.runtime.update(|state, _| {
         state.select(0);
-        state.move_selection_to(&canonical(destination.path()), transaction);
+        state.move_selection_to(&canonical(destination.path()));
     });
-    app.settle();
+    app.wait_for_the_file_operation();
 
     assert_eq!(names_in(folder.path()), Vec::<String>::new());
     assert_eq!(
