@@ -21,6 +21,7 @@ mod pair_tests;
 mod store;
 mod summary;
 
+pub(crate) use background_open::{OpenWanted, OpeningSeveral};
 #[cfg(test)]
 pub(crate) use background_read::ReadMetadata;
 pub(crate) use caption_start::{CaptionPreview, CaptionStartRule, CaptionStartRules, RuleKind};

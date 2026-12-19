@@ -2,6 +2,7 @@ mod about;
 mod actions;
 mod arriving_photos;
 mod background_file_operations;
+mod background_opens;
 mod batch_job_commands;
 mod batch_jobs;
 mod browsing;
@@ -29,6 +30,10 @@ mod folder;
 mod folder_list;
 pub(crate) use context_menu::folders_removed_with_the_subfolders_of_the_menu_target;
 pub(crate) use folder_list::FolderList;
+#[cfg(test)]
+mod background_batches_tests;
+#[cfg(test)]
+mod background_opens_tests;
 mod full_screen;
 mod grid;
 mod grid_lines;
@@ -118,6 +123,7 @@ pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lin
 #[cfg(test)]
 pub(crate) use background_file_operations::FileOperationReport;
 pub(crate) use background_file_operations::FileOperations;
+use background_opens::BackgroundOpens;
 pub(crate) use batch_jobs::{BatchJobHandle, BatchJobId, BatchJobView, BatchJobs, JobProgress};
 use capture_time_shift::CaptureTimeShifts;
 use changed_while_away::AwayCheck;
@@ -212,6 +218,7 @@ pub(crate) struct State {
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
     saving_metadata: SavingMetadata,
+    background_opens: BackgroundOpens,
     pub(crate) inspector: Inspector,
     pub(crate) metadata_tools: MetadataTools,
     pub(crate) notices: Notices,
@@ -257,6 +264,7 @@ impl State {
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),
             saving_metadata: SavingMetadata::default(),
+            background_opens: BackgroundOpens::default(),
             inspector: Inspector::default(),
             metadata_tools: MetadataTools::new(),
             histograms: HashMap::new(),

@@ -1,0 +1,174 @@
+use std::collections::HashSet;
+
+use photorig_core::ImageId;
+use rune::Tx;
+
+use super::{BatchJobHandle, BatchJobId, JobProgress, State};
+use crate::library;
+use crate::metadata::{OpenWanted, OpeningSeveral};
+
+const MOST_OPENED_ON_THE_UI_THREAD: usize = 8;
+const BATCH_STOPPED_NOTICE: &str = "Stopped: the folder was read again";
+const BATCH_RUNNING_NOTICE: &str = "Wait for the photos in progress to finish opening";
+const BATCH_CANCELLED_NOTICE: &str = "Cancelled";
+
+type ApplyOnceOpened = Box<dyn FnOnce(&mut State, Vec<usize>, &mut Tx)>;
+
+#[derive(Default)]
+pub(super) struct BackgroundOpens {
+    pub(super) selection: Option<OpeningSeveral>,
+    batch: Option<BatchWaitingForOpens>,
+}
+
+struct BatchWaitingForOpens {
+    job: BatchJobHandle,
+    _opening: OpeningSeveral,
+    waiting: HashSet<ImageId>,
+    total: usize,
+    targets: Vec<ImageId>,
+    apply: ApplyOnceOpened,
+}
+
+impl State {
+    pub(super) fn apply_once_opened(
+        &mut self,
+        targets: Vec<usize>,
+        label: &'static str,
+        transaction: &mut Tx,
+        apply: impl FnOnce(&mut State, Vec<usize>, &mut Tx) + 'static,
+    ) {
+        if self.refuse_while_a_batch_waits_for_opens() {
+            return;
+        }
+        let unopened = self.unopened_among(&targets);
+        let total = unopened.len();
+        let waiting = self.photo_ids_of(&unopened);
+        let Some(opening) = self.open_without_blocking_beyond_a_few(&unopened) else {
+            apply(self, targets, transaction);
+            return;
+        };
+        self.background_opens.selection = None;
+        let progress = JobProgress::Determinate { done: 0, total };
+        self.background_opens.batch = Some(BatchWaitingForOpens {
+            job: self.batch_jobs.start(label, progress, true),
+            _opening: opening,
+            waiting: waiting.into_iter().collect(),
+            total,
+            targets: self.photo_ids_of(&targets),
+            apply: Box::new(apply),
+        });
+    }
+
+    pub(super) fn advance_the_batch_waiting_for_opens(
+        &mut self,
+        arrived: &[ImageId],
+        transaction: &mut Tx,
+    ) -> bool {
+        if arrived.is_empty() {
+            return false;
+        }
+        let Some(batch) = &mut self.background_opens.batch else {
+            return false;
+        };
+        let mut last_progressed = None;
+        for &photo in arrived {
+            if batch.waiting.remove(&photo) {
+                last_progressed = Some(photo);
+            }
+        }
+        let Some(last_progressed) = last_progressed else {
+            return false;
+        };
+        let detail = self
+            .photos
+            .record_of(last_progressed)
+            .map(|record| library::file_name(&record.path));
+        batch.job.advance(batch.total - batch.waiting.len(), detail);
+        if batch.waiting.is_empty() {
+            self.apply_the_batch_whose_photos_are_open(transaction);
+        }
+        true
+    }
+
+    fn apply_the_batch_whose_photos_are_open(&mut self, transaction: &mut Tx) {
+        let Some(batch) = self.background_opens.batch.take() else {
+            return;
+        };
+        let targets = self.photos.indices_of(batch.targets.into_iter());
+        (batch.apply)(self, targets, transaction);
+        batch.job.finish();
+    }
+
+    pub(super) fn stop_the_batch_cancelled_while_opening(&mut self, job: BatchJobId) {
+        let is_cancelled_batch =
+            (self.background_opens.batch.as_ref()).is_some_and(|batch| batch.job.id() == job);
+        if is_cancelled_batch {
+            self.background_opens.batch = None;
+            self.notices.show_notice(BATCH_CANCELLED_NOTICE.into());
+        }
+    }
+
+    pub(super) fn stop_the_batch_waiting_for_opens_of_the_old_listing(&mut self) {
+        if self.background_opens.batch.is_some() {
+            self.notices.show_notice(BATCH_STOPPED_NOTICE.into());
+        }
+        self.background_opens = BackgroundOpens::default();
+    }
+
+    fn refuse_while_a_batch_waits_for_opens(&mut self) -> bool {
+        let refused = self.background_opens.batch.is_some();
+        if refused {
+            self.notices.show_notice(BATCH_RUNNING_NOTICE.into());
+        }
+        refused
+    }
+
+    pub(super) fn open_without_blocking_beyond_a_few(
+        &mut self,
+        unopened: &[usize],
+    ) -> Option<OpeningSeveral> {
+        let beyond_a_few = unopened.len() > MOST_OPENED_ON_THE_UI_THREAD;
+        let opening = match beyond_a_few && self.reads_in_the_background() {
+            true => self.start_opening_in_background(unopened),
+            false => None,
+        };
+        if opening.is_none() {
+            for &index in unopened {
+                self.open_fields_of(index);
+            }
+        }
+        opening
+    }
+
+    pub(super) fn unopened_among(&self, targets: &[usize]) -> Vec<usize> {
+        targets
+            .iter()
+            .copied()
+            .filter(|&index| !self.photos.placeholders().contains(index))
+            .filter(|&index| {
+                let record = self.photos.record(index);
+                record.is_some_and(|record| !self.metadata.is_open(record.id))
+            })
+            .collect()
+    }
+
+    fn photo_ids_of(&self, indices: &[usize]) -> Vec<ImageId> {
+        let records = indices
+            .iter()
+            .filter_map(|&index| self.photos.record(index));
+        records.map(|record| record.id).collect()
+    }
+
+    fn start_opening_in_background(&mut self, unopened: &[usize]) -> Option<OpeningSeveral> {
+        let wanted = unopened
+            .iter()
+            .filter_map(|&index| self.photos.record(index))
+            .map(|record| OpenWanted {
+                photo: record.id,
+                path: record.path.clone(),
+                companion: record.companion.clone(),
+            })
+            .collect();
+        self.metadata.open_several_in_background(wanted)
+    }
+}

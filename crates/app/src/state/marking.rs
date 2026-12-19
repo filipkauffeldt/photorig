@@ -4,6 +4,8 @@ use rune::Tx;
 use super::{State, ViewMode};
 use crate::settings::SortOrder;
 
+const MARKING_JOB_LABEL: &str = "Marking photos";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
     ToggleTag,
@@ -90,22 +92,36 @@ pub(super) fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark
 impl State {
     pub(crate) fn mark(&mut self, mark: Mark, advance: AutoAdvance, transaction: &mut Tx) {
         let targets = self.browsing.action_targets();
-        for &index in &targets {
-            self.open_metadata(index);
-        }
+        self.apply_once_opened(
+            targets,
+            MARKING_JOB_LABEL,
+            transaction,
+            move |state, targets, transaction| {
+                state.mark_opened(&targets, mark, advance, transaction);
+            },
+        );
+    }
+
+    fn mark_opened(
+        &mut self,
+        targets: &[usize],
+        mark: Mark,
+        advance: AutoAdvance,
+        transaction: &mut Tx,
+    ) {
         let advance_to = match advance {
-            AutoAdvance::FollowsSetting => self.auto_advance_target(&targets),
+            AutoAdvance::FollowsSetting => self.auto_advance_target(targets),
             AutoAdvance::Suppressed => None,
         };
         let tags_photos = matches!(mark, Mark::ToggleTag | Mark::Tag)
             && targets
                 .iter()
                 .any(|&index| !self.photos.records()[index].tagged);
-        self.photos.mark(&targets, mark);
-        self.save_marks_of(&targets);
+        self.photos.mark(targets, mark);
+        self.save_marks_of(targets);
         self.refresh_counts();
         if tags_photos {
-            self.auto_send_newly_tagged(&targets);
+            self.auto_send_newly_tagged(targets);
         }
         if let Some(next) = advance_to {
             self.move_cursor(next, transaction);

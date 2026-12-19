@@ -6,7 +6,9 @@ use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use photorig_meta::{MetaError, PhotoMetadata};
 use rune::Waker;
 
-use super::background_open::{OpenRead, OpenRequest, open_worker};
+use super::background_open::{
+    OpenRead, OpenRequest, OpenWanted, OpeningSeveral, open_each_in_background, open_worker,
+};
 use super::background_read::{FieldsRead, read_fields_in_background};
 use super::field::{changed_fields, search_text_of};
 use super::history::{
@@ -15,6 +17,7 @@ use super::history::{
 use super::store::{MetadataStore, SaveFence, SaveWave};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
+use crate::work_gate::WorkGate;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MetadataError {
@@ -88,12 +91,14 @@ pub(crate) struct EditedPhotos {
     background_opens: Inbox<OpenRead>,
     open_worker: LatestRequestWorker<OpenRequest>,
     open_generation: u64,
+    open_gate: WorkGate,
     history: History,
 }
 
 pub(crate) struct OpenedInBackground {
     pub(crate) opened: Vec<ImageId>,
     pub(crate) failures: Vec<MetadataError>,
+    pub(crate) arrived: Vec<ImageId>,
 }
 
 impl EditedPhotos {
@@ -109,6 +114,7 @@ impl EditedPhotos {
             open_worker: open_worker(background_opens.post()),
             background_opens,
             open_generation: 0,
+            open_gate: WorkGate::default(),
             history: History::default(),
         }
     }
@@ -157,12 +163,47 @@ impl EditedPhotos {
         self.open(photo, path, companion)
     }
 
+    pub(crate) fn open_several_in_background(
+        &mut self,
+        wanted: Vec<OpenWanted>,
+    ) -> Option<OpeningSeveral> {
+        let started = open_each_in_background(
+            wanted,
+            self.open_generation,
+            self.store.background_reader(),
+            self.open_gate.clone(),
+            self.background_opens.post(),
+        );
+        match started {
+            Ok(opening) => Some(opening),
+            Err(error) => {
+                eprintln!("metadata: {error}; opening on the UI thread");
+                None
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_background_opens(&self) {
+        self.open_gate.hold();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_background_opens(&self) {
+        self.open_gate.release();
+    }
+
     pub(crate) fn take_background_opens(&mut self) -> OpenedInBackground {
         let mut opened = Vec::new();
         let mut failures = Vec::new();
+        let mut arrived = Vec::new();
         for read in self.background_opens.take() {
             let from_the_current_listing = read.generation == self.open_generation;
-            if !from_the_current_listing || self.open.contains_key(&read.photo) {
+            if !from_the_current_listing {
+                continue;
+            }
+            arrived.push(read.photo);
+            if self.open.contains_key(&read.photo) {
                 continue;
             }
             match read.metadata {
@@ -176,7 +217,11 @@ impl EditedPhotos {
                 }),
             }
         }
-        OpenedInBackground { opened, failures }
+        OpenedInBackground {
+            opened,
+            failures,
+            arrived,
+        }
     }
 
     fn adopt(

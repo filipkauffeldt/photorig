@@ -1,9 +1,11 @@
-use photorig_core::{Action, ImageId, MetadataFields};
+use photorig_core::{Action, MetadataFields};
 use photorig_meta::{FieldSelection, copy_metadata, paste_metadata};
 use rune::Tx;
 
 use super::State;
 use crate::metadata::Written;
+
+const PASTING_JOB_LABEL: &str = "Pasting metadata";
 
 impl State {
     pub(super) fn apply_metadata_action(&mut self, action: Action, transaction: &mut Tx) -> bool {
@@ -15,9 +17,9 @@ impl State {
             Action::FocusKeywords => self.focus_keywords(),
             Action::ExpandCodes => self.expand_focused_field(),
             Action::CopyMetadataDefault => self.copy_current_metadata(),
-            Action::PasteMetadata => self.paste_copied_metadata(),
-            Action::PastePreviousMetadata => self.paste_previous_metadata(),
-            Action::ApplyTemplate => self.apply_active_template(),
+            Action::PasteMetadata => self.paste_copied_metadata(transaction),
+            Action::PastePreviousMetadata => self.paste_previous_metadata(transaction),
+            Action::ApplyTemplate => self.apply_active_template(transaction),
             _ => false,
         }
     }
@@ -45,19 +47,19 @@ impl State {
         self.metadata_tools.copy_fields_of(fields, selection)
     }
 
-    fn paste_copied_metadata(&mut self) -> bool {
+    fn paste_copied_metadata(&mut self, transaction: &mut Tx) -> bool {
         let Some(copied) = self.metadata_tools.copied_metadata().cloned() else {
             return false;
         };
-        self.paste_onto_selection(&copied.fields, &copied.selection)
+        self.paste_onto_selection(copied.fields, copied.selection, transaction)
     }
 
-    fn paste_previous_metadata(&mut self) -> bool {
+    fn paste_previous_metadata(&mut self, transaction: &mut Tx) -> bool {
         self.commit_typing();
         let Some(previous) = self.photo_before_the_selection() else {
             return false;
         };
-        let Some(photo) = self.open_metadata(previous) else {
+        let Some(photo) = self.open_fields_of(previous) else {
             return false;
         };
         let Some(source) = self.metadata.fields(photo) else {
@@ -65,7 +67,7 @@ impl State {
         };
         let selection = self.settings.copy_fields.selection();
         let copied = copy_metadata(source, &selection);
-        self.paste_onto_selection(&copied, &selection)
+        self.paste_onto_selection(copied, selection, transaction)
     }
 
     fn photo_before_the_selection(&self) -> Option<usize> {
@@ -76,19 +78,33 @@ impl State {
 
     fn paste_onto_selection(
         &mut self,
-        copied: &MetadataFields,
-        selection: &FieldSelection,
+        copied: MetadataFields,
+        selection: FieldSelection,
+        transaction: &mut Tx,
     ) -> bool {
         self.commit_typing();
-        let targets: Vec<ImageId> = self
-            .browsing
-            .action_targets()
-            .into_iter()
-            .filter_map(|index| self.open_metadata(index))
-            .collect();
+        let targets = self.browsing.action_targets();
+        self.apply_once_opened(
+            targets,
+            PASTING_JOB_LABEL,
+            transaction,
+            move |state, targets, _| {
+                state.paste_onto_opened(&copied, &selection, &targets);
+            },
+        );
+        true
+    }
+
+    fn paste_onto_opened(
+        &mut self,
+        copied: &MetadataFields,
+        selection: &FieldSelection,
+        targets: &[usize],
+    ) {
         let writes = targets
-            .into_iter()
-            .filter_map(|photo| {
+            .iter()
+            .filter_map(|&index| {
+                let photo = self.photos.record(index)?.id;
                 let current = self.metadata.fields(photo)?;
                 let pasted = paste_metadata(copied, current, selection);
                 Some((photo, pasted.fields))
@@ -96,12 +112,10 @@ impl State {
             .collect();
         let written = self.metadata.write(writes);
         self.refresh_inspector();
-        let Some(written) = written else {
-            return false;
-        };
-        self.notices
-            .show_undo_toast(pasted_message(written), written.step);
-        true
+        if let Some(written) = written {
+            self.notices
+                .show_undo_toast(pasted_message(written), written.step);
+        }
     }
 }
 

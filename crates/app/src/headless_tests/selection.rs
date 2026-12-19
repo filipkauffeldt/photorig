@@ -108,3 +108,48 @@ fn shift_click_in_the_filmstrip_extends_the_selection() {
 
     assert_eq!(app.selected(), [0, 1, 2, 3]);
 }
+
+fn photos_opened_in_memory(app: &Harness) -> Vec<usize> {
+    let state = app.state();
+    (0..state.photos.image_count())
+        .filter(|&index| state.metadata.is_open(state.photos.records()[index].id))
+        .collect()
+}
+
+#[test]
+fn a_range_selected_with_the_inspector_closed_opens_only_the_photos_the_cursor_visited() {
+    let mut app = synthetic(50);
+    app.runtime
+        .update(|state, transaction| state.toggle_metadata_panel(transaction));
+    assert!(!app.state().settings.panels.metadata);
+
+    app.click("c2");
+    app.click_holding("c7", shift());
+
+    assert_eq!(app.selected(), [2, 3, 4, 5, 6, 7]);
+    assert_eq!(photos_opened_in_memory(&app), [0, 2, 7]);
+}
+
+#[test]
+fn opening_the_inspector_loads_the_metadata_of_the_selected_range() {
+    let mut app = synthetic(50);
+    app.runtime
+        .update(|state, transaction| state.toggle_metadata_panel(transaction));
+    app.click("c2");
+    app.click_holding("c7", shift());
+
+    app.runtime
+        .update(|state, transaction| state.toggle_metadata_panel(transaction));
+
+    assert_eq!(photos_opened_in_memory(&app), [0, 2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn a_range_selected_with_the_inspector_open_opens_every_selected_photo() {
+    let mut app = synthetic(50);
+
+    app.click("c2");
+    app.click_holding("c7", shift());
+
+    assert_eq!(photos_opened_in_memory(&app), [0, 2, 3, 4, 5, 6, 7]);
+}

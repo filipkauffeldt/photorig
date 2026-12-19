@@ -362,7 +362,7 @@ impl State {
         }
     }
 
-    pub(crate) fn apply_edited_template(&mut self) {
+    pub(crate) fn apply_edited_template(&mut self, transaction: &mut Tx) {
         let Some(editor) = self.template_editor_mut() else {
             return;
         };
@@ -370,7 +370,7 @@ impl State {
         let template = editor.draft.template();
         self.reload_code_tables();
         self.close_overlay();
-        self.apply_to_the_selection(&template);
+        self.apply_to_the_selection(&template, transaction);
     }
 
     pub(crate) fn show_editor_tab(&mut self, tab: EditorTab) {

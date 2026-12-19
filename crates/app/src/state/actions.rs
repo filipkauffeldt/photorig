@@ -6,6 +6,8 @@ use super::paging::CursorMove;
 use super::{MarkFilter, Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
 use crate::{ingest, upload};
 
+const ROTATING_JOB_LABEL: &str = "Rotating photos";
+
 impl State {
     pub(crate) fn apply(&mut self, action: Action, transaction: &mut Tx) -> bool {
         self.apply_advancing(action, AutoAdvance::FollowsSetting, transaction)
@@ -106,8 +108,8 @@ impl State {
             Action::SelectAll => self.select_all(),
             Action::SelectNone => self.select_none(),
             Action::SelectTagged => self.select_tagged(),
-            Action::RotateLeft => self.rotate_targets(Turn::CounterClockwise),
-            Action::RotateRight => self.rotate_targets(Turn::Clockwise),
+            Action::RotateLeft => self.rotate_targets(Turn::CounterClockwise, transaction),
+            Action::RotateRight => self.rotate_targets(Turn::Clockwise, transaction),
             Action::OpenInEditor => self.open_in_editor(transaction),
             Action::PlayVoiceMemo => return self.play_voice_memo(),
             Action::DeleteSelection => return self.open_delete_confirmation(),
@@ -227,14 +229,24 @@ impl State {
         self.select_several(tagged);
     }
 
-    fn rotate_targets(&mut self, turn: Turn) {
+    fn rotate_targets(&mut self, turn: Turn, transaction: &mut Tx) {
         let targets = self.browsing.action_targets();
-        for &index in &targets {
-            self.open_metadata(index);
+        self.apply_once_opened(
+            targets,
+            ROTATING_JOB_LABEL,
+            transaction,
+            move |state, targets, _| {
+                state.rotate_opened(&targets, turn);
+            },
+        );
+    }
+
+    fn rotate_opened(&mut self, targets: &[usize], turn: Turn) {
+        for &index in targets {
             self.photos.read_camera_orientation_if_unknown(index);
             self.photos.rotate(index, turn);
         }
-        self.save_marks_of(&targets);
+        self.save_marks_of(targets);
     }
 }
 

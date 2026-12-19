@@ -93,7 +93,7 @@ fn chosen_by_pressing(position: usize, choice: &TemplateChoice) -> El {
         .hover_fill(colors().raised)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.pick_template_file(&path);
+            state.pick_template_file(&path, transaction);
         })
 }
 

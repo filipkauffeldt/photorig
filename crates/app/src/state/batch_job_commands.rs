@@ -23,7 +23,9 @@ impl State {
     }
 
     pub(crate) fn cancel_batch_job(&mut self, id: BatchJobId) {
-        self.batch_jobs.cancel(id);
+        if self.batch_jobs.cancel(id) {
+            self.stop_the_batch_cancelled_while_opening(id);
+        }
     }
 
     fn close_the_batch_jobs_popover(&mut self) {

@@ -31,7 +31,7 @@ fn folder_with_a_captioned_jpeg() -> tempfile::TempDir {
     folder
 }
 
-fn state_over(folder: &Path, decode_inline: bool) -> State {
+pub(super) fn state_over(folder: &Path, decode_inline: bool) -> State {
     let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
     let loader = Arc::new(Loader::new(items.clone(), decode_inline));
     let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
@@ -296,4 +296,48 @@ fn a_photo_whose_marks_arrive_with_its_read_leaves_a_filter_that_hides_those_mar
     wait_until(&mut state, "the tagged photo to leave the grid", |state| {
         state.browsing.order().visible().len() == 1
     });
+}
+
+#[test]
+fn rating_a_photo_reads_its_metadata_but_not_its_camera_data() {
+    let folder = folder_with_a_captioned_jpeg();
+    let mut state = state_over(folder.path(), false);
+    let photo = state.photos.records()[0].id;
+    state.click(0, Mods::default());
+
+    state.mark(
+        Mark::Rate(Rating(3)),
+        AutoAdvance::Suppressed,
+        &mut Tx::default(),
+    );
+
+    assert!(state.metadata.is_open(photo));
+    assert!(!state.photos.has_read_shooting_info_of(photo));
+}
+
+#[test]
+fn rotating_a_photo_reads_no_camera_data() {
+    let folder = folder_with_a_captioned_jpeg();
+    let mut state = state_over(folder.path(), false);
+    let photo = state.photos.records()[0].id;
+    state.click(0, Mods::default());
+
+    state.apply(Action::RotateRight, &mut Tx::default());
+
+    assert!(state.metadata.is_open(photo));
+    assert!(!state.photos.has_read_shooting_info_of(photo));
+}
+
+#[test]
+fn pasting_metadata_reads_no_camera_data() {
+    let folder = folder_with_a_captioned_jpeg();
+    let mut state = state_over(folder.path(), false);
+    let photo = state.photos.records()[0].id;
+    state.click(0, Mods::default());
+    state.apply(Action::CopyMetadataDefault, &mut Tx::default());
+
+    state.apply(Action::PasteMetadata, &mut Tx::default());
+
+    assert!(state.metadata.is_open(photo));
+    assert!(!state.photos.has_read_shooting_info_of(photo));
 }
