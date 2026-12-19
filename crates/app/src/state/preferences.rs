@@ -48,9 +48,7 @@ impl State {
 
     pub(crate) fn toggle_metadata_panel(&mut self, transaction: &mut Tx) {
         self.settings.panels.metadata = !self.settings.panels.metadata;
-        if self.settings.panels.metadata {
-            self.open_summarized_selection();
-        }
+        self.open_summarized_selection();
         self.apply_panel_change(transaction);
     }
 

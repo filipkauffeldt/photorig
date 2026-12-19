@@ -37,20 +37,19 @@ impl State {
     }
 
     fn show_selection_in_inspector(&mut self) {
-        if self.settings.panels.metadata {
-            self.open_summarized_selection();
-        }
+        self.open_summarized_selection();
         self.show_current_photo_in_inspector();
     }
 
     pub(super) fn open_summarized_selection(&mut self) {
-        if !self.browsing.has_several_selected()
-            || self.browsing.has_too_many_selected_to_summarize()
-        {
+        self.background_opens.selection = None;
+        let summarized = self.settings.panels.metadata
+            && self.browsing.has_several_selected()
+            && !self.browsing.has_too_many_selected_to_summarize();
+        if !summarized {
             return;
         }
-        for index in self.browsing.action_targets() {
-            self.open_fields_of(index);
-        }
+        let targets = self.browsing.action_targets();
+        self.background_opens.selection = self.open_without_blocking_beyond_a_few(&targets);
     }
 }

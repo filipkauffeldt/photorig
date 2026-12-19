@@ -101,11 +101,17 @@ fn scrolling_panel(parts: &InspectorParts) -> El {
     if parts.browsing.has_too_many_selected_to_summarize() {
         return sidebar.child(info::selection_count(parts));
     }
+    let selected = selected_photos(parts.photos, parts.browsing);
+    let opened: Vec<_> = (selected.iter())
+        .filter_map(|&photo| Some((photo, parts.metadata.fields(photo)?)))
+        .collect();
+    let every_selected_photo_is_open = opened.len() == selected.len();
     let panel = Panel {
-        photos: selected_photos(parts.photos, parts.browsing)
-            .into_iter()
-            .filter_map(|photo| Some((photo, parts.metadata.fields(photo)?)))
-            .collect(),
+        photos: if every_selected_photo_is_open {
+            opened
+        } else {
+            Vec::new()
+        },
         browsing: parts.browsing,
         inspector: parts.inspector,
         sidebar_layout: parts.sidebar_layout,

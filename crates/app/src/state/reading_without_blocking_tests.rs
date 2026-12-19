@@ -31,7 +31,7 @@ fn folder_with_a_captioned_jpeg() -> tempfile::TempDir {
     folder
 }
 
-fn state_over(folder: &Path, decode_inline: bool) -> State {
+pub(super) fn state_over(folder: &Path, decode_inline: bool) -> State {
     let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
     let loader = Arc::new(Loader::new(items.clone(), decode_inline));
     let mut state = State::new(&items, loader, Keys::new(None), 1440.0);

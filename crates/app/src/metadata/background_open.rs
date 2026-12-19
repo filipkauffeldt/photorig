@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use photorig_core::ImageId;
 use photorig_meta::{MetaError, PhotoMetadata};
@@ -7,6 +9,7 @@ use super::background_read::ReadMetadata;
 use super::edited_photos::Companion;
 use crate::inbox::Post;
 use crate::latest_request_worker::LatestRequestWorker;
+use crate::work_gate::WorkGate;
 
 pub(crate) struct OpenRequest {
     pub(crate) generation: u64,
@@ -14,6 +17,22 @@ pub(crate) struct OpenRequest {
     pub(crate) path: PathBuf,
     pub(crate) companion: Option<PathBuf>,
     pub(crate) read: ReadMetadata,
+}
+
+pub(crate) struct OpenWanted {
+    pub(crate) photo: ImageId,
+    pub(crate) path: PathBuf,
+    pub(crate) companion: Option<PathBuf>,
+}
+
+pub(crate) struct OpeningSeveral {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for OpeningSeveral {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 pub(crate) struct OpenRead {
@@ -30,15 +49,63 @@ pub(crate) fn open_worker(post: Post<OpenRead>) -> LatestRequestWorker<OpenReque
     })
 }
 
+pub(crate) fn open_each_in_background(
+    wanted: Vec<OpenWanted>,
+    generation: u64,
+    read: ReadMetadata,
+    gate: WorkGate,
+    post: Post<OpenRead>,
+) -> std::io::Result<OpeningSeveral> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let stop_asked = cancelled.clone();
+    std::thread::Builder::new()
+        .name("metadata-open-several".into())
+        .spawn(move || {
+            read_each_until_stopped(wanted, generation, &read, &gate, &stop_asked, &post)
+        })?;
+    Ok(OpeningSeveral { cancelled })
+}
+
+fn read_each_until_stopped(
+    wanted: Vec<OpenWanted>,
+    generation: u64,
+    read: &ReadMetadata,
+    gate: &WorkGate,
+    stop_asked: &AtomicBool,
+    post: &Post<OpenRead>,
+) {
+    for photo in wanted {
+        gate.wait_while_held();
+        if stop_asked.load(Ordering::Relaxed) {
+            return;
+        }
+        if !post.delivers(read_photo_for_opening(generation, photo, read)) {
+            return;
+        }
+    }
+}
+
 fn read_for_opening(request: OpenRequest) -> OpenRead {
-    let metadata = (request.read)(&request.path);
-    let companion = request
+    read_photo_for_opening(
+        request.generation,
+        OpenWanted {
+            photo: request.photo,
+            path: request.path,
+            companion: request.companion,
+        },
+        &request.read,
+    )
+}
+
+fn read_photo_for_opening(generation: u64, wanted: OpenWanted, read: &ReadMetadata) -> OpenRead {
+    let metadata = read(&wanted.path);
+    let companion = wanted
         .companion
-        .and_then(|jpeg| read_companion(&jpeg, &request.read));
+        .and_then(|jpeg| read_companion(&jpeg, read));
     OpenRead {
-        generation: request.generation,
-        photo: request.photo,
-        path: request.path,
+        generation,
+        photo: wanted.photo,
+        path: wanted.path,
         metadata,
         companion,
     }

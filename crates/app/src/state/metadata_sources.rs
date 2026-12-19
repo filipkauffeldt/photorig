@@ -4,7 +4,7 @@ use photorig_core::ImageId;
 use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
-use super::State;
+use super::{BackgroundOpens, State};
 use crate::metadata::{EditedPhotos, FoldedGroup, MemoryStore, ScannedPhoto, SidecarStore};
 use crate::sample;
 use crate::sidebar_layout;
@@ -29,6 +29,7 @@ impl State {
         let mut reread = EditedPhotos::new(SidecarStore::new());
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
+        self.background_opens = BackgroundOpens::default();
         if let Err(error) = self.photos.start_reading_marks(photos_to_scan) {
             eprintln!("metadata: {error}; marks show as photos are visited");
         }
@@ -164,7 +165,7 @@ impl State {
         }
     }
 
-    fn reads_in_the_background(&self) -> bool {
+    pub(super) fn reads_in_the_background(&self) -> bool {
         !self.loader.decodes_inline() && !self.photos.shows_sample_content()
     }
 
@@ -215,6 +216,7 @@ impl State {
 
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
         self.save_before_closing();
+        self.background_opens = BackgroundOpens::default();
         self.inspector = Default::default();
         self.notices.clear_toast();
         self.histograms.clear();
