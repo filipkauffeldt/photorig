@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -62,6 +62,22 @@ pub(crate) fn any_file_trashed(outcome: &Result<(), TrashError>) -> bool {
         Ok(()) => true,
         Err(TrashError::Batch { succeeded, .. }) => !succeeded.is_empty(),
         Err(_) => false,
+    }
+}
+
+pub(crate) fn trashed_files<'files>(
+    photos: &'files [PhotoFiles],
+    outcome: &'files Result<(), TrashError>,
+) -> HashSet<&'files Path> {
+    match outcome {
+        Ok(()) => (photos.iter())
+            .flat_map(|photo| &photo.files)
+            .map(PathBuf::as_path)
+            .collect(),
+        Err(TrashError::Batch { succeeded, .. }) => {
+            succeeded.iter().map(PathBuf::as_path).collect()
+        }
+        Err(_) => HashSet::new(),
     }
 }
 
@@ -742,6 +758,37 @@ mod tests {
         assert!(!any_file_trashed(&Err(TrashError::Failed(
             "no trash".into()
         ))));
+    }
+
+    #[test]
+    fn a_trash_that_succeeds_trashes_every_file_of_every_photo() {
+        let photos = [photo_files("a"), photo_files("b")];
+
+        let trashed = trashed_files(&photos, &Ok(()));
+
+        assert_eq!(trashed.len(), 6);
+        assert!(trashed.contains(Path::new("/shoot/b.xmp")));
+    }
+
+    #[test]
+    fn a_batch_trashes_only_the_files_it_succeeded_with() {
+        let photos = [photo_files("a")];
+        let outcome = Err(TrashError::Batch {
+            succeeded: vec!["/shoot/a.NEF".into()],
+            failed: vec![failure_of("/shoot/a.xmp")],
+        });
+
+        let trashed = trashed_files(&photos, &outcome);
+
+        assert_eq!(trashed, HashSet::from([Path::new("/shoot/a.NEF")]));
+    }
+
+    #[test]
+    fn a_request_that_failed_as_a_whole_trashes_no_file() {
+        let photos = [photo_files("a")];
+        let outcome = Err(TrashError::Failed("no trash".into()));
+
+        assert!(trashed_files(&photos, &outcome).is_empty());
     }
 
     #[test]

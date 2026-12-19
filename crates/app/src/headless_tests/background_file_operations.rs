@@ -112,14 +112,34 @@ fn a_move_shows_its_progress_then_reloads_the_folder_without_the_moved_photos() 
 
     assert!(app.shows_text(&format!("Moving to {}", folder_name(&destination))));
     assert!(app.shows_text("0 / 3"));
-    assert_eq!(app.state().photos.image_count(), 3);
+    assert_eq!(app.state().photos.photo_count(), 3);
     release_the_file_operation(&mut app);
     app.wait_for_the_file_operation();
     assert_eq!(names_in(destination.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     assert!(names_in(folder.path()).is_empty());
-    assert_eq!(app.state().photos.image_count(), 0);
+    assert_eq!(app.state().photos.photo_count(), 0);
     assert_eq!(toast_message(&app).as_deref(), Some("Moved 3 photos"));
     assert!(toast_offers_undo(&app));
+}
+
+#[test]
+fn a_move_keeps_the_loader_and_the_pictures_of_the_photos_that_stay() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open(&folder);
+    app.wait_for_the_decoded_thumbnails();
+    app.runtime.update(|state, _| state.select(0));
+    let loader_before = Arc::clone(&app.state().loader);
+
+    start_move(&mut app, &destination);
+    app.wait_for_the_file_operation();
+
+    assert!(Arc::ptr_eq(&loader_before, &app.state().loader));
+    assert_eq!(app.visible_names(), ["b.jpg", "c.jpg"]);
+    assert!(app.state().thumbnails.decoded(1).is_some());
+    assert!(app.state().thumbnails.decoded(2).is_some());
+    let cursor = app.state().browsing.cursor();
+    assert_eq!(app.state().photos.image_name(cursor), "b.jpg");
 }
 
 #[test]
@@ -248,7 +268,7 @@ fn a_move_stopped_after_some_photos_keeps_them_moved_and_undo_brings_back_only_t
     assert!(toast_offers_undo(&app));
     assert_eq!(names_in(destination.path()), ["a.jpg"]);
     assert_eq!(names_in(folder.path()), ["b.jpg", "c.jpg"]);
-    assert_eq!(app.state().photos.image_count(), 2);
+    assert_eq!(app.state().photos.photo_count(), 2);
     undo(&mut app);
     assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     assert!(names_in(destination.path()).is_empty());

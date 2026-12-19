@@ -125,6 +125,16 @@ impl Photos {
             .collect()
     }
 
+    pub(super) fn indices_of_listed_paths<'path>(
+        &self,
+        paths: impl IntoIterator<Item = &'path Path>,
+    ) -> Vec<usize> {
+        let index_of_path = self.indices_of_listed_photos_by_path();
+        (paths.into_iter())
+            .filter_map(|path| index_of_path.get(path).copied())
+            .collect()
+    }
+
     pub(super) fn paths_of_listed_photos(&self) -> HashSet<PathBuf> {
         (self.indices_of_listed_photos_by_path().into_keys())
             .map(Path::to_owned)

@@ -54,6 +54,7 @@ mod overlay;
 mod paging;
 mod pane_details;
 mod photos;
+mod photos_leaving;
 mod picture_sources;
 mod preferences;
 mod problem_details;

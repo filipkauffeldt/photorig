@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -78,7 +78,7 @@ impl State {
         let failures = file_ops::failed_deletions(photos, outcome);
         let deleted = photos.len() - failures.len();
         if file_ops::any_file_trashed(outcome) && self.folder.members == folders_when_asked {
-            self.reload_folder_keeping_view(transaction);
+            self.withdraw_trashed_photos(photos, outcome, transaction);
         }
         if deleted > 0 {
             self.notices
@@ -86,6 +86,29 @@ impl State {
         }
         for failure in failures {
             self.notices.report_problem("Cannot delete", &failure);
+        }
+    }
+
+    fn withdraw_trashed_photos(
+        &mut self,
+        photos: &[PhotoFiles],
+        outcome: &Result<(), TrashError>,
+        transaction: &mut Tx,
+    ) {
+        let trashed = file_ops::trashed_files(photos, outcome);
+        let (gone, kept): (Vec<&Path>, Vec<&Path>) = (photos.iter())
+            .map(|photo| photo.photo.as_path())
+            .partition(|photo| trashed.contains(photo));
+        for index in self.photos.indices_of_listed_paths(kept) {
+            self.forget_trashed_companions(index, &trashed);
+        }
+        let leaving = self.photos.indices_of_listed_paths(gone);
+        self.withdraw_photos_at(&leaving, transaction);
+    }
+
+    fn forget_trashed_companions(&mut self, index: usize, trashed: &HashSet<&Path>) {
+        if let Some(record) = self.photos.without_trashed_companions(index, trashed) {
+            self.loader.replace(index, item_of(record));
         }
     }
 
@@ -335,12 +358,29 @@ impl State {
                 moves,
                 left_the_folder: true,
             });
-            if self.folder.members == folders_when_asked || self.folder.holds(destination) {
-                self.reload_folder_keeping_view(transaction);
-            }
+            self.show_moved_photos(destination, folders_when_asked, &outcome, transaction);
         }
         self.show_operation_result(FileOperation::Move, &outcome);
         self.report_failures(FileOperation::Move, outcome.failures);
+    }
+
+    fn show_moved_photos(
+        &mut self,
+        destination: &Path,
+        folders_when_asked: &[PathBuf],
+        outcome: &BatchOutcome,
+        transaction: &mut Tx,
+    ) {
+        let asked_from_these_folders = self.folder.members == folders_when_asked;
+        match (self.folder.holds(destination), asked_from_these_folders) {
+            (true, _) => self.reload_folder_keeping_view(transaction),
+            (false, true) => {
+                let moved = outcome.placed.iter().map(|placed| placed.photo.as_path());
+                let leaving = self.photos.indices_of_listed_paths(moved);
+                self.withdraw_photos_at(&leaving, transaction);
+            }
+            (false, false) => {}
+        }
     }
 
     fn show_operation_result(&mut self, operation: FileOperation, outcome: &BatchOutcome) {
@@ -660,14 +700,14 @@ mod tests {
             assert!(exists(destination.path(), &format!("a.{extension}")));
             assert!(!exists(folder.path(), &format!("a.{extension}")));
         }
-        assert_eq!(state.photos.image_count(), 1);
+        assert_eq!(state.photos.photo_count(), 1);
 
         state.apply(Action::Undo, &mut transaction);
 
         assert!(exists(folder.path(), "a.NEF"));
         assert!(exists(folder.path(), "a.xmp"));
         assert!(!exists(destination.path(), "a.NEF"));
-        assert_eq!(state.photos.image_count(), 2);
+        assert_eq!(state.photos.photo_count(), 2);
     }
 
     #[test]

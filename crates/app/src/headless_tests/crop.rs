@@ -128,9 +128,9 @@ fn a_cropped_photo_keeps_its_crop_when_the_photo_before_it_moves_out() {
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
 
-    assert_eq!(index_of(&app, "b.jpg"), 0);
-    assert!(app.shows("crop0"));
-    assert!(!app.shows("crop1"));
+    let cropped = index_of(&app, "b.jpg");
+    assert!(app.shows(&format!("crop{cropped}")));
+    assert!(!app.shows(&format!("crop{}", index_of(&app, "c.jpg"))));
 }
 
 #[test]
@@ -152,24 +152,20 @@ fn the_outline_is_not_drawn_until_the_thumbnail_has_decoded() {
             crop: None,
         },
     ]);
-    let elsewhere = tempfile::tempdir().unwrap();
     let mut app = open_with_crops_read(&folder, 1);
 
-    app.click("c0");
-    app.runtime.update(|state, transaction| {
-        state.move_selection_to(&canonical(elsewhere.path()));
-        state.finish_the_file_operation_in_place(transaction);
+    app.runtime.update(|state, _| {
         state.loader.hold_thumbnail_decodes();
+        state.thumbnails = Default::default();
     });
-    app.wait_until("the reloaded photos to offer their thumbnails", |state| {
+    app.wait_until("the cells to offer their thumbnails", |state| {
         (0..state.photos.image_count()).all(|index| state.thumbnails.peek(index).is_some())
     });
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
 
-    assert_eq!(index_of(&app, "b.jpg"), 0);
     assert_eq!(crops_shown(app.state()), 1);
-    assert!(!app.shows("crop0"));
+    assert!(!app.shows("crop1"));
 
     app.runtime
         .update(|state, _| state.loader.release_thumbnail_decodes());
@@ -177,7 +173,7 @@ fn the_outline_is_not_drawn_until_the_thumbnail_has_decoded() {
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
 
-    assert!(app.shows("crop0"));
+    assert!(app.shows("crop1"));
 }
 
 #[test]

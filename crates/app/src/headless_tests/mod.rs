@@ -247,7 +247,9 @@ impl Harness {
 
     fn wait_for_the_decoded_thumbnails(&mut self) {
         self.wait_until("the decoded thumbnails", |state| {
-            (0..state.photos.image_count()).all(|index| state.thumbnails.decoded(index).is_some())
+            (0..state.photos.image_count())
+                .filter(|&index| !state.photos.placeholders().is_withdrawn(index))
+                .all(|index| state.thumbnails.decoded(index).is_some())
         });
     }
 

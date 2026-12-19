@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use photorig_core::{ImageId, ImageRecord, Orientation};
@@ -50,6 +50,17 @@ impl Photos {
         renamed |= follow_rename_of_optional(renames, &mut record.companion);
         renamed |= follow_rename_of_optional(renames, &mut record.voice_memo);
         renamed.then_some(&*record)
+    }
+
+    pub(in crate::state) fn without_trashed_companions(
+        &mut self,
+        index: usize,
+        trashed: &HashSet<&Path>,
+    ) -> Option<&ImageRecord> {
+        let record = self.records.get_mut(index)?;
+        let mut dropped = drop_if_trashed(trashed, &mut record.companion);
+        dropped |= drop_if_trashed(trashed, &mut record.voice_memo);
+        dropped.then_some(&*record)
     }
 
     pub(in crate::state) fn take_listed(
@@ -135,6 +146,14 @@ fn follow_rename_of_optional(renames: &HashMap<&Path, &Path>, path: &mut Option<
         .is_some_and(|path| follow_rename(renames, path))
 }
 
+fn drop_if_trashed(trashed: &HashSet<&Path>, path: &mut Option<PathBuf>) -> bool {
+    let is_trashed = path.as_deref().is_some_and(|path| trashed.contains(path));
+    if is_trashed {
+        *path = None;
+    }
+    is_trashed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +185,26 @@ mod tests {
         let untouched = photos.record(0).unwrap();
         assert_eq!(untouched.companion, Some(PathBuf::from("/shoot/a.jpg")));
         assert_eq!(untouched.voice_memo, Some(PathBuf::from("/shoot/a.WAV")));
+    }
+
+    #[test]
+    fn a_photo_loses_only_the_companions_that_were_trashed() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+        let trashed = HashSet::from([Path::new("/shoot/a.jpg")]);
+
+        let record = photos.without_trashed_companions(0, &trashed).unwrap();
+
+        assert_eq!(record.companion, None);
+        assert_eq!(record.voice_memo, Some(PathBuf::from("/shoot/a.WAV")));
+    }
+
+    #[test]
+    fn a_photo_none_of_whose_companions_were_trashed_is_left_as_it_is() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+
+        let record = photos.without_trashed_companions(0, &HashSet::new());
+
+        assert!(record.is_none());
     }
 
     #[test]
