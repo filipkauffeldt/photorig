@@ -24,7 +24,7 @@ const FNV_128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
 type SharedTransform = Option<Arc<Transform8BitExecutor>>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct DisplayColors {
     to_srgb: Option<Arc<Transform8BitExecutor>>,
 }

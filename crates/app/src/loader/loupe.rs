@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use photorig_preview::RgbaImage;
 use rune::Pixels;
@@ -12,6 +12,8 @@ use crate::error::{AppError, describe};
 use crate::library::Item;
 
 pub(crate) const SCREEN_EDGE: u32 = 2560;
+
+const MOST_CACHED_FULL_PICTURES: usize = 4;
 
 #[derive(Clone, Default)]
 pub(crate) struct LoupeTextures {
@@ -42,11 +44,41 @@ pub(crate) struct LoupeRequest {
     pub(crate) is_new: bool,
 }
 
+#[derive(Clone)]
+struct DecodedFull {
+    item: Item,
+    picture: Arc<RgbaImage>,
+    colors: DisplayColors,
+}
+
 #[derive(Default)]
 struct Pending {
     in_priority_order: Vec<LoupeRequest>,
     latest_wanted: HashMap<usize, LoupeResolution>,
+    decoded_full: HashMap<usize, DecodedFull>,
     closed: bool,
+}
+
+impl Pending {
+    fn want(&mut self, requests: &[LoupeRequest]) -> Vec<DecodedFull> {
+        self.latest_wanted = requests
+            .iter()
+            .map(|request| (request.index, request.resolution))
+            .collect();
+        let (kept, evicted): (HashMap<_, _>, HashMap<_, _>) =
+            std::mem::take(&mut self.decoded_full)
+                .into_iter()
+                .partition(|(index, _)| self.wants_detail_of(*index));
+        self.decoded_full = kept;
+        evicted.into_values().collect()
+    }
+
+    fn wants_detail_of(&self, index: usize) -> bool {
+        matches!(
+            self.latest_wanted.get(&index),
+            Some(LoupeResolution::Detail(_))
+        )
+    }
 }
 
 #[derive(Default)]
@@ -69,12 +101,33 @@ impl Queue {
             .filter(|request| request.is_new || not_started.contains(&request.index))
             .cloned()
             .collect();
-        pending.latest_wanted = requests
-            .iter()
-            .map(|request| (request.index, request.resolution))
-            .collect();
+        let evicted = pending.want(requests);
         drop(pending);
+        drop(evicted);
         self.ready.notify_all();
+    }
+
+    pub(super) fn note_wanted(&self, requests: &[LoupeRequest]) {
+        let evicted = lock(&self.pending).want(requests);
+        drop(evicted);
+    }
+
+    pub(super) fn forget_decoded_full(&self, index: usize) {
+        let evicted = lock(&self.pending).decoded_full.remove(&index);
+        drop(evicted);
+    }
+
+    fn decoded_full_of(&self, index: usize, item: &Item) -> Option<DecodedFull> {
+        lock(&self.pending)
+            .decoded_full
+            .get(&index)
+            .filter(|decoded| decoded.item == *item)
+            .cloned()
+    }
+
+    #[cfg(test)]
+    pub(super) fn decoded_full_count(&self) -> usize {
+        lock(&self.pending).decoded_full.len()
     }
 
     fn take_first(&self) -> Option<LoupeRequest> {
@@ -101,7 +154,11 @@ impl Queue {
     }
 
     pub(super) fn close(&self) {
-        lock(&self.pending).closed = true;
+        let mut pending = lock(&self.pending);
+        pending.closed = true;
+        let evicted = std::mem::take(&mut pending.decoded_full);
+        drop(pending);
+        drop(evicted);
         self.ready.notify_all();
     }
 }
@@ -132,7 +189,7 @@ pub(super) fn decode_into(shared: &Shared, request: &LoupeRequest) {
             if shared.loupe.a_newer_request_replaced(request) {
                 return;
             }
-            let outcome = show_detail(&item, &request.textures, &region);
+            let outcome = show_detail(shared, index, &item, &request.textures, &region);
             publish_outcome(shared, index, outcome);
         }
     }
@@ -183,18 +240,50 @@ fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppErro
     Ok(())
 }
 
-fn show_detail(item: &Item, textures: &LoupeTextures, region: &Region) -> Result<Shown, AppError> {
-    let full = item.full()?;
-    let colors = DisplayColors::of(item);
+fn show_detail(
+    shared: &Shared,
+    index: usize,
+    item: &Item,
+    textures: &LoupeTextures,
+    region: &Region,
+) -> Result<Shown, AppError> {
+    let decoded = decoded_full_picture(shared, index, item)?;
     if textures.screen.size().0 == 0 {
-        colors.show(&textures.screen, decode::scaled_copy(&full, SCREEN_EDGE)?);
+        let screen = decode::scaled_copy(&decoded.picture, SCREEN_EDGE)?;
+        decoded.colors.show(&textures.screen, screen);
     }
-    let full_size = (full.width, full.height);
+    let full_size = (decoded.picture.width, decoded.picture.height);
     let bounds = pixel_bounds(region, full_size);
-    let detail = cropped(&full, bounds);
-    drop(full);
-    colors.show(&textures.full, detail);
+    decoded
+        .colors
+        .show(&textures.full, cropped(&decoded.picture, bounds));
     Ok(Shown::Detail { full_size, bounds })
+}
+
+fn decoded_full_picture(
+    shared: &Shared,
+    index: usize,
+    item: &Item,
+) -> Result<DecodedFull, AppError> {
+    if let Some(decoded) = shared.loupe.decoded_full_of(index, item) {
+        return Ok(decoded);
+    }
+    let decoded = DecodedFull {
+        item: item.clone(),
+        picture: Arc::new(item.full()?),
+        colors: DisplayColors::of(item),
+    };
+    keep_while_zoomed_in(shared, index, &decoded);
+    Ok(decoded)
+}
+
+fn keep_while_zoomed_in(shared: &Shared, index: usize, decoded: &DecodedFull) {
+    let mut pending = lock(&shared.loupe.pending);
+    let has_room = pending.decoded_full.len() < MOST_CACHED_FULL_PICTURES;
+    let still_the_photo_at_index = shared.item(index).as_ref() == Some(&decoded.item);
+    if pending.wants_detail_of(index) && has_room && still_the_photo_at_index {
+        pending.decoded_full.insert(index, decoded.clone());
+    }
 }
 
 #[cfg(test)]
@@ -206,19 +295,71 @@ mod tests {
     use crate::loader::Loader;
     use crate::loader::tests::wait_until;
 
+    const DARK_GREY: u8 = 90;
+    const LIGHT_GREY: u8 = 200;
+
     fn wide_jpeg_in(folder: &Path, width: u32, height: u32) -> Item {
-        let grey = RgbaImage {
+        grey_jpeg_in(folder, "wide.jpg", width, height, DARK_GREY)
+    }
+
+    fn grey_jpeg_in(folder: &Path, name: &str, width: u32, height: u32, grey: u8) -> Item {
+        let picture = RgbaImage {
             width,
             height,
-            pixels: [90, 90, 90, 255].repeat((width * height) as usize),
+            pixels: [grey, grey, grey, 255].repeat((width * height) as usize),
         };
-        let path = folder.join("wide.jpg");
-        std::fs::write(&path, photorig_preview::encode_jpeg(&grey, 60).unwrap()).unwrap();
+        let path = folder.join(name);
+        std::fs::write(&path, photorig_preview::encode_jpeg(&picture, 60).unwrap()).unwrap();
         Item::File {
             path,
             companion: None,
             voice_memo: None,
         }
+    }
+
+    fn repaint(photo: &Item, grey: u8) {
+        let Item::File { path, .. } = photo else {
+            panic!("only files can be repainted");
+        };
+        let name = path.file_name().unwrap().to_str().unwrap();
+        grey_jpeg_in(path.parent().unwrap(), name, 3200, 200, grey);
+    }
+
+    fn half_at(left: f32) -> Region {
+        Region {
+            left,
+            top: 0.0,
+            right: left + 0.5,
+            bottom: 1.0,
+        }
+    }
+
+    fn want(index: usize, resolution: LoupeResolution) -> (LoupeRequest, LoupeTextures) {
+        let textures = LoupeTextures::default();
+        let request = LoupeRequest {
+            index,
+            textures: textures.clone(),
+            resolution,
+            is_new: true,
+        };
+        (request, textures)
+    }
+
+    fn zoom_into(loader: &Loader, index: usize, region: Region) -> LoupeTextures {
+        let (request, textures) = want(index, LoupeResolution::Detail(region));
+        loader.want_loupe(&[request]);
+        textures
+    }
+
+    fn first_grey(textures: &LoupeTextures) -> u8 {
+        textures
+            .full
+            .with_rgba(|_, _, rgba| rgba[0])
+            .expect("the crop was delivered")
+    }
+
+    fn cached_pictures(loader: &Loader) -> usize {
+        loader.shared.loupe.decoded_full_count()
     }
 
     fn decode(photo: Item, resolution: LoupeResolution) -> (LoupeTextures, Vec<LoaderEvent>) {
@@ -338,5 +479,176 @@ mod tests {
         );
         assert_shows_adobe_rgb_in_srgb(&textures.screen);
         assert_shows_adobe_rgb_in_srgb(&textures.full);
+    }
+
+    #[test]
+    fn panning_a_zoomed_photo_crops_from_the_retained_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = wide_jpeg_in(folder.path(), 3200, 200);
+        let loader = Loader::new(vec![photo.clone()].into(), true);
+        zoom_into(&loader, 0, half_at(0.0));
+        repaint(&photo, LIGHT_GREY);
+
+        let panned = zoom_into(&loader, 0, half_at(0.5));
+
+        assert_eq!(panned.full.size(), (1600, 200));
+        assert!(first_grey(&panned).abs_diff(DARK_GREY) <= 3);
+        assert_eq!(cached_pictures(&loader), 1);
+    }
+
+    #[test]
+    fn zooming_out_releases_the_retained_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = wide_jpeg_in(folder.path(), 3200, 200);
+        let loader = Loader::new(vec![photo.clone()].into(), true);
+        zoom_into(&loader, 0, half_at(0.0));
+        repaint(&photo, LIGHT_GREY);
+
+        for resolution in [LoupeResolution::Stage, LoupeResolution::Screen] {
+            let (request, _) = want(0, resolution);
+            loader.want_loupe(&[request]);
+            assert_eq!(cached_pictures(&loader), 0);
+        }
+
+        let zoomed_again = zoom_into(&loader, 0, half_at(0.0));
+        assert!(first_grey(&zoomed_again).abs_diff(LIGHT_GREY) <= 3);
+    }
+
+    #[test]
+    fn moving_to_another_photo_releases_the_previous_retained_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let first = grey_jpeg_in(folder.path(), "first.jpg", 3200, 200, DARK_GREY);
+        let second = grey_jpeg_in(folder.path(), "second.jpg", 3200, 200, DARK_GREY);
+        let loader = Loader::new(vec![first.clone(), second].into(), true);
+        zoom_into(&loader, 0, half_at(0.0));
+
+        zoom_into(&loader, 1, half_at(0.0));
+
+        assert_eq!(cached_pictures(&loader), 1);
+        repaint(&first, LIGHT_GREY);
+        let back_on_first = zoom_into(&loader, 0, half_at(0.0));
+        assert!(first_grey(&back_on_first).abs_diff(LIGHT_GREY) <= 3);
+    }
+
+    #[test]
+    fn returning_to_the_grid_releases_every_retained_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let loader = Loader::new(vec![wide_jpeg_in(folder.path(), 3200, 200)].into(), true);
+        zoom_into(&loader, 0, half_at(0.0));
+
+        loader.want_loupe(&[]);
+
+        assert_eq!(cached_pictures(&loader), 0);
+    }
+
+    #[test]
+    fn releases_the_retained_picture_when_the_worker_queue_is_told_to_stop_wanting_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let loader = Loader::new(vec![wide_jpeg_in(folder.path(), 3200, 200)].into(), false);
+        let (request, _) = want(0, LoupeResolution::Detail(half_at(0.0)));
+        loader.want_loupe(&[request]);
+        wait_until("the picture to be retained", || {
+            cached_pictures(&loader) == 1
+        });
+
+        loader.want_loupe(&[]);
+
+        assert_eq!(cached_pictures(&loader), 0);
+    }
+
+    #[test]
+    fn retains_up_to_four_zoomed_compare_panes_and_no_more() {
+        let folder = tempfile::tempdir().unwrap();
+        let photos: Vec<Item> = (0..5)
+            .map(|number| {
+                grey_jpeg_in(
+                    folder.path(),
+                    &format!("{number}.jpg"),
+                    3200,
+                    200,
+                    DARK_GREY,
+                )
+            })
+            .collect();
+        let loader = Loader::new(photos.clone().into(), true);
+        let requests: Vec<LoupeRequest> = (0..5)
+            .map(|index| want(index, LoupeResolution::Detail(half_at(0.0))).0)
+            .collect();
+
+        loader.want_loupe(&requests);
+
+        assert_eq!(cached_pictures(&loader), 4);
+        let mut one_pane_zoomed_out = requests.clone();
+        one_pane_zoomed_out[1].resolution = LoupeResolution::Stage;
+        for request in &mut one_pane_zoomed_out {
+            request.is_new = false;
+        }
+        loader.want_loupe(&one_pane_zoomed_out);
+        assert_eq!(cached_pictures(&loader), 3);
+    }
+
+    #[test]
+    fn replacing_a_photo_never_serves_the_picture_retained_for_its_predecessor() {
+        let folder = tempfile::tempdir().unwrap();
+        let before = grey_jpeg_in(folder.path(), "before.jpg", 3200, 200, DARK_GREY);
+        let after = grey_jpeg_in(folder.path(), "after.jpg", 3200, 200, LIGHT_GREY);
+        let loader = Loader::new(vec![before].into(), true);
+        zoom_into(&loader, 0, half_at(0.0));
+
+        loader.replace(0, after);
+
+        assert_eq!(cached_pictures(&loader), 0);
+        let after_replacement = zoom_into(&loader, 0, half_at(0.0));
+        assert!(first_grey(&after_replacement).abs_diff(LIGHT_GREY) <= 3);
+    }
+
+    #[test]
+    fn a_photo_swapped_in_without_eviction_still_never_gets_the_old_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let before = grey_jpeg_in(folder.path(), "before.jpg", 3200, 200, DARK_GREY);
+        let after = grey_jpeg_in(folder.path(), "after.jpg", 3200, 200, LIGHT_GREY);
+        let loader = Loader::new(vec![before].into(), true);
+        zoom_into(&loader, 0, half_at(0.0));
+        loader.shared.change_items(|items| items[0] = after);
+
+        let after_swap = zoom_into(&loader, 0, half_at(0.0));
+
+        assert!(first_grey(&after_swap).abs_diff(LIGHT_GREY) <= 3);
+    }
+
+    #[test]
+    fn a_picture_decoded_after_the_photo_was_unzoomed_is_not_retained() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = wide_jpeg_in(folder.path(), 3200, 200);
+        let loader = Loader::new(vec![photo.clone()].into(), true);
+        let (stage_request, _) = want(0, LoupeResolution::Stage);
+        loader.shared.loupe.note_wanted(&[stage_request]);
+
+        let textures = LoupeTextures::default();
+        show_detail(&loader.shared, 0, &photo, &textures, &half_at(0.0)).unwrap();
+
+        assert_eq!(cached_pictures(&loader), 0);
+    }
+
+    #[test]
+    fn a_retained_adobe_rgb_picture_still_holds_srgb_values_when_panned() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = adobe_rgb_photo_in(folder.path());
+        let loader = Loader::new(vec![photo.clone()].into(), true);
+        let whole_picture = Region {
+            left: 0.0,
+            top: 0.0,
+            right: 1.0,
+            bottom: 1.0,
+        };
+        zoom_into(&loader, 0, whole_picture);
+        let Item::File { path, .. } = &photo else {
+            unreachable!("the photo is a file");
+        };
+        std::fs::remove_file(path).unwrap();
+
+        let panned = zoom_into(&loader, 0, whole_picture);
+
+        assert_shows_adobe_rgb_in_srgb(&panned.full);
     }
 }
