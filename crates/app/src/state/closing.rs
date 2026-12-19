@@ -7,7 +7,7 @@ impl State {
         if self.ask_about_unsaved_template_before_closing() {
             return CloseResponse::Defer;
         }
-        match self.ingest.is_idle() {
+        match self.no_work_is_running() {
             true => CloseResponse::Close,
             false => {
                 self.show_quit_confirmation();
@@ -23,7 +23,7 @@ impl State {
         }
     }
 
-    pub(crate) fn quit_despite_ingest(&mut self, transaction: &mut Tx) {
+    pub(crate) fn quit_despite_running_work(&mut self, transaction: &mut Tx) {
         self.close_overlay();
         transaction.close_window();
     }
@@ -34,9 +34,13 @@ impl State {
         self.overlay = Overlay::QuitConfirmation;
     }
 
-    pub(super) fn drop_quit_confirmation_once_ingest_ends(&mut self) {
-        if matches!(self.overlay, Overlay::QuitConfirmation) && self.ingest.is_idle() {
+    pub(super) fn drop_quit_confirmation_once_work_ends(&mut self) {
+        if matches!(self.overlay, Overlay::QuitConfirmation) && self.no_work_is_running() {
             self.close_overlay();
         }
+    }
+
+    fn no_work_is_running(&self) -> bool {
+        self.ingest.is_idle() && self.batch_jobs.is_idle()
     }
 }

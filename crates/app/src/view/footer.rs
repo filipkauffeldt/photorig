@@ -2,6 +2,7 @@ use photorig_core::Action;
 use rune::{El, Tx, el, row, spacer, text};
 use rune_kit::{ControlSize, Slider};
 
+use super::batch_jobs::batch_progress_slot;
 use super::greyed_out_without_photos;
 use super::marks::{grouped_thousands, tag_square};
 use crate::settings::ThumbnailsPerRow;
@@ -20,6 +21,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .gap(space::XL)
         .center_y()
         .children(keymap_error.map(|error| error.color(colors().text)))
+        .children(batch_progress_slot(&state.batch_jobs))
         .child(spacer())
         .child(photo_counts(
             &state.photos,

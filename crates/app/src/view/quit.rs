@@ -4,12 +4,12 @@ use rune_kit::{Button, ButtonVariant};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn quit_dialog() -> El {
+pub(super) fn quit_dialog(state: &State) -> El {
     let quit = Button::new("Quit")
         .variant(ButtonVariant::Neutral)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.quit_despite_ingest(transaction);
+            state.quit_despite_running_work(transaction);
         })
         .build(kit())
         .key("quit");
@@ -31,7 +31,7 @@ pub(super) fn quit_dialog() -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(
-            text("Ingest is running")
+            text(what_is_running(state))
                 .font(type_::TITLE)
                 .color(colors().text),
         )
@@ -43,4 +43,12 @@ pub(super) fn quit_dialog() -> El {
                 .child(quit)
                 .child(keep_running),
         )
+}
+
+fn what_is_running(state: &State) -> &'static str {
+    match (state.ingest.is_idle(), state.batch_jobs.is_idle()) {
+        (false, false) => "Ingest and operations are running",
+        (true, false) => "Operations are running",
+        (_, true) => "Ingest is running",
+    }
 }

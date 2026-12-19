@@ -1,3 +1,4 @@
+mod batch_jobs;
 mod cards;
 mod chips;
 mod close_all;
@@ -122,6 +123,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
     let dialog = match &state.overlay {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
+        Overlay::BatchJobs => return Some(batch_jobs::batch_jobs_popover(&state.batch_jobs)),
         Overlay::Filters => {
             return Some(folded_filters::filter_popover(
                 &state.photos,
@@ -134,7 +136,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::Shortcuts => shortcuts::shortcut_list(state),
         Overlay::Settings(window) => settings::settings_dialog(state, window, popups),
         Overlay::Ingest => ingest::ingest_dialog(state),
-        Overlay::QuitConfirmation => quit::quit_dialog(),
+        Overlay::QuitConfirmation => quit::quit_dialog(state),
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
         Overlay::ConfirmCloseAll => close_all::close_all_dialog(state),
         Overlay::Rename(window) => file_ops::rename_dialog(state, window),

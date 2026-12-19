@@ -6,7 +6,9 @@ use photorig_meta::expand_variables;
 use rune::{TextEdit, TrashError, Tx};
 
 use super::file_history::FileUndoStep;
-use super::{DialogPlace, Overlay, Photos, RenameWindow, State, ViewMode};
+use super::{
+    BatchJobHandle, DialogPlace, JobProgress, Overlay, Photos, RenameWindow, State, ViewMode,
+};
 use crate::file_ops::{self, MovedFile, PhotoFiles, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::Loader;
@@ -46,15 +48,23 @@ impl State {
             .flat_map(|photo| photo.files.iter().cloned())
             .collect();
         let folders_when_asked = self.folder.members.clone();
+        let job = self.start_delete_job(photos.len());
         let queued = transaction.trash_paths(
             files,
             move |state: &mut State, outcome, transaction: &mut Tx| {
                 state.report_trashed_photos(&photos, &folders_when_asked, &outcome, transaction);
+                job.finish();
             },
         );
         if let Err(error) = queued {
             self.notices.report_problem("Cannot delete", &error);
         }
+    }
+
+    fn start_delete_job(&mut self, photo_count: usize) -> BatchJobHandle {
+        let label = format!("Deleting {}", counted(photo_count));
+        self.batch_jobs
+            .start(label, JobProgress::Indeterminate, false)
     }
 
     fn report_trashed_photos(

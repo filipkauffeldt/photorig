@@ -24,6 +24,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         | Overlay::ReleaseNotes
         | Overlay::CopyFields
         | Overlay::Filters
+        | Overlay::BatchJobs
         | Overlay::TemplatePicker => dispatch_to_small_dialog(state, event),
         Overlay::TemplateEditor(_) => dispatch_to_template_editor(state, event, transaction),
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
