@@ -97,8 +97,10 @@ impl State {
         if self.folder_views_path().is_none() {
             return;
         }
-        let views = self.folder_list.views_least_recently_used_first();
-        let file = FolderViewsFile::new(views.iter().map(saved_view_of).collect());
+        let Some(views) = self.folder_list.take_unsaved_views() else {
+            return;
+        };
+        let file = FolderViewsFile::new(views.iter().map(|view| saved_view_of(view)).collect());
         let written = file
             .to_toml()
             .map_err(|failure| failure.to_string())

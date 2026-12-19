@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rune::Tx;
 
@@ -31,7 +32,8 @@ pub(crate) struct RememberedView {
 
 #[derive(Default)]
 pub(super) struct FolderMemory {
-    views: Vec<RememberedView>,
+    views: Vec<Arc<RememberedView>>,
+    has_unsaved_changes: bool,
 }
 
 impl FolderMemory {
@@ -40,22 +42,28 @@ impl FolderMemory {
         for view in views {
             memory.keep(view);
         }
+        memory.has_unsaved_changes = false;
         memory
     }
 
-    pub(in crate::state) fn views_least_recently_used_first(&self) -> &[RememberedView] {
-        &self.views
+    pub(in crate::state) fn take_unsaved_views(&mut self) -> Option<Vec<Arc<RememberedView>>> {
+        std::mem::take(&mut self.has_unsaved_changes).then(|| self.views.clone())
     }
 
     pub(in crate::state) fn keep(&mut self, view: RememberedView) {
+        if self.views.last().is_some_and(|latest| **latest == view) {
+            return;
+        }
         self.views.retain(|known| known.folders != view.folders);
-        self.views.push(view);
+        self.views.push(Arc::new(view));
         let excess = self.views.len().saturating_sub(KEPT_FOLDER_VIEWS);
         self.views.drain(..excess);
+        self.has_unsaved_changes = true;
     }
 
     pub(in crate::state) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
-        self.views.iter().find(|view| view.folders == *folders)
+        let view = self.views.iter().find(|view| view.folders == *folders)?;
+        Some(view)
     }
 }
 
@@ -71,8 +79,8 @@ impl FolderList {
         self.memory.keep(view);
     }
 
-    pub(in crate::state) fn views_least_recently_used_first(&self) -> &[RememberedView] {
-        self.memory.views_least_recently_used_first()
+    pub(in crate::state) fn take_unsaved_views(&mut self) -> Option<Vec<Arc<RememberedView>>> {
+        self.memory.take_unsaved_views()
     }
 
     pub(in crate::state) fn restore_the_folder_views(&mut self, views: Vec<RememberedView>) {

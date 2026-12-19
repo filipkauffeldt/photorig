@@ -652,6 +652,33 @@ fn the_state_is_written_at_most_about_once_a_second() {
 }
 
 #[test]
+fn nothing_is_written_while_the_folder_view_stays_as_it_was() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    app.wait_for_the_state_to_be_saved();
+    std::fs::remove_file(app.config_file(SAVED_STATE_FILE)).unwrap();
+
+    app.wait_for_the_state_to_be_saved();
+    app.wait_for_the_state_to_be_saved();
+    app.quit();
+
+    assert!(!app.config_file(SAVED_STATE_FILE).exists());
+}
+
+#[test]
+fn the_state_is_written_again_once_the_folder_view_changes() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    app.wait_for_the_state_to_be_saved();
+    std::fs::remove_file(app.config_file(SAVED_STATE_FILE)).unwrap();
+
+    click_photo_named(&mut app, "d.jpg");
+    app.wait_for_the_state_to_be_saved();
+
+    assert!(app.saved_folder_state().contains(CURSOR_ON_D));
+}
+
+#[test]
 fn saving_leaves_no_partial_file_behind() {
     let folder = lettered_photo_folder("abc");
     let mut app = open(&folder);
