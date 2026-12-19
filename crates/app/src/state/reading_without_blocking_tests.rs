@@ -12,6 +12,7 @@ use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::metadata::{EditedPhotos, Field, SidecarStore};
 use crate::shooting_info::tests::jpeg_with_exposure;
+use crate::state::TagOption;
 
 const CAPTION: &str = "Away fans arrive";
 
@@ -271,4 +272,28 @@ fn a_read_that_lands_during_a_typing_session_does_not_reset_the_editor() {
     state.show_in_inspector_once_opened(photo);
 
     assert_eq!(caption_in_the_inspector(&state), format!("{CAPTION} late"));
+}
+
+#[test]
+fn a_photo_whose_marks_arrive_with_its_read_leaves_a_filter_that_hides_those_marks() {
+    let folder = folder_with_a_captioned_jpeg();
+    let tagged = folder.path().join("b.jpg");
+    std::fs::write(&tagged, jpeg_with_exposure(1)).unwrap();
+    let tagged_marks = PhotoMetadata {
+        tagged: true,
+        ..PhotoMetadata::default()
+    };
+    write_photo_metadata(&tagged, &tagged_marks).unwrap();
+    let mut state = state_over(folder.path(), false);
+    state.change_mark_filter(
+        |filter| filter.toggle_tag(TagOption::Tagged),
+        &mut Tx::default(),
+    );
+    assert_eq!(state.browsing.order().visible().len(), 2);
+
+    state.click(1, Mods::default());
+
+    wait_until(&mut state, "the tagged photo to leave the grid", |state| {
+        state.browsing.order().visible().len() == 1
+    });
 }

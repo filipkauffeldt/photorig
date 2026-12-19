@@ -75,11 +75,12 @@ impl State {
         let fields_read = self.metadata.take_background_reads();
         let shooting_info_read = self.photos.take_shooting_info_reads();
         let opens = self.metadata.take_background_opens();
+        let photos_opened = !opens.opened.is_empty();
         let changed = !failures.is_empty()
             || !scanned.is_empty()
             || fields_read
             || shooting_info_read
-            || !opens.opened.is_empty()
+            || photos_opened
             || !opens.failures.is_empty();
         for failure in failures.into_iter().chain(opens.failures) {
             self.notices.report::<()>(Err(failure));
@@ -87,7 +88,7 @@ impl State {
         for photo in opens.opened {
             self.show_opened_photo(photo);
         }
-        let marks_arrived = !scanned.is_empty();
+        let marks_arrived = !scanned.is_empty() || photos_opened;
         for found in scanned {
             self.show_scanned_photo(found);
         }
