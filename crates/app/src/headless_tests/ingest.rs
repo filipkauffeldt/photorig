@@ -945,7 +945,7 @@ fn ingested_photos_are_numbered_by_the_template() {
     wait_until_idle(&mut app);
 
     app.type_text("e");
-    app.settle();
+    app.wait_for_the_current_fields();
 
     assert_eq!(
         app.state().current_fields().unwrap().description.as_deref(),
