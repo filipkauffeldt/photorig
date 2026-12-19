@@ -1,8 +1,10 @@
-use std::ops::Range;
-use std::path::PathBuf;
+use std::borrow::Cow;
 
 use photorig_core::ImageRecord;
-use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
+use rune::{
+    Color, El, GridSection, GridSectionItem, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el,
+    row, text,
+};
 use rune_kit::{Button, ButtonVariant, ScrollBar};
 
 use super::crop::crop_outline;
@@ -13,8 +15,8 @@ use super::picture::turned_picture;
 use crate::loader::{Loader, ThumbnailCache};
 use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
 use crate::state::{
-    GridLayout, GridLine, GridLines, Loupe, Order, Photos, PictureSources, Placeholder,
-    PointerPosition, Selection, State, Uploads, grid_line_key,
+    GridLayout, Loupe, Order, Photos, PictureSources, Placeholder, PointerPosition, Selection,
+    State, Uploads, cell_key,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -45,11 +47,7 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         })
         .on_wheel(scale_on_command_wheel)
         .on_magnify(scale_on_pinch)
-        .child(virtual_rows_of_cells(
-            layout,
-            &state.grid_lines(),
-            state.browsing.order(),
-        ));
+        .child(virtual_grid_of_cells(layout, state.browsing.order()));
     theme::grid_scroll_bar_style(layout.row_height)
         .fill_viewport(scroller)
         .child(grid_scroll_hover_zone())
@@ -137,81 +135,101 @@ fn empty_grid() -> El {
         .child(text("No images").font(type_::CRUMB).color(colors().muted))
 }
 
-fn virtual_rows_of_cells(layout: GridLayout, lines: &GridLines, order: &Order) -> El {
-    let section_starts: Vec<usize> = (order.sections().iter())
-        .map(|section| section.positions.start)
-        .collect();
-    col()
+fn virtual_grid_of_cells(layout: GridLayout, order: &Order) -> El {
+    let grid = col()
         .key("rows")
         .w_full()
         .pt(size::GRID_TOP)
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            lines.count(),
-            layout.row_height,
-            |state: &State, line| grid_line_key(&state.grid_lines(), line).into(),
-            line_of_the_grid,
-        )
+        .px(layout.side_margin)
+        .gaps(0.0, size::GAP_X);
+    let grid = match order.sections().is_empty() {
+        true => grid.virtual_grid(
+            order.grid().len(),
+            (layout.cell_width, layout.row_height),
+            |state: &State, position| photo_key_at(state, position).into(),
+            |state: &State, position| photo_tile_at(state, Some(position)),
+        ),
+        false => grid.virtual_grid_sections(
+            (order.sections().iter()).map(|section| {
+                GridSection::new(section.positions.len()).header_height(size::GROUP_HEADING)
+            }),
+            (layout.cell_width, layout.row_height),
+            section_item_key,
+            section_item,
+        ),
+    };
+    grid.virtual_grid_cols(layout.columns)
         .virtual_rows_version((
             layout.columns,
-            order.grid().len(),
             layout.row_height.to_bits(),
-            section_starts,
+            order.grid_fingerprint(),
         ))
-        .on_visible_rows(|state: &mut State, lines| {
-            state.show_grid_rows(lines);
+        .on_visible_rows(|state: &mut State, items| {
+            state.show_grid_items(items);
             false
         })
 }
 
-fn line_of_the_grid(state: &State, line: usize) -> El {
-    let layout = state.grid_layout();
-    match state.grid_lines().line(line) {
-        Some(GridLine::Heading {
-            folder,
-            photo_count,
-        }) => section_heading(
-            &state.folder.members,
-            state.settings.general.truncation_of(NameKind::Folder),
-            layout.side_margin,
-            folder,
-            photo_count,
-        ),
-        Some(GridLine::Photos { positions }) => {
-            row_of_cells(&CellParts::of(state, layout), positions)
+fn section_item_key(state: &State, item: GridSectionItem) -> Cow<'_, str> {
+    match item {
+        GridSectionItem::Header(section) => {
+            let folder = (state.browsing.order().sections().get(section))
+                .map_or(section, |section| section.folder);
+            format!("g{folder}").into()
         }
-        None => el(),
+        GridSectionItem::Tile { section, index } => {
+            match (state.browsing.order()).grid_position_in_section(section, index) {
+                Some(position) => photo_key_at(state, position).into(),
+                None => format!("missing-tile{section}-{index}").into(),
+            }
+        }
     }
 }
 
-fn section_heading(
-    folders: &[PathBuf],
-    folder_name_truncation: NameTruncation,
-    side_margin: f32,
-    folder: usize,
-    photo_count: usize,
-) -> El {
-    let name = (folders.get(folder))
+fn section_item(state: &State, item: GridSectionItem) -> El {
+    match item {
+        GridSectionItem::Header(section) => section_heading(state, section),
+        GridSectionItem::Tile { section, index } => {
+            let position = state
+                .browsing
+                .order()
+                .grid_position_in_section(section, index);
+            photo_tile_at(state, position)
+        }
+    }
+}
+
+fn photo_key_at(state: &State, position: usize) -> String {
+    match state.browsing.order().grid().get(position) {
+        Some(&index) => cell_key(index),
+        None => format!("missing-position{position}"),
+    }
+}
+
+fn section_heading(state: &State, section: usize) -> El {
+    let Some(section) = state.browsing.order().sections().get(section) else {
+        return el();
+    };
+    let name = (state.folder.members.get(section.folder))
         .map(|path| crate::library::file_name(path))
         .unwrap_or_default();
+    let folder = section.folder;
     row()
         .w_full()
         .h(size::GROUP_HEADING)
-        .pl(side_margin)
-        .pr(side_margin)
         .pt(space::L)
         .gap(space::M)
         .center_y()
         .child(
             cut_to(
                 text(name).key(format!("section{folder}-name")).shrink(),
-                folder_name_truncation,
+                state.settings.general.truncation_of(NameKind::Folder),
             )
             .font(type_::SECONDARY)
             .color(colors().muted),
         )
         .child(
-            text(grouped_thousands(photo_count))
+            text(grouped_thousands(section.positions.len()))
                 .key(format!("section{folder}-count"))
                 .font(type_::MONO)
                 .color(colors().dim),
@@ -261,26 +279,22 @@ impl<'a> CellParts<'a> {
     }
 }
 
-fn row_of_cells(parts: &CellParts, positions: Range<usize>) -> El {
-    let indices = parts
-        .photos_in_grid_order
-        .get(positions)
-        .unwrap_or_default();
-    row()
-        .w_full()
+fn photo_tile_at(state: &State, position: Option<usize>) -> El {
+    let parts = CellParts::of(state, state.grid_layout());
+    let photo = position
+        .and_then(|position| parts.photos_in_grid_order.get(position))
+        .and_then(|&index| Some((index, parts.photos.record(index)?)));
+    let Some((index, record)) = photo else {
+        return el();
+    };
+    col()
+        .w(parts.layout.cell_width)
         .h(parts.layout.row_height)
-        .pl(parts.layout.side_margin)
-        .gap(size::GAP_X)
-        .children(
-            indices
-                .iter()
-                .filter_map(|&index| Some(cell(parts, index, parts.photos.record(index)?))),
-        )
+        .child(cell(&parts, index, record))
 }
 
 fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
     let cell = col()
-        .key(format!("c{index}"))
         .w(parts.layout.cell_width)
         .gap(size::CAPTION_GAP)
         .child(picture_frame(parts, index))

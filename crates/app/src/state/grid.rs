@@ -80,9 +80,9 @@ impl State {
             .thumbnail_edge(self.window.display_scale())
     }
 
-    pub(crate) fn show_grid_rows(&mut self, lines: Range<usize>) {
+    pub(crate) fn show_grid_items(&mut self, items: Range<usize>) {
         let columns = self.grid_layout().columns;
-        let positions = self.grid_lines().positions_on(lines);
+        let positions = self.grid_lines().positions_on_items(items);
         self.browsing.show_grid_positions(positions.clone());
         let margin = positions.len().max(columns * 4) * RETAINED_VIEWPORTS;
         retain_thumbnails_in(
@@ -128,14 +128,9 @@ impl State {
     }
 
     pub(crate) fn reveal_cursor_in_grid(&self, transaction: &mut Tx) {
-        if let Some(position) = self
-            .browsing
-            .order()
-            .grid_position_of(self.browsing.cursor())
-        {
-            let lines = self.grid_lines();
-            let line = lines.line_of_position(position);
-            transaction.scroll_into_view(grid_line_key(&lines, line));
+        let cursor = self.browsing.cursor();
+        if self.browsing.order().grid_position_of(cursor).is_some() {
+            transaction.scroll_into_view(cell_key(cursor));
         }
     }
 
@@ -331,8 +326,10 @@ fn keep_position_at(
     let line = lines.line_of_position(position);
     let offset = lines.top_of_line(line) - screen_y;
     scroll_grid_to(browsing, lines, offset, transaction);
-    if !browsing.order().sections().is_empty() {
-        transaction.scroll_key_to(grid_line_key(lines, line), screen_y);
+    if let Some(&index) = browsing.order().grid().get(position)
+        && !browsing.order().sections().is_empty()
+    {
+        transaction.scroll_key_to(cell_key(index), screen_y);
     }
 }
 
@@ -386,13 +383,8 @@ struct Anchor {
     depth_in_row: f32,
 }
 
-pub(crate) fn grid_line_key(lines: &GridLines, line: usize) -> String {
-    match lines.line(line) {
-        Some(GridLine::Heading { folder, .. }) => format!("g{line}-{folder}"),
-        Some(GridLine::Photos { .. }) | None => {
-            format!("r{line}-{}", lines.height_of(line))
-        }
-    }
+pub(crate) fn cell_key(index: usize) -> String {
+    format!("c{index}")
 }
 
 #[cfg(test)]

@@ -124,7 +124,7 @@ pub(crate) use folder_list::{
     SwitcherStep, folder_row_key, folders_above_the_open_folder, reach_of, switcher_card_key,
     switcher_card_removal_key,
 };
-pub(crate) use grid::{GridLayout, PointerPosition, grid_line_key};
+pub(crate) use grid::{GridLayout, PointerPosition, cell_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
 pub(crate) use header::header_folds_its_filters;
 pub(crate) use histograms::Histograms;
