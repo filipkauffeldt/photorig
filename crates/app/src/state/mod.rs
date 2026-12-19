@@ -20,6 +20,7 @@ mod eject;
 mod external;
 mod file_commands;
 mod file_history;
+mod file_operation;
 mod filmstrip;
 mod filter;
 mod find_replace;

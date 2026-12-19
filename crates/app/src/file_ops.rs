@@ -1,5 +1,7 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::io::ErrorKind;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
@@ -133,52 +135,193 @@ pub(crate) fn with_base(path: &Path, base: &str) -> PathBuf {
     }
 }
 
-pub(crate) fn rename_photo(
-    record: &ImageRecord,
-    new_base: &str,
-) -> Result<Vec<MovedFile>, FileOpError> {
-    reject_unsafe_base(record, new_base)?;
-    let files = file_set_of(record);
-    let folder = folder_of(&record.path);
-    let base = first_base_free_in(&folder, new_base, &files)?;
-    move_files_to_base(&files, &folder, &base, move_file)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlacedPhoto {
+    pub(crate) photo: PathBuf,
+    pub(crate) files: Vec<MovedFile>,
 }
 
-pub(crate) fn move_photo(
-    record: &ImageRecord,
-    destination: &Path,
-) -> Result<Vec<MovedFile>, FileOpError> {
-    move_photo_using(record, destination, move_file)
+#[derive(Debug, Default)]
+pub(crate) struct BatchOutcome {
+    pub(crate) placed: Vec<PlacedPhoto>,
+    pub(crate) failures: Vec<FileOpError>,
+    pub(crate) cancelled: bool,
 }
 
-fn move_photo_using(
+impl BatchOutcome {
+    fn failed_before_starting(failure: FileOpError) -> Self {
+        Self {
+            failures: vec![failure],
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn moves(&self) -> Vec<MovedFile> {
+        (self.placed.iter())
+            .flat_map(|placed| placed.files.iter().cloned())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RenamePlan {
+    pub(crate) record: ImageRecord,
+    pub(crate) new_base: String,
+}
+
+pub(crate) fn copy_photos(
+    records: &[ImageRecord],
+    destination: &Path,
+    before_each_photo: impl FnMut(usize, &Path) -> ControlFlow<()>,
+) -> BatchOutcome {
+    let mut taken = match TakenStems::in_folder(destination) {
+        Ok(taken) => taken,
+        Err(failure) => return BatchOutcome::failed_before_starting(failure),
+    };
+    place_each_photo(records, path_of_record, before_each_photo, |record| {
+        copy_one_photo(record, destination, &mut taken)
+    })
+}
+
+pub(crate) fn move_photos(
+    records: &[ImageRecord],
+    destination: &Path,
+    before_each_photo: impl FnMut(usize, &Path) -> ControlFlow<()>,
+) -> BatchOutcome {
+    let mut taken = match TakenStems::in_folder(destination) {
+        Ok(taken) => taken,
+        Err(failure) => return BatchOutcome::failed_before_starting(failure),
+    };
+    place_each_photo(records, path_of_record, before_each_photo, |record| {
+        move_one_photo(record, destination, &mut taken, move_file)
+    })
+}
+
+pub(crate) fn rename_photos(
+    plans: &[RenamePlan],
+    before_each_photo: impl FnMut(usize, &Path) -> ControlFlow<()>,
+) -> BatchOutcome {
+    let mut taken_by_folder = HashMap::new();
+    place_each_photo(plans, path_of_plan, before_each_photo, |plan| {
+        rename_one_photo(plan, &mut taken_by_folder)
+    })
+}
+
+fn path_of_record(record: &ImageRecord) -> &Path {
+    &record.path
+}
+
+fn path_of_plan(plan: &RenamePlan) -> &Path {
+    &plan.record.path
+}
+
+fn place_each_photo<Item>(
+    items: &[Item],
+    photo_of: fn(&Item) -> &Path,
+    mut before_each_photo: impl FnMut(usize, &Path) -> ControlFlow<()>,
+    mut place_photo: impl FnMut(&Item) -> Result<PlacedPhoto, FileOpError>,
+) -> BatchOutcome {
+    let mut outcome = BatchOutcome::default();
+    for (position, item) in items.iter().enumerate() {
+        if before_each_photo(position, photo_of(item)).is_break() {
+            outcome.cancelled = true;
+            break;
+        }
+        match place_photo(item) {
+            Ok(placed) => outcome.placed.push(placed),
+            Err(failure) => outcome.failures.push(failure),
+        }
+    }
+    outcome
+}
+
+fn rename_one_photo(
+    plan: &RenamePlan,
+    taken_by_folder: &mut HashMap<PathBuf, TakenStems>,
+) -> Result<PlacedPhoto, FileOpError> {
+    reject_unsafe_base(&plan.record, &plan.new_base)?;
+    let files = file_set_of(&plan.record);
+    let folder = folder_of(&plan.record.path);
+    let taken = taken_stems_in(taken_by_folder, &folder)?;
+    let released: Vec<&PathBuf> = files.iter().filter(|file| taken.release(file)).collect();
+    let base = taken.first_free_base(&plan.new_base);
+    match move_files_to_base(&files, &folder, &base, move_file) {
+        Ok(moves) => {
+            taken.take_all(moves.iter().map(|moved| &moved.to));
+            Ok(placed(&plan.record, moves))
+        }
+        Err(failure) => {
+            taken.take_all(released);
+            Err(failure)
+        }
+    }
+}
+
+fn move_one_photo(
     record: &ImageRecord,
     destination: &Path,
+    taken: &mut TakenStems,
     move_one: MoveFile,
-) -> Result<Vec<MovedFile>, FileOpError> {
+) -> Result<PlacedPhoto, FileOpError> {
     let files = file_set_of(record);
-    let base = first_base_free_in(destination, &base_name_of(&record.path), &[])?;
-    move_files_to_base(&files, destination, &base, move_one)
+    let base = taken.first_free_base(&base_name_of(&record.path));
+    let moves = move_files_to_base(&files, destination, &base, move_one)?;
+    taken.take_all(moves.iter().map(|moved| &moved.to));
+    Ok(placed(record, moves))
 }
 
-pub(crate) fn copy_photo(record: &ImageRecord, destination: &Path) -> Result<usize, FileOpError> {
+fn copy_one_photo(
+    record: &ImageRecord,
+    destination: &Path,
+    taken: &mut TakenStems,
+) -> Result<PlacedPhoto, FileOpError> {
     let files = file_set_of(record);
-    let base = first_base_free_in(destination, &base_name_of(&record.path), &[])?;
-    let mut copies = Vec::new();
-    for from in &files {
-        let target = destination.join(file_name_of(&with_base(from, &base)));
+    let base = taken.first_free_base(&base_name_of(&record.path));
+    let copies = copy_files_to_base(&files, destination, &base)?;
+    taken.take_all(copies.iter().map(|copied| &copied.to));
+    Ok(placed(record, copies))
+}
+
+fn placed(record: &ImageRecord, files: Vec<MovedFile>) -> PlacedPhoto {
+    PlacedPhoto {
+        photo: record.path.clone(),
+        files,
+    }
+}
+
+fn taken_stems_in<'taken>(
+    taken_by_folder: &'taken mut HashMap<PathBuf, TakenStems>,
+    folder: &Path,
+) -> Result<&'taken mut TakenStems, FileOpError> {
+    match taken_by_folder.entry(folder.to_owned()) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => Ok(entry.insert(TakenStems::in_folder(folder)?)),
+    }
+}
+
+fn copy_files_to_base(
+    files: &[PathBuf],
+    destination: &Path,
+    base: &str,
+) -> Result<Vec<MovedFile>, FileOpError> {
+    let mut copies: Vec<MovedFile> = Vec::new();
+    for from in files {
+        let target = destination.join(file_name_of(&with_base(from, base)));
         if let Err(failure) = durable_copy::copy_durably(from, &target) {
             remove_copies(&copies);
             return Err(copy_error(from, &target, failure));
         }
-        copies.push(target);
+        copies.push(MovedFile {
+            from: from.clone(),
+            to: target,
+        });
     }
-    Ok(files.len())
+    Ok(copies)
 }
 
-fn remove_copies(copies: &[PathBuf]) {
+fn remove_copies(copies: &[MovedFile]) {
     for copy in copies {
-        durable_copy::remove_copy(copy);
+        durable_copy::remove_copy(&copy.to);
     }
 }
 
@@ -210,37 +353,70 @@ fn move_files_to_base(
     Ok(moves)
 }
 
-fn first_base_free_in(
-    folder: &Path,
-    wanted_base: &str,
-    files_that_do_not_count: &[PathBuf],
-) -> Result<String, FileOpError> {
-    let taken_stems = lowercase_stems_in(folder, files_that_do_not_count)?;
-    let is_free = |base: &String| !taken_stems.contains(&base.to_lowercase());
-    let suffixed = (1u32..).map(|number| format!("{wanted_base}_{number}"));
-    let mut candidates = std::iter::once(wanted_base.to_owned()).chain(suffixed);
-    Ok(candidates
-        .find(is_free)
-        .expect("the candidate bases never run out"))
+#[derive(Debug, Default)]
+struct TakenStems {
+    files_per_lowercase_stem: HashMap<String, usize>,
 }
 
-fn lowercase_stems_in(
-    folder: &Path,
-    files_that_do_not_count: &[PathBuf],
-) -> Result<HashSet<String>, FileOpError> {
-    let list_error = |source| FileOpError::ListFolder {
-        path: folder.to_owned(),
-        source,
-    };
-    let mut stems = HashSet::new();
-    for entry in std::fs::read_dir(folder).map_err(list_error)?.flatten() {
-        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_folder || files_that_do_not_count.contains(&entry.path()) {
-            continue;
+impl TakenStems {
+    fn in_folder(folder: &Path) -> Result<Self, FileOpError> {
+        let list_error = |source| FileOpError::ListFolder {
+            path: folder.to_owned(),
+            source,
+        };
+        let mut taken = Self::default();
+        for entry in std::fs::read_dir(folder).map_err(list_error)?.flatten() {
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if !is_folder {
+                taken.take(&entry.path());
+            }
         }
-        stems.insert(base_name_of(&entry.path()).to_lowercase());
+        Ok(taken)
     }
-    Ok(stems)
+
+    fn first_free_base(&self, wanted_base: &str) -> String {
+        let is_free = |base: &String| {
+            !self
+                .files_per_lowercase_stem
+                .contains_key(&base.to_lowercase())
+        };
+        let suffixed = (1u32..).map(|number| format!("{wanted_base}_{number}"));
+        let mut candidates = std::iter::once(wanted_base.to_owned()).chain(suffixed);
+        candidates
+            .find(is_free)
+            .expect("the candidate bases never run out")
+    }
+
+    fn take_all<'file>(&mut self, files: impl IntoIterator<Item = &'file PathBuf>) {
+        for file in files {
+            self.take(file);
+        }
+    }
+
+    fn take(&mut self, file: &Path) {
+        *self
+            .files_per_lowercase_stem
+            .entry(lowercase_stem_of(file))
+            .or_default() += 1;
+    }
+
+    fn release(&mut self, file: &Path) -> bool {
+        let stem = lowercase_stem_of(file);
+        let Entry::Occupied(mut entry) = self.files_per_lowercase_stem.entry(stem) else {
+            return false;
+        };
+        match *entry.get() {
+            1 => {
+                entry.remove();
+            }
+            _ => *entry.get_mut() -= 1,
+        }
+        true
+    }
+}
+
+fn lowercase_stem_of(file: &Path) -> String {
+    base_name_of(file).to_lowercase()
 }
 
 fn folder_of(path: &Path) -> PathBuf {
@@ -312,6 +488,33 @@ fn is_safe_base(base: &str) -> bool {
 mod tests {
     use super::*;
     use crate::state::tests::record_named;
+
+    fn rename_photo(record: &ImageRecord, new_base: &str) -> Result<Vec<MovedFile>, FileOpError> {
+        let plan = RenamePlan {
+            record: record.clone(),
+            new_base: new_base.to_owned(),
+        };
+        let mut taken_by_folder = HashMap::new();
+        rename_one_photo(&plan, &mut taken_by_folder).map(|placed| placed.files)
+    }
+
+    fn move_photo(record: &ImageRecord, destination: &Path) -> Result<Vec<MovedFile>, FileOpError> {
+        move_photo_using(record, destination, move_file)
+    }
+
+    fn move_photo_using(
+        record: &ImageRecord,
+        destination: &Path,
+        move_one: MoveFile,
+    ) -> Result<Vec<MovedFile>, FileOpError> {
+        let mut taken = TakenStems::in_folder(destination)?;
+        move_one_photo(record, destination, &mut taken, move_one).map(|placed| placed.files)
+    }
+
+    fn copy_photo(record: &ImageRecord, destination: &Path) -> Result<Vec<MovedFile>, FileOpError> {
+        let mut taken = TakenStems::in_folder(destination)?;
+        copy_one_photo(record, destination, &mut taken).map(|placed| placed.files)
+    }
 
     fn photo_in(folder: &Path, name: &str) -> ImageRecord {
         let mut record = record_named(name);
@@ -450,9 +653,9 @@ mod tests {
         let record = photo_with_companions(folder.path(), "a");
         let destination = tempfile::tempdir().unwrap();
 
-        let copied = copy_photo(&record, destination.path()).unwrap();
+        let copies = copy_photo(&record, destination.path()).unwrap();
 
-        assert_eq!(copied, 4);
+        assert_eq!(copies.len(), 4);
         assert!(existing(folder.path(), "a.NEF"));
         assert!(existing(destination.path(), "a.NEF"));
         assert!(existing(destination.path(), "a.jpg"));
@@ -1004,5 +1207,303 @@ mod tests {
         assert_eq!(sorted_names(folder.path()), names_before);
         assert!(sorted_names(destination.path()).is_empty());
         assert_eq!(std::fs::read(folder.path().join("a.NEF")).unwrap(), b"raw");
+    }
+
+    fn never_cancelled(_: usize, _: &Path) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+
+    fn cancelled_after(photos: usize) -> impl FnMut(usize, &Path) -> ControlFlow<()> {
+        move |position, _| match position < photos {
+            true => ControlFlow::Continue(()),
+            false => ControlFlow::Break(()),
+        }
+    }
+
+    fn rename_plan(record: &ImageRecord, new_base: &str) -> RenamePlan {
+        RenamePlan {
+            record: record.clone(),
+            new_base: new_base.to_owned(),
+        }
+    }
+
+    fn folder_of_photos(names: &[&str]) -> (tempfile::TempDir, Vec<ImageRecord>) {
+        let folder = tempfile::tempdir().unwrap();
+        write_files(folder.path(), names);
+        let records = names
+            .iter()
+            .map(|name| photo_in(folder.path(), name))
+            .collect();
+        (folder, records)
+    }
+
+    #[test]
+    fn a_stem_is_taken_by_any_file_in_the_folder_whatever_its_letter_case() {
+        let folder = tempfile::tempdir().unwrap();
+        write_files(folder.path(), &["DSC_0001.NEF", "dsc_0002.jpg"]);
+
+        let taken = TakenStems::in_folder(folder.path()).unwrap();
+
+        assert_eq!(taken.first_free_base("dsc_0001"), "dsc_0001_1");
+        assert_eq!(taken.first_free_base("DSC_0002"), "DSC_0002_1");
+        assert_eq!(taken.first_free_base("DSC_0003"), "DSC_0003");
+    }
+
+    #[test]
+    fn taking_a_stem_numbers_past_every_suffix_already_taken() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut taken = TakenStems::in_folder(folder.path()).unwrap();
+
+        taken.take(Path::new("a.NEF"));
+        taken.take(Path::new("a_1.NEF"));
+        taken.take(Path::new("a_2.JPG"));
+
+        assert_eq!(taken.first_free_base("a"), "a_3");
+    }
+
+    #[test]
+    fn a_folder_inside_the_listed_folder_does_not_take_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("a")).unwrap();
+
+        let taken = TakenStems::in_folder(folder.path()).unwrap();
+
+        assert_eq!(taken.first_free_base("a"), "a");
+    }
+
+    #[test]
+    fn a_stem_stays_taken_until_every_file_that_holds_it_is_released() {
+        let mut taken = TakenStems::default();
+        taken.take(Path::new("a.NEF"));
+        taken.take(Path::new("A.jpg"));
+
+        assert!(taken.release(Path::new("a.NEF")));
+        assert_eq!(taken.first_free_base("a"), "a_1");
+        assert!(taken.release(Path::new("a.jpg")));
+        assert_eq!(taken.first_free_base("a"), "a");
+    }
+
+    #[test]
+    fn releasing_a_file_that_was_never_taken_changes_nothing() {
+        let mut taken = TakenStems::default();
+        taken.take(Path::new("b.NEF"));
+
+        assert!(!taken.release(Path::new("a.NEF")));
+
+        assert_eq!(taken.first_free_base("b"), "b_1");
+    }
+
+    #[test]
+    fn listing_a_folder_that_is_missing_fails_naming_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("gone");
+
+        let failure = TakenStems::in_folder(&missing).unwrap_err();
+
+        assert!(matches!(failure, FileOpError::ListFolder { path, .. } if path == missing));
+    }
+
+    #[test]
+    fn copying_photos_numbers_clashes_between_photos_of_the_same_batch() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        write_files(first.path(), &["a.NEF"]);
+        write_files(second.path(), &["a.NEF"]);
+        let records = [
+            photo_in(first.path(), "a.NEF"),
+            photo_in(second.path(), "a.NEF"),
+        ];
+        let destination = tempfile::tempdir().unwrap();
+
+        let outcome = copy_photos(&records, destination.path(), never_cancelled);
+
+        assert_eq!(outcome.placed.len(), 2);
+        assert!(outcome.failures.is_empty() && !outcome.cancelled);
+        assert_eq!(sorted_names(destination.path()), ["a.NEF", "a_1.NEF"]);
+    }
+
+    #[test]
+    fn moving_photos_keeps_the_names_already_in_the_destination_and_reports_every_file() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF", "c.NEF"]);
+        let destination = tempfile::tempdir().unwrap();
+        write_files(destination.path(), &["b.NEF"]);
+
+        let outcome = move_photos(&records, destination.path(), never_cancelled);
+
+        assert_eq!(
+            sorted_names(destination.path()),
+            ["a.NEF", "b.NEF", "b_1.NEF", "c.NEF"]
+        );
+        assert!(sorted_names(folder.path()).is_empty());
+        assert_eq!(outcome.moves().len(), 3);
+    }
+
+    #[test]
+    fn a_batch_cancelled_before_the_first_photo_places_nothing() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let destination = tempfile::tempdir().unwrap();
+
+        let outcome = copy_photos(&records, destination.path(), cancelled_after(0));
+
+        assert!(outcome.cancelled);
+        assert!(outcome.placed.is_empty() && outcome.failures.is_empty());
+        assert!(sorted_names(destination.path()).is_empty());
+        assert_eq!(sorted_names(folder.path()), ["a.NEF", "b.NEF"]);
+    }
+
+    #[test]
+    fn a_move_cancelled_after_one_photo_keeps_that_photo_and_leaves_the_rest() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF", "c.NEF"]);
+        let destination = tempfile::tempdir().unwrap();
+
+        let outcome = move_photos(&records, destination.path(), cancelled_after(1));
+
+        assert!(outcome.cancelled);
+        assert_eq!(outcome.placed.len(), 1);
+        assert_eq!(outcome.placed[0].photo, folder.path().join("a.NEF"));
+        assert_eq!(sorted_names(destination.path()), ["a.NEF"]);
+        assert_eq!(sorted_names(folder.path()), ["b.NEF", "c.NEF"]);
+    }
+
+    #[test]
+    fn a_rename_cancelled_after_one_photo_keeps_that_photo_renamed() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let plans = [rename_plan(&records[0], "x"), rename_plan(&records[1], "y")];
+
+        let outcome = rename_photos(&plans, cancelled_after(1));
+
+        assert!(outcome.cancelled);
+        assert_eq!(outcome.placed.len(), 1);
+        assert_eq!(sorted_names(folder.path()), ["b.NEF", "x.NEF"]);
+    }
+
+    #[test]
+    fn the_hook_before_each_photo_is_told_its_position_and_path() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let destination = tempfile::tempdir().unwrap();
+        let mut announced = Vec::new();
+
+        copy_photos(&records, destination.path(), |position, photo| {
+            announced.push((position, photo.to_owned()));
+            ControlFlow::Continue(())
+        });
+
+        assert_eq!(
+            announced,
+            [
+                (0, folder.path().join("a.NEF")),
+                (1, folder.path().join("b.NEF"))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_photo_that_fails_is_reported_and_the_batch_carries_on() {
+        let (_folder, records) = folder_of_photos(&["a.NEF", "b.NEF", "c.NEF"]);
+        std::fs::remove_file(&records[1].path).unwrap();
+        let destination = tempfile::tempdir().unwrap();
+
+        let outcome = copy_photos(&records, destination.path(), never_cancelled);
+
+        assert_eq!(outcome.placed.len(), 2);
+        assert_eq!(outcome.failures.len(), 1);
+        assert!(!outcome.cancelled);
+        assert_eq!(sorted_names(destination.path()), ["a.NEF", "c.NEF"]);
+    }
+
+    #[test]
+    fn a_batch_into_a_folder_that_cannot_be_listed_fails_once_and_places_nothing() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let missing = folder.path().join("gone");
+
+        let outcome = move_photos(&records, &missing, never_cancelled);
+
+        assert!(outcome.placed.is_empty() && !outcome.cancelled);
+        assert!(matches!(
+            outcome.failures.as_slice(),
+            [FileOpError::ListFolder { .. }]
+        ));
+        assert_eq!(sorted_names(folder.path()), ["a.NEF", "b.NEF"]);
+    }
+
+    #[test]
+    fn renaming_several_photos_to_one_name_numbers_them_in_order() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF", "c.NEF"]);
+        let plans = records.iter().map(|record| rename_plan(record, "shoot"));
+
+        let outcome = rename_photos(&plans.collect::<Vec<_>>(), never_cancelled);
+
+        assert_eq!(outcome.placed.len(), 3);
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["shoot.NEF", "shoot_1.NEF", "shoot_2.NEF"]
+        );
+    }
+
+    #[test]
+    fn renaming_photos_into_each_others_names_never_overwrites_a_file() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let plans = [rename_plan(&records[0], "b"), rename_plan(&records[1], "a")];
+
+        rename_photos(&plans, never_cancelled);
+
+        assert_eq!(sorted_names(folder.path()), ["a.NEF", "b_1.NEF"]);
+        assert_eq!(
+            std::fs::read(folder.path().join("a.NEF")).unwrap(),
+            b"b.NEF"
+        );
+        assert_eq!(
+            std::fs::read(folder.path().join("b_1.NEF")).unwrap(),
+            b"a.NEF"
+        );
+    }
+
+    #[test]
+    fn a_rename_that_fails_leaves_its_name_taken_for_the_photos_after_it() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let mut with_missing_companion = records[0].clone();
+        with_missing_companion.companion = Some(folder.path().join("a.JPG"));
+        let plans = [
+            rename_plan(&with_missing_companion, "x"),
+            rename_plan(&records[1], "a"),
+        ];
+
+        let outcome = rename_photos(&plans, never_cancelled);
+
+        assert_eq!(outcome.failures.len(), 1);
+        assert_eq!(sorted_names(folder.path()), ["a.NEF", "a_1.NEF"]);
+        assert_eq!(
+            std::fs::read(folder.path().join("a.NEF")).unwrap(),
+            b"a.NEF"
+        );
+    }
+
+    #[test]
+    fn renaming_photos_of_different_folders_checks_each_folder_on_its_own() {
+        let (first, first_records) = folder_of_photos(&["a.NEF"]);
+        let (second, second_records) = folder_of_photos(&["b.NEF", "x.NEF"]);
+        let plans = [
+            rename_plan(&first_records[0], "x"),
+            rename_plan(&second_records[0], "x"),
+        ];
+
+        rename_photos(&plans, never_cancelled);
+
+        assert_eq!(sorted_names(first.path()), ["x.NEF"]);
+        assert_eq!(sorted_names(second.path()), ["x.NEF", "x_1.NEF"]);
+    }
+
+    #[test]
+    fn a_rename_with_an_unsafe_name_fails_that_photo_and_the_batch_carries_on() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let plans = [
+            rename_plan(&records[0], "../evil"),
+            rename_plan(&records[1], "fine"),
+        ];
+
+        let outcome = rename_photos(&plans, never_cancelled);
+
+        assert_eq!(outcome.failures.len(), 1);
+        assert_eq!(sorted_names(folder.path()), ["a.NEF", "fine.NEF"]);
     }
 }
