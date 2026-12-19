@@ -1,6 +1,8 @@
 mod about;
 mod actions;
 mod arriving_photos;
+mod batch_job_commands;
+mod batch_jobs;
 mod browsing;
 mod caption_start;
 mod capture_time_shift;
@@ -107,6 +109,7 @@ use notices::Notices;
 use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
+pub(crate) use batch_jobs::{BatchJobHandle, BatchJobId, BatchJobView, BatchJobs, JobProgress};
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use dialog_places::{DialogPlace, titled};
@@ -191,6 +194,7 @@ pub(crate) struct State {
     pub(crate) refresh: Refresh,
     pub(crate) away_check: AwayCheck,
     pub(crate) ingest: IngestState,
+    pub(crate) batch_jobs: BatchJobs,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
@@ -232,6 +236,7 @@ impl State {
             refresh: Refresh::default(),
             away_check: AwayCheck::default(),
             ingest: IngestState::default(),
+            batch_jobs: BatchJobs::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),

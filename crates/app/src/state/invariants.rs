@@ -17,6 +17,7 @@ impl State {
         self.metadata_tools
             .check_invariants(self.template_editor().is_some());
         self.check_the_stack_holds_at_most_one_settings_window();
+        self.check_the_batch_jobs_popover_has_jobs_to_show();
         self.uploads_ui
             .check_invariants(self.settings_window().is_some());
     }
@@ -58,6 +59,14 @@ impl State {
         debug_assert!(
             self.count_open_dialogs(|dialog| matches!(dialog, Overlay::Settings(_))) <= 1,
             "the stack holds at most one settings window"
+        );
+    }
+
+    fn check_the_batch_jobs_popover_has_jobs_to_show(&self) {
+        debug_assert!(
+            self.count_open_dialogs(|dialog| matches!(dialog, Overlay::BatchJobs)) == 0
+                || !self.batch_jobs.is_idle(),
+            "the batch jobs popover is only open while a job runs"
         );
     }
 
@@ -128,6 +137,15 @@ mod tests {
         let mut state = five_column_state(3);
         state.open_settings(SettingsTab::General);
         state.beneath.push(Overlay::Settings(Box::default()));
+
+        state.check_invariants();
+    }
+
+    #[test]
+    #[should_panic(expected = "the batch jobs popover is only open while a job runs")]
+    fn check_invariants_rejects_the_batch_jobs_popover_with_no_job_running() {
+        let mut state = five_column_state(3);
+        state.overlay = Overlay::BatchJobs;
 
         state.check_invariants();
     }

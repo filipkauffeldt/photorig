@@ -1,0 +1,36 @@
+use super::BatchJobId;
+use super::{Overlay, State};
+
+impl State {
+    pub(crate) fn apply_batch_job_events(&mut self) -> bool {
+        let changed = self.batch_jobs.apply_events();
+        if changed && self.batch_jobs.is_idle() {
+            self.close_the_batch_jobs_popover();
+            self.drop_quit_confirmation_once_work_ends();
+        }
+        changed
+    }
+
+    pub(crate) fn toggle_batch_jobs_popover(&mut self) {
+        match self.overlay {
+            Overlay::BatchJobs => self.close_overlay(),
+            Overlay::None if !self.batch_jobs.is_idle() => {
+                self.commit_open_field();
+                self.overlay = Overlay::BatchJobs;
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn cancel_batch_job(&mut self, id: BatchJobId) {
+        self.batch_jobs.cancel(id);
+    }
+
+    fn close_the_batch_jobs_popover(&mut self) {
+        self.beneath
+            .retain(|dialog| !matches!(dialog, Overlay::BatchJobs));
+        if matches!(self.overlay, Overlay::BatchJobs) {
+            self.close_overlay();
+        }
+    }
+}

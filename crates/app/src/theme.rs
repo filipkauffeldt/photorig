@@ -377,6 +377,9 @@ pub(crate) mod size {
     pub(crate) const TEMPLATE_LABEL: f32 = 104.0;
     pub(crate) const TEMPLATE_MODE: f32 = 88.0;
     pub(crate) const COPY_FIELDS_POPOVER: f32 = 230.0;
+    pub(crate) const BATCH_JOBS_POPOVER: f32 = 320.0;
+    pub(crate) const BATCH_BAR_WIDTH: f32 = 72.0;
+    pub(crate) const BATCH_BAR_HEIGHT: f32 = 3.0;
     pub(crate) const DIALOG_TABS: f32 = 172.0;
     pub(crate) const LICENCE_LIST: f32 = 200.0;
     pub(crate) const LICENCE_ROW: f32 = 44.0;

@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
 use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, read_source_facts, save_copy};
+use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
@@ -57,6 +59,9 @@ pub(crate) enum WorkNotice {
         reason: String,
     },
     Exported {
+        file_count: usize,
+    },
+    ExportCancelled {
         file_count: usize,
     },
     ExportFailed {
@@ -143,22 +148,57 @@ fn prepare_each(requests: Receiver<PrepareUpload>, sink: NoticeSink) {
     }
 }
 
-pub(crate) fn run_export(request: ExportRequest, sink: NoticeSink) {
-    let outcome = export_each_entry(&request);
-    match outcome {
-        Ok(file_count) => sink.deliver(WorkNotice::Exported { file_count }),
-        Err(reason) => sink.deliver(WorkNotice::ExportFailed { reason }),
-    }
+enum ExportOutcome {
+    Completed { file_count: usize },
+    Cancelled { file_count: usize },
 }
 
-fn export_each_entry(request: &ExportRequest) -> Result<usize, String> {
-    std::fs::create_dir_all(&request.folder).map_err(export_failure(&request.folder))?;
-    let mut exported = 0;
-    for entry in &request.entries {
-        export_entry(entry, &request.folder)?;
-        exported += 1;
+pub(crate) fn run_export(request: ExportRequest, sink: NoticeSink, job: BatchJobHandle) {
+    let outcome = export_each_entry(&request, |position, entry| {
+        announce_entry_unless_cancelled(&job, position, entry)
+    });
+    match outcome {
+        Ok(ExportOutcome::Completed { file_count }) => {
+            sink.deliver(WorkNotice::Exported { file_count })
+        }
+        Ok(ExportOutcome::Cancelled { file_count }) => {
+            sink.deliver(WorkNotice::ExportCancelled { file_count })
+        }
+        Err(reason) => sink.deliver(WorkNotice::ExportFailed { reason }),
     }
-    Ok(exported)
+    job.finish();
+}
+
+fn announce_entry_unless_cancelled(
+    job: &BatchJobHandle,
+    position: usize,
+    entry: &ExportEntry,
+) -> ControlFlow<()> {
+    if job.is_cancelled() {
+        return ControlFlow::Break(());
+    }
+    job.advance(position, Some(file_name_of(&entry.source)));
+    ControlFlow::Continue(())
+}
+
+fn export_each_entry(
+    request: &ExportRequest,
+    mut before_each_entry: impl FnMut(usize, &ExportEntry) -> ControlFlow<()>,
+) -> Result<ExportOutcome, String> {
+    for (position, entry) in request.entries.iter().enumerate() {
+        if before_each_entry(position, entry).is_break() {
+            return Ok(ExportOutcome::Cancelled {
+                file_count: position,
+            });
+        }
+        if position == 0 {
+            std::fs::create_dir_all(&request.folder).map_err(export_failure(&request.folder))?;
+        }
+        export_entry(entry, &request.folder)?;
+    }
+    Ok(ExportOutcome::Completed {
+        file_count: request.entries.len(),
+    })
 }
 
 fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
@@ -366,6 +406,14 @@ pub(crate) fn save_copy_in_background(copy: PendingCopy, sink: NoticeSink) {
 mod tests {
     use super::*;
 
+    fn export_everything(request: &ExportRequest) -> usize {
+        let outcome = export_each_entry(request, |_, _| ControlFlow::Continue(())).unwrap();
+        match outcome {
+            ExportOutcome::Completed { file_count } => file_count,
+            ExportOutcome::Cancelled { .. } => panic!("nothing cancels this export"),
+        }
+    }
+
     #[test]
     fn a_rename_without_an_extension_gains_the_sources_extension() {
         assert_eq!(with_extension("a-final", "NEF"), "a-final.NEF");
@@ -408,7 +456,7 @@ mod tests {
             ],
         };
 
-        let exported = export_each_entry(&request).unwrap();
+        let exported = export_everything(&request);
 
         assert_eq!(exported, 2);
         assert_eq!(
@@ -444,7 +492,7 @@ mod tests {
             }],
         };
 
-        export_each_entry(&request).unwrap();
+        export_everything(&request);
 
         let resized = std::fs::read(request.folder.join("a.jpg")).unwrap();
         let written = camera::exif_of(&resized);
@@ -489,7 +537,7 @@ mod tests {
             entries: vec![copy_entry(&source), copy_entry(&source)],
         };
 
-        let exported = export_each_entry(&request).unwrap();
+        let exported = export_everything(&request);
 
         assert_eq!(exported, 2);
         assert_eq!(
@@ -499,6 +547,78 @@ mod tests {
         let original = std::fs::read(&source).unwrap();
         assert_eq!(std::fs::read(out.join("a_1.jpg")).unwrap(), original);
         assert_eq!(std::fs::read(out.join("a_2.jpg")).unwrap(), original);
+    }
+
+    fn export_until_the_first_entries_are_done(
+        request: &ExportRequest,
+        allowed: usize,
+    ) -> ExportOutcome {
+        export_each_entry(request, |position, _| match position < allowed {
+            true => ControlFlow::Continue(()),
+            false => ControlFlow::Break(()),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_cancelled_export_keeps_what_it_exported_and_reports_how_many() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        let out = folder.path().join("out");
+        let request = ExportRequest {
+            folder: out.clone(),
+            entries: vec![
+                copy_entry(&source),
+                copy_entry(&source),
+                copy_entry(&source),
+            ],
+        };
+
+        let outcome = export_until_the_first_entries_are_done(&request, 2);
+
+        assert!(matches!(
+            outcome,
+            ExportOutcome::Cancelled { file_count: 2 }
+        ));
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn an_export_cancelled_before_it_starts_creates_no_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        let out = folder.path().join("out");
+        let request = ExportRequest {
+            folder: out.clone(),
+            entries: vec![copy_entry(&source)],
+        };
+
+        let outcome = export_until_the_first_entries_are_done(&request, 0);
+
+        assert!(matches!(
+            outcome,
+            ExportOutcome::Cancelled { file_count: 0 }
+        ));
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn an_export_reports_each_entry_before_it_copies_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        let request = ExportRequest {
+            folder: folder.path().join("out"),
+            entries: vec![copy_entry(&source), copy_entry(&source)],
+        };
+        let mut reported = Vec::new();
+
+        export_each_entry(&request, |position, _| {
+            reported.push(position);
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+
+        assert_eq!(reported, [0, 1]);
     }
 
     #[test]
@@ -514,9 +634,9 @@ mod tests {
             entries: vec![resized],
         };
 
-        export_each_entry(&request).unwrap();
+        export_everything(&request);
         let first = std::fs::read(request.folder.join("a.jpg")).unwrap();
-        export_each_entry(&request).unwrap();
+        export_everything(&request);
 
         assert_eq!(std::fs::read(request.folder.join("a.jpg")).unwrap(), first);
         assert!(request.folder.join("a_1.jpg").is_file());
@@ -534,7 +654,7 @@ mod tests {
             folder: folder.path().join("out"),
             entries: vec![entry],
         };
-        export_each_entry(&request).unwrap();
+        export_everything(&request);
         std::fs::read(request.folder.join("a.jpg")).unwrap()
     }
 
@@ -599,7 +719,7 @@ mod tests {
             entries: vec![entry],
         };
 
-        export_each_entry(&request).unwrap();
+        export_everything(&request);
 
         let exported_files = std::fs::read_dir(&out).unwrap().count();
         assert_eq!(exported_files, 1);

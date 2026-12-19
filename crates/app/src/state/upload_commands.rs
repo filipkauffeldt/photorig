@@ -12,13 +12,14 @@ use rune_kit::NumberFieldState;
 
 use super::{DialogPlace, State};
 use crate::error::describe;
+use crate::library;
 use crate::problem::Problem;
 use crate::send::{
     LogLine, PlannedFile, SendOptions, SendRequest, append_to_upload_log, copy_folder_for,
     format_log_line, plan_files, result_of,
 };
 use crate::settings::PairFile;
-use crate::state::{ConnectionTest, QueuedUpload};
+use crate::state::{BatchJobHandle, ConnectionTest, JobProgress, QueuedUpload};
 use crate::upload::connection_test::{TestOutcome, failure_problem, run_connection_test};
 use crate::upload::marks_file::KeptMark;
 use crate::upload::work::{
@@ -93,6 +94,10 @@ impl State {
             }
             WorkNotice::Exported { file_count } => {
                 self.notices.show_message(exported_message(file_count));
+            }
+            WorkNotice::ExportCancelled { file_count } => {
+                self.notices
+                    .show_message(export_stopped_message(file_count));
             }
             WorkNotice::ExportFailed { reason } => {
                 self.notices
@@ -410,10 +415,11 @@ impl State {
             return;
         }
         let request = ExportRequest { folder, entries };
+        let job = self.start_export_job(&request);
         let sink = self.uploads.sink();
         match std::thread::Builder::new()
             .name("export".into())
-            .spawn(move || run_export(request, sink))
+            .spawn(move || run_export(request, sink, job))
         {
             Ok(_) => {}
             Err(failure) => self.notices.show_failure(Problem::new(
@@ -421,6 +427,15 @@ impl State {
                 format!("cannot start the export: {failure}"),
             )),
         }
+    }
+
+    fn start_export_job(&mut self, request: &ExportRequest) -> BatchJobHandle {
+        let progress = JobProgress::Determinate {
+            done: 0,
+            total: request.entries.len(),
+        };
+        let label = format!("Exporting to {}", library::file_name(&request.folder));
+        self.batch_jobs.start(label, progress, true)
     }
 
     pub(crate) fn start_new_preset(&mut self) {
@@ -696,6 +711,14 @@ fn port_after_switching_protocol(port: Option<i64>, from: Protocol, to: Protocol
     match kept {
         Some(port) if port != from.default_port() => Some(port),
         _ => Some(to.default_port()),
+    }
+}
+
+fn export_stopped_message(count: usize) -> String {
+    match count {
+        0 => "Export cancelled".to_owned(),
+        1 => "Export stopped after 1 photo".to_owned(),
+        _ => format!("Export stopped after {count} photos"),
     }
 }
 

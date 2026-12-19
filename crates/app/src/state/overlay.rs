@@ -37,6 +37,7 @@ pub(crate) enum Overlay {
     Export(Box<ExportDialog>),
     CopyFields,
     Filters,
+    BatchJobs,
     TemplatePicker,
     TemplateEditor(Box<TemplateEditor>),
     FolderSwitcher,

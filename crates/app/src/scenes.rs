@@ -22,9 +22,9 @@ use crate::release_notes::readable_release_notes;
 use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::settings::{IngestFileTypes, PanelEdge, SortOrder, SwitcherLimit};
 use crate::state::{
-    EditorStep, Filter, LabelOption, Overlay, ProblemSource, SettingsTab, ShownLicence, State,
-    SwitcherStep, TagOption, TemplateChoice, TemplateSource, UpdateStatus, UploadJobView,
-    UploadMark, UploadPhase,
+    BatchJobHandle, EditorStep, Filter, JobProgress, LabelOption, Overlay, ProblemSource,
+    SettingsTab, ShownLicence, State, SwitcherStep, TagOption, TemplateChoice, TemplateSource,
+    UpdateStatus, UploadJobView, UploadMark, UploadPhase,
 };
 use crate::template_draft::EditorTab;
 use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
@@ -78,6 +78,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("ingest-failures", show_ingest_failures),
     ("memo", show_voice_memo),
     ("quit", show_quit_question),
+    ("batch-progress", show_batch_progress),
+    ("batch-jobs", show_batch_jobs_popover),
     ("switcher", show_folder_switcher),
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
@@ -900,6 +902,37 @@ fn show_folder_switcher(state: &mut State) {
 fn show_quit_question(state: &mut State) {
     show_ingest_under_way(state);
     state.ask_before_closing();
+}
+
+fn show_batch_progress(state: &mut State) {
+    mark_the_first_photos(state);
+    state.select(2);
+    start_a_scene_export(state);
+}
+
+fn show_batch_jobs_popover(state: &mut State) {
+    show_batch_progress(state);
+    let deleting = state
+        .batch_jobs
+        .start("Deleting 12 photos", JobProgress::Indeterminate, false);
+    keep_running_through_the_snapshot(deleting);
+    state.toggle_batch_jobs_popover();
+}
+
+fn start_a_scene_export(state: &mut State) {
+    let progress = JobProgress::Determinate {
+        done: 0,
+        total: 240,
+    };
+    let exporting = state
+        .batch_jobs
+        .start("Exporting to Finals", progress, true);
+    exporting.advance(42, Some("_DSC8341.JPG".into()));
+    keep_running_through_the_snapshot(exporting);
+}
+
+fn keep_running_through_the_snapshot(job: BatchJobHandle) {
+    std::mem::forget(job);
 }
 
 fn show_voice_memo(state: &mut State) {
