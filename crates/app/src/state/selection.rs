@@ -49,7 +49,7 @@ impl State {
         if !summarized {
             return;
         }
-        let targets = self.browsing.action_targets();
-        self.background_opens.selection = self.open_without_blocking_beyond_a_few(&targets);
+        let unopened = self.unopened_among(&self.browsing.action_targets());
+        self.background_opens.selection = self.open_without_blocking_beyond_a_few(&unopened);
     }
 }

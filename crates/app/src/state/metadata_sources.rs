@@ -29,7 +29,7 @@ impl State {
         let mut reread = EditedPhotos::new(SidecarStore::new());
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
-        self.background_opens = BackgroundOpens::default();
+        self.stop_the_batch_waiting_for_opens_of_the_old_listing();
         if let Err(error) = self.photos.start_reading_marks(photos_to_scan) {
             eprintln!("metadata: {error}; marks show as photos are visited");
         }
@@ -89,6 +89,7 @@ impl State {
         for photo in opens.opened {
             self.show_opened_photo(photo);
         }
+        self.advance_the_batch_waiting_for_opens(&opens.arrived, transaction);
         let marks_arrived = !scanned.is_empty() || photos_opened;
         for found in scanned {
             self.show_scanned_photo(found);

@@ -31,6 +31,8 @@ mod folder_list;
 pub(crate) use context_menu::folders_removed_with_the_subfolders_of_the_menu_target;
 pub(crate) use folder_list::FolderList;
 #[cfg(test)]
+mod background_batches_tests;
+#[cfg(test)]
 mod background_opens_tests;
 mod full_screen;
 mod grid;

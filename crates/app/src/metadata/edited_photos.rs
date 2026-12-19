@@ -98,6 +98,7 @@ pub(crate) struct EditedPhotos {
 pub(crate) struct OpenedInBackground {
     pub(crate) opened: Vec<ImageId>,
     pub(crate) failures: Vec<MetadataError>,
+    pub(crate) arrived: Vec<ImageId>,
 }
 
 impl EditedPhotos {
@@ -195,7 +196,9 @@ impl EditedPhotos {
     pub(crate) fn take_background_opens(&mut self) -> OpenedInBackground {
         let mut opened = Vec::new();
         let mut failures = Vec::new();
+        let mut arrived = Vec::new();
         for read in self.background_opens.take() {
+            arrived.push(read.photo);
             let from_the_current_listing = read.generation == self.open_generation;
             if !from_the_current_listing || self.open.contains_key(&read.photo) {
                 continue;
@@ -211,7 +214,11 @@ impl EditedPhotos {
                 }),
             }
         }
-        OpenedInBackground { opened, failures }
+        OpenedInBackground {
+            opened,
+            failures,
+            arrived,
+        }
     }
 
     fn adopt(
