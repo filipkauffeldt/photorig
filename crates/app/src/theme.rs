@@ -5,7 +5,7 @@ use rune::color::hex;
 use rune::{Color, HelpLook, TextStyle};
 use rune_kit::{
     BySize, CheckboxColors, FieldMetrics, FocusRingMetrics, KeybindMetrics, Kit, ProgressMetrics,
-    SegmentedMetrics, SwitchLook, SwitchMetrics, TextAreaMetrics,
+    ScrollBarStyle, SegmentedMetrics, SwitchLook, SwitchMetrics, TextAreaMetrics,
 };
 
 pub(crate) use rune_theme_opencode::{FAMILIES, FONTS};
@@ -27,6 +27,7 @@ pub(crate) struct Colors {
     pub(crate) focus_line_faint: Color,
     pub(crate) histogram_fill: Color,
     pub(crate) histogram_edge: Color,
+    pub(crate) scrollbar_thumb: Color,
 }
 
 pub(crate) fn colors() -> &'static Colors {
@@ -47,6 +48,7 @@ pub(crate) fn colors() -> &'static Colors {
         focus_line_faint: palette_color("#ffffff").alpha(0.32),
         histogram_fill: palette_color("#ededed").alpha(0.16),
         histogram_edge: palette_color("#ededed").alpha(0.55),
+        scrollbar_thumb: palette_color("#525258"),
     });
     &COLORS
 }
@@ -137,6 +139,21 @@ fn shape_segmented_control(kit: &mut Kit) {
         inset: size::SEGMENT_INSET,
         gap: size::SEGMENT_INSET,
     });
+}
+
+pub(crate) fn grid_scroll_bar_style(row_pitch: f32) -> ScrollBarStyle {
+    let colors = colors();
+    ScrollBarStyle::scroll_view(kit())
+        .hover_target()
+        .width(size::SCROLLBAR_WIDTH)
+        .hover_width(size::SCROLLBAR_HOVER_WIDTH)
+        .min_thumb(size::SCROLLBAR_MIN_THUMB)
+        .track_inset(size::SCROLLBAR_TRACK_INSET)
+        .hold(size::SCROLLBAR_HOLD)
+        .row_pitch(row_pitch)
+        .thumb(colors.scrollbar_thumb)
+        .thumb_hover(colors.muted)
+        .thumb_press(colors.text)
 }
 
 pub(crate) fn help_look() -> HelpLook {
@@ -249,6 +266,12 @@ pub(crate) mod size {
     pub(crate) const HEADER_SIDEBAR_TOGGLE: f32 = 28.0;
     pub(crate) const FOOTER: f32 = 34.0;
     pub(crate) const SHEET_PAD: f32 = 18.0;
+    pub(crate) const SCROLLBAR_WIDTH: f32 = 4.0;
+    pub(crate) const SCROLLBAR_HOVER_WIDTH: f32 = 7.0;
+    pub(crate) const SCROLLBAR_MIN_THUMB: f32 = 28.0;
+    pub(crate) const SCROLLBAR_TRACK_INSET: f32 = 6.0;
+    pub(crate) const SCROLLBAR_HOVER_ZONE: f32 = 16.0;
+    pub(crate) const SCROLLBAR_HOLD: std::time::Duration = std::time::Duration::from_millis(750);
     pub(crate) const HAIRLINE: f32 = 1.0;
     pub(crate) const CROP_LINE: f32 = 1.0;
     pub(crate) const FOCUS_LINE: f32 = 1.0;
