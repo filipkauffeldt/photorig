@@ -195,6 +195,7 @@ impl Loader {
                 *item = replacement;
             }
         });
+        self.shared.loupe.forget_decoded_full(index);
     }
 
     pub(crate) fn offer_preview(&self, index: usize, jpeg: Vec<u8>, orientation: Orientation) {
@@ -233,6 +234,7 @@ impl Loader {
 
     pub(crate) fn want_loupe(&self, requests: &[LoupeRequest]) {
         if self.decode_inline {
+            self.shared.loupe.note_wanted(requests);
             for request in requests.iter().filter(|request| request.is_new) {
                 loupe::decode_into(&self.shared, request);
             }
