@@ -81,7 +81,7 @@ impl State {
             .browsing
             .action_targets()
             .into_iter()
-            .filter_map(|index| Some((index, self.open_metadata(index)?)))
+            .filter_map(|index| Some((index, self.open_fields_of(index)?)))
             .collect();
         let writes = targets
             .into_iter()

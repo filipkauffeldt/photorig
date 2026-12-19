@@ -57,7 +57,7 @@ impl State {
         let Some(previous) = self.photo_before_the_selection() else {
             return false;
         };
-        let Some(photo) = self.open_metadata(previous) else {
+        let Some(photo) = self.open_fields_of(previous) else {
             return false;
         };
         let Some(source) = self.metadata.fields(photo) else {
@@ -84,7 +84,7 @@ impl State {
             .browsing
             .action_targets()
             .into_iter()
-            .filter_map(|index| self.open_metadata(index))
+            .filter_map(|index| self.open_fields_of(index))
             .collect();
         let writes = targets
             .into_iter()

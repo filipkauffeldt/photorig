@@ -230,7 +230,7 @@ impl State {
     fn rotate_targets(&mut self, turn: Turn) {
         let targets = self.browsing.action_targets();
         for &index in &targets {
-            self.open_metadata(index);
+            self.open_fields_of(index);
             self.photos.read_camera_orientation_if_unknown(index);
             self.photos.rotate(index, turn);
         }

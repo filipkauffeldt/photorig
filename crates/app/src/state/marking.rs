@@ -91,7 +91,7 @@ impl State {
     pub(crate) fn mark(&mut self, mark: Mark, advance: AutoAdvance, transaction: &mut Tx) {
         let targets = self.browsing.action_targets();
         for &index in &targets {
-            self.open_metadata(index);
+            self.open_fields_of(index);
         }
         let advance_to = match advance {
             AutoAdvance::FollowsSetting => self.auto_advance_target(&targets),
