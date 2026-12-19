@@ -15,6 +15,7 @@ use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
 use photorig_meta::Crop;
 
 pub(crate) use counts::LibraryCounts;
+pub(in crate::state) use files::renames_by_origin;
 pub(crate) use placeholders::{Placeholder, Placeholders};
 
 use crate::facts::synthetic_capture_facts;

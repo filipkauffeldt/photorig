@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use super::background_file_operations::{
 };
 use super::file_history::FileUndoStep;
 use super::file_operation::{FileOperation, counted};
+use super::photos::renames_by_origin;
 use super::{
     BatchJobHandle, DialogPlace, JobProgress, Overlay, Photos, RenameWindow, State, ViewMode,
 };
@@ -201,7 +203,7 @@ impl State {
             .filter_map(|placed| Some((*indices.get(placed.photo.as_path())?, &placed.files)))
             .collect();
         for (index, moves) in renamed {
-            self.adopt_renamed_paths(index, moves);
+            self.adopt_renamed_paths(index, &renames_by_origin(moves));
         }
     }
 
@@ -217,8 +219,8 @@ impl State {
         (!base.trim().is_empty()).then_some(base)
     }
 
-    fn adopt_renamed_paths(&mut self, index: usize, moves: &[MovedFile]) {
-        if let Some(record) = self.photos.rename_files(index, moves) {
+    fn adopt_renamed_paths(&mut self, index: usize, renames: &HashMap<&Path, &Path>) {
+        if let Some(record) = self.photos.rename_files(index, renames) {
             self.loader.replace(index, item_of(record));
         }
     }
@@ -400,8 +402,10 @@ impl State {
     }
 
     fn adopt_reversed_renames(&mut self, moves: &[MovedFile], transaction: &mut Tx) {
+        let reversed = reversed_moves(moves);
+        let renames = renames_by_origin(&reversed);
         for index in 0..self.photos.image_count() {
-            self.adopt_renamed_paths(index, &reversed_moves(moves));
+            self.adopt_renamed_paths(index, &renames);
         }
         self.refresh_order(transaction);
     }
@@ -464,13 +468,14 @@ impl State {
         scroll: f32,
         transaction: &mut Tx,
     ) {
+        let index_of_path = self.photos.indices_of_listed_photos_by_path();
         let selected: Vec<usize> = selected_paths
             .iter()
-            .filter_map(|path| self.photos.index_of_path(path))
+            .filter_map(|path| index_of_path.get(path.as_path()).copied())
             .collect();
         let cursor = cursor_path
             .as_deref()
-            .and_then(|path| self.photos.index_of_path(path))
+            .and_then(|path| index_of_path.get(path).copied())
             .or_else(|| selected.first().copied())
             .unwrap_or(0);
         let mut selection = Selection::default();
@@ -592,6 +597,33 @@ mod tests {
         assert!(exists(folder.path(), "a.xmp"));
         assert!(!exists(folder.path(), "final.NEF"));
         photo_position(&state, "a.NEF");
+    }
+
+    #[test]
+    fn undoing_a_rename_keeps_the_companions_of_the_photos_it_did_not_touch() {
+        let folder = tempfile::tempdir().unwrap();
+        write_photo_with_companions(folder.path(), "a");
+        write_photo_with_companions(folder.path(), "b");
+        let mut state = state_over(folder.path());
+        let position = photo_position(&state, "a.NEF");
+        state.click(position, Mods::default());
+        let mut transaction = Tx::default();
+        state.open_rename();
+        *state.rename_template_mut().unwrap() = TextEdit::new("final");
+        state.apply_rename();
+        state.finish_the_file_operation_in_place(&mut transaction);
+
+        state.apply(Action::Undo, &mut transaction);
+
+        let untouched = state.photos.records()[photo_position(&state, "b.NEF")].clone();
+        assert_eq!(
+            untouched.companion.as_deref().map(library::file_name),
+            Some("b.jpg".to_owned())
+        );
+        assert_eq!(
+            untouched.voice_memo.as_deref().map(library::file_name),
+            Some("b.WAV".to_owned())
+        );
     }
 
     #[test]

@@ -43,19 +43,13 @@ impl Photos {
     pub(in crate::state) fn rename_files(
         &mut self,
         index: usize,
-        moves: &[MovedFile],
+        renames: &HashMap<&Path, &Path>,
     ) -> Option<&ImageRecord> {
         let record = self.records.get_mut(index)?;
-        record.path = renamed_or_unchanged(moves, record.path.clone());
-        record.companion = record
-            .companion
-            .take()
-            .map(|companion| renamed_or_unchanged(moves, companion));
-        record.voice_memo = record
-            .voice_memo
-            .take()
-            .map(|memo| renamed_or_unchanged(moves, memo));
-        Some(record)
+        let mut renamed = follow_rename(renames, &mut record.path);
+        renamed |= follow_rename_of_optional(renames, &mut record.companion);
+        renamed |= follow_rename_of_optional(renames, &mut record.voice_memo);
+        renamed.then_some(&*record)
     }
 
     pub(in crate::state) fn take_listed(
@@ -121,11 +115,24 @@ impl Photos {
     }
 }
 
-fn renamed_or_unchanged(moves: &[MovedFile], path: PathBuf) -> PathBuf {
-    match moves.iter().find(|one| one.from == path) {
-        Some(one) => one.to.clone(),
-        None => path,
-    }
+pub(in crate::state) fn renames_by_origin(moves: &[MovedFile]) -> HashMap<&Path, &Path> {
+    moves
+        .iter()
+        .map(|one| (one.from.as_path(), one.to.as_path()))
+        .collect()
+}
+
+fn follow_rename(renames: &HashMap<&Path, &Path>, path: &mut PathBuf) -> bool {
+    let Some(&renamed) = renames.get(path.as_path()) else {
+        return false;
+    };
+    *path = renamed.to_owned();
+    true
+}
+
+fn follow_rename_of_optional(renames: &HashMap<&Path, &Path>, path: &mut Option<PathBuf>) -> bool {
+    path.as_mut()
+        .is_some_and(|path| follow_rename(renames, path))
 }
 
 #[cfg(test)]
@@ -151,7 +158,10 @@ mod tests {
     fn renaming_one_photo_leaves_the_companions_of_the_others_alone() {
         let mut photos = Photos::listing(&[photo_with_companions("a"), photo_with_companions("b")]);
 
-        photos.rename_files(0, &[move_of("/shoot/b.NEF", "/shoot/c.NEF")]);
+        let moves = [move_of("/shoot/b.NEF", "/shoot/c.NEF")];
+        let renamed = photos.rename_files(0, &renames_by_origin(&moves));
+
+        assert!(renamed.is_none());
 
         let untouched = photos.record(0).unwrap();
         assert_eq!(untouched.companion, Some(PathBuf::from("/shoot/a.jpg")));
@@ -167,7 +177,7 @@ mod tests {
             move_of("/shoot/a.WAV", "/shoot/final.WAV"),
         ];
 
-        let renamed = photos.rename_files(0, &moves).unwrap();
+        let renamed = photos.rename_files(0, &renames_by_origin(&moves)).unwrap();
 
         assert_eq!(renamed.path, PathBuf::from("/shoot/final.NEF"));
         assert_eq!(renamed.companion, Some(PathBuf::from("/shoot/final.jpg")));
