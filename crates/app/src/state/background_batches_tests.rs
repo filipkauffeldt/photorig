@@ -5,7 +5,7 @@ use photorig_core::{Action, MetadataFields, Orientation, Rating};
 use photorig_meta::{
     FieldMode, MetadataTemplate, PhotoMetadata, read_photo_metadata, write_photo_metadata,
 };
-use rune::Tx;
+use rune::{Mods, Tx};
 
 use super::marking::{AutoAdvance, Mark};
 use super::reading_without_blocking_tests::state_over;
@@ -347,4 +347,84 @@ fn switching_folders_drops_the_waiting_template() {
 
     assert!(state.batch_jobs.is_idle());
     assert!(no_photo_has_a_city(&state));
+}
+
+fn state_with_frame_zeros_metadata_copied_and_every_photo_selected(folder: &Path) -> State {
+    let mut state = state_over(folder, false);
+    state.click(0, Mods::default());
+    state.apply(Action::CopyMetadataDefault, &mut Tx::default());
+    state.metadata.hold_background_opens();
+    state.select_several((0..PHOTO_COUNT).collect());
+    state
+}
+
+fn caption_of(state: &State, index: usize) -> Option<String> {
+    let photo = state.photos.records()[index].id;
+    state.metadata.fields(photo)?.description.clone()
+}
+
+fn every_photo_still_has_its_own_caption(state: &State) -> bool {
+    (0..PHOTO_COUNT).all(|index| caption_of(state, index) == Some(format!("Frame {index}")))
+}
+
+#[test]
+fn pasting_onto_many_unread_photos_waits_behind_a_job_and_pastes_once_read() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_frame_zeros_metadata_copied_and_every_photo_selected(folder.path());
+
+    state.apply(Action::PasteMetadata, &mut Tx::default());
+
+    let job = state.batch_jobs.primary().expect("a job is shown");
+    assert_eq!(job.label, "Pasting metadata");
+    assert!(job.cancellable);
+    assert_ne!(caption_of(&state, 5).as_deref(), Some("Frame 0"));
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+    assert!((0..PHOTO_COUNT).all(|index| caption_of(&state, index).as_deref() == Some("Frame 0")));
+    state.metadata.wait_for_saves();
+    let saved = read_photo_metadata(&jpeg_number(folder.path(), 6)).unwrap();
+    assert_eq!(saved.fields.description.as_deref(), Some("Frame 0"));
+}
+
+#[test]
+fn undoing_a_paste_that_waited_for_reads_restores_every_caption_in_one_step() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_frame_zeros_metadata_copied_and_every_photo_selected(folder.path());
+    state.apply(Action::PasteMetadata, &mut Tx::default());
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    state.apply(Action::Undo, &mut Tx::default());
+
+    assert!(every_photo_still_has_its_own_caption(&state));
+    assert!(state.metadata.next_to_undo().is_none());
+}
+
+#[test]
+fn cancelling_a_paste_changes_no_caption_and_records_no_step() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_frame_zeros_metadata_copied_and_every_photo_selected(folder.path());
+    state.apply(Action::PasteMetadata, &mut Tx::default());
+    let job = state.batch_jobs.primary().unwrap().id;
+
+    state.cancel_batch_job(job);
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(state.metadata.next_to_undo().is_none());
+}
+
+#[test]
+fn switching_folders_drops_the_waiting_paste() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_frame_zeros_metadata_copied_and_every_photo_selected(folder.path());
+    state.apply(Action::PasteMetadata, &mut Tx::default());
+
+    state.forget_metadata_of_the_open_folder();
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(state.metadata.next_to_undo().is_none());
 }
