@@ -36,6 +36,27 @@ pub(crate) struct CodeSection {
     pub(crate) rows: Vec<CodeRow>,
 }
 
+#[derive(Debug)]
+pub(crate) struct ShownCodes {
+    search: String,
+    tables_revision: u64,
+    pub(crate) sections: Vec<CodeSection>,
+}
+
+impl ShownCodes {
+    pub(crate) fn filtered(tables: &CodeTables, search: &str) -> Self {
+        Self {
+            search: search.to_owned(),
+            tables_revision: tables.revision(),
+            sections: code_sections(tables, search),
+        }
+    }
+
+    pub(crate) fn answers(&self, tables: &CodeTables, search: &str) -> bool {
+        self.tables_revision == tables.revision() && self.search == search
+    }
+}
+
 pub(crate) fn code_sections(tables: &CodeTables, search: &str) -> Vec<CodeSection> {
     let delimiter = tables.set().delimiter();
     let mut taken: HashSet<&str> = HashSet::new();
@@ -175,6 +196,18 @@ mod tests {
         assert_eq!(sections[0].file_name, "first.txt");
         assert_eq!(sections[0].total, 1);
         assert_eq!(sections[1].rows[0].variations, ["New"]);
+    }
+
+    #[test]
+    fn the_shown_codes_answer_only_the_search_and_tables_they_were_filtered_for() {
+        let tables = tables_of(&[("a.txt", "a\tapple\n")]);
+        let other_tables = tables_of(&[("a.txt", "a\tapple\n")]);
+
+        let shown = ShownCodes::filtered(&tables, "app");
+
+        assert!(shown.answers(&tables, "app"));
+        assert!(!shown.answers(&tables, "ap"));
+        assert!(!shown.answers(&other_tables, "app"));
     }
 
     #[test]

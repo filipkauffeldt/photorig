@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use photorig_meta::{
@@ -10,7 +11,14 @@ pub(crate) struct CodeFile {
     pub(crate) table: CodeReplacementTable,
 }
 
+static LATEST_REVISION: AtomicU64 = AtomicU64::new(0);
+
+fn fresh_revision() -> u64 {
+    LATEST_REVISION.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 pub(crate) struct CodeTables {
+    revision: u64,
     files: Vec<PathBuf>,
     modified_when_read: Option<Vec<Option<SystemTime>>>,
     loaded: Vec<CodeFile>,
@@ -26,6 +34,7 @@ impl Default for CodeTables {
 impl CodeTables {
     pub(crate) fn from_files(files: Vec<PathBuf>) -> Self {
         Self {
+            revision: fresh_revision(),
             files,
             modified_when_read: None,
             loaded: Vec::new(),
@@ -37,6 +46,7 @@ impl CodeTables {
         let tables: Vec<CodeReplacementTable> =
             loaded.iter().map(|file| file.table.clone()).collect();
         Self {
+            revision: fresh_revision(),
             files: Vec::new(),
             modified_when_read: Some(Vec::new()),
             loaded,
@@ -46,11 +56,16 @@ impl CodeTables {
 
     pub(crate) fn holding(set: CodeReplacementSet) -> Self {
         Self {
+            revision: fresh_revision(),
             files: Vec::new(),
             modified_when_read: Some(Vec::new()),
             loaded: Vec::new(),
             set,
         }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub(crate) fn loaded(&self) -> &[CodeFile] {
@@ -82,6 +97,7 @@ impl CodeTables {
             loaded.iter().map(|file| file.table.clone()).collect();
         self.set = CodeReplacementSet::merged(&tables, None, None);
         self.loaded = loaded;
+        self.revision = fresh_revision();
         unreadable
     }
 }

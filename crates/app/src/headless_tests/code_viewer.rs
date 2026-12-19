@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use photorig_core::Action;
 use rune::{Chord, Key, Mods};
 use tempfile::TempDir;
@@ -147,8 +149,28 @@ fn it_has_one_column_per_variation_of_the_widest_row_and_empty_cells_stay_empty(
     assert!(app.shows_text("#3") && !app.shows_text("#4"));
     assert!(app.shows("code-cell-0-3") && !app.shows("code-cell-0-4"));
     assert!(app.shows_text("=fce=") && app.shows_text("=jd="));
-    let sections = app.state().code_sections_shown();
-    assert_eq!(sections[0].rows[0].cell(3), None);
+    let shown = app.state().code_sections_shown().unwrap();
+    assert_eq!(shown.sections[0].rows[0].cell(3), None);
+}
+
+#[test]
+fn the_filtered_sections_are_reused_until_the_search_or_the_code_files_change() {
+    let (mut app, _files) = app_with_codes();
+    show_codes(&mut app);
+    let first = app.state().code_sections_shown().unwrap();
+
+    app.settle();
+    let unchanged = app.state().code_sections_shown().unwrap();
+    app.type_text("doe");
+    let searched = app.state().code_sections_shown().unwrap();
+    app.runtime.state.settings.code_replacement_files.clear();
+    app.runtime.state.apply_metadata_settings();
+    let without_files = app.state().code_sections_shown().unwrap();
+
+    assert!(Arc::ptr_eq(&first, &unchanged));
+    assert!(!Arc::ptr_eq(&unchanged, &searched));
+    assert_eq!(searched.sections[0].rows.len(), 1);
+    assert!(without_files.sections.is_empty());
 }
 
 #[test]

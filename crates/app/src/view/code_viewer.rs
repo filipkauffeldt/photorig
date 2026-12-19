@@ -44,11 +44,11 @@ fn search_field(viewer: &CodeViewer) -> El {
 }
 
 fn sections(state: &State, viewer: &CodeViewer) -> El {
-    let shown = state.code_sections_shown();
+    let shown = viewer.shown_codes(state.metadata_tools.codes());
     let search = viewer.search.text.as_str();
     let mut first_row = 0;
     let mut blocks = Vec::new();
-    for section in &shown {
+    for section in &shown.sections {
         blocks.push(section_block(viewer, section, first_row, search));
         first_row += section.rows.len();
     }

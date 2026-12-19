@@ -1,7 +1,10 @@
+use std::cell::RefCell;
+use std::sync::Arc;
+
 use rune::{TextEdit, Tx};
 
 use super::{Overlay, State};
-use crate::metadata::{CodeSection, Field, code_sections};
+use crate::metadata::{CodeSection, CodeTables, Field, ShownCodes};
 
 pub(crate) const COPIED_NOTICE: &str = "Copied";
 
@@ -19,6 +22,7 @@ pub(crate) struct CodeViewer {
     pub(crate) row: usize,
     pub(crate) column: usize,
     paste_into: Option<Field>,
+    shown: RefCell<Option<Arc<ShownCodes>>>,
 }
 
 impl Default for CodeViewer {
@@ -28,6 +32,7 @@ impl Default for CodeViewer {
             row: 0,
             column: FIRST_VARIATION,
             paste_into: None,
+            shown: RefCell::new(None),
         }
     }
 }
@@ -42,6 +47,16 @@ impl CodeViewer {
         };
         viewer.search.focused = true;
         viewer
+    }
+
+    pub(crate) fn shown_codes(&self, tables: &CodeTables) -> Arc<ShownCodes> {
+        let mut cached = self.shown.borrow_mut();
+        let shown = match cached.as_ref() {
+            Some(shown) if shown.answers(tables, &self.search.text) => Arc::clone(shown),
+            _ => Arc::new(ShownCodes::filtered(tables, &self.search.text)),
+        };
+        *cached = Some(Arc::clone(&shown));
+        shown
     }
 }
 
@@ -75,11 +90,9 @@ impl State {
             .is_some_and(|viewer| field == Field::Keywords && viewer.paste_into == Some(field))
     }
 
-    pub(crate) fn code_sections_shown(&self) -> Vec<CodeSection> {
-        let Some(viewer) = self.code_viewer() else {
-            return Vec::new();
-        };
-        code_sections(self.metadata_tools.codes(), &viewer.search.text)
+    pub(crate) fn code_sections_shown(&self) -> Option<Arc<ShownCodes>> {
+        let viewer = self.code_viewer()?;
+        Some(viewer.shown_codes(self.metadata_tools.codes()))
     }
 
     pub(crate) fn code_search_changed(&mut self) {
@@ -97,8 +110,10 @@ impl State {
     }
 
     pub(crate) fn move_code_selection(&mut self, step: CodeStep, transaction: &mut Tx) {
-        let sections = self.code_sections_shown();
-        let rows = flat_rows(&sections);
+        let Some(shown) = self.code_sections_shown() else {
+            return;
+        };
+        let rows = flat_rows(&shown.sections);
         if rows.is_empty() {
             return;
         }
@@ -121,8 +136,10 @@ impl State {
         let Overlay::CodeViewer(viewer) = &self.overlay else {
             return;
         };
-        let sections = self.code_sections_shown();
-        let rows = flat_rows(&sections);
+        let Some(shown) = self.code_sections_shown() else {
+            return;
+        };
+        let rows = flat_rows(&shown.sections);
         let Some(chosen) = rows.get(viewer.row) else {
             return;
         };
