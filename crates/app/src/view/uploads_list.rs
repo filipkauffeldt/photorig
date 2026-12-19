@@ -28,11 +28,11 @@ pub(super) fn uploads_list(
 
 fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
     let jobs = uploads.jobs();
-    match jobs.last() {
-        None => text("Nothing sent yet")
+    match jobs.is_empty() {
+        true => text("Nothing sent yet")
             .font(type_::SECONDARY)
             .color(colors().dim),
-        Some(newest) => overlay_scrolled(
+        false => overlay_scrolled(
             col()
                 .key("upload-jobs")
                 .w_full()
@@ -54,7 +54,7 @@ fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
                                 job_row(newest_first(state, position), file_names)
                             },
                         )
-                        .virtual_rows_version((jobs.len(), newest.job.0)),
+                        .virtual_rows_version(uploads.jobs_revision()),
                 ),
         ),
     }

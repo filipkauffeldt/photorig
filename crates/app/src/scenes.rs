@@ -1085,7 +1085,7 @@ fn show_upload_watermark(state: &mut State) {
 
 fn show_uploads_mid_send(state: &mut State) {
     mark_the_first_photos(state);
-    state.uploads.jobs = vec![
+    state.uploads.replace_jobs(vec![
         sample_upload_job(3, "DSC_8337.jpg", UploadPhase::Succeeded, 1.0, None),
         sample_upload_job(
             2,
@@ -1098,7 +1098,7 @@ fn show_uploads_mid_send(state: &mut State) {
         ),
         sample_upload_job(1, "DSC_8335.NEF", UploadPhase::Queued, 0.0, None),
         sample_upload_job(0, "DSC_8334-0002.NEF", UploadPhase::Sending, 0.2, None),
-    ];
+    ]);
     for (image, mark) in [
         (3, UploadMark::Sent),
         (4, UploadMark::Sending),
@@ -1113,7 +1113,7 @@ fn show_uploads_mid_send(state: &mut State) {
 
 fn show_uploads_after_a_restart(state: &mut State) {
     mark_the_first_photos(state);
-    state.uploads.jobs = vec![
+    state.uploads.replace_jobs(vec![
         sample_upload_job(
             0,
             "DSC_8334-0002.NEF",
@@ -1124,7 +1124,7 @@ fn show_uploads_after_a_restart(state: &mut State) {
         sample_upload_job(1, "DSC_8335.NEF", UploadPhase::Queued, 0.0, None),
         sample_upload_job(2, "DSC_8336.NEF", UploadPhase::Queued, 0.0, None),
         sample_upload_job(3, "DSC_8337.NEF", UploadPhase::Queued, 0.0, None),
-    ];
+    ]);
     for (image, mark) in [
         (1, UploadMark::Sent),
         (2, UploadMark::Sent),
