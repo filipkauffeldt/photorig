@@ -46,15 +46,15 @@ impl Photos {
         moves: &[MovedFile],
     ) -> Option<&ImageRecord> {
         let record = self.records.get_mut(index)?;
-        record.path = renamed_path(moves, &record.path).unwrap_or_else(|| record.path.clone());
+        record.path = renamed_or_unchanged(moves, record.path.clone());
         record.companion = record
             .companion
-            .as_ref()
-            .and_then(|companion| renamed_path(moves, companion));
+            .take()
+            .map(|companion| renamed_or_unchanged(moves, companion));
         record.voice_memo = record
             .voice_memo
-            .as_ref()
-            .and_then(|memo| renamed_path(moves, memo));
+            .take()
+            .map(|memo| renamed_or_unchanged(moves, memo));
         Some(record)
     }
 
@@ -121,9 +121,56 @@ impl Photos {
     }
 }
 
-fn renamed_path(moves: &[MovedFile], from: &Path) -> Option<PathBuf> {
-    moves
-        .iter()
-        .find(|one| one.from == from)
-        .map(|one| one.to.clone())
+fn renamed_or_unchanged(moves: &[MovedFile], path: PathBuf) -> PathBuf {
+    match moves.iter().find(|one| one.from == path) {
+        Some(one) => one.to.clone(),
+        None => path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo_with_companions(base: &str) -> Item {
+        Item::File {
+            path: PathBuf::from(format!("/shoot/{base}.NEF")),
+            companion: Some(PathBuf::from(format!("/shoot/{base}.jpg"))),
+            voice_memo: Some(PathBuf::from(format!("/shoot/{base}.WAV"))),
+        }
+    }
+
+    fn move_of(from: &str, to: &str) -> MovedFile {
+        MovedFile {
+            from: PathBuf::from(from),
+            to: PathBuf::from(to),
+        }
+    }
+
+    #[test]
+    fn renaming_one_photo_leaves_the_companions_of_the_others_alone() {
+        let mut photos = Photos::listing(&[photo_with_companions("a"), photo_with_companions("b")]);
+
+        photos.rename_files(0, &[move_of("/shoot/b.NEF", "/shoot/c.NEF")]);
+
+        let untouched = photos.record(0).unwrap();
+        assert_eq!(untouched.companion, Some(PathBuf::from("/shoot/a.jpg")));
+        assert_eq!(untouched.voice_memo, Some(PathBuf::from("/shoot/a.WAV")));
+    }
+
+    #[test]
+    fn renaming_a_photo_follows_its_companions_to_the_new_name() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+        let moves = [
+            move_of("/shoot/a.NEF", "/shoot/final.NEF"),
+            move_of("/shoot/a.jpg", "/shoot/final.jpg"),
+            move_of("/shoot/a.WAV", "/shoot/final.WAV"),
+        ];
+
+        let renamed = photos.rename_files(0, &moves).unwrap();
+
+        assert_eq!(renamed.path, PathBuf::from("/shoot/final.NEF"));
+        assert_eq!(renamed.companion, Some(PathBuf::from("/shoot/final.jpg")));
+        assert_eq!(renamed.voice_memo, Some(PathBuf::from("/shoot/final.WAV")));
+    }
 }
