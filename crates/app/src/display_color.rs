@@ -111,21 +111,32 @@ fn profile_in_embedded_jpeg(file: &mut File, preview: &Preview) -> Option<Vec<u8
 }
 
 fn transform_to_srgb(profile: &[u8]) -> SharedTransform {
-    static TRANSFORMS_BY_PROFILE: OnceLock<Mutex<HashMap<u128, SharedTransform>>> = OnceLock::new();
-    let mut transforms = TRANSFORMS_BY_PROFILE
+    static TRANSFORMS: OnceLock<Mutex<TransformCache>> = OnceLock::new();
+    TRANSFORMS
         .get_or_init(Mutex::default)
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let fingerprint = fingerprint_of(profile);
-    if let Some(known) = transforms.get(&fingerprint) {
-        return known.clone();
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .transform_to_srgb(profile)
+}
+
+#[derive(Default)]
+struct TransformCache {
+    by_fingerprint: HashMap<u128, SharedTransform>,
+}
+
+impl TransformCache {
+    fn transform_to_srgb(&mut self, profile: &[u8]) -> SharedTransform {
+        let fingerprint = fingerprint_of(profile);
+        if let Some(known) = self.by_fingerprint.get(&fingerprint) {
+            return known.clone();
+        }
+        let built = build_transform_to_srgb(profile);
+        if self.by_fingerprint.len() >= MOST_CACHED_PROFILES {
+            self.by_fingerprint.clear();
+        }
+        self.by_fingerprint.insert(fingerprint, built.clone());
+        built
     }
-    let built = build_transform_to_srgb(profile);
-    if transforms.len() >= MOST_CACHED_PROFILES {
-        transforms.clear();
-    }
-    transforms.insert(fingerprint, built.clone());
-    built
 }
 
 fn fingerprint_of(profile: &[u8]) -> u128 {
@@ -279,20 +290,22 @@ pub(crate) mod tests {
 
     #[test]
     fn reuses_the_transform_built_for_a_profile() {
+        let mut cache = TransformCache::default();
         let profile = adobe_rgb_1998_compatible_profile();
 
-        let first = transform_to_srgb(&profile).unwrap();
-        let second = transform_to_srgb(&profile).unwrap();
+        let first = cache.transform_to_srgb(&profile).unwrap();
+        let second = cache.transform_to_srgb(&profile).unwrap();
 
         assert!(Arc::ptr_eq(&first, &second));
     }
 
     #[test]
     fn a_reused_transform_converts_like_a_fresh_one() {
+        let mut cache = TransformCache::default();
         let profile = adobe_rgb_1998_compatible_profile();
         let fresh = build_transform_to_srgb(&profile).unwrap();
-        transform_to_srgb(&profile);
-        let reused = transform_to_srgb(&profile).unwrap();
+        cache.transform_to_srgb(&profile);
+        let reused = cache.transform_to_srgb(&profile).unwrap();
         let mut converted_by_fresh = adobe_rgb_pixels();
         let mut converted_by_reused = adobe_rgb_pixels();
 
@@ -305,20 +318,22 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_skipping_an_srgb_profile_once_it_is_remembered() {
+        let mut cache = TransformCache::default();
         let profile = srgb_compatible_profile();
 
-        assert!(transform_to_srgb(&profile).is_none());
-        assert!(transform_to_srgb(&profile).is_none());
+        assert!(cache.transform_to_srgb(&profile).is_none());
+        assert!(cache.transform_to_srgb(&profile).is_none());
     }
 
     #[test]
     fn keeps_working_after_more_profiles_than_it_remembers() {
+        let mut cache = TransformCache::default();
         let adobe = adobe_rgb_1998_compatible_profile();
         for variation in 0..=MOST_CACHED_PROFILES {
-            transform_to_srgb(&[adobe.as_slice(), &[variation as u8]].concat());
+            cache.transform_to_srgb(&[adobe.as_slice(), &[variation as u8]].concat());
         }
 
-        assert!(transform_to_srgb(&adobe).is_some());
+        assert!(cache.transform_to_srgb(&adobe).is_some());
     }
 
     #[test]

@@ -10,7 +10,12 @@ const FIRST_PHOTO: &str = "b.jpg";
 
 fn first_photo_captioned(text: &str) -> (TempDir, Harness) {
     let folder = captioned_folder(&[(FIRST_PHOTO, text)]);
-    let app = open(&folder);
+    let mut app = open(&folder);
+    if !text.is_empty() {
+        app.wait_until("the caption", |state| {
+            (state.current_fields()).is_some_and(|fields| fields.description.is_some())
+        });
+    }
     (folder, app)
 }
 
