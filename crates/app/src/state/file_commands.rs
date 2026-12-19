@@ -648,11 +648,12 @@ mod tests {
     }
 
     fn state_over(folder: &Path) -> State {
-        let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
+        let folder = Folder::at(folder);
+        let items: Arc<[Item]> = library::items_in_folders(&folder.members).unwrap().into();
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
         state.browsing.stage_grid_width(868.0);
-        state.folder = Folder::at(folder);
+        state.folder = folder;
         state
     }
 
