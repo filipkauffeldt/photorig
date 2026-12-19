@@ -18,6 +18,7 @@ use color_space::read_color_space;
 use gps::read_gps_fix;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
+use mpf::find_covering_preview;
 use nikon::{read_focus_points, read_in_camera_rating};
 use pixel_size::read_pixel_size;
 use previews::read_previews;
@@ -32,6 +33,7 @@ mod color_space;
 mod gps;
 mod jpeg_markers;
 mod maker_note;
+mod mpf;
 mod nikon;
 mod olympus;
 mod panasonic;
@@ -104,6 +106,7 @@ pub enum PreviewKind {
     ThumbnailBox,
     PreviewBox,
     FirstTrack,
+    MultiPictureThumbnail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,6 +310,15 @@ pub fn is_readable_raw(path: &Path) -> bool {
 
 pub fn jpeg_frame_size(jpeg_bytes: &[u8]) -> Option<(u32, u32)> {
     read_jpeg_frame_size(&mut SliceSource(jpeg_bytes), 0, jpeg_bytes.len() as u64).ok()
+}
+
+pub fn jpeg_embedded_preview(
+    reader: &mut (impl Read + Seek),
+    min_long_edge: u32,
+) -> Result<Option<Preview>> {
+    let mut source = PagedSource::new(reader)?;
+    let preview = none_if_damaged(find_covering_preview(&mut source, min_long_edge))?;
+    Ok(preview.flatten())
 }
 
 pub fn render_from_bytes(info: &RawInfo, file_bytes: &[u8], long_edge: u32) -> Result<RgbaImage> {
