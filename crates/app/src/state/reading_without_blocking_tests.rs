@@ -213,3 +213,62 @@ fn a_photo_edited_while_its_info_was_being_read_gets_the_full_info_when_the_edit
         Some((48, 32))
     );
 }
+
+fn type_into_the_caption(state: &mut State, text: &str) {
+    let caption = &mut state.inspector.editor_mut(Field::Description).text;
+    caption.set_caret(caption.text.len());
+    caption.insert(text);
+    state.field_typed(Field::Description, None);
+}
+
+#[test]
+fn focusing_a_field_before_the_read_lands_opens_the_photo_so_typing_extends_its_caption() {
+    let folder = folder_with_a_captioned_jpeg();
+    let mut state = state_showing_the_first_photo(folder.path());
+    let photo = state.photos.records()[0].id;
+
+    state.field_focus_changed(Field::Description, true);
+    type_into_the_caption(&mut state, " late");
+    std::thread::sleep(Duration::from_millis(200));
+    state.apply_metadata_events(&mut Tx::default());
+
+    let expected = format!("{CAPTION} late");
+    assert_eq!(
+        state.metadata.fields(photo).unwrap().description.as_deref(),
+        Some(expected.as_str())
+    );
+    assert_eq!(caption_in_the_inspector(&state), expected);
+}
+
+#[test]
+fn typing_into_a_field_before_the_read_lands_keeps_the_caption_on_disk() {
+    let folder = folder_with_a_captioned_jpeg();
+    let mut state = state_showing_the_first_photo(folder.path());
+    let photo = state.photos.records()[0].id;
+
+    type_into_the_caption(&mut state, "x");
+    state.commit_open_field();
+    state.metadata.wait_for_saves();
+
+    assert_eq!(caption_in_the_inspector(&state), CAPTION);
+    assert_eq!(
+        state.metadata.fields(photo).unwrap().description.as_deref(),
+        Some(CAPTION)
+    );
+    let saved = read_photo_metadata(&jpeg_of(folder.path())).unwrap();
+    assert_eq!(saved.fields.description.as_deref(), Some(CAPTION));
+}
+
+#[test]
+fn a_read_that_lands_during_a_typing_session_does_not_reset_the_editor() {
+    let folder = folder_with_a_captioned_jpeg();
+    let mut state = state_showing_the_first_photo(folder.path());
+    let photo = state.photos.records()[0].id;
+    state.field_focus_changed(Field::Description, true);
+    type_into_the_caption(&mut state, " late");
+    state.inspector.awaiting_fields_of = Some(photo);
+
+    state.show_in_inspector_once_opened(photo);
+
+    assert_eq!(caption_in_the_inspector(&state), format!("{CAPTION} late"));
+}
