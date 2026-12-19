@@ -436,8 +436,8 @@ impl State {
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();
         self.note_the_open_folders_are_readable();
         self.remember_current_folder();
-        self.read_metadata_of_the_new_photos(&mut known);
-        self.check_what_changed_while_away(items, known);
+        let saves_flushed = self.read_metadata_of_the_new_photos(&mut known);
+        self.check_what_changed_while_away(items, known, saves_flushed);
         self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
@@ -482,18 +482,22 @@ impl State {
         }
     }
 
-    fn read_metadata_of_the_new_photos(&mut self, known: &mut KnownReadings) {
+    fn read_metadata_of_the_new_photos(
+        &mut self,
+        known: &mut KnownReadings,
+    ) -> crate::metadata::SaveFence {
         let photos_to_scan = (self.photos.records().iter().enumerate())
             .filter(|(index, _)| !known.knows(*index))
             .map(|(_, record)| (record.id, record.path.clone()))
             .collect();
-        self.read_metadata_from_files_of(photos_to_scan);
+        let saves_flushed = self.read_metadata_from_files_of(photos_to_scan);
         self.show_known_fields(known);
         if let Some(waker) = self.waker.clone() {
             self.connect_metadata_waker(waker);
         }
         self.apply_metadata_settings();
         self.show_current_photo_in_inspector();
+        saves_flushed
     }
 
     fn replace_photos(&mut self, items: &Arc<[Item]>, known: &mut KnownReadings) {

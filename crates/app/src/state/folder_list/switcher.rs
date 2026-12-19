@@ -338,9 +338,9 @@ mod tests {
         let mut state = state_over(folder.path(), true);
         state.apply_loader_events(&mut Tx::default());
 
-        let known =
-            capture_times_read_in_the_open_folder(&state.folder, &state.photos, folder.path())
-                .expect("the open folder was read");
+        let open = state.folder.path.as_deref().unwrap();
+        let known = capture_times_read_in_the_open_folder(&state.folder, &state.photos, open)
+            .expect("the open folder was read");
 
         assert_eq!(known.len(), 1);
         assert!(known.get(OsStr::new("a.jpg")).is_some_and(Option::is_some));
@@ -364,8 +364,8 @@ mod tests {
         let mut state = state_over(folder.path(), true);
         state.photos.stage_awaited_readings(1, true);
 
-        let known =
-            capture_times_read_in_the_open_folder(&state.folder, &state.photos, folder.path());
+        let open = state.folder.path.as_deref().unwrap();
+        let known = capture_times_read_in_the_open_folder(&state.folder, &state.photos, open);
 
         assert!(known.is_none());
     }

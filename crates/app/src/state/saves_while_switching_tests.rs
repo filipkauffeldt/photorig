@@ -105,3 +105,38 @@ fn refreshing_the_folder_does_not_wait_for_the_saves_but_reads_after_them() {
     });
     assert_eq!(rating_on_disk(folder.path()), Rating(3));
 }
+
+#[test]
+fn returning_to_a_folder_checks_changes_only_after_its_pending_saves_finish() {
+    let first = folder_with_a_photo();
+    let second = folder_with_a_photo();
+    let (mut state, slow_disk) = state_rating_the_photo_on_a_slow_disk(first.path());
+    release_the_disk_after(&slow_disk, LONGEST_SLOW_DISK);
+    let give_up = Instant::now() + PATIENCE;
+    while !state.photos.has_read_every_photo() {
+        assert!(Instant::now() < give_up, "timed out reading the folder");
+        state.apply_loader_events(&mut Tx::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    state.remember_current_folder();
+
+    state.view_only(second.path(), &mut Tx::default());
+    state.finish_listing_folders(&mut Tx::default());
+    state.view_only(first.path(), &mut Tx::default());
+    state.finish_listing_folders(&mut Tx::default());
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!state.apply_changes_found_while_away(&mut Tx::default()));
+
+    slow_disk.release();
+    let give_up = Instant::now() + PATIENCE;
+    while !state.apply_changes_found_while_away(&mut Tx::default()) {
+        assert!(
+            Instant::now() < give_up,
+            "timed out waiting for the away check"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    assert_eq!(state.photos.records()[0].rating, Rating(3));
+    assert_eq!(rating_on_disk(first.path()), Rating(3));
+}
