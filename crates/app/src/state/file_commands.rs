@@ -15,7 +15,9 @@ use super::photos::renames_by_origin;
 use super::{
     BatchJobHandle, DialogPlace, JobProgress, Overlay, Photos, RenameWindow, State, ViewMode,
 };
-use crate::file_ops::{self, BatchOutcome, MovedFile, PhotoFiles, RenamePlan, base_name_of};
+use crate::file_ops::{
+    self, BatchOutcome, MovedFile, PhotoFiles, PlacedPhoto, RenamePlan, base_name_of,
+};
 use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::metadata::{OutsideStep, expansion_context};
@@ -208,7 +210,7 @@ impl State {
             let moves = outcome.moves();
             self.uploads.carry_marks_along(&moves);
             self.remember_file_undo(FileUndoStep {
-                moves,
+                photos: outcome.placed.clone(),
                 left_the_folder: false,
             });
             if self.folder.members == folders_when_asked {
@@ -355,7 +357,7 @@ impl State {
             let moves = outcome.moves();
             self.uploads.carry_marks_along(&moves);
             self.remember_file_undo(FileUndoStep {
-                moves,
+                photos: outcome.placed.clone(),
                 left_the_folder: true,
             });
             self.show_moved_photos(destination, folders_when_asked, &outcome, transaction);
@@ -389,8 +391,7 @@ impl State {
             return;
         }
         let message = operation.result_message(photos, outcome.cancelled);
-        let can_be_undone = operation != FileOperation::Copy && photos > 0;
-        match can_be_undone {
+        match operation.can_be_undone() && photos > 0 {
             true => self.notices.show_file_undo_toast(message),
             false => self.notices.show_notice(message),
         }
@@ -409,31 +410,90 @@ impl State {
             .collect()
     }
 
-    pub(crate) fn undo_latest_file_operation(&mut self, transaction: &mut Tx) -> bool {
+    pub(crate) fn undo_latest_file_operation(&mut self) -> bool {
         if self.refuse_while_a_file_operation_runs() {
             return false;
         }
         let Some(step) = self.file_history.take_latest_file_undo() else {
             return false;
         };
-        match file_ops::rename_back(&step.moves) {
-            Ok(()) => {
-                self.uploads.carry_marks_along(&reversed_moves(&step.moves));
-                self.metadata
-                    .forget_latest_outside(OutsideStep::FileOperation);
-                match step.left_the_folder {
-                    true => self.reload_folder_keeping_view(transaction),
-                    false => self.adopt_reversed_renames(&step.moves, transaction),
+        self.notices.dismiss_undo_toast();
+        let folders_when_asked = self.folder.members.clone();
+        let label = format!("Undoing {}", counted(step.photos.len()));
+        let photo_count = step.photos.len();
+        let kept_in_case_the_worker_cannot_start = step.clone();
+        let started =
+            self.start_file_operation(FileOperation::Undo, label, photo_count, move |job, gate| {
+                let outcome = file_ops::undo_photos(
+                    &step.photos,
+                    announce_each_photo_unless_cancelled(job, gate),
+                );
+                FileOperationReport::Undone {
+                    step,
+                    folders_when_asked,
+                    outcome,
                 }
-                self.notices.dismiss_undo_toast();
+            });
+        if !started {
+            self.file_history
+                .restore_file_undo(kept_in_case_the_worker_cannot_start);
+        }
+        started
+    }
+
+    pub(super) fn report_undone(
+        &mut self,
+        step: FileUndoStep,
+        folders_when_asked: &[PathBuf],
+        outcome: BatchOutcome,
+        transaction: &mut Tx,
+    ) {
+        if !outcome.placed.is_empty() {
+            self.uploads
+                .carry_marks_along(&reversed_moves(&outcome.moves()));
+            self.show_undone_photos(&step, folders_when_asked, &outcome, transaction);
+        }
+        let still_to_undo = step.without_photos_undone_in(&outcome.placed);
+        match still_to_undo.photos.is_empty() {
+            true => self
+                .metadata
+                .forget_latest_outside(OutsideStep::FileOperation),
+            false => self.file_history.restore_file_undo(still_to_undo),
+        }
+        self.show_operation_result(FileOperation::Undo, &outcome);
+        self.report_failures(FileOperation::Undo, outcome.failures);
+    }
+
+    fn show_undone_photos(
+        &mut self,
+        step: &FileUndoStep,
+        folders_when_asked: &[PathBuf],
+        outcome: &BatchOutcome,
+        transaction: &mut Tx,
+    ) {
+        match step.left_the_folder {
+            true => self.show_photos_moved_back(&outcome.placed, transaction),
+            false if self.folder.members == folders_when_asked => {
+                self.adopt_reversed_renames(&outcome.moves(), transaction);
             }
-            Err(failure) => {
-                self.notices.report_problem("Cannot undo", &failure);
-                self.file_history.restore_file_undo(step);
-                return false;
+            false => {}
+        }
+    }
+
+    fn show_photos_moved_back(&mut self, undone: &[PlacedPhoto], transaction: &mut Tx) {
+        let came_back_to_an_open_folder = undone
+            .iter()
+            .flat_map(|placed| &placed.files)
+            .filter_map(|moved| moved.from.parent())
+            .any(|folder| self.folder.holds(folder));
+        match came_back_to_an_open_folder {
+            true => self.reload_folder_keeping_view(transaction),
+            false => {
+                let moved_away = undone.iter().filter_map(path_the_photo_was_moved_to);
+                let leaving = self.photos.indices_of_listed_paths(moved_away);
+                self.withdraw_photos_at(&leaving, transaction);
             }
         }
-        true
     }
 
     fn remember_file_undo(&mut self, step: FileUndoStep) {
@@ -538,6 +598,12 @@ fn is_in_folder(record: &ImageRecord, folder: &Path) -> bool {
     (record.path.parent()).is_some_and(|parent| crate::folder_identity::same_folder(parent, folder))
 }
 
+fn path_the_photo_was_moved_to(placed: &PlacedPhoto) -> Option<&Path> {
+    (placed.files.iter())
+        .find(|moved| moved.from == placed.photo)
+        .map(|moved| moved.to.as_path())
+}
+
 fn reversed_moves(moves: &[MovedFile]) -> Vec<MovedFile> {
     moves
         .iter()
@@ -630,6 +696,7 @@ mod tests {
         assert!(!exists(folder.path(), "a.xmp"));
 
         state.apply(Action::Undo, &mut transaction);
+        state.finish_the_file_operation_in_place(&mut transaction);
 
         assert!(exists(folder.path(), "a.NEF"));
         assert!(exists(folder.path(), "a.jpg"));
@@ -654,6 +721,7 @@ mod tests {
         state.finish_the_file_operation_in_place(&mut transaction);
 
         state.apply(Action::Undo, &mut transaction);
+        state.finish_the_file_operation_in_place(&mut transaction);
 
         let untouched = state.photos.records()[photo_position(&state, "b.NEF")].clone();
         assert_eq!(
@@ -703,6 +771,7 @@ mod tests {
         assert_eq!(state.photos.photo_count(), 1);
 
         state.apply(Action::Undo, &mut transaction);
+        state.finish_the_file_operation_in_place(&mut transaction);
 
         assert!(exists(folder.path(), "a.NEF"));
         assert!(exists(folder.path(), "a.xmp"));

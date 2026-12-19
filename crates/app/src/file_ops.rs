@@ -341,6 +341,34 @@ fn remove_copies(copies: &[MovedFile]) {
     }
 }
 
+pub(crate) fn undo_photos(
+    photos: &[PlacedPhoto],
+    before_each_photo: impl FnMut(usize, &Path) -> ControlFlow<()>,
+) -> BatchOutcome {
+    let latest_first: Vec<PlacedPhoto> = photos.iter().rev().cloned().collect();
+    place_each_photo(
+        &latest_first,
+        |placed| &placed.photo,
+        before_each_photo,
+        undo_one_photo,
+    )
+}
+
+fn undo_one_photo(placed: &PlacedPhoto) -> Result<PlacedPhoto, FileOpError> {
+    let mut put_back = Vec::new();
+    for one in placed.files.iter().rev() {
+        if let Err(failure) = move_file(&one.to, &one.from) {
+            let _ = rename_back(&put_back);
+            return Err(failure);
+        }
+        put_back.push(MovedFile {
+            from: one.to.clone(),
+            to: one.from.clone(),
+        });
+    }
+    Ok(placed.clone())
+}
+
 pub(crate) fn rename_back(moves: &[MovedFile]) -> Result<(), FileOpError> {
     for one in moves.iter().rev() {
         move_file(&one.to, &one.from)?;
@@ -1410,6 +1438,55 @@ mod tests {
         assert_eq!(outcome.placed[0].photo, folder.path().join("a.NEF"));
         assert_eq!(sorted_names(destination.path()), ["a.NEF"]);
         assert_eq!(sorted_names(folder.path()), ["b.NEF", "c.NEF"]);
+    }
+
+    #[test]
+    fn undoing_a_move_puts_every_photo_back_and_reports_each_one() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let destination = tempfile::tempdir().unwrap();
+        let moved = move_photos(&records, destination.path(), never_cancelled);
+
+        let undone = undo_photos(&moved.placed, never_cancelled);
+
+        assert_eq!(undone.placed.len(), 2);
+        assert!(undone.failures.is_empty() && !undone.cancelled);
+        assert_eq!(sorted_names(folder.path()), ["a.NEF", "b.NEF"]);
+        assert!(sorted_names(destination.path()).is_empty());
+    }
+
+    #[test]
+    fn undoing_a_batch_cancelled_midway_undoes_the_latest_photos_first() {
+        let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF", "c.NEF"]);
+        let destination = tempfile::tempdir().unwrap();
+        let moved = move_photos(&records, destination.path(), never_cancelled);
+
+        let undone = undo_photos(&moved.placed, cancelled_after(1));
+
+        assert!(undone.cancelled);
+        assert_eq!(undone.placed.len(), 1);
+        assert_eq!(undone.placed[0].photo, folder.path().join("c.NEF"));
+        assert_eq!(sorted_names(folder.path()), ["c.NEF"]);
+        assert_eq!(sorted_names(destination.path()), ["a.NEF", "b.NEF"]);
+    }
+
+    #[test]
+    fn a_photo_that_cannot_be_fully_undone_is_left_exactly_as_it_was_moved() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let record = photo_with_companions(folder.path(), "a");
+        let destination = tempfile::tempdir().unwrap();
+        let moved = move_photos(&[record], destination.path(), never_cancelled);
+        std::fs::remove_file(destination.path().join("a.NEF")).unwrap();
+
+        let undone = undo_photos(&moved.placed, never_cancelled);
+
+        assert!(undone.placed.is_empty());
+        assert_eq!(undone.failures.len(), 1);
+        assert_eq!(
+            sorted_names(destination.path()),
+            ["a.WAV", "a.jpg", "a.xmp"]
+        );
+        assert!(sorted_names(folder.path()).is_empty());
     }
 
     #[test]
