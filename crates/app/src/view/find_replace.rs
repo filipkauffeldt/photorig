@@ -185,7 +185,7 @@ fn buttons(overview: &FindOverview) -> El {
     let replace_all = acting_when(
         Button::new("Replace all").variant(ButtonVariant::Contrast),
         active,
-        |state, _| state.replace_every_match(),
+        |state, transaction| state.replace_every_match(transaction),
     )
     .key("find-replace-all");
     row()

@@ -8,6 +8,8 @@ use crate::metadata::{
     replacing_every_match, replacing_one,
 };
 
+const REPLACING_JOB_LABEL: &str = "Replacing text";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 struct Place {
     order_position: usize,
@@ -216,9 +218,8 @@ impl State {
         self.settle_on_current_match(transaction);
     }
 
-    pub(crate) fn replace_every_match(&mut self) {
+    pub(crate) fn replace_every_match(&mut self, transaction: &mut Tx) {
         self.commit_typing();
-        self.open_photos_with_matches();
         let Some(find) = self.find_dialog() else {
             return;
         };
@@ -226,33 +227,47 @@ impl State {
         if report.matches.is_empty() {
             return;
         }
-        let find_text = find.find.text.clone();
-        let replacement = find.replacement.text.clone();
-        let scope = find.scope;
-        let needle = Needle {
-            text: &find_text,
-            match_case: find.match_case,
-            whole_word: find.whole_word,
-        };
-        let writes = self
-            .records_with_matches(&report)
-            .into_iter()
-            .filter_map(|record| {
-                let photo = self.photos.records()[record].id;
-                let before = self.metadata.fields(photo)?;
-                Some((
-                    photo,
-                    replacing_every_match(before, scope, needle, &replacement),
-                ))
-            })
-            .collect();
+        let find = find.clone();
+        let records = self.records_with_matches(&report);
         let message = format!(
             "Replaced {} in {}",
             report.matches.len(),
             counted(report.photos_with_matches, "photo")
         );
+        self.apply_once_opened(
+            records,
+            REPLACING_JOB_LABEL,
+            transaction,
+            move |state, records, _| {
+                state.replace_every_match_in_opened(&find, &records, &message);
+            },
+        );
+    }
+
+    fn replace_every_match_in_opened(
+        &mut self,
+        find: &FindReplace,
+        records: &[usize],
+        message: &str,
+    ) {
+        let needle = Needle {
+            text: &find.find.text,
+            match_case: find.match_case,
+            whole_word: find.whole_word,
+        };
+        let writes = records
+            .iter()
+            .filter_map(|&record| {
+                let photo = self.photos.records()[record].id;
+                let before = self.metadata.fields(photo)?;
+                Some((
+                    photo,
+                    replacing_every_match(before, find.scope, needle, &find.replacement.text),
+                ))
+            })
+            .collect();
         match self.write_found_text(writes) {
-            Some(step) => self.notices.show_undo_toast(message, step),
+            Some(step) => self.notices.show_undo_toast(message.to_owned(), step),
             None => self.notices.show_notice("No changes".to_owned()),
         }
     }
@@ -296,16 +311,6 @@ impl State {
             .map(|record| (record.id, record.path.clone()))
             .collect();
         self.metadata.read_in_background(photos);
-    }
-
-    fn open_photos_with_matches(&mut self) {
-        let Some(find) = self.find_dialog() else {
-            return;
-        };
-        let records = self.records_with_matches(&self.find_report(find));
-        for record in records {
-            self.open_fields_of(record);
-        }
     }
 
     fn find_targets(&self) -> (FindTargets, Vec<usize>) {

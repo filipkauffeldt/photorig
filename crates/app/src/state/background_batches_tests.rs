@@ -428,3 +428,104 @@ fn switching_folders_drops_the_waiting_paste() {
     assert!(state.batch_jobs.is_idle());
     assert!(state.metadata.next_to_undo().is_none());
 }
+
+fn state_with_a_find_that_matches_every_caption(folder: &Path) -> State {
+    let mut state = state_over(folder, false);
+    state.toggle_metadata_panel(&mut Tx::default());
+    state.select_several((0..PHOTO_COUNT).collect());
+    state.apply(Action::FindReplace, &mut Tx::default());
+    if let Some(find) = state.find_text_mut() {
+        find.text = "Frame".to_owned();
+    }
+    if let Some(replacement) = state.replacement_text_mut() {
+        replacement.text = "Shot".to_owned();
+    }
+    state.find_inputs_changed(&mut Tx::default());
+    wait_until_the_find_has_read_every_photo(&mut state);
+    state.metadata.hold_background_opens();
+    state
+}
+
+fn wait_until_the_find_has_read_every_photo(state: &mut State) {
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < give_up {
+        state.apply_metadata_events(&mut Tx::default());
+        if !state.find_is_reading() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("the find never finished reading");
+}
+
+fn replace_every_match(state: &mut State) {
+    state.replace_every_match(&mut Tx::default());
+}
+
+fn every_photo_says(state: &State, prefix: &str) -> bool {
+    (0..PHOTO_COUNT)
+        .all(|index| caption_of(state, index).is_some_and(|caption| caption.starts_with(prefix)))
+}
+
+#[test]
+fn replacing_in_many_unread_photos_waits_behind_a_job_and_replaces_once_read() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_a_find_that_matches_every_caption(folder.path());
+
+    replace_every_match(&mut state);
+
+    let job = state.batch_jobs.primary().expect("a job is shown");
+    assert_eq!(job.label, "Replacing text");
+    assert!(job.cancellable);
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+    assert!(every_photo_says(&state, "Shot "));
+    state.metadata.wait_for_saves();
+    let saved = read_photo_metadata(&jpeg_number(folder.path(), 4)).unwrap();
+    assert_eq!(saved.fields.description.as_deref(), Some("Shot 4"));
+}
+
+#[test]
+fn undoing_a_replacement_that_waited_for_reads_restores_every_caption_in_one_step() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_a_find_that_matches_every_caption(folder.path());
+    replace_every_match(&mut state);
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    state.apply(Action::Undo, &mut Tx::default());
+
+    assert!(every_photo_says(&state, "Frame "));
+    assert!(state.metadata.next_to_undo().is_none());
+}
+
+#[test]
+fn cancelling_a_replacement_changes_no_caption_and_records_no_step() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_a_find_that_matches_every_caption(folder.path());
+    replace_every_match(&mut state);
+    let job = state.batch_jobs.primary().unwrap().id;
+
+    state.cancel_batch_job(job);
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(state.metadata.next_to_undo().is_none());
+    assert!(!every_photo_says(&state, "Shot "));
+}
+
+#[test]
+fn switching_folders_drops_the_waiting_replacement() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_a_find_that_matches_every_caption(folder.path());
+    replace_every_match(&mut state);
+
+    state.forget_metadata_of_the_open_folder();
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(state.metadata.next_to_undo().is_none());
+    assert!(!every_photo_says(&state, "Shot "));
+}
