@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use photorig_core::Action;
 use rune::{TrashError, TrashFailure, TrashRequest};
@@ -91,7 +92,7 @@ fn deleting_photos_trashes_each_with_its_companions_then_reloads_without_them() 
     remove_from_disk(&request.paths);
     assert!(app.runtime.complete_trash(request.id, Ok(())));
     app.settle();
-    assert_eq!(app.state().photos.image_count(), 0);
+    assert_eq!(app.state().photos.photo_count(), 0);
     assert_eq!(toast_message(&app).as_deref(), Some("Deleted 2 photos"));
 }
 
@@ -122,7 +123,8 @@ fn a_photo_that_fails_to_trash_stays_while_the_others_are_deleted_and_the_failur
 
     assert!(exists(folder.path(), "a.NEF"));
     assert!(!exists(folder.path(), "b.NEF"));
-    assert_eq!(app.state().photos.image_count(), 1);
+    assert_eq!(app.state().photos.photo_count(), 1);
+    assert_eq!(app.visible_names(), ["a.NEF"]);
     assert_eq!(toast_message(&app).as_deref(), Some("Cannot delete"));
     let detail = app.state().notices.toast().unwrap().detail.clone();
     assert!(detail.unwrap().contains("locked"));
@@ -171,7 +173,7 @@ fn a_photo_whose_sidecar_fails_to_trash_still_leaves_the_listing_once_its_raw_is
     app.settle();
 
     assert!(!exists(folder.path(), "a.NEF"));
-    assert_eq!(app.state().photos.image_count(), 0);
+    assert_eq!(app.state().photos.photo_count(), 0);
     assert_eq!(toast_message(&app).as_deref(), Some("Cannot delete"));
 }
 
@@ -243,4 +245,85 @@ fn a_delete_that_fails_still_clears_its_job() {
     app.settle();
 
     assert!(app.state().batch_jobs.is_idle());
+}
+
+const THREE_JPEGS: &[(&str, &str, &str)] = &[
+    ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+    ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
+];
+
+fn delete_the_first_photo_and_finish_the_trash(app: &mut Harness) {
+    app.runtime.update(|state, transaction| {
+        state.select(0);
+        state.apply(Action::DeleteSelection, transaction);
+    });
+    app.press(Key::Enter);
+    let request = only_trash_request(app);
+    remove_from_disk(&request.paths);
+    app.runtime.complete_trash(request.id, Ok(()));
+    app.settle();
+}
+
+#[test]
+fn deleting_a_photo_keeps_the_loader_and_the_pictures_of_the_photos_that_stay() {
+    let folder = photo_folder(THREE_JPEGS);
+    let mut app = open(&folder);
+    app.wait_for_the_decoded_thumbnails();
+    let loader_before = Arc::clone(&app.state().loader);
+
+    delete_the_first_photo_and_finish_the_trash(&mut app);
+
+    assert!(Arc::ptr_eq(&loader_before, &app.state().loader));
+    assert_eq!(app.visible_names(), ["b.jpg", "c.jpg"]);
+    assert!(app.state().thumbnails.decoded(1).is_some());
+    assert!(app.state().thumbnails.decoded(2).is_some());
+    assert!(app.state().thumbnails.decoded(0).is_none());
+}
+
+#[test]
+fn deleting_the_photo_under_the_cursor_moves_the_cursor_to_a_photo_that_stays() {
+    let folder = photo_folder(THREE_JPEGS);
+    let mut app = open(&folder);
+
+    delete_the_first_photo_and_finish_the_trash(&mut app);
+
+    let cursor = app.state().browsing.cursor();
+    assert_eq!(app.state().photos.image_name(cursor), "b.jpg");
+    assert!(app.state().browsing.selection().contains(cursor));
+}
+
+#[test]
+fn a_photo_whose_companion_alone_fails_to_trash_stays_without_that_companion() {
+    let folder = photos_with_companions(&["a"]);
+    let mut app = open_listing(&folder, 1);
+    select_all_and_confirm_delete(&mut app);
+    let request = only_trash_request(&mut app);
+    let (stuck, trashed): (Vec<PathBuf>, Vec<PathBuf>) = request
+        .paths
+        .iter()
+        .cloned()
+        .partition(|path| path.ends_with("a.NEF"));
+    let trashed: Vec<PathBuf> = trashed
+        .into_iter()
+        .filter(|path| !path.ends_with("a.xmp"))
+        .collect();
+    remove_from_disk(&trashed);
+
+    app.runtime.complete_trash(
+        request.id,
+        Err(TrashError::Batch {
+            succeeded: trashed,
+            failed: vec![TrashFailure {
+                path: stuck[0].clone(),
+                reason: "locked".into(),
+            }],
+        }),
+    );
+    app.settle();
+
+    let record = &app.state().photos.records()[0];
+    assert_eq!(app.state().photos.photo_count(), 1);
+    assert_eq!(record.companion, None);
+    assert_eq!(record.voice_memo, None);
 }

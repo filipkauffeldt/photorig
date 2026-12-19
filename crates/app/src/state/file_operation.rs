@@ -3,6 +3,7 @@ pub(super) enum FileOperation {
     Copy,
     Move,
     Rename,
+    Undo,
 }
 
 impl FileOperation {
@@ -14,11 +15,16 @@ impl FileOperation {
         }
     }
 
+    pub(super) fn can_be_undone(self) -> bool {
+        matches!(self, FileOperation::Move | FileOperation::Rename)
+    }
+
     pub(super) fn failure_summary(self) -> &'static str {
         match self {
             FileOperation::Copy => "Cannot copy",
             FileOperation::Move => "Cannot move",
             FileOperation::Rename => "Cannot rename",
+            FileOperation::Undo => "Cannot undo",
         }
     }
 
@@ -27,6 +33,7 @@ impl FileOperation {
             FileOperation::Copy => "Copied",
             FileOperation::Move => "Moved",
             FileOperation::Rename => "Renamed",
+            FileOperation::Undo => "Undid",
         }
     }
 
@@ -35,6 +42,7 @@ impl FileOperation {
             FileOperation::Copy => "Copy",
             FileOperation::Move => "Move",
             FileOperation::Rename => "Rename",
+            FileOperation::Undo => "Undo",
         }
     }
 }
@@ -64,6 +72,10 @@ mod tests {
             FileOperation::Rename.result_message(12, false),
             "Renamed 12 photos"
         );
+        assert_eq!(
+            FileOperation::Undo.result_message(2, false),
+            "Undid 2 photos"
+        );
     }
 
     #[test]
@@ -79,6 +91,10 @@ mod tests {
         assert_eq!(
             FileOperation::Rename.result_message(0, true),
             "Rename cancelled"
+        );
+        assert_eq!(
+            FileOperation::Undo.result_message(0, true),
+            "Undo cancelled"
         );
     }
 
@@ -96,5 +112,17 @@ mod tests {
             FileOperation::Rename.result_message(2, true),
             "Rename stopped after 2 photos"
         );
+        assert_eq!(
+            FileOperation::Undo.result_message(1, true),
+            "Undo stopped after 1 photo"
+        );
+    }
+
+    #[test]
+    fn only_moves_and_renames_offer_an_undo() {
+        assert!(FileOperation::Move.can_be_undone());
+        assert!(FileOperation::Rename.can_be_undone());
+        assert!(!FileOperation::Copy.can_be_undone());
+        assert!(!FileOperation::Undo.can_be_undone());
     }
 }

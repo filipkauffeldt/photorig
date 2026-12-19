@@ -158,9 +158,17 @@ fn a_rotated_photo_keeps_its_rotation_when_an_earlier_photo_moves_out() {
     });
     app.wait_for_the_file_operation();
 
-    assert_eq!(app.state().photos.image_name(0), "b.jpg");
-    assert_eq!(app.state().photos.orientation_of(0), Orientation::Rotate90);
-    assert_eq!(app.state().photos.orientation_of(1), Orientation::Normal);
+    assert_eq!(app.visible_names(), ["b.jpg", "c.jpg"]);
+    let rotated = app.state().browsing.order().visible()[0];
+    let untouched = app.state().browsing.order().visible()[1];
+    assert_eq!(
+        app.state().photos.orientation_of(rotated),
+        Orientation::Rotate90
+    );
+    assert_eq!(
+        app.state().photos.orientation_of(untouched),
+        Orientation::Normal
+    );
 }
 
 #[test]

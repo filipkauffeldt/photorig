@@ -15,6 +15,7 @@ use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating};
 use photorig_meta::Crop;
 
 pub(crate) use counts::LibraryCounts;
+pub(in crate::state) use files::renames_by_origin;
 pub(crate) use placeholders::{Placeholder, Placeholders};
 
 use crate::facts::synthetic_capture_facts;
@@ -121,6 +122,16 @@ impl Photos {
         (self.records.iter().enumerate())
             .filter(|(index, _)| !self.placeholders.contains(*index))
             .map(|(index, record)| (record.path.as_path(), index))
+            .collect()
+    }
+
+    pub(super) fn indices_of_listed_paths<'path>(
+        &self,
+        paths: impl IntoIterator<Item = &'path Path>,
+    ) -> Vec<usize> {
+        let index_of_path = self.indices_of_listed_photos_by_path();
+        (paths.into_iter())
+            .filter_map(|path| index_of_path.get(path).copied())
             .collect()
     }
 

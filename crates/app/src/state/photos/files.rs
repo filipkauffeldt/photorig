@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use photorig_core::{ImageId, ImageRecord, Orientation};
@@ -43,19 +43,24 @@ impl Photos {
     pub(in crate::state) fn rename_files(
         &mut self,
         index: usize,
-        moves: &[MovedFile],
+        renames: &HashMap<&Path, &Path>,
     ) -> Option<&ImageRecord> {
         let record = self.records.get_mut(index)?;
-        record.path = renamed_path(moves, &record.path).unwrap_or_else(|| record.path.clone());
-        record.companion = record
-            .companion
-            .as_ref()
-            .and_then(|companion| renamed_path(moves, companion));
-        record.voice_memo = record
-            .voice_memo
-            .as_ref()
-            .and_then(|memo| renamed_path(moves, memo));
-        Some(record)
+        let mut renamed = follow_rename(renames, &mut record.path);
+        renamed |= follow_rename_of_optional(renames, &mut record.companion);
+        renamed |= follow_rename_of_optional(renames, &mut record.voice_memo);
+        renamed.then_some(&*record)
+    }
+
+    pub(in crate::state) fn without_trashed_companions(
+        &mut self,
+        index: usize,
+        trashed: &HashSet<&Path>,
+    ) -> Option<&ImageRecord> {
+        let record = self.records.get_mut(index)?;
+        let mut dropped = drop_if_trashed(trashed, &mut record.companion);
+        dropped |= drop_if_trashed(trashed, &mut record.voice_memo);
+        dropped.then_some(&*record)
     }
 
     pub(in crate::state) fn take_listed(
@@ -121,9 +126,100 @@ impl Photos {
     }
 }
 
-fn renamed_path(moves: &[MovedFile], from: &Path) -> Option<PathBuf> {
+pub(in crate::state) fn renames_by_origin(moves: &[MovedFile]) -> HashMap<&Path, &Path> {
     moves
         .iter()
-        .find(|one| one.from == from)
-        .map(|one| one.to.clone())
+        .map(|one| (one.from.as_path(), one.to.as_path()))
+        .collect()
+}
+
+fn follow_rename(renames: &HashMap<&Path, &Path>, path: &mut PathBuf) -> bool {
+    let Some(&renamed) = renames.get(path.as_path()) else {
+        return false;
+    };
+    *path = renamed.to_owned();
+    true
+}
+
+fn follow_rename_of_optional(renames: &HashMap<&Path, &Path>, path: &mut Option<PathBuf>) -> bool {
+    path.as_mut()
+        .is_some_and(|path| follow_rename(renames, path))
+}
+
+fn drop_if_trashed(trashed: &HashSet<&Path>, path: &mut Option<PathBuf>) -> bool {
+    let is_trashed = path.as_deref().is_some_and(|path| trashed.contains(path));
+    if is_trashed {
+        *path = None;
+    }
+    is_trashed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo_with_companions(base: &str) -> Item {
+        Item::File {
+            path: PathBuf::from(format!("/shoot/{base}.NEF")),
+            companion: Some(PathBuf::from(format!("/shoot/{base}.jpg"))),
+            voice_memo: Some(PathBuf::from(format!("/shoot/{base}.WAV"))),
+        }
+    }
+
+    fn move_of(from: &str, to: &str) -> MovedFile {
+        MovedFile {
+            from: PathBuf::from(from),
+            to: PathBuf::from(to),
+        }
+    }
+
+    #[test]
+    fn renaming_one_photo_leaves_the_companions_of_the_others_alone() {
+        let mut photos = Photos::listing(&[photo_with_companions("a"), photo_with_companions("b")]);
+
+        let moves = [move_of("/shoot/b.NEF", "/shoot/c.NEF")];
+        let renamed = photos.rename_files(0, &renames_by_origin(&moves));
+
+        assert!(renamed.is_none());
+
+        let untouched = photos.record(0).unwrap();
+        assert_eq!(untouched.companion, Some(PathBuf::from("/shoot/a.jpg")));
+        assert_eq!(untouched.voice_memo, Some(PathBuf::from("/shoot/a.WAV")));
+    }
+
+    #[test]
+    fn a_photo_loses_only_the_companions_that_were_trashed() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+        let trashed = HashSet::from([Path::new("/shoot/a.jpg")]);
+
+        let record = photos.without_trashed_companions(0, &trashed).unwrap();
+
+        assert_eq!(record.companion, None);
+        assert_eq!(record.voice_memo, Some(PathBuf::from("/shoot/a.WAV")));
+    }
+
+    #[test]
+    fn a_photo_none_of_whose_companions_were_trashed_is_left_as_it_is() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+
+        let record = photos.without_trashed_companions(0, &HashSet::new());
+
+        assert!(record.is_none());
+    }
+
+    #[test]
+    fn renaming_a_photo_follows_its_companions_to_the_new_name() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+        let moves = [
+            move_of("/shoot/a.NEF", "/shoot/final.NEF"),
+            move_of("/shoot/a.jpg", "/shoot/final.jpg"),
+            move_of("/shoot/a.WAV", "/shoot/final.WAV"),
+        ];
+
+        let renamed = photos.rename_files(0, &renames_by_origin(&moves)).unwrap();
+
+        assert_eq!(renamed.path, PathBuf::from("/shoot/final.NEF"));
+        assert_eq!(renamed.companion, Some(PathBuf::from("/shoot/final.jpg")));
+        assert_eq!(renamed.voice_memo, Some(PathBuf::from("/shoot/final.WAV")));
+    }
 }

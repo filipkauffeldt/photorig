@@ -27,7 +27,7 @@ impl State {
                 self.show_history_change(undone, transaction);
             }
             UndoTarget::FileOperation => {
-                self.undo_latest_file_operation(transaction);
+                self.undo_latest_file_operation();
             }
             UndoTarget::CaptureTime => {
                 self.undo_capture_time_shift(transaction);
@@ -44,7 +44,7 @@ impl State {
                 self.show_history_change(undone, transaction)
             }
             Some(NextStep::Outside(OutsideStep::FileOperation)) => {
-                self.undo_latest_file_operation(transaction)
+                self.undo_latest_file_operation()
             }
             Some(NextStep::Outside(OutsideStep::CaptureTimeShift)) => {
                 self.undo_capture_time_shift(transaction)

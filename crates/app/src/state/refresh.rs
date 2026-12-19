@@ -248,7 +248,7 @@ impl State {
         }
     }
 
-    fn forget_what_was_shown_of(&mut self, index: usize) {
+    pub(super) fn forget_what_was_shown_of(&mut self, index: usize) {
         let Some(photo) = self.photos.forget_what_was_read_of(index) else {
             return;
         };

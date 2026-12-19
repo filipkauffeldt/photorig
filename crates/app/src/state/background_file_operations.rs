@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use rune::{Tx, Waker};
 
+use super::file_history::FileUndoStep;
 use super::file_operation::FileOperation;
 use super::{BatchJobHandle, BatchJobId, JobProgress, State};
 use crate::file_ops::BatchOutcome;
@@ -27,6 +28,11 @@ pub(crate) enum FileOperationReport {
         outcome: BatchOutcome,
     },
     Renamed {
+        folders_when_asked: Vec<PathBuf>,
+        outcome: BatchOutcome,
+    },
+    Undone {
+        step: FileUndoStep,
         folders_when_asked: Vec<PathBuf>,
         outcome: BatchOutcome,
     },
@@ -78,6 +84,11 @@ impl State {
                     folders_when_asked,
                     outcome,
                 } => self.report_renamed(&folders_when_asked, outcome, transaction),
+                FileOperationReport::Undone {
+                    step,
+                    folders_when_asked,
+                    outcome,
+                } => self.report_undone(step, &folders_when_asked, outcome, transaction),
             }
         }
         changed
@@ -98,7 +109,7 @@ impl State {
         label: String,
         photo_count: usize,
         work: impl FnOnce(&BatchJobHandle, &WorkGate) -> FileOperationReport + Send + 'static,
-    ) {
+    ) -> bool {
         let progress = JobProgress::Determinate {
             done: 0,
             total: photo_count,
@@ -113,12 +124,14 @@ impl State {
                 post.send(work(&job, &gate));
                 job.finish();
             });
-        if let Err(failure) = spawned {
-            self.notices.show_failure(Problem::new(
-                operation.failure_summary(),
-                format!("cannot start a worker thread: {failure}"),
-            ));
-        }
+        let Err(failure) = spawned else {
+            return true;
+        };
+        self.notices.show_failure(Problem::new(
+            operation.failure_summary(),
+            format!("cannot start a worker thread: {failure}"),
+        ));
+        false
     }
 }
 

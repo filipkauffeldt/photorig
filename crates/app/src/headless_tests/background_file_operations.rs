@@ -112,14 +112,34 @@ fn a_move_shows_its_progress_then_reloads_the_folder_without_the_moved_photos() 
 
     assert!(app.shows_text(&format!("Moving to {}", folder_name(&destination))));
     assert!(app.shows_text("0 / 3"));
-    assert_eq!(app.state().photos.image_count(), 3);
+    assert_eq!(app.state().photos.photo_count(), 3);
     release_the_file_operation(&mut app);
     app.wait_for_the_file_operation();
     assert_eq!(names_in(destination.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     assert!(names_in(folder.path()).is_empty());
-    assert_eq!(app.state().photos.image_count(), 0);
+    assert_eq!(app.state().photos.photo_count(), 0);
     assert_eq!(toast_message(&app).as_deref(), Some("Moved 3 photos"));
     assert!(toast_offers_undo(&app));
+}
+
+#[test]
+fn a_move_keeps_the_loader_and_the_pictures_of_the_photos_that_stay() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open(&folder);
+    app.wait_for_the_decoded_thumbnails();
+    app.runtime.update(|state, _| state.select(0));
+    let loader_before = Arc::clone(&app.state().loader);
+
+    start_move(&mut app, &destination);
+    app.wait_for_the_file_operation();
+
+    assert!(Arc::ptr_eq(&loader_before, &app.state().loader));
+    assert_eq!(app.visible_names(), ["b.jpg", "c.jpg"]);
+    assert!(app.state().thumbnails.decoded(1).is_some());
+    assert!(app.state().thumbnails.decoded(2).is_some());
+    let cursor = app.state().browsing.cursor();
+    assert_eq!(app.state().photos.image_name(cursor), "b.jpg");
 }
 
 #[test]
@@ -199,6 +219,7 @@ fn a_rename_cancelled_before_its_first_photo_changes_no_name() {
 
 fn undo(app: &mut Harness) {
     app.command_key('z');
+    app.wait_for_the_file_operation();
 }
 
 fn switch_to(app: &mut Harness, folder: &TempDir) {
@@ -248,7 +269,7 @@ fn a_move_stopped_after_some_photos_keeps_them_moved_and_undo_brings_back_only_t
     assert!(toast_offers_undo(&app));
     assert_eq!(names_in(destination.path()), ["a.jpg"]);
     assert_eq!(names_in(folder.path()), ["b.jpg", "c.jpg"]);
-    assert_eq!(app.state().photos.image_count(), 2);
+    assert_eq!(app.state().photos.photo_count(), 2);
     undo(&mut app);
     assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     assert!(names_in(destination.path()).is_empty());
@@ -343,11 +364,153 @@ fn undoing_a_background_rename_restores_the_names_in_the_library() {
     let mut app = open_with_every_photo_selected(&folder);
     start_rename(&mut app, "trip");
     app.wait_for_the_file_operation();
+    let loader_before = Arc::clone(&app.state().loader);
 
     undo(&mut app);
 
+    assert!(Arc::ptr_eq(&loader_before, &app.state().loader));
     assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     assert_eq!(app.state().photos.image_name(0), "a.jpg");
+}
+
+fn start_undo(app: &mut Harness) {
+    app.command_key('z');
+}
+
+#[test]
+fn an_undo_shows_its_progress_then_puts_the_photos_back() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open_with_every_photo_selected(&folder);
+    start_move(&mut app, &destination);
+    app.wait_for_the_file_operation();
+    hold_the_file_operation(&mut app);
+
+    start_undo(&mut app);
+
+    assert!(app.shows_text("Undoing 3 photos"));
+    assert!(app.shows_text("0 / 3"));
+    assert!(app.shows("batch-progress-cancel"));
+    assert_eq!(names_in(destination.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+    release_the_file_operation(&mut app);
+    app.wait_for_the_file_operation();
+    assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert!(names_in(destination.path()).is_empty());
+    assert_eq!(app.state().photos.photo_count(), 3);
+    assert_eq!(toast_message(&app).as_deref(), Some("Undid 3 photos"));
+    assert!(!toast_offers_undo(&app));
+}
+
+#[test]
+fn an_undo_cancelled_before_its_first_photo_changes_nothing_and_can_be_asked_for_again() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open_with_every_photo_selected(&folder);
+    start_move(&mut app, &destination);
+    app.wait_for_the_file_operation();
+    hold_the_file_operation(&mut app);
+    start_undo(&mut app);
+
+    app.click("batch-progress-cancel");
+    release_the_file_operation(&mut app);
+    app.wait_for_the_file_operation();
+
+    assert_eq!(toast_message(&app).as_deref(), Some("Undo cancelled"));
+    assert_eq!(names_in(destination.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert!(names_in(folder.path()).is_empty());
+    undo(&mut app);
+    assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+}
+
+#[test]
+fn an_undo_stopped_after_some_photos_leaves_the_rest_to_be_undone_again() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open_with_every_photo_selected(&folder);
+    start_move(&mut app, &destination);
+    app.wait_for_the_file_operation();
+    app.runtime.update(|state, _| {
+        let step = state.file_history.take_latest_file_undo().unwrap();
+        let outcome = file_ops::undo_photos(&step.photos, stop_after(1));
+        let folders_when_asked = state.folder.members.clone();
+        state
+            .file_operations
+            .post()
+            .send(FileOperationReport::Undone {
+                step,
+                folders_when_asked,
+                outcome,
+            });
+    });
+    app.wait_for_the_file_operation();
+
+    assert_eq!(
+        toast_message(&app).as_deref(),
+        Some("Undo stopped after 1 photo")
+    );
+    assert_eq!(names_in(folder.path()), ["c.jpg"]);
+    assert_eq!(app.visible_names(), ["c.jpg"]);
+    undo(&mut app);
+    assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert!(names_in(destination.path()).is_empty());
+    assert_eq!(app.state().photos.photo_count(), 3);
+}
+
+#[test]
+fn a_copy_leaves_nothing_to_undo() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open_with_every_photo_selected(&folder);
+    start_copy(&mut app, &destination);
+    app.wait_for_the_file_operation();
+
+    start_undo(&mut app);
+
+    assert!(app.state().batch_jobs.is_idle());
+    assert_eq!(names_in(destination.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+}
+
+#[test]
+fn an_undo_of_a_move_that_finishes_after_the_folder_changed_leaves_the_new_folder_as_it_was() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let other = photo_folder(&THREE_PHOTOS[..1]);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open_with_every_photo_selected(&folder);
+    start_move(&mut app, &destination);
+    app.wait_for_the_file_operation();
+    hold_the_file_operation(&mut app);
+    start_undo(&mut app);
+    switch_to(&mut app, &other);
+    let loader_of_the_new_folder = Arc::clone(&app.state().loader);
+
+    release_the_file_operation(&mut app);
+    app.wait_for_the_file_operation();
+
+    assert!(Arc::ptr_eq(&loader_of_the_new_folder, &app.state().loader));
+    assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert_eq!(names_in(other.path()), ["a.jpg"]);
+    assert_eq!(app.state().photos.photo_count(), 1);
+}
+
+#[test]
+fn an_undo_of_a_rename_that_finishes_after_the_folder_changed_leaves_the_new_folder_as_it_was() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let other = photo_folder(&THREE_PHOTOS[..1]);
+    let mut app = open_with_every_photo_selected(&folder);
+    start_rename(&mut app, "trip");
+    app.wait_for_the_file_operation();
+    hold_the_file_operation(&mut app);
+    start_undo(&mut app);
+    switch_to(&mut app, &other);
+    let loader_of_the_new_folder = Arc::clone(&app.state().loader);
+
+    release_the_file_operation(&mut app);
+    app.wait_for_the_file_operation();
+
+    assert!(Arc::ptr_eq(&loader_of_the_new_folder, &app.state().loader));
+    assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert_eq!(app.state().photos.image_name(0), "a.jpg");
+    assert_eq!(app.state().photos.image_count(), 1);
 }
 
 #[test]
@@ -475,7 +638,7 @@ fn undo_waits_while_a_file_operation_is_in_progress() {
     hold_the_file_operation(&mut app);
     start_copy(&mut app, &second_destination);
 
-    undo(&mut app);
+    app.command_key('z');
 
     assert_eq!(names_in(first_destination.path()), ["a.jpg"]);
     assert_eq!(
