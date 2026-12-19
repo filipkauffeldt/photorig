@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use photorig_core::MetadataFields;
@@ -7,12 +8,14 @@ use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim_merged, iptc_resources};
-use crate::jpeg::{JpegMetadataEmbed, embed_metadata, read_jpeg_segments};
+use crate::jpeg::{JpegMetadataEmbed, embed_metadata, read_jpeg_metadata_segments};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
 use crate::xmp::{
     PhotoMetadata, merge_metadata, merge_preserved_fragment, new_document, parse_xmp,
     read_metadata, serialize_packet,
 };
+
+const JPEG_READ_BUFFER_BYTES: usize = 64 * 1024;
 
 pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
     match metadata_target(path) {
@@ -88,10 +91,10 @@ fn merge_preserved_xmp_into(
 }
 
 fn read_jpeg_metadata(path: &Path) -> Result<PhotoMetadata> {
-    let file = fs::File::open(path).map_err(|_| MetaError::MetadataMissing {
+    let file = open_buffered(path).map_err(|_| MetaError::MetadataMissing {
         path: path.display().to_string(),
     })?;
-    let segments = read_jpeg_segments(file)?;
+    let segments = read_jpeg_metadata_segments(file)?;
     let mut metadata = match segments.xmp_packet() {
         Some(packet) => {
             let packet = String::from_utf8_lossy(packet).into_owned();
@@ -105,6 +108,11 @@ fn read_jpeg_metadata(path: &Path) -> Result<PhotoMetadata> {
         fill_fields_missing_in_xmp(&mut metadata.fields, &iim_fields);
     }
     Ok(metadata)
+}
+
+fn open_buffered(path: &Path) -> std::io::Result<BufReader<fs::File>> {
+    let file = fs::File::open(path)?;
+    Ok(BufReader::with_capacity(JPEG_READ_BUFFER_BYTES, file))
 }
 
 fn fill_fields_missing_in_xmp(xmp_fields: &mut MetadataFields, iim_fields: &MetadataFields) {
@@ -129,7 +137,7 @@ fn write_jpeg_metadata(
             path: path.display().to_string(),
         });
     }
-    let existing_segments = read_jpeg_segments(fs::File::open(path)?)?;
+    let existing_segments = read_jpeg_metadata_segments(open_buffered(path)?)?;
     let mut document = existing_packet_document(&existing_segments);
     merge_metadata(&mut document, metadata);
     merge_preserved_xmp_into(&mut document, preserved_xmp)?;
@@ -139,7 +147,8 @@ fn write_jpeg_metadata(
         iim_block: encode_iim_merged(&metadata.fields, &existing_iim)?,
     };
     replace_file_with(path, |part_file| {
-        embed_metadata(fs::File::open(path)?, part_file, &embed)?;
+        let source = open_buffered(path)?;
+        embed_metadata(source, part_file, &embed)?;
         Ok(())
     })
 }
