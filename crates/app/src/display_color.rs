@@ -18,9 +18,7 @@ use crate::facts::is_jpeg;
 use crate::library::Item;
 
 const CONVERTED_AT_ONCE: usize = 16 * 1024;
-// A session meets a handful of profiles (sRGB, Adobe RGB, Display P3, ProPhoto, a few cameras).
 const MOST_CACHED_PROFILES: usize = 32;
-// FNV-1a 128-bit offset basis and prime, from the FNV reference at isthe.com/chongo/tech/comp/fnv.
 const FNV_128_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 const FNV_128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 

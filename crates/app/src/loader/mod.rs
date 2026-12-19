@@ -66,7 +66,7 @@ struct Shared {
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
     histograms: histograms::Queue,
-    events: Mutex<Vec<LoaderEvent>>,
+    events: Mutex<QueuedEvents>,
     facts_to_read: Vec<usize>,
     facts_gate: WorkGate,
     thumbnail_gate: WorkGate,
@@ -95,11 +95,44 @@ impl Shared {
         );
     }
 
+    fn publish_thumbnail_shape_changed_once_per_drain(&self) {
+        let newly_queued = lock(&self.events).queue_thumbnail_shape_changed();
+        if newly_queued {
+            self.wake();
+        }
+    }
+
     fn publish(&self, event: LoaderEvent) {
-        lock(&self.events).push(event);
+        lock(&self.events).events.push(event);
+        self.wake();
+    }
+
+    fn wake(&self) {
         if let Some(wake) = self.waker.get() {
             wake()
         }
+    }
+}
+
+#[derive(Default)]
+struct QueuedEvents {
+    events: Vec<LoaderEvent>,
+    thumbnail_shape_changed_queued: bool,
+}
+
+impl QueuedEvents {
+    fn queue_thumbnail_shape_changed(&mut self) -> bool {
+        let newly_queued = !self.thumbnail_shape_changed_queued;
+        if newly_queued {
+            self.thumbnail_shape_changed_queued = true;
+            self.events.push(LoaderEvent::PictureShapeChanged);
+        }
+        newly_queued
+    }
+
+    fn drain(&mut self) -> Vec<LoaderEvent> {
+        self.thumbnail_shape_changed_queued = false;
+        std::mem::take(&mut self.events)
     }
 }
 
@@ -195,7 +228,7 @@ impl Loader {
     }
 
     pub(crate) fn take_events(&self) -> Vec<LoaderEvent> {
-        std::mem::take(&mut lock(&self.shared.events))
+        lock(&self.shared.events).drain()
     }
 
     pub(crate) fn want_loupe(&self, requests: &[LoupeRequest]) {
