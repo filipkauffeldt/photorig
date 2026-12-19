@@ -15,6 +15,8 @@ mod drag_out;
 mod durable_uploads;
 mod empty_library;
 mod filmstrip;
+mod filmstrip_scrollbar;
+mod filmstrip_scrolling;
 mod filter_keys;
 mod filters;
 mod find_replace;
