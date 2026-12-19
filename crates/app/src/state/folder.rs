@@ -8,8 +8,8 @@ use rune::{Mods, Tx};
 use super::browsing::FolderRanks;
 use super::folder_list::KnownReadings;
 use super::folder_list::{
-    ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderList, FolderRow, folder_click_at,
-    folder_row_key, names_of, reach_notice,
+    ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderList, FolderRow, Reach,
+    folder_click_at, folder_row_key, names_of, reach_notice,
 };
 use super::{Overlay, Photos, State};
 use crate::error::AppError;
@@ -274,6 +274,11 @@ impl State {
         self.cancel_scans_of_unlisted_folders();
     }
 
+    pub(crate) fn probe_and_refresh_recent_folders(&mut self) {
+        self.folder_list.probe_listed_folders_for_changed_reach();
+        self.refresh_recent_folders();
+    }
+
     pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) -> bool {
         self.refresh_recent_folders();
         let Some(wanted) = self.settings.view_to_reopen() else {
@@ -425,6 +430,7 @@ impl State {
         self.folder = folder;
         self.replace_photos(items, &mut known);
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();
+        self.note_the_open_folders_are_readable();
         self.remember_current_folder();
         self.read_metadata_of_the_new_photos(&mut known);
         self.check_what_changed_while_away(items, known);
@@ -433,6 +439,12 @@ impl State {
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
         self.folder_list.show_the_open_folder_row();
+    }
+
+    fn note_the_open_folders_are_readable(&mut self) {
+        for folder in &self.folder.members {
+            self.folder_list.note_reach_of(folder, Reach::Readable);
+        }
     }
 
     pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {

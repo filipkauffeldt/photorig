@@ -146,7 +146,7 @@ impl State {
     }
 
     fn views_the_switcher_would_show(&mut self) -> Vec<ViewedFolders> {
-        self.refresh_recent_folders();
+        self.probe_and_refresh_recent_folders();
         self.views_to_switch_between()
     }
 
