@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use photorig_core::ImageRecord;
 use rune::{Color, El, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, ScrollBar};
 
 use super::crop::crop_outline;
 use super::marks::grouped_thousands;
@@ -16,7 +16,7 @@ use crate::state::{
     GridLayout, GridLine, GridLines, Loupe, Order, Photos, PictureSources, Placeholder,
     PointerPosition, Selection, State, Uploads, grid_line_key,
 };
-use crate::theme::{colors, kit, size, space, type_};
+use crate::theme::{self, colors, kit, size, space, type_};
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 const NOTCHES_ACROSS_THE_WHOLE_SIZE_RANGE: u32 =
@@ -29,8 +29,9 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
     if state.browsing.order().grid().is_empty() {
         return empty_grid();
     }
+    let layout = state.grid_layout();
     let report_scroll_offset = state.browsing.grid().scroll_offset_reporter();
-    col()
+    let scroller = col()
         .key("grid")
         .grow(1.0)
         .min_w(0.0)
@@ -45,10 +46,20 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         .on_wheel(scale_on_command_wheel)
         .on_magnify(scale_on_pinch)
         .child(virtual_rows_of_cells(
-            state.grid_layout(),
+            layout,
             &state.grid_lines(),
             state.browsing.order(),
-        ))
+        ));
+    theme::grid_scroll_bar_style(layout.row_height)
+        .fill_viewport(scroller)
+        .child(grid_scroll_hover_zone())
+}
+
+fn grid_scroll_hover_zone() -> El {
+    el().key("grid-scrollbar-hover")
+        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .w(size::SCROLLBAR_HOVER_ZONE)
+        .scroll_bar_hover("grid")
 }
 
 fn scale_on_command_wheel(state: &mut State, wheel: WheelEvent, transaction: &mut Tx) -> bool {
