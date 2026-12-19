@@ -17,7 +17,7 @@ impl State {
             Action::CopyMetadataDefault => self.copy_current_metadata(),
             Action::PasteMetadata => self.paste_copied_metadata(),
             Action::PastePreviousMetadata => self.paste_previous_metadata(),
-            Action::ApplyTemplate => self.apply_active_template(),
+            Action::ApplyTemplate => self.apply_active_template(transaction),
             _ => false,
         }
     }

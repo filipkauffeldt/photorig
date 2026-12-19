@@ -44,7 +44,7 @@ pub(super) fn editor_footer(state: &State, editor: &TemplateEditor) -> El {
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             transaction.blur();
-            state.apply_edited_template();
+            state.apply_edited_template(transaction);
         })
         .build(kit())
         .key("editor-apply");

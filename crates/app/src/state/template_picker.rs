@@ -12,18 +12,19 @@ use super::{DialogPlace, State, TemplateChoice, TemplatePickerPurpose, TemplateS
 use crate::metadata::{Marks, TemplatedWrite, expansion_context};
 
 const TEMPLATE_EXTENSIONS: [&str; 2] = ["toml", "xmp"];
+const TEMPLATE_JOB_LABEL: &str = "Applying template";
 
 impl State {
     pub(crate) fn open_template_chooser(&mut self) {
         self.show_template_picker(TemplatePickerPurpose::ChooseActive);
     }
 
-    pub(super) fn apply_active_template(&mut self) -> bool {
+    pub(super) fn apply_active_template(&mut self, transaction: &mut Tx) -> bool {
         if self.browsing.focused_index().is_none() {
             return false;
         }
         match self.settings.metadata_template.clone() {
-            Some(active) => self.apply_template_file(&active),
+            Some(active) => self.apply_template_file(&active, transaction),
             None => self.show_template_picker(TemplatePickerPurpose::ApplyOnce),
         }
         true
@@ -42,14 +43,14 @@ impl State {
             DialogPlace::SetupFiles,
             titled("Template"),
             transaction,
-            |state, path, _| state.pick_template_file(&path),
+            |state, path, transaction| state.pick_template_file(&path, transaction),
         );
     }
 
-    pub(crate) fn pick_template_file(&mut self, path: &Path) {
+    pub(crate) fn pick_template_file(&mut self, path: &Path, transaction: &mut Tx) {
         match self.metadata_tools.template_picker_purpose() {
             TemplatePickerPurpose::ChooseActive => self.choose_active_template(path),
-            TemplatePickerPurpose::ApplyOnce => self.apply_template_file(path),
+            TemplatePickerPurpose::ApplyOnce => self.apply_template_file(path, transaction),
         }
     }
 
@@ -62,7 +63,7 @@ impl State {
         self.make_template_active(path);
     }
 
-    fn apply_template_file(&mut self, path: &Path) {
+    fn apply_template_file(&mut self, path: &Path, transaction: &mut Tx) {
         let template = match load_template(path) {
             Ok(template) => template,
             Err(error) => {
@@ -71,21 +72,35 @@ impl State {
             }
         };
         self.close_overlay();
-        self.apply_to_the_selection(&template);
+        self.apply_to_the_selection(&template, transaction);
         self.make_template_active(path);
     }
 
-    pub(super) fn apply_to_the_selection(&mut self, template: &MetadataTemplate) {
+    pub(super) fn apply_to_the_selection(
+        &mut self,
+        template: &MetadataTemplate,
+        transaction: &mut Tx,
+    ) {
         self.commit_typing();
-        let targets: Vec<(usize, ImageId)> = self
-            .browsing
-            .action_targets()
-            .into_iter()
-            .filter_map(|index| Some((index, self.open_fields_of(index)?)))
-            .collect();
+        let targets = self.browsing.action_targets();
+        let template = template.clone();
+        self.apply_once_opened(
+            targets,
+            TEMPLATE_JOB_LABEL,
+            transaction,
+            move |state, targets, _| {
+                state.apply_template_to_opened(&template, &targets);
+            },
+        );
+    }
+
+    fn apply_template_to_opened(&mut self, template: &MetadataTemplate, targets: &[usize]) {
         let writes = targets
-            .into_iter()
-            .filter_map(|(index, photo)| self.templated_write(template, index, photo))
+            .iter()
+            .filter_map(|&index| {
+                let photo = self.photos.record(index)?.id;
+                self.templated_write(template, index, photo)
+            })
             .collect();
         let written = self.metadata.write_templated(writes);
         self.photos.adopt_marks_of_open_photos(&self.metadata);

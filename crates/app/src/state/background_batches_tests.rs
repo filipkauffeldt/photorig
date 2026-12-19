@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use photorig_core::{Action, MetadataFields, Orientation, Rating};
-use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
+use photorig_meta::{
+    FieldMode, MetadataTemplate, PhotoMetadata, read_photo_metadata, write_photo_metadata,
+};
 use rune::Tx;
 
 use super::marking::{AutoAdvance, Mark};
@@ -260,4 +262,89 @@ fn switching_folders_drops_the_waiting_rotation() {
 
     assert!(state.batch_jobs.is_idle());
     assert!(nothing_is_turned(&state));
+}
+
+fn kiel_template() -> MetadataTemplate {
+    let kiel = MetadataFields {
+        city: Some("Kiel".into()),
+        ..MetadataFields::default()
+    };
+    MetadataTemplate::from_fields(&kiel, FieldMode::Replace)
+}
+
+fn apply_the_template_to_the_selection(state: &mut State) {
+    state.apply_to_the_selection(&kiel_template(), &mut Tx::default());
+}
+
+fn city_of(state: &State, index: usize) -> Option<String> {
+    let photo = state.photos.records()[index].id;
+    state.metadata.fields(photo)?.city.clone()
+}
+
+fn no_photo_has_a_city(state: &State) -> bool {
+    (0..PHOTO_COUNT).all(|index| city_of(state, index).is_none())
+}
+
+#[test]
+fn applying_a_template_to_many_unread_photos_waits_behind_a_job_and_fills_them_once_read() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+
+    apply_the_template_to_the_selection(&mut state);
+
+    let job = state.batch_jobs.primary().expect("a job is shown");
+    assert_eq!(job.label, "Applying template");
+    assert!(job.cancellable);
+    assert!(no_photo_has_a_city(&state));
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+    assert!((0..PHOTO_COUNT).all(|index| city_of(&state, index).as_deref() == Some("Kiel")));
+    state.metadata.wait_for_saves();
+    let saved = read_photo_metadata(&jpeg_number(folder.path(), 8)).unwrap();
+    assert_eq!(saved.fields.city.as_deref(), Some("Kiel"));
+    assert_eq!(saved.fields.description.as_deref(), Some("Frame 8"));
+}
+
+#[test]
+fn undoing_a_template_that_waited_for_reads_empties_every_photo_in_one_step() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    apply_the_template_to_the_selection(&mut state);
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    state.apply(Action::Undo, &mut Tx::default());
+
+    assert!(no_photo_has_a_city(&state));
+    assert!(state.metadata.next_to_undo().is_none());
+}
+
+#[test]
+fn cancelling_a_template_fills_no_photo_and_records_no_step() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    apply_the_template_to_the_selection(&mut state);
+    let job = state.batch_jobs.primary().unwrap().id;
+
+    state.cancel_batch_job(job);
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(no_photo_has_a_city(&state));
+    assert!(state.metadata.next_to_undo().is_none());
+}
+
+#[test]
+fn switching_folders_drops_the_waiting_template() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    apply_the_template_to_the_selection(&mut state);
+
+    state.forget_metadata_of_the_open_folder();
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(no_photo_has_a_city(&state));
 }
