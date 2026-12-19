@@ -1,4 +1,5 @@
 mod about;
+mod batch_progress;
 mod camera_data;
 mod caption_start;
 mod capture_time;

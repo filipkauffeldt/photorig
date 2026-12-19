@@ -192,3 +192,50 @@ fn a_folder_opened_while_the_trash_is_working_is_not_reloaded() {
     assert_eq!(app.visible_names(), ["c.NEF"]);
     assert_eq!(toast_message(&app).as_deref(), Some("Deleted 2 photos"));
 }
+
+#[test]
+fn a_delete_shows_a_progress_job_that_cannot_be_cancelled_until_the_trash_answers() {
+    let folder = photos_with_companions(&["a", "b"]);
+    let mut app = open_listing(&folder, 2);
+
+    select_all_and_confirm_delete(&mut app);
+
+    let job = app
+        .state()
+        .batch_jobs
+        .primary()
+        .expect("the delete is running");
+    assert_eq!(job.label, "Deleting 2 photos");
+    assert_eq!(job.progress, crate::state::JobProgress::Indeterminate);
+    assert!(!job.cancellable);
+    assert!(app.shows("batch-progress"));
+    let request = only_trash_request(&mut app);
+    remove_from_disk(&request.paths);
+    app.runtime.complete_trash(request.id, Ok(()));
+    app.settle();
+    assert!(app.state().batch_jobs.is_idle());
+    assert!(!app.shows("batch-progress"));
+}
+
+#[test]
+fn a_delete_that_fails_still_clears_its_job() {
+    let folder = photos_with_companions(&["a"]);
+    let mut app = open_listing(&folder, 1);
+    select_all_and_confirm_delete(&mut app);
+    assert_eq!(
+        app.state()
+            .batch_jobs
+            .primary()
+            .map(|job| job.label.as_str()),
+        Some("Deleting 1 photo")
+    );
+    let request = only_trash_request(&mut app);
+
+    app.runtime.complete_trash(
+        request.id,
+        Err(TrashError::Failed("no trash folder".into())),
+    );
+    app.settle();
+
+    assert!(app.state().batch_jobs.is_idle());
+}
