@@ -28,8 +28,10 @@ mod filter;
 mod find_replace;
 mod folder;
 mod folder_list;
+mod folder_listing;
 pub(crate) use context_menu::folders_removed_with_the_subfolders_of_the_menu_target;
 pub(crate) use folder_list::FolderList;
+pub(crate) use folder_listing::FolderListing;
 #[cfg(test)]
 mod background_batches_tests;
 #[cfg(test)]
@@ -213,6 +215,7 @@ pub(crate) struct State {
     beneath: Vec<Overlay>,
     pub(crate) folder_list: FolderList,
     pub(crate) refresh: Refresh,
+    pub(crate) folder_listing: FolderListing,
     pub(crate) away_check: AwayCheck,
     pub(crate) ingest: IngestState,
     pub(crate) batch_jobs: BatchJobs,
@@ -259,6 +262,7 @@ impl State {
             beneath: Vec::new(),
             folder_list: FolderList::new(),
             refresh: Refresh::default(),
+            folder_listing: FolderListing::new(),
             away_check: AwayCheck::default(),
             ingest: IngestState::default(),
             batch_jobs: BatchJobs::default(),

@@ -184,7 +184,7 @@ impl State {
                 self.scan_subfolders_of(canonical(folder));
             }
         }
-        self.report_failed_folders(&failures);
+        self.report_failed_folders_once_listed(failures);
     }
 
     fn tell_openable_folders_from_failures<'chosen>(
@@ -251,7 +251,7 @@ impl State {
         }
     }
 
-    fn report_failed_folders(&mut self, failures: &[AppError]) {
+    pub(in crate::state) fn report_failed_folders(&mut self, failures: &[AppError]) {
         match failures {
             [] => {}
             [only] => self.notices.report_problem("Cannot open folder", only),

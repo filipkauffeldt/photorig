@@ -11,6 +11,7 @@ use super::folder_list::{
     ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderList, FolderRow, Reach,
     folder_click_at, folder_row_key, names_of, reach_notice,
 };
+use super::folder_listing::ListingTarget;
 use super::{Overlay, Photos, State};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
@@ -65,7 +66,7 @@ impl Folder {
         }
     }
 
-    fn missing_from_it(self, missing: Vec<PathBuf>) -> Self {
+    pub(super) fn missing_from_it(self, missing: Vec<PathBuf>) -> Self {
         Self { missing, ..self }
     }
 
@@ -244,11 +245,9 @@ impl State {
             [] => self.show_empty_library(transaction),
             [only] => self.try_open_folder_missing(&only.path.clone(), missing, transaction)?,
             several => {
-                let members: Vec<PathBuf> = several.iter().map(|row| row.path.clone()).collect();
-                let items: Arc<[Item]> = library::items_in_folders(&members)?.into();
                 let folder = Folder::of_several(several, *viewed == ViewedFolders::All)
                     .missing_from_it(missing);
-                self.show_photos(&items, folder, transaction);
+                self.show_listing_of(ListingTarget::Several(folder), transaction)?;
             }
         }
         Ok(())
@@ -350,6 +349,8 @@ impl State {
             .collect();
         let touches_the_view = remaining.len() < self.folder.members.len();
         let successors = self.views_to_open_after_closing(closed);
+        self.folder_listing
+            .stop_awaiting_listings_that_involve(closed);
         self.remember_view_of_the_open_folder();
         for folder in closed {
             self.settings.forget_folder(folder);
@@ -409,17 +410,20 @@ impl State {
         missing: Vec<PathBuf>,
         transaction: &mut Tx,
     ) -> Result<(), AppError> {
-        let folder = canonical(path);
-        let items: Arc<[Item]> = library::items_in_folder(&folder)?.into();
-        self.show_photos(
-            &items,
-            Folder::at(&folder).missing_from_it(missing),
-            transaction,
-        );
-        Ok(())
+        let target = ListingTarget::Folder {
+            path: path.to_owned(),
+            missing,
+        };
+        self.show_listing_of(target, transaction)
     }
 
-    fn show_photos(&mut self, items: &Arc<[Item]>, folder: Folder, transaction: &mut Tx) {
+    pub(super) fn show_photos(
+        &mut self,
+        items: &Arc<[Item]>,
+        folder: Folder,
+        transaction: &mut Tx,
+    ) {
+        self.folder_listing.stop_awaiting();
         self.remember_view_of_the_open_folder();
         self.save_the_folder_views();
         self.forget_metadata_of_the_open_folder();

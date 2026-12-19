@@ -210,6 +210,18 @@ impl Harness {
     }
 
     fn settle(&mut self) {
+        self.run_three_frames();
+        for _ in 0..2_000 {
+            if !self.state().folder_listing.is_listing() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            self.run_three_frames();
+        }
+        panic!("timed out waiting for the folder to be listed");
+    }
+
+    fn run_three_frames(&mut self) {
         for _ in 0..3 {
             self.runtime.frame(1.0 / 60.0);
         }

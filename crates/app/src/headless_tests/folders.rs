@@ -163,8 +163,8 @@ fn three_recent_folders() -> (Vec<TempDir>, Harness) {
         app.runtime.update(|state, transaction| {
             state.open_folder(folder.path(), transaction);
         });
+        app.settle();
     }
-    app.settle();
     (folders, app)
 }
 

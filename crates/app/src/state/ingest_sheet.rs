@@ -315,6 +315,7 @@ impl State {
     fn show_ingest_destination(&mut self, destination: &Path, transaction: &mut Tx) {
         if !self.folder.holds(destination) {
             self.open_folder(destination, transaction);
+            self.finish_listing_folders(transaction);
         }
         if self.browsing.view_mode() != ViewMode::Grid {
             self.return_to_grid(transaction);

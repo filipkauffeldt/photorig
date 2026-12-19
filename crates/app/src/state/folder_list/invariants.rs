@@ -39,7 +39,9 @@ mod tests {
         let second = tempfile::tempdir().unwrap();
         let mut state = five_column_state(1);
         state.view_only(first.path(), &mut Tx::default());
+        state.finish_listing_folders(&mut Tx::default());
         state.view_only(second.path(), &mut Tx::default());
+        state.finish_listing_folders(&mut Tx::default());
         state.open_folder_switcher(SwitcherStep::Forward, &mut Tx::default());
         let one_past_the_end = state.folder_list.switcher_cards().len() + 1;
         state.folder_list.stage_switcher_selection(one_past_the_end);

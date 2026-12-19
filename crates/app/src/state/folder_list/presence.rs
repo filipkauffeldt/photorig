@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use rune::Tx;
 
+use super::super::folder_listing::RecencyToKeep;
 use super::super::{Reach, State, reach_of};
 use super::FolderList;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
@@ -208,12 +209,11 @@ impl State {
         viewed: &ViewedFolders,
         transaction: &mut Tx,
     ) {
-        let folders_by_recency = self.settings.folders_by_recency.clone();
-        let views_by_recency = self.settings.views_by_recency.clone();
+        let recency = RecencyToKeep::of(&self.settings);
+        self.folder_listing
+            .keep_the_recency_of_the_next_listing(recency);
         self.show_view(viewed, transaction);
-        self.settings.folders_by_recency = folders_by_recency;
-        self.settings.views_by_recency = views_by_recency;
-        self.save_settings();
+        self.restore_the_recency_nobody_listed_for();
     }
 }
 
