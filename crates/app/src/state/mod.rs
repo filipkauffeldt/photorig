@@ -114,6 +114,8 @@ use notices::Notices;
 use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
+#[cfg(test)]
+pub(crate) use background_file_operations::FileOperationReport;
 pub(crate) use background_file_operations::FileOperations;
 pub(crate) use batch_jobs::{BatchJobHandle, BatchJobId, BatchJobView, BatchJobs, JobProgress};
 use capture_time_shift::CaptureTimeShifts;
