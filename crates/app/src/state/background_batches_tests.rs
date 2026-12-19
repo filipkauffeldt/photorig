@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use photorig_core::{Action, MetadataFields, Rating};
+use photorig_core::{Action, MetadataFields, Orientation, Rating};
 use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::Tx;
 
@@ -186,4 +186,78 @@ fn finish_the_selection_reads(state: &mut State) {
         std::thread::sleep(Duration::from_millis(2));
     }
     panic!("the selection never opened");
+}
+
+fn turn_the_selection_right(state: &mut State) {
+    state.apply(Action::RotateRight, &mut Tx::default());
+}
+
+fn nothing_is_turned(state: &State) -> bool {
+    (0..PHOTO_COUNT).all(|index| state.photos.orientation_of(index) == Orientation::default())
+}
+
+#[test]
+fn rotating_many_unread_photos_waits_behind_a_job_and_turns_them_once_read() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+
+    turn_the_selection_right(&mut state);
+
+    let job = state.batch_jobs.primary().expect("a job is shown");
+    assert_eq!(job.label, "Rotating photos");
+    assert!(nothing_is_turned(&state));
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+    let turned = |index| state.photos.orientation_of(index);
+    assert!(
+        (0..PHOTO_COUNT)
+            .all(|index| turned(index) == turned(0) && turned(index) != Orientation::default())
+    );
+    state.metadata.wait_for_saves();
+    let saved = read_photo_metadata(&jpeg_number(folder.path(), 3)).unwrap();
+    assert_eq!(saved.orientation, Some(turned(3)));
+    assert_eq!(saved.fields.description.as_deref(), Some("Frame 3"));
+}
+
+#[test]
+fn undoing_a_rotation_that_waited_for_reads_turns_every_photo_back_in_one_step() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    turn_the_selection_right(&mut state);
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    state.apply(Action::Undo, &mut Tx::default());
+
+    assert!(nothing_is_turned(&state));
+    assert!(state.metadata.next_to_undo().is_none());
+}
+
+#[test]
+fn cancelling_a_rotation_turns_no_photo() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    turn_the_selection_right(&mut state);
+    let job = state.batch_jobs.primary().unwrap().id;
+
+    state.cancel_batch_job(job);
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(nothing_is_turned(&state));
+}
+
+#[test]
+fn switching_folders_drops_the_waiting_rotation() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    turn_the_selection_right(&mut state);
+
+    state.forget_metadata_of_the_open_folder();
+    state.metadata.release_background_opens();
+    let_late_reads_land(&mut state);
+
+    assert!(state.batch_jobs.is_idle());
+    assert!(nothing_is_turned(&state));
 }
