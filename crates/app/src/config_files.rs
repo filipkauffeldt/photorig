@@ -86,10 +86,6 @@ impl ConfigFiles {
         self.write(self.upload_presets.as_deref(), &presets.to_toml())
     }
 
-    pub(crate) fn save_folder_views(&self, folder_views_toml: &str) -> Result<(), AppError> {
-        self.write(self.folder_views.as_deref(), folder_views_toml)
-    }
-
     pub(crate) fn read_keymap(&self) -> Option<String> {
         std::fs::read_to_string(self.keymap.as_deref()?).ok()
     }
@@ -140,11 +136,15 @@ impl ConfigFiles {
         let Some(path) = path.filter(|_| self.writable) else {
             return Ok(());
         };
-        replace_file(path, contents).map_err(|source| AppError::WriteFile {
-            path: path.to_owned(),
-            source,
-        })
+        write_file(path, contents)
     }
+}
+
+pub(crate) fn write_file(path: &Path, contents: &str) -> Result<(), AppError> {
+    replace_file(path, contents).map_err(|source| AppError::WriteFile {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 pub(crate) fn crash_log_folder(config_directory: &Path) -> PathBuf {

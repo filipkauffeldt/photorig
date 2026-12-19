@@ -353,6 +353,7 @@ const CURSOR_ON_D: &str = "cursor = \"d.jpg\"";
 
 impl Harness {
     fn saved_folder_state(&self) -> String {
+        self.state().wait_for_the_folder_views_to_be_written();
         std::fs::read_to_string(self.config_file(SAVED_STATE_FILE)).unwrap_or_default()
     }
 
@@ -363,6 +364,7 @@ impl Harness {
     fn wait_for_the_state_to_be_saved(&mut self) {
         self.runtime.frame(1.5);
         self.runtime.frame(1.5);
+        self.state().wait_for_the_folder_views_to_be_written();
     }
 
     fn restarted(self) -> Harness {
@@ -676,6 +678,19 @@ fn the_state_is_written_again_once_the_folder_view_changes() {
     app.wait_for_the_state_to_be_saved();
 
     assert!(app.saved_folder_state().contains(CURSOR_ON_D));
+}
+
+#[test]
+fn closing_has_the_latest_state_on_disk_before_it_returns() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    app.wait_for_the_state_to_be_saved();
+    click_photo_named(&mut app, "d.jpg");
+
+    app.quit();
+
+    let on_disk = std::fs::read_to_string(app.config_file(SAVED_STATE_FILE)).unwrap();
+    assert!(on_disk.contains(CURSOR_ON_D));
 }
 
 #[test]
