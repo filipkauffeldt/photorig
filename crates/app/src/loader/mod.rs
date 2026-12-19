@@ -19,7 +19,7 @@ use crate::histogram::{Histogram, PictureKind};
 use crate::library::Item;
 use crate::work_gate::WorkGate;
 
-pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers};
+pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers, KnownCaptureTimes};
 pub(crate) use histograms::HistogramRequest;
 pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
 pub(crate) use thumbnails::{ThumbnailCache, thumbnail_edge_covering};

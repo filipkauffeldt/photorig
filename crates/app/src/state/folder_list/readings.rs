@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use photorig_core::MetadataFields;
@@ -11,6 +12,7 @@ use super::FolderList;
 use crate::facts::CaptureFacts;
 use crate::folder_identity::same_folder;
 use crate::library::Item;
+use crate::loader::KnownCaptureTimes;
 use crate::metadata::Marks;
 
 const MOST_PHOTOS_KEPT: usize = 50_000;
@@ -50,6 +52,18 @@ impl SessionReadings {
             .iter()
             .position(|readings| same_folder(&readings.folder, folder))?;
         Some(folders.remove(position))
+    }
+
+    pub(super) fn capture_times_of(&self, folder: &Path) -> KnownCaptureTimes {
+        let Some(readings) = (self.folders_least_recently_used_first.iter())
+            .find(|readings| same_folder(&readings.folder, folder))
+        else {
+            return KnownCaptureTimes::default();
+        };
+        let capture_times = (readings.photos_by_file_name.iter())
+            .map(|(file_name, reading)| (file_name.clone(), reading.facts.capture_time))
+            .collect();
+        Arc::new(capture_times)
     }
 
     pub(in crate::state) fn forget(&mut self, folder: &Path) {
@@ -213,6 +227,8 @@ fn readings_by_index(
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
     fn readings_of(folder: &str, photo_count: usize) -> FolderReadings {
@@ -267,6 +283,33 @@ mod tests {
         session.keep(readings_of("b", 60_000));
 
         assert_eq!(kept_folders(&session), ["b"]);
+    }
+
+    #[test]
+    fn reports_the_capture_times_of_a_kept_folder_without_taking_it() {
+        let mut session = SessionReadings::default();
+        let mut readings = readings_of("a", 2);
+        let taken = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
+            .and_then(|date| date.and_hms_opt(10, 0, 0));
+        (readings.photos_by_file_name.get_mut(OsStr::new("1.NEF")))
+            .unwrap()
+            .facts
+            .capture_time = taken;
+        session.keep(readings);
+
+        let capture_times = session.capture_times_of(Path::new("a"));
+
+        assert_eq!(capture_times.len(), 2);
+        assert_eq!(capture_times.get(OsStr::new("1.NEF")), Some(&taken));
+        assert_eq!(capture_times.get(OsStr::new("0.NEF")), Some(&None));
+        assert!(session.take(Path::new("a")).is_some());
+    }
+
+    #[test]
+    fn knows_no_capture_times_of_a_folder_it_does_not_keep() {
+        let session = SessionReadings::default();
+
+        assert!(session.capture_times_of(Path::new("a")).is_empty());
     }
 
     #[test]

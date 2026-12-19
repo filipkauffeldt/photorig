@@ -1,13 +1,15 @@
 use std::cmp::Ordering;
+use std::path::Path;
+use std::sync::Arc;
 
 use photorig_core::path::display_path;
 use rune::Tx;
 
-use super::super::{Overlay, SettingsTab, State};
+use super::super::{Folder, Overlay, Photos, SettingsTab, State};
 use super::list::{ALL_FOLDERS, names_of};
 use super::{FolderList, FolderRow};
-use crate::folder_identity::ViewedFolders;
-use crate::loader::{CoverRequest, CoverTiles};
+use crate::folder_identity::{ViewedFolders, same_folder};
+use crate::loader::{CoverRequest, CoverTiles, KnownCaptureTimes};
 use crate::settings::SortOrder;
 
 const FEWEST_FOLDERS_TO_SWITCH_BETWEEN: usize = 2;
@@ -93,20 +95,35 @@ impl FolderList {
         self.switcher.selected = selected;
     }
 
-    fn cover_cards(&mut self, cards: &mut [SwitcherCard], decode_inline: bool) {
+    fn cover_cards(
+        &mut self,
+        cards: &mut [SwitcherCard],
+        decode_inline: bool,
+        open_folder_capture_times: impl Fn(&Path) -> Option<KnownCaptureTimes>,
+    ) {
         let (positions, requests): (Vec<usize>, Vec<CoverRequest>) = (cards.iter())
             .enumerate()
             .filter_map(|(position, card)| Some((position, card.cover.clone()?)))
             .unzip();
-        let tiles = self.covers.tiles_for(&requests, decode_inline);
+        let session = &self.session_readings;
+        let capture_times_read_so_far = |folder: &Path| {
+            open_folder_capture_times(folder).unwrap_or_else(|| session.capture_times_of(folder))
+        };
+        let tiles = self
+            .covers
+            .tiles_for(&requests, decode_inline, capture_times_read_so_far);
         for (position, tiles) in positions.into_iter().zip(tiles) {
             cards[position].tiles = Some(tiles);
         }
     }
 
-    fn refresh_covers_of_remaining_switcher_cards(&mut self, decode_inline: bool) {
+    fn refresh_covers_of_remaining_switcher_cards(
+        &mut self,
+        decode_inline: bool,
+        open_folder_capture_times: impl Fn(&Path) -> Option<KnownCaptureTimes>,
+    ) {
         let mut cards = std::mem::take(&mut self.switcher.cards);
-        self.cover_cards(&mut cards, decode_inline);
+        self.cover_cards(&mut cards, decode_inline, open_folder_capture_times);
         self.switcher.cards = cards;
     }
 }
@@ -152,8 +169,11 @@ impl State {
 
     fn covered_switcher_cards(&mut self, views: Vec<ViewedFolders>) -> Vec<SwitcherCard> {
         let mut cards = self.cards_for_views(views);
+        let (folder, photos) = (&self.folder, &self.photos);
         self.folder_list
-            .cover_cards(&mut cards, self.loader.decodes_inline());
+            .cover_cards(&mut cards, self.loader.decodes_inline(), |covered| {
+                capture_times_read_in_the_open_folder(folder, photos, covered)
+            });
         cards
     }
 
@@ -175,9 +195,13 @@ impl State {
         self.save_settings();
         match self.folder_list.switcher_cards().is_empty() {
             true => self.close_overlay(),
-            false => self
-                .folder_list
-                .refresh_covers_of_remaining_switcher_cards(self.loader.decodes_inline()),
+            false => {
+                let (folder, photos) = (&self.folder, &self.photos);
+                self.folder_list.refresh_covers_of_remaining_switcher_cards(
+                    self.loader.decodes_inline(),
+                    |covered| capture_times_read_in_the_open_folder(folder, photos, covered),
+                );
+            }
         }
     }
 
@@ -238,6 +262,26 @@ impl State {
     }
 }
 
+fn capture_times_read_in_the_open_folder(
+    open_folder: &Folder,
+    photos: &Photos,
+    covered: &Path,
+) -> Option<KnownCaptureTimes> {
+    if !open_folder.holds(covered) || !photos.has_read_every_capture_fact() {
+        return None;
+    }
+    let capture_times = (photos.records().iter())
+        .filter(|record| {
+            record
+                .path
+                .parent()
+                .is_some_and(|folder| same_folder(folder, covered))
+        })
+        .filter_map(|record| Some((record.path.file_name()?.to_owned(), record.capture_time)))
+        .collect();
+    Some(Arc::new(capture_times))
+}
+
 fn selection_after_taking(selected: usize, taken: usize, cards_left: usize) -> usize {
     match selected.cmp(&taken) {
         Ordering::Less => selected,
@@ -271,4 +315,58 @@ fn cover_request_of(rows: &[FolderRow], sort: SortOrder) -> Option<CoverRequest>
         photo_count: first.photo_count.unwrap_or_default(),
         sort,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+    use crate::facts::tests::jpeg_taken_with;
+    use crate::state::reading_without_blocking_tests::state_over;
+
+    fn folder_of_one_photo() -> tempfile::TempDir {
+        let folder = tempfile::tempdir().unwrap();
+        let jpeg = jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:05", 1);
+        std::fs::write(folder.path().join("a.jpg"), jpeg).unwrap();
+        folder
+    }
+
+    #[test]
+    fn the_open_folder_hands_over_the_capture_times_it_has_read() {
+        let folder = folder_of_one_photo();
+        let mut state = state_over(folder.path(), true);
+        state.apply_loader_events(&mut Tx::default());
+
+        let known =
+            capture_times_read_in_the_open_folder(&state.folder, &state.photos, folder.path())
+                .expect("the open folder was read");
+
+        assert_eq!(known.len(), 1);
+        assert!(known.get(OsStr::new("a.jpg")).is_some_and(Option::is_some));
+    }
+
+    #[test]
+    fn another_folder_hands_over_nothing() {
+        let folder = folder_of_one_photo();
+        let other = folder_of_one_photo();
+        let state = state_over(folder.path(), true);
+
+        let known =
+            capture_times_read_in_the_open_folder(&state.folder, &state.photos, other.path());
+
+        assert!(known.is_none());
+    }
+
+    #[test]
+    fn the_open_folder_hands_over_nothing_while_its_capture_times_are_still_being_read() {
+        let folder = folder_of_one_photo();
+        let mut state = state_over(folder.path(), true);
+        state.photos.stage_awaited_readings(1, true);
+
+        let known =
+            capture_times_read_in_the_open_folder(&state.folder, &state.photos, folder.path());
+
+        assert!(known.is_none());
+    }
 }
