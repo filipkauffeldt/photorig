@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use rune::Pixels;
 
 use super::thumbnails::BASE_THUMBNAIL_EDGE;
-use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
 use crate::facts::read_capture_facts;
 use crate::library::{self, Item};
@@ -100,8 +99,8 @@ fn first_photos_in_sort_order(folder: &Path, sort: SortOrder) -> Result<Vec<Item
 }
 
 fn decode_tile(photo: &Item, tile: &Pixels) {
-    match photo.thumbnail(BASE_THUMBNAIL_EDGE) {
-        Ok(image) => DisplayColors::of(photo).show(tile, image),
+    match photo.thumbnail_with_colors(BASE_THUMBNAIL_EDGE) {
+        Ok((image, colors)) => colors.show(tile, image),
         Err(error) => eprintln!("thumbnail {}: {}", photo.name(), describe(&error)),
     }
 }

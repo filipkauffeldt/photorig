@@ -8,7 +8,7 @@ use photorig_preview::{RgbaImage, decode_jpeg, orient};
 use rune::Pixels;
 
 use super::previews::IngestPreview;
-use super::{Loader, LoaderEvent, Shared, lock};
+use super::{Loader, Shared, lock};
 use crate::display_color::DisplayColors;
 use crate::error::describe;
 
@@ -116,17 +116,21 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
     let from_ingest = lock(&shared.previews)
         .get(index)
         .and_then(|preview| decode_ingest_preview(&preview, job.edge));
-    match from_ingest.map_or_else(|| item.thumbnail(job.edge), Ok) {
-        Ok(image) => {
+    let decoded = match from_ingest {
+        Some(image) => Ok((image, DisplayColors::of(&item))),
+        None => item.thumbnail_with_colors(job.edge),
+    };
+    match decoded {
+        Ok((image, colors)) => {
             let microseconds = started.elapsed().as_micros() as u64;
             shared
                 .decode_microseconds
                 .fetch_add(microseconds, Ordering::Relaxed);
             shared.decoded.fetch_add(1, Ordering::Relaxed);
             let aspect = image.width as f32 / image.height.max(1) as f32;
-            DisplayColors::of(&item).show(&job.texture, image);
+            colors.show(&job.texture, image);
             if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
-                shared.publish(LoaderEvent::PictureShapeChanged);
+                shared.publish_thumbnail_shape_changed_once_per_drain();
             }
         }
         Err(error) => {
@@ -236,11 +240,16 @@ impl ThumbnailCache {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
     use photorig_core::Orientation;
 
     use super::*;
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
+    use crate::facts::tests::jpeg_taken_with;
     use crate::library::Item;
+    use crate::loader::LoaderEvent;
     use crate::loader::tests::{synthetic_items, wait_until};
 
     #[test]
@@ -296,6 +305,70 @@ mod tests {
         let texture = cache.texture_at(0, BASE_THUMBNAIL_EDGE, &loader);
 
         assert_eq!(texture.size(), (213, 320));
+    }
+
+    fn portrait_photos_in(folder: &Path, count: usize) -> Arc<[Item]> {
+        (0..count)
+            .map(|number| {
+                let path = folder.join(format!("portrait{number}.jpg"));
+                std::fs::write(
+                    &path,
+                    jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:00", 6),
+                )
+                .unwrap();
+                Item::File {
+                    path,
+                    companion: None,
+                    voice_memo: None,
+                }
+            })
+            .collect()
+    }
+
+    fn shape_events(loader: &Loader) -> usize {
+        (loader.take_events().iter())
+            .filter(|event| matches!(event, LoaderEvent::PictureShapeChanged))
+            .count()
+    }
+
+    #[test]
+    fn thumbnails_finishing_before_the_events_are_taken_announce_a_new_shape_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let loader = Loader::new(portrait_photos_in(folder.path(), 5), true);
+        let cache = ThumbnailCache::default();
+        loader.take_events();
+
+        for index in 0..5 {
+            cache.texture_at(index, BASE_THUMBNAIL_EDGE, &loader);
+        }
+
+        assert_eq!(shape_events(&loader), 1);
+    }
+
+    #[test]
+    fn a_thumbnail_finishing_after_the_events_were_taken_announces_its_shape_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let loader = Loader::new(portrait_photos_in(folder.path(), 2), true);
+        let cache = ThumbnailCache::default();
+        cache.texture_at(0, BASE_THUMBNAIL_EDGE, &loader);
+        assert_eq!(shape_events(&loader), 1);
+
+        cache.texture_at(1, BASE_THUMBNAIL_EDGE, &loader);
+
+        assert_eq!(shape_events(&loader), 1);
+    }
+
+    #[test]
+    fn thumbnails_in_the_usual_shape_announce_nothing() {
+        let loader = Loader::new(synthetic_items(3), true);
+        let cache = ThumbnailCache::default();
+        loader.take_events();
+
+        for index in 0..3 {
+            cache.texture_at(index, BASE_THUMBNAIL_EDGE, &loader);
+        }
+
+        assert_eq!(shape_events(&loader), 0);
     }
 
     #[test]

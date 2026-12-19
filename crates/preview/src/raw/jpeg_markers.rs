@@ -6,7 +6,10 @@ const MARKER_PREFIX: u8 = 0xFF;
 const END_OF_IMAGE: u8 = 0xD9;
 const START_OF_SCAN: u8 = 0xDA;
 const APP1: u8 = 0xE1;
+const APP2: u8 = 0xE2;
 const EXIF_SIGNATURE: &[u8; 6] = b"Exif\0\0";
+// CIPA DC-007 §5.2.1: the MP Extensions APP2 segment starts with this identifier, then a TIFF header.
+const MPF_SIGNATURE: &[u8; 4] = b"MPF\0";
 // ITU-T T.81 Annex B: a segment length counts itself; SOF0–2 carry precision, height, width.
 const SEGMENT_HEADER_BYTES: u64 = 4;
 const MARKER_BYTES: u64 = 2;
@@ -48,22 +51,49 @@ pub(super) fn open_exif_in_jpeg(
     jpeg_start: u64,
     byte_length: u64,
 ) -> Result<Option<TiffHeader>> {
+    open_tiff_after_signature(source, jpeg_start, byte_length, APP1, EXIF_SIGNATURE)
+}
+
+pub(super) fn open_mpf_in_jpeg(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+) -> Result<Option<TiffHeader>> {
+    open_tiff_after_signature(source, jpeg_start, byte_length, APP2, MPF_SIGNATURE)
+}
+
+fn open_tiff_after_signature<const SIGNATURE_BYTES: usize>(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+    app_marker: u8,
+    signature: &[u8; SIGNATURE_BYTES],
+) -> Result<Option<TiffHeader>> {
     let mut search_start = first_segment_after_start_of_image(source, jpeg_start)?;
     let jpeg_end = jpeg_start + byte_length;
-    while let Some(app1) = find_segment(source, search_start, jpeg_end, |marker| marker == APP1)? {
-        if holds_exif(source, &app1)? {
-            let tiff_start = app1.payload_start() + EXIF_SIGNATURE.len() as u64;
+    while let Some(segment) = find_segment(source, search_start, jpeg_end, |marker| {
+        marker == app_marker
+    })? {
+        if starts_with_signature(source, &segment, signature)? {
+            let tiff_start = segment.payload_start() + SIGNATURE_BYTES as u64;
             return Tiff::open(source, tiff_start).map(Some);
         }
-        search_start = app1.end();
+        search_start = segment.end();
     }
     Ok(None)
 }
 
-fn holds_exif(source: &mut impl Source, app1: &Segment) -> Result<bool> {
-    let mut signature = [0; EXIF_SIGNATURE.len()];
-    source.read_at(app1.payload_start(), &mut signature)?;
-    Ok(&signature == EXIF_SIGNATURE)
+fn starts_with_signature<const SIGNATURE_BYTES: usize>(
+    source: &mut impl Source,
+    segment: &Segment,
+    signature: &[u8; SIGNATURE_BYTES],
+) -> Result<bool> {
+    if segment.end().saturating_sub(segment.payload_start()) < SIGNATURE_BYTES as u64 {
+        return Ok(false);
+    }
+    let mut found = [0; SIGNATURE_BYTES];
+    source.read_at(segment.payload_start(), &mut found)?;
+    Ok(&found == signature)
 }
 
 fn find_segment(

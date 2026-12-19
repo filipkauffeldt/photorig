@@ -7,8 +7,10 @@ use photorig_preview::{
     Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient,
 };
 
+use crate::display_color::DisplayColors;
 use crate::error::AppError;
 use crate::facts::{is_jpeg, jpeg_exif};
+use crate::jpeg_thumbnail::decode_jpeg_thumbnail;
 use crate::synthetic;
 
 const PREVIEW_EDGE: u32 = 1600;
@@ -60,10 +62,22 @@ impl Item {
                 longest_edge,
                 longest_edge * 2 / 3,
             )),
-            Item::File { path, .. } if is_jpeg(path) => decode_jpeg_file(path, Some(longest_edge)),
+            Item::File { path, .. } if is_jpeg(path) => {
+                decode_jpeg_thumbnail(path, longest_edge).map(|(image, _)| image)
+            }
             Item::File { path, .. } => RawFile::open(path)
                 .and_then(|mut file| file.render(longest_edge))
                 .map_err(|source| preview_error(path, source)),
+        }
+    }
+
+    pub(crate) fn thumbnail_with_colors(
+        &self,
+        longest_edge: u32,
+    ) -> Result<(RgbaImage, DisplayColors), AppError> {
+        match self {
+            Item::File { path, .. } if is_jpeg(path) => decode_jpeg_thumbnail(path, longest_edge),
+            _ => Ok((self.thumbnail(longest_edge)?, DisplayColors::of(self))),
         }
     }
 
@@ -80,7 +94,7 @@ impl Item {
     pub(crate) fn full(&self) -> Result<RgbaImage, AppError> {
         match self {
             Item::Synthetic(index) => Ok(synthetic_photo(*index, synthetic::FULL_EDGES)),
-            Item::File { path, .. } if is_jpeg(path) => decode_jpeg_file(path, None),
+            Item::File { path, .. } if is_jpeg(path) => decode_full_jpeg_file(path),
             Item::File { path, .. } => {
                 read_full_preview(path).map_err(|source| preview_error(path, source))
             }
@@ -230,20 +244,20 @@ fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
     items
 }
 
-fn preview_error(path: &Path, source: photorig_preview::Error) -> AppError {
+pub(crate) fn preview_error(path: &Path, source: photorig_preview::Error) -> AppError {
     AppError::Preview {
         path: path.to_owned(),
         source,
     }
 }
 
-fn decode_jpeg_file(path: &Path, longest_edge: Option<u32>) -> Result<RgbaImage, AppError> {
+fn decode_full_jpeg_file(path: &Path) -> Result<RgbaImage, AppError> {
     let bytes = std::fs::read(path).map_err(|source| AppError::ReadFile {
         path: path.to_owned(),
         source,
     })?;
     let orientation = jpeg_exif(&bytes).map_or(Orientation::Normal, |info| info.orientation);
-    let stored = decode_jpeg(&bytes, longest_edge).map_err(|source| preview_error(path, source))?;
+    let stored = decode_jpeg(&bytes, None).map_err(|source| preview_error(path, source))?;
     Ok(orient(stored, orientation))
 }
 
