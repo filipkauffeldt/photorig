@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation};
-use photorig_meta::{expand_variables, read_photo_metadata};
+use photorig_meta::{CodeReplacementSet, Crop, expand_variables, read_photo_metadata};
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
@@ -16,8 +16,8 @@ use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
 use crate::send::{
-    PlannedFile, discard_prepared_file, embed_in_upright_jpeg, prepare_file, read_source_facts,
-    save_copy,
+    PlannedFile, SendOptions, SendRequest, copy_folder_for, discard_prepared_file,
+    embed_in_upright_jpeg, plan_files, prepare_file, read_source_facts, save_copy,
 };
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
@@ -60,6 +60,7 @@ impl NoticeSink {
 
 pub(crate) enum WorkNotice {
     Queue(UploadEvent),
+    Planned(Box<PlannedPhoto>),
     Prepared(Box<PreparedUpload>),
     PrepareFailed {
         photo: PathBuf,
@@ -121,9 +122,49 @@ pub(crate) struct PrepareUpload {
     pub(crate) job: JobId,
 }
 
-pub(crate) struct PrepareWork {
+pub(crate) struct PhotoToPlan {
+    pub(crate) record: ImageRecord,
+    pub(crate) fields_in_memory: Option<MetadataFields>,
+    pub(crate) orientation: Orientation,
+    pub(crate) crop: Option<Crop>,
+    pub(crate) options: Arc<SendOptions>,
+    pub(crate) sequence: u32,
+    pub(crate) include_sidecar: bool,
+    pub(crate) codes: Arc<CodeReplacementSet>,
+    pub(crate) target: UploadTarget,
+}
+
+pub(crate) struct PlannedPhoto {
+    pub(crate) placeholder: JobId,
+    pub(crate) photo: PathBuf,
+    pub(crate) files: Vec<PlannedFile>,
+    pub(crate) target: UploadTarget,
+    pub(crate) copy_folder: Option<PathBuf>,
+}
+
+pub(crate) struct PlanPhoto {
+    pub(crate) photo: PhotoToPlan,
+    pub(crate) placeholder: JobId,
+    pub(crate) cancel: CancelFlag,
+}
+
+pub(crate) struct PrepareFile {
     pub(crate) request: PrepareUpload,
     pub(crate) cancel: CancelFlag,
+}
+
+pub(crate) enum PrepareWork {
+    PlanPhoto(Box<PlanPhoto>),
+    PrepareFile(Box<PrepareFile>),
+}
+
+impl PrepareWork {
+    pub(crate) fn cancel(&self) -> &CancelFlag {
+        match self {
+            Self::PlanPhoto(plan) => &plan.cancel,
+            Self::PrepareFile(file) => &file.cancel,
+        }
+    }
 }
 
 pub(crate) struct ExportEntry {
@@ -158,17 +199,57 @@ pub(crate) fn start_prepare_worker(
 
 fn prepare_each(works: Receiver<PrepareWork>, sink: NoticeSink) {
     for work in works {
-        if let Some(notice) = prepare_unless_cancelled(work) {
+        if let Some(notice) = run_prepare_work(work) {
             sink.deliver(notice);
         }
     }
 }
 
-fn prepare_unless_cancelled(work: PrepareWork) -> Option<WorkNotice> {
-    let PrepareWork { request, cancel } = work;
-    if cancel.is_cancelled() {
+pub(crate) fn run_prepare_work(work: PrepareWork) -> Option<WorkNotice> {
+    if work.cancel().is_cancelled() {
         return None;
     }
+    match work {
+        PrepareWork::PlanPhoto(plan) => Some(plan_photo(*plan)),
+        PrepareWork::PrepareFile(file) => prepare_one_file(*file),
+    }
+}
+
+fn plan_photo(plan: PlanPhoto) -> WorkNotice {
+    let PlanPhoto {
+        photo, placeholder, ..
+    } = plan;
+    let fields_on_disk;
+    let fields = match &photo.fields_in_memory {
+        Some(fields) => fields,
+        None => {
+            fields_on_disk = fields_of(&photo.record.path);
+            &fields_on_disk
+        }
+    };
+    let request = SendRequest {
+        record: &photo.record,
+        fields,
+        orientation: photo.orientation,
+        crop: photo.crop,
+        options: &photo.options,
+        sequence: photo.sequence,
+        include_sidecar: photo.include_sidecar,
+        codes: &photo.codes,
+    };
+    let files = plan_files(&request);
+    let copy_folder = copy_folder_for(&photo.options, &photo.record.path);
+    WorkNotice::Planned(Box::new(PlannedPhoto {
+        placeholder,
+        photo: photo.record.path,
+        files,
+        target: photo.target,
+        copy_folder,
+    }))
+}
+
+fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
+    let PrepareFile { request, cancel } = file;
     match prepare_file(&request.planned) {
         Ok(prepared) if cancel.is_cancelled() => {
             discard_prepared_file(&prepared);
@@ -457,6 +538,111 @@ mod tests {
             ExportOutcome::Completed { file_count } => file_count,
             ExportOutcome::Cancelled { .. } => panic!("nothing cancels this export"),
         }
+    }
+
+    fn a_target() -> UploadTarget {
+        UploadTarget {
+            destination: ResolvedDestination {
+                protocol: photorig_transfer::Protocol::Ftp,
+                host: "127.0.0.1".into(),
+                port: 1,
+                username: "photographer".into(),
+                remote_directory: String::new(),
+                passive_mode: true,
+                credential: photorig_transfer::Credential::Password("secret".into()),
+                pinned_certificate: None,
+            },
+            destination_name: "agency".into(),
+            if_exists: IfExists::default(),
+            log_folder: None,
+        }
+    }
+
+    fn headline_fields(headline: &str) -> MetadataFields {
+        MetadataFields {
+            headline: Some(headline.to_owned()),
+            ..MetadataFields::default()
+        }
+    }
+
+    fn plan_work_renamed_by_headline(
+        source: &Path,
+        fields_in_memory: Option<MetadataFields>,
+        cancel: &CancelFlag,
+    ) -> PrepareWork {
+        let mut record = crate::state::tests::record_named("a");
+        record.path = source.to_owned();
+        let options = SendOptions {
+            rename_template: "{headline}".into(),
+            ..SendOptions::default()
+        };
+        PrepareWork::PlanPhoto(Box::new(PlanPhoto {
+            photo: PhotoToPlan {
+                record,
+                fields_in_memory,
+                orientation: Orientation::Normal,
+                crop: None,
+                options: Arc::new(options),
+                sequence: 1,
+                include_sidecar: false,
+                codes: Arc::new(CodeReplacementSet::empty(None)),
+                target: a_target(),
+            },
+            placeholder: JobId(1),
+            cancel: cancel.clone(),
+        }))
+    }
+
+    fn planned_names_of(notice: Option<WorkNotice>) -> Vec<String> {
+        let Some(WorkNotice::Planned(planned)) = notice else {
+            panic!("a planned photo");
+        };
+        (planned.files.into_iter())
+            .map(|file| file.remote_file_name)
+            .collect()
+    }
+
+    fn jpeg_with_a_stored_headline(folder: &Path) -> PathBuf {
+        let source = jpeg_source(folder, "a.jpg");
+        let stored = photorig_meta::PhotoMetadata {
+            fields: headline_fields("OnDisk"),
+            ..Default::default()
+        };
+        photorig_meta::write_photo_metadata(&source, &stored).unwrap();
+        source
+    }
+
+    #[test]
+    fn planning_names_a_photo_from_the_fields_in_memory_when_it_has_edits() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_with_a_stored_headline(folder.path());
+        let work = plan_work_renamed_by_headline(
+            &source,
+            Some(headline_fields("Edited")),
+            &CancelFlag::default(),
+        );
+
+        assert_eq!(planned_names_of(run_prepare_work(work)), ["Edited.jpg"]);
+    }
+
+    #[test]
+    fn planning_reads_the_stored_fields_of_a_photo_nobody_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_with_a_stored_headline(folder.path());
+        let work = plan_work_renamed_by_headline(&source, None, &CancelFlag::default());
+
+        assert_eq!(planned_names_of(run_prepare_work(work)), ["OnDisk.jpg"]);
+    }
+
+    #[test]
+    fn work_that_was_canceled_before_it_started_does_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_with_a_stored_headline(folder.path());
+        let cancel = CancelFlag::default();
+        cancel.cancel();
+        let work = plan_work_renamed_by_headline(&source, None, &cancel);
+
+        assert!(run_prepare_work(work).is_none());
     }
 
     #[test]

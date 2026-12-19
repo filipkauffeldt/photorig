@@ -52,7 +52,14 @@ pub(super) fn ftp_preset(
     }
 }
 
-fn job_names(app: &Harness) -> Vec<String> {
+fn job_names(app: &mut Harness) -> Vec<String> {
+    app.wait_until("the photos to be planned", |state| {
+        !state.uploads.is_planning()
+    });
+    listed_names(app)
+}
+
+fn listed_names(app: &Harness) -> Vec<String> {
     app.state()
         .uploads
         .jobs()
@@ -147,7 +154,7 @@ fn the_upload_dialog_enqueues_the_raw_and_its_sidecar_for_the_selection() {
 
     assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(
-        job_names(&app),
+        job_names(&mut app),
         [
             "a-final.NEF",
             "a-final.xmp",
@@ -190,7 +197,7 @@ fn choosing_the_jpeg_of_a_pair_sends_the_companion_without_a_sidecar() {
     });
     app.click("upload-send");
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(
         app.state()
             .uploads
@@ -433,7 +440,7 @@ fn tagging_a_photo_auto_sends_to_the_preset_that_asks_for_it() {
 
     app.type_text("t");
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(
         app.state()
             .uploads
@@ -444,7 +451,7 @@ fn tagging_a_photo_auto_sends_to_the_preset_that_asks_for_it() {
 
     app.type_text("t");
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
 }
 
 #[test]
@@ -631,7 +638,7 @@ fn sending_without_the_resize_switch_uploads_the_original_file_as_is() {
 
     app.command_key('u');
 
-    assert_eq!(job_names(&app), ["a.jpg", "b.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg", "b.jpg"]);
     assert!(
         app.state().settings.uploads.options["agency"]
             .resize_long_edge
@@ -746,7 +753,7 @@ fn the_photo_menu_sends_uploads_and_exports_through_the_same_actions() {
 
     open_photo_menu(&mut app);
     app.click("menu-send");
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(!overlay_is_open(&app));
 
     open_photo_menu(&mut app);
@@ -807,7 +814,7 @@ fn ctrl_u_sends_the_selection_to_the_default_preset_without_any_overlay() {
 
     assert!(!overlay_is_open(&app));
     assert!(!app.shows("upload-dialog"));
-    assert_eq!(job_names(&app), ["a.jpg", "b.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg", "b.jpg"]);
     assert!(
         app.state()
             .uploads
@@ -959,7 +966,7 @@ fn the_send_shortcut_sends_to_the_default_without_opening_the_job_list() {
 
     app.command_key('u');
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(!app.shows("uploads-panel"));
     assert!(!overlay_is_open(&app));
 }
@@ -1015,12 +1022,12 @@ fn ctrl_u_reuses_the_rename_and_resize_options_last_sent_from_the_dialog() {
     app.click("send-rename");
     app.type_text("{filenamebase}-final");
     app.click("upload-send");
-    assert_eq!(job_names(&app), ["a-final.jpg"]);
+    assert_eq!(job_names(&mut app), ["a-final.jpg"]);
 
     app.press(Key::Right);
     app.command_key('u');
 
-    assert_eq!(job_names(&app), ["a-final.jpg", "b-final.jpg"]);
+    assert_eq!(job_names(&mut app), ["a-final.jpg", "b-final.jpg"]);
 }
 
 #[test]
@@ -1179,7 +1186,7 @@ fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
     assert_eq!(saved.transmit, Transmit::SavedAsJpeg);
     assert!(app.saved_settings().contains("if_exists = \"skip\""));
     app.wait_until("both prepared", |state| state.uploads.jobs().len() == 2);
-    assert_eq!(job_names(&app), ["web-1.jpg", "web-2.jpg"]);
+    assert_eq!(job_names(&mut app), ["web-1.jpg", "web-2.jpg"]);
 }
 
 fn send_one_photo_with_a_copy(app: &mut Harness, address: std::net::SocketAddr) {
@@ -1271,14 +1278,21 @@ fn a_jpeg_to_render(photo: &Path, destination: &ResolvedDestination) -> QueuedUp
 fn send_both_photos_as_jpegs_while_preparation_waits(
     app: &mut Harness,
 ) -> std::sync::mpsc::Receiver<crate::upload::work::PrepareWork> {
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        ..SendOptions::default()
+    };
+    send_both_photos_while_preparation_waits(app, options)
+}
+
+fn send_both_photos_while_preparation_waits(
+    app: &mut Harness,
+    options: SendOptions,
+) -> std::sync::mpsc::Receiver<crate::upload::work::PrepareWork> {
     let mut held_back = None;
     app.runtime.update(|state, _| {
         held_back = Some(state.uploads.hold_back_preparation());
         state.select_several(vec![0, 1]);
-        let options = SendOptions {
-            transmit: Transmit::SavedAsJpeg,
-            ..SendOptions::default()
-        };
         let destination = password_destination("127.0.0.1:21".parse().unwrap());
         state.send_selection(destination, "agency", options, false);
     });
@@ -1312,11 +1326,48 @@ fn starting_an_upload_shows_a_preparing_job_per_file_and_marks_the_photos_as_sen
     assert!(app.shows_text("preparing"));
 }
 
+fn run_the_held_back_work(
+    app: &mut Harness,
+    held_back: &std::sync::mpsc::Receiver<crate::upload::work::PrepareWork>,
+) {
+    let works: Vec<_> = held_back.try_iter().collect();
+    app.runtime.update(|state, _| {
+        for work in works {
+            if let Some(notice) = crate::upload::work::run_prepare_work(work) {
+                state.uploads.sink().deliver(notice);
+            }
+        }
+    });
+    app.settle();
+}
+
 #[test]
-fn canceling_a_preparing_job_clears_the_mark_and_leaves_the_others_preparing() {
+fn canceling_a_job_before_its_photo_is_planned_removes_it_and_clears_the_mark() {
     let folder = two_photo_library();
     let mut app = open(&folder);
     let held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    let first_job = app.state().uploads.jobs()[0].job;
+    app.click("nav-uploads");
+
+    app.click(&format!("job{}-cancel", first_job.0));
+    run_the_held_back_work(&mut app, &held_back);
+    run_the_held_back_work(&mut app, &held_back);
+
+    assert_eq!(job_names(&mut app), ["b.jpg"]);
+    assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
+    assert_eq!(
+        app.state().uploads.mark_of(&photo_path(&app, 1)),
+        Some(UploadMark::Sending)
+    );
+    assert_eq!(app.state().uploads.staged_file_count(), 1);
+}
+
+#[test]
+fn canceling_a_file_that_is_being_prepared_stops_it_and_leaves_no_file_behind() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    run_the_held_back_work(&mut app, &held_back);
     let first_job = app.state().uploads.jobs()[0].job;
     app.click("nav-uploads");
 
@@ -1326,13 +1377,14 @@ fn canceling_a_preparing_job_clears_the_mark_and_leaves_the_others_preparing() {
     assert_eq!(jobs[0].phase, UploadPhase::Canceled);
     assert_eq!(jobs[1].phase, UploadPhase::Preparing);
     assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
-    assert_eq!(
-        app.state().uploads.mark_of(&photo_path(&app, 1)),
-        Some(UploadMark::Sending)
-    );
     assert!(app.shows(&format!("job{}-retry", first_job.0)));
-    assert!(held_back.recv().unwrap().cancel.is_cancelled());
-    assert!(!held_back.recv().unwrap().cancel.is_cancelled());
+    let mut works = held_back.try_iter();
+    let canceled = works.next().expect("the first file's work");
+    let waiting = works.next().expect("the second file's work");
+    assert!(works.next().is_none());
+    assert!(canceled.cancel().is_cancelled());
+    assert!(!waiting.cancel().is_cancelled());
+    assert!(crate::upload::work::run_prepare_work(canceled).is_none());
     assert_eq!(app.state().uploads.staged_file_count(), 0);
 }
 
@@ -1368,4 +1420,30 @@ fn closing_asks_first_while_uploads_are_preparing_and_stops_asking_when_they_are
     app.runtime
         .update(|state, _| response = Some(state.ask_before_closing()));
     assert_eq!(response, Some(rune::CloseResponse::Close));
+}
+
+#[test]
+fn a_rename_uses_the_fields_edited_in_memory_and_reads_the_others_only_when_planning() {
+    let folder = two_photo_library();
+    let stored = photorig_meta::PhotoMetadata {
+        fields: photorig_core::MetadataFields {
+            headline: Some("OnDisk".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    photorig_meta::write_photo_metadata(&folder.path().join("b.jpg"), &stored).unwrap();
+    let mut app = open(&folder);
+    super::metadata::set_headline_and_city(&mut app, 0, "Edited", "Leipzig");
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        rename_template: "{headline}".into(),
+        ..SendOptions::default()
+    };
+
+    let held_back = send_both_photos_while_preparation_waits(&mut app, options);
+
+    assert_eq!(listed_names(&app), ["a.jpg", "b.jpg"]);
+    run_the_held_back_work(&mut app, &held_back);
+    assert_eq!(listed_names(&app), ["Edited.jpg", "OnDisk.jpg"]);
 }
