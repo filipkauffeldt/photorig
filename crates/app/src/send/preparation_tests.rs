@@ -10,7 +10,7 @@ use photorig_meta::{
 
 use super::metadata::TemplateUse;
 use super::plan::{Content, PlannedFile};
-use super::prepare::{discard, prepare_file};
+use super::prepare::{discard_prepared_file, prepare_file};
 use super::render::RenderSpec;
 
 fn template_setting_the_creator(folder: &Path) -> TemplateUse {
@@ -80,7 +80,7 @@ fn the_template_is_applied_to_the_copy_and_the_original_stays_as_it_was() {
     );
     assert_eq!(std::fs::read(&original).unwrap(), original_bytes);
     assert_eq!(creator_of(&original), None);
-    discard(&prepared);
+    discard_prepared_file(&prepared);
     assert!(!prepared.local_path.exists());
 }
 
@@ -104,7 +104,7 @@ fn a_sent_copy_keeps_what_a_fill_empty_field_of_the_template_finds_filled() {
         creator_of(&prepared.local_path).as_deref(),
         Some("Alex Example")
     );
-    discard(&prepared);
+    discard_prepared_file(&prepared);
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn a_raw_keeps_its_own_sidecar_and_gets_a_templated_one_to_send() {
     assert_eq!(sent.fields.headline.as_deref(), Some("Final whistle"));
     assert_eq!(std::fs::read(&sidecar).unwrap(), sidecar_bytes);
     assert_eq!(std::fs::read(&raw).unwrap(), b"not really a raw file");
-    discard(&prepared);
+    discard_prepared_file(&prepared);
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn an_unmodified_original_is_sent_from_where_it_is() {
 
     assert_eq!(prepared.local_path, original);
     assert!(!prepared.is_temporary);
-    discard(&prepared);
+    discard_prepared_file(&prepared);
     assert!(original.exists());
 }
 
@@ -220,7 +220,7 @@ fn a_companion_rendered_as_jpeg_carries_the_metadata_edited_on_its_raw() {
     let sent = read_photo_metadata(&prepared.local_path).unwrap();
     assert_eq!(sent.fields.creator.as_deref(), Some("SIDECAR CREATOR"));
     assert_eq!(sent.rating, Rating(4));
-    discard(&prepared);
+    discard_prepared_file(&prepared);
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn a_template_reads_the_byline_from_the_raws_sidecar_when_rendering_the_companio
         sent.fields.headline.as_deref(),
         Some("Photo: SIDECAR CREATOR")
     );
-    discard(&prepared);
+    discard_prepared_file(&prepared);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_templated_copy_of_the_companion_carries_the_raws_edits_and_its_own_orientat
     assert_eq!(sent.fields.creator.as_deref(), Some("SIDECAR CREATOR"));
     assert_eq!(sent.rating, Rating(4));
     assert_eq!(sent.orientation, Some(Orientation::Rotate90));
-    discard(&prepared);
+    discard_prepared_file(&prepared);
 }
 
 #[test]
@@ -297,5 +297,5 @@ fn a_jpeg_without_a_raw_keeps_sending_the_metadata_embedded_in_it() {
         creator_of(&prepared.local_path).as_deref(),
         Some("Embedded Creator")
     );
-    discard(&prepared);
+    discard_prepared_file(&prepared);
 }

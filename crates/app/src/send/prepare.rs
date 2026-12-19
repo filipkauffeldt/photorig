@@ -14,8 +14,7 @@ pub(crate) struct PreparedFile {
     pub(crate) is_temporary: bool,
 }
 
-#[cfg(test)]
-pub(crate) fn discard(prepared: &PreparedFile) {
+pub(crate) fn discard_prepared_file(prepared: &PreparedFile) {
     if prepared.is_temporary {
         std::fs::remove_file(&prepared.local_path).ok();
     }

@@ -181,7 +181,9 @@ pub(crate) use update_status::{
     UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
 };
 pub(crate) use updates::Updates;
-pub(crate) use uploads::{QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads};
+pub(crate) use uploads::{
+    CanceledPreparation, QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads,
+};
 pub(crate) use voice_memo::voice_memo_of_focused_photo;
 
 pub(crate) use marking::{AutoAdvance, Mark};

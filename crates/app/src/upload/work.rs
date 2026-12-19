@@ -1,12 +1,14 @@
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation};
-use photorig_meta::{expand_variables, read_photo_metadata};
+use photorig_meta::{CodeReplacementSet, Crop, expand_variables, read_photo_metadata};
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
@@ -14,11 +16,32 @@ use rune::Waker;
 use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
-use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, read_source_facts, save_copy};
+use crate::send::{
+    PlannedFile, SendOptions, SendRequest, copy_folder_for, discard_prepared_file,
+    embed_in_upright_jpeg, plan_files, prepare_file, read_source_facts, save_copy,
+};
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
+const WORKERS_STOPPED: &str = "the preparation workers stopped";
+const FEWEST_PREPARE_WORKERS: usize = 2;
+// each worker holds a decoded photo while it renders, so more workers would spike memory
+const MOST_PREPARE_WORKERS: usize = 4;
+
+#[derive(Clone, Default)]
+pub(crate) struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct NoticeSink {
     notices: Arc<Mutex<Vec<WorkNotice>>>,
@@ -42,13 +65,14 @@ impl NoticeSink {
 
 pub(crate) enum WorkNotice {
     Queue(UploadEvent),
+    Planned(Box<PlannedPhoto>),
     Prepared(Box<PreparedUpload>),
     PrepareFailed {
         photo: PathBuf,
         file_name: String,
         reason: String,
         target: UploadTarget,
-        reuse: Option<JobId>,
+        job: JobId,
     },
     ConnectionTested {
         preset: String,
@@ -84,7 +108,15 @@ pub(crate) struct PreparedUpload {
     pub(crate) local_path: PathBuf,
     pub(crate) is_temporary: bool,
     pub(crate) copy_folder: Option<PathBuf>,
-    pub(crate) reuse: Option<JobId>,
+    pub(crate) job: JobId,
+}
+
+impl PreparedUpload {
+    pub(crate) fn discard_temporary_file(&self) {
+        if self.is_temporary {
+            std::fs::remove_file(&self.local_path).ok();
+        }
+    }
 }
 
 pub(crate) struct PrepareUpload {
@@ -92,7 +124,52 @@ pub(crate) struct PrepareUpload {
     pub(crate) planned: PlannedFile,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) target: UploadTarget,
-    pub(crate) reuse: Option<JobId>,
+    pub(crate) job: JobId,
+}
+
+pub(crate) struct PhotoToPlan {
+    pub(crate) record: ImageRecord,
+    pub(crate) fields_in_memory: Option<MetadataFields>,
+    pub(crate) orientation: Orientation,
+    pub(crate) crop: Option<Crop>,
+    pub(crate) options: Arc<SendOptions>,
+    pub(crate) sequence: u32,
+    pub(crate) include_sidecar: bool,
+    pub(crate) codes: Arc<CodeReplacementSet>,
+    pub(crate) target: UploadTarget,
+}
+
+pub(crate) struct PlannedPhoto {
+    pub(crate) placeholder: JobId,
+    pub(crate) photo: PathBuf,
+    pub(crate) files: Vec<PlannedFile>,
+    pub(crate) target: UploadTarget,
+    pub(crate) copy_folder: Option<PathBuf>,
+}
+
+pub(crate) struct PlanPhoto {
+    pub(crate) photo: PhotoToPlan,
+    pub(crate) placeholder: JobId,
+    pub(crate) cancel: CancelFlag,
+}
+
+pub(crate) struct PrepareFile {
+    pub(crate) request: PrepareUpload,
+    pub(crate) cancel: CancelFlag,
+}
+
+pub(crate) enum PrepareWork {
+    PlanPhoto(Box<PlanPhoto>),
+    PrepareFile(Box<PrepareFile>),
+}
+
+impl PrepareWork {
+    pub(crate) fn cancel(&self) -> &CancelFlag {
+        match self {
+            Self::PlanPhoto(plan) => &plan.cancel,
+            Self::PrepareFile(file) => &file.cancel,
+        }
+    }
 }
 
 pub(crate) struct ExportEntry {
@@ -114,37 +191,161 @@ pub(crate) fn relay_queue_events(events: Receiver<UploadEvent>, sink: NoticeSink
     }
 }
 
-pub(crate) fn start_prepare_worker(
-    sink: NoticeSink,
-) -> Option<(Sender<PrepareUpload>, JoinHandle<()>)> {
-    let (requests, received) = mpsc::channel();
-    let worker = std::thread::Builder::new()
-        .name("upload-prepare".into())
-        .spawn(move || prepare_each(received, sink))
-        .ok()?;
-    Some((requests, worker))
+pub(crate) fn prepare_worker_limit() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    cores.clamp(FEWEST_PREPARE_WORKERS, MOST_PREPARE_WORKERS)
 }
 
-fn prepare_each(requests: Receiver<PrepareUpload>, sink: NoticeSink) {
-    for request in requests {
-        match prepare_file(&request.planned) {
-            Ok(prepared) => sink.deliver(WorkNotice::Prepared(Box::new(PreparedUpload {
-                photo: request.photo,
-                target: request.target,
-                planned: request.planned,
-                local_path: prepared.local_path,
-                is_temporary: prepared.is_temporary,
-                copy_folder: request.copy_folder,
-                reuse: request.reuse,
-            }))),
-            Err(failure) => sink.deliver(WorkNotice::PrepareFailed {
-                photo: request.photo,
-                file_name: request.planned.remote_file_name,
-                reason: failure.to_string(),
-                target: request.target,
-                reuse: request.reuse,
-            }),
+pub(crate) struct PreparePool {
+    requests: Option<Sender<PrepareWork>>,
+    received: Arc<Mutex<Receiver<PrepareWork>>>,
+    workers: Vec<JoinHandle<()>>,
+    worker_limit: usize,
+}
+
+impl PreparePool {
+    pub(crate) fn new(worker_limit: usize) -> Self {
+        let (requests, received) = mpsc::channel();
+        Self {
+            requests: Some(requests),
+            received: Arc::new(Mutex::new(received)),
+            workers: Vec::new(),
+            worker_limit,
         }
+    }
+
+    pub(crate) fn submit(&mut self, work: PrepareWork, sink: &NoticeSink) -> Result<(), String> {
+        if self.requests.is_none() {
+            return Err(WORKERS_STOPPED.to_owned());
+        }
+        self.start_another_worker_if_below_the_limit(sink)?;
+        let sent = self.requests.as_ref().map(|requests| requests.send(work));
+        sent.and_then(Result::ok).ok_or(WORKERS_STOPPED.to_owned())
+    }
+
+    fn start_another_worker_if_below_the_limit(&mut self, sink: &NoticeSink) -> Result<(), String> {
+        if self.workers.len() >= self.worker_limit {
+            return Ok(());
+        }
+        let received = self.received.clone();
+        let sink = sink.clone();
+        let started = std::thread::Builder::new()
+            .name("upload-prepare".into())
+            .spawn(move || prepare_until_stopped(&received, &sink));
+        match started {
+            Ok(worker) => self.workers.push(worker),
+            Err(failure) if self.workers.is_empty() => {
+                return Err(format!("cannot start the preparation worker: {failure}"));
+            }
+            Err(_) => {}
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop_and_wait(&mut self) {
+        self.requests = None;
+        for worker in self.workers.drain(..) {
+            worker.join().ok();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_back_work(&mut self) {
+        self.worker_limit = 0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_held_back_work(&self) -> Vec<PrepareWork> {
+        match self.received.lock() {
+            Ok(received) => received.try_iter().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+}
+
+fn prepare_until_stopped(received: &Mutex<Receiver<PrepareWork>>, sink: &NoticeSink) {
+    while let Some(work) = next_work(received) {
+        if let Some(notice) = run_prepare_work(work) {
+            sink.deliver(notice);
+        }
+    }
+}
+
+fn next_work(received: &Mutex<Receiver<PrepareWork>>) -> Option<PrepareWork> {
+    received.lock().ok()?.recv().ok()
+}
+
+pub(crate) fn run_prepare_work(work: PrepareWork) -> Option<WorkNotice> {
+    if work.cancel().is_cancelled() {
+        return None;
+    }
+    match work {
+        PrepareWork::PlanPhoto(plan) => Some(plan_photo(*plan)),
+        PrepareWork::PrepareFile(file) => prepare_one_file(*file),
+    }
+}
+
+fn plan_photo(plan: PlanPhoto) -> WorkNotice {
+    let PlanPhoto {
+        photo, placeholder, ..
+    } = plan;
+    let fields_on_disk;
+    let fields = match &photo.fields_in_memory {
+        Some(fields) => fields,
+        None => {
+            fields_on_disk = fields_of(&photo.record.path);
+            &fields_on_disk
+        }
+    };
+    let request = SendRequest {
+        record: &photo.record,
+        fields,
+        orientation: photo.orientation,
+        crop: photo.crop,
+        options: &photo.options,
+        sequence: photo.sequence,
+        include_sidecar: photo.include_sidecar,
+        codes: &photo.codes,
+    };
+    let files = plan_files(&request);
+    let copy_folder = copy_folder_for(&photo.options, &photo.record.path);
+    WorkNotice::Planned(Box::new(PlannedPhoto {
+        placeholder,
+        photo: photo.record.path,
+        files,
+        target: photo.target,
+        copy_folder,
+    }))
+}
+
+fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
+    let PrepareFile { request, cancel } = file;
+    match prepare_file(&request.planned) {
+        Ok(prepared) if cancel.is_cancelled() => {
+            discard_prepared_file(&prepared);
+            None
+        }
+        Ok(prepared) => Some(WorkNotice::Prepared(Box::new(PreparedUpload {
+            photo: request.photo,
+            target: request.target,
+            planned: request.planned,
+            local_path: prepared.local_path,
+            is_temporary: prepared.is_temporary,
+            copy_folder: request.copy_folder,
+            job: request.job,
+        }))),
+        Err(failure) => Some(WorkNotice::PrepareFailed {
+            photo: request.photo,
+            file_name: request.planned.remote_file_name,
+            reason: failure.to_string(),
+            target: request.target,
+            job: request.job,
+        }),
     }
 }
 
@@ -412,6 +613,222 @@ mod tests {
             ExportOutcome::Completed { file_count } => file_count,
             ExportOutcome::Cancelled { .. } => panic!("nothing cancels this export"),
         }
+    }
+
+    fn a_target() -> UploadTarget {
+        UploadTarget {
+            destination: ResolvedDestination {
+                protocol: photorig_transfer::Protocol::Ftp,
+                host: "127.0.0.1".into(),
+                port: 1,
+                username: "photographer".into(),
+                remote_directory: String::new(),
+                passive_mode: true,
+                credential: photorig_transfer::Credential::Password("secret".into()),
+                pinned_certificate: None,
+            },
+            destination_name: "agency".into(),
+            if_exists: IfExists::default(),
+            log_folder: None,
+        }
+    }
+
+    fn headline_fields(headline: &str) -> MetadataFields {
+        MetadataFields {
+            headline: Some(headline.to_owned()),
+            ..MetadataFields::default()
+        }
+    }
+
+    fn plan_work_renamed_by_headline(
+        source: &Path,
+        fields_in_memory: Option<MetadataFields>,
+        cancel: &CancelFlag,
+    ) -> PrepareWork {
+        let mut record = crate::state::tests::record_named("a");
+        record.path = source.to_owned();
+        let options = SendOptions {
+            rename_template: "{headline}".into(),
+            ..SendOptions::default()
+        };
+        PrepareWork::PlanPhoto(Box::new(PlanPhoto {
+            photo: PhotoToPlan {
+                record,
+                fields_in_memory,
+                orientation: Orientation::Normal,
+                crop: None,
+                options: Arc::new(options),
+                sequence: 1,
+                include_sidecar: false,
+                codes: Arc::new(CodeReplacementSet::empty(None)),
+                target: a_target(),
+            },
+            placeholder: JobId(1),
+            cancel: cancel.clone(),
+        }))
+    }
+
+    fn planned_names_of(notice: Option<WorkNotice>) -> Vec<String> {
+        let Some(WorkNotice::Planned(planned)) = notice else {
+            panic!("a planned photo");
+        };
+        (planned.files.into_iter())
+            .map(|file| file.remote_file_name)
+            .collect()
+    }
+
+    fn jpeg_with_a_stored_headline(folder: &Path) -> PathBuf {
+        let source = jpeg_source(folder, "a.jpg");
+        let stored = photorig_meta::PhotoMetadata {
+            fields: headline_fields("OnDisk"),
+            ..Default::default()
+        };
+        photorig_meta::write_photo_metadata(&source, &stored).unwrap();
+        source
+    }
+
+    #[test]
+    fn planning_names_a_photo_from_the_fields_in_memory_when_it_has_edits() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_with_a_stored_headline(folder.path());
+        let work = plan_work_renamed_by_headline(
+            &source,
+            Some(headline_fields("Edited")),
+            &CancelFlag::default(),
+        );
+
+        assert_eq!(planned_names_of(run_prepare_work(work)), ["Edited.jpg"]);
+    }
+
+    #[test]
+    fn planning_reads_the_stored_fields_of_a_photo_nobody_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_with_a_stored_headline(folder.path());
+        let work = plan_work_renamed_by_headline(&source, None, &CancelFlag::default());
+
+        assert_eq!(planned_names_of(run_prepare_work(work)), ["OnDisk.jpg"]);
+    }
+
+    #[test]
+    fn work_that_was_canceled_before_it_started_does_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_with_a_stored_headline(folder.path());
+        let cancel = CancelFlag::default();
+        cancel.cancel();
+        let work = plan_work_renamed_by_headline(&source, None, &cancel);
+
+        assert!(run_prepare_work(work).is_none());
+    }
+
+    fn render_work_for(source: &Path, job: u64) -> PrepareWork {
+        let content = crate::send::Content::Rendered {
+            spec: crate::send::RenderSpec {
+                quality: 90,
+                size_limit_bytes: None,
+                crop: None,
+                long_edge: None,
+                watermark: None,
+                orientation: Orientation::Normal,
+            },
+            template: None,
+        };
+        PrepareWork::PrepareFile(Box::new(PrepareFile {
+            request: PrepareUpload {
+                photo: source.to_owned(),
+                planned: PlannedFile {
+                    source: source.to_owned(),
+                    metadata_source: None,
+                    content,
+                    remote_file_name: file_name_of(source),
+                },
+                copy_folder: None,
+                target: a_target(),
+                job: JobId(job),
+            },
+            cancel: CancelFlag::default(),
+        }))
+    }
+
+    fn a_sink_with_its_notices() -> (NoticeSink, Arc<Mutex<Vec<WorkNotice>>>) {
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        (NoticeSink::new(notices.clone(), None), notices)
+    }
+
+    #[test]
+    fn the_pool_prepares_every_photo_and_a_photo_that_fails_does_not_stop_the_others() {
+        let folder = tempfile::tempdir().unwrap();
+        let (sink, notices) = a_sink_with_its_notices();
+        let mut pool = PreparePool::new(3);
+        let missing = folder.path().join("missing.jpg");
+        let sources: Vec<PathBuf> = (1..=5)
+            .map(|number| jpeg_source(folder.path(), &format!("{number}.jpg")))
+            .chain([missing])
+            .collect();
+
+        for (job, source) in sources.iter().enumerate() {
+            pool.submit(render_work_for(source, job as u64), &sink)
+                .unwrap();
+        }
+        pool.stop_and_wait();
+
+        let delivered = std::mem::take(&mut *notices.lock().unwrap());
+        let mut prepared_jobs = Vec::new();
+        let mut failed_jobs = Vec::new();
+        for notice in delivered {
+            match notice {
+                WorkNotice::Prepared(prepared) => {
+                    assert!(prepared.local_path.is_file());
+                    prepared.discard_temporary_file();
+                    prepared_jobs.push(prepared.job.0);
+                }
+                WorkNotice::PrepareFailed { job, .. } => failed_jobs.push(job.0),
+                _ => panic!("only preparation notices"),
+            }
+        }
+        prepared_jobs.sort();
+        assert_eq!(prepared_jobs, [0, 1, 2, 3, 4]);
+        assert_eq!(failed_jobs, [5]);
+    }
+
+    #[test]
+    fn the_pool_starts_a_worker_per_waiting_file_up_to_its_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "1.jpg");
+        let (sink, notices) = a_sink_with_its_notices();
+        let mut pool = PreparePool::new(3);
+
+        for job in 0..2 {
+            pool.submit(render_work_for(&source, job), &sink).unwrap();
+        }
+        assert_eq!(pool.worker_count(), 2);
+        for job in 2..6 {
+            pool.submit(render_work_for(&source, job), &sink).unwrap();
+        }
+        assert_eq!(pool.worker_count(), 3);
+
+        pool.stop_and_wait();
+        for notice in std::mem::take(&mut *notices.lock().unwrap()) {
+            if let WorkNotice::Prepared(prepared) = notice {
+                prepared.discard_temporary_file();
+            }
+        }
+        assert_eq!(pool.worker_count(), 0);
+    }
+
+    #[test]
+    fn a_stopped_pool_refuses_more_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "1.jpg");
+        let (sink, _notices) = a_sink_with_its_notices();
+        let mut pool = PreparePool::new(2);
+        pool.stop_and_wait();
+
+        assert!(pool.submit(render_work_for(&source, 1), &sink).is_err());
+    }
+
+    #[test]
+    fn the_worker_limit_follows_the_cores_but_stays_between_two_and_four() {
+        assert!((FEWEST_PREPARE_WORKERS..=MOST_PREPARE_WORKERS).contains(&prepare_worker_limit()));
     }
 
     #[test]

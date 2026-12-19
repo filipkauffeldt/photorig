@@ -46,9 +46,16 @@ pub(super) fn quit_dialog(state: &State) -> El {
 }
 
 fn what_is_running(state: &State) -> &'static str {
-    match (state.ingest.is_idle(), state.batch_jobs.is_idle()) {
-        (false, false) => "Ingest and operations are running",
-        (true, false) => "Operations are running",
-        (_, true) => "Ingest is running",
+    let ingest = !state.ingest.is_idle();
+    let operations = !state.batch_jobs.is_idle();
+    let uploads = state.uploads.is_preparing();
+    match (ingest, operations, uploads) {
+        (true, true, true) => "Ingest, operations and upload preparation are running",
+        (true, true, false) => "Ingest and operations are running",
+        (true, false, true) => "Ingest and upload preparation are running",
+        (false, true, true) => "Operations and upload preparation are running",
+        (false, true, false) => "Operations are running",
+        (false, false, true) => "Upload preparation is running",
+        (true, false, false) | (false, false, false) => "Ingest is running",
     }
 }

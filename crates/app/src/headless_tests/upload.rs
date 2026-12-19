@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use photorig_core::Rating;
 use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, IfExists, Protocol, ResolvedDestination, UploadJob,
@@ -50,7 +52,14 @@ pub(super) fn ftp_preset(
     }
 }
 
-fn job_names(app: &Harness) -> Vec<String> {
+fn job_names(app: &mut Harness) -> Vec<String> {
+    app.wait_until("the photos to be planned", |state| {
+        !state.uploads.is_planning()
+    });
+    listed_names(app)
+}
+
+fn listed_names(app: &Harness) -> Vec<String> {
     app.state()
         .uploads
         .jobs()
@@ -145,7 +154,7 @@ fn the_upload_dialog_enqueues_the_raw_and_its_sidecar_for_the_selection() {
 
     assert!(matches!(app.state().overlay, Overlay::None));
     assert_eq!(
-        job_names(&app),
+        job_names(&mut app),
         [
             "a-final.NEF",
             "a-final.xmp",
@@ -188,7 +197,7 @@ fn choosing_the_jpeg_of_a_pair_sends_the_companion_without_a_sidecar() {
     });
     app.click("upload-send");
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(
         app.state()
             .uploads
@@ -323,20 +332,27 @@ fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
 fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the_icon() {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
+        state.uploads.hold_back_preparation();
+        let photo = state.photos.records()[0].path.clone();
+        let destination = password_destination("127.0.0.1:21".parse().unwrap());
+        let job = state
+            .uploads
+            .start_preparing(a_jpeg_to_render(&photo, &destination))
+            .unwrap();
         state
             .uploads
             .sink()
             .deliver(crate::upload::work::WorkNotice::PrepareFailed {
-                photo: state.photos.records()[0].path.clone(),
+                photo,
                 file_name: "a.jpg".into(),
                 reason: "cannot read the photo: permission denied".into(),
                 target: crate::upload::work::UploadTarget {
-                    destination: password_destination("127.0.0.1:21".parse().unwrap()),
+                    destination,
                     destination_name: "agency".into(),
                     if_exists: IfExists::Skip,
                     log_folder: None,
                 },
-                reuse: None,
+                job,
             });
     });
     app.wait_until("the notice", |state| state.notices.toast().is_some());
@@ -348,6 +364,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
         shown_details(&app).as_deref(),
         Some("a.jpg: cannot read the photo: permission denied")
     );
+    assert_eq!(app.state().uploads.jobs()[0].phase, UploadPhase::Failed);
 }
 
 #[test]
@@ -422,7 +439,7 @@ fn tagging_a_photo_auto_sends_to_the_preset_that_asks_for_it() {
 
     app.type_text("t");
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(
         app.state()
             .uploads
@@ -433,7 +450,7 @@ fn tagging_a_photo_auto_sends_to_the_preset_that_asks_for_it() {
 
     app.type_text("t");
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
 }
 
 #[test]
@@ -620,7 +637,7 @@ fn sending_without_the_resize_switch_uploads_the_original_file_as_is() {
 
     app.command_key('u');
 
-    assert_eq!(job_names(&app), ["a.jpg", "b.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg", "b.jpg"]);
     assert!(
         app.state().settings.uploads.options["agency"]
             .resize_long_edge
@@ -735,7 +752,7 @@ fn the_photo_menu_sends_uploads_and_exports_through_the_same_actions() {
 
     open_photo_menu(&mut app);
     app.click("menu-send");
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(!overlay_is_open(&app));
 
     open_photo_menu(&mut app);
@@ -796,7 +813,7 @@ fn ctrl_u_sends_the_selection_to_the_default_preset_without_any_overlay() {
 
     assert!(!overlay_is_open(&app));
     assert!(!app.shows("upload-dialog"));
-    assert_eq!(job_names(&app), ["a.jpg", "b.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg", "b.jpg"]);
     assert!(
         app.state()
             .uploads
@@ -948,7 +965,7 @@ fn the_send_shortcut_sends_to_the_default_without_opening_the_job_list() {
 
     app.command_key('u');
 
-    assert_eq!(job_names(&app), ["a.jpg"]);
+    assert_eq!(job_names(&mut app), ["a.jpg"]);
     assert!(!app.shows("uploads-panel"));
     assert!(!overlay_is_open(&app));
 }
@@ -1004,12 +1021,12 @@ fn ctrl_u_reuses_the_rename_and_resize_options_last_sent_from_the_dialog() {
     app.click("send-rename");
     app.type_text("{filenamebase}-final");
     app.click("upload-send");
-    assert_eq!(job_names(&app), ["a-final.jpg"]);
+    assert_eq!(job_names(&mut app), ["a-final.jpg"]);
 
     app.press(Key::Right);
     app.command_key('u');
 
-    assert_eq!(job_names(&app), ["a-final.jpg", "b-final.jpg"]);
+    assert_eq!(job_names(&mut app), ["a-final.jpg", "b-final.jpg"]);
 }
 
 #[test]
@@ -1168,7 +1185,7 @@ fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
     assert_eq!(saved.transmit, Transmit::SavedAsJpeg);
     assert!(app.saved_settings().contains("if_exists = \"skip\""));
     app.wait_until("both prepared", |state| state.uploads.jobs().len() == 2);
-    assert_eq!(job_names(&app), ["web-1.jpg", "web-2.jpg"]);
+    assert_eq!(job_names(&mut app), ["web-1.jpg", "web-2.jpg"]);
 }
 
 fn send_one_photo_with_a_copy(app: &mut Harness, address: std::net::SocketAddr) {
@@ -1229,4 +1246,264 @@ fn a_succeeding_upload_leaves_its_copy_in_the_sent_folder() {
         std::fs::read(folder.path().join("sent/a.jpg")).unwrap(),
         uploaded
     );
+}
+
+fn a_jpeg_to_render(photo: &Path, destination: &ResolvedDestination) -> QueuedUpload {
+    let mut upload = QueuedUpload::an_untouched_file(
+        photo.to_owned(),
+        UploadJob {
+            local_path: photo.to_owned(),
+            destination: destination.clone(),
+            remote_file_name: Some("a.jpg".into()),
+            if_exists: Default::default(),
+        },
+        "a.jpg",
+        "agency",
+    );
+    upload.planned.content = crate::send::Content::Rendered {
+        spec: crate::send::RenderSpec {
+            quality: 90,
+            size_limit_bytes: None,
+            crop: None,
+            long_edge: None,
+            watermark: None,
+            orientation: photorig_core::Orientation::Normal,
+        },
+        template: None,
+    };
+    upload
+}
+
+fn send_both_photos_as_jpegs_while_preparation_waits(app: &mut Harness) {
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        ..SendOptions::default()
+    };
+    send_both_photos_while_preparation_waits(app, options)
+}
+
+fn send_both_photos_while_preparation_waits(app: &mut Harness, options: SendOptions) {
+    app.runtime.update(|state, _| {
+        state.uploads.hold_back_preparation();
+        state.select_several(vec![0, 1]);
+        let destination = password_destination("127.0.0.1:21".parse().unwrap());
+        state.send_selection(destination, "agency", options, false);
+    });
+}
+
+fn photo_path(app: &Harness, index: usize) -> PathBuf {
+    app.state().photos.records()[index].path.clone()
+}
+
+#[test]
+fn starting_an_upload_shows_a_preparing_job_per_file_and_marks_the_photos_as_sending() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+
+    let phases: Vec<UploadPhase> = (app.state().uploads.jobs().iter())
+        .map(|job| job.phase)
+        .collect();
+    assert_eq!(phases, [UploadPhase::Preparing, UploadPhase::Preparing]);
+    for index in [0, 1] {
+        let photo = photo_path(&app, index);
+        assert_eq!(
+            app.state().uploads.mark_of(&photo),
+            Some(UploadMark::Sending)
+        );
+    }
+    assert_eq!(app.state().uploads.unfinished_count(), 2);
+    app.click("nav-uploads");
+    assert!(app.shows_text("preparing"));
+}
+
+fn run_the_held_back_work(app: &mut Harness) {
+    app.runtime.update(|state, _| {
+        for work in state.uploads.take_held_back_work() {
+            if let Some(notice) = crate::upload::work::run_prepare_work(work) {
+                state.uploads.sink().deliver(notice);
+            }
+        }
+    });
+    app.settle();
+}
+
+#[test]
+fn canceling_a_job_before_its_photo_is_planned_removes_it_and_clears_the_mark() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    let first_job = app.state().uploads.jobs()[0].job;
+    app.click("nav-uploads");
+
+    app.click(&format!("job{}-cancel", first_job.0));
+    run_the_held_back_work(&mut app);
+    run_the_held_back_work(&mut app);
+
+    assert_eq!(job_names(&mut app), ["b.jpg"]);
+    assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
+    assert_eq!(
+        app.state().uploads.mark_of(&photo_path(&app, 1)),
+        Some(UploadMark::Sending)
+    );
+    assert_eq!(app.state().uploads.staged_file_count(), 1);
+}
+
+#[test]
+fn canceling_a_file_that_is_being_prepared_stops_it_and_leaves_no_file_behind() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    run_the_held_back_work(&mut app);
+    let first_job = app.state().uploads.jobs()[0].job;
+    app.click("nav-uploads");
+
+    app.click(&format!("job{}-cancel", first_job.0));
+
+    let jobs = app.state().uploads.jobs();
+    assert_eq!(jobs[0].phase, UploadPhase::Canceled);
+    assert_eq!(jobs[1].phase, UploadPhase::Preparing);
+    assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
+    assert!(app.shows(&format!("job{}-retry", first_job.0)));
+    let mut works = app.runtime.state.uploads.take_held_back_work().into_iter();
+    let canceled = works.next().expect("the first file's work");
+    let waiting = works.next().expect("the second file's work");
+    assert!(works.next().is_none());
+    assert!(canceled.cancel().is_cancelled());
+    assert!(!waiting.cancel().is_cancelled());
+    assert!(crate::upload::work::run_prepare_work(canceled).is_none());
+    assert_eq!(app.state().uploads.staged_file_count(), 0);
+}
+
+#[test]
+fn closing_asks_first_while_uploads_are_preparing_and_stops_asking_when_they_are_canceled() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+
+    let mut response = None;
+    app.runtime
+        .update(|state, _| response = Some(state.ask_before_closing()));
+
+    assert_eq!(response, Some(rune::CloseResponse::Defer));
+    app.settle();
+    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(app.shows_text("Upload preparation is running"));
+
+    app.runtime.update(|state, _| {
+        for job in state
+            .uploads
+            .jobs()
+            .iter()
+            .map(|job| job.job)
+            .collect::<Vec<_>>()
+        {
+            state.cancel_upload_job(job);
+        }
+    });
+    app.settle();
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+    app.runtime
+        .update(|state, _| response = Some(state.ask_before_closing()));
+    assert_eq!(response, Some(rune::CloseResponse::Close));
+}
+
+#[test]
+fn a_rename_uses_the_fields_edited_in_memory_and_reads_the_others_only_when_planning() {
+    let folder = two_photo_library();
+    let stored = photorig_meta::PhotoMetadata {
+        fields: photorig_core::MetadataFields {
+            headline: Some("OnDisk".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    photorig_meta::write_photo_metadata(&folder.path().join("b.jpg"), &stored).unwrap();
+    let mut app = open(&folder);
+    super::metadata::set_headline_and_city(&mut app, 0, "Edited", "Leipzig");
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        rename_template: "{headline}".into(),
+        ..SendOptions::default()
+    };
+
+    send_both_photos_while_preparation_waits(&mut app, options);
+
+    assert_eq!(listed_names(&app), ["a.jpg", "b.jpg"]);
+    run_the_held_back_work(&mut app);
+    assert_eq!(listed_names(&app), ["Edited.jpg", "OnDisk.jpg"]);
+}
+
+#[test]
+fn a_batch_is_prepared_and_sent_even_when_one_photo_cannot_be_prepared() {
+    let photos: Vec<(String, &str, &str)> = (0..6)
+        .map(|number| {
+            (
+                format!("{number}.jpg"),
+                "NIKON Z 6",
+                ["2026:12:01 10:00:00", "2026:12:01 10:00:01"][number % 2],
+            )
+        })
+        .collect();
+    let described: Vec<(&str, &str, &str)> = photos
+        .iter()
+        .map(|(name, camera, time)| (name.as_str(), *camera, *time))
+        .collect();
+    let folder = photo_folder(&described);
+    let mut app = open(&folder);
+    std::fs::remove_file(folder.path().join("3.jpg")).unwrap();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+
+    app.runtime.update(|state, _| {
+        state.select_several((0..6).collect());
+        let options = SendOptions {
+            transmit: Transmit::SavedAsJpeg,
+            ..SendOptions::default()
+        };
+        state.send_selection(
+            password_destination(server.address),
+            "agency",
+            options,
+            false,
+        );
+    });
+    app.wait_until("every file to finish", |state| {
+        state.uploads.jobs().len() == 6
+            && state
+                .uploads
+                .jobs()
+                .iter()
+                .all(|job| job.phase.is_finished())
+    });
+
+    let failed: Vec<String> = (app.state().uploads.jobs().iter())
+        .filter(|job| job.phase == UploadPhase::Failed)
+        .map(|job| job.file_name.clone())
+        .collect();
+    assert_eq!(failed, ["3.jpg"]);
+    for number in [0, 1, 2, 4, 5] {
+        let uploaded = std::fs::read(server_root.path().join(format!("incoming/{number}.jpg")));
+        assert!(photorig_preview::decode_jpeg(&uploaded.unwrap(), None).is_ok());
+    }
+    let marks: Vec<Option<UploadMark>> = (0..6)
+        .map(|index| app.state().uploads.mark_of(&photo_path(&app, index)))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            Some(UploadMark::Sent),
+            Some(UploadMark::Sent),
+            Some(UploadMark::Sent),
+            Some(UploadMark::Failed),
+            Some(UploadMark::Sent),
+            Some(UploadMark::Sent),
+        ]
+    );
+    assert_eq!(app.state().uploads.staged_file_count(), 0);
 }

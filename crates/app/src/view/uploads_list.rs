@@ -65,6 +65,7 @@ fn job_row(job: &UploadJobView, file_names: NameTruncation) -> El {
 
 fn job_state(job: &UploadJobView) -> El {
     let shown = match &job.phase {
+        UploadPhase::Preparing => "preparing".to_owned(),
         UploadPhase::Queued => "queued".to_owned(),
         UploadPhase::Sending => format!("{}%", (job.fraction() * 100.0).round()),
         UploadPhase::Retrying(attempt) => format!("retry {attempt}"),
@@ -98,9 +99,10 @@ fn job_progress(job: &UploadJobView) -> El {
 fn job_control(job: &UploadJobView) -> Option<El> {
     match job.phase {
         UploadPhase::Failed | UploadPhase::Canceled => Some(retry_button(job.job)),
-        UploadPhase::Queued | UploadPhase::Sending | UploadPhase::Retrying(_) => {
-            Some(cancel_button(job.job))
-        }
+        UploadPhase::Preparing
+        | UploadPhase::Queued
+        | UploadPhase::Sending
+        | UploadPhase::Retrying(_) => Some(cancel_button(job.job)),
         UploadPhase::Succeeded | UploadPhase::Skipped => None,
     }
 }
