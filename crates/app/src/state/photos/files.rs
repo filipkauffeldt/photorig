@@ -74,7 +74,7 @@ impl Photos {
     fn list_afresh(&mut self, items: &[Item], facts_awaited: usize) {
         self.records = unculled_records(items);
         self.placeholders = Placeholders::default();
-        self.shooting_info.clear();
+        self.forget_all_shooting_info();
         self.facts_awaited = facts_awaited;
     }
 

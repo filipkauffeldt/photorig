@@ -33,6 +33,7 @@ mod ingest;
 mod jpeg_thumbnail;
 mod keymap_file;
 mod keys;
+mod latest_request_worker;
 mod library;
 mod licence_text;
 mod loader;

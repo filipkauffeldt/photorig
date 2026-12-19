@@ -7,6 +7,14 @@ use photorig_core::{CameraInfo, ImageRecord, Orientation, ShootingData};
 use photorig_preview::RawInfo;
 
 const JPEG_HEADER_BYTES: u64 = 256 * 1024;
+const MARKER_PREFIX: u8 = 0xff;
+const START_OF_IMAGE: [u8; 2] = [MARKER_PREFIX, 0xd8];
+const APP1_MARKER: u8 = 0xe1;
+const START_OF_SCAN_MARKER: u8 = 0xda;
+const END_OF_IMAGE_MARKER: u8 = 0xd9;
+const TEM_MARKER: u8 = 0x01;
+const RESTART_MARKERS: std::ops::RangeInclusive<u8> = 0xd0..=0xd7;
+const SEGMENT_LENGTH_BYTES: usize = 2;
 const SYNTHETIC_CAMERAS: [&str; 3] = ["NIKON Z 6", "NIKON D5", "NIKON D750"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -92,38 +100,106 @@ fn read_jpeg_exif(path: &Path) -> Option<RawInfo> {
 }
 
 pub(crate) fn read_jpeg_header(path: &Path) -> Option<Vec<u8>> {
+    let file = File::open(path).ok()?;
+    let mut source = BufReader::new(file).take(JPEG_HEADER_BYTES);
+    Some(read_segments_through_the_scan_marker(&mut source))
+}
+
+fn read_segments_through_the_scan_marker(source: &mut impl Read) -> Vec<u8> {
     let mut header = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(JPEG_HEADER_BYTES)
-        .read_to_end(&mut header)
-        .ok()?;
-    Some(header)
+    if !append_start_of_image(source, &mut header) {
+        return header;
+    }
+    while let Some(marker) = append_marker_after_fill_bytes(source, &mut header) {
+        if marker == START_OF_SCAN_MARKER || marker == END_OF_IMAGE_MARKER {
+            break;
+        }
+        if has_no_length(marker) {
+            continue;
+        }
+        if append_segment_body(source, &mut header).is_none() {
+            break;
+        }
+    }
+    header
+}
+
+fn append_start_of_image(source: &mut impl Read, header: &mut Vec<u8>) -> bool {
+    append_next(source, START_OF_IMAGE.len(), header) && header.as_slice() == START_OF_IMAGE
+}
+
+fn append_marker_after_fill_bytes(source: &mut impl Read, header: &mut Vec<u8>) -> Option<u8> {
+    if append_byte(source, header)? != MARKER_PREFIX {
+        return None;
+    }
+    loop {
+        let byte = append_byte(source, header)?;
+        if byte != MARKER_PREFIX {
+            return Some(byte);
+        }
+    }
+}
+
+fn has_no_length(marker: u8) -> bool {
+    marker == TEM_MARKER || RESTART_MARKERS.contains(&marker)
+}
+
+fn append_segment_body(source: &mut impl Read, header: &mut Vec<u8>) -> Option<()> {
+    let length_high = append_byte(source, header)?;
+    let length_low = append_byte(source, header)?;
+    let length = usize::from(u16::from_be_bytes([length_high, length_low]));
+    let payload_length = length.checked_sub(SEGMENT_LENGTH_BYTES)?;
+    append_next(source, payload_length, header).then_some(())
+}
+
+fn append_byte(source: &mut impl Read, header: &mut Vec<u8>) -> Option<u8> {
+    let mut byte = [0u8; 1];
+    source.read_exact(&mut byte).ok()?;
+    header.push(byte[0]);
+    Some(byte[0])
+}
+
+fn append_next(source: &mut impl Read, byte_count: usize, header: &mut Vec<u8>) -> bool {
+    let appended = source
+        .by_ref()
+        .take(byte_count as u64)
+        .read_to_end(header)
+        .unwrap_or(0);
+    appended == byte_count
 }
 
 fn exif_tiff_block(jpeg: &[u8]) -> Option<&[u8]> {
     let mut position = 2;
-    while jpeg.get(position) == Some(&0xff) {
-        let marker = *jpeg.get(position + 1)?;
-        if marker == 0xda {
+    while jpeg.get(position) == Some(&MARKER_PREFIX) {
+        let (marker, length_position) = marker_after_fill_bytes(jpeg, position)?;
+        if marker == START_OF_SCAN_MARKER {
             break;
         }
-        let length_bytes = jpeg.get(position + 2..position + 4)?;
+        let length_bytes = jpeg.get(length_position..length_position + SEGMENT_LENGTH_BYTES)?;
         let segment_length = usize::from(u16::from_be_bytes(length_bytes.try_into().ok()?));
-        let payload = jpeg.get(position + 4..position + 2 + segment_length)?;
-        if marker == 0xe1
+        let payload =
+            jpeg.get(length_position + SEGMENT_LENGTH_BYTES..length_position + segment_length)?;
+        if marker == APP1_MARKER
             && let Some(tiff) = payload.strip_prefix(b"Exif\0\0")
         {
             return Some(tiff);
         }
-        position += 2 + segment_length;
+        position = length_position + segment_length;
     }
     None
 }
 
+fn marker_after_fill_bytes(jpeg: &[u8], prefix_position: usize) -> Option<(u8, usize)> {
+    let mut marker_position = prefix_position + 1;
+    while jpeg.get(marker_position) == Some(&MARKER_PREFIX) {
+        marker_position += 1;
+    }
+    Some((*jpeg.get(marker_position)?, marker_position + 1))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
-    use photorig_preview::RgbaImage;
+    use photorig_preview::{RgbaImage, jpeg_frame_size};
 
     use super::*;
 
@@ -210,6 +286,132 @@ pub(crate) mod tests {
         tiff.extend(capture_time.bytes());
         tiff.extend(xmp_packet.unwrap_or_default().bytes());
         tiff
+    }
+
+    struct CountingReader<'a> {
+        remaining: &'a [u8],
+        bytes_read: usize,
+    }
+
+    impl Read for CountingReader<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read_length = self.remaining.read(buffer)?;
+            self.bytes_read += read_length;
+            Ok(read_length)
+        }
+    }
+
+    fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
+        let mut segment = vec![0xff, marker];
+        segment.extend(((payload.len() + 2) as u16).to_be_bytes());
+        segment.extend(payload);
+        segment
+    }
+
+    #[test]
+    fn the_header_ends_at_the_scan_marker_and_still_holds_the_exif_and_frame_size() {
+        let mut jpeg = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 6);
+        jpeg.extend(vec![0x55; 1_000_000]);
+        let mut source = CountingReader {
+            remaining: &jpeg,
+            bytes_read: 0,
+        };
+
+        let header = read_segments_through_the_scan_marker(&mut source);
+
+        assert_eq!(header[header.len() - 2..], [0xff, 0xda]);
+        assert_eq!(source.bytes_read, header.len());
+        assert_eq!(
+            jpeg_exif(&header).unwrap().camera.model.as_deref(),
+            Some("NIKON D5")
+        );
+        assert_eq!(jpeg_frame_size(&header), Some((48, 32)));
+    }
+
+    #[test]
+    fn a_header_that_never_reaches_the_scan_is_cut_at_the_size_cap() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.jpg");
+        let mut jpeg = vec![0xff, 0xd8];
+        for _ in 0..10 {
+            jpeg.extend(segment(0xeb, &vec![0; 60_000]));
+        }
+        jpeg.extend(&jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1)[2..]);
+        std::fs::write(&path, jpeg).unwrap();
+
+        let header = read_jpeg_header(&path).unwrap();
+
+        assert!(header.len() as u64 <= JPEG_HEADER_BYTES);
+        assert_eq!(read_capture_facts(&path), CaptureFacts::default());
+    }
+
+    #[test]
+    fn a_header_cut_short_in_a_segment_gives_what_was_there_and_no_facts() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.jpg");
+        let whole = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
+        std::fs::write(&path, &whole[..30]).unwrap();
+
+        let header = read_jpeg_header(&path).unwrap();
+
+        assert_eq!(header, whole[..30]);
+        assert_eq!(read_capture_facts(&path), CaptureFacts::default());
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_jpeg_gives_no_facts() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.jpg");
+        std::fs::write(&path, b"not a jpeg at all").unwrap();
+
+        assert_eq!(read_capture_facts(&path), CaptureFacts::default());
+    }
+
+    #[test]
+    fn a_jpeg_ending_before_a_scan_gives_a_header_ending_at_the_end_of_image() {
+        let mut source = &b"\xff\xd8\xff\xd9\x00\x00"[..];
+
+        let header = read_segments_through_the_scan_marker(&mut source);
+
+        assert_eq!(header, b"\xff\xd8\xff\xd9");
+    }
+
+    #[test]
+    fn fill_bytes_before_a_marker_do_not_desynchronize_the_header() {
+        let whole = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
+        let mut padded = whole[..2].to_vec();
+        padded.extend([0xff, 0xff, 0xff]);
+        padded.extend(&whole[3..]);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.jpg");
+        std::fs::write(&path, &padded).unwrap();
+
+        let header = read_jpeg_header(&path).unwrap();
+
+        assert_eq!(header[header.len() - 2..], [0xff, 0xda]);
+        assert_eq!(header.len(), padded.len() - scan_and_trailer_len(&padded));
+        assert_eq!(
+            read_capture_facts(&path).camera.model.as_deref(),
+            Some("NIKON D5")
+        );
+        assert_eq!(jpeg_frame_size(&header), Some((48, 32)));
+    }
+
+    fn scan_and_trailer_len(jpeg: &[u8]) -> usize {
+        let scan_marker = jpeg
+            .windows(2)
+            .position(|pair| pair == [0xff, 0xda])
+            .unwrap();
+        jpeg.len() - scan_marker - 2
+    }
+
+    #[test]
+    fn bytes_that_do_not_start_with_the_start_of_image_marker_are_not_walked() {
+        let mut source = &b"AB\xff\xe1\x00\x04xx\xff\xda"[..];
+
+        let header = read_segments_through_the_scan_marker(&mut source);
+
+        assert_eq!(header, b"AB");
     }
 
     #[test]

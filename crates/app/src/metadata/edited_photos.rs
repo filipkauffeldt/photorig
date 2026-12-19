@@ -6,6 +6,7 @@ use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use photorig_meta::{MetaError, PhotoMetadata};
 use rune::Waker;
 
+use super::background_open::{OpenRead, OpenRequest, open_worker};
 use super::background_read::{FieldsRead, read_fields_in_background};
 use super::field::{changed_fields, search_text_of};
 use super::history::{
@@ -13,6 +14,7 @@ use super::history::{
 };
 use super::store::MetadataStore;
 use crate::inbox::Inbox;
+use crate::latest_request_worker::LatestRequestWorker;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MetadataError {
@@ -37,9 +39,9 @@ pub(crate) struct Marks {
     pub(crate) orientation: Option<Orientation>,
 }
 
-struct Companion {
-    path: PathBuf,
-    orientation: Option<Orientation>,
+pub(super) struct Companion {
+    pub(super) path: PathBuf,
+    pub(super) orientation: Option<Orientation>,
 }
 
 impl Companion {
@@ -83,11 +85,20 @@ pub(crate) struct EditedPhotos {
     scanned: HashMap<ImageId, ScannedText>,
     reading_in_background: HashSet<ImageId>,
     background_reads: Inbox<FieldsRead>,
+    background_opens: Inbox<OpenRead>,
+    open_worker: LatestRequestWorker<OpenRequest>,
+    open_generation: u64,
     history: History,
+}
+
+pub(crate) struct OpenedInBackground {
+    pub(crate) opened: Vec<ImageId>,
+    pub(crate) failures: Vec<MetadataError>,
 }
 
 impl EditedPhotos {
     pub(crate) fn new(store: impl MetadataStore + 'static) -> Self {
+        let background_opens = Inbox::default();
         Self {
             store: Box::new(store),
             open: HashMap::new(),
@@ -95,6 +106,9 @@ impl EditedPhotos {
             scanned: HashMap::new(),
             reading_in_background: HashSet::new(),
             background_reads: Inbox::default(),
+            open_worker: open_worker(background_opens.post()),
+            background_opens,
+            open_generation: 0,
             history: History::default(),
         }
     }
@@ -116,7 +130,62 @@ impl EditedPhotos {
                 source,
             })?;
         let companion = companion.and_then(|jpeg| self.read_companion(jpeg));
-        let path = path.to_owned();
+        self.adopt(photo, path.to_owned(), companion, metadata);
+        Ok(())
+    }
+
+    pub(crate) fn open_in_background(
+        &mut self,
+        photo: ImageId,
+        path: &Path,
+        companion: Option<&Path>,
+    ) -> Result<(), MetadataError> {
+        if self.open.contains_key(&photo) {
+            return Ok(());
+        }
+        let request = OpenRequest {
+            generation: self.open_generation,
+            photo,
+            path: path.to_owned(),
+            companion: companion.map(Path::to_owned),
+            read: self.store.background_reader(),
+        };
+        let Err(error) = self.open_worker.request(request) else {
+            return Ok(());
+        };
+        eprintln!("metadata: {error}; opening on the UI thread");
+        self.open(photo, path, companion)
+    }
+
+    pub(crate) fn take_background_opens(&mut self) -> OpenedInBackground {
+        let mut opened = Vec::new();
+        let mut failures = Vec::new();
+        for read in self.background_opens.take() {
+            let from_the_current_listing = read.generation == self.open_generation;
+            if !from_the_current_listing || self.open.contains_key(&read.photo) {
+                continue;
+            }
+            match read.metadata {
+                Ok(metadata) => {
+                    self.adopt(read.photo, read.path, read.companion, metadata);
+                    opened.push(read.photo);
+                }
+                Err(source) => failures.push(MetadataError::Load {
+                    path: read.path,
+                    source,
+                }),
+            }
+        }
+        OpenedInBackground { opened, failures }
+    }
+
+    fn adopt(
+        &mut self,
+        photo: ImageId,
+        path: PathBuf,
+        companion: Option<Companion>,
+        metadata: PhotoMetadata,
+    ) {
         self.forgotten.remove(&photo);
         self.open.insert(
             photo,
@@ -126,13 +195,13 @@ impl EditedPhotos {
                 metadata,
             },
         );
-        Ok(())
     }
 
     pub(crate) fn forget_what_was_read_of(&mut self, photo: ImageId) {
         if let Some(open) = self.open.remove(&photo) {
             self.forgotten.insert(photo, ForgottenPhoto::of(open));
         }
+        self.open_generation += 1;
         self.scanned.remove(&photo);
     }
 
@@ -167,6 +236,7 @@ impl EditedPhotos {
     }
 
     pub(crate) fn take_searchable_fields(&mut self, photo: ImageId) -> Option<MetadataFields> {
+        self.open_generation += 1;
         match self.open.remove(&photo) {
             Some(open) => Some(open.metadata.fields),
             None => self.scanned.remove(&photo).map(|scanned| scanned.fields),
@@ -373,6 +443,7 @@ impl EditedPhotos {
 
     pub(crate) fn wake_through(&mut self, waker: Waker) {
         self.background_reads.wake_through(waker.clone());
+        self.background_opens.wake_through(waker.clone());
         self.store.wake_through(waker);
     }
 

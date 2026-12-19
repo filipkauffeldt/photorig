@@ -64,6 +64,7 @@ impl State {
 
     pub(crate) fn connect_metadata_waker(&mut self, waker: Waker) {
         self.photos.wake_mark_scan_through(&waker);
+        self.photos.wake_shooting_info_through(waker.clone());
         self.metadata.wake_through(waker);
     }
 
@@ -72,11 +73,22 @@ impl State {
         let scan_had_finished = self.photos.has_scanned_every_sidecar();
         let scanned = self.photos.take_scanned_marks();
         let fields_read = self.metadata.take_background_reads();
-        let changed = !failures.is_empty() || !scanned.is_empty() || fields_read;
-        for failure in failures {
+        let shooting_info_read = self.photos.take_shooting_info_reads();
+        let opens = self.metadata.take_background_opens();
+        let photos_opened = !opens.opened.is_empty();
+        let changed = !failures.is_empty()
+            || !scanned.is_empty()
+            || fields_read
+            || shooting_info_read
+            || photos_opened
+            || !opens.failures.is_empty();
+        for failure in failures.into_iter().chain(opens.failures) {
             self.notices.report::<()>(Err(failure));
         }
-        let marks_arrived = !scanned.is_empty();
+        for photo in opens.opened {
+            self.show_opened_photo(photo);
+        }
+        let marks_arrived = !scanned.is_empty() || photos_opened;
         for found in scanned {
             self.show_scanned_photo(found);
         }
@@ -129,6 +141,32 @@ impl State {
         self.open_fields_of(index)
     }
 
+    pub(super) fn open_metadata_without_blocking(&mut self, index: usize) {
+        if self.photos.placeholders().contains(index) {
+            return;
+        }
+        match self.reads_in_the_background() {
+            true => {
+                self.photos.read_shooting_info_in_background_of(index);
+                self.open_fields_in_background_of(index);
+            }
+            false => {
+                self.open_metadata(index);
+            }
+        }
+    }
+
+    pub(super) fn read_shooting_info_without_blocking(&mut self, index: usize) {
+        match self.reads_in_the_background() {
+            true => self.photos.read_shooting_info_in_background_of(index),
+            false => self.photos.read_shooting_info_of(index),
+        }
+    }
+
+    fn reads_in_the_background(&self) -> bool {
+        !self.loader.decodes_inline() && !self.photos.shows_sample_content()
+    }
+
     pub(super) fn open_fields_of(&mut self, index: usize) -> Option<ImageId> {
         if self.photos.placeholders().contains(index) {
             return None;
@@ -142,10 +180,25 @@ impl State {
             .metadata
             .open(photo, &record.path, record.companion.as_deref());
         self.notices.report(opened)?;
+        self.show_opened_photo(photo);
+        Some(photo)
+    }
+
+    fn open_fields_in_background_of(&mut self, index: usize) {
+        let Some(record) = self.photos.record(index) else {
+            return;
+        };
+        let started =
+            self.metadata
+                .open_in_background(record.id, &record.path, record.companion.as_deref());
+        self.notices.report(started);
+    }
+
+    fn show_opened_photo(&mut self, photo: ImageId) {
         if let Some(marks) = self.metadata.marks(photo) {
             self.photos.show_marks_read_from_disk(photo, marks);
         }
-        Some(photo)
+        self.show_in_inspector_once_opened(photo);
     }
 
     pub(super) fn save_marks_of(&mut self, indices: &[usize]) {

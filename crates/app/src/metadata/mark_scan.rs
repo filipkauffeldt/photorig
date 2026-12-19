@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use photorig_core::{ImageId, MetadataFields};
 use photorig_meta::Crop;
@@ -11,6 +12,9 @@ use super::edited_photos::Marks;
 use super::field::search_text_of;
 use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 
+const PHOTOS_PER_BATCH: usize = 128;
+const MOST_TIME_PER_BATCH: Duration = Duration::from_millis(50);
+
 pub(crate) struct ScannedPhoto {
     pub(crate) photo: ImageId,
     pub(crate) marks: Marks,
@@ -18,68 +22,121 @@ pub(crate) struct ScannedPhoto {
     pub(crate) crop: Option<Crop>,
 }
 
-pub(crate) struct MarkScan {
-    found: Receiver<ScannedPhoto>,
+#[derive(Clone, Default)]
+struct ScanSignals {
     waker: Arc<OnceLock<Waker>>,
     finished: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl ScanSignals {
+    fn wake(&self) {
+        if let Some(wake) = self.waker.get() {
+            wake();
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+pub(crate) struct MarkScan {
+    found: Receiver<Vec<ScannedPhoto>>,
+    signals: ScanSignals,
+}
+
+impl Drop for MarkScan {
+    fn drop(&mut self) {
+        self.signals.cancelled.store(true, Ordering::Release);
+    }
 }
 
 impl MarkScan {
     pub(crate) fn of(photos: Vec<(ImageId, PathBuf)>) -> std::io::Result<Self> {
+        Self::scanning_with(photos, scan_sidecar, MOST_TIME_PER_BATCH)
+    }
+
+    fn scanning_with(
+        photos: Vec<(ImageId, PathBuf)>,
+        scan: impl Fn(ImageId, &Path) -> Option<ScannedPhoto> + Send + 'static,
+        most_time_per_batch: Duration,
+    ) -> std::io::Result<Self> {
         let (sender, found) = mpsc::channel();
-        let waker = Arc::new(OnceLock::<Waker>::new());
-        let wake = waker.clone();
-        let finished = Arc::new(AtomicBool::new(false));
-        let announce_finish = finished.clone();
+        let signals = ScanSignals::default();
+        let scan_signals = signals.clone();
         std::thread::Builder::new()
             .name("mark-scan".into())
             .spawn(move || {
-                send_each_scanned_photo(photos, &sender, &wake);
-                announce_finish.store(true, Ordering::Release);
-                if let Some(wake) = wake.get() {
-                    wake();
-                }
+                send_scanned_photos_in_batches(
+                    photos,
+                    &scan,
+                    &sender,
+                    &scan_signals,
+                    most_time_per_batch,
+                );
+                scan_signals.finished.store(true, Ordering::Release);
+                scan_signals.wake();
             })?;
-        Ok(Self {
-            found,
-            waker,
-            finished,
-        })
+        Ok(Self { found, signals })
     }
 
     pub(crate) fn has_found_everything(&self) -> bool {
-        self.finished.load(Ordering::Acquire)
+        self.signals.finished.load(Ordering::Acquire)
     }
 
     pub(crate) fn wake_through(&self, waker: Waker) {
         let missed_the_end = self.has_found_everything();
-        self.waker.set(waker.clone()).ok();
+        self.signals.waker.set(waker.clone()).ok();
         if missed_the_end {
             waker();
         }
     }
 
     pub(crate) fn take_found(&self) -> Vec<ScannedPhoto> {
-        self.found.try_iter().collect()
+        self.found.try_iter().flatten().collect()
     }
 }
 
-fn send_each_scanned_photo(
+fn send_scanned_photos_in_batches(
     photos: Vec<(ImageId, PathBuf)>,
-    sender: &mpsc::Sender<ScannedPhoto>,
-    waker: &OnceLock<Waker>,
+    scan: &impl Fn(ImageId, &Path) -> Option<ScannedPhoto>,
+    sender: &mpsc::Sender<Vec<ScannedPhoto>>,
+    signals: &ScanSignals,
+    most_time_per_batch: Duration,
 ) {
+    let mut batch = Vec::with_capacity(PHOTOS_PER_BATCH);
+    let mut last_delivery = Instant::now();
     for (photo, path) in photos {
-        let Some(scanned) = scan_sidecar(photo, &path) else {
-            continue;
-        };
-        if sender.send(scanned).is_err() {
+        if signals.is_cancelled() {
             return;
         }
-        if let Some(wake) = waker.get() {
-            wake();
+        batch.extend(scan(photo, &path));
+        let is_due =
+            batch.len() >= PHOTOS_PER_BATCH || last_delivery.elapsed() >= most_time_per_batch;
+        if is_due {
+            if !deliver_and_wake(&mut batch, sender, signals) {
+                return;
+            }
+            last_delivery = Instant::now();
         }
     }
+    deliver_and_wake(&mut batch, sender, signals);
+}
+
+fn deliver_and_wake(
+    batch: &mut Vec<ScannedPhoto>,
+    sender: &mpsc::Sender<Vec<ScannedPhoto>>,
+    signals: &ScanSignals,
+) -> bool {
+    if batch.is_empty() {
+        return true;
+    }
+    if sender.send(std::mem::take(batch)).is_err() {
+        return false;
+    }
+    signals.wake();
+    true
 }
 
 pub(crate) fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> {
@@ -98,4 +155,163 @@ pub(crate) fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> 
         fields: metadata.fields,
         crop,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use photorig_core::Rating;
+    use photorig_meta::{PhotoMetadata, write_photo_metadata};
+
+    use super::*;
+    use crate::facts::tests::jpeg_taken_with;
+
+    const PHOTO_COUNT: usize = 300;
+    const NEVER: Duration = Duration::from_secs(3600);
+
+    fn folder_of_rated_jpegs(count: usize) -> (tempfile::TempDir, Vec<(ImageId, PathBuf)>) {
+        let folder = tempfile::tempdir().unwrap();
+        let rated = PhotoMetadata {
+            rating: Rating(3),
+            ..PhotoMetadata::default()
+        };
+        let jpeg = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
+        let photos = (0..count)
+            .map(|index| {
+                let path = folder.path().join(format!("{index:04}.jpg"));
+                std::fs::write(&path, &jpeg).unwrap();
+                write_photo_metadata(&path, &rated).unwrap();
+                (ImageId(index as u64), path)
+            })
+            .collect();
+        (folder, photos)
+    }
+
+    fn unscanned_paths(count: usize) -> Vec<(ImageId, PathBuf)> {
+        (0..count)
+            .map(|index| (ImageId(index as u64), PathBuf::from(format!("{index}.jpg"))))
+            .collect()
+    }
+
+    fn found_nothing_marked(photo: ImageId) -> ScannedPhoto {
+        ScannedPhoto {
+            photo,
+            marks: Marks::default(),
+            fields: MetadataFields::default(),
+            crop: None,
+        }
+    }
+
+    fn signals_counting_wakes() -> (Arc<AtomicUsize>, ScanSignals) {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counted = wakes.clone();
+        let waker: Waker = Arc::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        let signals = ScanSignals::default();
+        signals.waker.set(waker).ok();
+        (wakes, signals)
+    }
+
+    #[test]
+    fn delivers_every_photo_of_a_jpeg_folder_with_far_fewer_wakes_than_photos() {
+        let (_folder, photos) = folder_of_rated_jpegs(PHOTO_COUNT);
+        let (sender, found) = mpsc::channel();
+        let (wakes, signals) = signals_counting_wakes();
+
+        send_scanned_photos_in_batches(photos, &scan_sidecar, &sender, &signals, NEVER);
+
+        let delivered: Vec<ScannedPhoto> = found.try_iter().flatten().collect();
+        assert_eq!(delivered.len(), PHOTO_COUNT);
+        assert!(
+            delivered
+                .iter()
+                .all(|scanned| scanned.marks.rating == Rating(3))
+        );
+        assert_eq!(
+            wakes.load(Ordering::Relaxed),
+            PHOTO_COUNT.div_ceil(PHOTOS_PER_BATCH)
+        );
+    }
+
+    #[test]
+    fn delivers_a_batch_that_is_older_than_the_time_limit_without_waiting_for_more_photos() {
+        let (_folder, photos) = folder_of_rated_jpegs(5);
+        let (sender, found) = mpsc::channel();
+        let (wakes, signals) = signals_counting_wakes();
+
+        send_scanned_photos_in_batches(photos, &scan_sidecar, &sender, &signals, Duration::ZERO);
+
+        assert_eq!(found.try_iter().flatten().count(), 5);
+        assert_eq!(wakes.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn a_running_scan_hands_every_photo_over_in_order_and_then_finishes() {
+        let (_folder, photos) = folder_of_rated_jpegs(PHOTO_COUNT);
+        let expected: Vec<ImageId> = photos.iter().map(|(photo, _)| *photo).collect();
+        let scan = MarkScan::scanning_with(photos, scan_sidecar, NEVER).unwrap();
+        let give_up = Instant::now() + Duration::from_secs(30);
+        while !scan.has_found_everything() && Instant::now() < give_up {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(scan.has_found_everything());
+        let delivered: Vec<ImageId> = scan
+            .take_found()
+            .into_iter()
+            .map(|scanned| scanned.photo)
+            .collect();
+        assert_eq!(delivered, expected);
+    }
+
+    #[test]
+    fn a_cancelled_scan_reads_no_further_photos_even_when_none_of_them_have_marks() {
+        let scanned_photos = AtomicUsize::new(0);
+        let (sender, _found) = mpsc::channel();
+        let signals = ScanSignals::default();
+        let scan = |_: ImageId, _: &Path| {
+            let scanned_so_far = scanned_photos.fetch_add(1, Ordering::Relaxed) + 1;
+            if scanned_so_far == 3 {
+                signals.cancelled.store(true, Ordering::Release);
+            }
+            None
+        };
+
+        send_scanned_photos_in_batches(unscanned_paths(1000), &scan, &sender, &signals, NEVER);
+
+        assert_eq!(scanned_photos.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn dropping_a_scan_cancels_it() {
+        let scan = MarkScan::scanning_with(Vec::new(), |_, _| None, NEVER).unwrap();
+        let signals = scan.signals.clone();
+
+        drop(scan);
+
+        assert!(signals.is_cancelled());
+    }
+
+    #[test]
+    fn a_scan_whose_receiver_is_gone_stops_at_its_next_delivery() {
+        let scanned_photos = AtomicUsize::new(0);
+        let (sender, found) = mpsc::channel();
+        drop(found);
+        let scan = |photo: ImageId, _: &Path| {
+            scanned_photos.fetch_add(1, Ordering::Relaxed);
+            Some(found_nothing_marked(photo))
+        };
+
+        send_scanned_photos_in_batches(
+            unscanned_paths(1000),
+            &scan,
+            &sender,
+            &ScanSignals::default(),
+            Duration::ZERO,
+        );
+
+        assert_eq!(scanned_photos.load(Ordering::Relaxed), 1);
+    }
 }

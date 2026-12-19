@@ -21,6 +21,7 @@ pub(crate) struct Inspector {
     focused: Option<Field>,
     unresolved: BTreeMap<Field, Vec<String>>,
     hovered_star: Option<u8>,
+    pub(super) awaiting_fields_of: Option<ImageId>,
 }
 
 impl Default for Inspector {
@@ -34,6 +35,7 @@ impl Default for Inspector {
             focused: None,
             unresolved: BTreeMap::new(),
             hovered_star: None,
+            awaiting_fields_of: None,
         }
     }
 }
@@ -106,9 +108,25 @@ impl State {
     }
 
     pub(crate) fn show_current_photo_in_inspector(&mut self) {
-        self.open_metadata(self.browsing.cursor());
+        self.open_metadata_without_blocking(self.browsing.cursor());
         self.want_histogram_of_cursor();
-        let fields = self.current_fields().cloned().unwrap_or_default();
+        let fields = self.current_fields().cloned();
+        self.inspector.awaiting_fields_of = match fields {
+            Some(_) => None,
+            None => self.current_photo(),
+        };
+        self.inspector.show_photo(&fields.unwrap_or_default());
+    }
+
+    pub(super) fn show_in_inspector_once_opened(&mut self, photo: ImageId) {
+        let is_awaited = self.inspector.awaiting_fields_of == Some(photo);
+        if !is_awaited || self.inspector.typing.is_some() {
+            return;
+        }
+        let Some(fields) = self.metadata.fields(photo).cloned() else {
+            return;
+        };
+        self.inspector.awaiting_fields_of = None;
         self.inspector.show_photo(&fields);
     }
 
@@ -121,6 +139,7 @@ impl State {
     pub(crate) fn field_focus_changed(&mut self, field: Field, focused: bool) {
         if focused {
             self.browsing.leave_the_cursor_to_the_user();
+            self.open_fields_of(self.browsing.cursor());
             self.inspector.focused = Some(field);
             self.reload_code_tables();
             return;
@@ -171,6 +190,7 @@ impl State {
             return;
         }
         self.commit_typing();
+        self.open_fields_of(self.browsing.cursor());
         let Some(photo) = self.current_photo() else {
             return;
         };
@@ -338,7 +358,8 @@ impl State {
         true
     }
 
-    fn can_edit_fields(&self) -> bool {
+    fn can_edit_fields(&mut self) -> bool {
+        self.open_fields_of(self.browsing.cursor());
         self.browsing.focused_index().is_some()
             && !self.browsing.has_several_selected()
             && self.current_fields().is_some()

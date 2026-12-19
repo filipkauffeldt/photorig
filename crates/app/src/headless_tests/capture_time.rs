@@ -43,8 +43,7 @@ fn select_by_name(app: &mut Harness, name: &str) {
     app.wait_until("the shooting info", |state| {
         state
             .photos
-            .shooting_info_of(state.photos.records()[state.browsing.cursor()].id)
-            .is_some()
+            .has_read_shooting_info_of(state.photos.records()[state.browsing.cursor()].id)
     });
 }
 

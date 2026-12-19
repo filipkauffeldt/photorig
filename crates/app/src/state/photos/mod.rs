@@ -4,6 +4,8 @@ mod invariants;
 mod marks;
 mod placeholders;
 mod readings;
+#[cfg(test)]
+mod shooting_info_tests;
 mod staging;
 
 use std::collections::{HashMap, HashSet};
@@ -16,9 +18,13 @@ pub(crate) use counts::LibraryCounts;
 pub(crate) use placeholders::{Placeholder, Placeholders};
 
 use crate::facts::synthetic_capture_facts;
+use crate::inbox::Inbox;
+use crate::latest_request_worker::LatestRequestWorker;
 use crate::library::{self, Item};
 use crate::metadata::MarkScan;
-use crate::shooting_info::ShootingInfo;
+use crate::shooting_info::{
+    ShootingInfo, ShootingInfoRead, ShootingInfoRequest, shooting_info_worker,
+};
 
 pub(crate) struct Photos {
     records: Vec<ImageRecord>,
@@ -28,6 +34,10 @@ pub(crate) struct Photos {
     orientations: HashMap<usize, Orientation>,
     crops: HashMap<ImageId, Crop>,
     shooting_info: HashMap<ImageId, ShootingInfo>,
+    partly_known_shooting_info: HashSet<ImageId>,
+    shooting_info_generation: u64,
+    shooting_info_reads: Inbox<ShootingInfoRead>,
+    shooting_info_worker: LatestRequestWorker<ShootingInfoRequest>,
     facts_awaited: usize,
     mark_scan: Option<MarkScan>,
     marks_loaded: bool,
@@ -36,6 +46,7 @@ pub(crate) struct Photos {
 
 impl Photos {
     pub(super) fn listing(items: &[Item]) -> Self {
+        let shooting_info_reads = Inbox::default();
         Self {
             records: unculled_records(items),
             placeholders: Placeholders::default(),
@@ -44,6 +55,10 @@ impl Photos {
             orientations: HashMap::new(),
             crops: HashMap::new(),
             shooting_info: HashMap::new(),
+            partly_known_shooting_info: HashSet::new(),
+            shooting_info_generation: 0,
+            shooting_info_worker: shooting_info_worker(shooting_info_reads.post()),
+            shooting_info_reads,
             facts_awaited: 0,
             mark_scan: None,
             marks_loaded: true,

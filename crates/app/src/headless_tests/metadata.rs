@@ -94,6 +94,7 @@ fn same_as_previous_takes_the_photo_before_in_the_sort_order() {
         app.state().photos.image_name(app.state().browsing.cursor()),
         "c.jpg"
     );
+    app.wait_for_the_current_fields();
     assert_eq!(caption(&app), "first by time");
 }
 
@@ -137,6 +138,7 @@ fn opening_another_folder_saves_the_field_being_typed_in() {
     app.command_key('o');
     app.answer_folder_dialog(Some(other.path()), false);
     app.wait_for_the_capture_facts();
+    app.wait_for_the_current_fields();
 
     assert_eq!(
         saved(&mut app, &folder, "b.jpg")

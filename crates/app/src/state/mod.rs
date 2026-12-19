@@ -51,6 +51,8 @@ mod photos;
 mod picture_sources;
 mod preferences;
 mod problem_details;
+#[cfg(test)]
+mod reading_without_blocking_tests;
 mod refresh;
 mod resize_choice;
 mod rotation;

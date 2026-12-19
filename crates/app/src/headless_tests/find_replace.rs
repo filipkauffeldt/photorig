@@ -277,6 +277,7 @@ fn the_find_next_button_moves_the_metadata_panel_to_the_photo() {
         app.state().photos.image_name(app.state().browsing.cursor()),
         "c.jpg"
     );
+    app.wait_for_the_current_fields();
     assert_eq!(
         app.state()
             .current_fields()

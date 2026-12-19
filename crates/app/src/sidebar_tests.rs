@@ -49,9 +49,11 @@ impl Session {
     }
 
     fn settle(&mut self) {
-        for _ in 0..3 {
-            self.runtime.frame(1.0 / 60.0);
-        }
+        wait_until(
+            &mut self.runtime,
+            "the current photo to open",
+            current_photo_metadata_settled,
+        );
     }
 
     fn press_with(&mut self, key: Key, mods: Mods) {
@@ -142,10 +144,37 @@ fn start(folder: &Path) -> Runtime<State> {
     let mut runtime = app::build(&options)
         .unwrap()
         .headless_runtime(SIZE, Env::new(true, 1.0));
+    wait_until(&mut runtime, "the folder to finish reading", |state| {
+        state.photos.has_read_every_photo()
+            && current_photo_metadata_settled(state)
+            && state
+                .current_photo()
+                .is_none_or(|photo| state.photos.has_read_shooting_info_of(photo))
+    });
+    runtime
+}
+
+fn settle_frames(runtime: &mut Runtime<State>) {
     for _ in 0..3 {
         runtime.frame(1.0 / 60.0);
     }
-    runtime
+}
+
+fn current_photo_metadata_settled(state: &State) -> bool {
+    state.current_photo().is_none()
+        || state.current_fields().is_some()
+        || state.notices.toast().is_some()
+}
+
+fn wait_until(runtime: &mut Runtime<State>, awaited: &str, done: impl Fn(&State) -> bool) {
+    for _ in 0..2_000 {
+        settle_frames(runtime);
+        if done(&runtime.state) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("timed out waiting for {awaited}");
 }
 
 fn primary() -> Mods {

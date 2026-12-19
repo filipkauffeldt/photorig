@@ -28,6 +28,8 @@ pub(crate) const MAX_SEGMENT_PAYLOAD_BYTES: usize =
 const MAX_XMP_PACKET_BYTES: usize = MAX_SEGMENT_PAYLOAD_BYTES - XMP_APP1_SIGNATURE.len();
 const MAX_IRB_BYTES_PER_APP13: usize = (MAX_SEGMENT_PAYLOAD_BYTES - PHOTOSHOP_SIGNATURE.len()) & !1;
 const READ_CHUNK: usize = 64 * 1024;
+const LONGEST_SIGNATURE_BYTES: usize = XMP_APP1_SIGNATURE.len();
+const _: () = assert!(PHOTOSHOP_SIGNATURE.len() <= LONGEST_SIGNATURE_BYTES);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JpegSegment {
@@ -83,7 +85,21 @@ impl JpegSegments {
     }
 }
 
-pub fn read_jpeg_segments<R: Read>(mut source: R) -> Result<JpegSegments> {
+pub fn read_jpeg_segments<R: Read>(source: R) -> Result<JpegSegments> {
+    read_header_segments(source, PayloadsKept::Every)
+}
+
+pub(crate) fn read_jpeg_metadata_segments<R: Read>(source: R) -> Result<JpegSegments> {
+    read_header_segments(source, PayloadsKept::XmpAndPhotoshopOnly)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PayloadsKept {
+    Every,
+    XmpAndPhotoshopOnly,
+}
+
+fn read_header_segments<R: Read>(mut source: R, kept: PayloadsKept) -> Result<JpegSegments> {
     let mut magic = [0u8; 2];
     read_exact(&mut source, &mut magic)?;
     if magic != [MARKER_PREFIX, SOI_MARKER] {
@@ -102,8 +118,12 @@ pub fn read_jpeg_segments<R: Read>(mut source: R) -> Result<JpegSegments> {
         if is_parameterless_marker(marker) {
             continue;
         }
-        segments.push(read_segment_payload(&mut source, marker)?);
-        if marker == SOS_MARKER {
+        let is_scan_header = marker == SOS_MARKER;
+        if is_scan_header && kept == PayloadsKept::XmpAndPhotoshopOnly {
+            break;
+        }
+        segments.extend(read_segment(&mut source, marker, kept)?);
+        if is_scan_header {
             break;
         }
     }
@@ -377,7 +397,21 @@ fn read_marker<R: Read>(source: &mut R) -> Result<u8> {
     }
 }
 
-fn read_segment_payload<R: Read>(source: &mut R, marker: u8) -> Result<JpegSegment> {
+fn read_segment<R: Read>(
+    source: &mut R,
+    marker: u8,
+    kept: PayloadsKept,
+) -> Result<Option<JpegSegment>> {
+    let payload_length = read_payload_length(source, marker)?;
+    match kept {
+        PayloadsKept::Every => read_payload(source, marker, payload_length).map(Some),
+        PayloadsKept::XmpAndPhotoshopOnly => {
+            read_payload_when_xmp_or_photoshop(source, marker, payload_length)
+        }
+    }
+}
+
+fn read_payload_length<R: Read>(source: &mut R, marker: u8) -> Result<usize> {
     let mut length_bytes = [0u8; 2];
     read_exact(source, &mut length_bytes)?;
     let length = u16::from_be_bytes(length_bytes);
@@ -386,9 +420,52 @@ fn read_segment_payload<R: Read>(source: &mut R, marker: u8) -> Result<JpegSegme
             "segment {marker:#04x} declares length {length}"
         )));
     }
-    let mut payload = vec![0u8; length as usize - usize::from(SEGMENT_LENGTH_FIELD_BYTES)];
+    Ok(usize::from(length - SEGMENT_LENGTH_FIELD_BYTES))
+}
+
+fn read_payload<R: Read>(source: &mut R, marker: u8, payload_length: usize) -> Result<JpegSegment> {
+    let mut payload = vec![0u8; payload_length];
     read_exact(source, &mut payload)?;
     Ok(JpegSegment { marker, payload })
+}
+
+fn read_payload_when_xmp_or_photoshop<R: Read>(
+    source: &mut R,
+    marker: u8,
+    payload_length: usize,
+) -> Result<Option<JpegSegment>> {
+    let signature = match marker {
+        APP1_MARKER => XMP_APP1_SIGNATURE,
+        APP13_MARKER => PHOTOSHOP_SIGNATURE,
+        _ => return skip_payload(source, payload_length).map(|()| None),
+    };
+    if payload_length < signature.len() {
+        return skip_payload(source, payload_length).map(|()| None);
+    }
+    let mut prefix_storage = [0u8; LONGEST_SIGNATURE_BYTES];
+    let prefix = &mut prefix_storage[..signature.len()];
+    read_exact(source, prefix)?;
+    if prefix != signature {
+        return skip_payload(source, payload_length - signature.len()).map(|()| None);
+    }
+    let mut payload = Vec::with_capacity(payload_length);
+    payload.extend_from_slice(prefix);
+    payload.resize(payload_length, 0);
+    read_exact(source, &mut payload[signature.len()..])?;
+    Ok(Some(JpegSegment { marker, payload }))
+}
+
+fn skip_payload<R: Read>(source: &mut R, payload_length: usize) -> Result<()> {
+    let skipped = std::io::copy(
+        &mut source.by_ref().take(payload_length as u64),
+        &mut std::io::sink(),
+    )?;
+    match skipped == payload_length as u64 {
+        true => Ok(()),
+        false => Err(truncated_header(
+            "a segment ends before its declared length",
+        )),
+    }
 }
 
 fn is_parameterless_marker(marker: u8) -> bool {
@@ -426,11 +503,11 @@ fn stream_remaining<R: Read, W: Write>(source: &mut R, sink: &mut CountingSink<W
 }
 
 fn read_exact<R: Read>(source: &mut R, buffer: &mut [u8]) -> Result<()> {
-    source.read_exact(buffer).map_err(|failure| {
-        MetaError::jpeg_corrupt(format!(
-            "truncated while reading the JPEG header: {failure}"
-        ))
-    })
+    source.read_exact(buffer).map_err(truncated_header)
+}
+
+fn truncated_header(detail: impl std::fmt::Display) -> MetaError {
+    MetaError::jpeg_corrupt(format!("truncated while reading the JPEG header: {detail}"))
 }
 
 struct CountingSink<W: Write> {
@@ -553,6 +630,10 @@ mod safety_tests;
 #[cfg(test)]
 #[path = "jpeg_camera_parts_tests.rs"]
 mod camera_parts_tests;
+
+#[cfg(test)]
+#[path = "jpeg_metadata_reading_tests.rs"]
+mod metadata_reading_tests;
 
 #[cfg(test)]
 mod tests {

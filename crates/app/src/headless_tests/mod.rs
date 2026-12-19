@@ -230,6 +230,12 @@ impl Harness {
         });
     }
 
+    fn wait_for_the_current_fields(&mut self) {
+        self.wait_until("the fields of the current photo", |state| {
+            state.current_fields().is_some()
+        });
+    }
+
     fn wait_for_the_decoded_thumbnails(&mut self) {
         self.wait_until("the decoded thumbnails", |state| {
             (0..state.photos.image_count()).all(|index| state.thumbnails.decoded(index).is_some())

@@ -1,3 +1,6 @@
+mod background_open;
+#[cfg(test)]
+mod background_open_tests;
 mod background_read;
 mod caption_start;
 mod code_sheet;
