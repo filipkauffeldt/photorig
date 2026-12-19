@@ -9,7 +9,17 @@ impl State {
         if let Some(pane) = self.browsing.pane_to_focus() {
             self.focus(pane);
         }
+        self.read_shooting_info_of_compare_panes();
         self.load_loupe_window();
+    }
+
+    fn read_shooting_info_of_compare_panes(&mut self) {
+        let panes = self.browsing.compare_panes().to_vec();
+        for pane in panes {
+            if !self.photos.placeholders().contains(pane) {
+                self.photos.read_shooting_info_of(pane);
+            }
+        }
     }
 
     pub(crate) fn compare_pane_size(&self) -> [f32; 2] {
