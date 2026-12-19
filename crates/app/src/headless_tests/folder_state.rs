@@ -678,3 +678,45 @@ fn saving_the_state_does_not_keep_the_window_drawing() {
         assert!(!app.runtime.frame(1.5));
     }
 }
+
+const BIG_FOLDER_PHOTOS: usize = 1_000;
+const CURSOR_PHOTO_IN_BIG_FOLDER: usize = 500;
+const PHOTOS_SAVED_AROUND_THE_CURSOR: usize = 201;
+
+fn big_folder_with_the_cursor_in_the_middle() -> (TempDir, Harness) {
+    let folder = numbered_photo_folder(BIG_FOLDER_PHOTOS);
+    let mut app = open(&folder);
+    app.runtime.update(|state, transaction| {
+        state.move_cursor(CURSOR_PHOTO_IN_BIG_FOLDER, transaction);
+    });
+    app.settle();
+    app.quit();
+    (folder, app)
+}
+
+#[test]
+fn a_big_folder_saves_only_the_photos_around_the_cursor() {
+    let (_folder, app) = big_folder_with_the_cursor_in_the_middle();
+
+    let saved = crate::folder_views_file::load(&app.config_file(SAVED_STATE_FILE))
+        .unwrap()
+        .unwrap();
+
+    let photos = &saved.folders[0].photos_around_the_cursor;
+    assert_eq!(photos.len(), PHOTOS_SAVED_AROUND_THE_CURSOR);
+    assert_eq!(photos[0], "p400.jpg");
+    assert_eq!(photos[PHOTOS_SAVED_AROUND_THE_CURSOR - 1], "p600.jpg");
+}
+
+#[test]
+fn the_cursor_of_a_photo_deleted_in_a_big_folder_moves_to_its_neighbour_after_a_restart() {
+    let (folder, app) = big_folder_with_the_cursor_in_the_middle();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    std::fs::remove_file(folder.path().join("p500.jpg")).unwrap();
+
+    let mut reopened = launch_with_config(Options::default(), config);
+    reopened.wait_until_the_folder_is_shown();
+
+    assert_eq!(name_of_cursor(&reopened), "p501.jpg");
+}

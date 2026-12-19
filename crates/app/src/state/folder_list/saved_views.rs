@@ -11,7 +11,6 @@ use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::folder_views_file::{self, FolderViewsFile, SavedChecks, SavedFolderView, SavedPlace};
 
 const SECONDS_BETWEEN_SAVES: f64 = 1.0;
-const PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR: usize = 100;
 
 #[derive(Default)]
 pub(super) struct SavingSchedule {
@@ -144,7 +143,8 @@ fn saved_view_of(view: &RememberedView) -> SavedFolderView {
         selected: view.selected.iter().filter_map(name_of).collect(),
         anchor: view.anchor.as_ref().and_then(name_of),
         cursor: view.cursor.as_ref().and_then(name_of),
-        photos_around_the_cursor: photos_around_the_cursor(view)
+        photos_around_the_cursor: view
+            .photos_around_the_cursor
             .iter()
             .filter_map(name_of)
             .collect(),
@@ -171,7 +171,7 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
         selected: saved.selected.iter().map(photo_named).collect(),
         anchor: saved.anchor.as_ref().map(photo_named),
         cursor: saved.cursor.as_ref().map(photo_named),
-        photos_in_order: (saved.photos_around_the_cursor.iter())
+        photos_around_the_cursor: (saved.photos_around_the_cursor.iter())
             .map(photo_named)
             .collect(),
         compare_panes: saved.compare_panes.iter().map(photo_named).collect(),
@@ -215,20 +215,4 @@ fn restored_checks_of<const OPTIONS: usize>(saved: &SavedChecks) -> CheckGroup<O
 
 fn name_in_folder(folder: &Path, photo: &Path) -> Option<String> {
     photo.strip_prefix(folder).ok()?.to_str().map(str::to_owned)
-}
-
-fn photos_around_the_cursor(view: &RememberedView) -> &[PathBuf] {
-    let position = view
-        .cursor
-        .as_ref()
-        .and_then(|cursor| {
-            view.photos_in_order
-                .iter()
-                .position(|photo| photo == cursor)
-        })
-        .unwrap_or(0);
-    let first = position.saturating_sub(PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR);
-    let end =
-        (position + PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR + 1).min(view.photos_in_order.len());
-    &view.photos_in_order[first..end]
 }
