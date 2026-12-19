@@ -259,7 +259,7 @@ fn dispatch_to_rename(state: &mut State, event: &KeyEvent, transaction: &mut Tx)
         Key::Escape => close_overlay_or_leave_field(state, transaction),
         Key::Enter if event.mods == Mods::default() => {
             transaction.blur();
-            state.apply_rename(transaction);
+            state.apply_rename();
         }
         _ => return false,
     }

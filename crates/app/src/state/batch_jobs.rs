@@ -206,6 +206,10 @@ impl BatchJobs {
         self.active.is_empty()
     }
 
+    pub(crate) fn is_running(&self, id: BatchJobId) -> bool {
+        self.active.iter().any(|entry| entry.view.id == id)
+    }
+
     pub(crate) fn active(&self) -> impl ExactSizeIterator<Item = &BatchJobView> {
         self.active.iter().map(|entry| &entry.view)
     }
@@ -417,6 +421,19 @@ mod tests {
 
         assert_eq!(only_job(&jobs).label, "Deleting");
         assert_eq!(jobs.extra_count(), 0);
+    }
+
+    #[test]
+    fn a_job_is_running_from_its_start_until_its_handle_finishes() {
+        let mut jobs = BatchJobs::default();
+        let handle = jobs.start("Exporting", determinate(3), true);
+        let id = handle.id();
+
+        assert!(jobs.is_running(id));
+        handle.finish();
+        jobs.apply_events();
+
+        assert!(!jobs.is_running(id));
     }
 
     #[test]

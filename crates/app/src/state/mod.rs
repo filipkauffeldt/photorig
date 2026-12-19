@@ -1,6 +1,7 @@
 mod about;
 mod actions;
 mod arriving_photos;
+mod background_file_operations;
 mod batch_job_commands;
 mod batch_jobs;
 mod browsing;
@@ -20,6 +21,7 @@ mod eject;
 mod external;
 mod file_commands;
 mod file_history;
+mod file_operation;
 mod filmstrip;
 mod filter;
 mod find_replace;
@@ -112,6 +114,9 @@ use notices::Notices;
 use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
+#[cfg(test)]
+pub(crate) use background_file_operations::FileOperationReport;
+pub(crate) use background_file_operations::FileOperations;
 pub(crate) use batch_jobs::{BatchJobHandle, BatchJobId, BatchJobView, BatchJobs, JobProgress};
 use capture_time_shift::CaptureTimeShifts;
 use changed_while_away::AwayCheck;
@@ -201,6 +206,7 @@ pub(crate) struct State {
     pub(crate) ingest: IngestState,
     pub(crate) batch_jobs: BatchJobs,
     pub(crate) capture_time_shifts: CaptureTimeShifts,
+    pub(crate) file_operations: FileOperations,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
@@ -245,6 +251,7 @@ impl State {
             ingest: IngestState::default(),
             batch_jobs: BatchJobs::default(),
             capture_time_shifts: CaptureTimeShifts::default(),
+            file_operations: FileOperations::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),

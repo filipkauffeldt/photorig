@@ -120,9 +120,10 @@ fn a_cropped_photo_keeps_its_crop_when_the_photo_before_it_moves_out() {
     let mut app = open_with_crops_read(&folder, 1);
 
     app.click("c0");
-    app.runtime.update(|state, transaction| {
-        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+    app.runtime.update(|state, _| {
+        state.move_selection_to(&canonical(elsewhere.path()));
     });
+    app.wait_for_the_file_operation();
     app.wait_for_the_decoded_thumbnails();
     app.runtime.update(|_, transaction| transaction.instant());
     app.settle();
@@ -156,7 +157,8 @@ fn the_outline_is_not_drawn_until_the_thumbnail_has_decoded() {
 
     app.click("c0");
     app.runtime.update(|state, transaction| {
-        state.move_selection_to(&canonical(elsewhere.path()), transaction);
+        state.move_selection_to(&canonical(elsewhere.path()));
+        state.finish_the_file_operation_in_place(transaction);
         state.loader.hold_thumbnail_decodes();
     });
     app.wait_until("the reloaded photos to offer their thumbnails", |state| {

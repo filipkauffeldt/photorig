@@ -5,11 +5,15 @@ use photorig_core::ImageRecord;
 use photorig_meta::expand_variables;
 use rune::{TextEdit, TrashError, Tx};
 
+use super::background_file_operations::{
+    FileOperationReport, announce_each_photo_unless_cancelled,
+};
 use super::file_history::FileUndoStep;
+use super::file_operation::{FileOperation, counted};
 use super::{
     BatchJobHandle, DialogPlace, JobProgress, Overlay, Photos, RenameWindow, State, ViewMode,
 };
-use crate::file_ops::{self, MovedFile, PhotoFiles, base_name_of};
+use crate::file_ops::{self, BatchOutcome, MovedFile, PhotoFiles, RenamePlan, base_name_of};
 use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::metadata::{OutsideStep, expansion_context};
@@ -33,12 +37,7 @@ impl State {
 
     pub(crate) fn confirm_delete(&mut self, transaction: &mut Tx) {
         self.close_overlay();
-        let targets: Vec<ImageRecord> = self
-            .browsing
-            .action_targets()
-            .into_iter()
-            .filter_map(|index| self.photos.record(index).cloned())
-            .collect();
+        let targets = self.action_target_records();
         if targets.is_empty() {
             return;
         }
@@ -128,45 +127,81 @@ impl State {
             .collect()
     }
 
-    pub(crate) fn apply_rename(&mut self, transaction: &mut Tx) {
-        let targets: Vec<usize> = self.browsing.action_targets();
-        if targets.is_empty() {
+    pub(crate) fn apply_rename(&mut self) {
+        if self.browsing.action_targets().is_empty() {
             self.close_overlay();
             return;
         }
         self.save_open_field_and_wait_for_metadata();
-        let mut moves = Vec::new();
-        let mut renamed = 0;
-        let mut failures = Vec::new();
-        for (position, index) in targets.into_iter().enumerate() {
-            let Some(record) = self.photos.record(index).cloned() else {
-                continue;
-            };
-            let Some(base) = self.expanded_rename_base(&record, position) else {
-                continue;
-            };
-            match file_ops::rename_photo(&record, &base) {
-                Ok(renamed_files) => {
-                    self.adopt_renamed_paths(index, &renamed_files);
-                    self.uploads.carry_marks_along(&renamed_files);
-                    moves.extend(renamed_files);
-                    renamed += 1;
-                }
-                Err(failure) => failures.push(failure),
-            }
+        let plans = self.planned_renames();
+        self.close_overlay();
+        if plans.is_empty() || self.refuse_while_a_file_operation_runs() {
+            return;
         }
-        if renamed > 0 {
+        let folders_when_asked = self.folder.members.clone();
+        let label = format!("Renaming {}", counted(plans.len()));
+        self.start_file_operation(
+            FileOperation::Rename,
+            label,
+            plans.len(),
+            move |job, gate| {
+                let outcome = file_ops::rename_photos(
+                    &plans,
+                    announce_each_photo_unless_cancelled(job, gate),
+                );
+                FileOperationReport::Renamed {
+                    folders_when_asked,
+                    outcome,
+                }
+            },
+        );
+    }
+
+    fn planned_renames(&self) -> Vec<RenamePlan> {
+        self.browsing
+            .action_targets()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(position, index)| {
+                let record = self.photos.record(index)?;
+                let new_base = self.expanded_rename_base(record, position)?;
+                Some(RenamePlan {
+                    record: record.clone(),
+                    new_base,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn report_renamed(
+        &mut self,
+        folders_when_asked: &[PathBuf],
+        outcome: BatchOutcome,
+        transaction: &mut Tx,
+    ) {
+        if !outcome.placed.is_empty() {
+            let moves = outcome.moves();
+            self.uploads.carry_marks_along(&moves);
             self.remember_file_undo(FileUndoStep {
                 moves,
                 left_the_folder: false,
             });
-            self.notices
-                .show_file_undo_toast(format!("Renamed {}", counted(renamed)));
-            self.refresh_order(transaction);
+            if self.folder.members == folders_when_asked {
+                self.adopt_renamed_photos(&outcome);
+                self.refresh_order(transaction);
+            }
         }
-        self.close_overlay();
-        for failure in failures {
-            self.notices.report_problem("Cannot rename", &failure);
+        self.show_operation_result(FileOperation::Rename, &outcome);
+        self.report_failures(FileOperation::Rename, outcome.failures);
+    }
+
+    fn adopt_renamed_photos(&mut self, outcome: &BatchOutcome) {
+        let indices = self.photos.indices_of_listed_photos_by_path();
+        let renamed: Vec<_> = (outcome.placed.iter())
+            .filter_map(|placed| Some((*indices.get(placed.photo.as_path())?, &placed.files)))
+            .collect();
+        for (index, moves) in renamed {
+            self.adopt_renamed_paths(index, moves);
         }
     }
 
@@ -205,93 +240,137 @@ impl State {
             DialogPlace::Folders,
             title,
             transaction,
-            move |state, destination, transaction| match moving {
-                true => {
-                    state.move_selection_to(&destination, transaction);
-                }
-                false => {
-                    state.copy_selection_to(&destination);
+            move |state, destination, _| match moving {
+                true => state.move_selection_to(&destination),
+                false => state.copy_selection_to(&destination),
+            },
+        );
+    }
+
+    pub(crate) fn copy_selection_to(&mut self, destination: &Path) {
+        let targets = self.action_target_records();
+        if targets.is_empty() || self.refuse_while_a_file_operation_runs() {
+            return;
+        }
+        let destination = destination.to_owned();
+        let label = format!("Copying to {}", library::file_name(&destination));
+        self.start_file_operation(
+            FileOperation::Copy,
+            label,
+            targets.len(),
+            move |job, gate| {
+                let outcome = file_ops::copy_photos(
+                    &targets,
+                    &destination,
+                    announce_each_photo_unless_cancelled(job, gate),
+                );
+                FileOperationReport::Copied {
+                    destination,
+                    outcome,
                 }
             },
         );
     }
 
-    pub(crate) fn copy_selection_to(&mut self, destination: &Path) -> bool {
-        if self.browsing.action_targets().is_empty() {
-            return false;
+    pub(super) fn report_copied(
+        &mut self,
+        destination: &Path,
+        outcome: BatchOutcome,
+        transaction: &mut Tx,
+    ) {
+        if !outcome.placed.is_empty() && self.folder.holds(destination) {
+            self.reload_folder_keeping_view(transaction);
         }
-        let targets: Vec<ImageRecord> = self
-            .browsing
-            .action_targets()
-            .into_iter()
-            .filter_map(|index| self.photos.record(index).cloned())
-            .collect();
-        let mut copied = 0;
-        let mut failures = Vec::new();
-        for record in &targets {
-            match file_ops::copy_photo(record, destination) {
-                Ok(_) => copied += 1,
-                Err(failure) => failures.push(failure),
-            }
-        }
-        if copied > 0 {
-            if self.folder.holds(destination) {
-                self.reload_folder_keeping_view(&mut Tx::default());
-            }
-            self.notices
-                .show_notice(format!("Copied {}", counted(copied)));
-        }
-        for failure in failures {
-            self.notices.report_problem("Cannot copy", &failure);
-        }
-        copied > 0
+        self.show_operation_result(FileOperation::Copy, &outcome);
+        self.report_failures(FileOperation::Copy, outcome.failures);
     }
 
-    pub(crate) fn move_selection_to(&mut self, destination: &Path, transaction: &mut Tx) -> bool {
-        if self.browsing.action_targets().is_empty() {
-            return false;
-        }
-        let targets: Vec<ImageRecord> = self
-            .browsing
-            .action_targets()
-            .into_iter()
-            .filter_map(|index| self.photos.record(index).cloned())
+    pub(crate) fn move_selection_to(&mut self, destination: &Path) {
+        let targets: Vec<ImageRecord> = (self.action_target_records().into_iter())
             .filter(|record| !is_in_folder(record, destination))
             .collect();
         if targets.is_empty() {
             self.notices.show_notice("Already in this folder".into());
-            return false;
+            return;
+        }
+        if self.refuse_while_a_file_operation_runs() {
+            return;
         }
         self.save_open_field_and_wait_for_metadata();
-        let mut moves = Vec::new();
-        let mut moved = 0;
-        let mut failures = Vec::new();
-        for record in &targets {
-            match file_ops::move_photo(record, destination) {
-                Ok(moved_files) => {
-                    self.uploads.carry_marks_along(&moved_files);
-                    moves.extend(moved_files);
-                    moved += 1;
+        let folders_when_asked = self.folder.members.clone();
+        let destination = destination.to_owned();
+        let label = format!("Moving to {}", library::file_name(&destination));
+        self.start_file_operation(
+            FileOperation::Move,
+            label,
+            targets.len(),
+            move |job, gate| {
+                let outcome = file_ops::move_photos(
+                    &targets,
+                    &destination,
+                    announce_each_photo_unless_cancelled(job, gate),
+                );
+                FileOperationReport::Moved {
+                    destination,
+                    folders_when_asked,
+                    outcome,
                 }
-                Err(failure) => failures.push(failure),
-            }
-        }
-        if moved > 0 {
+            },
+        );
+    }
+
+    pub(super) fn report_moved(
+        &mut self,
+        destination: &Path,
+        folders_when_asked: &[PathBuf],
+        outcome: BatchOutcome,
+        transaction: &mut Tx,
+    ) {
+        if !outcome.placed.is_empty() {
+            let moves = outcome.moves();
+            self.uploads.carry_marks_along(&moves);
             self.remember_file_undo(FileUndoStep {
                 moves,
                 left_the_folder: true,
             });
-            self.reload_folder_keeping_view(transaction);
-            self.notices
-                .show_file_undo_toast(format!("Moved {}", counted(moved)));
+            if self.folder.members == folders_when_asked || self.folder.holds(destination) {
+                self.reload_folder_keeping_view(transaction);
+            }
         }
+        self.show_operation_result(FileOperation::Move, &outcome);
+        self.report_failures(FileOperation::Move, outcome.failures);
+    }
+
+    fn show_operation_result(&mut self, operation: FileOperation, outcome: &BatchOutcome) {
+        let photos = outcome.placed.len();
+        if photos == 0 && !outcome.cancelled {
+            return;
+        }
+        let message = operation.result_message(photos, outcome.cancelled);
+        let can_be_undone = operation != FileOperation::Copy && photos > 0;
+        match can_be_undone {
+            true => self.notices.show_file_undo_toast(message),
+            false => self.notices.show_notice(message),
+        }
+    }
+
+    fn report_failures(&mut self, operation: FileOperation, failures: Vec<file_ops::FileOpError>) {
         for failure in failures {
-            self.notices.report_problem("Cannot move", &failure);
+            self.notices
+                .report_problem(operation.failure_summary(), &failure);
         }
-        moved > 0
+    }
+
+    fn action_target_records(&self) -> Vec<ImageRecord> {
+        (self.browsing.action_targets().into_iter())
+            .filter_map(|index| self.photos.record(index).cloned())
+            .collect()
     }
 
     pub(crate) fn undo_latest_file_operation(&mut self, transaction: &mut Tx) -> bool {
+        if self.refuse_while_a_file_operation_runs() {
+            return false;
+        }
         let Some(step) = self.file_history.take_latest_file_undo() else {
             return false;
         };
@@ -432,13 +511,6 @@ fn item_of(record: &ImageRecord) -> Item {
     }
 }
 
-fn counted(count: usize) -> String {
-    match count {
-        1 => "1 photo".to_owned(),
-        _ => format!("{count} photos"),
-    }
-}
-
 fn rename_seed(photos: &Photos, targets: &[usize]) -> Option<String> {
     match targets {
         [] => None,
@@ -498,7 +570,8 @@ mod tests {
 
         state.open_rename();
         *state.rename_template_mut().unwrap() = TextEdit::new("final");
-        state.apply_rename(&mut transaction);
+        state.apply_rename();
+        state.finish_the_file_operation_in_place(&mut transaction);
 
         let renamed = photo_position(&state, "final.NEF");
         assert_eq!(
@@ -548,7 +621,8 @@ mod tests {
         state.click(position, Mods::default());
         let mut transaction = Tx::default();
 
-        state.move_selection_to(destination.path(), &mut transaction);
+        state.move_selection_to(destination.path());
+        state.finish_the_file_operation_in_place(&mut transaction);
 
         for extension in ["NEF", "jpg", "WAV", "xmp"] {
             assert!(exists(destination.path(), &format!("a.{extension}")));
@@ -573,7 +647,8 @@ mod tests {
         let mut state = state_over(folder.path());
         state.click(0, Mods::default());
 
-        state.move_selection_to(destination.path(), &mut Tx::default());
+        state.move_selection_to(destination.path());
+        state.finish_the_file_operation_in_place(&mut Tx::default());
 
         assert_eq!(
             std::fs::read(destination.path().join("a.NEF")).unwrap(),
