@@ -23,6 +23,7 @@ mod mark_filters;
 mod marks;
 mod metadata;
 mod name_cut;
+mod overlay_scroll;
 mod picture;
 mod problem;
 mod quit;

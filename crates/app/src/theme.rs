@@ -142,12 +142,19 @@ fn shape_segmented_control(kit: &mut Kit) {
 }
 
 pub(crate) fn grid_scroll_bar_style(row_pitch: f32) -> ScrollBarStyle {
-    monochrome_overlay_scroll_bar().row_pitch(row_pitch)
+    monochrome_overlay_scroll_bar()
+        .hover_target()
+        .row_pitch(row_pitch)
+}
+
+pub(crate) fn panel_scroll_bar_style() -> ScrollBarStyle {
+    monochrome_overlay_scroll_bar()
 }
 
 pub(crate) fn filmstrip_scroll_bar_style() -> ScrollBarStyle {
     // A thicker strip would cover the marks under the frames and swallow their hover.
     monochrome_overlay_scroll_bar()
+        .hover_target()
         .horizontal()
         .webkit_parts(
             size::SCROLLBAR_HOVER_WIDTH,
@@ -161,7 +168,6 @@ pub(crate) fn filmstrip_scroll_bar_style() -> ScrollBarStyle {
 fn monochrome_overlay_scroll_bar() -> ScrollBarStyle {
     let colors = colors();
     ScrollBarStyle::scroll_view(kit())
-        .hover_target()
         .width(size::SCROLLBAR_WIDTH)
         .hover_width(size::SCROLLBAR_HOVER_WIDTH)
         .min_thumb(size::SCROLLBAR_MIN_THUMB)

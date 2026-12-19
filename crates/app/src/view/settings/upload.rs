@@ -9,6 +9,7 @@ use rune_theme_opencode::icons;
 use super::setting_row;
 use crate::state::{ConnectionTest, DraftSlot, ProblemSource, SettingsWindow, State};
 use crate::theme::{self, colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view::problem::problem_line;
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
 use crate::view::stops::{segment_stops, switch_stop, typing_stop};
@@ -18,26 +19,28 @@ const GROUPS_PER_ROW: usize = 8;
 const PROTOCOLS: [Protocol; 3] = [Protocol::Ftp, Protocol::Ftps, Protocol::Sftp];
 
 pub(super) fn upload_settings(state: &State, window: &SettingsWindow) -> El {
-    col()
-        .key("upload-settings")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .gap(space::M)
-        .child(setting_row("Destinations", add_preset_button()))
-        .children(
-            state
-                .uploads_ui
-                .presets()
-                .presets
-                .iter()
-                .enumerate()
-                .map(|(position, preset)| preset_row(window, position, preset)),
-        )
-        .children(editor(window))
+    overlay_scrolled(
+        col()
+            .key("upload-settings")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .gap(space::M)
+            .child(setting_row("Destinations", add_preset_button()))
+            .children(
+                state
+                    .uploads_ui
+                    .presets()
+                    .presets
+                    .iter()
+                    .enumerate()
+                    .map(|(position, preset)| preset_row(window, position, preset)),
+            )
+            .children(editor(window)),
+    )
 }
 
 fn add_preset_button() -> El {

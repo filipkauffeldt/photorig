@@ -8,6 +8,7 @@ use rune_kit::TextInput;
 use crate::metadata::{CodeLine, CodeRow, CodeSection, ShownCodes, ranges_ignoring_case};
 use crate::state::{CodeViewer, State, code_cell_key, code_row_key};
 use crate::theme::{colors, field_kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 pub(super) fn code_viewer_dialog(state: &State, viewer: &CodeViewer) -> El {
     let dialog = col()
@@ -113,11 +114,15 @@ fn sections(state: &State, viewer: &CodeViewer) -> El {
         .max_h(size::CODE_DIALOG.1 - size::CODE_CHROME)
         .scroll_xy();
     if shown.lines.is_empty() {
-        return list.child(text("No matches").font(type_::BODY).color(colors().dim));
+        return overlay_scrolled(
+            list.child(text("No matches").font(type_::BODY).color(colors().dim)),
+        );
     }
     let table = Rc::new(CodeTable::measured(shown, &viewer.search.text));
-    list.scroll_margin(table.widest_code_column())
-        .child(virtual_lines(table))
+    overlay_scrolled(
+        list.scroll_margin(table.widest_code_column())
+            .child(virtual_lines(table)),
+    )
 }
 
 fn virtual_lines(table: Rc<CodeTable>) -> El {

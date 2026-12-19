@@ -306,7 +306,7 @@ fn the_uploads_panel_follows_queue_events() {
 
 const QUEUED_JOBS: u64 = 3_000;
 
-fn queue_of_queued_jobs(app: &mut Harness, count: u64) {
+pub(super) fn queue_of_queued_jobs(app: &mut Harness, count: u64) {
     app.runtime.update(|state, _| {
         state.uploads.jobs = (0..count)
             .map(|id| UploadJobView {
@@ -322,7 +322,7 @@ fn queue_of_queued_jobs(app: &mut Harness, count: u64) {
     });
 }
 
-fn mounted_job_rows(app: &Harness) -> usize {
+pub(super) fn mounted_job_rows(app: &Harness) -> usize {
     (app.runtime.elements().iter())
         .filter(|element| {
             element.key.as_deref().is_some_and(|key| {

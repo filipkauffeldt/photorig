@@ -11,6 +11,7 @@ use super::problem::problem_line;
 use crate::ingest::{AvailableCard, CardOrigin};
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view_text::byte_size_text;
 
 pub(crate) use fields::ingest_fields;
@@ -27,7 +28,7 @@ pub(super) fn ingest_dialog(state: &State) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(title_row())
-        .child(card_list(state))
+        .child(overlay_scrolled(card_list(state)))
         .child(add_folder_row())
         .child(el().w_full().h(size::HAIRLINE).fill(colors().line))
         .child(ingest_fields(state))

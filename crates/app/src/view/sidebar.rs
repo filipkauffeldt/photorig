@@ -17,6 +17,7 @@ use crate::state::{
 };
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::{finished_over_total, sending_fraction};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 const FOLDER_ROWS_ALWAYS_SHOWN: usize = 3;
 
@@ -35,7 +36,7 @@ pub(super) fn sidebar(state: &State) -> El {
         folder_list: &state.folder_list,
         folder_name_truncation: general.truncation_of(NameKind::Folder),
     };
-    col()
+    let panel = col()
         .key("sidebar")
         .w(state.panel_length(PanelEdge::Sidebar))
         .h_full()
@@ -79,7 +80,8 @@ pub(super) fn sidebar(state: &State) -> El {
             state.browsing.filter(),
         ))
         .child(spacer())
-        .child(settings_row(&state.overlay))
+        .child(settings_row(&state.overlay));
+    overlay_scrolled(panel)
 }
 
 pub(super) fn sidebar_toggle() -> El {
@@ -221,7 +223,7 @@ fn recent_folder_list(parts: &FolderListParts) -> Option<El> {
         })
         .children(all)
         .children(rows);
-    (!parts.folder_list.rows().is_empty()).then_some(list)
+    (!parts.folder_list.rows().is_empty()).then(|| overlay_scrolled(list))
 }
 
 fn height_of_rows(row_count: usize) -> f32 {

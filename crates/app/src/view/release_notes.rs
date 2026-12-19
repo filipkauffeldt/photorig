@@ -3,6 +3,7 @@ use rune_kit::{Button, ButtonVariant};
 
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 pub(super) fn release_notes_sheet(state: &State) -> El {
     let (title, notes) = match state.updates.status.offer() {
@@ -22,7 +23,7 @@ pub(super) fn release_notes_sheet(state: &State) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(text(title).font(type_::TITLE).color(colors().text))
-        .child(
+        .child(overlay_scrolled(
             col()
                 .key("release-notes-scroll")
                 .w_full()
@@ -39,7 +40,7 @@ pub(super) fn release_notes_sheet(state: &State) -> El {
                         .wrap()
                         .selectable(true),
                 ),
-        )
+        ))
         .child(row().w_full().child(spacer()).child(close_button()))
 }
 

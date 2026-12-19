@@ -9,6 +9,7 @@ use super::problem::details_button;
 use crate::settings::NameTruncation;
 use crate::state::{ProblemSource, State, UploadJobView, UploadPhase, Uploads};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 pub(super) fn uploads_list(
     uploads: &Uploads,
@@ -31,29 +32,31 @@ fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
         None => text("Nothing sent yet")
             .font(type_::SECONDARY)
             .color(colors().dim),
-        Some(newest) => col()
-            .key("upload-jobs")
-            .w_full()
-            .max_h(size::UPLOADS_LIST_MAX_HEIGHT)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(
-                col()
-                    .key("upload-job-rows")
-                    .w_full()
-                    .gap(space::S)
-                    .growth(GrowthSpec::default())
-                    .virtual_rows(
-                        jobs.len(),
-                        size::UPLOAD_JOB_ROW,
-                        newest_first_key,
-                        move |state: &State, position| {
-                            job_row(newest_first(state, position), file_names)
-                        },
-                    )
-                    .virtual_rows_version((jobs.len(), newest.job.0)),
-            ),
+        Some(newest) => overlay_scrolled(
+            col()
+                .key("upload-jobs")
+                .w_full()
+                .max_h(size::UPLOADS_LIST_MAX_HEIGHT)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .key("upload-job-rows")
+                        .w_full()
+                        .gap(space::S)
+                        .growth(GrowthSpec::default())
+                        .virtual_rows(
+                            jobs.len(),
+                            size::UPLOAD_JOB_ROW,
+                            newest_first_key,
+                            move |state: &State, position| {
+                                job_row(newest_first(state, position), file_names)
+                            },
+                        )
+                        .virtual_rows_version((jobs.len(), newest.job.0)),
+                ),
+        ),
     }
 }
 

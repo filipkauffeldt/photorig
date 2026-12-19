@@ -5,6 +5,7 @@ use super::glyphs;
 use crate::problem::Problem;
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 
 pub(super) fn problem_line(summary: El, problem: &Problem, source: ProblemSource) -> El {
     let button = problem.detail.is_some().then(|| details_button(source));
@@ -50,6 +51,7 @@ pub(super) fn problem_details_layer(state: &State) -> Option<El> {
             stick_bottom: false,
         })
         .child(message);
+    let surface = overlay_scrolled(surface);
     let surface = popover::raised(kit(), surface, size::NAV_RADIUS).modal_tx(
         true,
         |state: &mut State, transaction: &mut Tx| {

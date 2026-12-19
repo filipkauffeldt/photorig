@@ -42,6 +42,7 @@ mod multiple_folders;
 mod name_truncation;
 mod open_with_subfolders;
 mod paging;
+mod panel_scrollbars;
 mod panels;
 mod problem_details;
 mod raw_formats;

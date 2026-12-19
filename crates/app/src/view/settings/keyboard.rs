@@ -5,6 +5,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, TextInput};
 use crate::action_names::{NAMED_ACTIONS, action_name};
 use crate::state::{Capture, SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view::stops::{ringed, typing_stop};
 
 pub(super) fn keyboard_settings(state: &State, window: &SettingsWindow) -> El {
@@ -19,7 +20,7 @@ pub(super) fn keyboard_settings(state: &State, window: &SettingsWindow) -> El {
         .gap(space::M)
         .child(toolbar(window))
         .children(keymap_notes(state))
-        .child(
+        .child(overlay_scrolled(
             col()
                 .key("bindings")
                 .w_full()
@@ -29,7 +30,7 @@ pub(super) fn keyboard_settings(state: &State, window: &SettingsWindow) -> El {
                     stick_bottom: false,
                 })
                 .children(rows),
-        )
+        ))
 }
 
 fn matches_search(state: &State, window: &SettingsWindow, action: Action, name: &str) -> bool {
