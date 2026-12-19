@@ -381,6 +381,9 @@ fn an_earlier_photo_landing_does_not_take_over_from_a_field_being_typed_in() {
     start_ingest(&mut app);
     gate.release(&["a1.NEF"]);
     wait_for_photos(&mut app, 1);
+    app.wait_until("the fields of the photo", |state| {
+        state.current_fields().is_some()
+    });
     app.click("field-description");
     app.type_text("Kickoff");
 

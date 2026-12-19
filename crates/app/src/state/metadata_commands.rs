@@ -37,6 +37,7 @@ impl State {
     }
 
     fn copy_current_metadata(&mut self) -> bool {
+        self.open_fields_of(self.browsing.cursor());
         let selection = self.settings.copy_fields.selection();
         let fields = self
             .current_photo()

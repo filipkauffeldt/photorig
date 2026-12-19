@@ -74,10 +74,18 @@ impl State {
         let scanned = self.photos.take_scanned_marks();
         let fields_read = self.metadata.take_background_reads();
         let shooting_info_read = self.photos.take_shooting_info_reads();
-        let changed =
-            !failures.is_empty() || !scanned.is_empty() || fields_read || shooting_info_read;
-        for failure in failures {
+        let opens = self.metadata.take_background_opens();
+        let changed = !failures.is_empty()
+            || !scanned.is_empty()
+            || fields_read
+            || shooting_info_read
+            || !opens.opened.is_empty()
+            || !opens.failures.is_empty();
+        for failure in failures.into_iter().chain(opens.failures) {
             self.notices.report::<()>(Err(failure));
+        }
+        for photo in opens.opened {
+            self.show_opened_photo(photo);
         }
         let marks_arrived = !scanned.is_empty();
         for found in scanned {
@@ -136,8 +144,15 @@ impl State {
         if self.photos.placeholders().contains(index) {
             return;
         }
-        self.read_shooting_info_without_blocking(index);
-        self.open_fields_of(index);
+        match self.reads_in_the_background() {
+            true => {
+                self.photos.read_shooting_info_in_background_of(index);
+                self.open_fields_in_background_of(index);
+            }
+            false => {
+                self.open_metadata(index);
+            }
+        }
     }
 
     pub(super) fn read_shooting_info_without_blocking(&mut self, index: usize) {
@@ -164,10 +179,25 @@ impl State {
             .metadata
             .open(photo, &record.path, record.companion.as_deref());
         self.notices.report(opened)?;
+        self.show_opened_photo(photo);
+        Some(photo)
+    }
+
+    fn open_fields_in_background_of(&mut self, index: usize) {
+        let Some(record) = self.photos.record(index) else {
+            return;
+        };
+        let started =
+            self.metadata
+                .open_in_background(record.id, &record.path, record.companion.as_deref());
+        self.notices.report(started);
+    }
+
+    fn show_opened_photo(&mut self, photo: ImageId) {
         if let Some(marks) = self.metadata.marks(photo) {
             self.photos.show_marks_read_from_disk(photo, marks);
         }
-        Some(photo)
+        self.show_in_inspector_once_opened(photo);
     }
 
     pub(super) fn save_marks_of(&mut self, indices: &[usize]) {
