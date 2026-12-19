@@ -1,17 +1,24 @@
+use std::borrow::Cow;
+
 use photorig_core::ImageRecord;
 use rune::{El, SurfaceFit, Tx, col, el, row, spacer, text};
+use rune_kit::ScrollBar;
 
 use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, speaker_mark, upload_mark_of};
-use super::picture::{shown_aspect, turned_picture};
+use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
 use crate::loader::Loader;
 use crate::settings::PanelEdge;
-use crate::state::{Browsing, PictureSources, State, Uploads};
+use crate::state::{Browsing, FILMSTRIP, PictureSources, State, Uploads, filmstrip_frame_key};
 use crate::strip_geometry::{
     FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
 };
 use crate::theme::{self, colors, size, type_};
+
+const OVERSCAN_VIEWPORTS: f32 = 0.5;
+const OVERSCAN_EDGE_VIEWPORTS: f32 = 0.25;
+const FRAMES_KEPT_BESIDE_THE_REVEALED_ONE: f32 = 2.0;
 
 struct StripParts<'a> {
     metrics: StripMetrics,
@@ -19,37 +26,101 @@ struct StripParts<'a> {
     uploads: &'a Uploads,
     loader: &'a Loader,
     browsing: &'a Browsing,
-    stage_width: f32,
     show_crop: bool,
 }
 
+impl<'a> StripParts<'a> {
+    fn of(state: &'a State) -> Self {
+        Self {
+            metrics: state.filmstrip_metrics(),
+            pictures: state.picture_sources(),
+            uploads: &state.uploads,
+            loader: &state.loader,
+            browsing: &state.browsing,
+            show_crop: state.settings.general.show_crop,
+        }
+    }
+}
+
 pub(super) fn filmstrip(state: &State) -> El {
-    let parts = StripParts {
-        metrics: state.filmstrip_metrics(),
-        pictures: state.picture_sources(),
-        uploads: &state.uploads,
-        loader: &state.loader,
-        browsing: &state.browsing,
-        stage_width: state.window.stage_size()[0],
-        show_crop: state.settings.general.show_crop,
-    };
-    row()
-        .key("filmstrip")
+    let length = state.panel_length(PanelEdge::Filmstrip);
+    let metrics = state.filmstrip_metrics();
+    let scroller = row()
+        .key(FILMSTRIP)
         .w_full()
-        .h(state.panel_length(PanelEdge::Filmstrip))
+        .h(length)
+        .scroll_x()
+        .scroll_margin(metrics.frame_height * FRAMES_KEPT_BESIDE_THE_REVEALED_ONE)
+        .clip_rounded(0.0)
+        .on_wheel(State::wheel_over_filmstrip)
+        .on_layout_tx(|state: &mut State, _rect, transaction: &mut Tx| {
+            state.reveal_cursor_in_filmstrip(transaction)
+        })
+        .child(virtual_columns_of_frames(state));
+    theme::filmstrip_scroll_bar_style()
+        .fill_viewport(scroller)
+        .child(filmstrip_scroll_hover_zone(room_under_the_marks(
+            length, &metrics,
+        )))
+}
+
+fn filmstrip_scroll_hover_zone(height: f32) -> El {
+    el().key("filmstrip-scrollbar-hover")
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .h(height)
+        .scroll_bar_hover(FILMSTRIP)
+}
+
+fn room_under_the_marks(length: f32, metrics: &StripMetrics) -> f32 {
+    let frame_and_marks = metrics.frame_height + metrics.marks_gap + metrics.marks_height;
+    ((length - frame_and_marks) / 2.0).floor().max(0.0)
+}
+
+fn virtual_columns_of_frames(state: &State) -> El {
+    let metrics = state.filmstrip_metrics();
+    let order = state.browsing.order();
+    let cursor_key = filmstrip_frame_key(state.browsing.cursor());
+    row()
+        .key("frames")
+        .w_full()
+        .h_full()
         .px(size::SHEET_PAD)
-        .gap(parts.metrics.frame_gap)
+        .gap(metrics.frame_gap)
         .center_y()
         .justify_center()
-        .clip_rounded(0.0)
-        .on_wheel(State::wheel_through_photos)
-        .children(filmstrip_window(&parts).into_iter().filter_map(|index| {
-            Some(filmstrip_frame(
-                &parts,
-                index,
-                parts.pictures.photos.record(index)?,
-            ))
-        }))
+        .virtual_cols(
+            order.len(),
+            metrics.frame_width(ASSUMED_ASPECT),
+            frame_key_at,
+            frame_at,
+        )
+        .virtual_rows_version((order.version(), metrics.frame_height.to_bits()))
+        .virtual_overscan(OVERSCAN_VIEWPORTS, OVERSCAN_EDGE_VIEWPORTS)
+        .on_visible_rows(|state: &mut State, positions| {
+            state.show_filmstrip_positions(positions);
+            false
+        })
+        .reveal_selected(true)
+        .virtual_selected_row(Some(&cursor_key))
+}
+
+fn frame_key_at(state: &State, position: usize) -> Cow<'_, str> {
+    match state.browsing.order().get(position) {
+        Some(index) => filmstrip_frame_key(index).into(),
+        None => format!("strip-missing{position}").into(),
+    }
+}
+
+fn frame_at(state: &State, position: usize) -> El {
+    let parts = StripParts::of(state);
+    let frame = parts.browsing.order().get(position).and_then(|index| {
+        Some(filmstrip_frame(
+            &parts,
+            index,
+            parts.pictures.photos.record(index)?,
+        ))
+    });
+    frame.unwrap_or_else(el)
 }
 
 fn frame_width(metrics: &StripMetrics, pictures: PictureSources, index: usize) -> f32 {
@@ -70,40 +141,6 @@ fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> 
     )
 }
 
-fn filmstrip_window(parts: &StripParts) -> Vec<usize> {
-    let order = parts.browsing.order();
-    let Some(current) = order.position_of(parts.browsing.cursor()) else {
-        return Vec::new();
-    };
-    let room = parts.stage_width - 2.0 * size::SHEET_PAD;
-    let width_at = |position: usize| {
-        let index = order.get(position)?;
-        let record = parts.pictures.photos.record(index)?;
-        let slot = marks_under_frame(parts, index, record).slot_width;
-        Some(slot + parts.metrics.frame_gap)
-    };
-    let (mut first, mut end) = (current, current + 1);
-    let mut used = width_at(current).unwrap_or_default();
-    loop {
-        let before = first.checked_sub(1).and_then(width_at);
-        let after = width_at(end);
-        let prefers_after = end - current <= current - first || before.is_none();
-        let next = match prefers_after && after.is_some() {
-            true => after.map(|width| (width, false)),
-            false => before.map(|width| (width, true)),
-        };
-        let Some((width, goes_before)) = next.filter(|&(width, _)| used + width <= room) else {
-            break;
-        };
-        used += width;
-        match goes_before {
-            true => first -= 1,
-            false => end += 1,
-        }
-    }
-    order.visible()[first..end].to_vec()
-}
-
 fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El {
     let metrics = &parts.metrics;
     let width = frame_width(metrics, parts.pictures, index);
@@ -117,7 +154,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         )
         .opacity(if current { 1.0 } else { size::STRIP_DIMMED });
     col()
-        .key(format!("s{index}"))
+        .key(filmstrip_frame_key(index))
         .w(fitted.slot_width)
         .gap(metrics.marks_gap)
         .child(row().w_full().justify_center().child(picture))

@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::size;
 
-fn advance(app: &mut Harness, seconds: f32) {
+pub(super) fn advance(app: &mut Harness, seconds: f32) {
     let frames = (seconds * 60.0).round() as usize;
     for _ in 0..frames {
         app.runtime.frame(1.0 / 60.0);

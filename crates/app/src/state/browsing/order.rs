@@ -4,6 +4,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use chrono::NaiveDateTime;
 use photorig_core::{ColorLabel, ImageRecord};
@@ -12,8 +13,11 @@ use crate::metadata::EditedPhotos;
 use crate::settings::SortOrder;
 use crate::state::{Filter, Placeholders, Uploads};
 
+static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Debug, Default)]
 pub(crate) struct Order {
+    version: u64,
     visible: Vec<usize>,
     positions: Vec<Option<usize>>,
     grid: Vec<usize>,
@@ -68,6 +72,10 @@ impl FolderRanks {
     }
 }
 
+fn next_version() -> u64 {
+    NEXT_VERSION.fetch_add(1, AtomicOrdering::Relaxed)
+}
+
 impl Order {
     pub(crate) fn of(
         records: &[ImageRecord],
@@ -105,6 +113,7 @@ impl Order {
             .filter(|&index| !placeholders.contains(index))
             .collect();
         Self {
+            version: next_version(),
             positions: positions_of(&visible, records.len()),
             grid_positions: positions_of(&grid, records.len()),
             grid_fingerprint: fingerprint_of(&grid, &sections),
@@ -118,6 +127,7 @@ impl Order {
     pub(crate) fn showing(photos: Vec<usize>, listed: usize) -> Self {
         let positions = positions_of(&photos, listed);
         Self {
+            version: next_version(),
             grid_fingerprint: fingerprint_of(&photos, &[]),
             visible: photos.clone(),
             grid: photos,
@@ -125,6 +135,10 @@ impl Order {
             grid_positions: positions,
             sections: Vec::new(),
         }
+    }
+
+    pub(crate) fn version(&self) -> u64 {
+        self.version
     }
 
     pub(crate) fn grid(&self) -> &[usize] {

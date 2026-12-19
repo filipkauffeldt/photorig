@@ -40,8 +40,19 @@ fn frame_indices(app: &Harness) -> Vec<usize> {
     indices
 }
 
+fn frames_in_view(app: &Harness) -> Vec<usize> {
+    let [strip_left, _, strip_width, _] = rect_of(app, "filmstrip");
+    frame_indices(app)
+        .into_iter()
+        .filter(|index| {
+            let [left, _, width, _] = rect_of(app, &format!("s{index}"));
+            left >= strip_left - 0.5 && left + width <= strip_left + strip_width + 0.5
+        })
+        .collect()
+}
+
 fn frame_count(app: &Harness) -> usize {
-    frame_indices(app).len()
+    frames_in_view(app).len()
 }
 
 fn single_view_at(window: (f32, f32)) -> Harness {
@@ -121,30 +132,28 @@ fn the_smallest_strip_shows_at_least_15_frames_on_a_laptop() {
 }
 
 #[test]
-fn the_window_of_frames_centres_the_current_photo_and_fills_the_width() {
+fn the_frames_in_view_fill_the_width_of_the_strip_and_include_the_current_photo() {
     for length in [*size::STRIP_LENGTHS.start(), size::STRIP, 150.0] {
         let mut app = single_view_at(SIZE);
         strip_length(&mut app, length);
-        let stage = rect_of(&app, "stage");
+        let [strip_left, _, strip_width, _] = rect_of(&app, "filmstrip");
         let metrics = StripMetrics::for_length(length);
 
-        let indices = frame_indices(&app);
-        let first = rect_of(&app, &format!("s{}", indices[0]));
-        let last = rect_of(&app, &format!("s{}", indices[indices.len() - 1]));
+        let in_view = frames_in_view(&app);
+        let first = rect_of(&app, &format!("s{}", in_view[0]));
+        let last = rect_of(&app, &format!("s{}", in_view[in_view.len() - 1]));
         let current = rect_of(&app, &format!("s{}", app.state().browsing.cursor()));
 
-        let room = stage[2] - 2.0 * size::SHEET_PAD;
-        let used = last[0] + last[2] - first[0];
-        assert!(used <= room + 0.5, "{length}: {used} of {room}");
         let widest_frame_and_gap = 2.0 * metrics.frame_height + metrics.frame_gap;
+        assert!(first[0] <= strip_left + widest_frame_and_gap, "{length}");
         assert!(
-            room - used < widest_frame_and_gap,
-            "{length}: {used} of {room}"
-        );
-        let centre = |rect: [f32; 4]| rect[0] + rect[2] / 2.0;
-        assert!(
-            (centre(current) - (stage[0] + stage[2] / 2.0)).abs() < widest_frame_and_gap,
+            last[0] + last[2] >= strip_left + strip_width - widest_frame_and_gap,
             "{length}"
+        );
+        assert!(in_view.contains(&app.state().browsing.cursor()), "{length}");
+        assert!(
+            current[0] >= strip_left && current[0] + current[2] <= strip_left + strip_width,
+            "{length}: the current frame is cut off by the strip"
         );
     }
 }

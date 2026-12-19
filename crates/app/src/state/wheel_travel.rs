@@ -56,6 +56,13 @@ fn direction_of(travel: f32) -> Direction {
 }
 
 impl State {
+    pub(crate) fn wheel_over_filmstrip(&mut self, wheel: WheelEvent, transaction: &mut Tx) -> bool {
+        if wheel.dx.abs() > wheel.dy.abs() {
+            return false;
+        }
+        self.wheel_through_photos(wheel, transaction)
+    }
+
     pub(crate) fn wheel_through_photos(&mut self, wheel: WheelEvent, transaction: &mut Tx) -> bool {
         if !self.browsing.is_single_view() {
             return false;

@@ -3,7 +3,7 @@ use rune::{El, Pixels, SurfaceFit, el};
 use super::marks::cover;
 use crate::state::{Photos, PictureSources, QuarterTurns};
 
-const ASSUMED_ASPECT: f32 = 1.5;
+pub(super) const ASSUMED_ASPECT: f32 = 1.5;
 
 pub(super) fn shown_aspect(pictures: PictureSources, index: usize) -> f32 {
     decoded_shown_aspect(pictures, index).unwrap_or_else(|| {
