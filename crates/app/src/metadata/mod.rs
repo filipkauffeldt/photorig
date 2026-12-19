@@ -25,7 +25,7 @@ pub(crate) use background_open::{OpenWanted, OpeningSeveral};
 #[cfg(test)]
 pub(crate) use background_read::ReadMetadata;
 pub(crate) use caption_start::{CaptionPreview, CaptionStartRule, CaptionStartRules, RuleKind};
-pub(crate) use code_sheet::{CodeRow, CodeSection, ShownCodes};
+pub(crate) use code_sheet::{CodeLine, CodeRow, CodeSection, ShownCodes};
 pub(crate) use code_tables::{CodeFile, CodeTables};
 pub(crate) use context::{expansion_context, metadata_after_template};
 pub(crate) use edited_photos::{EditedPhotos, Marks, MetadataError, TemplatedWrite, Written};

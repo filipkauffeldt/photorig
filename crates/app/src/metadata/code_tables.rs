@@ -13,7 +13,7 @@ pub(crate) struct CodeFile {
 
 static LATEST_REVISION: AtomicU64 = AtomicU64::new(0);
 
-fn fresh_revision() -> u64 {
+pub(super) fn fresh_revision() -> u64 {
     LATEST_REVISION.fetch_add(1, Ordering::Relaxed) + 1
 }
 

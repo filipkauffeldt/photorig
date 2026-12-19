@@ -461,6 +461,7 @@ pub(crate) mod size {
     pub(crate) const WATERMARK_CELL_GAP: f32 = 4.0;
     pub(crate) const WATERMARK_PERCENT: f32 = 40.0;
     pub(crate) const UPLOADS_LIST_MAX_HEIGHT: f32 = 180.0;
+    pub(crate) const UPLOAD_JOB_ROW: f32 = 20.0;
     pub(crate) const EXPORT_DIALOG: (f32, f32) = (420.0, 300.0);
 }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use rune::{TextEdit, Tx};
 
 use super::{Overlay, State};
-use crate::metadata::{CodeSection, CodeTables, Field, ShownCodes};
+use crate::metadata::{CodeTables, Field, ShownCodes};
 
 pub(crate) const COPIED_NOTICE: &str = "Copied";
 
@@ -113,14 +113,13 @@ impl State {
         let Some(shown) = self.code_sections_shown() else {
             return;
         };
-        let rows = flat_rows(&shown.sections);
-        if rows.is_empty() {
+        if shown.row_count() == 0 {
             return;
         }
         let Overlay::CodeViewer(viewer) = &mut self.overlay else {
             return;
         };
-        let last_row = rows.len() - 1;
+        let last_row = shown.row_count() - 1;
         viewer.row = viewer.row.min(last_row);
         match step {
             CodeStep::Up => viewer.row = viewer.row.saturating_sub(1),
@@ -128,8 +127,16 @@ impl State {
             CodeStep::Left => viewer.column = viewer.column.saturating_sub(1),
             CodeStep::Right => viewer.column += 1,
         }
-        viewer.column = viewer.column.min(rows[viewer.row].columns);
-        transaction.scroll_into_view(code_cell_key(viewer.row, viewer.column));
+        let columns = shown
+            .row_at(viewer.row)
+            .map_or(0, |shown| shown.section.columns);
+        viewer.column = viewer.column.min(columns);
+        let cell_in_its_row = format!(
+            "{}/{}",
+            code_row_key(viewer.row),
+            code_cell_key(viewer.row, viewer.column)
+        );
+        transaction.scroll_into_view(cell_in_its_row);
     }
 
     pub(crate) fn paste_selected_code_cell(&mut self, transaction: &mut Tx) {
@@ -139,8 +146,7 @@ impl State {
         let Some(shown) = self.code_sections_shown() else {
             return;
         };
-        let rows = flat_rows(&shown.sections);
-        let Some(chosen) = rows.get(viewer.row) else {
+        let Some(chosen) = shown.row_at(viewer.row) else {
             return;
         };
         let Some(text) = chosen.row.cell(viewer.column).map(str::to_owned) else {
@@ -174,23 +180,10 @@ impl State {
     }
 }
 
+pub(crate) fn code_row_key(row: usize) -> String {
+    format!("code-row-{row}")
+}
+
 pub(crate) fn code_cell_key(row: usize, column: usize) -> String {
     format!("code-cell-{row}-{column}")
-}
-
-struct FlatRow<'sections> {
-    row: &'sections crate::metadata::CodeRow,
-    columns: usize,
-}
-
-fn flat_rows(sections: &[CodeSection]) -> Vec<FlatRow<'_>> {
-    sections
-        .iter()
-        .flat_map(|section| {
-            section.rows.iter().map(|row| FlatRow {
-                row,
-                columns: section.columns,
-            })
-        })
-        .collect()
 }

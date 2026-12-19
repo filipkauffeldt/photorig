@@ -1,5 +1,7 @@
+use std::borrow::Cow;
+
 use photorig_transfer::JobId;
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use super::name_cut::cut_to;
@@ -25,20 +27,43 @@ pub(super) fn uploads_list(
 
 fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
     let jobs = uploads.jobs();
-    match jobs.is_empty() {
-        true => text("Nothing sent yet")
+    match jobs.last() {
+        None => text("Nothing sent yet")
             .font(type_::SECONDARY)
             .color(colors().dim),
-        false => col()
+        Some(newest) => col()
             .key("upload-jobs")
             .w_full()
             .max_h(size::UPLOADS_LIST_MAX_HEIGHT)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .gap(space::S)
-            .children((jobs.iter().rev()).map(|job| job_row(job, file_names))),
+            .child(
+                col()
+                    .key("upload-job-rows")
+                    .w_full()
+                    .gap(space::S)
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        jobs.len(),
+                        size::UPLOAD_JOB_ROW,
+                        newest_first_key,
+                        move |state: &State, position| {
+                            job_row(newest_first(state, position), file_names)
+                        },
+                    )
+                    .virtual_rows_version((jobs.len(), newest.job.0)),
+            ),
     }
+}
+
+fn newest_first(state: &State, position: usize) -> &UploadJobView {
+    let jobs = state.uploads.jobs();
+    &jobs[jobs.len() - 1 - position]
+}
+
+fn newest_first_key(state: &State, position: usize) -> Cow<'_, str> {
+    format!("job{}", newest_first(state, position).job.0).into()
 }
 
 fn job_row(job: &UploadJobView, file_names: NameTruncation) -> El {
