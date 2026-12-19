@@ -2,9 +2,11 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::facts::tests::nef_rated_in_camera;
+use crate::state::Overlay;
 
 const SHIFTED_TIME: &str = "2026-12-01 17:00:30";
 const CAMERA_LINE: &str = "camera 17:00:00";
+const SHIFT_LABEL: &str = "Shifting capture time";
 
 fn three_nefs_ten_seconds_apart() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
@@ -22,12 +24,51 @@ fn three_nefs_ten_seconds_apart() -> TempDir {
     folder
 }
 
-fn shift_the_first_photo_by_half_a_minute(app: &mut Harness) {
+fn start_shifting_the_first_photo_by_half_a_minute(app: &mut Harness) {
     app.runtime.update(|state, transaction| {
         state.click(state.browsing.order().get(0).unwrap(), Mods::default());
         state.open_shift_time();
         state.shift_seconds_mut().unwrap().text = "30".into();
         state.apply_shift_capture_time(transaction);
+    });
+    app.settle();
+}
+
+fn wait_for_the_shift(app: &mut Harness) {
+    app.wait_until("the shift to end", |state| state.batch_jobs.is_idle());
+}
+
+fn shift_the_first_photo_by_half_a_minute(app: &mut Harness) {
+    start_shifting_the_first_photo_by_half_a_minute(app);
+    wait_for_the_shift(app);
+}
+
+fn toast_message(app: &Harness) -> Option<String> {
+    app.state()
+        .notices
+        .toast()
+        .map(|toast| toast.message.clone())
+}
+
+fn hold_the_shift_worker(app: &mut Harness) {
+    app.runtime
+        .update(|state, _| state.capture_time_shifts.hold_the_worker());
+}
+
+fn release_the_shift_worker(app: &mut Harness) {
+    app.runtime
+        .update(|state, _| state.capture_time_shifts.release_the_worker());
+}
+
+fn select_every_photo(app: &mut Harness) {
+    app.command_key('a');
+    app.settle();
+}
+
+fn open_the_shift_dialog_for_half_a_minute(app: &mut Harness) {
+    app.runtime.update(|state, _| {
+        state.open_shift_time();
+        state.shift_seconds_mut().unwrap().text = "30".into();
     });
     app.settle();
 }
@@ -91,7 +132,7 @@ fn the_taken_row_follows_a_shift_made_while_the_photo_is_shown() {
         state.shift_seconds_mut().unwrap().text = "30".into();
         state.apply_shift_capture_time(transaction);
     });
-    app.settle();
+    wait_for_the_shift(&mut app);
 
     assert!(app.shows_text(SHIFTED_TIME));
     assert!(!app.shows_text("2026-12-01 17:00:00"));
@@ -149,4 +190,128 @@ fn a_reopened_shift_dialog_starts_from_zero_again() {
     app.type_text("30");
     app.click_view("−");
     assert!(app.shows_text("2026-12-01 16:59:30"));
+}
+
+#[test]
+fn a_running_shift_shows_its_progress_in_the_footer_and_clears_it_when_done() {
+    let folder = three_nefs_ten_seconds_apart();
+    let mut app = open(&folder);
+    hold_the_shift_worker(&mut app);
+    select_every_photo(&mut app);
+
+    open_the_shift_dialog_for_half_a_minute(&mut app);
+    app.click("confirm-shift");
+
+    assert!(app.shows("batch-progress"));
+    assert!(app.shows_text(SHIFT_LABEL));
+    assert!(app.shows_text("0 / 3"));
+    assert!(app.shows("batch-progress-cancel"));
+    assert!(matches!(app.state().overlay, Overlay::None));
+    release_the_shift_worker(&mut app);
+    app.wait_until("the shift's toast", |state| {
+        state
+            .notices
+            .toast()
+            .is_some_and(|toast| toast.message == "Shifted 3 photos")
+    });
+    wait_for_the_shift(&mut app);
+    assert!(!app.shows("batch-progress"));
+    assert!(app.state().notices.toast().unwrap().undo.is_some());
+}
+
+#[test]
+fn cancelling_before_the_worker_starts_shifts_nothing() {
+    let folder = three_nefs_ten_seconds_apart();
+    let mut app = open(&folder);
+    hold_the_shift_worker(&mut app);
+    select_every_photo(&mut app);
+    open_the_shift_dialog_for_half_a_minute(&mut app);
+    app.click("confirm-shift");
+
+    app.click("batch-progress-cancel");
+    release_the_shift_worker(&mut app);
+    wait_for_the_shift(&mut app);
+
+    assert_eq!(toast_message(&app).as_deref(), Some("Time shift cancelled"));
+    assert!(!folder.path().join("a.xmp").exists());
+    assert_eq!(app.visible_names(), ["a.NEF", "b.NEF", "c.NEF"]);
+    assert!(!app.shows("batch-progress"));
+    app.command_key('z');
+    assert!(!folder.path().join("a.xmp").exists());
+}
+
+#[test]
+fn a_finished_shift_sorts_by_the_new_times_once_the_worker_is_done() {
+    let folder = three_nefs_ten_seconds_apart();
+    let mut app = open(&folder);
+
+    start_shifting_the_first_photo_by_half_a_minute(&mut app);
+    wait_for_the_shift(&mut app);
+
+    assert_eq!(app.visible_names(), ["b.NEF", "c.NEF", "a.NEF"]);
+    assert_eq!(toast_message(&app).as_deref(), Some("Shifted 1 photo"));
+    assert!(folder.path().join("a.xmp").exists());
+}
+
+#[test]
+fn closing_while_a_shift_runs_asks_first() {
+    let folder = three_nefs_ten_seconds_apart();
+    let mut app = open(&folder);
+    hold_the_shift_worker(&mut app);
+    start_shifting_the_first_photo_by_half_a_minute(&mut app);
+
+    let mut answer = rune::CloseResponse::Close;
+    app.runtime
+        .update(|state, _| answer = state.ask_before_closing());
+
+    assert_eq!(answer, rune::CloseResponse::Defer);
+    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    release_the_shift_worker(&mut app);
+    wait_for_the_shift(&mut app);
+    assert!(matches!(app.state().overlay, Overlay::None));
+}
+
+#[test]
+fn opening_another_folder_mid_shift_leaves_that_folder_alone() {
+    let shoot = three_nefs_ten_seconds_apart();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(
+        elsewhere.path().join("z.NEF"),
+        nef_rated_in_camera("NIKON Z 6", "2026:12:01 17:00:00", 0),
+    )
+    .unwrap();
+    let mut app = open(&shoot);
+    hold_the_shift_worker(&mut app);
+    select_every_photo(&mut app);
+    open_the_shift_dialog_for_half_a_minute(&mut app);
+    app.click("confirm-shift");
+    app.runtime.update(|state, transaction| {
+        state.open_folder(elsewhere.path(), transaction);
+    });
+    app.wait_until("the other folder is listed", |state| {
+        state.photos.image_count() == 1
+    });
+    app.wait_for_the_capture_facts();
+
+    release_the_shift_worker(&mut app);
+    app.wait_until("the shift's notice", |state| {
+        state
+            .notices
+            .toast()
+            .is_some_and(|toast| toast.message == "Shifted 3 photos")
+    });
+    wait_for_the_shift(&mut app);
+
+    assert_eq!(app.visible_names(), ["z.NEF"]);
+    assert_eq!(
+        app.state().photos.records()[0]
+            .capture_time
+            .map(|time| time.to_string()),
+        Some("2026-12-01 17:00:00".to_owned())
+    );
+    assert!(shoot.path().join("a.xmp").exists());
+    assert!(!elsewhere.path().join("z.xmp").exists());
+    assert!(app.state().notices.toast().unwrap().undo.is_none());
+    app.command_key('z');
+    assert!(shoot.path().join("a.xmp").exists());
 }

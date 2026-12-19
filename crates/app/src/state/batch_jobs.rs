@@ -73,6 +73,10 @@ pub(crate) struct BatchJobHandle {
 }
 
 impl BatchJobHandle {
+    pub(crate) fn id(&self) -> BatchJobId {
+        self.id
+    }
+
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }

@@ -15,6 +15,20 @@ pub(crate) struct SaveFailure {
     pub(crate) source: MetaError,
 }
 
+pub(crate) struct SaveFence(Option<Receiver<()>>);
+
+impl SaveFence {
+    pub(crate) fn already_passed() -> Self {
+        Self(None)
+    }
+
+    pub(crate) fn wait(self) {
+        if let Some(passed) = self.0 {
+            passed.recv().ok();
+        }
+    }
+}
+
 pub(crate) trait MetadataStore {
     fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata>;
     fn background_reader(&self) -> ReadMetadata;
@@ -24,6 +38,9 @@ pub(crate) trait MetadataStore {
     }
     fn wake_through(&mut self, _waker: Waker) {}
     fn wait_for_saves(&mut self) {}
+    fn fence_saves(&mut self) -> SaveFence {
+        SaveFence::already_passed()
+    }
 }
 
 #[derive(Default)]
@@ -128,9 +145,14 @@ impl MetadataStore for SidecarStore {
     }
 
     fn wait_for_saves(&mut self) {
-        let (done_sender, done) = mpsc::channel();
-        if self.send(Job::Report(done_sender)).is_ok() {
-            done.recv().ok();
+        self.fence_saves().wait();
+    }
+
+    fn fence_saves(&mut self) -> SaveFence {
+        let (passed_sender, passed) = mpsc::channel();
+        match self.send(Job::Report(passed_sender)) {
+            Ok(()) => SaveFence(Some(passed)),
+            Err(_) => SaveFence::already_passed(),
         }
     }
 }
