@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use photorig_core::ImageRecord;
 use rune::Tx;
 
@@ -15,14 +13,19 @@ pub(crate) struct Filter {
     pub(crate) search_text: String,
 }
 
-impl Filter {
+pub(crate) struct PreparedFilter<'filter> {
+    filter: &'filter Filter,
+    lowercase_search_text: String,
+}
+
+impl PreparedFilter<'_> {
     pub(crate) fn matches(
         &self,
         record: &ImageRecord,
         metadata: &EditedPhotos,
         uploads: &Uploads,
     ) -> bool {
-        self.is_in_scope(record, metadata, uploads) && self.marks.shows(record)
+        self.is_in_scope(record, metadata, uploads) && self.filter.marks.shows(record)
     }
 
     pub(crate) fn is_in_scope(
@@ -31,9 +34,28 @@ impl Filter {
         metadata: &EditedPhotos,
         uploads: &Uploads,
     ) -> bool {
-        self.is_from_chosen_camera(record)
+        self.filter.is_from_chosen_camera(record)
             && self.matches_search(record, metadata)
-            && self.sent.matches(uploads.mark_of(&record.path))
+            && self.filter.sent.matches(uploads.mark_of(&record.path))
+    }
+
+    fn matches_search(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
+        if self.lowercase_search_text.is_empty() {
+            return true;
+        }
+        file_name_contains(record, &self.lowercase_search_text)
+            || metadata
+                .search_text(record.id)
+                .contains(&self.lowercase_search_text)
+    }
+}
+
+impl Filter {
+    pub(crate) fn prepared(&self) -> PreparedFilter<'_> {
+        PreparedFilter {
+            filter: self,
+            lowercase_search_text: self.search_text.to_lowercase(),
+        }
     }
 
     pub(crate) fn searches(&self) -> bool {
@@ -71,24 +93,24 @@ impl Filter {
             .as_ref()
             .is_none_or(|camera| record.camera.model.as_ref() == Some(camera))
     }
+}
 
-    fn matches_search(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
-        if !self.searches() {
-            return true;
-        }
-        let wanted = self.search_text.to_lowercase();
-        searchable_texts(record, metadata).any(|text| text.to_lowercase().contains(&wanted))
+fn file_name_contains(record: &ImageRecord, lowercase_wanted: &str) -> bool {
+    let Some(file_name) = record.path.file_name() else {
+        return false;
+    };
+    let file_name = file_name.to_string_lossy();
+    match file_name.is_ascii() {
+        true => contains_ignoring_ascii_case(file_name.as_bytes(), lowercase_wanted.as_bytes()),
+        false => file_name.to_lowercase().contains(lowercase_wanted),
     }
 }
 
-fn searchable_texts<'a>(
-    record: &'a ImageRecord,
-    metadata: &'a EditedPhotos,
-) -> impl Iterator<Item = Cow<'a, str>> {
-    let file_name = record.path.file_name().map(|name| name.to_string_lossy());
-    file_name
-        .into_iter()
-        .chain(std::iter::once(metadata.search_text(record.id)))
+fn contains_ignoring_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    debug_assert!(!needle.is_empty(), "windows(0) panics");
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 impl State {
@@ -152,8 +174,16 @@ mod tests {
         let metadata = EditedPhotos::new(MemoryStore::default());
         let uploads = Uploads::new();
 
-        assert!(filter.matches(&record_named("DSC_1234.NEF"), &metadata, &uploads));
-        assert!(!filter.matches(&record_named("DSC_2234.NEF"), &metadata, &uploads));
+        assert!(
+            filter
+                .prepared()
+                .matches(&record_named("DSC_1234.NEF"), &metadata, &uploads)
+        );
+        assert!(
+            !filter
+                .prepared()
+                .matches(&record_named("DSC_2234.NEF"), &metadata, &uploads)
+        );
     }
 
     #[test]
@@ -183,10 +213,81 @@ mod tests {
             ..Filter::default()
         };
 
-        assert!(by_caption.matches(&captioned, &metadata, &uploads));
-        assert!(!by_caption.matches(&keyworded, &metadata, &uploads));
-        assert!(by_keyword.matches(&keyworded, &metadata, &uploads));
-        assert!(!by_keyword.matches(&captioned, &metadata, &uploads));
+        assert!(
+            by_caption
+                .prepared()
+                .matches(&captioned, &metadata, &uploads)
+        );
+        assert!(
+            !by_caption
+                .prepared()
+                .matches(&keyworded, &metadata, &uploads)
+        );
+        assert!(
+            by_keyword
+                .prepared()
+                .matches(&keyworded, &metadata, &uploads)
+        );
+        assert!(
+            !by_keyword
+                .prepared()
+                .matches(&captioned, &metadata, &uploads)
+        );
+    }
+
+    #[test]
+    fn searches_non_ascii_file_names_without_regard_to_case() {
+        let filter = Filter {
+            search_text: "ÄRGER".into(),
+            ..Filter::default()
+        };
+        let metadata = EditedPhotos::new(MemoryStore::default());
+        let uploads = Uploads::new();
+
+        assert!(
+            filter
+                .prepared()
+                .matches(&record_named("ärger_01.NEF"), &metadata, &uploads)
+        );
+        assert!(
+            filter
+                .prepared()
+                .matches(&record_named("ÄRGER_02.NEF"), &metadata, &uploads)
+        );
+        assert!(
+            !filter
+                .prepared()
+                .matches(&record_named("arger_03.NEF"), &metadata, &uploads)
+        );
+    }
+
+    #[test]
+    fn follows_the_caption_of_an_open_photo_as_it_is_edited() {
+        let mut metadata = EditedPhotos::new(MemoryStore::default());
+        let uploads = Uploads::new();
+        let record = record_named("a.NEF");
+        metadata.open(record.id, &record.path, None).unwrap();
+        let caption = |text: &str| photorig_core::MetadataFields {
+            description: Some(text.into()),
+            ..photorig_core::MetadataFields::default()
+        };
+        let by_derby = Filter {
+            search_text: "DERBY".into(),
+            ..Filter::default()
+        };
+        let by_final = Filter {
+            search_text: "final".into(),
+            ..Filter::default()
+        };
+
+        metadata.write(vec![(record.id, caption("Derby day"))]);
+        let found_derby_after_first_edit =
+            by_derby.prepared().matches(&record, &metadata, &uploads);
+        metadata.write(vec![(record.id, caption("Cup Final"))]);
+
+        assert!(found_derby_after_first_edit);
+        assert!(!by_derby.prepared().matches(&record, &metadata, &uploads));
+        assert!(by_final.prepared().matches(&record, &metadata, &uploads));
     }
 
     #[test]
@@ -212,12 +313,40 @@ mod tests {
             ..Filter::default()
         };
 
-        assert!(sent_only.matches(&sent_photo, &metadata, &uploads));
-        assert!(!sent_only.matches(&unsent_photo, &metadata, &uploads));
-        assert!(unsent_only.matches(&unsent_photo, &metadata, &uploads));
-        assert!(unsent_only.matches(&failed_photo, &metadata, &uploads));
-        assert!(!unsent_only.matches(&sent_photo, &metadata, &uploads));
-        assert!(failed_only.matches(&failed_photo, &metadata, &uploads));
-        assert!(!failed_only.matches(&sent_photo, &metadata, &uploads));
+        assert!(
+            sent_only
+                .prepared()
+                .matches(&sent_photo, &metadata, &uploads)
+        );
+        assert!(
+            !sent_only
+                .prepared()
+                .matches(&unsent_photo, &metadata, &uploads)
+        );
+        assert!(
+            unsent_only
+                .prepared()
+                .matches(&unsent_photo, &metadata, &uploads)
+        );
+        assert!(
+            unsent_only
+                .prepared()
+                .matches(&failed_photo, &metadata, &uploads)
+        );
+        assert!(
+            !unsent_only
+                .prepared()
+                .matches(&sent_photo, &metadata, &uploads)
+        );
+        assert!(
+            failed_only
+                .prepared()
+                .matches(&failed_photo, &metadata, &uploads)
+        );
+        assert!(
+            !failed_only
+                .prepared()
+                .matches(&sent_photo, &metadata, &uploads)
+        );
     }
 }

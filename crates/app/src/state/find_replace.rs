@@ -1,6 +1,12 @@
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::fmt;
+use std::sync::Arc;
+
 use photorig_core::MetadataFields;
 use rune::{TextEdit, Tx};
 
+use super::browsing::Selection;
 use super::metadata_commands::counted;
 use super::{Overlay, State};
 use crate::metadata::{
@@ -26,6 +32,7 @@ pub(crate) struct FindReplace {
     pub(crate) match_case: bool,
     pub(crate) whole_word: bool,
     resume_at: Place,
+    report_cache: ReportCache,
 }
 
 impl Default for FindReplace {
@@ -37,6 +44,7 @@ impl Default for FindReplace {
             match_case: false,
             whole_word: false,
             resume_at: Place::default(),
+            report_cache: ReportCache::default(),
         }
     }
 }
@@ -79,6 +87,66 @@ struct FindReport {
 impl FindReport {
     fn current_match(&self) -> Option<&FoundMatch> {
         self.matches.get(self.current?)
+    }
+}
+
+#[derive(PartialEq)]
+struct FindInputs<'inputs> {
+    find_text: Cow<'inputs, str>,
+    match_case: bool,
+    whole_word: bool,
+    scope: FindIn,
+    resume_at: Place,
+    several_selected: Option<Cow<'inputs, Selection>>,
+    order_version: u64,
+    record_count: usize,
+    fields_version: u64,
+}
+
+impl FindInputs<'_> {
+    fn into_owned(self) -> FindInputs<'static> {
+        FindInputs {
+            find_text: Cow::Owned(self.find_text.into_owned()),
+            match_case: self.match_case,
+            whole_word: self.whole_word,
+            scope: self.scope,
+            resume_at: self.resume_at,
+            several_selected: self
+                .several_selected
+                .map(|selection| Cow::Owned(selection.into_owned())),
+            order_version: self.order_version,
+            record_count: self.record_count,
+            fields_version: self.fields_version,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReportCache(RefCell<Option<(FindInputs<'static>, Arc<FindReport>)>>);
+
+impl ReportCache {
+    fn report_for(&self, inputs: &FindInputs) -> Option<Arc<FindReport>> {
+        let kept = self.0.borrow();
+        let (kept_inputs, report) = kept.as_ref()?;
+        (kept_inputs == inputs).then(|| report.clone())
+    }
+
+    fn keep(&self, inputs: FindInputs, report: &Arc<FindReport>) {
+        *self.0.borrow_mut() = Some((inputs.into_owned(), report.clone()));
+    }
+}
+
+impl Clone for ReportCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl fmt::Debug for ReportCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReportCache")
+            .finish_non_exhaustive()
     }
 }
 
@@ -324,7 +392,34 @@ impl State {
         }
     }
 
-    fn find_report(&self, find: &FindReplace) -> FindReport {
+    fn find_report(&self, find: &FindReplace) -> Arc<FindReport> {
+        let inputs = self.find_inputs(find);
+        if let Some(report) = find.report_cache.report_for(&inputs) {
+            return report;
+        }
+        let report = Arc::new(self.scan_for_matches(find));
+        find.report_cache.keep(inputs, &report);
+        report
+    }
+
+    fn find_inputs<'inputs>(&'inputs self, find: &'inputs FindReplace) -> FindInputs<'inputs> {
+        FindInputs {
+            find_text: Cow::Borrowed(&find.find.text),
+            match_case: find.match_case,
+            whole_word: find.whole_word,
+            scope: find.scope,
+            resume_at: find.resume_at,
+            several_selected: self
+                .browsing
+                .has_several_selected()
+                .then(|| Cow::Borrowed(self.browsing.selection())),
+            order_version: self.browsing.order().version(),
+            record_count: self.photos.records().len(),
+            fields_version: self.metadata.fields_version(),
+        }
+    }
+
+    fn scan_for_matches(&self, find: &FindReplace) -> FindReport {
         let (targets, photos) = self.find_targets();
         let needle = Needle {
             text: &find.find.text,
@@ -477,7 +572,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use photorig_core::Action;
+    use photorig_core::{Action, ImageId};
 
     use super::*;
     use crate::state::tests::five_column_state;
@@ -526,5 +621,144 @@ mod tests {
             state.find_overview().scope_line,
             "2 selected photos · 2 matches in 2 photos"
         );
+    }
+
+    fn report_of(state: &State) -> Arc<FindReport> {
+        state.find_report(state.find_dialog().unwrap())
+    }
+
+    fn state_finding_doh_in(captions: &[&str]) -> State {
+        let mut state = state_with_captions(captions);
+        state.apply(Action::FindReplace, &mut Tx::default());
+        type_into_find(&mut state, "doh");
+        state
+    }
+
+    #[test]
+    fn asking_again_for_the_same_report_reuses_the_scan() {
+        let state = state_finding_doh_in(&["Doh", "Doh Doh"]);
+
+        let first = report_of(&state);
+        let second = report_of(&state);
+
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(first.matches.len(), 3);
+    }
+
+    #[test]
+    fn rendering_the_overview_twice_scans_once() {
+        let state = state_finding_doh_in(&["Doh", "Doh Doh"]);
+        let before = report_of(&state);
+
+        state.find_overview();
+        state.find_overview();
+
+        assert!(Arc::ptr_eq(&before, &report_of(&state)));
+    }
+
+    #[test]
+    fn typing_another_search_text_scans_again() {
+        let mut state = state_finding_doh_in(&["Doh", "Jane Doe"]);
+        let before = report_of(&state);
+
+        type_into_find(&mut state, "jane");
+
+        let after = report_of(&state);
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert_eq!(before.matches.len(), 1);
+        assert_eq!(after.matches.len(), 1);
+        assert_eq!(after.matches[0].record, 1);
+    }
+
+    #[test]
+    fn toggling_match_case_or_whole_word_scans_again() {
+        let mut state = state_finding_doh_in(&["Doh doh", "Dohner"]);
+        assert_eq!(report_of(&state).matches.len(), 3);
+
+        state.toggle_find_match_case();
+        assert_eq!(report_of(&state).matches.len(), 1);
+        state.toggle_find_match_case();
+        state.toggle_find_whole_word();
+
+        assert_eq!(report_of(&state).matches.len(), 2);
+    }
+
+    #[test]
+    fn choosing_another_scope_scans_again() {
+        let mut state = state_finding_doh_in(&["Doh", "none"]);
+        let photo = state.photos.records()[1].id;
+        state.metadata.unsaved_fields_mut(photo).unwrap().headline = Some("Doh".into());
+
+        state.choose_find_scope(FindIn::Headline);
+
+        assert_eq!(report_of(&state).matches[0].record, 1);
+    }
+
+    #[test]
+    fn changing_the_selection_scans_the_new_targets() {
+        let mut state = state_finding_doh_in(&["Doh", "Doh", "Doh"]);
+        assert_eq!(report_of(&state).photos_with_matches, 3);
+
+        state.select_several(vec![0, 1]);
+        assert_eq!(report_of(&state).photos_with_matches, 2);
+        state.select_several(vec![1, 2]);
+
+        let report = report_of(&state);
+        assert_eq!(report.photos_with_matches, 2);
+        assert_eq!(report.matches[0].record, 1);
+    }
+
+    #[test]
+    fn editing_undoing_and_redoing_a_caption_scans_again() {
+        let mut state = state_finding_doh_in(&["Doh", "none"]);
+        let photo = state.photos.records()[1].id;
+        assert_eq!(report_of(&state).matches.len(), 1);
+        let captioned = MetadataFields {
+            description: Some("Doh doh".into()),
+            ..MetadataFields::default()
+        };
+
+        state.metadata.write(vec![(photo, captioned)]);
+        assert_eq!(report_of(&state).matches.len(), 3);
+        state.metadata.undo_latest();
+        assert_eq!(report_of(&state).matches.len(), 1);
+        state.metadata.redo_latest();
+
+        assert_eq!(report_of(&state).matches.len(), 3);
+    }
+
+    #[test]
+    fn typing_into_an_open_caption_scans_again() {
+        let mut state = state_finding_doh_in(&["Doh", "none"]);
+        let photo = state.photos.records()[1].id;
+        assert_eq!(report_of(&state).matches.len(), 1);
+
+        state
+            .metadata
+            .unsaved_fields_mut(photo)
+            .unwrap()
+            .description = Some("Doh".into());
+
+        assert_eq!(report_of(&state).matches.len(), 2);
+    }
+
+    #[test]
+    fn photos_read_in_the_background_scan_again() {
+        let mut state = five_column_state(3);
+        state.apply(Action::FindReplace, &mut Tx::default());
+        type_into_find(&mut state, "doh");
+        assert!(report_of(&state).matches.is_empty());
+
+        state.metadata.note_scanned_fields(
+            ImageId(2),
+            MetadataFields {
+                description: Some("Doh".into()),
+                ..MetadataFields::default()
+            },
+        );
+
+        let report = report_of(&state);
+        assert_eq!(report.matches.len(), 1);
+        assert_eq!(report.matches[0].record, 2);
     }
 }

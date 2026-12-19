@@ -1,6 +1,6 @@
-use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use photorig_meta::{MetaError, PhotoMetadata};
@@ -9,7 +9,7 @@ use rune::Waker;
 use super::background_open::{
     OpenRead, OpenRequest, OpenWanted, OpeningSeveral, open_each_in_background, open_worker,
 };
-use super::background_read::{FieldsRead, read_fields_in_background};
+use super::background_read::{BackgroundRead, FieldsRead, read_fields_in_background};
 use super::field::{changed_fields, search_text_of};
 use super::history::{
     History, NextStep, OutsideStep, PhotoChange, SideChange, Step, StepId, replace_where_unchanged,
@@ -60,6 +60,19 @@ struct OpenPhoto {
     path: PathBuf,
     companion: Option<Companion>,
     metadata: PhotoMetadata,
+    search_text: OnceLock<String>,
+}
+
+impl OpenPhoto {
+    fn search_text(&self) -> &str {
+        self.search_text
+            .get_or_init(|| search_text_of(&self.metadata.fields))
+    }
+
+    fn fields_mut(&mut self) -> &mut MetadataFields {
+        self.search_text = OnceLock::new();
+        &mut self.metadata.fields
+    }
 }
 
 struct ForgottenPhoto {
@@ -87,11 +100,13 @@ pub(crate) struct EditedPhotos {
     forgotten: HashMap<ImageId, ForgottenPhoto>,
     scanned: HashMap<ImageId, ScannedText>,
     reading_in_background: HashSet<ImageId>,
-    background_reads: Inbox<FieldsRead>,
+    background_read: Option<BackgroundRead>,
+    background_reads: Inbox<Vec<FieldsRead>>,
     background_opens: Inbox<OpenRead>,
     open_worker: LatestRequestWorker<OpenRequest>,
     open_generation: u64,
     open_gate: WorkGate,
+    fields_version: u64,
     history: History,
 }
 
@@ -110,11 +125,13 @@ impl EditedPhotos {
             forgotten: HashMap::new(),
             scanned: HashMap::new(),
             reading_in_background: HashSet::new(),
+            background_read: None,
             background_reads: Inbox::default(),
             open_worker: open_worker(background_opens.post()),
             background_opens,
             open_generation: 0,
             open_gate: WorkGate::default(),
+            fields_version: 0,
             history: History::default(),
         }
     }
@@ -231,6 +248,7 @@ impl EditedPhotos {
         companion: Option<Companion>,
         metadata: PhotoMetadata,
     ) {
+        self.fields_version += 1;
         self.forgotten.remove(&photo);
         self.open.insert(
             photo,
@@ -238,6 +256,7 @@ impl EditedPhotos {
                 path,
                 companion,
                 metadata,
+                search_text: OnceLock::new(),
             },
         );
     }
@@ -247,10 +266,16 @@ impl EditedPhotos {
             self.forgotten.insert(photo, ForgottenPhoto::of(open));
         }
         self.open_generation += 1;
+        self.fields_version += 1;
         self.scanned.remove(&photo);
     }
 
+    pub(crate) fn fields_version(&self) -> u64 {
+        self.fields_version
+    }
+
     pub(crate) fn note_scanned_fields(&mut self, photo: ImageId, fields: MetadataFields) {
+        self.fields_version += 1;
         let search_text = search_text_of(&fields).trim().to_owned();
         self.scanned.insert(
             photo,
@@ -261,15 +286,13 @@ impl EditedPhotos {
         );
     }
 
-    pub(crate) fn search_text(&self, photo: ImageId) -> Cow<'_, str> {
+    pub(crate) fn search_text(&self, photo: ImageId) -> &str {
         match self.open.get(&photo) {
-            Some(open) => Cow::Owned(search_text_of(&open.metadata.fields)),
+            Some(open) => open.search_text(),
             None => self
                 .scanned
                 .get(&photo)
-                .map_or(Cow::Borrowed(""), |scanned| {
-                    Cow::Borrowed(scanned.search_text.as_str())
-                }),
+                .map_or("", |scanned| scanned.search_text.as_str()),
         }
     }
 
@@ -282,6 +305,7 @@ impl EditedPhotos {
 
     pub(crate) fn take_searchable_fields(&mut self, photo: ImageId) -> Option<MetadataFields> {
         self.open_generation += 1;
+        self.fields_version += 1;
         match self.open.remove(&photo) {
             Some(open) => Some(open.metadata.fields),
             None => self.scanned.remove(&photo).map(|scanned| scanned.fields),
@@ -289,19 +313,31 @@ impl EditedPhotos {
     }
 
     pub(crate) fn read_in_background(&mut self, photos: Vec<(ImageId, PathBuf)>) {
+        if !photos
+            .iter()
+            .any(|(photo, _)| self.knows_nothing_of(*photo))
+        {
+            return;
+        }
+        self.stop_reading_in_background();
         let unknown: Vec<(ImageId, PathBuf)> = photos
             .into_iter()
             .filter(|(photo, _)| self.knows_nothing_of(*photo))
             .collect();
-        if unknown.is_empty() {
-            return;
-        }
         let reader = self.store.background_reader();
         let photos_asked_for: Vec<ImageId> = unknown.iter().map(|(photo, _)| *photo).collect();
         match read_fields_in_background(unknown, reader, self.background_reads.post()) {
-            Ok(()) => self.reading_in_background.extend(photos_asked_for),
+            Ok(read) => {
+                self.background_read = Some(read);
+                self.reading_in_background.extend(photos_asked_for);
+            }
             Err(error) => eprintln!("metadata: {error}; find searches the photos already read"),
         }
+    }
+
+    fn stop_reading_in_background(&mut self) {
+        self.background_read = None;
+        self.reading_in_background.clear();
     }
 
     pub(crate) fn is_reading_in_background(&self) -> bool {
@@ -309,7 +345,7 @@ impl EditedPhotos {
     }
 
     pub(crate) fn take_background_reads(&mut self) -> bool {
-        let arrived = self.background_reads.take();
+        let arrived: Vec<FieldsRead> = self.background_reads.take().into_iter().flatten().collect();
         let any_arrived = !arrived.is_empty();
         for read in arrived {
             self.reading_in_background.remove(&read.photo);
@@ -359,15 +395,15 @@ impl EditedPhotos {
     }
 
     pub(crate) fn adopt_date_created(&mut self, photo: ImageId, date_created: Option<String>) {
-        if let Some(open) = self.open.get_mut(&photo) {
-            open.metadata.fields.date_created = date_created;
+        if let Some(fields) = self.unsaved_fields_mut(photo) {
+            fields.date_created = date_created;
         }
     }
 
     pub(crate) fn unsaved_fields_mut(&mut self, photo: ImageId) -> Option<&mut MetadataFields> {
-        self.open
-            .get_mut(&photo)
-            .map(|open| &mut open.metadata.fields)
+        let open = self.open.get_mut(&photo)?;
+        self.fields_version += 1;
+        Some(open.fields_mut())
     }
 
     pub(crate) fn commit_edits_since(&mut self, photo: ImageId, before: MetadataFields) -> bool {
@@ -548,9 +584,10 @@ impl EditedPhotos {
 
     fn apply_templated(&mut self, write: TemplatedWrite) -> Option<PhotoChange> {
         let open = self.open.get_mut(&write.photo)?;
+        self.fields_version += 1;
         let marks_before = marks_of(&open.metadata);
         let contact_before = open.metadata.creator_contact_info.clone();
-        let fields_before = std::mem::replace(&mut open.metadata.fields, write.fields.clone());
+        let fields_before = std::mem::replace(open.fields_mut(), write.fields.clone());
         let marks_after = Marks {
             orientation: marks_before.orientation,
             ..write.marks
@@ -1024,5 +1061,172 @@ mod tests {
         let city_of = |photo| photos.searchable_fields(photo).unwrap().city.clone();
         assert_eq!(city_of(SECOND).as_deref(), Some("Bonn"));
         assert_eq!(city_of(THIRD).as_deref(), Some("Kiel"));
+    }
+
+    struct GatedStore {
+        read_paths: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+        first_photo_is_being_read: std::sync::mpsc::Sender<()>,
+        release_first_photo: std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl MetadataStore for GatedStore {
+        fn load(&self, _: &Path) -> photorig_meta::Result<PhotoMetadata> {
+            Ok(PhotoMetadata::default())
+        }
+
+        fn save(&mut self, _: &Path, _: PhotoMetadata) {}
+
+        fn background_reader(&self) -> ReadMetadata {
+            let read_paths = self.read_paths.clone();
+            let started = self.first_photo_is_being_read.clone();
+            let release = self.release_first_photo.clone();
+            Box::new(move |path| {
+                read_paths.lock().unwrap().push(path.to_owned());
+                if path == Path::new("0.NEF") {
+                    started.send(()).ok();
+                    release.lock().unwrap().recv().ok();
+                }
+                Ok(PhotoMetadata::default())
+            })
+        }
+    }
+
+    #[test]
+    fn starting_another_background_read_stops_the_earlier_one() {
+        let read_paths = std::sync::Arc::default();
+        let (started, first_photo_is_being_read) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let mut photos = EditedPhotos::new(GatedStore {
+            read_paths: std::sync::Arc::clone(&read_paths),
+            first_photo_is_being_read: started,
+            release_first_photo: std::sync::Arc::new(std::sync::Mutex::new(released)),
+        });
+        let listed = |range: std::ops::Range<u64>| -> Vec<(ImageId, PathBuf)> {
+            range
+                .map(|index| (ImageId(index), PathBuf::from(format!("{index}.NEF"))))
+                .collect()
+        };
+        photos.read_in_background(listed(0..1000));
+        first_photo_is_being_read
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+
+        photos.read_in_background(listed(5000..5001));
+        release.send(()).unwrap();
+        while photos.is_reading_in_background() {
+            photos.take_background_reads();
+        }
+
+        let mut read = read_paths.lock().unwrap().clone();
+        read.sort();
+        assert_eq!(read, [PathBuf::from("0.NEF"), PathBuf::from("5000.NEF")]);
+        assert!(photos.searchable_fields(ImageId(5000)).is_some());
+        assert!(photos.searchable_fields(ImageId(999)).is_none());
+    }
+
+    #[test]
+    fn the_search_text_follows_writes_undo_and_redo_of_an_open_photo() {
+        let mut photos = three_photos();
+        assert_eq!(photos.search_text(FIRST), "");
+
+        photos.write(vec![(FIRST, in_city("Göteborg"))]);
+        let written = photos.search_text(FIRST).to_owned();
+        photos.undo_latest();
+        let undone = photos.search_text(FIRST).to_owned();
+        photos.redo_latest();
+
+        assert_eq!(written, "göteborg");
+        assert_eq!(undone, "");
+        assert_eq!(photos.search_text(FIRST), "göteborg");
+    }
+
+    #[test]
+    fn the_search_text_follows_unsaved_edits_of_an_open_photo() {
+        let mut photos = three_photos();
+        photos.unsaved_fields_mut(FIRST).unwrap().city = Some("Bonn".into());
+        let first = photos.search_text(FIRST).to_owned();
+        photos.unsaved_fields_mut(FIRST).unwrap().city = Some("Kiel".into());
+
+        assert_eq!(first, "bonn");
+        assert_eq!(photos.search_text(FIRST), "kiel");
+    }
+
+    #[test]
+    fn the_search_text_of_a_photo_read_in_the_background_is_lowercase() {
+        let mut photos = EditedPhotos::new(PathRecordingStore {
+            read_in_background: std::sync::Arc::default(),
+        });
+
+        photos.read_in_background(vec![(FIRST, PathBuf::from("1.NEF"))]);
+        while photos.is_reading_in_background() {
+            photos.take_background_reads();
+        }
+
+        assert_eq!(photos.search_text(FIRST), "kiel");
+    }
+
+    #[test]
+    fn the_fields_version_moves_whenever_what_find_searches_changes() {
+        let mut photos = EditedPhotos::new(MemoryStore::default());
+        let mut versions = vec![photos.fields_version()];
+        let mut changed_since_last_look = |photos: &EditedPhotos| {
+            let version = photos.fields_version();
+            let changed = versions.last() != Some(&version);
+            versions.push(version);
+            changed
+        };
+
+        photos.open(FIRST, Path::new("1.NEF"), None).unwrap();
+        assert!(changed_since_last_look(&photos), "opening");
+        photos.unsaved_fields_mut(FIRST).unwrap().city = Some("Bonn".into());
+        assert!(changed_since_last_look(&photos), "unsaved edit");
+        photos.write(vec![(FIRST, in_city("Kiel"))]);
+        assert!(changed_since_last_look(&photos), "write");
+        photos.undo_latest();
+        assert!(changed_since_last_look(&photos), "undo");
+        photos.redo_latest();
+        assert!(changed_since_last_look(&photos), "redo");
+        photos.adopt_date_created(FIRST, Some("2026-12-01".into()));
+        assert!(changed_since_last_look(&photos), "date created");
+        photos.note_scanned_fields(SECOND, in_city("Bonn"));
+        assert!(changed_since_last_look(&photos), "scan");
+        photos.forget_what_was_read_of(FIRST);
+        assert!(changed_since_last_look(&photos), "forgetting");
+        photos.take_searchable_fields(SECOND);
+        assert!(changed_since_last_look(&photos), "taking");
+    }
+
+    #[test]
+    fn the_fields_version_stays_while_nothing_searchable_changes() {
+        let mut photos = three_photos();
+        let before = photos.fields_version();
+
+        photos.fields(FIRST);
+        photos.search_text(FIRST);
+        photos.searchable_fields(SECOND);
+        photos.save_marks(vec![(
+            FIRST,
+            Marks {
+                tagged: true,
+                ..Marks::default()
+            },
+        )]);
+
+        assert_eq!(photos.fields_version(), before);
+    }
+
+    #[test]
+    fn photos_read_in_the_background_move_the_fields_version() {
+        let mut photos = EditedPhotos::new(PathRecordingStore {
+            read_in_background: std::sync::Arc::default(),
+        });
+        let before = photos.fields_version();
+
+        photos.read_in_background(vec![(FIRST, PathBuf::from("1.NEF"))]);
+        while photos.is_reading_in_background() {
+            photos.take_background_reads();
+        }
+
+        assert_ne!(photos.fields_version(), before);
     }
 }

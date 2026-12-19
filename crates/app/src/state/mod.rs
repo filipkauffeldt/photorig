@@ -131,7 +131,7 @@ pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use dialog_places::{DialogPlace, titled};
 use file_history::FileHistory;
 pub(crate) use filmstrip::{FILMSTRIP, filmstrip_frame_key};
-pub(crate) use filter::Filter;
+pub(crate) use filter::{Filter, PreparedFilter};
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
 pub(crate) use folder::{
     Folder, canonical, library_is_empty, photo_count_of_every_folder, photo_count_of_row,

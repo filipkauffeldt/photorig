@@ -86,6 +86,7 @@ impl Order {
         sort: SortOrder,
         folders: &FolderRanks,
     ) -> Self {
+        let filter = filter.prepared();
         let mut grid: Vec<usize> = (0..records.len())
             .filter(|&index| {
                 !placeholders.is_withdrawn(index)

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::Order;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Selection {
     selected: BTreeSet<usize>,
     anchor: usize,

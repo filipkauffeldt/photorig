@@ -7,7 +7,7 @@ use super::{Photos, Placeholders};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SavedFilter;
 use crate::state::mark_filter::{LabelOption, MOST_STARS};
-use crate::state::{Filter, Uploads};
+use crate::state::{Filter, PreparedFilter, Uploads};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LibraryCounts {
@@ -30,8 +30,11 @@ impl LibraryCounts {
         uploads: &Uploads,
         saved_filters: &[SavedFilter],
     ) -> Self {
-        let compiled_saved: Vec<Filter> =
+        let saved_as_filters: Vec<Filter> =
             saved_filters.iter().map(SavedFilter::to_filter).collect();
+        let compiled_saved: Vec<PreparedFilter> =
+            saved_as_filters.iter().map(Filter::prepared).collect();
+        let filter = filter.prepared();
         let mut counts = Self {
             by_saved_filter: vec![0; compiled_saved.len()],
             ..Self::default()
