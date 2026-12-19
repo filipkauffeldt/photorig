@@ -5,6 +5,7 @@ use super::*;
 use crate::folder_identity::ViewedFolders;
 use crate::settings::MultipleFolders;
 use crate::state::{Overlay, canonical};
+use crate::theme::size;
 
 struct Shoots {
     aik: TempDir,
@@ -315,6 +316,31 @@ fn mixed_folders_sort_as_one_set_and_ties_break_by_sidebar_order() {
         ]
     );
     assert!(app.state().browsing.order().sections().is_empty());
+}
+
+#[test]
+fn each_section_heading_sits_one_heading_height_above_its_first_row_of_photos() {
+    let (shoots, mut app) = three_shoots();
+    app.click_folder(&shoots.aik, command());
+    app.click_folder(&shoots.hammarby, command());
+    app.show_grouped_by_folder();
+
+    let order = app.state().browsing.order();
+    let headed_photos: Vec<(usize, usize)> = (order.sections().iter())
+        .map(|section| (section.folder, order.grid()[section.positions.start]))
+        .collect();
+    let row_height = app.state().grid_layout().row_height;
+
+    for &(folder, index) in &headed_photos {
+        let heading_top = rect_of(&app, &format!("g{folder}"))[1];
+        let photo_top = rect_of(&app, &format!("c{index}"))[1];
+        assert_eq!(photo_top, heading_top + size::GROUP_HEADING);
+    }
+    let top_of = |(_, index): (usize, usize)| rect_of(&app, &format!("c{index}"))[1];
+    assert_eq!(
+        top_of(headed_photos[2]) - top_of(headed_photos[1]),
+        row_height + size::GROUP_HEADING
+    );
 }
 
 #[test]
