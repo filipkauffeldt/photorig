@@ -106,6 +106,7 @@ pub(crate) struct EditedPhotos {
     open_worker: LatestRequestWorker<OpenRequest>,
     open_generation: u64,
     open_gate: WorkGate,
+    fields_version: u64,
     history: History,
 }
 
@@ -130,6 +131,7 @@ impl EditedPhotos {
             background_opens,
             open_generation: 0,
             open_gate: WorkGate::default(),
+            fields_version: 0,
             history: History::default(),
         }
     }
@@ -246,6 +248,7 @@ impl EditedPhotos {
         companion: Option<Companion>,
         metadata: PhotoMetadata,
     ) {
+        self.fields_version += 1;
         self.forgotten.remove(&photo);
         self.open.insert(
             photo,
@@ -263,10 +266,16 @@ impl EditedPhotos {
             self.forgotten.insert(photo, ForgottenPhoto::of(open));
         }
         self.open_generation += 1;
+        self.fields_version += 1;
         self.scanned.remove(&photo);
     }
 
+    pub(crate) fn fields_version(&self) -> u64 {
+        self.fields_version
+    }
+
     pub(crate) fn note_scanned_fields(&mut self, photo: ImageId, fields: MetadataFields) {
+        self.fields_version += 1;
         let search_text = search_text_of(&fields).trim().to_owned();
         self.scanned.insert(
             photo,
@@ -296,6 +305,7 @@ impl EditedPhotos {
 
     pub(crate) fn take_searchable_fields(&mut self, photo: ImageId) -> Option<MetadataFields> {
         self.open_generation += 1;
+        self.fields_version += 1;
         match self.open.remove(&photo) {
             Some(open) => Some(open.metadata.fields),
             None => self.scanned.remove(&photo).map(|scanned| scanned.fields),
@@ -385,13 +395,15 @@ impl EditedPhotos {
     }
 
     pub(crate) fn adopt_date_created(&mut self, photo: ImageId, date_created: Option<String>) {
-        if let Some(open) = self.open.get_mut(&photo) {
-            open.fields_mut().date_created = date_created;
+        if let Some(fields) = self.unsaved_fields_mut(photo) {
+            fields.date_created = date_created;
         }
     }
 
     pub(crate) fn unsaved_fields_mut(&mut self, photo: ImageId) -> Option<&mut MetadataFields> {
-        self.open.get_mut(&photo).map(OpenPhoto::fields_mut)
+        let open = self.open.get_mut(&photo)?;
+        self.fields_version += 1;
+        Some(open.fields_mut())
     }
 
     pub(crate) fn commit_edits_since(&mut self, photo: ImageId, before: MetadataFields) -> bool {
@@ -572,6 +584,7 @@ impl EditedPhotos {
 
     fn apply_templated(&mut self, write: TemplatedWrite) -> Option<PhotoChange> {
         let open = self.open.get_mut(&write.photo)?;
+        self.fields_version += 1;
         let marks_before = marks_of(&open.metadata);
         let contact_before = open.metadata.creator_contact_info.clone();
         let fields_before = std::mem::replace(open.fields_mut(), write.fields.clone());
@@ -1150,5 +1163,70 @@ mod tests {
         }
 
         assert_eq!(photos.search_text(FIRST), "kiel");
+    }
+
+    #[test]
+    fn the_fields_version_moves_whenever_what_find_searches_changes() {
+        let mut photos = EditedPhotos::new(MemoryStore::default());
+        let mut versions = vec![photos.fields_version()];
+        let mut changed_since_last_look = |photos: &EditedPhotos| {
+            let version = photos.fields_version();
+            let changed = versions.last() != Some(&version);
+            versions.push(version);
+            changed
+        };
+
+        photos.open(FIRST, Path::new("1.NEF"), None).unwrap();
+        assert!(changed_since_last_look(&photos), "opening");
+        photos.unsaved_fields_mut(FIRST).unwrap().city = Some("Bonn".into());
+        assert!(changed_since_last_look(&photos), "unsaved edit");
+        photos.write(vec![(FIRST, in_city("Kiel"))]);
+        assert!(changed_since_last_look(&photos), "write");
+        photos.undo_latest();
+        assert!(changed_since_last_look(&photos), "undo");
+        photos.redo_latest();
+        assert!(changed_since_last_look(&photos), "redo");
+        photos.adopt_date_created(FIRST, Some("2026-12-01".into()));
+        assert!(changed_since_last_look(&photos), "date created");
+        photos.note_scanned_fields(SECOND, in_city("Bonn"));
+        assert!(changed_since_last_look(&photos), "scan");
+        photos.forget_what_was_read_of(FIRST);
+        assert!(changed_since_last_look(&photos), "forgetting");
+        photos.take_searchable_fields(SECOND);
+        assert!(changed_since_last_look(&photos), "taking");
+    }
+
+    #[test]
+    fn the_fields_version_stays_while_nothing_searchable_changes() {
+        let mut photos = three_photos();
+        let before = photos.fields_version();
+
+        photos.fields(FIRST);
+        photos.search_text(FIRST);
+        photos.searchable_fields(SECOND);
+        photos.save_marks(vec![(
+            FIRST,
+            Marks {
+                tagged: true,
+                ..Marks::default()
+            },
+        )]);
+
+        assert_eq!(photos.fields_version(), before);
+    }
+
+    #[test]
+    fn photos_read_in_the_background_move_the_fields_version() {
+        let mut photos = EditedPhotos::new(PathRecordingStore {
+            read_in_background: std::sync::Arc::default(),
+        });
+        let before = photos.fields_version();
+
+        photos.read_in_background(vec![(FIRST, PathBuf::from("1.NEF"))]);
+        while photos.is_reading_in_background() {
+            photos.take_background_reads();
+        }
+
+        assert_ne!(photos.fields_version(), before);
     }
 }
