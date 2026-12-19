@@ -13,6 +13,7 @@ pub(crate) enum GridLine {
 struct LinedSection {
     folder: usize,
     first_line: usize,
+    first_item: usize,
     has_heading: bool,
     positions: Range<usize>,
     rows: usize,
@@ -33,6 +34,19 @@ impl LinedSection {
 
     fn first_row_line(&self) -> usize {
         self.first_line + usize::from(self.has_heading)
+    }
+
+    fn first_tile_item(&self) -> usize {
+        self.first_item + usize::from(self.has_heading)
+    }
+
+    fn positions_among(&self, items: &Range<usize>) -> Option<Range<usize>> {
+        let first_tile = self.first_tile_item();
+        let start = items.start.max(first_tile);
+        let end = items.end.min(first_tile + self.positions.len());
+        (start < end).then(|| {
+            self.positions.start + start - first_tile..self.positions.start + end - first_tile
+        })
     }
 }
 
@@ -55,17 +69,19 @@ impl GridLines {
             false => &whole_grid,
         };
         let mut lined = Vec::with_capacity(sections.len());
-        let (mut first_line, mut top) = (0, size::GRID_TOP);
+        let (mut first_line, mut first_item, mut top) = (0, 0, size::GRID_TOP);
         for section in sections {
             let section = LinedSection {
                 folder: section.folder,
                 first_line,
+                first_item,
                 has_heading: has_headings,
                 positions: section.positions.clone(),
                 rows: section.positions.len().div_ceil(layout.columns),
                 top,
             };
             first_line += section.line_count();
+            first_item += usize::from(has_headings) + section.positions.len();
             top += section.heading_height() + section.rows as f32 * layout.row_height;
             lined.push(section);
         }
@@ -158,6 +174,15 @@ impl GridLines {
         start..end
     }
 
+    pub(crate) fn positions_on_items(&self, items: Range<usize>) -> Range<usize> {
+        let shown: Vec<Range<usize>> = (self.sections.iter())
+            .filter_map(|section| section.positions_among(&items))
+            .collect();
+        let start = shown.first().map_or(0, |first| first.start);
+        let end = shown.last().map_or(start, |last| last.end);
+        start..end
+    }
+
     fn section_with_line(&self, line: usize) -> Option<&LinedSection> {
         let index = self
             .sections
@@ -240,6 +265,19 @@ mod tests {
         for line in 0..lines.count() {
             assert_eq!(lines.line_at(lines.top_of_line(line) + 1.0), line);
         }
+    }
+
+    #[test]
+    fn the_photos_among_a_run_of_grid_items_skip_the_headings() {
+        let lines = two_folders();
+
+        assert_eq!(lines.positions_on_items(0..2), 0..1);
+        assert_eq!(lines.positions_on_items(2..6), 1..4);
+        assert_eq!(lines.positions_on_items(0..1), 0..0);
+        assert_eq!(
+            GridLines::new(layout(), &[], 5).positions_on_items(1..4),
+            1..4
+        );
     }
 
     #[test]

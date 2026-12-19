@@ -1,5 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -17,9 +19,10 @@ pub(crate) struct Order {
     grid: Vec<usize>,
     grid_positions: Vec<Option<usize>>,
     sections: Vec<GridSection>,
+    grid_fingerprint: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct GridSection {
     pub(crate) folder: usize,
     pub(crate) positions: Range<usize>,
@@ -104,6 +107,7 @@ impl Order {
         Self {
             positions: positions_of(&visible, records.len()),
             grid_positions: positions_of(&grid, records.len()),
+            grid_fingerprint: fingerprint_of(&grid, &sections),
             visible,
             grid,
             sections,
@@ -114,6 +118,7 @@ impl Order {
     pub(crate) fn showing(photos: Vec<usize>, listed: usize) -> Self {
         let positions = positions_of(&photos, listed);
         Self {
+            grid_fingerprint: fingerprint_of(&photos, &[]),
             visible: photos.clone(),
             grid: photos,
             positions: positions.clone(),
@@ -128,6 +133,15 @@ impl Order {
 
     pub(crate) fn sections(&self) -> &[GridSection] {
         &self.sections
+    }
+
+    pub(crate) fn grid_fingerprint(&self) -> u64 {
+        self.grid_fingerprint
+    }
+
+    pub(crate) fn grid_position_in_section(&self, section: usize, index: usize) -> Option<usize> {
+        let positions = &self.sections.get(section)?.positions;
+        Some(positions.start + index).filter(|position| positions.contains(position))
     }
 
     pub(crate) fn grid_position_of(&self, index: usize) -> Option<usize> {
@@ -296,6 +310,13 @@ fn sections_of(grid: &[usize], rank_of: impl Fn(usize) -> usize) -> Vec<GridSect
         }
     }
     sections
+}
+
+fn fingerprint_of(grid: &[usize], sections: &[GridSection]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    grid.hash(&mut hasher);
+    sections.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn positions_of(indices: &[usize], record_count: usize) -> Vec<Option<usize>> {
