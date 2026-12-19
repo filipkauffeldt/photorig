@@ -70,6 +70,8 @@ mod resize_choice;
 mod rotation;
 mod running_scans;
 mod saved_filters;
+#[cfg(test)]
+mod saves_while_switching_tests;
 mod search;
 mod selection;
 mod send_option_choices;

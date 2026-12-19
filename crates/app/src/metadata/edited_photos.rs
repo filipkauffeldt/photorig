@@ -14,7 +14,7 @@ use super::field::{changed_fields, search_text_of};
 use super::history::{
     History, NextStep, OutsideStep, PhotoChange, SideChange, Step, StepId, replace_where_unchanged,
 };
-use super::store::{MetadataStore, SaveFence, SaveWave};
+use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::work_gate::WorkGate;
@@ -118,9 +118,18 @@ pub(crate) struct OpenedInBackground {
 
 impl EditedPhotos {
     pub(crate) fn new(store: impl MetadataStore + 'static) -> Self {
+        Self::over(Box::new(store))
+    }
+
+    pub(crate) fn starting_afresh_after(&mut self, saves_flushed: SaveFence) -> Self {
+        let store = std::mem::replace(&mut self.store, Box::new(MemoryStore::default()));
+        Self::over(store.for_the_next_folder(saves_flushed))
+    }
+
+    fn over(store: Box<dyn MetadataStore>) -> Self {
         let background_opens = Inbox::default();
         Self {
-            store: Box::new(store),
+            store,
             open: HashMap::new(),
             forgotten: HashMap::new(),
             scanned: HashMap::new(),

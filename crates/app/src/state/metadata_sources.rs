@@ -5,7 +5,7 @@ use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::{BackgroundOpens, State};
-use crate::metadata::{EditedPhotos, FoldedGroup, MemoryStore, ScannedPhoto, SidecarStore};
+use crate::metadata::{EditedPhotos, FoldedGroup, MemoryStore, ScannedPhoto};
 use crate::sample;
 use crate::sidebar_layout;
 
@@ -26,11 +26,15 @@ impl State {
     }
 
     pub(super) fn read_metadata_from_files_of(&mut self, photos_to_scan: Vec<(ImageId, PathBuf)>) {
-        let mut reread = EditedPhotos::new(SidecarStore::new());
+        let saves_flushed = self.metadata.fence_saves();
+        let mut reread = self.metadata.starting_afresh_after(saves_flushed.clone());
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
         self.stop_the_batch_waiting_for_opens_of_the_old_listing();
-        if let Err(error) = self.photos.start_reading_marks(photos_to_scan) {
+        if let Err(error) = self
+            .photos
+            .start_reading_marks(photos_to_scan, saves_flushed)
+        {
             eprintln!("metadata: {error}; marks show as photos are visited");
         }
     }
@@ -216,7 +220,7 @@ impl State {
     }
 
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
-        self.save_before_closing();
+        self.commit_open_field();
         self.background_opens = BackgroundOpens::default();
         self.inspector = Default::default();
         self.notices.clear_toast();

@@ -44,5 +44,7 @@ pub(crate) use keywords::add_keyword;
 pub(crate) use mark_scan::{MarkScan, ScannedPhoto, scan_sidecar};
 #[cfg(test)]
 pub(crate) use store::MetadataStore;
-pub(crate) use store::{MemoryStore, SaveFence, SaveWave, SidecarStore};
+#[cfg(test)]
+pub(crate) use store::SidecarStore;
+pub(crate) use store::{MemoryStore, SaveFence, SaveWave};
 pub(crate) use summary::{Shared, shared, shared_keywords};
