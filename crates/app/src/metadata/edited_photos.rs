@@ -198,9 +198,12 @@ impl EditedPhotos {
         let mut failures = Vec::new();
         let mut arrived = Vec::new();
         for read in self.background_opens.take() {
-            arrived.push(read.photo);
             let from_the_current_listing = read.generation == self.open_generation;
-            if !from_the_current_listing || self.open.contains_key(&read.photo) {
+            if !from_the_current_listing {
+                continue;
+            }
+            arrived.push(read.photo);
+            if self.open.contains_key(&read.photo) {
                 continue;
             }
             match read.metadata {

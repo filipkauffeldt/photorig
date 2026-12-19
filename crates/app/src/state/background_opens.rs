@@ -63,24 +63,31 @@ impl State {
         &mut self,
         arrived: &[ImageId],
         transaction: &mut Tx,
-    ) {
+    ) -> bool {
         if arrived.is_empty() {
-            return;
+            return false;
         }
         let Some(batch) = &mut self.background_opens.batch else {
-            return;
+            return false;
         };
-        let last_arrival = arrived
-            .last()
-            .and_then(|&photo| self.photos.record_of(photo));
-        for photo in arrived {
-            batch.waiting.remove(photo);
+        let mut last_progressed = None;
+        for &photo in arrived {
+            if batch.waiting.remove(&photo) {
+                last_progressed = Some(photo);
+            }
         }
-        let detail = last_arrival.map(|record| library::file_name(&record.path));
+        let Some(last_progressed) = last_progressed else {
+            return false;
+        };
+        let detail = self
+            .photos
+            .record_of(last_progressed)
+            .map(|record| library::file_name(&record.path));
         batch.job.advance(batch.total - batch.waiting.len(), detail);
         if batch.waiting.is_empty() {
             self.apply_the_batch_whose_photos_are_open(transaction);
         }
+        true
     }
 
     fn apply_the_batch_whose_photos_are_open(&mut self, transaction: &mut Tx) {
