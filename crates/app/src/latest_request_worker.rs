@@ -3,12 +3,32 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 struct Slot<Request> {
     waiting: Mutex<Waiting<Request>>,
     arrived: Condvar,
+    went_idle: Condvar,
     serve: Box<dyn Fn(Request) + Send + Sync>,
 }
 
 struct Waiting<Request> {
     latest: Option<Request>,
+    serving: bool,
+    thread_stopped: bool,
     shutting_down: bool,
+}
+
+impl<Request> Waiting<Request> {
+    fn has_work_left(&self) -> bool {
+        !self.thread_stopped && (self.latest.is_some() || self.serving)
+    }
+}
+
+struct MarksTheThreadStoppedWhenDropped<'slot, Request>(&'slot Slot<Request>);
+
+impl<Request> Drop for MarksTheThreadStoppedWhenDropped<'_, Request> {
+    fn drop(&mut self) {
+        let mut waiting = lock(&self.0.waiting);
+        waiting.thread_stopped = true;
+        waiting.serving = false;
+        self.0.went_idle.notify_all();
+    }
 }
 
 pub(crate) struct LatestRequestWorker<Request> {
@@ -25,9 +45,12 @@ impl<Request: Send + 'static> LatestRequestWorker<Request> {
         let slot = Slot {
             waiting: Mutex::new(Waiting {
                 latest: None,
+                serving: false,
+                thread_stopped: false,
                 shutting_down: false,
             }),
             arrived: Condvar::new(),
+            went_idle: Condvar::new(),
             serve: Box::new(serve),
         };
         Self {
@@ -42,6 +65,14 @@ impl<Request: Send + 'static> LatestRequestWorker<Request> {
         lock(&self.slot.waiting).latest = Some(request);
         self.slot.arrived.notify_one();
         Ok(())
+    }
+
+    pub(crate) fn wait_until_idle(&self) {
+        let _idle = self
+            .slot
+            .went_idle
+            .wait_while(lock(&self.slot.waiting), |waiting| waiting.has_work_left())
+            .unwrap_or_else(PoisonError::into_inner);
     }
 
     fn start_the_thread_once(&mut self) -> std::io::Result<()> {
@@ -65,9 +96,16 @@ impl<Request> Drop for LatestRequestWorker<Request> {
 }
 
 fn serve_until_shut_down<Request>(slot: &Slot<Request>) {
+    let _stopped_on_exit = MarksTheThreadStoppedWhenDropped(slot);
     while let Some(request) = wait_for_the_latest_request(slot) {
         (slot.serve)(request);
+        mark_idle(slot);
     }
+}
+
+fn mark_idle<Request>(slot: &Slot<Request>) {
+    lock(&slot.waiting).serving = false;
+    slot.went_idle.notify_all();
 }
 
 fn wait_for_the_latest_request<Request>(slot: &Slot<Request>) -> Option<Request> {
@@ -77,10 +115,12 @@ fn wait_for_the_latest_request<Request>(slot: &Slot<Request>) -> Option<Request>
             waiting.latest.is_none() && !waiting.shutting_down
         })
         .unwrap_or_else(PoisonError::into_inner);
-    match waiting.shutting_down {
+    let latest = match waiting.shutting_down {
         true => None,
         false => waiting.latest.take(),
-    }
+    };
+    waiting.serving = latest.is_some();
+    latest
 }
 
 fn lock<Value>(mutex: &Mutex<Value>) -> MutexGuard<'_, Value> {
@@ -179,5 +219,40 @@ mod tests {
 
         assert_eq!(results.recv_timeout(PATIENCE).unwrap(), 1);
         assert!(results.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn waiting_until_idle_returns_once_the_latest_request_is_served() {
+        let (served, results) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let mut worker = LatestRequestWorker::new("test-worker", move |request: u32| {
+            lock(&released).recv_timeout(PATIENCE).ok();
+            served.send(request).unwrap();
+        });
+        worker.request(1).unwrap();
+        worker.request(2).unwrap();
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+
+        worker.wait_until_idle();
+
+        let served_requests: Vec<u32> = results.try_iter().collect();
+        assert_eq!(served_requests.last(), Some(&2));
+    }
+
+    #[test]
+    fn waiting_until_idle_returns_at_once_when_nothing_was_requested() {
+        let worker = LatestRequestWorker::new("test-worker", |_: u32| {});
+
+        worker.wait_until_idle();
+    }
+
+    #[test]
+    fn waiting_until_idle_returns_when_the_serving_thread_panics() {
+        let mut worker = LatestRequestWorker::new("test-worker", |_: u32| panic!("serving failed"));
+        worker.request(1).unwrap();
+
+        worker.wait_until_idle();
     }
 }

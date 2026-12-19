@@ -131,6 +131,7 @@ impl State {
         self.commit_open_field();
         self.metadata.wait_for_saves();
         self.remember_and_save_the_folder_views();
+        self.wait_for_the_folder_views_to_be_written();
     }
 
     pub(crate) fn open_metadata(&mut self, index: usize) -> Option<ImageId> {

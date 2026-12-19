@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rune::Tx;
 
@@ -8,6 +9,7 @@ use super::FolderList;
 use crate::folder_identity::ViewedFolders;
 
 pub(in crate::state) const KEPT_FOLDER_VIEWS: usize = 200;
+const PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR: usize = 100;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RememberedPlace {
@@ -21,7 +23,7 @@ pub(crate) struct RememberedView {
     pub(in crate::state) selected: Vec<PathBuf>,
     pub(in crate::state) anchor: Option<PathBuf>,
     pub(in crate::state) cursor: Option<PathBuf>,
-    pub(in crate::state) photos_in_order: Vec<PathBuf>,
+    pub(in crate::state) photos_around_the_cursor: Vec<PathBuf>,
     pub(in crate::state) compare_panes: Vec<PathBuf>,
     pub(in crate::state) filter: Filter,
     pub(in crate::state) search_is_open: bool,
@@ -30,7 +32,8 @@ pub(crate) struct RememberedView {
 
 #[derive(Default)]
 pub(super) struct FolderMemory {
-    views: Vec<RememberedView>,
+    views: Vec<Arc<RememberedView>>,
+    has_unsaved_changes: bool,
 }
 
 impl FolderMemory {
@@ -39,22 +42,28 @@ impl FolderMemory {
         for view in views {
             memory.keep(view);
         }
+        memory.has_unsaved_changes = false;
         memory
     }
 
-    pub(in crate::state) fn views_least_recently_used_first(&self) -> &[RememberedView] {
-        &self.views
+    pub(in crate::state) fn take_unsaved_views(&mut self) -> Option<Vec<Arc<RememberedView>>> {
+        std::mem::take(&mut self.has_unsaved_changes).then(|| self.views.clone())
     }
 
     pub(in crate::state) fn keep(&mut self, view: RememberedView) {
+        if self.views.last().is_some_and(|latest| **latest == view) {
+            return;
+        }
         self.views.retain(|known| known.folders != view.folders);
-        self.views.push(view);
+        self.views.push(Arc::new(view));
         let excess = self.views.len().saturating_sub(KEPT_FOLDER_VIEWS);
         self.views.drain(..excess);
+        self.has_unsaved_changes = true;
     }
 
     pub(in crate::state) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
-        self.views.iter().find(|view| view.folders == *folders)
+        let view = self.views.iter().find(|view| view.folders == *folders)?;
+        Some(view)
     }
 }
 
@@ -70,8 +79,8 @@ impl FolderList {
         self.memory.keep(view);
     }
 
-    pub(in crate::state) fn views_least_recently_used_first(&self) -> &[RememberedView] {
-        self.memory.views_least_recently_used_first()
+    pub(in crate::state) fn take_unsaved_views(&mut self) -> Option<Vec<Arc<RememberedView>>> {
+        self.memory.take_unsaved_views()
     }
 
     pub(in crate::state) fn restore_the_folder_views(&mut self, views: Vec<RememberedView>) {
@@ -175,9 +184,14 @@ impl State {
             .collect(),
             anchor: path_of(self.browsing.selection().anchor()),
             cursor: path_of(self.browsing.cursor()),
-            photos_in_order: (self.browsing.order().visible().iter().copied())
-                .filter_map(path_of)
-                .collect(),
+            photos_around_the_cursor: (visible_around(
+                self.browsing.order().visible(),
+                self.browsing.cursor(),
+            )
+            .iter()
+            .copied())
+            .filter_map(path_of)
+            .collect(),
             compare_panes: self
                 .browsing
                 .compare_panes()
@@ -234,17 +248,31 @@ fn cursor_to_restore(
     index_of: &impl Fn(&PathBuf) -> Option<usize>,
 ) -> Option<usize> {
     let cursor = view.cursor.as_ref()?;
-    let neighbours = neighbours_nearest_first(&view.photos_in_order, cursor);
+    let neighbours = neighbours_nearest_first(&view.photos_around_the_cursor, cursor);
     std::iter::once(cursor).chain(neighbours).find_map(index_of)
 }
 
+fn visible_around(visible: &[usize], cursor: usize) -> &[usize] {
+    let position = visible
+        .iter()
+        .position(|&photo| photo == cursor)
+        .unwrap_or(0);
+    let first = position.saturating_sub(PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR);
+    let end = (position + PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR + 1).min(visible.len());
+    &visible[first..end]
+}
+
 fn neighbours_nearest_first<'a>(
-    photos_in_order: &'a [PathBuf],
+    photos_around_the_cursor: &'a [PathBuf],
     photo: &PathBuf,
 ) -> impl Iterator<Item = &'a PathBuf> {
-    let position = photos_in_order.iter().position(|listed| listed == photo);
-    let after = position.map_or(&[][..], |position| &photos_in_order[position + 1..]);
-    let before = position.map_or(&[][..], |position| &photos_in_order[..position]);
+    let position = photos_around_the_cursor
+        .iter()
+        .position(|listed| listed == photo);
+    let after = position.map_or(&[][..], |position| {
+        &photos_around_the_cursor[position + 1..]
+    });
+    let before = position.map_or(&[][..], |position| &photos_around_the_cursor[..position]);
     after.iter().chain(before.iter().rev())
 }
 
@@ -263,4 +291,49 @@ fn restored_indices(photos: &Photos, view: &RememberedView) -> Option<RestoredIn
         selection,
         compare_panes: view.compare_panes.iter().filter_map(index_of).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WINDOW: usize = 2 * PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR + 1;
+
+    fn visible_photos(count: usize) -> Vec<usize> {
+        (0..count).collect()
+    }
+
+    #[test]
+    fn keeps_the_cursor_and_a_hundred_photos_on_each_side_of_it() {
+        let visible = visible_photos(1_000);
+
+        let kept = visible_around(&visible, 500);
+
+        assert_eq!(kept.len(), WINDOW);
+        assert_eq!((kept[0], kept[WINDOW - 1]), (400, 600));
+    }
+
+    #[test]
+    fn keeps_fewer_photos_at_either_end_of_the_folder() {
+        let visible = visible_photos(1_000);
+
+        assert_eq!(visible_around(&visible, 0).len(), 101);
+        assert_eq!(visible_around(&visible, 999).len(), 101);
+    }
+
+    #[test]
+    fn keeps_the_start_of_the_folder_when_the_cursor_is_not_listed() {
+        let visible = visible_photos(1_000);
+
+        let kept = visible_around(&visible, 5_000);
+
+        assert_eq!(kept, &visible[..101]);
+    }
+
+    #[test]
+    fn keeps_a_short_folder_whole() {
+        let visible = visible_photos(5);
+
+        assert_eq!(visible_around(&visible, 2), &visible[..]);
+    }
 }

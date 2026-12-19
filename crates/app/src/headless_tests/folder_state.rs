@@ -353,6 +353,7 @@ const CURSOR_ON_D: &str = "cursor = \"d.jpg\"";
 
 impl Harness {
     fn saved_folder_state(&self) -> String {
+        self.state().wait_for_the_folder_views_to_be_written();
         std::fs::read_to_string(self.config_file(SAVED_STATE_FILE)).unwrap_or_default()
     }
 
@@ -363,6 +364,7 @@ impl Harness {
     fn wait_for_the_state_to_be_saved(&mut self) {
         self.runtime.frame(1.5);
         self.runtime.frame(1.5);
+        self.state().wait_for_the_folder_views_to_be_written();
     }
 
     fn restarted(self) -> Harness {
@@ -652,6 +654,46 @@ fn the_state_is_written_at_most_about_once_a_second() {
 }
 
 #[test]
+fn nothing_is_written_while_the_folder_view_stays_as_it_was() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    app.wait_for_the_state_to_be_saved();
+    std::fs::remove_file(app.config_file(SAVED_STATE_FILE)).unwrap();
+
+    app.wait_for_the_state_to_be_saved();
+    app.wait_for_the_state_to_be_saved();
+    app.quit();
+
+    assert!(!app.config_file(SAVED_STATE_FILE).exists());
+}
+
+#[test]
+fn the_state_is_written_again_once_the_folder_view_changes() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    app.wait_for_the_state_to_be_saved();
+    std::fs::remove_file(app.config_file(SAVED_STATE_FILE)).unwrap();
+
+    click_photo_named(&mut app, "d.jpg");
+    app.wait_for_the_state_to_be_saved();
+
+    assert!(app.saved_folder_state().contains(CURSOR_ON_D));
+}
+
+#[test]
+fn closing_has_the_latest_state_on_disk_before_it_returns() {
+    let folder = lettered_photo_folder("abcde");
+    let mut app = open(&folder);
+    app.wait_for_the_state_to_be_saved();
+    click_photo_named(&mut app, "d.jpg");
+
+    app.quit();
+
+    let on_disk = std::fs::read_to_string(app.config_file(SAVED_STATE_FILE)).unwrap();
+    assert!(on_disk.contains(CURSOR_ON_D));
+}
+
+#[test]
 fn saving_leaves_no_partial_file_behind() {
     let folder = lettered_photo_folder("abc");
     let mut app = open(&folder);
@@ -677,4 +719,46 @@ fn saving_the_state_does_not_keep_the_window_drawing() {
     for _ in 0..4 {
         assert!(!app.runtime.frame(1.5));
     }
+}
+
+const BIG_FOLDER_PHOTOS: usize = 1_000;
+const CURSOR_PHOTO_IN_BIG_FOLDER: usize = 500;
+const PHOTOS_SAVED_AROUND_THE_CURSOR: usize = 201;
+
+fn big_folder_with_the_cursor_in_the_middle() -> (TempDir, Harness) {
+    let folder = numbered_photo_folder(BIG_FOLDER_PHOTOS);
+    let mut app = open(&folder);
+    app.runtime.update(|state, transaction| {
+        state.move_cursor(CURSOR_PHOTO_IN_BIG_FOLDER, transaction);
+    });
+    app.settle();
+    app.quit();
+    (folder, app)
+}
+
+#[test]
+fn a_big_folder_saves_only_the_photos_around_the_cursor() {
+    let (_folder, app) = big_folder_with_the_cursor_in_the_middle();
+
+    let saved = crate::folder_views_file::load(&app.config_file(SAVED_STATE_FILE))
+        .unwrap()
+        .unwrap();
+
+    let photos = &saved.folders[0].photos_around_the_cursor;
+    assert_eq!(photos.len(), PHOTOS_SAVED_AROUND_THE_CURSOR);
+    assert_eq!(photos[0], "p400.jpg");
+    assert_eq!(photos[PHOTOS_SAVED_AROUND_THE_CURSOR - 1], "p600.jpg");
+}
+
+#[test]
+fn the_cursor_of_a_photo_deleted_in_a_big_folder_moves_to_its_neighbour_after_a_restart() {
+    let (folder, app) = big_folder_with_the_cursor_in_the_middle();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    std::fs::remove_file(folder.path().join("p500.jpg")).unwrap();
+
+    let mut reopened = launch_with_config(Options::default(), config);
+    reopened.wait_until_the_folder_is_shown();
+
+    assert_eq!(name_of_cursor(&reopened), "p501.jpg");
 }

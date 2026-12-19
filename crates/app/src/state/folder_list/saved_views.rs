@@ -7,11 +7,11 @@ use super::super::mark_filter::{CheckGroup, MarkFilter};
 use super::super::{Filter, State};
 use super::FolderList;
 use super::memory::{RememberedPlace, RememberedView};
+use super::view_writer::FolderViewsToWrite;
 use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::folder_views_file::{self, FolderViewsFile, SavedChecks, SavedFolderView, SavedPlace};
 
 const SECONDS_BETWEEN_SAVES: f64 = 1.0;
-const PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR: usize = 100;
 
 #[derive(Default)]
 pub(super) struct SavingSchedule {
@@ -57,6 +57,14 @@ impl FolderList {
         };
     }
 
+    pub(super) fn write_the_folder_views_in_the_background(&mut self, request: FolderViewsToWrite) {
+        self.view_writer.write_the_latest(request);
+    }
+
+    pub(super) fn wait_for_the_folder_views_to_be_written(&self) {
+        self.view_writer.wait_until_written();
+    }
+
     fn remember_the_folder_views_of(&mut self, file: FolderViewsFile) {
         let views = file.folders.into_iter().map(restored_view_of).collect();
         self.restore_the_folder_views(views);
@@ -95,20 +103,18 @@ impl State {
     }
 
     pub(in crate::state) fn save_the_folder_views(&mut self) {
-        if self.folder_views_path().is_none() {
+        let Some(destination) = self.folder_views_path() else {
             return;
-        }
-        let views = self.folder_list.views_least_recently_used_first();
-        let file = FolderViewsFile::new(views.iter().map(saved_view_of).collect());
-        let written = file
-            .to_toml()
-            .map_err(|failure| failure.to_string())
-            .and_then(|toml| {
-                (self.config.save_folder_views(&toml)).map_err(|failure| failure.to_string())
-            });
-        if let Err(failure) = written {
-            eprintln!("folder state: {failure}");
-        }
+        };
+        let Some(views) = self.folder_list.take_unsaved_views() else {
+            return;
+        };
+        self.folder_list
+            .write_the_folder_views_in_the_background(FolderViewsToWrite { destination, views });
+    }
+
+    pub(crate) fn wait_for_the_folder_views_to_be_written(&self) {
+        self.folder_list.wait_for_the_folder_views_to_be_written();
     }
 
     fn folder_views_path(&self) -> Option<PathBuf> {
@@ -126,7 +132,7 @@ impl State {
     }
 }
 
-fn saved_view_of(view: &RememberedView) -> SavedFolderView {
+pub(super) fn saved_view_of(view: &RememberedView) -> SavedFolderView {
     let single = view.folders.single();
     let name_of = |photo: &PathBuf| match single {
         Some(folder) => name_in_folder(folder, photo),
@@ -144,7 +150,8 @@ fn saved_view_of(view: &RememberedView) -> SavedFolderView {
         selected: view.selected.iter().filter_map(name_of).collect(),
         anchor: view.anchor.as_ref().and_then(name_of),
         cursor: view.cursor.as_ref().and_then(name_of),
-        photos_around_the_cursor: photos_around_the_cursor(view)
+        photos_around_the_cursor: view
+            .photos_around_the_cursor
             .iter()
             .filter_map(name_of)
             .collect(),
@@ -171,7 +178,7 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
         selected: saved.selected.iter().map(photo_named).collect(),
         anchor: saved.anchor.as_ref().map(photo_named),
         cursor: saved.cursor.as_ref().map(photo_named),
-        photos_in_order: (saved.photos_around_the_cursor.iter())
+        photos_around_the_cursor: (saved.photos_around_the_cursor.iter())
             .map(photo_named)
             .collect(),
         compare_panes: saved.compare_panes.iter().map(photo_named).collect(),
@@ -215,20 +222,4 @@ fn restored_checks_of<const OPTIONS: usize>(saved: &SavedChecks) -> CheckGroup<O
 
 fn name_in_folder(folder: &Path, photo: &Path) -> Option<String> {
     photo.strip_prefix(folder).ok()?.to_str().map(str::to_owned)
-}
-
-fn photos_around_the_cursor(view: &RememberedView) -> &[PathBuf] {
-    let position = view
-        .cursor
-        .as_ref()
-        .and_then(|cursor| {
-            view.photos_in_order
-                .iter()
-                .position(|photo| photo == cursor)
-        })
-        .unwrap_or(0);
-    let first = position.saturating_sub(PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR);
-    let end =
-        (position + PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR + 1).min(view.photos_in_order.len());
-    &view.photos_in_order[first..end]
 }

@@ -8,6 +8,7 @@ mod presence;
 mod readings;
 mod saved_views;
 mod switcher;
+mod view_writer;
 
 use list::SidebarRowReveal;
 pub(crate) use list::{
@@ -24,6 +25,7 @@ use switcher::FolderSwitcher;
 pub(crate) use switcher::{
     FOLDER_SWITCHER, SwitcherCard, SwitcherStep, switcher_card_key, switcher_card_removal_key,
 };
+use view_writer::FolderViewsWriter;
 
 use std::path::PathBuf;
 
@@ -48,6 +50,7 @@ pub(crate) struct FolderList {
     covers: FolderCovers,
     memory: FolderMemory,
     saving_views: SavingSchedule,
+    view_writer: FolderViewsWriter,
     session_readings: SessionReadings,
 }
 
@@ -65,6 +68,7 @@ impl FolderList {
             covers: FolderCovers::default(),
             memory: FolderMemory::default(),
             saving_views: SavingSchedule::default(),
+            view_writer: FolderViewsWriter::new(),
             session_readings: SessionReadings::default(),
         }
     }
