@@ -1,6 +1,6 @@
-use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use photorig_meta::{MetaError, PhotoMetadata};
@@ -60,6 +60,19 @@ struct OpenPhoto {
     path: PathBuf,
     companion: Option<Companion>,
     metadata: PhotoMetadata,
+    search_text: OnceLock<String>,
+}
+
+impl OpenPhoto {
+    fn search_text(&self) -> &str {
+        self.search_text
+            .get_or_init(|| search_text_of(&self.metadata.fields))
+    }
+
+    fn fields_mut(&mut self) -> &mut MetadataFields {
+        self.search_text = OnceLock::new();
+        &mut self.metadata.fields
+    }
 }
 
 struct ForgottenPhoto {
@@ -240,6 +253,7 @@ impl EditedPhotos {
                 path,
                 companion,
                 metadata,
+                search_text: OnceLock::new(),
             },
         );
     }
@@ -263,15 +277,13 @@ impl EditedPhotos {
         );
     }
 
-    pub(crate) fn search_text(&self, photo: ImageId) -> Cow<'_, str> {
+    pub(crate) fn search_text(&self, photo: ImageId) -> &str {
         match self.open.get(&photo) {
-            Some(open) => Cow::Owned(search_text_of(&open.metadata.fields)),
+            Some(open) => open.search_text(),
             None => self
                 .scanned
                 .get(&photo)
-                .map_or(Cow::Borrowed(""), |scanned| {
-                    Cow::Borrowed(scanned.search_text.as_str())
-                }),
+                .map_or("", |scanned| scanned.search_text.as_str()),
         }
     }
 
@@ -374,14 +386,12 @@ impl EditedPhotos {
 
     pub(crate) fn adopt_date_created(&mut self, photo: ImageId, date_created: Option<String>) {
         if let Some(open) = self.open.get_mut(&photo) {
-            open.metadata.fields.date_created = date_created;
+            open.fields_mut().date_created = date_created;
         }
     }
 
     pub(crate) fn unsaved_fields_mut(&mut self, photo: ImageId) -> Option<&mut MetadataFields> {
-        self.open
-            .get_mut(&photo)
-            .map(|open| &mut open.metadata.fields)
+        self.open.get_mut(&photo).map(OpenPhoto::fields_mut)
     }
 
     pub(crate) fn commit_edits_since(&mut self, photo: ImageId, before: MetadataFields) -> bool {
@@ -564,7 +574,7 @@ impl EditedPhotos {
         let open = self.open.get_mut(&write.photo)?;
         let marks_before = marks_of(&open.metadata);
         let contact_before = open.metadata.creator_contact_info.clone();
-        let fields_before = std::mem::replace(&mut open.metadata.fields, write.fields.clone());
+        let fields_before = std::mem::replace(open.fields_mut(), write.fields.clone());
         let marks_after = Marks {
             orientation: marks_before.orientation,
             ..write.marks
@@ -1099,5 +1109,46 @@ mod tests {
         assert_eq!(read, [PathBuf::from("0.NEF"), PathBuf::from("5000.NEF")]);
         assert!(photos.searchable_fields(ImageId(5000)).is_some());
         assert!(photos.searchable_fields(ImageId(999)).is_none());
+    }
+
+    #[test]
+    fn the_search_text_follows_writes_undo_and_redo_of_an_open_photo() {
+        let mut photos = three_photos();
+        assert_eq!(photos.search_text(FIRST), "");
+
+        photos.write(vec![(FIRST, in_city("Göteborg"))]);
+        let written = photos.search_text(FIRST).to_owned();
+        photos.undo_latest();
+        let undone = photos.search_text(FIRST).to_owned();
+        photos.redo_latest();
+
+        assert_eq!(written, "göteborg");
+        assert_eq!(undone, "");
+        assert_eq!(photos.search_text(FIRST), "göteborg");
+    }
+
+    #[test]
+    fn the_search_text_follows_unsaved_edits_of_an_open_photo() {
+        let mut photos = three_photos();
+        photos.unsaved_fields_mut(FIRST).unwrap().city = Some("Bonn".into());
+        let first = photos.search_text(FIRST).to_owned();
+        photos.unsaved_fields_mut(FIRST).unwrap().city = Some("Kiel".into());
+
+        assert_eq!(first, "bonn");
+        assert_eq!(photos.search_text(FIRST), "kiel");
+    }
+
+    #[test]
+    fn the_search_text_of_a_photo_read_in_the_background_is_lowercase() {
+        let mut photos = EditedPhotos::new(PathRecordingStore {
+            read_in_background: std::sync::Arc::default(),
+        });
+
+        photos.read_in_background(vec![(FIRST, PathBuf::from("1.NEF"))]);
+        while photos.is_reading_in_background() {
+            photos.take_background_reads();
+        }
+
+        assert_eq!(photos.search_text(FIRST), "kiel");
     }
 }
