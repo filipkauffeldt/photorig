@@ -42,6 +42,7 @@ mod mark_filter;
 mod marking;
 mod menus;
 mod metadata_commands;
+mod metadata_save_progress;
 mod metadata_sources;
 mod metadata_tools;
 mod mouse_buttons;
@@ -106,11 +107,13 @@ pub(crate) use browsing::{
     Browsing, GridSection, Order, Selection, ViewMode, compare_in_sort_order,
 };
 use menus::Menus;
+use metadata_save_progress::SavingMetadata;
 use notices::Notices;
 use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 pub(crate) use batch_jobs::{BatchJobHandle, BatchJobId, BatchJobView, BatchJobs, JobProgress};
+use capture_time_shift::CaptureTimeShifts;
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use dialog_places::{DialogPlace, titled};
@@ -197,9 +200,11 @@ pub(crate) struct State {
     pub(crate) away_check: AwayCheck,
     pub(crate) ingest: IngestState,
     pub(crate) batch_jobs: BatchJobs,
+    pub(crate) capture_time_shifts: CaptureTimeShifts,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
+    saving_metadata: SavingMetadata,
     pub(crate) inspector: Inspector,
     pub(crate) metadata_tools: MetadataTools,
     pub(crate) notices: Notices,
@@ -239,9 +244,11 @@ impl State {
             away_check: AwayCheck::default(),
             ingest: IngestState::default(),
             batch_jobs: BatchJobs::default(),
+            capture_time_shifts: CaptureTimeShifts::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),
+            saving_metadata: SavingMetadata::default(),
             inspector: Inspector::default(),
             metadata_tools: MetadataTools::new(),
             histograms: HashMap::new(),

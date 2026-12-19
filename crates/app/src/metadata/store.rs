@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -9,10 +11,58 @@ use rune::Waker;
 
 use super::background_read::ReadMetadata;
 use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
+use crate::work_gate::WorkGate;
 
 pub(crate) struct SaveFailure {
     pub(crate) photo: PathBuf,
     pub(crate) source: MetaError,
+}
+
+pub(crate) struct SaveFence(Option<Receiver<()>>);
+
+impl SaveFence {
+    pub(crate) fn already_passed() -> Self {
+        Self(None)
+    }
+
+    pub(crate) fn wait(self) {
+        if let Some(passed) = self.0 {
+            passed.recv().ok();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SaveWave {
+    pub(crate) done: usize,
+    pub(crate) total: usize,
+}
+
+#[derive(Default)]
+struct SaveCounts {
+    queued: AtomicUsize,
+    written: AtomicUsize,
+}
+
+impl SaveCounts {
+    fn note_queued(&self) {
+        self.queued.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn note_written(&self) {
+        self.written.fetch_add(1, Ordering::Release);
+    }
+
+    fn wave_in_progress(&self) -> Option<SaveWave> {
+        let total = self.queued.load(Ordering::Relaxed);
+        let done = self.written.load(Ordering::Acquire);
+        if done < total {
+            return Some(SaveWave { done, total });
+        }
+        self.queued.store(0, Ordering::Relaxed);
+        self.written.store(0, Ordering::Relaxed);
+        None
+    }
 }
 
 pub(crate) trait MetadataStore {
@@ -24,6 +74,12 @@ pub(crate) trait MetadataStore {
     }
     fn wake_through(&mut self, _waker: Waker) {}
     fn wait_for_saves(&mut self) {}
+    fn fence_saves(&mut self) -> SaveFence {
+        SaveFence::already_passed()
+    }
+    fn save_wave(&mut self) -> Option<SaveWave> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -74,16 +130,23 @@ pub(crate) struct SidecarStore {
     failures: Receiver<SaveFailure>,
     failure_sender: Sender<SaveFailure>,
     writer: Option<JoinHandle<()>>,
+    counts: Arc<SaveCounts>,
 }
 
 impl SidecarStore {
     pub(crate) fn new() -> Self {
+        Self::with_write_gate(WorkGate::default())
+    }
+
+    pub(crate) fn with_write_gate(gate: WorkGate) -> Self {
         let (job_sender, jobs) = mpsc::channel();
         let (failure_sender, failures) = mpsc::channel();
         let reports = failure_sender.clone();
+        let counts = Arc::new(SaveCounts::default());
+        let written = counts.clone();
         let writer = std::thread::Builder::new()
             .name("metadata-writer".into())
-            .spawn(move || write_each(jobs, reports));
+            .spawn(move || write_each(jobs, reports, &written, &gate));
         if let Err(error) = &writer {
             eprintln!("metadata: {error}; saving on the UI thread");
         }
@@ -92,6 +155,7 @@ impl SidecarStore {
             failures,
             failure_sender,
             writer: writer.ok(),
+            counts,
         }
     }
 
@@ -113,9 +177,11 @@ impl MetadataStore for SidecarStore {
     }
 
     fn save(&mut self, photo: &Path, metadata: PhotoMetadata) {
+        self.counts.note_queued();
         let job = Job::Write(photo.to_owned(), Box::new(metadata));
         if let Err(Job::Write(photo, metadata)) = self.send(job) {
             write_or_report(photo, &metadata, &self.failure_sender);
+            self.counts.note_written();
         }
     }
 
@@ -128,9 +194,21 @@ impl MetadataStore for SidecarStore {
     }
 
     fn wait_for_saves(&mut self) {
-        let (done_sender, done) = mpsc::channel();
-        if self.send(Job::Report(done_sender)).is_ok() {
-            done.recv().ok();
+        self.fence_saves().wait();
+    }
+
+    fn fence_saves(&mut self) -> SaveFence {
+        let (passed_sender, passed) = mpsc::channel();
+        match self.send(Job::Report(passed_sender)) {
+            Ok(()) => SaveFence(Some(passed)),
+            Err(_) => SaveFence::already_passed(),
+        }
+    }
+
+    fn save_wave(&mut self) -> Option<SaveWave> {
+        match self.writer.as_ref().is_some_and(JoinHandle::is_finished) {
+            true => None,
+            false => self.counts.wave_in_progress(),
         }
     }
 }
@@ -144,14 +222,20 @@ impl Drop for SidecarStore {
     }
 }
 
-fn write_each(jobs: Receiver<Job>, failures: Sender<SaveFailure>) {
+fn write_each(
+    jobs: Receiver<Job>,
+    failures: Sender<SaveFailure>,
+    counts: &SaveCounts,
+    gate: &WorkGate,
+) {
     let mut waker: Option<Waker> = None;
     for job in jobs {
         match job {
             Job::Write(photo, metadata) => {
-                if write_or_report(photo, &metadata, &failures)
-                    && let Some(wake) = &waker
-                {
+                gate.wait_while_held();
+                write_or_report(photo, &metadata, &failures);
+                counts.note_written();
+                if let Some(wake) = &waker {
                     wake();
                 }
             }
@@ -163,13 +247,116 @@ fn write_each(jobs: Receiver<Job>, failures: Sender<SaveFailure>) {
     }
 }
 
-fn write_or_report(
-    photo: PathBuf,
-    metadata: &PhotoMetadata,
-    failures: &Sender<SaveFailure>,
-) -> bool {
-    let Err(source) = write_photo_metadata(&photo, metadata) else {
-        return false;
-    };
-    failures.send(SaveFailure { photo, source }).is_ok()
+fn write_or_report(photo: PathBuf, metadata: &PhotoMetadata, failures: &Sender<SaveFailure>) {
+    if let Err(source) = write_photo_metadata(&photo, metadata) {
+        failures.send(SaveFailure { photo, source }).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn save_photos(store: &mut SidecarStore, folder: &Path, names: &[&str]) {
+        for name in names {
+            let photo = folder.join(name);
+            std::fs::write(&photo, b"raw bytes").unwrap();
+            store.save(&photo, PhotoMetadata::default());
+        }
+    }
+
+    fn store_behind_a_closed_gate() -> (SidecarStore, WorkGate) {
+        let gate = WorkGate::default();
+        gate.hold();
+        (SidecarStore::with_write_gate(gate.clone()), gate)
+    }
+
+    #[test]
+    fn a_store_with_nothing_queued_has_no_save_wave() {
+        let mut store = SidecarStore::new();
+
+        assert_eq!(store.save_wave(), None);
+    }
+
+    #[test]
+    fn saves_waiting_on_the_writer_make_one_wave_counting_what_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut store, gate) = store_behind_a_closed_gate();
+
+        save_photos(&mut store, folder.path(), &["a.NEF", "b.NEF", "c.NEF"]);
+
+        assert_eq!(store.save_wave(), Some(SaveWave { done: 0, total: 3 }));
+        gate.release();
+        store.wait_for_saves();
+        assert_eq!(store.save_wave(), None);
+        assert!(folder.path().join("c.xmp").exists());
+    }
+
+    #[test]
+    fn saves_queued_while_a_wave_runs_join_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut store, gate) = store_behind_a_closed_gate();
+        save_photos(&mut store, folder.path(), &["a.NEF"]);
+
+        save_photos(&mut store, folder.path(), &["b.NEF", "c.NEF"]);
+
+        assert_eq!(store.save_wave(), Some(SaveWave { done: 0, total: 3 }));
+        gate.release();
+        store.wait_for_saves();
+    }
+
+    #[test]
+    fn the_next_wave_after_a_drained_one_counts_from_zero() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut store, gate) = store_behind_a_closed_gate();
+        save_photos(&mut store, folder.path(), &["a.NEF", "b.NEF"]);
+        gate.release();
+        store.wait_for_saves();
+        assert_eq!(store.save_wave(), None);
+        gate.hold();
+
+        save_photos(&mut store, folder.path(), &["c.NEF"]);
+
+        assert_eq!(store.save_wave(), Some(SaveWave { done: 0, total: 1 }));
+        gate.release();
+        store.wait_for_saves();
+    }
+
+    #[test]
+    fn a_failed_write_still_counts_as_finished() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = SidecarStore::new();
+        store.save(
+            &folder.path().join("missing-folder/a.NEF"),
+            PhotoMetadata::default(),
+        );
+
+        store.wait_for_saves();
+
+        assert_eq!(store.save_wave(), None);
+        assert_eq!(store.take_save_failures().len(), 1);
+    }
+
+    #[test]
+    fn a_fence_passes_only_after_the_saves_before_it_are_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut store, gate) = store_behind_a_closed_gate();
+        save_photos(&mut store, folder.path(), &["a.NEF"]);
+        let fence = store.fence_saves();
+        assert!(!folder.path().join("a.xmp").exists());
+
+        gate.release();
+        fence.wait();
+
+        assert!(folder.path().join("a.xmp").exists());
+    }
+
+    #[test]
+    fn the_memory_store_has_no_save_wave_and_its_fence_has_already_passed() {
+        let mut store = MemoryStore::default();
+        store.save(Path::new("a.NEF"), PhotoMetadata::default());
+
+        assert_eq!(store.save_wave(), None);
+        store.fence_saves().wait();
+    }
 }

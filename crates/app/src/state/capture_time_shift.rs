@@ -1,3 +1,4 @@
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use chrono::NaiveDateTime;
@@ -6,11 +7,19 @@ use photorig_meta::{
     CaptureTimeShift, MetaError, StoredCaptureDates, redo_capture_time_shift, shift_capture_time,
     undo_capture_time_shift,
 };
-use rune::{TextEdit, Tx};
+use rune::{TextEdit, Tx, Waker};
 
 use super::metadata_commands::counted;
-use super::{Overlay, Photos, State};
-use crate::metadata::OutsideStep;
+use super::{BatchJobHandle, BatchJobId, JobProgress, Overlay, Photos, State};
+use crate::inbox::{Inbox, Post};
+use crate::library;
+use crate::metadata::{OutsideStep, SaveFence};
+use crate::problem::Problem;
+use crate::work_gate::WorkGate;
+
+const SHIFT_RUNNING_NOTICE: &str = "A capture time shift is still running";
+const SHIFT_JOB_LABEL: &str = "Shifting capture time";
+const SHIFT_CANCELLED_NOTICE: &str = "Time shift cancelled";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShiftedFile {
@@ -21,6 +30,7 @@ enum ShiftedFile {
 #[derive(Debug, Clone)]
 struct ShiftedPhoto {
     photo: ImageId,
+    path: PathBuf,
     before: NaiveDateTime,
     after: NaiveDateTime,
     files: Vec<(ShiftedFile, CaptureTimeShift)>,
@@ -43,10 +53,59 @@ enum ShiftError {
     File { path: PathBuf, source: MetaError },
 }
 
+struct ShiftRequest {
+    targets: Vec<ImageRecord>,
+    offset: i64,
+    saves_flushed: SaveFence,
+}
+
+enum ShiftEvent {
+    Shifted(ShiftedPhoto),
+    Failed(ShiftError),
+    Finished {
+        stopped_early: bool,
+        job: BatchJobHandle,
+    },
+}
+
+struct ShiftRun {
+    job: BatchJobId,
+    shifted_count: usize,
+    still_listed: Vec<ShiftedPhoto>,
+    failures: Vec<ShiftError>,
+}
+
+#[derive(Default)]
+pub(crate) struct CaptureTimeShifts {
+    events: Inbox<ShiftEvent>,
+    run: Option<ShiftRun>,
+    gate: WorkGate,
+}
+
+impl CaptureTimeShifts {
+    pub(crate) fn wake_through(&self, waker: Waker) {
+        self.events.wake_through(waker);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_the_worker(&self) {
+        self.gate.hold();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_the_worker(&self) {
+        self.gate.release();
+    }
+}
+
 impl State {
     pub(crate) fn open_shift_time(&mut self) -> bool {
         if self.browsing.action_targets().is_empty() {
             return false;
+        }
+        if self.is_shifting_capture_times() {
+            self.notices.show_notice(SHIFT_RUNNING_NOTICE.into());
+            return true;
         }
         self.commit_open_field();
         self.overlay = Overlay::ShiftTime(Box::default());
@@ -100,7 +159,7 @@ impl State {
             .count()
     }
 
-    pub(crate) fn apply_shift_capture_time(&mut self, transaction: &mut Tx) -> bool {
+    pub(crate) fn apply_shift_capture_time(&mut self, _transaction: &mut Tx) -> bool {
         let Overlay::ShiftTime(window) = &self.overlay else {
             return false;
         };
@@ -109,21 +168,110 @@ impl State {
         if offset == 0 || targets.is_empty() {
             return false;
         }
-        self.metadata.wait_for_saves();
-        let (photos, failures) = shift_each_photo(&targets, offset);
+        let saves_flushed = self.metadata.fence_saves();
         self.close_overlay();
-        let shifted = !photos.is_empty();
-        if shifted {
-            let step = CaptureTimeStep { photos };
-            self.adopt_capture_times(&step, Direction::Forward, transaction);
-            self.show_capture_time_toast(step.photos.len());
+        self.start_shifting_in_background(ShiftRequest {
+            targets,
+            offset,
+            saves_flushed,
+        })
+    }
+
+    fn start_shifting_in_background(&mut self, request: ShiftRequest) -> bool {
+        let progress = JobProgress::Determinate {
+            done: 0,
+            total: request.targets.len(),
+        };
+        let job = self.batch_jobs.start(SHIFT_JOB_LABEL, progress, true);
+        self.capture_time_shifts.run = Some(ShiftRun::starting(job.id()));
+        let events = self.capture_time_shifts.events.post();
+        let gate = self.capture_time_shifts.gate.clone();
+        let spawned = std::thread::Builder::new()
+            .name("capture-time-shift".into())
+            .spawn(move || run_shift(request, &events, job, &gate));
+        if let Err(failure) = spawned {
+            self.capture_time_shifts.run = None;
+            self.notices.show_failure(Problem::new(
+                "Cannot shift capture time",
+                format!("cannot start the shift: {failure}"),
+            ));
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn apply_capture_time_shift_events(&mut self, transaction: &mut Tx) -> bool {
+        let events = self.capture_time_shifts.events.take();
+        let changed = !events.is_empty();
+        for event in events {
+            match event {
+                ShiftEvent::Shifted(photo) => self.adopt_shifted_photo(photo),
+                ShiftEvent::Failed(failure) => self.note_shift_failure(failure),
+                ShiftEvent::Finished { stopped_early, job } => {
+                    self.finish_shift(stopped_early, transaction);
+                    job.finish();
+                }
+            }
+        }
+        changed
+    }
+
+    fn is_shifting_capture_times(&self) -> bool {
+        let Some(run) = &self.capture_time_shifts.run else {
+            return false;
+        };
+        self.batch_jobs.active().any(|job| job.id == run.job)
+    }
+
+    fn adopt_shifted_photo(&mut self, photo: ShiftedPhoto) {
+        let still_listed = is_still_listed(&self.photos, &photo);
+        if still_listed {
+            self.show_shifted_time(&photo, Direction::Forward);
+        }
+        let Some(run) = &mut self.capture_time_shifts.run else {
+            return;
+        };
+        run.shifted_count += 1;
+        if still_listed {
+            run.still_listed.push(photo);
+        }
+    }
+
+    fn note_shift_failure(&mut self, failure: ShiftError) {
+        if let Some(run) = &mut self.capture_time_shifts.run {
+            run.failures.push(failure);
+        }
+    }
+
+    fn finish_shift(&mut self, stopped_early: bool, transaction: &mut Tx) {
+        let Some(mut run) = self.capture_time_shifts.run.take() else {
+            return;
+        };
+        run.still_listed
+            .retain(|photo| is_still_listed(&self.photos, photo));
+        let has_undo = !run.still_listed.is_empty();
+        if has_undo {
+            self.reorder_after_capture_time_change(transaction);
+            let step = CaptureTimeStep {
+                photos: run.still_listed,
+            };
             self.remember_capture_time_step(step);
         }
-        for failure in failures {
-            self.notices
-                .report_problem("Cannot shift capture time", &failure);
+        self.show_shift_summary(run.shifted_count, stopped_early, has_undo);
+        self.report_shift_failures(run.failures);
+    }
+
+    fn show_shift_summary(&mut self, shifted_count: usize, stopped_early: bool, has_undo: bool) {
+        let message = match (shifted_count, stopped_early) {
+            (0, true) => SHIFT_CANCELLED_NOTICE.to_owned(),
+            (0, false) => return,
+            (count, true) => format!("Time shift stopped after {}", counted(count, "photo")),
+            (count, false) => format!("Shifted {}", counted(count, "photo")),
+        };
+        match has_undo {
+            true => self.notices.show_capture_time_undo_toast(message),
+            false => self.notices.show_notice(message),
         }
-        shifted
     }
 
     fn remember_capture_time_step(&mut self, step: CaptureTimeStep) {
@@ -132,6 +280,9 @@ impl State {
     }
 
     pub(crate) fn undo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
+        if self.refuse_while_shifting_capture_times() {
+            return false;
+        }
         let Some(step) = self.file_history.take_latest_capture_time_shift() else {
             return false;
         };
@@ -147,6 +298,9 @@ impl State {
     }
 
     pub(super) fn redo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
+        if self.refuse_while_shifting_capture_times() {
+            return false;
+        }
         let Some(step) = self.file_history.take_redone_capture_time_shift() else {
             return false;
         };
@@ -158,6 +312,14 @@ impl State {
             .note_outside_redone(OutsideStep::CaptureTimeShift);
         self.report_shift_failures(failures);
         true
+    }
+
+    fn refuse_while_shifting_capture_times(&mut self) -> bool {
+        let refused = self.is_shifting_capture_times();
+        if refused {
+            self.notices.show_notice(SHIFT_RUNNING_NOTICE.into());
+        }
+        refused
     }
 
     fn shiftable_selection(&self) -> Vec<ImageRecord> {
@@ -177,24 +339,27 @@ impl State {
         transaction: &mut Tx,
     ) {
         for photo in &step.photos {
-            let shown = match direction {
-                Direction::Forward => photo.after,
-                Direction::Backward => photo.before,
-            };
-            self.photos.show_capture_time_of(photo.photo, shown);
-            if let Some(date_created) = date_created_after(photo, direction) {
-                self.metadata.adopt_date_created(photo.photo, date_created);
-            }
+            self.show_shifted_time(photo, direction);
         }
+        self.reorder_after_capture_time_change(transaction);
+    }
+
+    fn show_shifted_time(&mut self, photo: &ShiftedPhoto, direction: Direction) {
+        let shown = match direction {
+            Direction::Forward => photo.after,
+            Direction::Backward => photo.before,
+        };
+        self.photos.show_capture_time_of(photo.photo, shown);
+        if let Some(date_created) = date_created_after(photo, direction) {
+            self.metadata.adopt_date_created(photo.photo, date_created);
+        }
+    }
+
+    fn reorder_after_capture_time_change(&mut self, transaction: &mut Tx) {
         if self.settings.general.sort == crate::settings::SortOrder::CaptureTime {
             self.refresh_order(transaction);
         }
         self.refresh_inspector();
-    }
-
-    fn show_capture_time_toast(&mut self, photo_count: usize) {
-        self.notices
-            .show_capture_time_undo_toast(format!("Shifted {}", counted(photo_count, "photo")));
     }
 
     fn report_shift_failures(&mut self, failures: Vec<ShiftError>) {
@@ -205,15 +370,77 @@ impl State {
     }
 }
 
-fn shift_each_photo(targets: &[ImageRecord], offset: i64) -> (Vec<ShiftedPhoto>, Vec<ShiftError>) {
-    let mut photos = Vec::new();
-    let mut failures = Vec::new();
-    for record in targets {
-        let (shifted, problems) = shift_files_of(record, offset);
-        photos.extend(shifted);
-        failures.extend(problems);
+impl ShiftRun {
+    fn starting(job: BatchJobId) -> Self {
+        Self {
+            job,
+            shifted_count: 0,
+            still_listed: Vec::new(),
+            failures: Vec::new(),
+        }
     }
-    (photos, failures)
+}
+
+fn is_still_listed(photos: &Photos, shifted: &ShiftedPhoto) -> bool {
+    photos
+        .record_of(shifted.photo)
+        .is_some_and(|record| record.path == shifted.path)
+}
+
+fn run_shift(
+    request: ShiftRequest,
+    events: &Post<ShiftEvent>,
+    job: BatchJobHandle,
+    gate: &WorkGate,
+) {
+    let ShiftRequest {
+        targets,
+        offset,
+        saves_flushed,
+    } = request;
+    saves_flushed.wait();
+    let stopped_early = shift_each_photo(
+        &targets,
+        offset,
+        |position, record| announce_photo_unless_cancelled(&job, gate, position, record),
+        |event| events.send(event),
+    );
+    events.send(ShiftEvent::Finished { stopped_early, job });
+}
+
+fn announce_photo_unless_cancelled(
+    job: &BatchJobHandle,
+    gate: &WorkGate,
+    position: usize,
+    record: &ImageRecord,
+) -> ControlFlow<()> {
+    gate.wait_while_held();
+    if job.is_cancelled() {
+        return ControlFlow::Break(());
+    }
+    job.advance(position, Some(library::file_name(&record.path)));
+    ControlFlow::Continue(())
+}
+
+fn shift_each_photo(
+    targets: &[ImageRecord],
+    offset: i64,
+    mut before_each_photo: impl FnMut(usize, &ImageRecord) -> ControlFlow<()>,
+    mut report: impl FnMut(ShiftEvent),
+) -> bool {
+    for (position, record) in targets.iter().enumerate() {
+        if before_each_photo(position, record).is_break() {
+            return true;
+        }
+        let (shifted, problems) = shift_files_of(record, offset);
+        if let Some(photo) = shifted {
+            report(ShiftEvent::Shifted(photo));
+        }
+        for problem in problems {
+            report(ShiftEvent::Failed(problem));
+        }
+    }
+    false
 }
 
 fn shift_files_of(record: &ImageRecord, offset: i64) -> (Option<ShiftedPhoto>, Vec<ShiftError>) {
@@ -239,6 +466,7 @@ fn shift_files_of(record: &ImageRecord, offset: i64) -> (Option<ShiftedPhoto>, V
     let after = shifts.first().map(|(_, shift)| shift.after);
     let shifted = after.map(|after| ShiftedPhoto {
         photo: record.id,
+        path: record.path.clone(),
         before,
         after,
         files: shifts,
@@ -307,7 +535,7 @@ mod tests {
     use crate::library::{self, Item};
     use crate::loader::Loader;
     use crate::metadata::{EditedPhotos, SidecarStore};
-    use crate::state::{Folder, Keys, ShiftWindow};
+    use crate::state::{BatchJobs, Folder, Keys, ShiftWindow};
 
     const FIRST_FRAME: &str = "2026-12-01 17:42:08";
 
@@ -347,10 +575,56 @@ mod tests {
         state
     }
 
+    fn wait_for_the_shift(state: &mut State, transaction: &mut Tx) {
+        let give_up_at = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while state.capture_time_shifts.run.is_some() {
+            assert!(
+                std::time::Instant::now() < give_up_at,
+                "the shift never ended"
+            );
+            state.apply_capture_time_shift_events(transaction);
+            state.apply_batch_job_events();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        state.apply_batch_job_events();
+    }
+
     fn shift_by_seconds(state: &mut State, seconds: u8, transaction: &mut Tx) {
         state.open_shift_time();
         state.shift_seconds_mut().unwrap().text = seconds.to_string();
         state.apply_shift_capture_time(transaction);
+        wait_for_the_shift(state, transaction);
+    }
+
+    fn shift_on_this_thread_until(
+        state: &mut State,
+        seconds: i64,
+        stop_before: usize,
+        transaction: &mut Tx,
+    ) {
+        let targets = state.shiftable_selection();
+        let progress = JobProgress::Determinate {
+            done: 0,
+            total: targets.len(),
+        };
+        let job = state.batch_jobs.start(SHIFT_JOB_LABEL, progress, true);
+        state.capture_time_shifts.run = Some(ShiftRun::starting(job.id()));
+        let events = state.capture_time_shifts.events.post();
+        let stopped_early = shift_each_photo(
+            &targets,
+            seconds,
+            |position, _| match position < stop_before {
+                true => ControlFlow::Continue(()),
+                false => ControlFlow::Break(()),
+            },
+            |event| events.send(event),
+        );
+        events.send(ShiftEvent::Finished { stopped_early, job });
+        wait_for_the_shift(state, transaction);
+    }
+
+    fn toast_message(state: &State) -> Option<String> {
+        state.notices.toast().map(|toast| toast.message.clone())
     }
 
     fn select_everything(state: &mut State, transaction: &mut Tx) {
@@ -502,5 +776,233 @@ mod tests {
             sidecar_capture_time(&folder.path().join("a.NEF")),
             Some(at("2026-12-01 17:42:28"))
         );
+    }
+
+    #[test]
+    fn a_shift_stopped_part_way_keeps_the_photos_it_shifted_and_can_be_undone() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            write_nef(folder.path(), name, false);
+        }
+        let mut state = state_over(folder.path());
+        let original_times = capture_times(&state);
+        let mut transaction = Tx::default();
+        select_everything(&mut state, &mut transaction);
+
+        shift_on_this_thread_until(&mut state, 30, 2, &mut transaction);
+
+        let times = capture_times(&state);
+        assert_eq!(times[0], original_times[0] + chrono::TimeDelta::seconds(30));
+        assert_eq!(times[1], original_times[1] + chrono::TimeDelta::seconds(30));
+        assert_eq!(times[2], original_times[2]);
+        assert!(sidecar_text(folder.path(), "b").is_some());
+        assert!(sidecar_text(folder.path(), "c").is_none());
+        assert_eq!(
+            toast_message(&state).as_deref(),
+            Some("Time shift stopped after 2 photos")
+        );
+        state.apply(Action::Undo, &mut transaction);
+        assert_eq!(capture_times(&state), original_times);
+        assert!(sidecar_text(folder.path(), "a").is_none());
+        assert!(sidecar_text(folder.path(), "b").is_none());
+    }
+
+    #[test]
+    fn a_shift_stopped_after_one_photo_says_so_in_the_singular() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a", "b"] {
+            write_nef(folder.path(), name, false);
+        }
+        let mut state = state_over(folder.path());
+        let mut transaction = Tx::default();
+        select_everything(&mut state, &mut transaction);
+
+        shift_on_this_thread_until(&mut state, 30, 1, &mut transaction);
+
+        assert_eq!(
+            toast_message(&state).as_deref(),
+            Some("Time shift stopped after 1 photo")
+        );
+    }
+
+    #[test]
+    fn a_shift_stopped_before_the_first_photo_changes_nothing_and_says_cancelled() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a", "b"] {
+            write_nef(folder.path(), name, false);
+        }
+        let mut state = state_over(folder.path());
+        let original_times = capture_times(&state);
+        let mut transaction = Tx::default();
+        select_everything(&mut state, &mut transaction);
+
+        shift_on_this_thread_until(&mut state, 30, 0, &mut transaction);
+
+        assert_eq!(capture_times(&state), original_times);
+        assert!(sidecar_text(folder.path(), "a").is_none());
+        assert_eq!(
+            toast_message(&state).as_deref(),
+            Some(SHIFT_CANCELLED_NOTICE)
+        );
+        assert!(state.notices.toast().unwrap().undo.is_none());
+        assert!(
+            state
+                .file_history
+                .take_latest_capture_time_shift()
+                .is_none()
+        );
+        assert!(state.batch_jobs.is_idle());
+    }
+
+    #[test]
+    fn the_worker_stops_at_the_cancel_request_before_touching_the_next_photo() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            write_nef(folder.path(), name, false);
+        }
+        let mut state = state_over(folder.path());
+        let mut transaction = Tx::default();
+        select_everything(&mut state, &mut transaction);
+        let targets = state.shiftable_selection();
+        let mut jobs = BatchJobs::default();
+        let job = jobs.start(SHIFT_JOB_LABEL, JobProgress::Indeterminate, true);
+        let mut reported = Vec::new();
+
+        let stopped_early = shift_each_photo(
+            &targets,
+            30,
+            |position, record| {
+                if position == 1 {
+                    jobs.cancel(job.id());
+                }
+                announce_photo_unless_cancelled(&job, &WorkGate::default(), position, record)
+            },
+            |event| reported.push(event),
+        );
+
+        assert!(stopped_early);
+        assert_eq!(reported.len(), 1);
+        assert!(sidecar_text(folder.path(), "a").is_some());
+        assert!(sidecar_text(folder.path(), "b").is_none());
+    }
+
+    #[test]
+    fn a_shift_that_ran_to_the_end_is_not_reported_as_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        write_nef(folder.path(), "a", false);
+        let mut state = state_over(folder.path());
+        let mut transaction = Tx::default();
+        state.click(0, Mods::default());
+
+        shift_on_this_thread_until(&mut state, 30, 1, &mut transaction);
+
+        assert_eq!(toast_message(&state).as_deref(), Some("Shifted 1 photo"));
+        assert!(state.notices.toast().unwrap().undo.is_some());
+    }
+
+    #[test]
+    fn photos_that_no_longer_match_the_listing_are_left_alone_and_cannot_be_undone() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        write_nef(folder.path(), "a", false);
+        write_nef(other.path(), "z", false);
+        let mut state = state_over(folder.path());
+        let mut transaction = Tx::default();
+        state.click(0, Mods::default());
+        state.capture_time_shifts.hold_the_worker();
+
+        state.open_shift_time();
+        state.shift_seconds_mut().unwrap().text = "30".into();
+        state.apply_shift_capture_time(&mut transaction);
+        let items: Arc<[Item]> = library::items_in_folder(other.path()).unwrap().into();
+        state.photos.relist(&items);
+        state.photos.stage_capture_time(0, at(FIRST_FRAME));
+        state.capture_time_shifts.release_the_worker();
+        wait_for_the_shift(&mut state, &mut transaction);
+
+        assert_eq!(capture_times(&state), [at(FIRST_FRAME)]);
+        assert!(sidecar_text(folder.path(), "a").is_some());
+        assert!(sidecar_text(other.path(), "z").is_none());
+        assert_eq!(toast_message(&state).as_deref(), Some("Shifted 1 photo"));
+        assert!(state.notices.toast().unwrap().undo.is_none());
+        assert!(
+            state
+                .file_history
+                .take_latest_capture_time_shift()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_second_shift_cannot_start_while_one_runs_and_undo_waits_too() {
+        let folder = tempfile::tempdir().unwrap();
+        write_nef(folder.path(), "a", false);
+        let mut state = state_over(folder.path());
+        let mut transaction = Tx::default();
+        state.click(0, Mods::default());
+        state.capture_time_shifts.hold_the_worker();
+        state.open_shift_time();
+        state.shift_seconds_mut().unwrap().text = "30".into();
+        state.apply_shift_capture_time(&mut transaction);
+
+        assert!(state.open_shift_time());
+        assert!(matches!(state.overlay, Overlay::None));
+        assert_eq!(toast_message(&state).as_deref(), Some(SHIFT_RUNNING_NOTICE));
+        assert!(!state.undo_capture_time_shift(&mut transaction));
+        assert!(!state.redo_capture_time_shift(&mut transaction));
+
+        state.capture_time_shifts.release_the_worker();
+        wait_for_the_shift(&mut state, &mut transaction);
+        assert!(state.batch_jobs.is_idle());
+    }
+
+    #[test]
+    fn a_photo_adopted_before_the_folder_changed_is_not_undoable_in_the_new_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        for name in ["a", "b"] {
+            write_nef(folder.path(), name, false);
+        }
+        for name in ["x", "y"] {
+            write_nef(other.path(), name, false);
+        }
+        let mut state = state_over(folder.path());
+        let mut transaction = Tx::default();
+        select_everything(&mut state, &mut transaction);
+        let targets = state.shiftable_selection();
+        let progress = JobProgress::Determinate {
+            done: 0,
+            total: targets.len(),
+        };
+        let job = state.batch_jobs.start(SHIFT_JOB_LABEL, progress, true);
+        state.capture_time_shifts.run = Some(ShiftRun::starting(job.id()));
+        let events = state.capture_time_shifts.events.post();
+        let (first, _) = shift_files_of(&targets[0], 30);
+        events.send(ShiftEvent::Shifted(first.unwrap()));
+        state.apply_capture_time_shift_events(&mut transaction);
+
+        let items: Arc<[Item]> = library::items_in_folder(other.path()).unwrap().into();
+        state.photos.relist(&items);
+        for index in 0..state.photos.image_count() {
+            state.photos.stage_capture_time(index, at(FIRST_FRAME));
+        }
+        let (second, _) = shift_files_of(&targets[1], 30);
+        events.send(ShiftEvent::Shifted(second.unwrap()));
+        events.send(ShiftEvent::Finished {
+            stopped_early: false,
+            job,
+        });
+        wait_for_the_shift(&mut state, &mut transaction);
+
+        assert_eq!(capture_times(&state), [at(FIRST_FRAME), at(FIRST_FRAME)]);
+        assert_eq!(toast_message(&state).as_deref(), Some("Shifted 2 photos"));
+        assert!(state.notices.toast().unwrap().undo.is_none());
+        assert!(
+            state
+                .file_history
+                .take_latest_capture_time_shift()
+                .is_none()
+        );
+        assert_eq!(state.metadata.next_to_undo(), None);
     }
 }

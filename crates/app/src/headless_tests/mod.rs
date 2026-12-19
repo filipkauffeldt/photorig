@@ -47,6 +47,7 @@ mod raw_formats;
 mod refresh;
 mod rename;
 mod saved_filters;
+mod saving_metadata;
 mod scaling;
 mod selection;
 mod sent_details;
