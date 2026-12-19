@@ -23,8 +23,7 @@ fn open_the_exposure_jpeg(folder: &TempDir) -> Harness {
     app.wait_until("the photo", |state| {
         state
             .photos
-            .shooting_info_of(state.photos.records()[0].id)
-            .is_some()
+            .has_read_shooting_info_of(state.photos.records()[0].id)
     });
     app
 }

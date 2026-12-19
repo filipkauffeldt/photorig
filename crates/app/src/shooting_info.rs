@@ -1,8 +1,10 @@
 use chrono::NaiveDateTime;
-use photorig_core::{ImageRecord, ShootingData};
+use photorig_core::{ImageId, ImageRecord, ShootingData};
 use photorig_preview::{FocusPoints, RawFile, RawInfo, jpeg_frame_size};
 
-use crate::facts::{is_jpeg, jpeg_exif, read_jpeg_header};
+use crate::facts::{CaptureFacts, is_jpeg, jpeg_exif, read_jpeg_header};
+use crate::inbox::Post;
+use crate::latest_request_worker::LatestRequestWorker;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ShootingInfo {
@@ -11,6 +13,54 @@ pub(crate) struct ShootingInfo {
     pub(crate) camera: Option<String>,
     pub(crate) shooting: ShootingData,
     pub(crate) focus: FocusPoints,
+}
+
+pub(crate) struct ShootingInfoRequest {
+    pub(crate) generation: u64,
+    pub(crate) record: ImageRecord,
+}
+
+pub(crate) struct ShootingInfoRead {
+    pub(crate) generation: u64,
+    pub(crate) photo: ImageId,
+    pub(crate) info: ShootingInfo,
+    pub(crate) facts_when_asked: CaptureFacts,
+    pub(crate) facts_read: CaptureFacts,
+}
+
+impl ShootingInfo {
+    pub(crate) fn known_from(record: &ImageRecord) -> Self {
+        Self {
+            camera_time: record.capture_time,
+            camera: record.camera.model.clone(),
+            shooting: record.shooting.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+pub(crate) fn shooting_info_worker(
+    post: Post<ShootingInfoRead>,
+) -> LatestRequestWorker<ShootingInfoRequest> {
+    LatestRequestWorker::new("shooting-info-read", move |request| {
+        post.send(read_for_the_inspector(request));
+    })
+}
+
+fn read_for_the_inspector(request: ShootingInfoRequest) -> ShootingInfoRead {
+    let ShootingInfoRequest {
+        generation,
+        mut record,
+    } = request;
+    let facts_when_asked = CaptureFacts::taken_from(record.clone());
+    let info = read_shooting_info(&mut record);
+    ShootingInfoRead {
+        generation,
+        photo: record.id,
+        info,
+        facts_when_asked,
+        facts_read: CaptureFacts::taken_from(record),
+    }
 }
 
 pub(crate) fn read_shooting_info(record: &mut ImageRecord) -> ShootingInfo {

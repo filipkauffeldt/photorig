@@ -91,7 +91,7 @@ impl Loupe {
 
 impl State {
     pub(super) fn load_loupe_window(&mut self) {
-        self.photos.read_shooting_info_of(self.browsing.cursor());
+        self.read_shooting_info_without_blocking(self.browsing.cursor());
         let wanted = self.photos_wanted_by_the_loupe();
         self.loupe
             .images

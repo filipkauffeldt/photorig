@@ -64,6 +64,7 @@ impl State {
 
     pub(crate) fn connect_metadata_waker(&mut self, waker: Waker) {
         self.photos.wake_mark_scan_through(&waker);
+        self.photos.wake_shooting_info_through(waker.clone());
         self.metadata.wake_through(waker);
     }
 
@@ -72,7 +73,9 @@ impl State {
         let scan_had_finished = self.photos.has_scanned_every_sidecar();
         let scanned = self.photos.take_scanned_marks();
         let fields_read = self.metadata.take_background_reads();
-        let changed = !failures.is_empty() || !scanned.is_empty() || fields_read;
+        let shooting_info_read = self.photos.take_shooting_info_reads();
+        let changed =
+            !failures.is_empty() || !scanned.is_empty() || fields_read || shooting_info_read;
         for failure in failures {
             self.notices.report::<()>(Err(failure));
         }
@@ -127,6 +130,25 @@ impl State {
         }
         self.photos.read_shooting_info_of(index);
         self.open_fields_of(index)
+    }
+
+    pub(super) fn open_metadata_without_blocking(&mut self, index: usize) {
+        if self.photos.placeholders().contains(index) {
+            return;
+        }
+        self.read_shooting_info_without_blocking(index);
+        self.open_fields_of(index);
+    }
+
+    pub(super) fn read_shooting_info_without_blocking(&mut self, index: usize) {
+        match self.reads_in_the_background() {
+            true => self.photos.read_shooting_info_in_background_of(index),
+            false => self.photos.read_shooting_info_of(index),
+        }
+    }
+
+    fn reads_in_the_background(&self) -> bool {
+        !self.loader.decodes_inline() && !self.photos.shows_sample_content()
     }
 
     pub(super) fn open_fields_of(&mut self, index: usize) -> Option<ImageId> {

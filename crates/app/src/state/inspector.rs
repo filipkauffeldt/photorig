@@ -106,7 +106,7 @@ impl State {
     }
 
     pub(crate) fn show_current_photo_in_inspector(&mut self) {
-        self.open_metadata(self.browsing.cursor());
+        self.open_metadata_without_blocking(self.browsing.cursor());
         self.want_histogram_of_cursor();
         let fields = self.current_fields().cloned().unwrap_or_default();
         self.inspector.show_photo(&fields);

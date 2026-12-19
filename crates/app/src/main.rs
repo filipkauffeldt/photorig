@@ -32,6 +32,7 @@ mod info_rows;
 mod ingest;
 mod keymap_file;
 mod keys;
+mod latest_request_worker;
 mod library;
 mod licence_text;
 mod loader;

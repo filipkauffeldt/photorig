@@ -31,8 +31,7 @@ fn open_the_exposure_jpeg_with_config(folder: &TempDir, config: TempDir) -> Harn
     app.wait_until("the photo", |state| {
         state
             .photos
-            .shooting_info_of(state.photos.records()[0].id)
-            .is_some()
+            .has_read_shooting_info_of(state.photos.records()[0].id)
     });
     app
 }
