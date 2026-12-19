@@ -22,7 +22,7 @@ pub(crate) use options::{
 #[cfg(test)]
 pub(crate) use plan::Content;
 pub(crate) use plan::{PlannedFile, SendRequest, plan_files};
-pub(crate) use prepare::prepare_file;
+pub(crate) use prepare::{discard_prepared_file, prepare_file};
 #[cfg(test)]
 pub(crate) use render::RenderSpec;
 pub(crate) use saved_plan::{SavedPlannedFile, restore_planned_file, save_planned_file};

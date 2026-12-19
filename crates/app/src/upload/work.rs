@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -14,11 +15,28 @@ use rune::Waker;
 use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
-use crate::send::{PlannedFile, embed_in_upright_jpeg, prepare_file, read_source_facts, save_copy};
+use crate::send::{
+    PlannedFile, discard_prepared_file, embed_in_upright_jpeg, prepare_file, read_source_facts,
+    save_copy,
+};
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
+
+#[derive(Clone, Default)]
+pub(crate) struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct NoticeSink {
     notices: Arc<Mutex<Vec<WorkNotice>>>,
@@ -48,7 +66,7 @@ pub(crate) enum WorkNotice {
         file_name: String,
         reason: String,
         target: UploadTarget,
-        reuse: Option<JobId>,
+        job: JobId,
     },
     ConnectionTested {
         preset: String,
@@ -84,7 +102,15 @@ pub(crate) struct PreparedUpload {
     pub(crate) local_path: PathBuf,
     pub(crate) is_temporary: bool,
     pub(crate) copy_folder: Option<PathBuf>,
-    pub(crate) reuse: Option<JobId>,
+    pub(crate) job: JobId,
+}
+
+impl PreparedUpload {
+    pub(crate) fn discard_temporary_file(&self) {
+        if self.is_temporary {
+            std::fs::remove_file(&self.local_path).ok();
+        }
+    }
 }
 
 pub(crate) struct PrepareUpload {
@@ -92,7 +118,12 @@ pub(crate) struct PrepareUpload {
     pub(crate) planned: PlannedFile,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) target: UploadTarget,
-    pub(crate) reuse: Option<JobId>,
+    pub(crate) job: JobId,
+}
+
+pub(crate) struct PrepareWork {
+    pub(crate) request: PrepareUpload,
+    pub(crate) cancel: CancelFlag,
 }
 
 pub(crate) struct ExportEntry {
@@ -116,7 +147,7 @@ pub(crate) fn relay_queue_events(events: Receiver<UploadEvent>, sink: NoticeSink
 
 pub(crate) fn start_prepare_worker(
     sink: NoticeSink,
-) -> Option<(Sender<PrepareUpload>, JoinHandle<()>)> {
+) -> Option<(Sender<PrepareWork>, JoinHandle<()>)> {
     let (requests, received) = mpsc::channel();
     let worker = std::thread::Builder::new()
         .name("upload-prepare".into())
@@ -125,26 +156,40 @@ pub(crate) fn start_prepare_worker(
     Some((requests, worker))
 }
 
-fn prepare_each(requests: Receiver<PrepareUpload>, sink: NoticeSink) {
-    for request in requests {
-        match prepare_file(&request.planned) {
-            Ok(prepared) => sink.deliver(WorkNotice::Prepared(Box::new(PreparedUpload {
-                photo: request.photo,
-                target: request.target,
-                planned: request.planned,
-                local_path: prepared.local_path,
-                is_temporary: prepared.is_temporary,
-                copy_folder: request.copy_folder,
-                reuse: request.reuse,
-            }))),
-            Err(failure) => sink.deliver(WorkNotice::PrepareFailed {
-                photo: request.photo,
-                file_name: request.planned.remote_file_name,
-                reason: failure.to_string(),
-                target: request.target,
-                reuse: request.reuse,
-            }),
+fn prepare_each(works: Receiver<PrepareWork>, sink: NoticeSink) {
+    for work in works {
+        if let Some(notice) = prepare_unless_cancelled(work) {
+            sink.deliver(notice);
         }
+    }
+}
+
+fn prepare_unless_cancelled(work: PrepareWork) -> Option<WorkNotice> {
+    let PrepareWork { request, cancel } = work;
+    if cancel.is_cancelled() {
+        return None;
+    }
+    match prepare_file(&request.planned) {
+        Ok(prepared) if cancel.is_cancelled() => {
+            discard_prepared_file(&prepared);
+            None
+        }
+        Ok(prepared) => Some(WorkNotice::Prepared(Box::new(PreparedUpload {
+            photo: request.photo,
+            target: request.target,
+            planned: request.planned,
+            local_path: prepared.local_path,
+            is_temporary: prepared.is_temporary,
+            copy_folder: request.copy_folder,
+            job: request.job,
+        }))),
+        Err(failure) => Some(WorkNotice::PrepareFailed {
+            photo: request.photo,
+            file_name: request.planned.remote_file_name,
+            reason: failure.to_string(),
+            target: request.target,
+            job: request.job,
+        }),
     }
 }
 

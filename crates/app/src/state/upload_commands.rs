@@ -23,7 +23,7 @@ use crate::state::{BatchJobHandle, ConnectionTest, JobProgress, QueuedUpload};
 use crate::upload::connection_test::{TestOutcome, failure_problem, run_connection_test};
 use crate::upload::marks_file::KeptMark;
 use crate::upload::work::{
-    ExportEntry, ExportRequest, PrepareUpload, UploadTarget, WorkNotice, fields_of, run_export,
+    ExportEntry, ExportRequest, UploadTarget, WorkNotice, fields_of, run_export,
 };
 
 const UNREADABLE_PRESETS: &str = "Upload destinations could not be read";
@@ -42,6 +42,7 @@ impl State {
         }
         if changed {
             self.refresh_after_upload_change(transaction);
+            self.drop_quit_confirmation_once_work_ends();
         }
         self.save_the_upload_queue();
         changed
@@ -60,19 +61,21 @@ impl State {
             WorkNotice::Queue(event) => self.apply_queue_event(&event),
             WorkNotice::Prepared(prepared) => {
                 let photo = prepared.photo.clone();
-                self.uploads.enqueue_prepared(*prepared);
-                self.uploads.mark_sending(photo);
+                if self.uploads.enqueue_prepared(*prepared).is_some() {
+                    self.uploads.mark_sending(photo);
+                }
             }
             WorkNotice::PrepareFailed {
                 photo,
                 file_name,
                 reason,
                 target,
-                reuse,
+                job,
             } => {
-                if let Some(job) = reuse {
-                    self.uploads.fail_while_waiting(job, &reason);
+                if !self.uploads.is_waiting_to_be_prepared(job) {
+                    return;
                 }
+                self.uploads.fail_while_waiting(job, &reason);
                 (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
                 self.notices
                     .show_failure(upload_failure(&file_name, &reason));
@@ -317,49 +320,36 @@ impl State {
         planned: PlannedFile,
         copy_folder: Option<PathBuf>,
     ) {
-        if planned.is_sent_as_it_is() {
-            self.enqueue_as_it_is(send, photo, planned, copy_folder);
-            return;
-        }
         let file_name = planned.remote_file_name.clone();
-        let request = PrepareUpload {
+        let sent_as_it_is = planned.is_sent_as_it_is();
+        let upload = QueuedUpload {
             photo: photo.to_owned(),
-            planned,
-            copy_folder,
-            target: send.target.clone(),
-            reuse: None,
-        };
-        if let Err(reason) = self.uploads.prepare(request) {
-            let destination = &send.target.destination_name;
-            (self.uploads).record_send(photo.to_owned(), KeptMark::Failed, destination);
-            self.notices
-                .show_failure(upload_failure(&file_name, &reason));
-        }
-    }
-
-    fn enqueue_as_it_is(
-        &mut self,
-        send: &PhotoSend,
-        photo: &Path,
-        planned: PlannedFile,
-        copy_folder: Option<PathBuf>,
-    ) {
-        let job = UploadJob {
-            local_path: planned.source.clone(),
-            destination: send.target.destination.clone(),
-            remote_file_name: Some(planned.remote_file_name.clone()),
-            if_exists: send.target.if_exists,
-        };
-        self.uploads.enqueue(QueuedUpload {
-            photo: photo.to_owned(),
-            job,
+            job: UploadJob {
+                local_path: planned.source.clone(),
+                destination: send.target.destination.clone(),
+                remote_file_name: Some(file_name.clone()),
+                if_exists: send.target.if_exists,
+            },
             planned,
             destination_name: send.target.destination_name.clone(),
             temporary_file: None,
             log_folder: send.target.log_folder.clone(),
             copy_folder,
-        });
-        self.uploads.mark_sending(photo.to_owned());
+        };
+        if sent_as_it_is {
+            self.uploads.enqueue(upload);
+            self.uploads.mark_sending(photo.to_owned());
+            return;
+        }
+        match self.uploads.start_preparing(upload) {
+            Ok(_) => self.uploads.mark_sending(photo.to_owned()),
+            Err(reason) => {
+                let destination = &send.target.destination_name;
+                (self.uploads).record_send(photo.to_owned(), KeptMark::Failed, destination);
+                self.notices
+                    .show_failure(upload_failure(&file_name, &reason));
+            }
+        }
     }
 
     fn remember_next_sequence(&mut self, destination_name: &str, first: u32, sent: usize) {
@@ -635,11 +625,26 @@ impl State {
         }
     }
 
-    pub(crate) fn cancel_upload_job(&mut self, job: photorig_transfer::JobId) {
-        self.uploads.cancel(job);
+    pub(crate) fn cancel_upload_job(&mut self, job: JobId) {
+        if !self.uploads.cancel_preparing(job) {
+            self.uploads.cancel(job);
+            return;
+        }
+        self.log_the_cancellation_of(job);
+        self.clear_sending_mark_of(job);
+        self.drop_quit_confirmation_once_work_ends();
     }
 
-    pub(crate) fn retry_upload_job(&mut self, job: photorig_transfer::JobId) {
+    fn log_the_cancellation_of(&mut self, job: JobId) {
+        let Some(view) = self.uploads.view_of(job) else {
+            return;
+        };
+        let (destination, name) = (view.destination_name.clone(), view.file_name.clone());
+        let folder = self.uploads.log_folder_of(job).map(Path::to_owned);
+        self.write_upload_log_line(folder.as_deref(), &destination, &name, "canceled");
+    }
+
+    pub(crate) fn retry_upload_job(&mut self, job: JobId) {
         if let Err(reason) = self.uploads.retry(job) {
             let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
             self.notices

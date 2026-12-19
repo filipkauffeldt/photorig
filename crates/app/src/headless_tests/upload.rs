@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use photorig_core::Rating;
 use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, IfExists, Protocol, ResolvedDestination, UploadJob,
@@ -322,21 +324,29 @@ fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
 #[test]
 fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the_icon() {
     let mut app = synthetic(5);
+    let mut held_back = None;
     app.runtime.update(|state, _| {
+        held_back = Some(state.uploads.hold_back_preparation());
+        let photo = state.photos.records()[0].path.clone();
+        let destination = password_destination("127.0.0.1:21".parse().unwrap());
+        let job = state
+            .uploads
+            .start_preparing(a_jpeg_to_render(&photo, &destination))
+            .unwrap();
         state
             .uploads
             .sink()
             .deliver(crate::upload::work::WorkNotice::PrepareFailed {
-                photo: state.photos.records()[0].path.clone(),
+                photo,
                 file_name: "a.jpg".into(),
                 reason: "cannot read the photo: permission denied".into(),
                 target: crate::upload::work::UploadTarget {
-                    destination: password_destination("127.0.0.1:21".parse().unwrap()),
+                    destination,
                     destination_name: "agency".into(),
                     if_exists: IfExists::Skip,
                     log_folder: None,
                 },
-                reuse: None,
+                job,
             });
     });
     app.wait_until("the notice", |state| state.notices.toast().is_some());
@@ -348,6 +358,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
         shown_details(&app).as_deref(),
         Some("a.jpg: cannot read the photo: permission denied")
     );
+    assert_eq!(app.state().uploads.jobs()[0].phase, UploadPhase::Failed);
 }
 
 #[test]
@@ -1229,4 +1240,132 @@ fn a_succeeding_upload_leaves_its_copy_in_the_sent_folder() {
         std::fs::read(folder.path().join("sent/a.jpg")).unwrap(),
         uploaded
     );
+}
+
+fn a_jpeg_to_render(photo: &Path, destination: &ResolvedDestination) -> QueuedUpload {
+    let mut upload = QueuedUpload::an_untouched_file(
+        photo.to_owned(),
+        UploadJob {
+            local_path: photo.to_owned(),
+            destination: destination.clone(),
+            remote_file_name: Some("a.jpg".into()),
+            if_exists: Default::default(),
+        },
+        "a.jpg",
+        "agency",
+    );
+    upload.planned.content = crate::send::Content::Rendered {
+        spec: crate::send::RenderSpec {
+            quality: 90,
+            size_limit_bytes: None,
+            crop: None,
+            long_edge: None,
+            watermark: None,
+            orientation: photorig_core::Orientation::Normal,
+        },
+        template: None,
+    };
+    upload
+}
+
+fn send_both_photos_as_jpegs_while_preparation_waits(
+    app: &mut Harness,
+) -> std::sync::mpsc::Receiver<crate::upload::work::PrepareWork> {
+    let mut held_back = None;
+    app.runtime.update(|state, _| {
+        held_back = Some(state.uploads.hold_back_preparation());
+        state.select_several(vec![0, 1]);
+        let options = SendOptions {
+            transmit: Transmit::SavedAsJpeg,
+            ..SendOptions::default()
+        };
+        let destination = password_destination("127.0.0.1:21".parse().unwrap());
+        state.send_selection(destination, "agency", options, false);
+    });
+    held_back.expect("preparation was held back")
+}
+
+fn photo_path(app: &Harness, index: usize) -> PathBuf {
+    app.state().photos.records()[index].path.clone()
+}
+
+#[test]
+fn starting_an_upload_shows_a_preparing_job_per_file_and_marks_the_photos_as_sending() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+
+    let _held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+
+    let phases: Vec<UploadPhase> = (app.state().uploads.jobs().iter())
+        .map(|job| job.phase)
+        .collect();
+    assert_eq!(phases, [UploadPhase::Preparing, UploadPhase::Preparing]);
+    for index in [0, 1] {
+        let photo = photo_path(&app, index);
+        assert_eq!(
+            app.state().uploads.mark_of(&photo),
+            Some(UploadMark::Sending)
+        );
+    }
+    assert_eq!(app.state().uploads.unfinished_count(), 2);
+    app.click("nav-uploads");
+    assert!(app.shows_text("preparing"));
+}
+
+#[test]
+fn canceling_a_preparing_job_clears_the_mark_and_leaves_the_others_preparing() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+    let first_job = app.state().uploads.jobs()[0].job;
+    app.click("nav-uploads");
+
+    app.click(&format!("job{}-cancel", first_job.0));
+
+    let jobs = app.state().uploads.jobs();
+    assert_eq!(jobs[0].phase, UploadPhase::Canceled);
+    assert_eq!(jobs[1].phase, UploadPhase::Preparing);
+    assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
+    assert_eq!(
+        app.state().uploads.mark_of(&photo_path(&app, 1)),
+        Some(UploadMark::Sending)
+    );
+    assert!(app.shows(&format!("job{}-retry", first_job.0)));
+    assert!(held_back.recv().unwrap().cancel.is_cancelled());
+    assert!(!held_back.recv().unwrap().cancel.is_cancelled());
+    assert_eq!(app.state().uploads.staged_file_count(), 0);
+}
+
+#[test]
+fn closing_asks_first_while_uploads_are_preparing_and_stops_asking_when_they_are_canceled() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    let _held_back = send_both_photos_as_jpegs_while_preparation_waits(&mut app);
+
+    let mut response = None;
+    app.runtime
+        .update(|state, _| response = Some(state.ask_before_closing()));
+
+    assert_eq!(response, Some(rune::CloseResponse::Defer));
+    app.settle();
+    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(app.shows_text("Upload preparation is running"));
+
+    app.runtime.update(|state, _| {
+        for job in state
+            .uploads
+            .jobs()
+            .iter()
+            .map(|job| job.job)
+            .collect::<Vec<_>>()
+        {
+            state.cancel_upload_job(job);
+        }
+    });
+    app.settle();
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+    app.runtime
+        .update(|state, _| response = Some(state.ask_before_closing()));
+    assert_eq!(response, Some(rune::CloseResponse::Close));
 }
