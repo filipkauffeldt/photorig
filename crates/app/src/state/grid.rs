@@ -7,7 +7,7 @@ use crate::loader::{Loader, ThumbnailCache, thumbnail_edge_covering};
 use crate::settings::{PanelEdge, Panels, ThumbnailsPerRow};
 use crate::theme::size;
 
-const RETAINED_VIEWPORTS: usize = 3;
+pub(super) const RETAINED_VIEWPORTS: usize = 3;
 const FIT_TOLERANCE: f32 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

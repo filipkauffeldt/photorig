@@ -20,6 +20,7 @@ mod eject;
 mod external;
 mod file_commands;
 mod file_history;
+mod filmstrip;
 mod filter;
 mod find_replace;
 mod folder;
@@ -114,6 +115,7 @@ use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key};
 pub(crate) use dialog_places::{DialogPlace, titled};
 use file_history::FileHistory;
+pub(crate) use filmstrip::{FILMSTRIP, filmstrip_frame_key};
 pub(crate) use filter::Filter;
 pub(crate) use find_replace::{FindOverview, FindPreview, FindReplace};
 pub(crate) use folder::{
