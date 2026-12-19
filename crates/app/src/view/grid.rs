@@ -159,6 +159,7 @@ fn virtual_grid_of_cells(layout: GridLayout, order: &Order) -> El {
         ),
     };
     grid.virtual_grid_cols(layout.columns)
+        .scroll_anchor_off_top()
         .virtual_rows_version((
             layout.columns,
             layout.row_height.to_bits(),

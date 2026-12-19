@@ -347,6 +347,44 @@ fn photos_landing_above_the_view_leave_the_focus_where_it_was() {
     );
 }
 
+fn taken_one_second_apart(names: &[String], from: u32) -> Vec<(&str, u32)> {
+    names
+        .iter()
+        .zip(from..)
+        .map(|(name, second)| (name.as_str(), second))
+        .collect()
+}
+
+#[test]
+fn a_card_listed_after_the_first_leaves_the_grid_at_the_top() {
+    let shoot = Shoot::new();
+    let late: Vec<String> = (0..60)
+        .map(|number| format!("late{number:02}.NEF"))
+        .collect();
+    let early: Vec<String> = (0..23)
+        .map(|number| format!("early{number:02}.NEF"))
+        .collect();
+    let first = shoot.card("A", &taken_one_second_apart(&late, 600));
+    let second = shoot.card("B", &taken_one_second_apart(&early, 0));
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&first], &gate);
+    start_ingest(&mut app);
+    app.wait_until("the first card's placeholders", |state| {
+        names_still_copying(state).len() == 60
+    });
+
+    app.runtime
+        .update(|state, _| state.add_card_folder(&second));
+    app.settle();
+    app.command_key('g');
+    app.click("start-ingest");
+    app.wait_until("the second card's placeholders", |state| {
+        names_still_copying(state).len() == 83
+    });
+
+    assert_eq!(app.state().browsing.grid().scroll_offset(), 0.0);
+}
+
 #[test]
 fn the_first_photo_stays_focused_until_the_user_does_something() {
     let shoot = Shoot::new();
