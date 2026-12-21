@@ -23,7 +23,7 @@ const fn sample(
     }
 }
 
-const KNOWN_SAMPLES: [KnownSample; 24] = [
+const KNOWN_SAMPLES: [KnownSample; 32] = [
     sample(
         "arw/ILCE-7M4_DSC06677_FullFrame-Raw-Compressed.ARW",
         "ILCE-7M4",
@@ -143,6 +143,54 @@ const KNOWN_SAMPLES: [KnownSample; 24] = [
         "PENTAX K-3 Mark III",
         "2022-08-03 20:56:05.750",
         (6192, 4128),
+    ),
+    sample(
+        "raf/GFX50S_II_32.92.RAF",
+        "GFX50S II",
+        "2021-12-13 13:27:00",
+        (8256, 6192),
+    ),
+    sample(
+        "raf/X100VI_28.47.RAF",
+        "X100VI",
+        "2024-03-02 17:00:51.170",
+        (7728, 5152),
+    ),
+    sample(
+        "raf/X_H2S_29.38.RAF",
+        "X-H2S",
+        "2022-10-05 15:43:44",
+        (6240, 4160),
+    ),
+    sample(
+        "raf/X_T1_32.24.RAF",
+        "X-T1",
+        "2017-12-29 11:09:16",
+        (4896, 3264),
+    ),
+    sample(
+        "raf/X_T2_22.26.RAF",
+        "X-T2",
+        "2017-01-14 17:43:41",
+        (6000, 4000),
+    ),
+    sample(
+        "raf/X_T3_26.05.RAF",
+        "X-T3",
+        "2018-09-25 16:54:12",
+        (6240, 4160),
+    ),
+    sample(
+        "raf/X_T5_24.54.RAF",
+        "X-T5",
+        "2024-01-29 12:34:55",
+        (6000, 4000),
+    ),
+    sample(
+        "raf/X_T5_26.74.RAF",
+        "X-T5",
+        "2022-11-20 15:38:58",
+        (7728, 5152),
     ),
     sample(
         "rw2/DC-GH5__T012014.RW2",
@@ -291,5 +339,29 @@ fn finds_the_thumbnail_the_preview_and_a_full_size_jpeg_in_every_cr3_sample() {
         );
         assert!(info.lens.is_some(), "{}", known.path);
         assert!(info.shooting.iso.is_some(), "{}", known.path);
+    }
+}
+
+#[test]
+fn finds_the_small_thumbnail_and_the_header_jpeg_in_every_raf_sample() {
+    let raf_samples = present_samples()
+        .into_iter()
+        .filter(|(_, known)| known.path.starts_with("raf/"));
+    for (path, known) in raf_samples {
+        let info = RawFile::open(&path).unwrap().info;
+
+        let kinds: Vec<PreviewKind> = info.previews.iter().map(|preview| preview.kind).collect();
+        assert_eq!(
+            kinds,
+            [PreviewKind::ChainedIfdThumbnail, PreviewKind::RafHeaderJpeg],
+            "{}",
+            known.path
+        );
+        assert_eq!(
+            info.orientation.swaps_dimensions(),
+            known.model == "X100VI",
+            "{}",
+            known.path
+        );
     }
 }

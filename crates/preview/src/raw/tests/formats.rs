@@ -24,17 +24,6 @@ fn lossless_jpeg_header(width: u16, height: u16) -> Vec<u8> {
     header
 }
 
-fn with_exif_segment(jpeg: &[u8], exif_tiff: &[u8]) -> Vec<u8> {
-    let payload = [b"Exif\0\0".as_slice(), exif_tiff].concat();
-    let segment_length = u16::try_from(payload.len() + 2).unwrap();
-    let mut combined = jpeg[..2].to_vec();
-    combined.extend([0xFF, 0xE1]);
-    combined.extend(segment_length.to_be_bytes());
-    combined.extend(payload);
-    combined.extend(&jpeg[2..]);
-    combined
-}
-
 fn jpeg_previews(info: &RawInfo) -> Vec<(u32, u32)> {
     info.previews
         .iter()
@@ -480,11 +469,12 @@ fn reads_the_in_camera_rating_only_from_nikon_files() {
 #[test]
 fn recognizes_the_raw_formats_it_can_read_by_extension() {
     for readable in [
-        "a.NEF", "a.nrw", "a.CR2", "a.CR3", "a.ARW", "a.dng", "a.ORF", "a.PEF", "a.RW2", "a.srw",
+        "a.NEF", "a.nrw", "a.CR2", "a.CR3", "a.ARW", "a.dng", "a.ORF", "a.PEF", "a.RAF", "a.RW2",
+        "a.srw",
     ] {
         assert!(is_readable_raw(Path::new(readable)), "{readable}");
     }
-    for unreadable in ["a.RAF", "a.jpg", "a.xmp", "NEF"] {
+    for unreadable in ["a.x3f", "a.jpg", "a.xmp", "NEF"] {
         assert!(!is_readable_raw(Path::new(unreadable)), "{unreadable}");
     }
 }
