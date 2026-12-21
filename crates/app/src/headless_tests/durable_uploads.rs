@@ -5,6 +5,8 @@ use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, ResolvedDestination, UploadJob, keychain,
 };
 
+use rune::CloseResponse;
+
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
 use super::*;
 use crate::problem::Problem;
@@ -423,4 +425,58 @@ fn a_problem_shown_while_uploads_restore_still_reaches_the_diagnostics() {
 
     assert!(text.contains("Upload queue could not be read"), "{text}");
     assert!(text.contains("Another problem"));
+}
+
+// never accepts, so a send stays under way; declare it after the app so that it drops first
+fn silent_server() -> TcpListener {
+    TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
+fn enqueue_a_send_to(app: &mut Harness, folder: &Path, server: &TcpListener) -> JobId {
+    let address = server.local_addr().unwrap();
+    enqueue_as_it_is(app, folder, "a.jpg", (address, "a-send-under-way"))
+}
+
+#[test]
+fn closing_right_after_a_change_has_the_newest_queue_on_disk() {
+    let folder = photos();
+    let mut app = open(&folder);
+    let server = silent_server();
+    let job = enqueue_a_send_to(&mut app, folder.path(), &server);
+    app.runtime
+        .update(|state, _| state.uploads.record_sent(job));
+
+    assert_eq!(app.runtime.request_close(), CloseResponse::Close);
+
+    let saved = queue_file::load(&queue_file_of(&app)).unwrap().unwrap();
+    assert_eq!(saved.sent.len(), 1);
+}
+
+#[test]
+fn closing_after_a_failed_save_saves_the_queue_again() {
+    let folder = photos();
+    let mut app = open(&folder);
+    let server = silent_server();
+    let queue_path = queue_file_of(&app);
+    std::fs::create_dir(&queue_path).unwrap();
+    let job = enqueue_a_send_to(&mut app, folder.path(), &server);
+    app.wait_until("the send is under way and its save has failed", |state| {
+        let phase = state.uploads.view_of(job).map(|view| view.phase);
+        phase == Some(UploadPhase::Sending)
+            && state.diagnostics_text().contains("Upload queue not saved")
+    });
+    assert!(app.shows_text("Upload queue not saved"));
+    app.runtime
+        .update(|state, _| state.uploads.save_the_queue_and_wait());
+    std::fs::remove_dir(&queue_path).unwrap();
+    app.settle();
+    assert!(
+        !queue_path.exists(),
+        "nothing changed, so nothing is retried"
+    );
+
+    assert_eq!(app.runtime.request_close(), CloseResponse::Close);
+
+    let saved = queue_file::load(&queue_path).unwrap().unwrap();
+    assert_eq!(saved.jobs.len(), 1);
 }

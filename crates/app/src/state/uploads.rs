@@ -13,9 +13,9 @@ use crate::upload::marks_file::{
     DestinationNames, KeptMark, MarkChange, MarksJournal, ReplayedMarks, SendAttempt, SendDetails,
 };
 use crate::upload::queue_file::{
-    self, KEPT_SENT_RECORDS, QueueFile, QueueFileError, SavedDestination, SavedJob, SavedPhase,
-    SentRecord,
+    KEPT_SENT_RECORDS, QueueFile, SavedDestination, SavedJob, SavedPhase, SentRecord,
 };
+use crate::upload::queue_writer::{QueueToWrite, QueueWriter};
 use crate::upload::work::{
     CancelFlag, NoticeSink, PendingCopy, PhotoToPlan, PlanPhoto, PrepareFile, PreparePool,
     PrepareUpload, PrepareWork, PreparedUpload, UploadTarget, WorkNotice, file_name_of,
@@ -200,7 +200,7 @@ pub(crate) struct Uploads {
     sent: VecDeque<SentRecord>,
     queue_file: Option<PathBuf>,
     unsaved_changes: bool,
-    failed_save_was_reported: bool,
+    queue_writer: QueueWriter,
     waker: Option<Waker>,
 }
 
@@ -228,7 +228,7 @@ impl Uploads {
             sent: VecDeque::new(),
             queue_file: None,
             unsaved_changes: false,
-            failed_save_was_reported: false,
+            queue_writer: QueueWriter::new(),
             waker: None,
         }
     }
@@ -807,22 +807,24 @@ impl Uploads {
         self.queue_file = Some(path);
     }
 
-    pub(crate) fn save_the_queue_if_changed(&mut self) -> Result<(), QueueFileError> {
-        let Some(path) = self.queue_file.clone().filter(|_| self.unsaved_changes) else {
-            return Ok(());
+    pub(crate) fn save_the_queue_if_changed(&mut self) {
+        let Some(destination) = self.queue_file.clone().filter(|_| self.unsaved_changes) else {
+            return;
         };
-        match queue_file::save(&path, &self.to_queue_file()) {
-            Ok(()) => {
-                self.unsaved_changes = false;
-                self.failed_save_was_reported = false;
-                Ok(())
-            }
-            Err(_) if self.failed_save_was_reported => Ok(()),
-            Err(failure) => {
-                self.failed_save_was_reported = true;
-                Err(failure)
-            }
-        }
+        let request = QueueToWrite {
+            destination,
+            file: self.to_queue_file(),
+            failures: self.sink(),
+        };
+        self.unsaved_changes = false;
+        self.queue_writer.write_the_latest(request);
+    }
+
+    pub(crate) fn save_the_queue_and_wait(&mut self) {
+        self.queue_writer.wait_until_written();
+        self.unsaved_changes |= self.queue_writer.latest_write_failed();
+        self.save_the_queue_if_changed();
+        self.queue_writer.wait_until_written();
     }
 
     fn to_queue_file(&self) -> QueueFile {
@@ -997,9 +999,7 @@ fn counts_as_an_attempt(event: &UploadEvent) -> bool {
 
 impl Drop for Uploads {
     fn drop(&mut self) {
-        if let Err(failure) = self.save_the_queue_if_changed() {
-            eprintln!("upload queue: {failure}");
-        }
+        self.save_the_queue_and_wait();
         for cancel in self.preparing.values() {
             cancel.cancel();
         }
@@ -1029,6 +1029,7 @@ pub(crate) fn event_job(event: &UploadEvent) -> JobId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::upload::queue_file;
 
     fn sent_record(number: usize) -> SentRecord {
         SentRecord {
@@ -1165,7 +1166,7 @@ mod tests {
             .start_preparing(queued_render_of("/photos/1.NEF", "agency"))
             .unwrap();
 
-        uploads.save_the_queue_if_changed().unwrap();
+        uploads.save_the_queue_and_wait();
 
         let saved = queue_file::load(&queue_path).unwrap().unwrap();
         assert_eq!(saved.jobs.len(), 1);
@@ -1201,43 +1202,6 @@ mod tests {
         (uploads.sends_newest_first(Path::new(photo)))
             .map(|attempt| attempt.outcome)
             .collect()
-    }
-
-    fn an_unwritable_queue_path(folder: &Path) -> PathBuf {
-        let blocker = folder.join("blocker");
-        std::fs::write(&blocker, "a file where a folder is needed").unwrap();
-        blocker.join("queue.toml")
-    }
-
-    #[test]
-    fn a_failed_queue_save_is_retried_until_it_succeeds() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut uploads = Uploads::new();
-        uploads.keep_the_queue_in(an_unwritable_queue_path(folder.path()));
-        uploads.enqueue(queued_send_of("/photos/1.NEF", "agency"));
-        assert!(uploads.save_the_queue_if_changed().is_err());
-
-        std::fs::remove_file(folder.path().join("blocker")).unwrap();
-        let queue_path = folder.path().join("blocker").join("queue.toml");
-        uploads.keep_the_queue_in(queue_path.clone());
-        uploads.save_the_queue_if_changed().unwrap();
-
-        let saved = queue_file::load(&queue_path)
-            .unwrap()
-            .expect("a saved queue");
-        assert_eq!(saved.jobs.len(), 1);
-    }
-
-    #[test]
-    fn a_failing_queue_save_is_reported_once_while_it_keeps_failing() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut uploads = Uploads::new();
-        uploads.keep_the_queue_in(an_unwritable_queue_path(folder.path()));
-        uploads.enqueue(queued_send_of("/photos/1.NEF", "agency"));
-
-        assert!(uploads.save_the_queue_if_changed().is_err());
-        assert!(uploads.save_the_queue_if_changed().is_ok());
-        assert!(uploads.unsaved_changes);
     }
 
     #[test]
