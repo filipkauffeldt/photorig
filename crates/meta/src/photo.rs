@@ -7,7 +7,7 @@ use photorig_core::MetadataFields;
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
-use crate::iim::{decode_iim, encode_iim_merged, iptc_resources};
+use crate::iim::{decode_iim, encode_iim_merged, iptc_resources, split_date_created};
 use crate::jpeg::{JpegMetadataEmbed, embed_metadata, read_jpeg_metadata_segments};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
 use crate::xmp::{
@@ -139,6 +139,8 @@ fn write_jpeg_metadata(
     }
     let existing_segments = read_jpeg_metadata_segments(open_buffered(path)?)?;
     let mut document = existing_packet_document(&existing_segments);
+    let existing_date = read_metadata(&document).fields.date_created;
+    reject_a_new_unparseable_date(&metadata.fields, existing_date.as_deref())?;
     merge_metadata(&mut document, metadata);
     merge_preserved_xmp_into(&mut document, preserved_xmp)?;
     let existing_iim = concatenated_iim_blocks(&existing_segments)?;
@@ -151,6 +153,19 @@ fn write_jpeg_metadata(
         embed_metadata(source, part_file, &embed)?;
         Ok(())
     })
+}
+
+fn reject_a_new_unparseable_date(
+    fields: &MetadataFields,
+    existing_date: Option<&str>,
+) -> Result<()> {
+    let Some(date_created) = fields.date_created.as_deref() else {
+        return Ok(());
+    };
+    if existing_date == Some(date_created) {
+        return Ok(());
+    }
+    split_date_created(date_created).map(|_| ())
 }
 
 fn existing_packet_document(segments: &crate::jpeg::JpegSegments) -> crate::xml::XmlElement {
@@ -398,6 +413,110 @@ mod tests {
         assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
         assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
         assert!(read_back.tagged);
+    }
+
+    #[test]
+    fn editing_one_field_of_a_jpeg_keeps_an_unparseable_existing_date_out_of_iim() {
+        for existing_date in ["2026-10-27T12:\u{20ac}", "2026", "2026-10"] {
+            let directory = tempfile::tempdir().unwrap();
+            let jpeg_path = directory.path().join("sample.jpg");
+            let mut original = PhotoMetadata::default();
+            original.fields.date_created = Some(existing_date.to_owned());
+            original.fields.city = Some("G\u{f6}teborg".to_owned());
+            let jpeg = crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(
+                crate::xmp::packet_for(&original).as_bytes(),
+            );
+            fs::write(&jpeg_path, jpeg).unwrap();
+
+            let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
+            metadata.fields.city = Some("Stockholm".to_owned());
+            write_photo_metadata(&jpeg_path, &metadata).unwrap();
+
+            let read_back = read_photo_metadata(&jpeg_path).unwrap();
+            assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
+            assert_eq!(
+                read_back.fields.date_created.as_deref(),
+                Some(existing_date),
+                "{existing_date:?}"
+            );
+            let segments =
+                crate::jpeg::read_jpeg_segments(fs::File::open(&jpeg_path).unwrap()).unwrap();
+            let resources = segments.photoshop_resources().unwrap();
+            let mut iim = Vec::new();
+            for resource_data in crate::iim::iptc_resources(&resources) {
+                iim.extend_from_slice(resource_data);
+            }
+            let datasets = crate::iim::parse_datasets(&iim).unwrap();
+            assert!(
+                !datasets
+                    .iter()
+                    .any(|(record, dataset, _)| { *record == 2 && matches!(*dataset, 55 | 60) }),
+                "{existing_date:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_newly_typed_unparseable_date_still_fails_the_save() {
+        for (stored_date, typed_date) in [
+            (None, "2026-10-27T12:\u{20ac}"),
+            (None, "2026"),
+            (None, "2026-10"),
+            (Some("2026-10-27T20:15:04"), "2026-10-27T12:\u{20ac}"),
+            (Some("2026-10-27T12:\u{20ac}"), "last tuesday"),
+            (Some("2026"), "2026-10"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let jpeg_path = directory.path().join("typed.jpg");
+            let mut original = PhotoMetadata::default();
+            original.fields.date_created = stored_date.map(str::to_owned);
+            let jpeg = crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(
+                crate::xmp::packet_for(&original).as_bytes(),
+            );
+            fs::write(&jpeg_path, &jpeg).unwrap();
+
+            let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
+            metadata.fields.date_created = Some(typed_date.to_owned());
+            let failure = write_photo_metadata(&jpeg_path, &metadata).unwrap_err();
+
+            assert!(
+                matches!(failure, MetaError::InvalidDateCreated { .. }),
+                "{stored_date:?} -> {typed_date:?}"
+            );
+            assert_eq!(fs::read(&jpeg_path).unwrap(), jpeg);
+        }
+    }
+
+    #[test]
+    fn an_iim_only_jpeg_with_an_odd_time_and_zone_accepts_an_unrelated_edit() {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("iim-only.jpg");
+        let mut iim = iim_dataset(2, 55, b"20261027");
+        iim.extend_from_slice(&iim_dataset(2, 60, b"1234567-0512extra"));
+        let mut jpeg = vec![0xff, 0xd8];
+        crate::jpeg::tests_support::push_segment(
+            &mut jpeg,
+            0xed,
+            &crate::jpeg::tests_support::build_app13(&[crate::iim::iim_resource(&iim)]),
+        );
+        crate::jpeg::tests_support::push_segment(&mut jpeg, 0xda, &[0, 4, 1, 0x3f, 0x00]);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        fs::write(&jpeg_path, jpeg).unwrap();
+
+        let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(
+            metadata.fields.date_created.as_deref(),
+            Some("2026-10-27T12:34:56-05:12")
+        );
+        metadata.fields.city = Some("Stockholm".to_owned());
+        write_photo_metadata(&jpeg_path, &metadata).unwrap();
+
+        let read_back = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
+        assert_eq!(
+            read_back.fields.date_created.as_deref(),
+            Some("2026-10-27T12:34:56-05:12")
+        );
     }
 
     #[test]

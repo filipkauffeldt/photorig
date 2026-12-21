@@ -78,7 +78,12 @@ const WRITER_EDITOR: u8 = 122;
 const IIM_DATE_DIGITS: usize = 8;
 const IIM_TIME_DIGITS: usize = 6;
 const IIM_ZONE_DIGITS: usize = 4;
-const ISO_DATE_LENGTH: usize = 10;
+// ISO 8601 date: YYYY-MM-DD; clock fields are two digits each.
+const ISO_YEAR_DIGITS: usize = 4;
+const ISO_MONTH_DIGITS: usize = 2;
+const ISO_DAY_DIGITS: usize = 2;
+const ISO_DATE_LENGTH: usize = ISO_YEAR_DIGITS + 1 + ISO_MONTH_DIGITS + 1 + ISO_DAY_DIGITS;
+const CLOCK_FIELD_DIGITS: usize = 2;
 // IIM dataset: 0x1C marker, record, dataset, then a 2-byte length or 0x8000 and a 4-byte length.
 const DATASET_MARKER: u8 = 0x1c;
 const DATASET_HEADER_BYTES: usize = 3;
@@ -104,14 +109,13 @@ pub struct ImageResource {
 
 pub fn encode_iim(fields: &MetadataFields) -> Result<Vec<u8>> {
     let mut datasets = header_datasets();
-    push_field_datasets(&mut datasets, fields)?;
-    finish_block(datasets)
+    push_field_datasets(&mut datasets, fields);
+    Ok(finish_block(datasets))
 }
 
 pub fn encode_iim_merged(fields: &MetadataFields, existing_block: &[u8]) -> Result<Vec<u8>> {
-    let existing = match reusable_datasets(existing_block) {
-        Some(existing) => existing,
-        None => return encode_iim(fields),
+    let Some(existing) = reusable_datasets(existing_block) else {
+        return encode_iim(fields);
     };
     let current = decode_iim(existing_block)?;
     let mut datasets = header_datasets();
@@ -129,14 +133,14 @@ pub fn encode_iim_merged(fields: &MetadataFields, existing_block: &[u8]) -> Resu
             touched.push((APPLICATION_RECORD, TIME_CREATED));
         }
     }
-    push_changed_field_datasets(&mut datasets, fields, &touched)?;
+    push_changed_field_datasets(&mut datasets, fields, &touched);
     for (record, dataset, data) in existing {
         if touched.contains(&(record, dataset)) {
             continue;
         }
         datasets.push((record, dataset, data));
     }
-    finish_block(datasets)
+    Ok(finish_block(datasets))
 }
 
 fn reusable_datasets(existing_block: &[u8]) -> Option<Vec<(u8, u8, Vec<u8>)>> {
@@ -165,30 +169,25 @@ fn header_datasets() -> Vec<(u8, u8, Vec<u8>)> {
     ]
 }
 
-fn push_field_datasets(
-    datasets: &mut Vec<(u8, u8, Vec<u8>)>,
-    fields: &MetadataFields,
-) -> Result<()> {
+fn push_field_datasets(datasets: &mut Vec<(u8, u8, Vec<u8>)>, fields: &MetadataFields) {
     for (field, dataset_number, kind) in FIELD_IIM_DATASETS {
         let dataset = (APPLICATION_RECORD, dataset_number);
-        push_one_field_datasets(datasets, fields, field, dataset, kind)?;
+        push_one_field_datasets(datasets, fields, field, dataset, kind);
     }
-    Ok(())
 }
 
 fn push_changed_field_datasets(
     datasets: &mut Vec<(u8, u8, Vec<u8>)>,
     fields: &MetadataFields,
     touched: &[(u8, u8)],
-) -> Result<()> {
+) {
     for (field, dataset_number, kind) in FIELD_IIM_DATASETS {
         let dataset = (APPLICATION_RECORD, dataset_number);
         if !touched.contains(&dataset) {
             continue;
         }
-        push_one_field_datasets(datasets, fields, field, dataset, kind)?;
+        push_one_field_datasets(datasets, fields, field, dataset, kind);
     }
-    Ok(())
 }
 
 fn push_one_field_datasets(
@@ -197,7 +196,7 @@ fn push_one_field_datasets(
     field: FieldName,
     dataset: (u8, u8),
     kind: IimKind,
-) -> Result<()> {
+) {
     match kind {
         IimKind::Scalar => {
             if let Some(FieldValue::Text(text)) = fields::value(fields, field) {
@@ -216,75 +215,134 @@ fn push_one_field_datasets(
             }
         }
         IimKind::DateCreated => {
-            if let Some(FieldValue::Text(date_created)) = fields::value(fields, field) {
-                let (date, time) = split_date_created(&date_created)?;
-                datasets.push((APPLICATION_RECORD, DATE_CREATED, date.into_bytes()));
-                if let Some(time) = time {
-                    datasets.push((APPLICATION_RECORD, TIME_CREATED, time.into_bytes()));
-                }
+            let Some(FieldValue::Text(date_created)) = fields::value(fields, field) else {
+                return;
+            };
+            let Ok((date, time)) = split_date_created(&date_created) else {
+                return;
+            };
+            datasets.push((APPLICATION_RECORD, DATE_CREATED, date.into_bytes()));
+            if let Some(time) = time {
+                datasets.push((APPLICATION_RECORD, TIME_CREATED, time.into_bytes()));
             }
         }
     }
-    Ok(())
 }
 
-fn finish_block(mut datasets: Vec<(u8, u8, Vec<u8>)>) -> Result<Vec<u8>> {
+fn finish_block(mut datasets: Vec<(u8, u8, Vec<u8>)>) -> Vec<u8> {
     datasets.sort_by_key(|(record, dataset, _)| (*record, *dataset));
     let mut block = Vec::new();
     for (record, dataset, data) in datasets {
         push_dataset(&mut block, record, dataset, &data);
     }
-    Ok(block)
+    block
 }
 
 pub fn split_date_created(value: &str) -> Result<(String, Option<String>)> {
     let invalid = || MetaError::InvalidDateCreated {
         text: value.to_owned(),
     };
-    if value.len() < ISO_DATE_LENGTH {
+    let (date_part, rest) = value
+        .split_at_checked(ISO_DATE_LENGTH)
+        .ok_or_else(invalid)?;
+    if !is_iso_date(date_part) {
         return Err(invalid());
     }
-    let bytes = value.as_bytes();
-    if !bytes[..4].iter().all(u8::is_ascii_digit)
-        || bytes[4] != b'-'
-        || !bytes[5..7].iter().all(u8::is_ascii_digit)
-        || bytes[7] != b'-'
-        || !bytes[8..10].iter().all(u8::is_ascii_digit)
-    {
-        return Err(invalid());
-    }
-    let date = format!("{}{}{}", &value[0..4], &value[5..7], &value[8..10]);
-    let rest = &value[ISO_DATE_LENGTH..];
-    if rest.is_empty() {
-        return Ok((date, None));
-    }
-    let Some(time) = rest.strip_prefix('T') else {
-        return Err(invalid());
+    let date = date_part.replace('-', "");
+    let time = match rest.is_empty() {
+        true => None,
+        false => {
+            let time = rest.strip_prefix('T').ok_or_else(invalid)?;
+            Some(parse_time_and_zone(time).ok_or_else(invalid)?)
+        }
     };
-    if time.len() < 5
-        || !time[..2].bytes().all(|byte| byte.is_ascii_digit())
-        || time.as_bytes()[2] != b':'
-        || !time[3..5].bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return Err(invalid());
+    Ok((date, time))
+}
+
+fn is_iso_date(text: &str) -> bool {
+    let Some((year, rest)) = text.split_at_checked(ISO_YEAR_DIGITS) else {
+        return false;
+    };
+    let Some((month, rest)) = rest
+        .strip_prefix('-')
+        .and_then(|rest| rest.split_at_checked(ISO_MONTH_DIGITS))
+    else {
+        return false;
+    };
+    let Some((day, rest)) = rest
+        .strip_prefix('-')
+        .and_then(|rest| rest.split_at_checked(ISO_DAY_DIGITS))
+    else {
+        return false;
+    };
+    rest.is_empty()
+        && year.bytes().all(|byte| byte.is_ascii_digit())
+        && month.bytes().all(|byte| byte.is_ascii_digit())
+        && day.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn parse_time_and_zone(time: &str) -> Option<String> {
+    let (hour, rest) = time.split_once(':')?;
+    if !is_two_digits(hour) {
+        return None;
     }
-    let second = match time.get(6..8) {
-        Some(second) if time.as_bytes()[5] == b':' => second.to_owned(),
-        _ => "00".to_owned(),
+    let (minute, remainder) = rest.split_at_checked(CLOCK_FIELD_DIGITS)?;
+    if !is_two_digits(minute) {
+        return None;
+    }
+    let (second, remainder) = match remainder.strip_prefix(':') {
+        Some(seconds_and_rest) => {
+            let (second, remainder) = seconds_and_rest.split_at_checked(CLOCK_FIELD_DIGITS)?;
+            if !is_two_digits(second) {
+                return None;
+            }
+            (second, remainder)
+        }
+        None => ("00", remainder),
     };
-    let after_seconds = &time[8.min(time.len())..];
-    let zone = after_seconds
-        .find(['+', '-', 'Z'])
-        .map(|index| &after_seconds[index..]);
-    let zone = match zone {
-        None => String::new(),
-        Some("Z") => "+0000".to_owned(),
-        Some(zone) => zone.replace(':', ""),
+    let zone = parse_zone_after_fraction(remainder)?;
+    Some(format!("{hour}{minute}{second}{zone}"))
+}
+
+fn is_two_digits(text: &str) -> bool {
+    text.len() == CLOCK_FIELD_DIGITS && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn parse_zone_after_fraction(remainder: &str) -> Option<String> {
+    let remainder = match remainder.strip_prefix('.') {
+        Some(fraction) => {
+            let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            fraction.get(digits..)?
+        }
+        None => remainder,
     };
-    Ok((
-        date,
-        Some(format!("{}{}{second}{zone}", &time[0..2], &time[3..5])),
-    ))
+    parse_zone(remainder)
+}
+
+fn parse_zone(zone: &str) -> Option<String> {
+    if zone.is_empty() {
+        return Some(String::new());
+    }
+    if zone == "Z" {
+        return Some("+0000".to_owned());
+    }
+    let (sign, rest) = match zone.strip_prefix('+') {
+        Some(rest) => ("+", rest),
+        None => ("-", zone.strip_prefix('-')?),
+    };
+    let digits = match rest.split_once(':') {
+        Some((hours, minutes)) if is_two_digits(hours) && is_two_digits(minutes) => {
+            format!("{hours}{minutes}")
+        }
+        None if rest.len() == IIM_ZONE_DIGITS && rest.bytes().all(|byte| byte.is_ascii_digit()) => {
+            rest.to_owned()
+        }
+        _ => return None,
+    };
+    Some(format!("{sign}{digits}"))
 }
 
 fn push_dataset(block: &mut Vec<u8>, record: u8, dataset: u8, data: &[u8]) {
@@ -619,12 +677,136 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_date_created_is_rejected() {
+    fn an_unparseable_date_created_is_left_out_of_iim() {
+        for bad_date in [
+            "2026",
+            "2026-10",
+            "2026-10-27 20:15",
+            "last tuesday",
+            "2026-10-27T12:\u{20ac}",
+        ] {
+            let fields = MetadataFields {
+                date_created: Some(bad_date.to_owned()),
+                city: Some("Stockholm".to_owned()),
+                ..MetadataFields::default()
+            };
+            let block = encode_iim(&fields).unwrap();
+            let datasets = parse_datasets(&block).unwrap();
+            assert!(
+                !datasets.iter().any(|(record, dataset, _)| {
+                    *record == APPLICATION_RECORD && matches!(*dataset, DATE_CREATED | TIME_CREATED)
+                }),
+                "{bad_date:?}"
+            );
+            let decoded = decode_iim(&block).unwrap();
+            assert_eq!(decoded.date_created, None, "{bad_date:?}");
+            assert_eq!(decoded.city.as_deref(), Some("Stockholm"), "{bad_date:?}");
+        }
+    }
+
+    #[test]
+    fn a_multibyte_date_created_in_any_part_is_invalid_instead_of_panicking() {
+        for value in [
+            "2026-10-2\u{20ac}T12:00:00",
+            "2026-10-27T\u{20ac}2:00:00",
+            "2026-10-27T12:\u{20ac}0:00",
+            "2026-10-27T12:\u{20ac}",
+            "2026-10-27T12:00:\u{20ac}0",
+            "2026-10-27T12:00:0\u{20ac}",
+            "2026-10-27T12:00:00+0\u{20ac}:00",
+        ] {
+            assert!(
+                matches!(
+                    split_date_created(value),
+                    Err(MetaError::InvalidDateCreated { .. })
+                ),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_truncation_of_a_valid_date_time_is_classified_without_a_panic() {
+        let valid = "2026-10-27T12:15:04+01:00";
+        for end in 0..=valid.len() {
+            let prefix = valid
+                .get(..end)
+                .expect("every byte of an ASCII date is a boundary");
+            let parsed = split_date_created(prefix);
+            let expected = match end {
+                10 => Some(("20261027", None)),
+                16 => Some(("20261027", Some("121500"))),
+                19 => Some(("20261027", Some("121504"))),
+                length if length == valid.len() => Some(("20261027", Some("121504+0100"))),
+                _ => None,
+            };
+            match expected {
+                Some((date, time)) => assert_eq!(
+                    parsed.ok(),
+                    Some((date.to_owned(), time.map(str::to_owned))),
+                    "{prefix:?}"
+                ),
+                None => assert!(
+                    matches!(parsed, Err(MetaError::InvalidDateCreated { .. })),
+                    "{prefix:?}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn valid_date_created_forms_split_as_before() {
+        assert_eq!(
+            split_date_created("2026-10-27").unwrap(),
+            ("20261027".to_owned(), None)
+        );
+        for (clock, iim_time) in [
+            ("20:15", "201500"),
+            ("20:15:04", "201504"),
+            ("20:15:04.250", "201504"),
+        ] {
+            for (zone, iim_zone) in [
+                ("", ""),
+                ("Z", "+0000"),
+                ("+01:00", "+0100"),
+                ("-05:00", "-0500"),
+                ("+0100", "+0100"),
+            ] {
+                let value = format!("2026-10-27T{clock}{zone}");
+                assert_eq!(
+                    split_date_created(&value).unwrap(),
+                    ("20261027".to_owned(), Some(format!("{iim_time}{iim_zone}"))),
+                    "{value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn merging_omits_an_unparseable_date_created_instead_of_failing() {
         let fields = MetadataFields {
-            date_created: Some("2026-10-27 20:15".to_owned()),
+            date_created: Some("2026-10-27T12:\u{20ac}".to_owned()),
+            city: Some("Stockholm".to_owned()),
             ..MetadataFields::default()
         };
-        assert!(encode_iim(&fields).is_err());
+        let existing = encode_iim(&MetadataFields {
+            date_created: Some("2026-10-27T20:15:04".to_owned()),
+            ..MetadataFields::default()
+        })
+        .unwrap();
+
+        for merged in [
+            encode_iim_merged(&fields, &existing).unwrap(),
+            encode_iim_merged(&fields, &[]).unwrap(),
+        ] {
+            let datasets = parse_datasets(&merged).unwrap();
+            assert!(!datasets.iter().any(|(record, dataset, _)| {
+                *record == APPLICATION_RECORD && matches!(*dataset, DATE_CREATED | TIME_CREATED)
+            }));
+            let decoded = decode_iim(&merged).unwrap();
+            assert_eq!(decoded.date_created, None);
+            assert_eq!(decoded.city.as_deref(), Some("Stockholm"));
+        }
     }
 
     #[test]
