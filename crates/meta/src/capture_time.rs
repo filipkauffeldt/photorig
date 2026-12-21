@@ -2,15 +2,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
+use photorig_core::Rating;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
+use crate::change::MetadataChange;
 use crate::error::Result;
 use crate::jpeg::{
     self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
     SOS_MARKER,
 };
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
-use crate::photo::read_photo_metadata;
+use crate::photo::{read_photo_metadata, write_metadata_change};
 use crate::xml::XmlElement;
 use crate::xmp::{
     EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, carries_no_properties, merge_metadata,
@@ -69,6 +71,20 @@ pub struct CaptureTimeShift {
     pub previous_dates: StoredCaptureDates,
     sidecar_before: Option<String>,
     sidecar_after: Option<String>,
+    new_sidecar_rating: Option<Rating>,
+}
+
+impl CaptureTimeShift {
+    /// Rates a sidecar this shift created, so that undoing the shift still removes it and
+    /// redoing the shift rates it again.
+    pub fn rate_the_new_sidecar(&mut self, path: &Path, rating: Rating) -> Result<()> {
+        if self.sidecar_before.is_none() {
+            write_metadata_change(path, &MetadataChange::of_rating(rating))?;
+            self.sidecar_after = read_sidecar_text(path);
+            self.new_sidecar_rating = Some(rating);
+        }
+        Ok(())
+    }
 }
 
 const EXIF_APP1_SIGNATURE: &[u8] = b"Exif\0\0";
@@ -115,6 +131,7 @@ pub fn shift_capture_time(
         previous_dates,
         sidecar_before,
         sidecar_after,
+        new_sidecar_rating: None,
     }))
 }
 
@@ -130,7 +147,14 @@ pub fn undo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<
 }
 
 pub fn redo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
-    write_capture_time(path, shift.after, &StoredCaptureDates::at(shift.after))
+    let creates_the_sidecar = read_sidecar_text(path).is_none();
+    write_capture_time(path, shift.after, &StoredCaptureDates::at(shift.after))?;
+    match shift.new_sidecar_rating {
+        Some(rating) if creates_the_sidecar => {
+            write_metadata_change(path, &MetadataChange::of_rating(rating))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn read_previous_dates(path: &Path) -> Result<StoredCaptureDates> {
@@ -751,5 +775,25 @@ mod tests {
 
         assert!(zero.is_none());
         assert!(!folder.path().join("timeless.xmp").exists());
+    }
+
+    #[test]
+    fn a_rating_given_to_the_sidecar_a_shift_created_goes_with_undo_and_returns_with_redo() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("sample.NEF");
+        fs::write(&raw_path, b"a raw file").unwrap();
+        let sidecar = directory.path().join("sample.xmp");
+        let mut shift = shift_capture_time(&raw_path, at("2026-12-01 17:42:08"), 60)
+            .unwrap()
+            .unwrap();
+        shift.rate_the_new_sidecar(&raw_path, Rating(3)).unwrap();
+
+        undo_capture_time_shift(&raw_path, &shift).unwrap();
+        assert!(!sidecar.exists());
+
+        redo_capture_time_shift(&raw_path, &shift).unwrap();
+        assert_eq!(read_photo_metadata(&raw_path).unwrap().rating, Rating(3));
+        undo_capture_time_shift(&raw_path, &shift).unwrap();
+        assert!(!sidecar.exists());
     }
 }

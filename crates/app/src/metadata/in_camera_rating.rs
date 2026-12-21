@@ -36,7 +36,7 @@ pub(crate) fn write_change_keeping_the_in_camera_rating(
     write_metadata_change(path, change)
 }
 
-fn in_camera_rating_for_a_new_sidecar(path: &Path) -> Option<Rating> {
+pub(crate) fn in_camera_rating_for_a_new_sidecar(path: &Path) -> Option<Rating> {
     is_raw_without_a_sidecar(path)
         .then(|| read_in_camera_rating(path))
         .flatten()

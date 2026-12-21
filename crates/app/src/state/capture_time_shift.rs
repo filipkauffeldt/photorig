@@ -13,7 +13,7 @@ use super::metadata_commands::counted;
 use super::{BatchJobHandle, BatchJobId, JobProgress, Overlay, Photos, State};
 use crate::inbox::{Inbox, Post};
 use crate::library;
-use crate::metadata::{OutsideStep, SaveFence};
+use crate::metadata::{OutsideStep, SaveFence, in_camera_rating_for_a_new_sidecar};
 use crate::problem::Problem;
 use crate::work_gate::WorkGate;
 
@@ -459,8 +459,20 @@ fn shift_files_of(record: &ImageRecord, offset: i64) -> (Option<ShiftedPhoto>, V
     let mut shifts = Vec::new();
     let mut failures = Vec::new();
     for (file, path) in files.into_iter().flatten() {
+        // The camera's rating shows only while there is no sidecar, and the shift creates one.
+        let in_camera_rating = in_camera_rating_for_a_new_sidecar(&path);
         match shift_capture_time(&path, before, offset) {
-            Ok(Some(shift)) => shifts.push((file, shift)),
+            Ok(Some(mut shift)) => {
+                if let Some(rating) = in_camera_rating
+                    && let Err(source) = shift.rate_the_new_sidecar(&path, rating)
+                {
+                    failures.push(ShiftError::File {
+                        path: path.clone(),
+                        source,
+                    });
+                }
+                shifts.push((file, shift));
+            }
             Ok(None) => {}
             Err(source) => failures.push(ShiftError::File { path, source }),
         }
