@@ -542,24 +542,34 @@ fn the_size_limit_counts_the_exif_block_too() {
 }
 
 #[test]
-fn an_iptc_block_that_cannot_be_encoded_fails_the_render_instead_of_dropping_the_iptc() {
+fn an_unparseable_date_is_left_out_of_iptc_instead_of_failing_the_render() {
     let folder = tempfile::tempdir().unwrap();
     let bytes = jpeg_with_camera_parts(&camera_facts(None), None, &gradient(64, 48));
     let source = write_source(folder.path(), "source.jpg", &bytes);
-    let metadata = PhotoMetadata {
-        fields: MetadataFields {
-            date_created: Some("last tuesday".to_owned()),
-            ..MetadataFields::default()
-        },
-        ..PhotoMetadata::default()
-    };
+    for bad_date in ["2026", "2026-10", "last tuesday"] {
+        let metadata = PhotoMetadata {
+            fields: MetadataFields {
+                city: Some("Göteborg".to_owned()),
+                date_created: Some(bad_date.to_owned()),
+                ..MetadataFields::default()
+            },
+            ..PhotoMetadata::default()
+        };
 
-    let failure = render_jpeg(&source, &spec(), &metadata).unwrap_err();
+        let rendered = render_jpeg(&source, &spec(), &metadata).unwrap();
 
-    assert!(
-        matches!(&failure, SendError::Unencodable { message, .. } if message.contains("IPTC")),
-        "{failure}"
-    );
+        let segments = read_jpeg_segments(&rendered[..]).unwrap();
+        let resources = segments.photoshop_resources().unwrap();
+        let mut iim = Vec::new();
+        for block in photorig_meta::iptc_resources(&resources) {
+            iim.extend_from_slice(block);
+        }
+        let decoded = photorig_meta::decode_iim(&iim).unwrap();
+        assert_eq!(decoded.city.as_deref(), Some("Göteborg"), "{bad_date:?}");
+        assert_eq!(decoded.date_created, None, "{bad_date:?}");
+        let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
+        assert!(packet.contains(bad_date), "{bad_date:?}");
+    }
 }
 
 fn camera_facts_in(color_space: ExifColorSpace) -> ExifFacts {

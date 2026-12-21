@@ -68,8 +68,6 @@ fn apply_the_template(
 pub(crate) enum EmbedError {
     #[error("cannot read JPEG dimensions for EXIF")]
     UnreadableFrameSize,
-    #[error("cannot encode IPTC metadata: {0}")]
-    IptcUnencodable(#[source] MetaError),
     #[error("cannot write metadata into JPEG: {0}")]
     JpegUnwritable(#[source] MetaError),
 }
@@ -86,7 +84,7 @@ pub(crate) fn embed_in_upright_jpeg(
     let output_size = jpeg_frame_size(encoded).ok_or(EmbedError::UnreadableFrameSize)?;
     let embed = JpegMetadataEmbed {
         xmp_packet: packet_for(&upright).into_bytes(),
-        iim_block: encode_iim(&upright.fields).map_err(EmbedError::IptcUnencodable)?,
+        iim_block: encode_iim(&upright.fields),
     };
     let exif_tiff = exif_tiff_for(source, output_size);
     let profile = profile_to_embed(source);

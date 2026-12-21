@@ -77,8 +77,7 @@ fn a_large_preserved_photoshop_resource_is_written_across_several_app13_segments
     let iim_block = crate::iim::encode_iim(&photorig_core::MetadataFields {
         city: Some("Göteborg".to_owned()),
         ..Default::default()
-    })
-    .unwrap();
+    });
 
     let rewritten = embed_with(&original, small_packet(), iim_block.clone()).unwrap();
 

@@ -42,7 +42,7 @@ fn metadata_embed() -> JpegMetadataEmbed {
     metadata.fields.city = Some("Göteborg".to_owned());
     JpegMetadataEmbed {
         xmp_packet: packet_for(&metadata).into_bytes(),
-        iim_block: crate::iim::encode_iim(&metadata.fields).unwrap(),
+        iim_block: crate::iim::encode_iim(&metadata.fields),
     }
 }
 
