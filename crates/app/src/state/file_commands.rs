@@ -246,6 +246,8 @@ impl State {
 
     fn adopt_renamed_paths(&mut self, index: usize, renames: &HashMap<&Path, &Path>) {
         if let Some(record) = self.photos.rename_files(index, renames) {
+            self.metadata
+                .follow_rename(record.id, &record.path, record.companion.as_deref());
             self.loader.replace(index, item_of(record));
         }
     }
@@ -418,6 +420,7 @@ impl State {
             return false;
         };
         self.notices.dismiss_undo_toast();
+        self.save_open_field_and_wait_for_metadata();
         let folders_when_asked = self.folder.members.clone();
         let label = format!("Undoing {}", counted(step.photos.len()));
         let photo_count = step.photos.len();

@@ -103,12 +103,12 @@ impl OpenPhoto {
 }
 
 #[derive(Clone)]
-struct ForgottenPhoto {
+struct PhotoPaths {
     path: PathBuf,
     companion: Option<PathBuf>,
 }
 
-impl ForgottenPhoto {
+impl PhotoPaths {
     fn of(open: OpenPhoto) -> Self {
         Self {
             path: open.path,
@@ -125,7 +125,8 @@ struct ScannedText {
 pub(crate) struct EditedPhotos {
     store: Box<dyn MetadataStore>,
     open: HashMap<ImageId, OpenPhoto>,
-    forgotten: HashMap<ImageId, ForgottenPhoto>,
+    forgotten: HashMap<ImageId, PhotoPaths>,
+    renamed: HashMap<ImageId, PhotoPaths>,
     scanned: HashMap<ImageId, ScannedText>,
     reading_in_background: HashSet<ImageId>,
     background_read: Option<BackgroundRead>,
@@ -160,6 +161,7 @@ impl EditedPhotos {
             store,
             open: HashMap::new(),
             forgotten: HashMap::new(),
+            renamed: HashMap::new(),
             scanned: HashMap::new(),
             reading_in_background: HashSet::new(),
             background_read: None,
@@ -260,6 +262,13 @@ impl EditedPhotos {
             if self.open.contains_key(&read.photo) {
                 continue;
             }
+            if let Some(now) = self.renamed_since(read.photo, &read.path) {
+                match self.open(read.photo, &now.path, now.companion.as_deref()) {
+                    Ok(()) => opened.push(read.photo),
+                    Err(error) => failures.push(error),
+                }
+                continue;
+            }
             match read.metadata {
                 Ok(metadata) => {
                     self.adopt(read.photo, read.path, read.companion, metadata);
@@ -276,6 +285,33 @@ impl EditedPhotos {
             failures,
             arrived,
         }
+    }
+
+    fn renamed_since(&self, photo: ImageId, path_read: &Path) -> Option<PhotoPaths> {
+        self.renamed
+            .get(&photo)
+            .filter(|now| now.path != path_read)
+            .cloned()
+    }
+
+    pub(crate) fn follow_rename(&mut self, photo: ImageId, path: &Path, companion: Option<&Path>) {
+        let renamed = PhotoPaths {
+            path: path.to_owned(),
+            companion: companion.map(Path::to_owned),
+        };
+        if let Some(open) = self.open.get_mut(&photo) {
+            open.path.clone_from(&renamed.path);
+            if let (Some(held), Some(now)) = (&mut open.companion, &renamed.companion) {
+                held.path.clone_from(now);
+            }
+        }
+        if let Some(forgotten) = self.forgotten.get_mut(&photo) {
+            forgotten.path.clone_from(&renamed.path);
+            if forgotten.companion.is_some() {
+                forgotten.companion.clone_from(&renamed.companion);
+            }
+        }
+        self.renamed.insert(photo, renamed);
     }
 
     fn adopt(
@@ -301,7 +337,7 @@ impl EditedPhotos {
 
     pub(crate) fn forget_what_was_read_of(&mut self, photo: ImageId) {
         if let Some(open) = self.open.remove(&photo) {
-            self.forgotten.insert(photo, ForgottenPhoto::of(open));
+            self.forgotten.insert(photo, PhotoPaths::of(open));
         }
         self.open_generation += 1;
         self.fields_version += 1;

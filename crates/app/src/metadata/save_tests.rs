@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use photorig_core::{ColorLabel, ImageId, MetadataFields, Rating};
 use photorig_meta::{PhotoMetadata, read_jpeg_segments, read_photo_metadata, write_photo_metadata};
 
+use super::background_open::OpenWanted;
 use super::edited_photos::{EditedPhotos, MarkEdit};
 use super::pair_tests::{embedded_iptc_of, grey_jpeg};
 use super::store::SidecarStore;
@@ -57,6 +59,21 @@ impl Shoot {
     fn rate(&mut self, stars: u8) {
         let rated = MarkEdit::Rating(Rating(stars));
         self.photos.save_marks(vec![(PHOTO, rated)]);
+    }
+
+    fn rename_the_pair(&mut self) -> (PathBuf, PathBuf) {
+        self.photos.wait_for_saves();
+        for extension in ["NEF", "jpg", "xmp"] {
+            let old_name = self.folder.path().join("a").with_extension(extension);
+            if old_name.exists() {
+                let new_name = self.folder.path().join("b").with_extension(extension);
+                std::fs::rename(old_name, new_name).unwrap();
+            }
+        }
+        let raw = self.folder.path().join("b.NEF");
+        let jpeg = self.folder.path().join("b.jpg");
+        self.photos.follow_rename(PHOTO, &raw, Some(&jpeg));
+        (raw, jpeg)
     }
 
     fn edit_fields(&mut self, edit: impl FnOnce(&mut MetadataFields)) {
@@ -246,6 +263,49 @@ fn a_rating_of_zero_given_over_an_in_camera_rating_stays_zero() {
     shoot.edit_fields(|fields| fields.description = Some("Late winner".into()));
 
     assert_eq!(shoot.raw_on_disk().rating, Rating(0));
+}
+
+#[test]
+fn undo_reaches_a_photo_forgotten_before_its_files_were_renamed() {
+    let mut shoot = Shoot::new();
+    shoot.open_pair();
+    shoot.rate(4);
+    shoot.photos.forget_what_was_read_of(PHOTO);
+    let (renamed_raw, renamed_jpeg) = shoot.rename_the_pair();
+
+    shoot.photos.undo_latest();
+
+    assert_eq!(shoot.on_disk(&renamed_raw).rating, Rating(0));
+    assert_eq!(shoot.on_disk(&renamed_jpeg).rating, Rating(0));
+}
+
+#[test]
+fn an_edit_reaches_the_new_names_when_its_background_open_crossed_a_rename() {
+    let mut shoot = Shoot::new();
+    write_photo_metadata(&shoot.jpeg(), &captioned_by_the_agency()).unwrap();
+    let (raw, jpeg) = (shoot.raw(), shoot.jpeg());
+    shoot.photos.hold_background_opens();
+    let _opening = shoot.photos.open_several_in_background(vec![OpenWanted {
+        photo: PHOTO,
+        path: raw,
+        companion: Some(jpeg),
+    }]);
+    let (renamed_raw, renamed_jpeg) = shoot.rename_the_pair();
+
+    shoot.photos.release_background_opens();
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while !shoot.photos.is_open(PHOTO) {
+        assert!(Instant::now() < give_up, "the open never arrived");
+        shoot.photos.take_background_opens();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    shoot.rate(2);
+
+    assert_eq!(shoot.on_disk(&renamed_raw).rating, Rating(2));
+    let companion = shoot.on_disk(&renamed_jpeg);
+    assert_eq!(companion.rating, Rating(2));
+    assert_eq!(companion.fields, captioned_by_the_agency().fields);
+    assert!(!shoot.folder.path().join("a.xmp").exists());
 }
 
 #[test]
