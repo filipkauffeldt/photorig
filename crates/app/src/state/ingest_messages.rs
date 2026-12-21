@@ -67,10 +67,6 @@ impl State {
                     self.reject_card(card, problem.clone());
                 }
             }
-            IngestMessage::TemplateSkipped { photo, reason } => {
-                let summary = format!("Template not applied: {photo}");
-                self.notices.show_failure(Problem::new(summary, reason));
-            }
             IngestMessage::VolumeAppeared { card, media } => {
                 self.offer_card(card, media, CardOrigin::MountedVolume);
                 self.check_the_listed_folders(transaction);
@@ -163,6 +159,10 @@ impl State {
                 );
                 return false;
             }
+            IngestEvent::MetadataSkipped { card, name, reason } => {
+                self.report_skipped_metadata(card, name, reason);
+                return false;
+            }
             IngestEvent::CardFinished { card } => self.finish_card(card),
             IngestEvent::CardRemoved { card } => self.remove_card(card),
             IngestEvent::CardDetected { .. } => return false,
@@ -181,6 +181,17 @@ impl State {
         if let Some(run) = self.ingest.run_mut(card) {
             run.record_failure(failure);
         }
+    }
+
+    fn report_skipped_metadata(&mut self, card: CardId, name: String, reason: String) {
+        let summary = format!("Metadata not applied: {name}");
+        self.notices
+            .show_failure(Problem::new(summary, reason.clone()));
+        let failure = FailedFile {
+            name,
+            reason: format!("metadata not applied: {reason}"),
+        };
+        self.record_card_failure(card, failure);
     }
 
     fn record_card_timing(&mut self, card: CardId, timing: &photorig_core::FileTiming) {

@@ -8,7 +8,7 @@ use photorig_core::{CardId, FileCounts, FileTiming, IngestEvent};
 
 use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;
-use crate::copy::{CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_shot};
+use crate::copy::{CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_shot, file_name_of};
 use crate::stream::copy_streamed_file;
 use crate::{Card, IngestError};
 
@@ -87,6 +87,7 @@ fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, ta
         }
         tally.record(staged.readable_shot(), &staged.outcome, staged.measures);
         let timing = timing_event(job, staged.pending, &staged.outcome, staged.measures.timing);
+        report_skipped_metadata(job, &staged.outcome, tally);
         if let Some(event) = shot_event(job.card.id(), staged.pending, staged.outcome) {
             job.emit(event);
         }
@@ -178,6 +179,20 @@ impl<'a> FinishedShot<'a> {
     }
 }
 
+fn report_skipped_metadata(job: &CardJob, outcome: &ShotOutcome, tally: &mut Tally) {
+    let ShotOutcome::CopiedPhoto(copied) = outcome else {
+        return;
+    };
+    for skipped in &copied.skipped_metadata {
+        tally.record_skipped_metadata();
+        job.emit(IngestEvent::MetadataSkipped {
+            card: job.card.id(),
+            name: skipped.file_name.clone(),
+            reason: skipped.reason.clone(),
+        });
+    }
+}
+
 fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestEvent {
     IngestEvent::FileFailed {
         card,
@@ -225,13 +240,6 @@ fn timing_event(
         name: file_name_of(&pending.shot.primary.path),
         timing,
     })
-}
-
-fn file_name_of(path: &std::path::Path) -> String {
-    path.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
 }
 
 fn emit_card_listed(job: &CardJob) {
@@ -296,6 +304,10 @@ impl Tally {
             ShotOutcome::Skipped => self.counts.already_there += files,
             ShotOutcome::Failed(_) => self.counts.failed += files,
         }
+    }
+
+    fn record_skipped_metadata(&mut self) {
+        self.counts.without_metadata += 1;
     }
 
     fn record_unread_voice_memo(&mut self) {

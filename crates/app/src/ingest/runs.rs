@@ -169,9 +169,22 @@ impl CardRun {
         match &self.status {
             CardStatus::Removed => "removed".to_owned(),
             CardStatus::Cancelled => "cancelled".to_owned(),
-            _ if self.counts_its_failures() => format!("{} failed", self.counts.failed),
+            _ if self.counts_its_failures() => self.problem_counts(),
             CardStatus::Copying | CardStatus::Done | CardStatus::Rejected(_) => String::new(),
         }
+    }
+
+    fn problem_counts(&self) -> String {
+        let problems = FileCounts {
+            failed: self.counts.failed,
+            without_metadata: self.counts.without_metadata,
+            ..FileCounts::default()
+        };
+        problems
+            .non_zero()
+            .map(|(number, what)| format!("{number} {what}"))
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 
     fn counts_its_failures(&self) -> bool {

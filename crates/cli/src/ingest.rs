@@ -275,6 +275,9 @@ fn describe_event(
                 format!("progress  {files_done} / {files_total}, {done:.0} / {total:.0} MB"),
             )
         }
+        IngestEvent::MetadataSkipped { card, name, reason } => {
+            (card, format!("metadata  {name} not applied: {reason}"))
+        }
         IngestEvent::CardFinished { card } => (card, "finished".to_owned()),
         IngestEvent::CardRemoved { card } => (card, "REMOVED".to_owned()),
         IngestEvent::CardDetected { .. } => return None,

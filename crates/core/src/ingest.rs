@@ -38,6 +38,7 @@ pub struct FileCounts {
     pub copied: u32,
     pub already_there: u32,
     pub failed: u32,
+    pub without_metadata: u32,
 }
 
 impl FileCounts {
@@ -46,6 +47,7 @@ impl FileCounts {
             (self.copied, "copied"),
             (self.already_there, "already there"),
             (self.failed, "failed"),
+            (self.without_metadata, "without metadata"),
         ]
         .into_iter()
         .filter(|(number, _)| *number > 0)
@@ -59,6 +61,7 @@ impl std::ops::Add for FileCounts {
             copied: self.copied + other.copied,
             already_there: self.already_there + other.already_there,
             failed: self.failed + other.failed,
+            without_metadata: self.without_metadata + other.without_metadata,
         }
     }
 }
@@ -106,6 +109,11 @@ pub enum IngestEvent {
         bytes_total: u64,
         #[serde(default)]
         counts: FileCounts,
+    },
+    MetadataSkipped {
+        card: CardId,
+        name: String,
+        reason: String,
     },
     CardFinished {
         card: CardId,

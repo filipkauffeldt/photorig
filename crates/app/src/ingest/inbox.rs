@@ -18,10 +18,6 @@ pub(crate) enum IngestMessage {
         cards: Vec<CardId>,
         problem: Problem,
     },
-    TemplateSkipped {
-        photo: String,
-        reason: String,
-    },
     VolumeAppeared {
         card: Card,
         media: Media,

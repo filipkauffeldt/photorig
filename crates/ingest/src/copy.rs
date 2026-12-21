@@ -51,8 +51,15 @@ pub(crate) struct CopyMeasures {
 #[derive(Debug)]
 pub(crate) struct CopiedShot {
     pub(crate) record: ImageRecord,
+    pub(crate) skipped_metadata: Vec<SkippedMetadata>,
     pub(crate) preview_jpeg: Option<Vec<u8>>,
     pub(crate) measures: CopyMeasures,
+}
+
+#[derive(Debug)]
+pub(crate) struct SkippedMetadata {
+    pub(crate) file_name: String,
+    pub(crate) reason: String,
 }
 
 pub(crate) struct DestinationName {
@@ -118,9 +125,10 @@ pub(crate) fn copy_shot(
         write_claimed_name(&shot, &name.folder, claim, read)
     })?;
     Ok(CopiedShot {
-        record: written.0,
+        record: written.record,
+        skipped_metadata: written.skipped_metadata,
         preview_jpeg: shot.facts.preview_jpeg,
-        measures: written.1,
+        measures: written.measures,
     })
 }
 
@@ -137,6 +145,7 @@ struct PreparedOutputs<'a> {
     record: ImageRecord,
     files: Vec<OutputFile<'a>>,
     sidecar: Option<OutputFile<'a>>,
+    skipped_metadata: Vec<SkippedMetadata>,
     metadata_time: Duration,
 }
 
@@ -222,6 +231,7 @@ fn prepare_outputs<'a>(
     let card_sidecar = shot.files().find(is_card_sidecar);
     let mut files = Vec::new();
     let mut written_sidecar = None;
+    let mut skipped_metadata = Vec::new();
     let mut metadata_time = Duration::ZERO;
     for file in shot.files().filter(|file| !is_card_sidecar(file)) {
         let mut output = file.unchanged_output();
@@ -241,6 +251,10 @@ fn prepare_outputs<'a>(
                 output.hash = xxh3_64(&rewritten);
                 output.bytes = Cow::Owned(rewritten);
             }
+            MetadataOutput::Skipped(reason) => skipped_metadata.push(SkippedMetadata {
+                file_name: file_name_of(&destination),
+                reason,
+            }),
         }
         metadata_time += metadata_started.elapsed();
         files.push(output);
@@ -251,6 +265,7 @@ fn prepare_outputs<'a>(
         record,
         files,
         sidecar,
+        skipped_metadata,
         metadata_time,
     })
 }
@@ -303,12 +318,18 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
     record
 }
 
+struct WrittenShot {
+    record: ImageRecord,
+    skipped_metadata: Vec<SkippedMetadata>,
+    measures: CopyMeasures,
+}
+
 fn write_claimed_name(
     shot: &ShotInMemory,
     folder: &Path,
     claim: Claim<PreparedOutputs>,
     read: Duration,
-) -> Result<(ImageRecord, CopyMeasures), IngestError> {
+) -> Result<WrittenShot, IngestError> {
     let hashed_keys: Vec<(FileKey, u64)> = shot
         .pending
         .keys
@@ -334,20 +355,29 @@ fn write_claimed_name(
         shot.context.reserved_stems.release(&claim.key);
     }
     let phases = written?;
-    Ok((
-        claim.prepared.record,
-        CopyMeasures {
-            timing: FileTiming {
-                bytes: shot.pending.shot.total_bytes(),
-                read,
-                write: phases.write,
-                durability: phases.durability,
-                verify: phases.verify,
-                metadata: claim.prepared.metadata_time,
-            },
-            files_verified_from_cache: phases.files_verified_from_cache(),
+    let measures = CopyMeasures {
+        timing: FileTiming {
+            bytes: shot.pending.shot.total_bytes(),
+            read,
+            write: phases.write,
+            durability: phases.durability,
+            verify: phases.verify,
+            metadata: claim.prepared.metadata_time,
         },
-    ))
+        files_verified_from_cache: phases.files_verified_from_cache(),
+    };
+    Ok(WrittenShot {
+        record: claim.prepared.record,
+        skipped_metadata: claim.prepared.skipped_metadata,
+        measures,
+    })
+}
+
+pub(crate) fn file_name_of(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn capture_time_or_modification_time(facts: &CaptureFacts, file: &SourceFile) -> NaiveDateTime {
