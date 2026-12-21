@@ -1,3 +1,4 @@
+pub mod file_replacement;
 pub mod gps;
 pub mod image;
 pub mod ingest;
