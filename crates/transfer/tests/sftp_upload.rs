@@ -28,6 +28,26 @@ struct TestState {
     drop_after_bytes: Option<u64>,
     bytes_written: AtomicU64,
     dropped: AtomicBool,
+    silent_at: Option<SilentAt>,
+    write_delay: Duration,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SilentAt {
+    Authentication,
+    Subsystem,
+    Open,
+    Write,
+    Close,
+    Rename,
+}
+
+impl TestState {
+    async fn go_silent_at(&self, point: SilentAt) {
+        if self.silent_at == Some(point) {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 fn password_state(root: &Path) -> TestState {
@@ -64,6 +84,7 @@ impl russh::server::Handler for TestSshSession {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        self.state.go_silent_at(SilentAt::Authentication).await;
         if user == self.state.expected_user && password == self.state.expected_password {
             Ok(Auth::Accept)
         } else {
@@ -100,6 +121,9 @@ impl russh::server::Handler for TestSshSession {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.state.silent_at == Some(SilentAt::Subsystem) {
+            return Ok(());
+        }
         if name != "sftp" {
             session.channel_failure(channel_id)?;
             return Ok(());
@@ -158,6 +182,7 @@ impl russh_sftp::server::Handler for TestSftpHandler {
         pflags: OpenFlags,
         _attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
+        self.state.go_silent_at(SilentAt::Open).await;
         let path = self.local_path(&filename);
         if pflags.contains(OpenFlags::READ) && !path.exists() {
             return Err(StatusCode::NoSuchFile);
@@ -172,6 +197,7 @@ impl russh_sftp::server::Handler for TestSftpHandler {
     }
 
     async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, Self::Error> {
+        self.state.go_silent_at(SilentAt::Close).await;
         Ok(Self::status_ok(id))
     }
 
@@ -182,6 +208,8 @@ impl russh_sftp::server::Handler for TestSftpHandler {
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, Self::Error> {
+        self.state.go_silent_at(SilentAt::Write).await;
+        tokio::time::sleep(self.state.write_delay).await;
         let path = match self.handles.get(&handle) {
             Some(path) => path.clone(),
             None => return Err(StatusCode::Failure),
@@ -244,6 +272,7 @@ impl russh_sftp::server::Handler for TestSftpHandler {
         oldpath: SftpString,
         newpath: SftpString,
     ) -> Result<Status, Self::Error> {
+        self.state.go_silent_at(SilentAt::Rename).await;
         let target = self.local_path(&newpath);
         if target.exists() {
             return Err(StatusCode::Failure);
@@ -323,6 +352,8 @@ fn quick_options(known_hosts: &Path) -> QueueOptions {
         max_attempts: 4,
         first_retry_delay: Duration::from_millis(50),
         connect_timeout: Duration::from_secs(5),
+        idle_timeout: Duration::from_secs(5),
+        completion_timeout: Duration::from_secs(10),
         known_hosts_path: Some(known_hosts.to_path_buf()),
     }
 }
@@ -947,4 +978,146 @@ fn renames_uniquely_around_files_the_server_already_has() {
         std::fs::read(incoming.join("photo_1.jpg")).unwrap(),
         b"older"
     );
+}
+
+const SILENT_POINTS: [(SilentAt, usize, &str); 7] = [
+    (SilentAt::Authentication, 16, "the authentication"),
+    (SilentAt::Subsystem, 16, "the SFTP subsystem"),
+    (SilentAt::Open, 16, "the upload to start"),
+    // More than the writes the client sends ahead, so it has to wait for an acknowledgement.
+    (SilentAt::Write, 2 * 1024 * 1024, "the upload to continue"),
+    (SilentAt::Write, 16, "the upload to be confirmed"),
+    (SilentAt::Close, 16, "the upload to be confirmed"),
+    (SilentAt::Rename, 16, "the rename"),
+];
+
+fn upload_to_silent_server(
+    silent_at: SilentAt,
+    length: usize,
+    directory: &Path,
+    options: impl FnOnce(&Path) -> QueueOptions,
+) -> (UploadQueue, JobId, mpsc::Receiver<UploadEvent>) {
+    let port = spawn_test_sftp_server(Arc::new(TestState {
+        silent_at: Some(silent_at),
+        ..password_state(directory)
+    }));
+    let source = write_generated_file(directory, "a.jpg", length);
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, options(&store_trusting_server(port, directory)));
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "", password_credential()),
+    ));
+    (queue, job, event_receiver)
+}
+
+fn short_timeouts(known_hosts: &Path) -> QueueOptions {
+    QueueOptions {
+        max_attempts: 1,
+        idle_timeout: Duration::from_secs(3),
+        completion_timeout: Duration::from_secs(4),
+        ..quick_options(known_hosts)
+    }
+}
+
+#[test]
+fn every_silent_point_times_out_naming_the_server_and_what_it_waited_for() {
+    std::thread::scope(|scope| {
+        for (silent_at, length, awaited) in SILENT_POINTS {
+            scope.spawn(move || {
+                let temp = tempfile::tempdir().unwrap();
+
+                let (queue, job, event_receiver) =
+                    upload_to_silent_server(silent_at, length, temp.path(), short_timeouts);
+                let collected = collect_events_until_settled(&event_receiver, 1);
+                queue.shutdown();
+
+                assert_failed_with(
+                    &collected,
+                    job,
+                    &format!("timed out waiting for {awaited} from 127.0.0.1"),
+                );
+            });
+        }
+    });
+}
+
+#[test]
+fn cancel_takes_effect_at_every_silent_point() {
+    for (silent_at, length, _) in SILENT_POINTS {
+        let temp = tempfile::tempdir().unwrap();
+
+        let (queue, job, event_receiver) =
+            upload_to_silent_server(silent_at, length, temp.path(), patient_timeouts);
+        std::thread::sleep(Duration::from_millis(500));
+        queue.cancel(job);
+
+        let settled =
+            std::iter::from_fn(|| event_receiver.recv_timeout(Duration::from_secs(3)).ok())
+                .find(|event| terminal_job_of(event) == Some(job));
+        assert!(
+            matches!(settled, Some(UploadEvent::Canceled { .. })),
+            "{silent_at:?}: {settled:?}"
+        );
+        queue.shutdown();
+    }
+}
+
+// Far beyond what the cancel tests wait, so only the cancel can end the upload in time.
+fn patient_timeouts(known_hosts: &Path) -> QueueOptions {
+    QueueOptions {
+        idle_timeout: Duration::from_secs(60),
+        completion_timeout: Duration::from_secs(60),
+        ..quick_options(known_hosts)
+    }
+}
+
+#[test]
+fn a_server_that_never_says_hello_times_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let source = write_generated_file(temp.path(), "a.jpg", 16);
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, short_timeouts(&temp.path().join("known_hosts")));
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_failed_with(&collected, job, "timed out waiting for the SSH handshake");
+}
+
+#[test]
+fn a_slow_upload_that_keeps_moving_is_not_cut() {
+    let temp = tempfile::tempdir().unwrap();
+    // Sixteen writes go out together and the last is acknowledged eleven seconds later, past
+    // both the idle timeout and the ten seconds the SFTP library allows a request by default.
+    let port = spawn_test_sftp_server(Arc::new(TestState {
+        write_delay: Duration::from_millis(700),
+        ..password_state(temp.path())
+    }));
+    let source = write_generated_file(temp.path(), "a.jpg", 512 * 1024);
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(
+        events,
+        QueueOptions {
+            max_attempts: 1,
+            idle_timeout: Duration::from_secs(3),
+            completion_timeout: Duration::from_secs(30),
+            ..quick_options(&store_trusting_server(port, temp.path()))
+        },
+    );
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
 }

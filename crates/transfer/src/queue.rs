@@ -11,13 +11,18 @@ use std::time::{Duration, Instant};
 use crate::fingerprint::SourceFingerprint;
 use crate::job::{JobId, UploadEvent, UploadJob};
 use crate::placement::{Placement, choose_placement};
+use crate::server_wait::{CANCEL_POLL_INTERVAL, ServerWait, Timeouts};
 use crate::transport::{Transport, connect_transport};
 use crate::{Result, TransferError};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 const COMPLETION_POLL_INTERVAL: Duration = Duration::from_millis(50);
+// No byte moved and no reply for this long means the link is gone; a Wi-Fi roam or a busy server
+// recovers well within it.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+// After the last byte the server may still be draining buffered data, scanning or moving the file.
+const COMPLETION_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone)]
 pub struct QueueOptions {
@@ -25,6 +30,10 @@ pub struct QueueOptions {
     pub max_attempts: u32,
     pub first_retry_delay: Duration,
     pub connect_timeout: Duration,
+    /// Longest wait without a byte moving or a reply. Never limits how long a whole upload takes.
+    pub idle_timeout: Duration,
+    /// Longest wait for the server to confirm a file after its last byte was sent.
+    pub completion_timeout: Duration,
     pub known_hosts_path: Option<PathBuf>,
 }
 
@@ -35,6 +44,8 @@ impl Default for QueueOptions {
             max_attempts: 5,
             first_retry_delay: Duration::from_secs(1),
             connect_timeout: Duration::from_secs(30),
+            idle_timeout: IDLE_TIMEOUT,
+            completion_timeout: COMPLETION_TIMEOUT,
             known_hosts_path: None,
         }
     }
@@ -452,7 +463,7 @@ fn upload_with_retries(
     file_name: &str,
     options: &QueueOptions,
     events: &Sender<UploadEvent>,
-    cancel_flag: &AtomicBool,
+    cancel_flag: &Arc<AtomicBool>,
 ) -> Result<Delivery> {
     let mut source =
         File::open(&job.local_path).map_err(|failure| TransferError::LocalFileUnreadable {
@@ -476,22 +487,20 @@ fn upload_with_retries(
         events: events.clone(),
         last_report: None,
     };
+    let attempt_input = AttemptInput {
+        job,
+        wanted_file_name: &wanted_file_name,
+        source_fingerprint: &source_fingerprint,
+        total_bytes,
+        cancel_flag,
+        options,
+    };
     let mut attempt: u32 = 1;
     loop {
         if cancel_flag.load(Ordering::Relaxed) {
             return Err(TransferError::Canceled);
         }
-        let attempt_input = AttemptInput {
-            job,
-            wanted_file_name: &wanted_file_name,
-            source_fingerprint: &source_fingerprint,
-            total_bytes,
-            cancel_flag,
-            options,
-        };
         match attempt_upload(&attempt_input, &mut source, &mut progress) {
-            Ok(delivery) => return Ok(delivery),
-            Err(TransferError::Canceled) => return Err(TransferError::Canceled),
             Err(failure) if failure.is_retryable() && attempt < options.max_attempts => {
                 let delay = retry_delay(options.first_retry_delay, attempt);
                 let _ = events.send(UploadEvent::Retrying {
@@ -503,7 +512,7 @@ fn upload_with_retries(
                 wait_while_cancelable(delay, cancel_flag)?;
                 attempt += 1;
             }
-            Err(failure) => return Err(failure),
+            delivery => return delivery,
         }
     }
 }
@@ -513,8 +522,23 @@ struct AttemptInput<'a> {
     wanted_file_name: &'a str,
     source_fingerprint: &'a SourceFingerprint,
     total_bytes: u64,
-    cancel_flag: &'a AtomicBool,
+    cancel_flag: &'a Arc<AtomicBool>,
     options: &'a QueueOptions,
+}
+
+impl AttemptInput<'_> {
+    fn server_wait(&self) -> ServerWait {
+        let timeouts = Timeouts {
+            connect: self.options.connect_timeout,
+            idle: self.options.idle_timeout,
+            completion: self.options.completion_timeout,
+        };
+        ServerWait::new(
+            &self.job.destination.host,
+            timeouts,
+            self.cancel_flag.clone(),
+        )
+    }
 }
 
 fn attempt_upload(
@@ -525,7 +549,7 @@ fn attempt_upload(
     let destination = &input.job.destination;
     let mut transport = connect_transport(
         destination,
-        input.options.connect_timeout,
+        input.server_wait(),
         input.options.known_hosts_path.as_deref(),
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;

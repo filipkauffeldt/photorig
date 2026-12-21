@@ -10,6 +10,7 @@ mod job;
 mod placement;
 mod preset;
 mod queue;
+mod server_wait;
 mod sftp;
 mod transport;
 

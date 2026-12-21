@@ -1,40 +1,51 @@
 use std::fs::File;
-use std::io::{Read as _, Write as _};
-use std::net::ToSocketAddrs as _;
+use std::io::Read as _;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
-use suppaftp::rustls::client::danger::{
+use suppaftp::tokio::{
+    AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, ImplAsyncFtpStream, TokioTlsStream,
+};
+use suppaftp::tokio_rustls::TlsConnector;
+use suppaftp::tokio_rustls::rustls;
+use suppaftp::tokio_rustls::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
 };
-use suppaftp::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use suppaftp::rustls::{ClientConfig, DigitallySignedStruct, Error as TlsError, SignatureScheme};
+use suppaftp::tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use suppaftp::tokio_rustls::rustls::{
+    ClientConfig, DigitallySignedStruct, Error as TlsError, SignatureScheme,
+};
 use suppaftp::types::FileType;
-use suppaftp::{FtpError, FtpStream, Mode, RustlsFtpStream, Status};
+use suppaftp::{FtpError, Mode, Status};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
 
 use crate::identity::identity_of_certificate;
 use crate::keychain;
+use crate::server_wait::ServerWait;
 use crate::transport::Transport;
 use crate::{Credential, Protocol, ResolvedDestination, Result, ServerIdentity, TransferError};
 
 const SSH_BANNER_PREFIX: &[u8] = b"SSH-";
 const CHUNK_SIZE: usize = 64 * 1024;
-const ACTIVE_MODE_ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
+const DIRECTORY: &str = "the remote directory";
 
 pub(crate) struct FtpTransport {
+    server_wait: ServerWait,
     host: String,
     connection: FtpConnection,
 }
 
 enum FtpConnection {
-    Plain(FtpStream),
-    Secure(RustlsFtpStream),
+    Plain(AsyncFtpStream),
+    Secure(AsyncRustlsFtpStream),
 }
 
-static WEBPKI_ROOTS: LazyLock<Arc<suppaftp::rustls::RootCertStore>> = LazyLock::new(|| {
-    let mut roots = suppaftp::rustls::RootCertStore::empty();
+static WEBPKI_ROOTS: LazyLock<Arc<rustls::RootCertStore>> = LazyLock::new(|| {
+    let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     Arc::new(roots)
 });
@@ -55,22 +66,19 @@ pub fn ftps_server_identity(
             protocol: protocol_name(destination.protocol),
         });
     }
-    let socket_address = resolve_socket_address(destination)?;
+    let server_wait = ServerWait::not_cancelable(&destination.host, connect_timeout);
     let presented_certificate = Arc::new(std::sync::Mutex::new(None));
-    let mut stream =
-        RustlsFtpStream::connect_timeout(socket_address, connect_timeout).map_err(|failure| {
-            greeting_failure(failure, destination, socket_address, connect_timeout)
-        })?;
-    if !destination.passive_mode {
-        stream = stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT);
-    }
-    let connector = suppaftp::RustlsConnector::from(custom_verifier_client_config(Arc::new(
+    let stream = greeted_stream::<suppaftp::tokio::AsyncRustlsStream>(destination, &server_wait)?;
+    let connector = tls_connector(custom_verifier_client_config(Arc::new(
         RecordingCertificateVerifier {
             presented_certificate: presented_certificate.clone(),
         },
     ))?);
-    stream
-        .into_secure(connector, &destination.host)
+    server_wait
+        .reply(
+            "the TLS handshake",
+            stream.into_secure(connector, &destination.host),
+        )?
         .map_err(|failure| map_ftp_error(failure, &destination.host))?;
     let certificate = match presented_certificate.lock() {
         Ok(certificate) => certificate.clone(),
@@ -90,7 +98,7 @@ struct TrustCheckingVerifier {
 
 impl TrustCheckingVerifier {
     fn against_the_web_roots() -> Result<Self> {
-        let inner = suppaftp::rustls::client::WebPkiServerVerifier::builder_with_provider(
+        let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
             WEBPKI_ROOTS.clone(),
             ring_provider(),
         )
@@ -298,12 +306,12 @@ fn custom_verifier_client_config(
     Ok(Arc::new(config))
 }
 
-fn ring_provider() -> Arc<suppaftp::rustls::crypto::CryptoProvider> {
-    suppaftp::rustls::crypto::ring::default_provider().into()
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::ring::default_provider().into()
 }
 
-fn ring_signature_algorithms() -> suppaftp::rustls::crypto::WebPkiSupportedAlgorithms {
-    suppaftp::rustls::crypto::ring::default_provider().signature_verification_algorithms
+fn ring_signature_algorithms() -> rustls::crypto::WebPkiSupportedAlgorithms {
+    rustls::crypto::ring::default_provider().signature_verification_algorithms
 }
 
 fn verify_tls12_signature_with_ring(
@@ -311,7 +319,7 @@ fn verify_tls12_signature_with_ring(
     certificate: &CertificateDer<'_>,
     signature: &DigitallySignedStruct,
 ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
-    suppaftp::rustls::crypto::verify_tls12_signature(
+    rustls::crypto::verify_tls12_signature(
         message,
         certificate,
         signature,
@@ -324,7 +332,7 @@ fn verify_tls13_signature_with_ring(
     certificate: &CertificateDer<'_>,
     signature: &DigitallySignedStruct,
 ) -> std::result::Result<HandshakeSignatureValid, TlsError> {
-    suppaftp::rustls::crypto::verify_tls13_signature(
+    rustls::crypto::verify_tls13_signature(
         message,
         certificate,
         signature,
@@ -360,31 +368,49 @@ fn secure_failure(
     }
 }
 
-fn greeting_failure(
-    failure: FtpError,
+fn greeted_stream<T: TokioTlsStream + Send>(
     destination: &ResolvedDestination,
-    socket_address: std::net::SocketAddr,
-    connect_timeout: Duration,
-) -> TransferError {
-    match failure {
-        FtpError::BadResponse if greets_with_ssh(socket_address, connect_timeout) => {
-            TransferError::PortSpeaksSsh {
-                port: destination.port,
-            }
+    server_wait: &ServerWait,
+) -> Result<ImplAsyncFtpStream<T>> {
+    let socket_address = resolve_socket_address(destination, server_wait)?;
+    let socket = server_wait.connection(TcpStream::connect(socket_address))?;
+    let greeted = server_wait.reply(
+        "the greeting",
+        ImplAsyncFtpStream::<T>::connect_with_stream(socket),
+    )?;
+    let stream = match greeted {
+        Ok(stream) => stream,
+        Err(failure) => {
+            let speaks_ssh = matches!(failure, FtpError::BadResponse)
+                && greets_with_ssh(socket_address, server_wait)?;
+            return Err(match speaks_ssh {
+                true => TransferError::PortSpeaksSsh {
+                    port: destination.port,
+                },
+                false => map_ftp_error(failure, &destination.host),
+            });
         }
-        other => map_ftp_error(other, &destination.host),
-    }
+    };
+    Ok(with_data_mode(
+        stream,
+        destination.passive_mode,
+        socket_address,
+        server_wait.idle_limit(),
+    ))
 }
 
-fn greets_with_ssh(socket_address: std::net::SocketAddr, connect_timeout: Duration) -> bool {
-    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&socket_address, connect_timeout)
-    else {
-        return false;
-    };
-    let mut greeting = [0u8; SSH_BANNER_PREFIX.len()];
-    stream.set_read_timeout(Some(connect_timeout)).is_ok()
-        && stream.read_exact(&mut greeting).is_ok()
-        && is_ssh_banner(&greeting)
+fn greets_with_ssh(socket_address: SocketAddr, server_wait: &ServerWait) -> Result<bool> {
+    let greeting = server_wait.reply("the greeting", async {
+        let mut greeting = [0u8; SSH_BANNER_PREFIX.len()];
+        let mut stream = TcpStream::connect(socket_address).await?;
+        stream.read_exact(&mut greeting).await?;
+        std::io::Result::Ok(greeting)
+    })?;
+    Ok(matches!(greeting, Ok(greeting) if is_ssh_banner(&greeting)))
+}
+
+fn tls_connector(config: Arc<ClientConfig>) -> AsyncRustlsConnector {
+    AsyncRustlsConnector::from(TlsConnector::from(config))
 }
 
 fn is_ssh_banner(greeting: &[u8]) -> bool {
@@ -399,12 +425,15 @@ fn protocol_name(protocol: Protocol) -> &'static str {
     }
 }
 
-fn resolve_socket_address(destination: &ResolvedDestination) -> Result<std::net::SocketAddr> {
-    (destination.host.as_str(), destination.port)
-        .to_socket_addrs()
-        .map_err(|_| TransferError::HostUnreachable {
-            host: destination.host.clone(),
-        })?
+fn resolve_socket_address(
+    destination: &ResolvedDestination,
+    server_wait: &ServerWait,
+) -> Result<SocketAddr> {
+    server_wait
+        .connection(tokio::net::lookup_host((
+            destination.host.as_str(),
+            destination.port,
+        )))?
         .next()
         .ok_or(TransferError::HostUnreachable {
             host: destination.host.clone(),
@@ -425,66 +454,66 @@ fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 impl FtpConnection {
-    fn login(&mut self, username: &str, password: &str) -> suppaftp::FtpResult<()> {
+    async fn login(&mut self, username: &str, password: &str) -> suppaftp::FtpResult<()> {
         match self {
-            Self::Plain(stream) => stream.login(username, password),
-            Self::Secure(stream) => stream.login(username, password),
+            Self::Plain(stream) => stream.login(username, password).await,
+            Self::Secure(stream) => stream.login(username, password).await,
         }
     }
 
-    fn set_binary_transfer_type(&mut self) -> suppaftp::FtpResult<()> {
+    async fn set_binary_transfer_type(&mut self) -> suppaftp::FtpResult<()> {
         match self {
-            Self::Plain(stream) => stream.transfer_type(FileType::Binary),
-            Self::Secure(stream) => stream.transfer_type(FileType::Binary),
+            Self::Plain(stream) => stream.transfer_type(FileType::Binary).await,
+            Self::Secure(stream) => stream.transfer_type(FileType::Binary).await,
         }
     }
 
-    fn cwd(&mut self, path: &str) -> suppaftp::FtpResult<()> {
+    async fn cwd(&mut self, path: &str) -> suppaftp::FtpResult<()> {
         match self {
-            Self::Plain(stream) => stream.cwd(path),
-            Self::Secure(stream) => stream.cwd(path),
+            Self::Plain(stream) => stream.cwd(path).await,
+            Self::Secure(stream) => stream.cwd(path).await,
         }
     }
 
-    fn pwd(&mut self) -> suppaftp::FtpResult<String> {
+    async fn pwd(&mut self) -> suppaftp::FtpResult<String> {
         match self {
-            Self::Plain(stream) => stream.pwd(),
-            Self::Secure(stream) => stream.pwd(),
+            Self::Plain(stream) => stream.pwd().await,
+            Self::Secure(stream) => stream.pwd().await,
         }
     }
 
-    fn mkdir(&mut self, path: &str) -> suppaftp::FtpResult<()> {
+    async fn mkdir(&mut self, path: &str) -> suppaftp::FtpResult<()> {
         match self {
-            Self::Plain(stream) => stream.mkdir(path),
-            Self::Secure(stream) => stream.mkdir(path),
+            Self::Plain(stream) => stream.mkdir(path).await,
+            Self::Secure(stream) => stream.mkdir(path).await,
         }
     }
 
-    fn list(&mut self, directory: Option<&str>) -> suppaftp::FtpResult<Vec<String>> {
+    async fn list(&mut self, directory: Option<&str>) -> suppaftp::FtpResult<Vec<String>> {
         match self {
-            Self::Plain(stream) => stream.list(directory),
-            Self::Secure(stream) => stream.list(directory),
+            Self::Plain(stream) => stream.list(directory).await,
+            Self::Secure(stream) => stream.list(directory).await,
         }
     }
 
-    fn size(&mut self, path: &str) -> suppaftp::FtpResult<usize> {
+    async fn size(&mut self, path: &str) -> suppaftp::FtpResult<usize> {
         match self {
-            Self::Plain(stream) => stream.size(path),
-            Self::Secure(stream) => stream.size(path),
+            Self::Plain(stream) => stream.size(path).await,
+            Self::Secure(stream) => stream.size(path).await,
         }
     }
 
-    fn rename(&mut self, from: &str, to: &str) -> suppaftp::FtpResult<()> {
+    async fn rename(&mut self, from: &str, to: &str) -> suppaftp::FtpResult<()> {
         match self {
-            Self::Plain(stream) => stream.rename(from, to),
-            Self::Secure(stream) => stream.rename(from, to),
+            Self::Plain(stream) => stream.rename(from, to).await,
+            Self::Secure(stream) => stream.rename(from, to).await,
         }
     }
 
-    fn remove(&mut self, path: &str) -> suppaftp::FtpResult<()> {
+    async fn remove(&mut self, path: &str) -> suppaftp::FtpResult<()> {
         match self {
-            Self::Plain(stream) => stream.rm(path),
-            Self::Secure(stream) => stream.rm(path),
+            Self::Plain(stream) => stream.rm(path).await,
+            Self::Secure(stream) => stream.rm(path).await,
         }
     }
 }
@@ -492,40 +521,31 @@ impl FtpConnection {
 impl FtpTransport {
     pub(crate) fn connect(
         destination: &ResolvedDestination,
-        connect_timeout: Duration,
+        server_wait: ServerWait,
     ) -> Result<Self> {
-        let socket_address = resolve_socket_address(destination)?;
         let mut connection = match destination.protocol {
             Protocol::Ftps => {
-                let mut stream = RustlsFtpStream::connect_timeout(socket_address, connect_timeout)
-                    .map_err(|failure| {
-                        greeting_failure(failure, destination, socket_address, connect_timeout)
-                    })?;
-                stream = with_data_mode(stream, destination.passive_mode, socket_address);
+                let stream = greeted_stream(destination, &server_wait)?;
                 let (connector, pin_outcome, rejected_by_the_web_roots) =
                     match &destination.pinned_certificate {
                         Some(fingerprint) => {
                             let verifier = PinnedCertificateVerifier::pinned(fingerprint)?;
                             let pin_outcome = verifier.pin.clone();
                             let config = custom_verifier_client_config(Arc::new(verifier))?;
-                            (
-                                suppaftp::RustlsConnector::from(config),
-                                Some(pin_outcome),
-                                None,
-                            )
+                            (tls_connector(config), Some(pin_outcome), None)
                         }
                         None => {
                             let verifier = TrustCheckingVerifier::against_the_web_roots()?;
                             let rejected = verifier.rejected.clone();
                             let config = custom_verifier_client_config(Arc::new(verifier))?;
-                            (
-                                suppaftp::RustlsConnector::from(config),
-                                None,
-                                Some(rejected),
-                            )
+                            (tls_connector(config), None, Some(rejected))
                         }
                     };
-                match stream.into_secure(connector, &destination.host) {
+                let secured = server_wait.reply(
+                    "the TLS handshake",
+                    stream.into_secure(connector, &destination.host),
+                )?;
+                match secured {
                     Ok(secure_stream) => FtpConnection::Secure(secure_stream),
                     Err(failure) => {
                         return Err(secure_failure(
@@ -537,15 +557,7 @@ impl FtpTransport {
                     }
                 }
             }
-            Protocol::Ftp => {
-                let stream = FtpStream::connect_timeout(socket_address, connect_timeout).map_err(
-                    |failure| {
-                        greeting_failure(failure, destination, socket_address, connect_timeout)
-                    },
-                )?;
-                let stream = with_data_mode(stream, destination.passive_mode, socket_address);
-                FtpConnection::Plain(stream)
-            }
+            Protocol::Ftp => FtpConnection::Plain(greeted_stream(destination, &server_wait)?),
             _ => unreachable!("connect_transport routes SFTP to the SFTP transport"),
         };
         let password = match &destination.credential {
@@ -557,7 +569,10 @@ impl FtpTransport {
                 });
             }
         };
-        match connection.login(&destination.username, &password) {
+        match server_wait.reply(
+            "the login",
+            connection.login(&destination.username, &password),
+        )? {
             Ok(()) => {}
             Err(FtpError::UnexpectedResponse(response))
                 if response.status == Status::NotLoggedIn =>
@@ -569,10 +584,11 @@ impl FtpTransport {
             }
             Err(failure) => return Err(map_ftp_error(failure, &destination.host)),
         }
-        connection
-            .set_binary_transfer_type()
+        server_wait
+            .reply("the transfer type", connection.set_binary_transfer_type())?
             .map_err(|failure| map_ftp_error(failure, &destination.host))?;
         Ok(Self {
+            server_wait,
             host: destination.host.clone(),
             connection,
         })
@@ -585,20 +601,21 @@ impl Transport for FtpTransport {
             return Ok(());
         }
         let login_directory = self
-            .connection
-            .pwd()
+            .server_wait
+            .reply(DIRECTORY, self.connection.pwd())?
             .map_err(|failure| map_ftp_error(failure, &self.host))?;
         let absolute = absolute_remote_directory(&login_directory, remote_directory);
-        let created = self.create_each_missing_segment(&absolute);
-        let returned = self
-            .connection
-            .cwd(&login_directory)
-            .map_err(|failure| map_ftp_error(failure, &self.host));
-        created.and(returned)
+        self.create_each_missing_segment(&absolute)?;
+        self.server_wait
+            .reply(DIRECTORY, self.connection.cwd(&login_directory))?
+            .map_err(|failure| map_ftp_error(failure, &self.host))
     }
 
     fn remote_file_size(&mut self, remote_path: &str) -> Result<Option<u64>> {
-        match self.connection.size(remote_path) {
+        match self
+            .server_wait
+            .reply("the file size", self.connection.size(remote_path))?
+        {
             Ok(size) => Ok(Some(size as u64)),
             Err(FtpError::UnexpectedResponse(response))
                 if response.status == Status::FileUnavailable =>
@@ -616,37 +633,57 @@ impl Transport for FtpTransport {
         offset: u64,
         on_chunk: &mut dyn FnMut(u64) -> Result<()>,
     ) -> Result<()> {
+        let (server_wait, host) = (&self.server_wait, &self.host);
         match &mut self.connection {
-            FtpConnection::Plain(stream) => {
-                write_chunks(stream, source, remote_path, &self.host, offset, on_chunk)
-            }
-            FtpConnection::Secure(stream) => {
-                write_chunks(stream, source, remote_path, &self.host, offset, on_chunk)
-            }
+            FtpConnection::Plain(stream) => write_chunks(
+                stream,
+                server_wait,
+                source,
+                remote_path,
+                host,
+                offset,
+                on_chunk,
+            ),
+            FtpConnection::Secure(stream) => write_chunks(
+                stream,
+                server_wait,
+                source,
+                remote_path,
+                host,
+                offset,
+                on_chunk,
+            ),
         }
     }
 
     fn remove_file(&mut self, remote_path: &str) -> Result<()> {
-        self.connection
-            .remove(remote_path)
+        self.server_wait
+            .reply("the removal", self.connection.remove(remote_path))?
             .map_err(|failure| map_ftp_error(failure, &self.host))
     }
 
     fn rename_file(&mut self, from: &str, to: &str) -> Result<()> {
-        match self.connection.rename(from, to) {
-            Ok(()) => Ok(()),
-            Err(failure) => Err(TransferError::RemoteRenameFailed {
-                from: from.into(),
-                to: to.into(),
-                message: map_ftp_error(failure, &self.host).to_string(),
-            }),
+        let Err(failure) = self
+            .server_wait
+            .reply("the rename", self.connection.rename(from, to))?
+        else {
+            return Ok(());
+        };
+        let failure = map_ftp_error(failure, &self.host);
+        if failure.is_retryable() {
+            return Err(failure);
         }
+        Err(TransferError::RemoteRenameFailed {
+            from: from.into(),
+            to: to.into(),
+            message: failure.to_string(),
+        })
     }
 
     fn verify_data_channel(&mut self, remote_directory: &str) -> Result<()> {
         let directory = (!remote_directory.is_empty()).then_some(remote_directory);
-        self.connection
-            .list(directory)
+        self.server_wait
+            .reply("the directory listing", self.connection.list(directory))?
             .map(drop)
             .map_err(|failure| map_ftp_error(failure, &self.host))
     }
@@ -661,21 +698,32 @@ impl FtpTransport {
         {
             walked.push('/');
             walked.push_str(segment);
-            if self.connection.cwd(&walked).is_ok() {
+            if self.enter_directory(&walked)? {
                 continue;
             }
-            match self.connection.mkdir(&walked) {
+            match self
+                .server_wait
+                .reply(DIRECTORY, self.connection.mkdir(&walked))?
+            {
                 Ok(()) => {}
-                Err(_) if self.connection.cwd(&walked).is_ok() => {}
                 Err(failure) => {
-                    return Err(TransferError::RemoteDirectoryUncreatable {
-                        path: walked,
-                        message: map_ftp_error(failure, &self.host).to_string(),
-                    });
+                    if !self.enter_directory(&walked)? {
+                        return Err(TransferError::RemoteDirectoryUncreatable {
+                            path: walked,
+                            message: map_ftp_error(failure, &self.host).to_string(),
+                        });
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    fn enter_directory(&mut self, path: &str) -> Result<bool> {
+        let entered = self
+            .server_wait
+            .reply(DIRECTORY, self.connection.cwd(path))?;
+        Ok(entered.is_ok())
     }
 }
 
@@ -690,13 +738,14 @@ fn absolute_remote_directory(login_directory: &str, remote_directory: &str) -> S
     }
 }
 
-fn with_data_mode<S: suppaftp::TlsStream>(
-    mut stream: suppaftp::ImplFtpStream<S>,
+fn with_data_mode<T: TokioTlsStream + Send>(
+    mut stream: ImplAsyncFtpStream<T>,
     passive_mode: bool,
-    socket_address: std::net::SocketAddr,
-) -> suppaftp::ImplFtpStream<S> {
+    socket_address: SocketAddr,
+    accept_timeout: Duration,
+) -> ImplAsyncFtpStream<T> {
     match (passive_mode, socket_address.is_ipv6()) {
-        (false, _) => stream.active_mode(ACTIVE_MODE_ACCEPT_TIMEOUT),
+        (false, _) => stream.active_mode(accept_timeout),
         (true, true) => {
             stream.set_mode(Mode::ExtendedPassive);
             stream
@@ -705,39 +754,44 @@ fn with_data_mode<S: suppaftp::TlsStream>(
     }
 }
 
-fn write_chunks(
-    stream: &mut suppaftp::ImplFtpStream<impl suppaftp::TlsStream>,
+fn write_chunks<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    server_wait: &ServerWait,
     source: &mut File,
     remote_path: &str,
     host: &str,
     offset: u64,
     on_chunk: &mut dyn FnMut(u64) -> Result<()>,
 ) -> Result<()> {
+    const STARTING: &str = "the upload to start";
     if offset > 0 {
-        stream
-            .resume_transfer(offset as usize)
+        server_wait
+            .reply(STARTING, stream.resume_transfer(offset as usize))?
             .map_err(|failure| map_ftp_error(failure, host))?;
     }
-    let mut upload = stream
-        .put_with_stream(remote_path)
+    let mut upload = server_wait
+        .reply(STARTING, stream.put_with_stream(remote_path))?
         .map_err(|failure| map_ftp_error(failure, host))?;
-    let mut buffer = [0u8; CHUNK_SIZE];
+    let mut buffer = vec![0u8; CHUNK_SIZE];
     let mut bytes_sent = offset;
     loop {
         let read_bytes = source.read(&mut buffer)?;
         if read_bytes == 0 {
             break;
         }
-        upload
-            .write_all(&buffer[..read_bytes])
-            .map_err(|_| TransferError::ConnectionDropped { host: host.into() })?;
-        bytes_sent += read_bytes as u64;
-        on_chunk(bytes_sent)?;
+        let mut unsent = &buffer[..read_bytes];
+        while !unsent.is_empty() {
+            let written = server_wait
+                .reply("the upload to continue", upload.write(unsent))?
+                .map_err(|_| TransferError::ConnectionDropped { host: host.into() })?;
+            unsent = &unsent[written..];
+            bytes_sent += written as u64;
+            on_chunk(bytes_sent)?;
+        }
     }
-    upload
-        .finish()
-        .map_err(|failure| map_ftp_error(failure, host))?;
-    Ok(())
+    server_wait
+        .confirmation("the upload to be confirmed", upload.finish())?
+        .map_err(|failure| map_ftp_error(failure, host))
 }
 
 fn map_ftp_error(failure: FtpError, host: &str) -> TransferError {

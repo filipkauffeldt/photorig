@@ -1,24 +1,28 @@
 use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use russh::keys::PrivateKeyWithHashAlg;
 use russh::keys::ssh_key::PublicKey;
-use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::{Config as SftpConfig, SftpSession};
 use russh_sftp::protocol::{OpenFlags, StatusCode};
 use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
 
 use crate::keychain;
+use crate::server_wait::ServerWait;
 use crate::transport::Transport;
 use crate::{Credential, ResolvedDestination, Result, TransferError, known_hosts};
 
 const CHUNK_SIZE: usize = 64 * 1024;
-
-static SFTP_RUNTIME: LazyLock<tokio::runtime::Runtime> =
-    LazyLock::new(|| tokio::runtime::Runtime::new().expect("the SFTP runtime starts"));
+// `ServerWait` times every request. The library's own limit counts from when a request is queued
+// behind others, so it would cut a slow upload that is still moving.
+const LIBRARY_REQUEST_TIMEOUT_SECONDS: u64 = u32::MAX as u64;
+// Saying goodbye only queues a message, which blocks only when the connection is already stuck.
+const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 
 enum HostKeyCheck {
     Pending,
@@ -72,6 +76,7 @@ fn lock_verdict(outcome: &Arc<StdMutex<HostKeyCheck>>) -> std::sync::MutexGuard<
 }
 
 pub(crate) struct SftpTransport {
+    server_wait: ServerWait,
     host: String,
     session: russh::client::Handle<HostKeyCheckingHandler>,
     sftp: SftpSession,
@@ -80,12 +85,10 @@ pub(crate) struct SftpTransport {
 impl SftpTransport {
     pub(crate) fn connect(
         destination: &ResolvedDestination,
-        connect_timeout: Duration,
+        server_wait: ServerWait,
         known_hosts_store: Option<&Path>,
     ) -> Result<Self> {
         let host = destination.host.clone();
-        let username = destination.username.clone();
-        let credential = destination.credential.clone();
         let port = destination.port;
         let store = known_hosts_store
             .map(Path::to_path_buf)
@@ -97,40 +100,53 @@ impl SftpTransport {
             remembered,
             outcome: outcome.clone(),
         };
-        SFTP_RUNTIME.block_on(async move {
-            let mut session = tokio::time::timeout(
-                connect_timeout,
-                russh::client::connect(
+        let stream = server_wait.connection(TcpStream::connect((host.as_str(), port)))?;
+        let mut session = server_wait
+            .reply(
+                "the SSH handshake",
+                russh::client::connect_stream(
                     Arc::new(russh::client::Config::default()),
-                    (host.as_str(), port),
+                    stream,
                     handler,
                 ),
-            )
-            .await
-            .map_err(|_| TransferError::HostUnreachable { host: host.clone() })?
+            )?
             .map_err(|_| host_key_failure(&outcome, &host))?;
-            if !matches!(&*lock_verdict(&outcome), HostKeyCheck::Matched) {
-                return Err(host_key_failure(&outcome, &host));
-            }
-            authenticate(&mut session, &username, &credential, &host).await?;
-            let channel = session
-                .channel_open_session()
-                .await
-                .map_err(|_| TransferError::ConnectionDropped { host: host.clone() })?;
-            channel
-                .request_subsystem(true, "sftp")
-                .await
-                .map_err(|_| TransferError::ConnectionDropped { host: host.clone() })?;
-            let sftp = SftpSession::new(channel.into_stream())
-                .await
-                .map_err(|failure| map_sftp_error(failure, &host))?;
-            Ok(Self {
-                host,
-                session,
-                sftp,
-            })
+        if !matches!(&*lock_verdict(&outcome), HostKeyCheck::Matched) {
+            return Err(host_key_failure(&outcome, &host));
+        }
+        authenticate(&mut session, destination, &server_wait)?;
+        let sftp = start_sftp_subsystem(&session, &server_wait, &host)?;
+        Ok(Self {
+            server_wait,
+            host,
+            session,
+            sftp,
         })
     }
+}
+
+fn start_sftp_subsystem(
+    session: &russh::client::Handle<HostKeyCheckingHandler>,
+    server_wait: &ServerWait,
+    host: &str,
+) -> Result<SftpSession> {
+    const AWAITED: &str = "the SFTP subsystem";
+    let dropped = || TransferError::ConnectionDropped { host: host.into() };
+    let channel = server_wait
+        .reply(AWAITED, session.channel_open_session())?
+        .map_err(|_| dropped())?;
+    server_wait
+        .reply(AWAITED, channel.request_subsystem(true, "sftp"))?
+        .map_err(|_| dropped())?;
+    let config = SftpConfig {
+        request_timeout_secs: LIBRARY_REQUEST_TIMEOUT_SECONDS,
+        ..SftpConfig::default()
+    };
+    server_wait
+        .reply(AWAITED, async {
+            SftpSession::new_with_config(channel.into_stream(), config).await
+        })?
+        .map_err(|failure| map_sftp_error(failure, host))
 }
 
 fn host_key_failure(outcome: &Arc<StdMutex<HostKeyCheck>>, host: &str) -> TransferError {
@@ -155,23 +171,21 @@ fn host_key_failure(outcome: &Arc<StdMutex<HostKeyCheck>>, host: &str) -> Transf
     }
 }
 
-async fn authenticate(
+fn authenticate(
     session: &mut russh::client::Handle<HostKeyCheckingHandler>,
-    username: &str,
-    credential: &Credential,
-    host: &str,
+    destination: &ResolvedDestination,
+    server_wait: &ServerWait,
 ) -> Result<()> {
-    let authentication = match credential {
-        Credential::Password(password) => {
-            session
-                .authenticate_password(username.to_owned(), password.clone())
-                .await
-        }
+    const AWAITED: &str = "the authentication";
+    let username = destination.username.clone();
+    let authentication = match &destination.credential {
+        Credential::Password(password) => server_wait.reply(
+            AWAITED,
+            session.authenticate_password(username, password.clone()),
+        )?,
         Credential::Keychain { account } => {
             let password = keychain::password(account)?;
-            session
-                .authenticate_password(username.to_owned(), password)
-                .await
+            server_wait.reply(AWAITED, session.authenticate_password(username, password))?
         }
         Credential::KeyFile { path } => {
             let private_key = russh::keys::load_secret_key(path, None).map_err(|failure| {
@@ -181,72 +195,67 @@ async fn authenticate(
                 }
             })?;
             let key = PrivateKeyWithHashAlg::new(Arc::new(private_key), None);
-            session
-                .authenticate_publickey(username.to_owned(), key)
-                .await
+            server_wait.reply(AWAITED, session.authenticate_publickey(username, key))?
         }
     };
     match authentication {
         Ok(authenticated) if authenticated.success() => Ok(()),
         Ok(_) => Err(TransferError::LoginRefused {
-            username: username.into(),
-            host: host.into(),
+            username: destination.username.clone(),
+            host: destination.host.clone(),
         }),
-        Err(_) => Err(TransferError::ConnectionDropped { host: host.into() }),
+        Err(_) => Err(TransferError::ConnectionDropped {
+            host: destination.host.clone(),
+        }),
     }
 }
 
 impl Transport for SftpTransport {
     fn ensure_remote_directory(&mut self, remote_directory: &str) -> Result<()> {
-        if remote_directory.is_empty() {
-            return Ok(());
-        }
-        let host = self.host.clone();
-        let sftp = &self.sftp;
+        const AWAITED: &str = "the remote directory";
         let absolute = remote_directory.starts_with('/');
-        let segments: Vec<&str> = remote_directory
+        let mut walked = String::new();
+        for segment in remote_directory
             .split('/')
             .filter(|segment| !segment.is_empty())
-            .collect();
-        SFTP_RUNTIME.block_on(async {
-            let mut walked = String::new();
-            for segment in segments {
-                if walked.is_empty() {
-                    walked = if absolute {
-                        format!("/{segment}")
-                    } else {
-                        segment.into()
-                    };
+        {
+            if walked.is_empty() {
+                walked = if absolute {
+                    format!("/{segment}")
                 } else {
-                    walked = format!("{walked}/{segment}");
-                }
-                if let Err(failure) = sftp.create_dir(&walked).await {
-                    let exists = sftp
-                        .try_exists(&walked)
-                        .await
-                        .map_err(|lookup_failure| map_sftp_error(lookup_failure, &host))?;
-                    if !exists {
-                        return Err(TransferError::RemoteDirectoryUncreatable {
-                            path: walked,
-                            message: map_sftp_error(failure, &host).to_string(),
-                        });
-                    }
+                    segment.into()
+                };
+            } else {
+                walked = format!("{walked}/{segment}");
+            }
+            let created = self
+                .server_wait
+                .reply(AWAITED, self.sftp.create_dir(&walked))?;
+            if let Err(failure) = created {
+                let exists = self
+                    .server_wait
+                    .reply(AWAITED, self.sftp.try_exists(&walked))?
+                    .map_err(|lookup_failure| map_sftp_error(lookup_failure, &self.host))?;
+                if !exists {
+                    return Err(TransferError::RemoteDirectoryUncreatable {
+                        path: walked,
+                        message: map_sftp_error(failure, &self.host).to_string(),
+                    });
                 }
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 
     fn remote_file_size(&mut self, remote_path: &str) -> Result<Option<u64>> {
-        let host = self.host.clone();
-        let sftp = &self.sftp;
-        SFTP_RUNTIME.block_on(async {
-            match sftp.metadata(remote_path).await {
-                Ok(metadata) => Ok(Some(metadata.size.unwrap_or(0))),
-                Err(failure) if is_no_such_file(&failure) => Ok(None),
-                Err(failure) => Err(map_sftp_error(failure, &host)),
-            }
-        })
+        match self
+            .server_wait
+            .reply("the file size", self.sftp.metadata(remote_path))?
+        {
+            Ok(metadata) => Ok(Some(metadata.size.unwrap_or(0))),
+            Err(failure) if is_no_such_file(&failure) => Ok(None),
+            Err(failure) => Err(map_sftp_error(failure, &self.host)),
+        }
     }
 
     fn upload_file(
@@ -256,68 +265,60 @@ impl Transport for SftpTransport {
         offset: u64,
         on_chunk: &mut dyn FnMut(u64) -> Result<()>,
     ) -> Result<()> {
-        let host = self.host.clone();
-        let sftp = &self.sftp;
+        const AWAITED: &str = "the upload to continue";
+        let dropped = || TransferError::ConnectionDropped {
+            host: self.host.clone(),
+        };
         let flags = if offset == 0 {
             OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE
         } else {
             OpenFlags::CREATE | OpenFlags::WRITE
         };
-        SFTP_RUNTIME.block_on(async {
-            let mut remote_file = sftp
-                .open_with_flags(remote_path, flags)
-                .await
-                .map_err(|failure| map_sftp_error(failure, &host))?;
-            if offset > 0 {
-                remote_file
-                    .seek(std::io::SeekFrom::Start(offset))
-                    .await
-                    .map_err(|_| TransferError::ConnectionDropped { host: host.clone() })?;
+        let mut remote_file = self
+            .server_wait
+            .reply(
+                "the upload to start",
+                self.sftp.open_with_flags(remote_path, flags),
+            )?
+            .map_err(|failure| map_sftp_error(failure, &self.host))?;
+        if offset > 0 {
+            self.server_wait
+                .reply(AWAITED, remote_file.seek(std::io::SeekFrom::Start(offset)))?
+                .map_err(|_| dropped())?;
+        }
+        let mut buffer = vec![0u8; CHUNK_SIZE];
+        let mut bytes_sent = offset;
+        loop {
+            let read_bytes = source.read(&mut buffer)?;
+            if read_bytes == 0 {
+                break;
             }
-            let mut buffer = vec![0u8; CHUNK_SIZE];
-            let mut bytes_sent = offset;
-            loop {
-                let read_bytes = source.read(&mut buffer)?;
-                if read_bytes == 0 {
-                    break;
-                }
-                remote_file
-                    .write_all(&buffer[..read_bytes])
-                    .await
-                    .map_err(|_| TransferError::ConnectionDropped { host: host.clone() })?;
-                bytes_sent += read_bytes as u64;
+            let mut unsent = &buffer[..read_bytes];
+            while !unsent.is_empty() {
+                let written = self
+                    .server_wait
+                    .reply(AWAITED, remote_file.write(unsent))?
+                    .map_err(|_| dropped())?;
+                unsent = &unsent[written..];
+                bytes_sent += written as u64;
                 on_chunk(bytes_sent)?;
             }
-            remote_file
-                .shutdown()
-                .await
-                .map_err(|_| TransferError::ConnectionDropped { host: host.clone() })?;
-            Ok(())
-        })
+        }
+        self.server_wait
+            .confirmation("the upload to be confirmed", remote_file.shutdown())?
+            .map_err(|_| dropped())
     }
 
     fn remove_file(&mut self, remote_path: &str) -> Result<()> {
-        let host = self.host.clone();
-        let sftp = &self.sftp;
-        SFTP_RUNTIME.block_on(async {
-            sftp.remove_file(remote_path)
-                .await
-                .map_err(|failure| map_sftp_error(failure, &host))
-        })
+        self.server_wait
+            .reply("the removal", self.sftp.remove_file(remote_path))?
+            .map_err(|failure| map_sftp_error(failure, &self.host))
     }
 
     fn rename_file(&mut self, from: &str, to: &str) -> Result<()> {
-        let host = self.host.clone();
-        let sftp = &self.sftp;
-        SFTP_RUNTIME.block_on(async {
-            sftp.rename(from, to)
-                .await
-                .map_err(|failure| TransferError::RemoteRenameFailed {
-                    from: from.into(),
-                    to: to.into(),
-                    message: map_sftp_error(failure, &host).to_string(),
-                })
-        })
+        self.server_wait
+            .reply("the rename", self.sftp.rename(from, to))?
+            .map_err(|failure| rename_failure(failure, from, to, &self.host))
     }
 }
 
@@ -326,7 +327,8 @@ impl Drop for SftpTransport {
         let session_disconnect =
             self.session
                 .disconnect(russh::Disconnect::ByApplication, "upload finished", "en-US");
-        let _ = SFTP_RUNTIME.block_on(session_disconnect);
+        let _ = ServerWait::not_cancelable(&self.host, DISCONNECT_TIMEOUT)
+            .reply("the disconnect", session_disconnect);
     }
 }
 
@@ -337,14 +339,33 @@ fn is_no_such_file(failure: &SftpError) -> bool {
     )
 }
 
+fn rename_failure(failure: SftpError, from: &str, to: &str, host: &str) -> TransferError {
+    let failure = map_sftp_error(failure, host);
+    if failure.is_retryable() {
+        return failure;
+    }
+    TransferError::RemoteRenameFailed {
+        from: from.into(),
+        to: to.into(),
+        message: failure.to_string(),
+    }
+}
+
 fn map_sftp_error(failure: SftpError, host: &str) -> TransferError {
     match &failure {
-        SftpError::Status(status) if status.status_code == StatusCode::ConnectionLost => {
-            TransferError::ConnectionDropped { host: host.into() }
+        SftpError::Status(status)
+            if !matches!(
+                status.status_code,
+                StatusCode::ConnectionLost | StatusCode::NoConnection
+            ) =>
+        {
+            TransferError::ServerRejected {
+                message: failure.to_string(),
+            }
         }
-        SftpError::Timeout => TransferError::ConnectionDropped { host: host.into() },
-        other => TransferError::ServerRejected {
-            message: other.to_string(),
+        SftpError::Limited(_) | SftpError::UnexpectedPacket => TransferError::ServerRejected {
+            message: failure.to_string(),
         },
+        _ => TransferError::ConnectionDropped { host: host.into() },
     }
 }

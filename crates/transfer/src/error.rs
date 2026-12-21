@@ -12,6 +12,8 @@ pub enum TransferError {
     HostUnreachable { host: String },
     #[error("the connection to {host} dropped")]
     ConnectionDropped { host: String },
+    #[error("timed out waiting for {awaited} from {host}")]
+    ServerSilent { host: String, awaited: &'static str },
     #[error("the remote disk is full")]
     RemoteDiskFull,
     #[error("port {port} speaks SSH: choose SFTP")]
@@ -120,7 +122,9 @@ impl TransferError {
     pub(crate) fn is_retryable(&self) -> bool {
         matches!(
             self,
-            Self::HostUnreachable { .. } | Self::ConnectionDropped { .. }
+            Self::HostUnreachable { .. }
+                | Self::ConnectionDropped { .. }
+                | Self::ServerSilent { .. }
         )
     }
 }

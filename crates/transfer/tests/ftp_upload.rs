@@ -20,6 +20,18 @@ struct ServerBehavior {
     wait_for_two_concurrent_uploads: bool,
     listen_on_ipv6: bool,
     refuse_data_connections: bool,
+    silent_at: Option<SilentAt>,
+    delay_before_confirmation: Duration,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SilentAt {
+    Greeting,
+    Login,
+    BeforeData,
+    Data,
+    AfterData,
+    PartRename,
 }
 
 #[derive(Default)]
@@ -72,6 +84,10 @@ impl ScriptedFtpServer {
         control
             .set_read_timeout(Some(Duration::from_secs(30)))
             .expect("setting the control read timeout");
+        if self.behavior.silent_at == Some(SilentAt::Greeting) {
+            stay_silent(&control);
+            return;
+        }
         let _ = control.write_all(b"220 scripted FTP server\r\n");
         let reader = BufReader::new(control.try_clone().expect("cloning the control stream"));
         let mut rest_offset: u64 = 0;
@@ -90,6 +106,10 @@ impl ScriptedFtpServer {
             match command {
                 "USER" => {
                     let _ = self.reply(&mut control, "331 password needed");
+                }
+                "PASS" if self.behavior.silent_at == Some(SilentAt::Login) => {
+                    stay_silent(&control);
+                    return;
                 }
                 "PASS" => {
                     if self.behavior.refuse_login {
@@ -188,6 +208,10 @@ impl ScriptedFtpServer {
                             continue;
                         }
                     };
+                    if self.behavior.silent_at == Some(SilentAt::BeforeData) {
+                        stay_silent(&control);
+                        return;
+                    }
                     let _ = self.reply(&mut control, "150 opening data connection");
                     let data = match listener.accept() {
                         Ok((data, _)) => data,
@@ -196,11 +220,20 @@ impl ScriptedFtpServer {
                             continue;
                         }
                     };
+                    if self.behavior.silent_at == Some(SilentAt::Data) {
+                        stay_silent(&control);
+                        return;
+                    }
                     let outcome = self.receive_file_data(data, argument, rest_offset);
                     if matches!(outcome, DataOutcome::Dropped) {
                         let _ = control.shutdown(Shutdown::Both);
                         return;
                     }
+                    if self.behavior.silent_at == Some(SilentAt::AfterData) {
+                        stay_silent(&control);
+                        return;
+                    }
+                    std::thread::sleep(self.behavior.delay_before_confirmation);
                     rest_offset = 0;
                     let _ = self.reply(&mut control, "226 transfer complete");
                 }
@@ -239,6 +272,12 @@ impl ScriptedFtpServer {
                     if to_path.exists() {
                         let _ = self.reply(&mut control, "553 the target name exists");
                         continue;
+                    }
+                    if self.behavior.silent_at == Some(SilentAt::PartRename)
+                        && from.ends_with(".part")
+                    {
+                        stay_silent(&control);
+                        return;
                     }
                     match std::fs::rename(&from_path, &to_path) {
                         Ok(()) => {
@@ -353,6 +392,11 @@ impl ScriptedFtpServer {
     }
 }
 
+fn stay_silent(mut control: &TcpStream) {
+    let mut ignored = [0u8; 512];
+    while matches!(control.read(&mut ignored), Ok(read_bytes) if read_bytes > 0) {}
+}
+
 fn loopback_of(behavior: &ServerBehavior) -> &'static str {
     match behavior.listen_on_ipv6 {
         true => "[::1]:0",
@@ -387,6 +431,8 @@ fn quick_options() -> QueueOptions {
         max_attempts: 4,
         first_retry_delay: Duration::from_millis(50),
         connect_timeout: Duration::from_secs(5),
+        idle_timeout: Duration::from_secs(5),
+        completion_timeout: Duration::from_secs(10),
         known_hosts_path: None,
     }
 }
@@ -1334,11 +1380,234 @@ fn two_simultaneous_replacements_of_the_same_name_leave_one_whole_file() {
     );
 }
 
+fn short_timeouts() -> QueueOptions {
+    QueueOptions {
+        max_attempts: 1,
+        idle_timeout: Duration::from_secs(2),
+        completion_timeout: Duration::from_secs(3),
+        ..quick_options()
+    }
+}
+
+// Bigger than the loopback buffers, so a server that stops reading stalls the writes themselves.
+const LARGER_THAN_SOCKET_BUFFERS: u64 = 32 * 1024 * 1024;
+
+const SILENT_POINTS: [(SilentAt, u64, &str); 6] = [
+    (SilentAt::Greeting, 5, "the greeting"),
+    (SilentAt::Login, 5, "the login"),
+    (SilentAt::BeforeData, 5, "the upload to start"),
+    (
+        SilentAt::Data,
+        LARGER_THAN_SOCKET_BUFFERS,
+        "the upload to continue",
+    ),
+    (SilentAt::AfterData, 5, "the upload to be confirmed"),
+    (SilentAt::PartRename, 5, "the rename"),
+];
+
+fn source_of_length(directory: &Path, length: u64) -> PathBuf {
+    let source = directory.join("a.jpg");
+    std::fs::File::create(&source)
+        .and_then(|file| file.set_len(length))
+        .expect("writing the source file");
+    source
+}
+
+fn upload_to_silent_server(silent_at: SilentAt, length: u64) {
+    let temp = tempfile::tempdir().unwrap();
+    let source = source_of_length(temp.path(), length);
+    let (address, _) = ScriptedFtpServer::spawn(
+        temp.path(),
+        ServerBehavior {
+            silent_at: Some(silent_at),
+            ..ServerBehavior::default()
+        },
+    );
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, short_timeouts());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    let awaited = SILENT_POINTS
+        .iter()
+        .find(|(point, ..)| *point == silent_at)
+        .map(|(.., awaited)| awaited)
+        .unwrap();
+    assert_failed_with(
+        &collected,
+        job,
+        &format!("timed out waiting for {awaited} from 127.0.0.1"),
+    );
+}
+
+#[test]
+fn every_silent_point_times_out_naming_the_server_and_what_it_waited_for() {
+    std::thread::scope(|scope| {
+        for (silent_at, length, _) in SILENT_POINTS {
+            scope.spawn(move || upload_to_silent_server(silent_at, length));
+        }
+    });
+}
+
+#[test]
+fn cancel_takes_effect_at_every_silent_point() {
+    for (silent_at, length, _) in SILENT_POINTS {
+        let temp = tempfile::tempdir().unwrap();
+        let source = source_of_length(temp.path(), length);
+        let (address, shared) = ScriptedFtpServer::spawn(
+            temp.path(),
+            ServerBehavior {
+                silent_at: Some(silent_at),
+                ..ServerBehavior::default()
+            },
+        );
+
+        let (events, event_receiver) = std::sync::mpsc::channel();
+        let queue = UploadQueue::start_with(events, patient_timeouts());
+        let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+        wait_until_silent(&shared, silent_at);
+        queue.cancel(job);
+
+        let settled =
+            std::iter::from_fn(|| event_receiver.recv_timeout(Duration::from_secs(3)).ok())
+                .find(|event| terminal_job_of(event) == Some(job));
+        assert!(
+            matches!(settled, Some(UploadEvent::Canceled { .. })),
+            "{silent_at:?}: {settled:?}"
+        );
+        queue.shutdown();
+    }
+}
+
+// Far beyond what the cancel tests wait, so only the cancel can end the upload in time.
+fn patient_timeouts() -> QueueOptions {
+    QueueOptions {
+        idle_timeout: Duration::from_secs(60),
+        completion_timeout: Duration::from_secs(60),
+        ..quick_options()
+    }
+}
+
+fn wait_until_silent(shared: &SharedState, silent_at: SilentAt) {
+    let last_command = match silent_at {
+        SilentAt::Greeting => None,
+        SilentAt::Login => Some("PASS"),
+        SilentAt::BeforeData | SilentAt::Data | SilentAt::AfterData => Some("STOR"),
+        SilentAt::PartRename => Some("RNTO"),
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while let Some(last_command) = last_command
+        && !shared
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|command| command.starts_with(last_command))
+    {
+        assert!(Instant::now() < deadline, "never reached {last_command}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+#[test]
+fn a_timeout_is_retried() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = source_of_length(temp.path(), 5);
+    let (address, _) = ScriptedFtpServer::spawn(
+        temp.path(),
+        ServerBehavior {
+            silent_at: Some(SilentAt::Login),
+            ..ServerBehavior::default()
+        },
+    );
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(
+        events,
+        QueueOptions {
+            max_attempts: 2,
+            ..short_timeouts()
+        },
+    );
+    queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_eq!(
+        count_events_matching(&collected, |event| matches!(
+            event,
+            UploadEvent::Retrying { .. }
+        )),
+        1
+    );
+}
+
+#[test]
+fn a_slow_upload_that_keeps_moving_outlasts_the_idle_timeout() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = source_of_length(temp.path(), 8 * 1024 * 1024);
+    let (address, _) = ScriptedFtpServer::spawn(
+        temp.path(),
+        ServerBehavior {
+            read_delay: Duration::from_millis(5),
+            ..ServerBehavior::default()
+        },
+    );
+    let idle_timeout = Duration::from_secs(3);
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(
+        events,
+        QueueOptions {
+            max_attempts: 1,
+            idle_timeout,
+            completion_timeout: Duration::from_secs(30),
+            ..quick_options()
+        },
+    );
+    let started = Instant::now();
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    assert!(started.elapsed() > idle_timeout);
+}
+
+#[test]
+fn a_late_confirmation_gets_the_longer_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = source_of_length(temp.path(), 5);
+    let (address, _) = ScriptedFtpServer::spawn(
+        temp.path(),
+        ServerBehavior {
+            delay_before_confirmation: Duration::from_secs(3),
+            ..ServerBehavior::default()
+        },
+    );
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(
+        events,
+        QueueOptions {
+            completion_timeout: Duration::from_secs(30),
+            ..short_timeouts()
+        },
+    );
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+}
+
 #[test]
 fn a_file_name_with_a_newline_is_refused_without_retrying() {
     let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("a.jpg");
-    std::fs::write(&source, b"photo").unwrap();
+    let source = source_of_length(temp.path(), 5);
     let (address, _) = ScriptedFtpServer::spawn(temp.path(), ServerBehavior::default());
 
     let (events, event_receiver) = std::sync::mpsc::channel();
