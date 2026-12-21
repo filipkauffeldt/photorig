@@ -15,6 +15,7 @@ use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 use canon_cr3::{is_canon_cr3, read_canon_cr3};
 use capture_time::{read_capture_offset, read_capture_time};
 use color_space::read_color_space;
+use fujifilm::{is_fujifilm_raf, read_fujifilm_raf};
 use gps::read_gps_fix;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
@@ -30,6 +31,7 @@ pub use nikon::{FocusArea, FocusPoints};
 mod canon_cr3;
 mod capture_time;
 mod color_space;
+mod fujifilm;
 mod gps;
 mod jpeg_markers;
 mod maker_note;
@@ -47,8 +49,8 @@ const RGB_CHANNELS: usize = 3;
 const OPAQUE_ALPHA: u8 = 255;
 const UPRIGHT_ORIENTATION: u16 = 1;
 const NIKON_MAKE: &str = "NIKON";
-const READABLE_RAW_EXTENSIONS: [&str; 10] = [
-    "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "rw2", "srw",
+const READABLE_RAW_EXTENSIONS: [&str; 11] = [
+    "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
 ];
 
 mod tag {
@@ -107,6 +109,7 @@ pub enum PreviewKind {
     PreviewBox,
     FirstTrack,
     MultiPictureThumbnail,
+    RafHeaderJpeg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,10 +377,27 @@ impl Directories {
 }
 
 fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
-    match is_canon_cr3(source)? {
-        true => read_canon_cr3(source),
-        false => parse_tiff_based_raw(source),
+    match container_of(source)? {
+        Container::CanonCr3 => read_canon_cr3(source),
+        Container::FujifilmRaf => read_fujifilm_raf(source),
+        Container::Tiff => parse_tiff_based_raw(source),
     }
+}
+
+enum Container {
+    CanonCr3,
+    FujifilmRaf,
+    Tiff,
+}
+
+fn container_of(source: &mut impl Source) -> Result<Container> {
+    if is_canon_cr3(source)? {
+        return Ok(Container::CanonCr3);
+    }
+    Ok(match is_fujifilm_raf(source)? {
+        true => Container::FujifilmRaf,
+        false => Container::Tiff,
+    })
 }
 
 fn parse_tiff_based_raw(source: &mut impl Source) -> Result<RawInfo> {
@@ -459,11 +479,15 @@ fn read_embedded_jpeg_exif(source: &mut impl Source, info: &RawInfo) -> Result<O
     else {
         return Ok(None);
     };
-    let exif_header = none_if_damaged(open_exif_in_jpeg(
-        source,
-        jpg_from_raw.file_offset,
-        jpg_from_raw.byte_length,
-    ))?;
+    read_exif_of_jpeg(source, jpg_from_raw.file_offset, jpg_from_raw.byte_length)
+}
+
+fn read_exif_of_jpeg(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+) -> Result<Option<RawInfo>> {
+    let exif_header = none_if_damaged(open_exif_in_jpeg(source, jpeg_start, byte_length))?;
     match exif_header.flatten() {
         Some(exif_header) => none_if_damaged(parse_tiff(source, exif_header)),
         None => Ok(None),

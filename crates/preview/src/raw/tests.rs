@@ -205,6 +205,17 @@ fn solid_jpeg(width: u32, height: u32) -> Vec<u8> {
     encode_jpeg(&image, 90).unwrap()
 }
 
+fn with_exif_segment(jpeg: &[u8], exif_tiff: &[u8]) -> Vec<u8> {
+    let payload = [b"Exif\0\0".as_slice(), exif_tiff].concat();
+    let segment_length = u16::try_from(payload.len() + 2).unwrap();
+    let mut combined = jpeg[..2].to_vec();
+    combined.extend([0xFF, 0xE1]);
+    combined.extend(segment_length.to_be_bytes());
+    combined.extend(payload);
+    combined.extend(&jpeg[2..]);
+    combined
+}
+
 fn jpeg_tags(offset: u32, jpeg: &[u8]) -> Vec<(u16, TagValue)> {
     vec![
         (tag::JPEG_OFFSET, TagValue::Long(vec![offset])),
@@ -795,6 +806,7 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
 mod camera_data;
 mod canon_cr3;
 mod formats;
+mod fujifilm;
 mod mpf;
 
 const LATITUDE_REF: u16 = 0x0001;

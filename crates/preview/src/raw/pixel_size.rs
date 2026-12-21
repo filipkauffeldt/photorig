@@ -122,6 +122,6 @@ fn largest_jpeg_size(previews: &[Preview]) -> Option<(u32, u32)> {
         .map(|preview| (preview.width, preview.height))
 }
 
-fn plausible(size: Option<(u32, u32)>) -> Option<(u32, u32)> {
+pub(super) fn plausible(size: Option<(u32, u32)>) -> Option<(u32, u32)> {
     size.filter(|&(width, height)| width > 0 && height > 0)
 }
