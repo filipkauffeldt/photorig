@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -107,17 +107,18 @@ pub(crate) fn inspect_file_name(
     Ok(state)
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct WritePhases {
     pub(crate) write: std::time::Duration,
     pub(crate) durability: std::time::Duration,
     pub(crate) verify: std::time::Duration,
-    copies_verified_from_cache: u32,
+    // By extension, so that a file and its copy in the backup count once.
+    extensions_verified_from_cache: BTreeSet<String>,
 }
 
 impl WritePhases {
     pub(crate) fn files_verified_from_cache(&self) -> u32 {
-        u32::from(self.copies_verified_from_cache > 0)
+        self.extensions_verified_from_cache.len() as u32
     }
 }
 
@@ -126,7 +127,8 @@ impl std::ops::AddAssign for WritePhases {
         self.write += other.write;
         self.durability += other.durability;
         self.verify += other.verify;
-        self.copies_verified_from_cache += other.copies_verified_from_cache;
+        self.extensions_verified_from_cache
+            .extend(other.extensions_verified_from_cache);
     }
 }
 
@@ -271,7 +273,12 @@ impl PartFiles {
                 .and_then(|()| file.sync_all())
                 .map_err(write_failure(part))?;
             phases.durability = durability_started.elapsed();
-            verify_written_part(verification, part, content.hash, &mut phases)?;
+            if verify_written_part(verification, part, content.hash, &mut phases)?
+                == CacheBypass::Refused
+            {
+                // Every part is the same file.
+                phases.extensions_verified_from_cache.insert(String::new());
+            }
             Ok(phases)
         })
     }
@@ -530,7 +537,12 @@ fn write_verify_and_rename(
     file.sync_all().map_err(write_failure(part))?;
     phases.durability += durability_started.elapsed();
 
-    verify_written_part(verification, part, output.hash, phases)?;
+    let bypass = verify_written_part(verification, part, output.hash, phases)?;
+    if bypass == CacheBypass::Refused {
+        phases
+            .extensions_verified_from_cache
+            .insert(output.extension.clone());
+    }
 
     let rename_started = std::time::Instant::now();
     let renamed = rename_without_clobbering(part, final_path);
@@ -543,15 +555,14 @@ fn verify_written_part(
     part: &Path,
     written_hash: u64,
     phases: &mut WritePhases,
-) -> Result<(), IngestError> {
+) -> Result<CacheBypass, IngestError> {
     let Verification::ReadBack(open) = verification else {
-        return Ok(());
+        return Ok(CacheBypass::Held);
     };
     let verify_started = std::time::Instant::now();
     let bypass = verify_part_file(part, written_hash, open)?;
     phases.verify += verify_started.elapsed();
-    phases.copies_verified_from_cache += u32::from(bypass == CacheBypass::Refused);
-    Ok(())
+    Ok(bypass)
 }
 
 fn remove_stale_part(part: &Path) -> Result<(), IngestError> {

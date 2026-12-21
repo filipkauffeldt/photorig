@@ -341,6 +341,7 @@ mod tests {
         let copied_and_failed = FileCounts {
             copied: 1_199,
             failed: 1,
+            verified_from_cache: 3,
             ..FileCounts::default()
         };
         copied.record_progress(1_200, 1_200, 5, 5, copied_and_failed);
@@ -359,7 +360,7 @@ mod tests {
 
         assert_eq!(
             summary_of(&[copied, pulled]),
-            "2 cards · 1,199 copied · 40 already there · 1 failed · 1 removed"
+            "2 cards · 1,199 copied · 40 already there · 1 failed · 3 verified from cache · 1 removed"
         );
     }
 }

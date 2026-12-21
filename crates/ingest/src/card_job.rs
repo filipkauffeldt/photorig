@@ -25,7 +25,6 @@ pub struct CardSummary {
     pub outcome: CardOutcome,
     pub files_total: u32,
     pub counts: FileCounts,
-    pub files_verified_from_cache: u32,
     pub bytes_copied: u64,
     pub timing: FileTiming,
     pub elapsed: Duration,
@@ -271,7 +270,6 @@ struct Tally {
     bytes_done: u64,
     bytes_copied: u64,
     counts: FileCounts,
-    files_verified_from_cache: u32,
     timing: FileTiming,
 }
 
@@ -284,7 +282,6 @@ impl Tally {
             bytes_done: 0,
             bytes_copied: 0,
             counts: FileCounts::default(),
-            files_verified_from_cache: 0,
             timing: FileTiming::default(),
         }
     }
@@ -299,7 +296,7 @@ impl Tally {
                 self.counts.copied += files;
                 self.bytes_copied += shot_bytes;
                 self.timing = self.timing + measures.timing;
-                self.files_verified_from_cache += measures.files_verified_from_cache;
+                self.counts.verified_from_cache += measures.files_verified_from_cache;
             }
             ShotOutcome::Skipped => self.counts.already_there += files,
             ShotOutcome::Failed(_) => self.counts.failed += files,
@@ -332,7 +329,6 @@ impl Tally {
             outcome,
             files_total: self.files_total,
             counts: self.counts,
-            files_verified_from_cache: self.files_verified_from_cache,
             bytes_copied: self.bytes_copied,
             timing: self.timing,
             elapsed,

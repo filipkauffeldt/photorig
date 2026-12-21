@@ -292,10 +292,11 @@ mod tests {
     use super::*;
     use crate::read_back::open_through_the_cache;
 
-    fn card_with_a_photo_and_a_clip(root: &Path) -> Card {
+    fn card_with_a_pair_and_a_clip(root: &Path) -> Card {
         let folder = root.join("card/DCIM/100NCZ_6");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("_DSC0001.NEF"), vec![1; 100_000]).unwrap();
+        fs::write(folder.join("_DSC0001.JPG"), vec![3; 1_000]).unwrap();
         fs::write(folder.join("_DSC0002.MOV"), vec![2; 300_000]).unwrap();
         Card::open(&root.join("card")).unwrap()
     }
@@ -306,7 +307,7 @@ mod tests {
         with_backup: bool,
     ) -> u32 {
         let root = tempfile::tempdir().unwrap();
-        let card = card_with_a_photo_and_a_clip(root.path());
+        let card = card_with_a_pair_and_a_clip(root.path());
         let plan = IngestPlan {
             verify,
             backup: with_backup.then(|| root.path().join("backup")),
@@ -321,8 +322,8 @@ mod tests {
         assert!(session.add_cards(vec![card]).is_empty());
         let summaries = session.finish();
         collector.join().unwrap();
-        assert_eq!(summaries[0].counts.copied, 2);
-        summaries[0].files_verified_from_cache
+        assert_eq!(summaries[0].counts.copied, 3);
+        summaries[0].counts.verified_from_cache
     }
 
     #[test]
@@ -336,14 +337,14 @@ mod tests {
     fn counts_each_copied_file_whose_cache_bypass_was_refused() {
         let verification = Verification::ReadBack(open_through_the_cache);
 
-        assert_eq!(files_verified_from_cache_when(true, verification, false), 2);
+        assert_eq!(files_verified_from_cache_when(true, verification, false), 3);
     }
 
     #[test]
     fn a_file_copied_to_a_backup_too_is_counted_once() {
         let verification = Verification::ReadBack(open_through_the_cache);
 
-        assert_eq!(files_verified_from_cache_when(true, verification, true), 2);
+        assert_eq!(files_verified_from_cache_when(true, verification, true), 3);
     }
 
     #[test]

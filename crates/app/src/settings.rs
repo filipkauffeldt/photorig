@@ -870,7 +870,7 @@ impl Default for IngestDefaults {
             file_types: IngestFileTypes::default(),
             locks: IngestLocks::default(),
             skip_ingested: true,
-            verify: false,
+            verify: true,
             eject_when_done: false,
             apply_template: true,
             retired_ingest_template: None,
@@ -1198,7 +1198,7 @@ mod tests {
         settings.code_replacement_files = vec!["/codes.txt".into()];
         settings.metadata_template = Some("/template.toml".into());
         settings.ingest.destination = Some("/photos".into());
-        settings.ingest.verify = true;
+        settings.ingest.verify = false;
         settings.ingest.eject_when_done = true;
         settings.ingest.folder_template = "{date}".into();
         settings.ingest.rename = true;
@@ -1209,6 +1209,14 @@ mod tests {
         let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
         assert_eq!(read_back, settings);
+    }
+
+    #[test]
+    fn ingest_verifies_unless_a_saved_choice_says_otherwise() {
+        let verifies = |toml_text| toml::from_str::<Settings>(toml_text).unwrap().ingest.verify;
+
+        assert!(verifies("[ingest]\nrename = true\n"));
+        assert!(!verifies("[ingest]\nverify = false\n"));
     }
 
     #[test]

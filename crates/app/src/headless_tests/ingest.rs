@@ -683,7 +683,7 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
     assert!(app.shows_text("Subfolder") && app.state().can_start_ingest());
     let saved = app.saved_settings();
     assert!(
-        saved.contains("verify = true") && saved.contains("match day"),
+        saved.contains("verify = false") && saved.contains("match day"),
         "{saved}"
     );
     app.click("card-check0");
