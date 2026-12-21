@@ -361,6 +361,37 @@ fn a_raw_and_its_jpeg_open_as_one_cell_whatever_the_case_of_the_extension() {
     }
 }
 
+fn raf_holding(jpeg: &[u8]) -> Vec<u8> {
+    // The RAF header: magic, then the big-endian offset and length of the camera's JPEG.
+    const HEADER_BYTES: usize = 148;
+    const JPEG_RANGE_POSITION: usize = 84;
+    let mut raf = vec![0; HEADER_BYTES];
+    raf[..16].copy_from_slice(b"FUJIFILMCCD-RAW ");
+    let range = [HEADER_BYTES as u32, jpeg.len() as u32].map(u32::to_be_bytes);
+    raf[JPEG_RANGE_POSITION..JPEG_RANGE_POSITION + 8].copy_from_slice(range.as_flattened());
+    raf.extend_from_slice(jpeg);
+    raf
+}
+
+#[test]
+fn a_raf_and_its_jpeg_open_as_one_cell_read_from_the_raf() {
+    let folder = tempfile::tempdir().unwrap();
+    let embedded = jpeg_taken_with("X-T5", "2026:12:01 10:00:00", 1);
+    std::fs::write(folder.path().join("DSCF0001.RAF"), raf_holding(&embedded)).unwrap();
+    std::fs::write(folder.path().join("DSCF0001.JPG"), &embedded).unwrap();
+
+    let mut app = open(&folder);
+
+    assert_eq!(app.visible_names(), ["DSCF0001.RAF"]);
+    assert_eq!(
+        app.state().photos.records()[0].companion,
+        Some(canonical_of(&folder).join("DSCF0001.JPG"))
+    );
+    app.wait_until("the camera read from the RAF", |state| {
+        state.photos.records()[0].camera.model.as_deref() == Some("X-T5")
+    });
+}
+
 #[test]
 fn marks_on_a_pair_go_to_its_one_cell_and_come_back_on_reopening() {
     let folder = raw_with_jpeg_folder("ND5_0829.jpg");
