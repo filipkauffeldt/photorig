@@ -8,7 +8,7 @@ pub mod shooting;
 
 pub use gps::GpsFix;
 pub use image::{CameraInfo, ColorLabel, ImageId, ImageRecord, Orientation, Rating, SourceInfo};
-pub use ingest::{CardId, FileTiming, IngestEvent};
+pub use ingest::{CardId, FileCounts, FileTiming, IngestEvent};
 pub use keymap::{Action, Keymap, KeymapError};
 pub use metadata::MetadataFields;
 pub use shooting::ShootingData;

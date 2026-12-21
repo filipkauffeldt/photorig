@@ -32,6 +32,37 @@ impl std::ops::Add for FileTiming {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CardId(pub u32);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileCounts {
+    pub copied: u32,
+    pub already_there: u32,
+    pub failed: u32,
+}
+
+impl FileCounts {
+    pub fn non_zero(&self) -> impl Iterator<Item = (u32, &'static str)> {
+        [
+            (self.copied, "copied"),
+            (self.already_there, "already there"),
+            (self.failed, "failed"),
+        ]
+        .into_iter()
+        .filter(|(number, _)| *number > 0)
+    }
+}
+
+impl std::ops::Add for FileCounts {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        Self {
+            copied: self.copied + other.copied,
+            already_there: self.already_there + other.already_there,
+            failed: self.failed + other.failed,
+        }
+    }
+}
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum IngestEvent {
@@ -73,6 +104,8 @@ pub enum IngestEvent {
         files_total: u32,
         bytes_done: u64,
         bytes_total: u64,
+        #[serde(default)]
+        counts: FileCounts,
     },
     CardFinished {
         card: CardId,

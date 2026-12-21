@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use photorig_core::{CardId, FileTiming};
+use photorig_core::{CardId, FileCounts, FileTiming};
 
 use super::media::Media;
 use crate::problem::Problem;
@@ -32,6 +32,7 @@ pub(crate) struct CardRun {
     pub(crate) cancel_requested: bool,
     files_done: u32,
     files_total: u32,
+    counts: FileCounts,
     failures: Vec<FailedFile>,
     bytes_done: u64,
     bytes_total: u64,
@@ -67,6 +68,7 @@ impl CardRun {
             cancel_requested: false,
             files_done: 0,
             files_total: 0,
+            counts: FileCounts::default(),
             failures: Vec::new(),
             bytes_done: 0,
             bytes_total: 0,
@@ -113,7 +115,9 @@ impl CardRun {
         files_total: u32,
         bytes_done: u64,
         bytes_total: u64,
+        counts: FileCounts,
     ) {
+        self.counts = counts;
         self.files_done = files_done;
         self.files_total = files_total;
         self.bytes_done = bytes_done;
@@ -165,7 +169,7 @@ impl CardRun {
         match &self.status {
             CardStatus::Removed => "removed".to_owned(),
             CardStatus::Cancelled => "cancelled".to_owned(),
-            _ if self.counts_its_failures() => format!("{} failed", self.failures.len()),
+            _ if self.counts_its_failures() => format!("{} failed", self.counts.failed),
             CardStatus::Copying | CardStatus::Done | CardStatus::Rejected(_) => String::new(),
         }
     }
@@ -178,14 +182,10 @@ impl CardRun {
 pub(crate) fn summary_of(runs: &[CardRun]) -> String {
     let count =
         |wanted: fn(&CardStatus) -> bool| runs.iter().filter(|run| wanted(&run.status)).count();
-    let files: u32 = runs.iter().map(|run| run.files_done).sum();
-    let failed: usize = runs.iter().map(|run| run.failures.len()).sum();
-    let mut parts = vec![
-        counted(runs.len(), "card"),
-        format!("{} files", grouped_thousands(files as usize)),
-    ];
-    let problems = [
-        (failed, "failed"),
+    let files = runs
+        .iter()
+        .fold(FileCounts::default(), |sum, run| sum + run.counts);
+    let cards_with_problems = [
         (count(|status| *status == CardStatus::Removed), "removed"),
         (
             count(|status| *status == CardStatus::Cancelled),
@@ -196,13 +196,20 @@ pub(crate) fn summary_of(runs: &[CardRun]) -> String {
             "not started",
         ),
     ];
-    parts.extend(
-        problems
-            .into_iter()
-            .filter(|(number, _)| *number > 0)
-            .map(|(number, what)| format!("{number} {what}")),
-    );
-    parts.join(" · ")
+    std::iter::once(counted(runs.len(), "card"))
+        .chain(
+            files
+                .non_zero()
+                .map(|(number, what)| format!("{} {what}", grouped_thousands(number as usize))),
+        )
+        .chain(
+            cards_with_problems
+                .into_iter()
+                .filter(|(number, _)| *number > 0)
+                .map(|(number, what)| format!("{number} {what}")),
+        )
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub(crate) fn problem_details_of(runs: &[CardRun]) -> Option<String> {
@@ -275,7 +282,7 @@ mod tests {
     #[test]
     fn shows_the_rate_and_the_time_left_from_the_bytes_copied() {
         let mut run = run();
-        run.record_progress(10, 40, 1_000_000_000, 41_000_000_000);
+        run.record_progress(10, 40, 1_000_000_000, 41_000_000_000, FileCounts::default());
 
         let progress = run.progress(run.started + Duration::from_secs(2));
 
@@ -318,19 +325,28 @@ mod tests {
     #[test]
     fn the_summary_counts_cards_files_and_problems() {
         let mut copied = run();
-        copied.record_progress(1_200, 1_200, 5, 5);
+        let copied_and_failed = FileCounts {
+            copied: 1_199,
+            failed: 1,
+            ..FileCounts::default()
+        };
+        copied.record_progress(1_200, 1_200, 5, 5, copied_and_failed);
         copied.record_failure(FailedFile {
             name: "_DSC0001.NEF".into(),
             reason: "cannot read it".into(),
         });
         copied.finish();
         let mut pulled = run();
-        pulled.record_progress(40, 90, 1, 2);
+        let there_already = FileCounts {
+            already_there: 40,
+            ..FileCounts::default()
+        };
+        pulled.record_progress(40, 90, 1, 2, there_already);
         pulled.status = CardStatus::Removed;
 
         assert_eq!(
             summary_of(&[copied, pulled]),
-            "2 cards · 1,240 files · 1 failed · 1 removed"
+            "2 cards · 1,199 copied · 40 already there · 1 failed · 1 removed"
         );
     }
 }

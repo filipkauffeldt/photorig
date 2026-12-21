@@ -58,9 +58,9 @@ impl Run {
     fn totals(&self) -> (u32, u32, u32) {
         self.summaries.iter().fold((0, 0, 0), |totals, summary| {
             (
-                totals.0 + summary.files_copied,
-                totals.1 + summary.files_skipped,
-                totals.2 + summary.files_failed,
+                totals.0 + summary.counts.copied,
+                totals.1 + summary.counts.already_there,
+                totals.2 + summary.counts.failed,
             )
         })
     }
@@ -281,7 +281,7 @@ fn killing_the_process_mid_run_and_running_again_completes_without_duplicates() 
     let resumed = ingest(numbered_plan_in(root.path()), cards);
 
     let (copied, skipped, failed) = resumed.totals();
-    assert_eq!((copied + skipped, failed), (every_shot, 0));
+    assert_eq!((copied + skipped, failed), (every_file, 0));
     assert!(skipped > 0);
     let written = files_below(&destination);
     let originals: BTreeMap<String, Vec<u8>> = card_roots
@@ -291,7 +291,7 @@ fn killing_the_process_mid_run_and_running_again_completes_without_duplicates() 
         .map(|(index, (_, content))| (index.to_string(), content))
         .collect();
     assert_eq!(sorted_contents(&written), sorted_contents(&originals));
-    assert_eq!(written.len(), every_file);
+    assert_eq!(written.len(), every_file as usize);
     assert!(written.keys().all(|name| !name.ends_with(".part")));
     assert_eq!(written, files_below(&root.path().join("backup")));
     let sequence_numbers: BTreeSet<&str> = written.keys().map(|name| &name[..4]).collect();
@@ -331,7 +331,7 @@ fn file_types_pick_raw_or_jpeg_shots_and_their_attachments() {
     let runs: [(photorig_ingest::IngestFilters, u32, &[&str]); 3] = [
         (
             photorig_ingest::IngestFilters::default(),
-            4,
+            6,
             &[
                 "DSC_0001.JPG",
                 "DSC_0001.NEF",
@@ -346,7 +346,7 @@ fn file_types_pick_raw_or_jpeg_shots_and_their_attachments() {
                 file_types: photorig_ingest::FileTypes::Raw,
                 ..photorig_ingest::IngestFilters::default()
             },
-            2,
+            4,
             &[
                 "DSC_0001.JPG",
                 "DSC_0001.NEF",
@@ -449,7 +449,7 @@ fn a_raw_pair_locked_through_its_jpeg_is_a_locked_raw() {
         vec![open(&card)],
     );
 
-    assert_eq!(run.totals(), (1, 0, 0));
+    assert_eq!(run.totals(), (2, 0, 0));
     let destination = files_below(&root.path().join("destination"));
     assert_eq!(
         destination.keys().collect::<Vec<_>>(),
@@ -629,7 +629,7 @@ fn files_published_but_never_recorded_are_adopted_instead_of_duplicated() {
 
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
 
-    assert_eq!(again.totals(), (4, 0, 0));
+    assert_eq!(again.totals(), (5, 0, 0));
     let destination = files_below(&root.path().join("destination"));
     assert_eq!(destination.len(), 5);
     assert_eq!(destination, files_below(&root.path().join("backup")));
@@ -714,7 +714,7 @@ fn a_raw_jpeg_and_voice_memo_are_one_record_with_a_shared_name_and_a_sidecar() {
     assert!(companion.ends_with("destination/card/001.JPG"));
     let voice_memo = records[0].voice_memo.as_ref().unwrap();
     assert!(voice_memo.ends_with("destination/card/001.WAV"));
-    assert_eq!(run.totals(), (1, 0, 0));
+    assert_eq!(run.totals(), (3, 0, 0));
     let destination = files_below(&root.path().join("destination/card"));
     assert_eq!(destination["001.NEF"], b"raw");
     assert_eq!(destination["001.JPG"], b"jpeg+iptc");
@@ -762,7 +762,7 @@ fn nothing_in_dcim_is_left_behind() {
             "README",
         ]
     );
-    assert_eq!(run.totals(), (7, 0, 0));
+    assert_eq!(run.totals(), (8, 0, 0));
 }
 
 #[test]
@@ -814,7 +814,7 @@ fn a_voice_memo_recorded_after_ingest_joins_its_photo() {
 
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
 
-    assert_eq!(again.totals(), (1, 1, 0));
+    assert_eq!(again.totals(), (2, 1, 0));
     let voice_memo = again.records()[0].voice_memo.clone().unwrap();
     assert!(voice_memo.ends_with("destination/_DSC0002.WAV"));
     let names: Vec<String> = files_below(&root.path().join("destination"))
@@ -876,7 +876,7 @@ fn cancelling_stops_early_and_the_next_run_copies_the_rest() {
     drain.join().unwrap();
 
     assert_eq!(cancelled.outcome, CardOutcome::Cancelled);
-    assert_eq!((cancelled.files_copied, cancelled.files_failed), (1, 0));
+    assert_eq!((cancelled.counts.copied, cancelled.counts.failed), (1, 0));
     let names: Vec<String> = files_below(&root.path().join("destination"))
         .into_keys()
         .collect();
@@ -1009,7 +1009,7 @@ fn a_photo_is_copied_when_its_voice_memo_cannot_be_read_and_the_memo_is_reported
     fs::set_permissions(&memo, fs::Permissions::from_mode(0o644)).unwrap();
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
 
-    assert_eq!(again.totals(), (1, 1, 0));
+    assert_eq!(again.totals(), (2, 1, 0));
     let names: Vec<String> = files_below(&root.path().join("destination"))
         .into_keys()
         .collect();
@@ -1076,9 +1076,9 @@ fn cancelling_one_card_leaves_the_others_copying() {
             .unwrap()
     };
     assert_eq!(of(cancelled_card).outcome, CardOutcome::Cancelled);
-    assert!(of(cancelled_card).files_copied < 40);
+    assert!(of(cancelled_card).counts.copied < 40);
     assert_eq!(of(cards[1].id()).outcome, CardOutcome::Completed);
-    assert_eq!(of(cards[1].id()).files_copied, 40);
+    assert_eq!(of(cards[1].id()).counts.copied, 40);
 }
 
 #[test]

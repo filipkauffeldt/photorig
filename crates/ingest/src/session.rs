@@ -321,7 +321,7 @@ mod tests {
         assert!(session.add_cards(vec![card]).is_empty());
         let summaries = session.finish();
         collector.join().unwrap();
-        assert_eq!(summaries[0].files_copied, 2);
+        assert_eq!(summaries[0].counts.copied, 2);
         summaries[0].files_verified_from_cache
     }
 

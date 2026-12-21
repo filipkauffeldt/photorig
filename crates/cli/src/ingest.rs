@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use photorig_core::{CardId, ImageId, IngestEvent};
+use photorig_core::{CardId, FileCounts, ImageId, IngestEvent};
 use photorig_ingest::{
     Card, CardOutcome, CardSummary, FileTypes, IngestFilters, IngestPlan, IngestSession, Layout,
     LockFilter, default_ledger_path, watch_cards,
@@ -266,6 +266,7 @@ fn describe_event(
             files_total,
             bytes_done,
             bytes_total,
+            counts: _,
         } => {
             let done = megabytes(bytes_done);
             let total = megabytes(bytes_total);
@@ -290,12 +291,10 @@ fn print_summaries(
     println!();
     for summary in summaries {
         println!(
-            "{}: {}, {} copied, {} skipped, {} failed, {}",
+            "{}: {}, {}{}",
             label_of(labels, summary.card),
             outcome_name(summary.outcome),
-            summary.files_copied,
-            summary.files_skipped,
-            summary.files_failed,
+            counts_text(summary.counts),
             throughput(summary.bytes_copied, summary.elapsed),
         );
     }
@@ -318,6 +317,13 @@ fn print_summaries(
     }
 }
 
+fn counts_text(counts: FileCounts) -> String {
+    counts
+        .non_zero()
+        .map(|(number, what)| format!("{number} {what}, "))
+        .collect()
+}
+
 fn megabytes_per_second_text(bytes: u64, elapsed: Duration) -> String {
     match elapsed.as_secs_f64() > 0.0 {
         true => format!("{:.0} MB/s", bytes as f64 / elapsed.as_secs_f64() / 1e6),
@@ -330,7 +336,7 @@ fn milliseconds_text(elapsed: Duration) -> String {
 }
 
 fn fail_unless_every_file_is_safe(summaries: &[CardSummary], rejected_count: usize) -> Result<()> {
-    let failed_files: u32 = summaries.iter().map(|summary| summary.files_failed).sum();
+    let failed_files: u32 = summaries.iter().map(|summary| summary.counts.failed).sum();
     let unfinished_cards = summaries
         .iter()
         .filter(|summary| summary.outcome != CardOutcome::Completed)

@@ -1,4 +1,4 @@
-use photorig_core::{CardId, IngestEvent};
+use photorig_core::{CardId, FileCounts, IngestEvent};
 use rune::Tx;
 
 use super::grid::PlaceInGrid;
@@ -153,11 +153,13 @@ impl State {
                 files_total,
                 bytes_done,
                 bytes_total,
+                counts,
             } => {
                 self.record_card_progress(
                     card,
                     (files_done, files_total),
                     (bytes_done, bytes_total),
+                    counts,
                 );
                 return false;
             }
@@ -192,9 +194,10 @@ impl State {
         card: CardId,
         (files_done, files_total): (u32, u32),
         (bytes_done, bytes_total): (u64, u64),
+        counts: FileCounts,
     ) {
         if let Some(run) = self.ingest.run_mut(card) {
-            run.record_progress(files_done, files_total, bytes_done, bytes_total);
+            run.record_progress(files_done, files_total, bytes_done, bytes_total, counts);
         }
     }
 

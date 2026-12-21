@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 
-use photorig_core::{Action, CardId, ColorLabel, Rating};
+use photorig_core::{Action, CardId, ColorLabel, FileCounts, Rating};
 use photorig_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
 use photorig_meta::{
     CodeReplacementSet, Crop, FieldMode, FieldName, MetadataTemplate, TemplateEntry, TemplateLabel,
@@ -750,16 +750,28 @@ fn show_card_runs(state: &mut State) {
     for (card, name, media, done, total, seconds) in cards {
         let bytes = |files: u32| u64::from(files) * 25_000_000;
         let mut run = CardRun::starting(card, name, media);
-        run.record_progress(done, total, bytes(done), bytes(total));
+        run.record_progress(done, total, bytes(done), bytes(total), copied(done));
         run.started -= Duration::from_secs(seconds);
         state.ingest.runs.push(run);
+    }
+}
+
+fn copied(files: u32) -> FileCounts {
+    FileCounts {
+        copied: files,
+        ..FileCounts::default()
     }
 }
 
 fn show_ingest_failures(state: &mut State) {
     mark_the_first_photos(state);
     let mut run = CardRun::starting(CardId(1), "NIKON D5", Media::Xqd);
-    run.record_progress(640, 640, 16_000_000_000, 16_000_000_000);
+    let counts = FileCounts {
+        copied: 638,
+        failed: 2,
+        ..FileCounts::default()
+    };
+    run.record_progress(640, 640, 16_000_000_000, 16_000_000_000, counts);
     let failures = [
         (
             "_DSC8361.NEF",
