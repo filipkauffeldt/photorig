@@ -56,6 +56,33 @@ const EXPEED_6_AREA: ImageSpaceOffsets = ImageSpaceOffsets {
     area_height: 0x34,
 };
 
+// https://exiftool.org/TagNames/Nikon.html#AFInfo2V0400
+const EXPEED_7_AREA: ImageSpaceOffsets = ImageSpaceOffsets {
+    image_width: 0x3E,
+    image_height: 0x40,
+    center_x: 0x42,
+    center_y: 0x44,
+    area_width: 0x46,
+    area_height: 0x48,
+};
+
+// The camera enlarges a DX crop to fill the AF image, but only masks the edges for 1:1 and 16:9.
+fn largest_area_with_picture_proportions(
+    (af_width, af_height): (f32, f32),
+    picture_size: Option<(u32, u32)>,
+) -> (f32, f32) {
+    let Some((picture_width, picture_height)) =
+        picture_size.filter(|&(width, height)| width > 0 && height > 0)
+    else {
+        return (af_width, af_height);
+    };
+    let picture_aspect = picture_width as f32 / picture_height as f32;
+    match picture_aspect > af_width / af_height {
+        true => (af_width, af_width / picture_aspect),
+        false => (af_height * picture_aspect, af_height),
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ViewfinderLayout {
     primary_point_byte: usize,
@@ -129,6 +156,7 @@ const GRID_153: PointGrid = PointGrid {
 pub(in crate::raw) fn read_focus_points(
     source: &mut impl Source,
     maker_note: Option<&MakerNote>,
+    picture_size: Option<(u32, u32)>,
 ) -> Result<FocusPoints> {
     let Some(note) = maker_note else {
         return Ok(FocusPoints::default());
@@ -137,26 +165,40 @@ pub(in crate::raw) fn read_focus_points(
         .tiff
         .read_bytes(source, &note.ifd, tag::NIKON_AF_INFO_2, LONGEST_AF_INFO)?;
     Ok(af_info.map_or_else(FocusPoints::default, |af_info| {
-        focus_points_in_af_info(&af_info, note.tiff.byte_order)
+        focus_points_in_af_info(&af_info, note.tiff.byte_order, picture_size)
     }))
 }
 
-fn focus_points_in_af_info(af_info: &[u8], byte_order: ByteOrder) -> FocusPoints {
+fn focus_points_in_af_info(
+    af_info: &[u8],
+    byte_order: ByteOrder,
+    picture_size: Option<(u32, u32)>,
+) -> FocusPoints {
     match af_info.get(..VERSION_LENGTH) {
-        Some(b"0300" | b"0301") => expeed_6_focus(af_info, byte_order),
-        Some(b"0100") => viewfinder_focus(af_info, byte_order, AF_INFO_0100),
-        Some(b"0101") => viewfinder_focus(af_info, byte_order, AF_INFO_0101),
+        Some(b"0300" | b"0301") => {
+            image_space_focus(af_info, byte_order, EXPEED_6_AREA, picture_size)
+        }
+        Some(b"0400" | b"0401" | b"0402") => {
+            image_space_focus(af_info, byte_order, EXPEED_7_AREA, picture_size)
+        }
+        Some(b"0100") => viewfinder_focus(af_info, byte_order, AF_INFO_0100, picture_size),
+        Some(b"0101") => viewfinder_focus(af_info, byte_order, AF_INFO_0101, picture_size),
         _ => FocusPoints::default(),
     }
 }
 
-fn expeed_6_focus(af_info: &[u8], byte_order: ByteOrder) -> FocusPoints {
+fn image_space_focus(
+    af_info: &[u8],
+    byte_order: ByteOrder,
+    offsets: ImageSpaceOffsets,
+    picture_size: Option<(u32, u32)>,
+) -> FocusPoints {
     let has_coordinates = af_info.get(COORDINATES_AVAILABLE_BYTE) == Some(&COORDINATES_AVAILABLE);
-    let area = has_coordinates
-        .then(|| area_in_image_space(af_info, byte_order, EXPEED_6_AREA))
+    let primary = has_coordinates
+        .then(|| area_in_image_space(af_info, byte_order, offsets, picture_size))
         .flatten();
     FocusPoints {
-        primary: area,
+        primary,
         others: Vec::new(),
     }
 }
@@ -165,10 +207,11 @@ fn viewfinder_focus(
     af_info: &[u8],
     byte_order: ByteOrder,
     layout: ViewfinderLayout,
+    picture_size: Option<(u32, u32)>,
 ) -> FocusPoints {
     if af_info.get(DETECTION_METHOD_BYTE) == Some(&CONTRAST_DETECT) {
         return FocusPoints {
-            primary: area_in_image_space(af_info, byte_order, layout.live_view_area),
+            primary: area_in_image_space(af_info, byte_order, layout.live_view_area, picture_size),
             others: Vec::new(),
         };
     }
@@ -236,6 +279,7 @@ fn area_in_image_space(
     af_info: &[u8],
     byte_order: ByteOrder,
     offsets: ImageSpaceOffsets,
+    picture_size: Option<(u32, u32)>,
 ) -> Option<FocusArea> {
     let read = |offset: usize| -> Option<f32> {
         let bytes = af_info.get(offset..offset + SAMPLE_BYTES)?;
@@ -243,28 +287,27 @@ fn area_in_image_space(
     };
     let (image_width, image_height) = (read(offsets.image_width)?, read(offsets.image_height)?);
     let (center_x, center_y) = (read(offsets.center_x)?, read(offsets.center_y)?);
-    if image_width <= 0.0
-        || image_height <= 0.0
-        || center_x > image_width
-        || center_y > image_height
-    {
+    if image_width <= 0.0 || image_height <= 0.0 {
         return None;
     }
-    let side = |size: Option<f32>, image: f32, unknown: f32| match size {
-        Some(size) if size > 0.0 => (size / image).min(1.0),
+    let (width, height) =
+        largest_area_with_picture_proportions((image_width, image_height), picture_size);
+    let center_x = center_x - (image_width - width) / 2.0;
+    let center_y = center_y - (image_height - height) / 2.0;
+    if center_x < 0.0 || center_y < 0.0 || center_x > width || center_y > height {
+        return None;
+    }
+    let side = |size: Option<f32>, picture: f32, unknown: f32| match size {
+        Some(size) if size > 0.0 => (size / picture).min(1.0),
         _ => unknown,
     };
     Some(FocusArea {
-        center_x: center_x / image_width,
-        center_y: center_y / image_height,
-        width: side(
-            read(offsets.area_width),
-            image_width,
-            UNKNOWN_AREA_SIZE_FRACTION,
-        ),
+        center_x: center_x / width,
+        center_y: center_y / height,
+        width: side(read(offsets.area_width), width, UNKNOWN_AREA_SIZE_FRACTION),
         height: side(
             read(offsets.area_height),
-            image_height,
+            height,
             UNKNOWN_AREA_SIZE_FRACTION * SENSOR_ASPECT,
         ),
     })
@@ -278,6 +321,10 @@ mod tests {
 
     fn near(actual: f32, expected: f32) -> bool {
         (actual - expected).abs() < TOLERANCE
+    }
+
+    fn focus_points_in_af_info(af_info: &[u8], byte_order: ByteOrder) -> FocusPoints {
+        super::focus_points_in_af_info(af_info, byte_order, None)
     }
 
     fn expeed_6_af_info(coordinates_available: u8, centre: (u16, u16)) -> Vec<u8> {
@@ -310,6 +357,24 @@ mod tests {
         af_info[DETECTION_METHOD_BYTE] = 0;
         af_info[POINT_SCHEMA_BYTE] = schema;
         af_info[primary_byte] = primary;
+        af_info
+    }
+
+    fn expeed_7_af_info(
+        version: &[u8; 4],
+        byte_order: ByteOrder,
+        image: (u16, u16),
+        centre: (u16, u16),
+    ) -> Vec<u8> {
+        let mut af_info = version.to_vec();
+        af_info.resize(EXPEED_7_AREA.image_width, 0);
+        af_info[COORDINATES_AVAILABLE_BYTE] = COORDINATES_AVAILABLE;
+        for value in [image.0, image.1, centre.0, centre.1, 24, 32] {
+            af_info.extend(match byte_order {
+                ByteOrder::Little => value.to_le_bytes(),
+                ByteOrder::Big => value.to_be_bytes(),
+            });
+        }
         af_info
     }
 
@@ -446,8 +511,74 @@ mod tests {
     }
 
     #[test]
+    fn an_expeed_7_area_is_known_once_its_centre_is_complete_and_coordinates_are_available() {
+        for version in [b"0400", b"0401", b"0402"] {
+            for byte_order in [ByteOrder::Little, ByteOrder::Big] {
+                let mut af_info = expeed_7_af_info(version, byte_order, (480, 320), (120, 80));
+                for length in 0..=af_info.len() {
+                    assert_eq!(
+                        focus_points_in_af_info(&af_info[..length], byte_order).is_known(),
+                        length >= EXPEED_7_AREA.center_y + SAMPLE_BYTES,
+                        "{version:?} {byte_order:?} {length}"
+                    );
+                }
+                af_info[COORDINATES_AVAILABLE_BYTE] = 0;
+                assert!(!focus_points_in_af_info(&af_info, byte_order).is_known());
+            }
+        }
+    }
+
+    #[test]
+    fn an_area_is_placed_in_the_part_of_the_af_image_the_picture_shows() {
+        let whole = (480, 320);
+        for (image, centre, picture, expected) in [
+            (whole, (120, 80), None, Some([0.25, 0.25, 0.05, 0.1])),
+            (
+                whole,
+                (120, 80),
+                Some((240, 160)),
+                Some([0.25, 0.25, 0.05, 0.1]),
+            ),
+            (
+                whole,
+                (160, 80),
+                Some((320, 320)),
+                Some([0.25, 0.25, 0.075, 0.1]),
+            ),
+            (
+                whole,
+                (120, 95),
+                Some((480, 270)),
+                Some([0.25, 0.2593, 0.05, 0.1185]),
+            ),
+            (whole, (40, 160), Some((320, 320)), None),
+            (whole, (240, 10), Some((480, 270)), None),
+            (whole, (481, 160), None, None),
+            (whole, (240, 321), None, None),
+            ((0, 320), (0, 0), None, None),
+            ((480, 0), (0, 0), None, None),
+        ] {
+            let af_info = expeed_7_af_info(b"0400", ByteOrder::Little, image, centre);
+            let area = super::focus_points_in_af_info(&af_info, ByteOrder::Little, picture).primary;
+
+            let placed = area.map(|area| [area.center_x, area.center_y, area.width, area.height]);
+            assert_eq!(
+                placed.is_some(),
+                expected.is_some(),
+                "{centre:?} {picture:?}"
+            );
+            for (actual, expected) in placed.iter().flatten().zip(expected.iter().flatten()) {
+                assert!(
+                    near(*actual, *expected),
+                    "{centre:?} {picture:?}: {placed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn versions_and_schemas_it_does_not_know_have_no_focus_point() {
-        assert!(!focus_points_in_af_info(b"0400", ByteOrder::Little).is_known());
+        assert!(!focus_points_in_af_info(b"0500", ByteOrder::Little).is_known());
         assert!(
             !focus_points_in_af_info(&viewfinder_af_info(b"0100", 2, 7, 1), ByteOrder::Little)
                 .is_known()

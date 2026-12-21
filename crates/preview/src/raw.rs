@@ -21,7 +21,7 @@ use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
 use mpf::find_covering_preview;
 use nikon::{read_focus_points, read_in_camera_rating};
-use pixel_size::read_pixel_size;
+use pixel_size::{largest_jpeg_size, read_pixel_size};
 use previews::read_previews;
 use shooting::read_shooting_data;
 
@@ -430,7 +430,11 @@ fn describe(
         color_space: read_color_space(source, directories)?,
         orientation: read_orientation(source, directories)?,
         shooting: read_shooting_data(source, directories, lens.clone())?,
-        focus: read_focus_points(source, directories.nikon_note())?,
+        focus: read_focus_points(
+            source,
+            directories.nikon_note(),
+            largest_jpeg_size(&previews),
+        )?,
         in_camera_rating: read_nikon_in_camera_rating(source, directories, camera_make.as_deref())?,
         pixel_size: read_pixel_size(source, directories, &previews)?,
         camera_make,
