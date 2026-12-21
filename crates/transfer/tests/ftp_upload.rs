@@ -1333,3 +1333,33 @@ fn two_simultaneous_replacements_of_the_same_name_leave_one_whole_file() {
         "the published file must be exactly one of the two sources"
     );
 }
+
+#[test]
+fn a_file_name_with_a_newline_is_refused_without_retrying() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("a.jpg");
+    std::fs::write(&source, b"photo").unwrap();
+    let (address, _) = ScriptedFtpServer::spawn(temp.path(), ServerBehavior::default());
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(UploadJob {
+        remote_file_name: Some("a\nb.jpg".into()),
+        ..upload_job(&source, ftp_destination(address, "/incoming"))
+    });
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_failed_with(
+        &collected,
+        job,
+        r#""a\nb.jpg" contains a control character"#,
+    );
+    assert_eq!(
+        count_events_matching(&collected, |event| matches!(
+            event,
+            UploadEvent::Retrying { .. }
+        )),
+        0
+    );
+}

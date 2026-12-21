@@ -468,6 +468,8 @@ fn upload_with_retries(
             })?;
     let total_bytes = source_metadata.len();
     let wanted_file_name = remote_file_name_of(&job.local_path, job.remote_file_name.as_deref())?;
+    reject_control_characters(&wanted_file_name)?;
+    reject_control_characters(&job.destination.remote_directory)?;
     let source_fingerprint = SourceFingerprint::of_content(&source)?;
     let mut progress = ProgressReporter {
         job_id,
@@ -587,6 +589,15 @@ fn remote_file_name_of(local_path: &Path, override_name: Option<&str>) -> Result
             path: local_path.display().to_string(),
         })?;
     Ok(file_name.into())
+}
+
+fn reject_control_characters(remote_name: &str) -> Result<()> {
+    if remote_name.chars().any(char::is_control) {
+        return Err(TransferError::RemoteNameHasControlCharacter {
+            name: remote_name.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn retry_delay(first_retry_delay: Duration, attempt: u32) -> Duration {
