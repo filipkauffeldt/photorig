@@ -651,7 +651,7 @@ mod tests {
         metadata.fields.city = Some("Göteborg".to_owned());
         let embed = JpegMetadataEmbed {
             xmp_packet: packet_for(&metadata).into_bytes(),
-            iim_block: crate::iim::encode_iim(&metadata.fields).unwrap(),
+            iim_block: crate::iim::encode_iim(&metadata.fields),
         };
         let mut sink = Vec::new();
         let bytes_written = embed_metadata(&mut &jpeg[..], &mut sink, &embed).unwrap();
@@ -786,7 +786,7 @@ mod tests {
         jpeg.extend_from_slice(&[0xff, 0xd9]);
         let embed = JpegMetadataEmbed {
             xmp_packet: packet_for(&PhotoMetadata::default()).into_bytes(),
-            iim_block: crate::iim::encode_iim(&MetadataFields::default()).unwrap(),
+            iim_block: crate::iim::encode_iim(&MetadataFields::default()),
         };
         let mut sink = Vec::new();
         embed_metadata(&mut &jpeg[..], &mut sink, &embed).unwrap();
@@ -823,7 +823,7 @@ mod tests {
         jpeg.extend_from_slice(&[0xff, 0xd9]);
         let embed = JpegMetadataEmbed {
             xmp_packet: packet_for(&PhotoMetadata::default()).into_bytes(),
-            iim_block: crate::iim::encode_iim(&MetadataFields::default()).unwrap(),
+            iim_block: crate::iim::encode_iim(&MetadataFields::default()),
         };
         let mut sink = Vec::new();
         embed_metadata(&mut &jpeg[..], &mut sink, &embed).unwrap();

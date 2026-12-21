@@ -107,15 +107,15 @@ pub struct ImageResource {
     pub data: Vec<u8>,
 }
 
-pub fn encode_iim(fields: &MetadataFields) -> Result<Vec<u8>> {
+pub fn encode_iim(fields: &MetadataFields) -> Vec<u8> {
     let mut datasets = header_datasets();
     push_field_datasets(&mut datasets, fields);
-    Ok(finish_block(datasets))
+    finish_block(datasets)
 }
 
 pub fn encode_iim_merged(fields: &MetadataFields, existing_block: &[u8]) -> Result<Vec<u8>> {
     let Some(existing) = reusable_datasets(existing_block) else {
-        return encode_iim(fields);
+        return Ok(encode_iim(fields));
     };
     let current = decode_iim(existing_block)?;
     let mut datasets = header_datasets();
@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn round_trips_every_iim_field_with_the_utf8_marker() {
         let fields = sample_fields();
-        let block = encode_iim(&fields).unwrap();
+        let block = encode_iim(&fields);
         assert!(block.windows(3).any(|window| window == UTF8_MARKER));
         let decoded = decode_iim(&block).unwrap();
         let mut expected = fields.clone();
@@ -668,7 +668,7 @@ mod tests {
             keywords: vec!["k".to_owned()],
             ..MetadataFields::default()
         };
-        let block = encode_iim(&fields).unwrap();
+        let block = encode_iim(&fields);
         let datasets = parse_datasets(&block).unwrap();
         assert!(!datasets.iter().any(|(record, dataset, _)| {
             (*record, *dataset) == (APPLICATION_RECORD, DATE_CREATED)
@@ -690,7 +690,7 @@ mod tests {
                 city: Some("Stockholm".to_owned()),
                 ..MetadataFields::default()
             };
-            let block = encode_iim(&fields).unwrap();
+            let block = encode_iim(&fields);
             let datasets = parse_datasets(&block).unwrap();
             assert!(
                 !datasets.iter().any(|(record, dataset, _)| {
@@ -792,8 +792,7 @@ mod tests {
         let existing = encode_iim(&MetadataFields {
             date_created: Some("2026-10-27T20:15:04".to_owned()),
             ..MetadataFields::default()
-        })
-        .unwrap();
+        });
 
         for merged in [
             encode_iim_merged(&fields, &existing).unwrap(),
@@ -815,7 +814,7 @@ mod tests {
             date_created: Some("2026-10-27".to_owned()),
             ..MetadataFields::default()
         };
-        let decoded = decode_iim(&encode_iim(&fields).unwrap()).unwrap();
+        let decoded = decode_iim(&encode_iim(&fields)).unwrap();
         assert_eq!(decoded.date_created.as_deref(), Some("2026-10-27"));
     }
 
@@ -825,7 +824,7 @@ mod tests {
             date_created: Some("2026-10-27T20:15:04+01:00".to_owned()),
             ..MetadataFields::default()
         };
-        let decoded = decode_iim(&encode_iim(&fields).unwrap()).unwrap();
+        let decoded = decode_iim(&encode_iim(&fields)).unwrap();
         assert_eq!(
             decoded.date_created.as_deref(),
             Some("2026-10-27T20:15:04+01:00")
@@ -834,7 +833,7 @@ mod tests {
 
     #[test]
     fn datasets_are_sorted_by_record_and_dataset_number() {
-        let block = encode_iim(&sample_fields()).unwrap();
+        let block = encode_iim(&sample_fields());
         let datasets = parse_datasets(&block).unwrap();
         let keys: Vec<(u8, u8)> = datasets.iter().map(|(r, d, _)| (*r, *d)).collect();
         let mut sorted = keys.clone();
@@ -895,7 +894,7 @@ mod tests {
 
     #[test]
     fn wraps_and_unwraps_a_photoshop_irb() {
-        let iim_block = encode_iim(&sample_fields()).unwrap();
+        let iim_block = encode_iim(&sample_fields());
         let resources = vec![
             ImageResource {
                 id: 0x0305,
@@ -926,7 +925,7 @@ mod tests {
 
     #[test]
     fn finds_the_iptc_resources_among_others() {
-        let iim_block = encode_iim(&MetadataFields::default()).unwrap();
+        let iim_block = encode_iim(&MetadataFields::default());
         let resources = vec![
             ImageResource {
                 id: 0x0305,
@@ -995,7 +994,7 @@ mod tests {
             ..MetadataFields::default()
         };
         let merged = encode_iim_merged(&fields, &latin1_block).unwrap();
-        assert_eq!(merged, encode_iim(&fields).unwrap());
+        assert_eq!(merged, encode_iim(&fields));
     }
 
     #[test]
@@ -1006,7 +1005,7 @@ mod tests {
         };
         assert_eq!(
             encode_iim_merged(&fields, &[]).unwrap(),
-            encode_iim(&fields).unwrap()
+            encode_iim(&fields)
         );
     }
 
@@ -1018,7 +1017,7 @@ mod tests {
         };
         assert_eq!(
             encode_iim_merged(&fields, &[0x1c, 2, 25, 0]).unwrap(),
-            encode_iim(&fields).unwrap()
+            encode_iim(&fields)
         );
     }
 
@@ -1027,8 +1026,7 @@ mod tests {
         let existing = encode_iim(&MetadataFields {
             city: Some("Malm\u{f6}".to_owned()),
             ..MetadataFields::default()
-        })
-        .unwrap();
+        });
         let merged = encode_iim_merged(&MetadataFields::default(), &existing).unwrap();
         let datasets = parse_datasets(&merged).unwrap();
         assert!(
