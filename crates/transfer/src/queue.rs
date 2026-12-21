@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::commit::{Unsettled, move_part_file_into_place, settle_earlier_attempt};
 use crate::fingerprint::SourceFingerprint;
 use crate::job::{JobId, UploadEvent, UploadJob};
-use crate::placement::{Placement, choose_placement};
+use crate::placement::{Placement, choose_placement, placement_named};
 use crate::server_wait::{CANCEL_POLL_INTERVAL, ServerWait, Timeouts};
 use crate::transport::{Transport, connect_transport};
 use crate::{Result, TransferError};
@@ -495,12 +496,13 @@ fn upload_with_retries(
         cancel_flag,
         options,
     };
+    let mut unsettled = Unsettled::default();
     let mut attempt: u32 = 1;
-    loop {
+    let delivery = loop {
         if cancel_flag.load(Ordering::Relaxed) {
-            return Err(TransferError::Canceled);
+            break Err(TransferError::Canceled);
         }
-        match attempt_upload(&attempt_input, &mut source, &mut progress) {
+        match attempt_upload(&attempt_input, &mut source, &mut progress, &mut unsettled) {
             Err(failure) if failure.is_retryable() && attempt < options.max_attempts => {
                 let delay = retry_delay(options.first_retry_delay, attempt);
                 let _ = events.send(UploadEvent::Retrying {
@@ -509,12 +511,15 @@ fn upload_with_retries(
                     attempt: attempt + 1,
                     delay,
                 });
-                wait_while_cancelable(delay, cancel_flag)?;
+                if let Err(canceled) = wait_while_cancelable(delay, cancel_flag) {
+                    break Err(canceled);
+                }
                 attempt += 1;
             }
-            delivery => return delivery,
+            delivery => break delivery,
         }
-    }
+    };
+    delivery.map_err(|failure| unsettled.explain(failure))
 }
 
 struct AttemptInput<'a> {
@@ -545,6 +550,7 @@ fn attempt_upload(
     input: &AttemptInput,
     source: &mut File,
     progress: &mut ProgressReporter,
+    unsettled: &mut Unsettled,
 ) -> Result<Delivery> {
     let destination = &input.job.destination;
     let mut transport = connect_transport(
@@ -553,6 +559,20 @@ fn attempt_upload(
         input.options.known_hosts_path.as_deref(),
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
+    let wanted = placement_named(
+        &destination.remote_directory,
+        input.wanted_file_name,
+        input.source_fingerprint,
+    );
+    if let Some(remote_file_name) = settle_earlier_attempt(
+        transport.as_mut(),
+        &wanted,
+        input.job.if_exists,
+        input.total_bytes,
+        unsettled,
+    )? {
+        return Ok(Delivery::Sent { remote_file_name });
+    }
     let placement = choose_placement(
         transport.as_mut(),
         &destination.remote_directory,
@@ -564,7 +584,7 @@ fn attempt_upload(
         return Ok(Delivery::Skipped);
     };
     send_into_part_file(input, transport.as_mut(), source, &placement, progress)?;
-    move_part_file_into_place(transport.as_mut(), &placement)?;
+    move_part_file_into_place(transport.as_mut(), &placement, unsettled)?;
     Ok(Delivery::Sent {
         remote_file_name: placement.file_name,
     })
@@ -591,15 +611,6 @@ fn send_into_part_file(
         resume_offset,
         &mut |bytes_sent| progress.report(bytes_sent, input.total_bytes, input.cancel_flag),
     )
-}
-
-fn move_part_file_into_place(transport: &mut dyn Transport, placement: &Placement) -> Result<()> {
-    if placement.replaces_existing_file
-        && transport.remote_file_size(&placement.final_path)?.is_some()
-    {
-        transport.remove_file(&placement.final_path)?;
-    }
-    transport.rename_file(&placement.part_path, &placement.final_path)
 }
 
 fn remote_file_name_of(local_path: &Path, override_name: Option<&str>) -> Result<String> {

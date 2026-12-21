@@ -9,8 +9,8 @@ use russh::keys::Algorithm;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId};
 use russh_sftp::protocol::{
-    Attrs, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
-    StatusCode,
+    Attrs, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, SftpString, Status,
+    StatusCode, Version,
 };
 
 use photorig_transfer::{
@@ -29,6 +29,8 @@ struct TestState {
     bytes_written: AtomicU64,
     dropped: AtomicBool,
     silent_at: Option<SilentAt>,
+    posix_rename: bool,
+    refuse_remove: bool,
     write_delay: Duration,
 }
 
@@ -282,8 +284,41 @@ impl russh_sftp::server::Handler for TestSftpHandler {
     }
 
     async fn remove(&mut self, id: u32, filename: SftpString) -> Result<Status, Self::Error> {
+        if self.state.refuse_remove {
+            return Err(StatusCode::PermissionDenied);
+        }
         std::fs::remove_file(self.local_path(&filename)).map_err(|_| StatusCode::NoSuchFile)?;
         Ok(Self::status_ok(id))
+    }
+
+    async fn init(
+        &mut self,
+        _version: u32,
+        _extensions: HashMap<String, String>,
+    ) -> Result<Version, Self::Error> {
+        let mut version = Version::new();
+        if self.state.posix_rename {
+            version
+                .extensions
+                .insert("posix-rename@openssh.com".into(), "1".into());
+        }
+        Ok(version)
+    }
+
+    async fn extended(
+        &mut self,
+        id: u32,
+        request: String,
+        data: Vec<u8>,
+    ) -> Result<Packet, Self::Error> {
+        if request != "posix-rename@openssh.com" || !self.state.posix_rename {
+            return Err(StatusCode::OpUnsupported);
+        }
+        let (from, rest) = leading_ssh_string(&data);
+        let (to, _) = leading_ssh_string(rest);
+        std::fs::rename(self.local_path(from), self.local_path(to))
+            .map_err(|_| StatusCode::Failure)?;
+        Ok(Self::status_ok(id).into())
     }
 
     async fn realpath(&mut self, id: u32, _path: SftpString) -> Result<Name, Self::Error> {
@@ -292,6 +327,14 @@ impl russh_sftp::server::Handler for TestSftpHandler {
             files: vec![File::dummy("/")],
         })
     }
+}
+
+// An SSH string is a big-endian `u32` length followed by that many bytes (RFC 4251 section 5).
+fn leading_ssh_string(data: &[u8]) -> (&str, &[u8]) {
+    let (length, rest) = data.split_at(4);
+    let length = u32::from_be_bytes(length.try_into().unwrap()) as usize;
+    let (text, rest) = rest.split_at(length);
+    (std::str::from_utf8(text).unwrap(), rest)
 }
 
 static SERVER_HOST_KEYS: LazyLock<Mutex<HashMap<u16, russh::keys::ssh_key::PublicKey>>> =
@@ -1089,6 +1132,52 @@ fn a_server_that_never_says_hello_times_out() {
     queue.shutdown();
 
     assert_failed_with(&collected, job, "timed out waiting for the SSH handshake");
+}
+
+fn replace_a_delivered_file(state: impl FnOnce(&Path) -> TestState) {
+    let temp = tempfile::tempdir().unwrap();
+    let incoming = temp.path().join("incoming");
+    std::fs::create_dir(&incoming).unwrap();
+    std::fs::write(incoming.join("a.jpg"), b"delivered").unwrap();
+    let port = spawn_test_sftp_server(Arc::new(state(temp.path())));
+    let source = write_generated_file(temp.path(), "a.jpg", 16);
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(
+        events,
+        quick_options(&store_trusting_server(port, temp.path())),
+    );
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "/incoming", password_credential()),
+    ));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
+    let names: Vec<_> = std::fs::read_dir(&incoming)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["a.jpg"]);
+    assert_eq!(
+        std::fs::read(incoming.join("a.jpg")).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+}
+
+#[test]
+fn replace_uses_the_posix_rename_extension_to_rename_over_the_old_file() {
+    replace_a_delivered_file(|root| TestState {
+        posix_rename: true,
+        refuse_remove: true,
+        ..password_state(root)
+    });
+}
+
+#[test]
+fn replace_swaps_the_files_without_the_posix_rename_extension() {
+    replace_a_delivered_file(password_state);
 }
 
 #[test]

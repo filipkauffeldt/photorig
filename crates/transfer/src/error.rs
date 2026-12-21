@@ -102,6 +102,16 @@ pub enum TransferError {
     LocalFileNameNotUtf8 { path: String },
     #[error("the remote name {name:?} contains a control character")]
     RemoteNameHasControlCharacter { name: String },
+    #[error("{cause}; look for the old file at {old_path}")]
+    OldFileLeftBehind {
+        old_path: String,
+        cause: Box<TransferError>,
+    },
+    #[error("the new file is in place, but the old one is still at {old_path}: {cause}")]
+    OldFileNotRemoved {
+        old_path: String,
+        cause: Box<TransferError>,
+    },
     #[error("no free name for {file_name} on the server")]
     NoFreeRemoteName { file_name: String },
     #[error("the upload was canceled")]
@@ -115,6 +125,9 @@ impl TransferError {
             Self::PinnedCertificateMismatch { .. } => Some(TrustProblem::CertificateChanged),
             Self::HostKeyNotTrusted { .. } => Some(TrustProblem::HostKeyNotTrusted),
             Self::HostKeyChanged { .. } => Some(TrustProblem::HostKeyChanged),
+            Self::OldFileLeftBehind { cause, .. } | Self::OldFileNotRemoved { cause, .. } => {
+                cause.trust_problem()
+            }
             _ => None,
         }
     }

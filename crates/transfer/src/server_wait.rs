@@ -1,12 +1,14 @@
 use std::future::Future;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::{Result, TransferError};
 
 pub(crate) const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
+// Long enough for a healthy server to finish a few renames, short enough to still feel immediate.
+const CANCEL_GRACE: Duration = Duration::from_secs(1);
 
 static NETWORK_RUNTIME: LazyLock<tokio::runtime::Runtime> =
     LazyLock::new(|| tokio::runtime::Runtime::new().expect("the network runtime starts"));
@@ -23,6 +25,8 @@ pub(crate) struct ServerWait {
     host: String,
     timeouts: Timeouts,
     cancel_flag: Arc<AtomicBool>,
+    cancel_grace: Duration,
+    cancel_noticed: OnceLock<Instant>,
 }
 
 impl ServerWait {
@@ -31,6 +35,8 @@ impl ServerWait {
             host: host.to_owned(),
             timeouts,
             cancel_flag,
+            cancel_grace: Duration::ZERO,
+            cancel_noticed: OnceLock::new(),
         }
     }
 
@@ -45,6 +51,19 @@ impl ServerWait {
 
     pub(crate) fn idle_limit(&self) -> Duration {
         self.timeouts.idle
+    }
+
+    pub(crate) fn defer_cancel(&mut self) -> Result<()> {
+        if self.cancel_flag.load(Ordering::Relaxed) {
+            return Err(TransferError::Canceled);
+        }
+        self.cancel_grace = CANCEL_GRACE;
+        Ok(())
+    }
+
+    fn cancel_is_due(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
+            && self.cancel_noticed.get_or_init(Instant::now).elapsed() >= self.cancel_grace
     }
 
     pub(crate) fn connection<T>(
@@ -89,7 +108,7 @@ impl ServerWait {
             let mut exchange = pin!(exchange);
             let deadline = Instant::now() + limit;
             loop {
-                if self.cancel_flag.load(Ordering::Relaxed) {
+                if self.cancel_is_due() {
                     return Err(TransferError::Canceled);
                 }
                 let remaining = deadline.saturating_duration_since(Instant::now());

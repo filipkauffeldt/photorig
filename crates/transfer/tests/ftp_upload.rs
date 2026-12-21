@@ -21,7 +21,13 @@ struct ServerBehavior {
     listen_on_ipv6: bool,
     refuse_data_connections: bool,
     silent_at: Option<SilentAt>,
+    rename_overwrites: bool,
+    refuse_renaming_part_files: bool,
+    refuse_renaming_old_files: bool,
+    refuse_delete: bool,
+    lose_reply_to_rename: Option<usize>,
     delay_before_confirmation: Duration,
+    delay_before_renaming_part_files: Duration,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -42,6 +48,7 @@ struct SharedState {
     concurrent_uploads: AtomicUsize,
     two_concurrent_uploads_reached: AtomicBool,
     concurrent_gate_consumed: AtomicBool,
+    renames: AtomicUsize,
 }
 
 enum DataOutcome {
@@ -257,6 +264,9 @@ impl ScriptedFtpServer {
                     rename_source = Some(argument.into());
                     let _ = self.reply(&mut control, "350 ready for the destination");
                 }
+                "DELE" if self.behavior.refuse_delete => {
+                    let _ = self.reply(&mut control, "550 cannot delete");
+                }
                 "DELE" => match std::fs::remove_file(self.root.join(relative_path(argument))) {
                     Ok(()) => {
                         let _ = self.reply(&mut control, "250 deleted");
@@ -269,7 +279,13 @@ impl ScriptedFtpServer {
                     let from = rename_source.take().unwrap_or_default();
                     let from_path = self.root.join(relative_path(&from));
                     let to_path = self.root.join(relative_path(argument));
-                    if to_path.exists() {
+                    if (self.behavior.refuse_renaming_part_files && from.ends_with(".part"))
+                        || (self.behavior.refuse_renaming_old_files && from.ends_with(".old"))
+                    {
+                        let _ = self.reply(&mut control, "550 cannot rename");
+                        continue;
+                    }
+                    if to_path.exists() && !self.behavior.rename_overwrites {
                         let _ = self.reply(&mut control, "553 the target name exists");
                         continue;
                     }
@@ -279,8 +295,16 @@ impl ScriptedFtpServer {
                         stay_silent(&control);
                         return;
                     }
+                    if from.ends_with(".part") {
+                        std::thread::sleep(self.behavior.delay_before_renaming_part_files);
+                    }
                     match std::fs::rename(&from_path, &to_path) {
                         Ok(()) => {
+                            let renames = self.shared.renames.fetch_add(1, Ordering::SeqCst) + 1;
+                            if self.behavior.lose_reply_to_rename == Some(renames) {
+                                let _ = control.shutdown(Shutdown::Both);
+                                return;
+                            }
                             let _ = self.reply(&mut control, "250 renamed");
                         }
                         Err(_) => {
@@ -1602,6 +1626,275 @@ fn a_late_confirmation_gets_the_longer_limit() {
     queue.shutdown();
 
     assert_succeeded(&collected, job);
+}
+
+struct Replacement {
+    collected: Vec<UploadEvent>,
+    job: JobId,
+    incoming: PathBuf,
+    commands: Vec<String>,
+    _temp: tempfile::TempDir,
+}
+
+impl Replacement {
+    fn run(behavior: ServerBehavior, if_exists: IfExists) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let incoming = temp.path().join("incoming");
+        std::fs::create_dir(&incoming).unwrap();
+        if if_exists == IfExists::Replace {
+            std::fs::write(incoming.join("a.jpg"), b"delivered").unwrap();
+        }
+        let source = temp.path().join("a.jpg");
+        std::fs::write(&source, b"newer edit").unwrap();
+        let (address, shared) = ScriptedFtpServer::spawn(temp.path(), behavior);
+
+        let (events, event_receiver) = std::sync::mpsc::channel();
+        let queue = UploadQueue::start_with(events, quick_options());
+        let job = queue.enqueue(UploadJob {
+            if_exists,
+            ..upload_job(&source, ftp_destination(address, "/incoming"))
+        });
+        let collected = collect_events_until_settled(&event_receiver, 1);
+        queue.shutdown();
+        let commands = shared.commands.lock().unwrap().clone();
+
+        Self {
+            collected,
+            job,
+            incoming,
+            commands,
+            _temp: temp,
+        }
+    }
+
+    fn files(&self) -> Vec<(String, String)> {
+        let mut files: Vec<_> = std::fs::read_dir(&self.incoming)
+            .unwrap()
+            .flatten()
+            .map(|entry| {
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    std::fs::read_to_string(entry.path()).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn uploads(&self) -> usize {
+        self.commands
+            .iter()
+            .filter(|command| command.starts_with("STOR"))
+            .count()
+    }
+}
+
+fn only_the_new_file() -> Vec<(String, String)> {
+    vec![("a.jpg".into(), "newer edit".into())]
+}
+
+#[test]
+fn replace_renames_over_the_old_file_where_the_server_allows_it() {
+    let replacement = Replacement::run(
+        ServerBehavior {
+            rename_overwrites: true,
+            ..ServerBehavior::default()
+        },
+        IfExists::Replace,
+    );
+
+    assert_succeeded(&replacement.collected, replacement.job);
+    assert_eq!(replacement.files(), only_the_new_file());
+    assert!(
+        !replacement
+            .commands
+            .iter()
+            .any(|command| command.starts_with("DELE") || command == "RNFR /incoming/a.jpg")
+    );
+}
+
+#[test]
+fn replace_swaps_the_files_where_the_server_refuses_to_rename_over_one() {
+    let replacement = Replacement::run(ServerBehavior::default(), IfExists::Replace);
+
+    assert_succeeded(&replacement.collected, replacement.job);
+    assert_eq!(replacement.files(), only_the_new_file());
+}
+
+#[test]
+fn a_refused_rename_leaves_the_delivered_file_in_place() {
+    let replacement = Replacement::run(
+        ServerBehavior {
+            refuse_renaming_part_files: true,
+            ..ServerBehavior::default()
+        },
+        IfExists::Replace,
+    );
+
+    assert_failed_with(&replacement.collected, replacement.job, "cannot rename");
+    let files = replacement.files();
+    assert_eq!(files[0], ("a.jpg".into(), "delivered".into()));
+    assert!(files.iter().all(|(name, _)| !name.ends_with(".old")));
+}
+
+#[test]
+fn a_file_that_cannot_be_put_back_is_named_in_the_failure() {
+    let replacement = Replacement::run(
+        ServerBehavior {
+            refuse_renaming_part_files: true,
+            refuse_renaming_old_files: true,
+            ..ServerBehavior::default()
+        },
+        IfExists::Replace,
+    );
+
+    let (old_name, content) = replacement
+        .files()
+        .into_iter()
+        .find(|(name, _)| name.ends_with(".old"))
+        .expect("the old file is kept on the server");
+    assert_eq!(content, "delivered");
+    assert_failed_with(
+        &replacement.collected,
+        replacement.job,
+        &format!("look for the old file at /incoming/{old_name}"),
+    );
+}
+
+#[test]
+fn an_old_file_that_cannot_be_removed_is_reported_beside_the_delivered_new_one() {
+    let replacement = Replacement::run(
+        ServerBehavior {
+            refuse_delete: true,
+            ..ServerBehavior::default()
+        },
+        IfExists::Replace,
+    );
+
+    assert_failed_with(
+        &replacement.collected,
+        replacement.job,
+        "the new file is in place, but the old one is still at /incoming/a.jpg.",
+    );
+    assert_eq!(replacement.files()[0], only_the_new_file()[0]);
+}
+
+#[test]
+fn a_retry_recovers_a_connection_lost_after_the_old_file_was_moved_aside() {
+    let replacement = Replacement::run(
+        ServerBehavior {
+            lose_reply_to_rename: Some(1),
+            ..ServerBehavior::default()
+        },
+        IfExists::Replace,
+    );
+
+    assert_succeeded(&replacement.collected, replacement.job);
+    assert_eq!(replacement.files(), only_the_new_file());
+}
+
+#[test]
+fn a_retry_recovers_a_connection_lost_before_the_old_file_was_removed() {
+    let replacement = Replacement::run(
+        ServerBehavior {
+            lose_reply_to_rename: Some(2),
+            ..ServerBehavior::default()
+        },
+        IfExists::Replace,
+    );
+
+    assert_succeeded(&replacement.collected, replacement.job);
+    assert_eq!(replacement.files(), only_the_new_file());
+    assert_eq!(replacement.uploads(), 1);
+}
+
+#[test]
+fn a_rename_whose_reply_was_lost_is_not_uploaded_a_second_time() {
+    for if_exists in [IfExists::Skip, IfExists::RenameUniquely] {
+        let replacement = Replacement::run(
+            ServerBehavior {
+                lose_reply_to_rename: Some(1),
+                ..ServerBehavior::default()
+            },
+            if_exists,
+        );
+
+        assert_succeeded(&replacement.collected, replacement.job);
+        assert_eq!(replacement.files(), only_the_new_file(), "{if_exists:?}");
+        assert_eq!(replacement.uploads(), 1);
+    }
+}
+
+struct CanceledSwap {
+    collected: Vec<UploadEvent>,
+    job: JobId,
+    final_path: PathBuf,
+    _temp: tempfile::TempDir,
+}
+
+// Cancels once the old file is out of the way and the new one is being renamed into its place.
+fn cancel_in_the_middle_of_a_swap(behavior: ServerBehavior) -> CanceledSwap {
+    let temp = tempfile::tempdir().unwrap();
+    let final_path = temp.path().join("incoming/a.jpg");
+    std::fs::create_dir(temp.path().join("incoming")).unwrap();
+    std::fs::write(&final_path, b"delivered").unwrap();
+    let source = temp.path().join("a.jpg");
+    std::fs::write(&source, b"newer edit").unwrap();
+    let (address, shared) = ScriptedFtpServer::spawn(temp.path(), behavior);
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, patient_timeouts());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // The refused rename, moving the old file aside, then the new file into place.
+    while shared
+        .commands
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|command| command.starts_with("RNTO"))
+        .count()
+        < 3
+    {
+        assert!(Instant::now() < deadline, "the swap never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    queue.cancel(job);
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    CanceledSwap {
+        collected,
+        job,
+        final_path,
+        _temp: temp,
+    }
+}
+
+#[test]
+fn a_cancel_during_a_swap_lets_a_healthy_server_finish_it() {
+    let swap = cancel_in_the_middle_of_a_swap(ServerBehavior {
+        delay_before_renaming_part_files: Duration::from_millis(300),
+        ..ServerBehavior::default()
+    });
+
+    assert_succeeded(&swap.collected, swap.job);
+    assert_eq!(std::fs::read(&swap.final_path).unwrap(), b"newer edit");
+}
+
+#[test]
+fn a_cancel_during_a_swap_the_server_never_finishes_says_where_the_old_file_is() {
+    let swap = cancel_in_the_middle_of_a_swap(ServerBehavior {
+        silent_at: Some(SilentAt::PartRename),
+        ..ServerBehavior::default()
+    });
+
+    assert_failed_with(
+        &swap.collected,
+        swap.job,
+        "the upload was canceled; look for the old file at /incoming/a.jpg.",
+    );
 }
 
 #[test]

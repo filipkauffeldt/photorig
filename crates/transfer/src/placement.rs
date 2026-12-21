@@ -11,6 +11,7 @@ pub(crate) struct Placement {
     pub(crate) file_name: String,
     pub(crate) part_path: String,
     pub(crate) final_path: String,
+    pub(crate) old_path: String,
     pub(crate) replaces_existing_file: bool,
 }
 
@@ -72,7 +73,7 @@ fn first_unused_placement(
     })
 }
 
-fn placement_named(
+pub(crate) fn placement_named(
     remote_directory: &str,
     file_name: &str,
     source: &SourceFingerprint,
@@ -80,6 +81,7 @@ fn placement_named(
     let (part_path, final_path) = remote_paths(remote_directory, file_name, source);
     Placement {
         file_name: file_name.to_owned(),
+        old_path: format!("{final_path}.{}.old", source.as_str()),
         part_path,
         final_path,
         replaces_existing_file: false,
@@ -134,6 +136,10 @@ mod tests {
             _offset: u64,
             _on_chunk: &mut dyn FnMut(u64) -> Result<()>,
         ) -> Result<()> {
+            Ok(())
+        }
+
+        fn defer_cancel(&mut self) -> Result<()> {
             Ok(())
         }
 

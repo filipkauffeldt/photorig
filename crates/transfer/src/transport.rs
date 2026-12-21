@@ -18,8 +18,13 @@ pub(crate) trait Transport {
         on_chunk: &mut dyn FnMut(u64) -> Result<()>,
     ) -> Result<()>;
     fn remove_file(&mut self, remote_path: &str) -> Result<()>;
+    // Fails if already canceled. Otherwise a later cancel leaves a moment to finish what was begun.
+    fn defer_cancel(&mut self) -> Result<()>;
     // Fails with `RemoteRenameFailed` only when the server answered with a refusal.
     fn rename_file(&mut self, from: &str, to: &str) -> Result<()>;
+    fn rename_over(&mut self, from: &str, to: &str) -> Result<()> {
+        self.rename_file(from, to)
+    }
     fn verify_data_channel(&mut self, _remote_directory: &str) -> Result<()> {
         Ok(())
     }

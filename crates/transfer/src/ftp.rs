@@ -656,6 +656,10 @@ impl Transport for FtpTransport {
         }
     }
 
+    fn defer_cancel(&mut self) -> Result<()> {
+        self.server_wait.defer_cancel()
+    }
+
     fn remove_file(&mut self, remote_path: &str) -> Result<()> {
         self.server_wait
             .reply("the removal", self.connection.remove(remote_path))?

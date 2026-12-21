@@ -1,6 +1,7 @@
 pub mod keychain;
 pub mod known_hosts;
 
+mod commit;
 mod destination;
 mod error;
 mod fingerprint;

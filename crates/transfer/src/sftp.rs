@@ -309,6 +309,10 @@ impl Transport for SftpTransport {
             .map_err(|_| dropped())
     }
 
+    fn defer_cancel(&mut self) -> Result<()> {
+        self.server_wait.defer_cancel()
+    }
+
     fn remove_file(&mut self, remote_path: &str) -> Result<()> {
         self.server_wait
             .reply("the removal", self.sftp.remove_file(remote_path))?
@@ -319,6 +323,17 @@ impl Transport for SftpTransport {
         self.server_wait
             .reply("the rename", self.sftp.rename(from, to))?
             .map_err(|failure| rename_failure(failure, from, to, &self.host))
+    }
+
+    fn rename_over(&mut self, from: &str, to: &str) -> Result<()> {
+        let replaced = self
+            .server_wait
+            .reply("the rename", self.sftp.posix_rename(from, to))?
+            .map_err(|failure| rename_failure(failure, from, to, &self.host))?;
+        match replaced {
+            true => Ok(()),
+            false => self.rename_file(from, to),
+        }
     }
 }
 
