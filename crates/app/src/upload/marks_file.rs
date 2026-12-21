@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 use chrono::{DateTime, Utc};
+use photorig_core::file_replacement::replace_file;
 use photorig_core::path::display_path;
 
 pub(crate) const KEPT_UPLOAD_MARKS: usize = 100_000;
@@ -15,7 +16,6 @@ const FIRST_VERSION_HEADER: &str = "cull upload marks 1";
 const SENT: &str = "sent";
 const FAILED: &str = "failed";
 const CLEARED: &str = "cleared";
-const PART_EXTENSION: &str = "part";
 const BAD_EXTENSION: &str = "bad";
 const STALE_LINES_ALLOWED: usize = 10_000;
 
@@ -338,7 +338,7 @@ fn write_batch(path: &Path, batch: impl Iterator<Item = JournalWork>) -> std::io
             JournalWork::Append(change) => lines_to_append.extend(line_of(&change)),
             JournalWork::Rewrite(oldest_first) => {
                 lines_to_append.clear();
-                rewrite_through_a_part_file(path, oldest_first)?;
+                rewrite_the_whole_file(path, oldest_first)?;
             }
         }
     }
@@ -376,7 +376,7 @@ fn ends_mid_line(file: &mut std::fs::File) -> std::io::Result<bool> {
     Ok(last_byte[0] != b'\n')
 }
 
-fn rewrite_through_a_part_file(
+fn rewrite_the_whole_file(
     path: &Path,
     oldest_first: Vec<(PathBuf, SendAttempt)>,
 ) -> std::io::Result<()> {
@@ -387,9 +387,7 @@ fn rewrite_through_a_part_file(
             attempt: Some(attempt),
         }));
     }
-    let part = with_added_extension(path, PART_EXTENSION);
-    std::fs::write(&part, text)?;
-    std::fs::rename(&part, path)
+    replace_file(path, text.as_bytes())
 }
 
 fn with_added_extension(path: &Path, extension: &str) -> PathBuf {

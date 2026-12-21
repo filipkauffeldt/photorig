@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use photorig_transfer::{Credential, IfExists, Protocol, ResolvedDestination};
 use serde::{Deserialize, Serialize};
 
+use crate::config_files;
 use crate::send::SavedPlannedFile;
 
 pub(crate) const KEPT_SENT_RECORDS: usize = 10_000;
 
 const FORMAT_VERSION: u32 = 1;
-const PART_EXTENSION: &str = "toml.part";
 const BAD_EXTENSION: &str = "toml.bad";
 
 #[derive(Debug, thiserror::Error)]
@@ -200,19 +200,10 @@ pub(crate) fn save(path: &Path, file: &QueueFile) -> Result<(), QueueFileError> 
     let text = toml::to_string(file).map_err(|failure| QueueFileError::Unencodable {
         message: failure.to_string(),
     })?;
-    write_through_a_part_file(path, &text).map_err(|source| QueueFileError::Unwritable {
+    config_files::replace_file(path, &text).map_err(|source| QueueFileError::Unwritable {
         path: path.to_owned(),
         source,
     })
-}
-
-fn write_through_a_part_file(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let part = path.with_extension(PART_EXTENSION);
-    std::fs::write(&part, text)?;
-    std::fs::rename(&part, path)
 }
 
 pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
@@ -278,7 +269,21 @@ mod tests {
         save(&path, &file).unwrap();
 
         assert_eq!(load(&path).unwrap(), Some(file));
-        assert!(!path.with_extension(PART_EXTENSION).exists());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_failed_save_names_the_queue_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        std::fs::create_dir(&path).unwrap();
+
+        let failure = save(&path, &QueueFile::new(Vec::new(), Vec::new()));
+
+        assert!(
+            matches!(&failure, Err(QueueFileError::Unwritable { path: named, .. }) if *named == path),
+            "{failure:?}"
+        );
     }
 
     #[cfg(unix)]
