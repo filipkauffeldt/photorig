@@ -194,9 +194,12 @@ fn read_matrix_profile(profile: &[u8]) -> Option<MatrixProfileReading> {
 }
 
 fn tag_data<'a>(profile: &'a [u8], wanted: &[u8; 4]) -> Option<&'a [u8]> {
-    let tag_count = big_endian_u32(profile, PROFILE_HEADER_BYTES)? as usize;
+    let declared_tag_count = big_endian_u32(profile, PROFILE_HEADER_BYTES)? as usize;
+    let entries_start = PROFILE_HEADER_BYTES + TAG_COUNT_BYTES;
+    let available_entries = profile.len().checked_sub(entries_start)? / TAG_TABLE_ENTRY_BYTES;
+    let tag_count = declared_tag_count.min(available_entries);
     (0..tag_count)
-        .map(|index| PROFILE_HEADER_BYTES + TAG_COUNT_BYTES + index * TAG_TABLE_ENTRY_BYTES)
+        .map(|index| entries_start + index * TAG_TABLE_ENTRY_BYTES)
         .find(|entry| profile.get(*entry..entry + wanted.len()) == Some(wanted.as_slice()))
         .and_then(|entry| {
             let offset = big_endian_u32(profile, entry + TAG_OFFSET_FIELD)? as usize;

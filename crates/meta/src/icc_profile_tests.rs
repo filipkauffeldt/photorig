@@ -195,3 +195,15 @@ fn the_generated_profile_is_the_same_every_time() {
         adobe_rgb_1998_compatible_profile()
     );
 }
+
+#[test]
+fn a_profile_claiming_u32_max_tags_finds_none_and_is_not_srgb() {
+    let mut profile = vec![0u8; PROFILE_HEADER_BYTES + TAG_COUNT_BYTES];
+    profile[COLOR_SPACE_OFFSET..COLOR_SPACE_OFFSET + 4].copy_from_slice(RGB_COLOR_SPACE);
+    profile[FILE_SIGNATURE_OFFSET..FILE_SIGNATURE_OFFSET + 4].copy_from_slice(FILE_SIGNATURE);
+    profile[PROFILE_HEADER_BYTES..].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert_eq!(profile.len(), 132);
+
+    assert_eq!(tag_data(&profile, b"rXYZ"), None);
+    assert!(!icc_profile_is_srgb(&profile));
+}
