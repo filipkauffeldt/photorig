@@ -294,23 +294,19 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
         metadata.rating != current.rating || metadata.raw_rating != current.raw_rating;
     if rating_is_set {
         remove_property(document, RATING_PROPERTY);
-        if metadata.rating.0 > 0 {
-            append_property(
-                document,
-                RATING_PROPERTY,
-                vec![metadata.rating.0.to_string()],
-            );
+        let stars = Some(i32::from(metadata.rating.0)).filter(|&stars| stars > 0);
+        if let Some(value) = stars.or(metadata.raw_rating) {
+            append_property(document, RATING_PROPERTY, vec![value.to_string()]);
         }
     }
     let label_is_set = metadata.label != current.label || metadata.raw_label != current.raw_label;
     if label_is_set {
         remove_property(document, LABEL_PROPERTY);
-        if let Some(label) = metadata.label {
-            append_property(
-                document,
-                LABEL_PROPERTY,
-                vec![color_label_name(label).to_owned()],
-            );
+        let color_name = metadata
+            .label
+            .map(|label| color_label_name(label).to_owned());
+        if let Some(text) = color_name.or_else(|| metadata.raw_label.clone()) {
+            append_property(document, LABEL_PROPERTY, vec![text]);
         }
     }
     if metadata.tagged != current.tagged {

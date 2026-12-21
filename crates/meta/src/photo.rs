@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use photorig_core::MetadataFields;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
+use crate::change::MetadataChange;
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
-use crate::iim::{decode_iim, encode_iim_merged, iptc_resources, split_date_created};
-use crate::jpeg::{JpegMetadataEmbed, embed_metadata, read_jpeg_metadata_segments};
+use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
+use crate::jpeg::{JpegMetadataEmbed, JpegSegments, embed_metadata, read_jpeg_metadata_segments};
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
+use crate::xml::XmlElement;
 use crate::xmp::{
     PhotoMetadata, merge_metadata, merge_preserved_fragment, new_document, parse_xmp,
     read_metadata, serialize_packet,
@@ -45,6 +47,18 @@ pub fn write_photo_metadata_with_preserved_xmp(
     }
 }
 
+/// Applies one edit to what the file holds now, leaving everything the edit did not touch.
+pub fn write_metadata_change(path: &Path, change: &MetadataChange) -> Result<()> {
+    if change.is_empty() {
+        return Ok(());
+    }
+    match metadata_target(path) {
+        MetadataTarget::Embedded if is_jpeg_path(path) => change_jpeg_metadata(path, change),
+        MetadataTarget::Embedded => change_xmp_file_metadata(path, change),
+        MetadataTarget::Sidecar(sidecar) => change_xmp_file_metadata(&sidecar, change),
+    }
+}
+
 pub fn sidecar_of(path: &Path) -> PathBuf {
     sidecar_path_for(path)
 }
@@ -67,23 +81,32 @@ fn write_xmp_file_metadata(
     metadata: &PhotoMetadata,
     preserved_xmp: Option<&str>,
 ) -> Result<()> {
-    let document = match path.exists() {
-        true => {
-            let packet = fs::read_to_string(path)?;
-            parse_xmp(&packet)?
-        }
-        false => new_document(),
-    };
-    let mut merged = document;
+    let mut merged = read_xmp_file_document(path)?;
     merge_metadata(&mut merged, metadata);
     merge_preserved_xmp_into(&mut merged, preserved_xmp)?;
     replace_file_with_bytes(path, serialize_packet(&merged).as_bytes())
 }
 
-fn merge_preserved_xmp_into(
-    document: &mut crate::xml::XmlElement,
-    preserved_xmp: Option<&str>,
-) -> Result<()> {
+fn change_xmp_file_metadata(path: &Path, change: &MetadataChange) -> Result<()> {
+    let mut document = read_xmp_file_document(path)?;
+    merge_change(&mut document, change);
+    replace_file_with_bytes(path, serialize_packet(&document).as_bytes())
+}
+
+fn read_xmp_file_document(path: &Path) -> Result<XmlElement> {
+    match path.exists() {
+        true => parse_xmp(&fs::read_to_string(path)?),
+        false => Ok(new_document()),
+    }
+}
+
+fn merge_change(document: &mut XmlElement, change: &MetadataChange) {
+    let mut changed = read_metadata(document);
+    change.apply_to(&mut changed);
+    merge_metadata(document, &changed);
+}
+
+fn merge_preserved_xmp_into(document: &mut XmlElement, preserved_xmp: Option<&str>) -> Result<()> {
     match preserved_xmp {
         Some(preserved_xmp) => merge_preserved_fragment(document, preserved_xmp),
         None => Ok(()),
@@ -132,12 +155,7 @@ fn write_jpeg_metadata(
     metadata: &PhotoMetadata,
     preserved_xmp: Option<&str>,
 ) -> Result<()> {
-    if !path.exists() {
-        return Err(MetaError::MetadataMissing {
-            path: path.display().to_string(),
-        });
-    }
-    let existing_segments = read_jpeg_metadata_segments(open_buffered(path)?)?;
+    let existing_segments = read_existing_jpeg_segments(path)?;
     let mut document = existing_packet_document(&existing_segments);
     let existing_date = read_metadata(&document).fields.date_created;
     reject_a_new_unparseable_date(&metadata.fields, existing_date.as_deref())?;
@@ -148,9 +166,59 @@ fn write_jpeg_metadata(
         xmp_packet: serialize_packet(&document).into_bytes(),
         iim_block: encode_iim_merged(&metadata.fields, &existing_iim)?,
     };
+    replace_jpeg_metadata(path, &embed)
+}
+
+fn change_jpeg_metadata(path: &Path, change: &MetadataChange) -> Result<()> {
+    let existing_segments = read_existing_jpeg_segments(path)?;
+    let mut document = match existing_segments.xmp_packet() {
+        Some(packet) => parse_xmp(&String::from_utf8_lossy(packet))?,
+        None => new_document(),
+    };
+    let existing_date = read_metadata(&document).fields.date_created;
+    merge_change(&mut document, change);
+    let changed_xmp = read_metadata(&document);
+    reject_a_new_unparseable_date(&changed_xmp.fields, existing_date.as_deref())?;
+    let existing_iim = concatenated_iim_blocks(&existing_segments)?;
+    let embed = JpegMetadataEmbed {
+        iim_block: changed_iim_block(change, &changed_xmp, existing_iim)?,
+        xmp_packet: serialize_packet(&document).into_bytes(),
+    };
+    replace_jpeg_metadata(path, &embed)
+}
+
+fn changed_iim_block(
+    change: &MetadataChange,
+    changed_xmp: &PhotoMetadata,
+    existing_iim: Vec<u8>,
+) -> Result<Vec<u8>> {
+    if existing_iim.is_empty() {
+        return Ok(encode_iim(&changed_xmp.fields));
+    }
+    if !change.changes_fields() {
+        return Ok(existing_iim);
+    }
+    let mut changed_iim = PhotoMetadata {
+        fields: decode_iim(&existing_iim)?,
+        ..PhotoMetadata::default()
+    };
+    change.apply_to(&mut changed_iim);
+    encode_iim_merged(&changed_iim.fields, &existing_iim)
+}
+
+fn read_existing_jpeg_segments(path: &Path) -> Result<JpegSegments> {
+    if !path.exists() {
+        return Err(MetaError::MetadataMissing {
+            path: path.display().to_string(),
+        });
+    }
+    read_jpeg_metadata_segments(open_buffered(path)?)
+}
+
+fn replace_jpeg_metadata(path: &Path, embed: &JpegMetadataEmbed) -> Result<()> {
     replace_file_with(path, |part_file| {
         let source = open_buffered(path)?;
-        embed_metadata(source, part_file, &embed)?;
+        embed_metadata(source, part_file, embed)?;
         Ok(())
     })
 }
@@ -168,14 +236,14 @@ fn reject_a_new_unparseable_date(
     split_date_created(date_created).map(|_| ())
 }
 
-fn existing_packet_document(segments: &crate::jpeg::JpegSegments) -> crate::xml::XmlElement {
+fn existing_packet_document(segments: &JpegSegments) -> XmlElement {
     let parseable_packet = segments
         .xmp_packet()
         .and_then(|packet| parse_xmp(&String::from_utf8_lossy(packet)).ok());
     parseable_packet.unwrap_or_else(new_document)
 }
 
-fn concatenated_iim_blocks(segments: &crate::jpeg::JpegSegments) -> Result<Vec<u8>> {
+fn concatenated_iim_blocks(segments: &JpegSegments) -> Result<Vec<u8>> {
     let mut iim_blocks = Vec::new();
     for resource_data in iptc_resources(&segments.photoshop_resources()?) {
         iim_blocks.extend(resource_data.iter().copied());
@@ -339,6 +407,118 @@ mod tests {
             read_photo_metadata(&raw_path).unwrap_err(),
             MetaError::XmpNestedTooDeeply { .. }
         ));
+    }
+
+    fn jpeg_with_latin1_iim() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("latin1.jpg");
+        let mut iim = iim_dataset(2, 90, b"Malm\xf6");
+        iim.extend_from_slice(&iim_dataset(2, 120, b"Away fans"));
+        let mut jpeg = vec![0xff, 0xd8];
+        crate::jpeg::tests_support::push_segment(
+            &mut jpeg,
+            0xed,
+            &crate::jpeg::tests_support::build_app13(&[crate::iim::iim_resource(&iim)]),
+        );
+        crate::jpeg::tests_support::push_segment(&mut jpeg, 0xda, &[0, 4, 1, 0x3f, 0x00]);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        fs::write(&jpeg_path, jpeg).unwrap();
+        (directory, jpeg_path, iim)
+    }
+
+    fn change_from_the_file(path: &Path, edit: impl FnOnce(&mut PhotoMetadata)) -> MetadataChange {
+        let before = read_photo_metadata(path).unwrap();
+        let mut after = before.clone();
+        edit(&mut after);
+        MetadataChange::between(&before, &after)
+    }
+
+    fn iim_of(path: &Path) -> Vec<u8> {
+        let segments = read_existing_jpeg_segments(path).unwrap();
+        concatenated_iim_blocks(&segments).unwrap()
+    }
+
+    #[test]
+    fn a_rating_change_leaves_the_iim_block_byte_for_byte() {
+        let (_directory, jpeg_path, iim) = jpeg_with_latin1_iim();
+        let change = change_from_the_file(&jpeg_path, |metadata| metadata.set_rating(Rating(2)));
+
+        write_metadata_change(&jpeg_path, &change).unwrap();
+
+        assert_eq!(iim_of(&jpeg_path), iim);
+        let read_back = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(read_back.rating, Rating(2));
+        assert_eq!(read_back.fields.city.as_deref(), Some("Malm\u{f6}"));
+    }
+
+    #[test]
+    fn a_change_to_a_jpeg_whose_xmp_cannot_be_read_fails_and_leaves_the_file_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("broken.jpg");
+        let jpeg = crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(b"<x:xmpmeta");
+        fs::write(&jpeg_path, &jpeg).unwrap();
+        let change = MetadataChange::of_rating(Rating(2));
+
+        let failure = write_metadata_change(&jpeg_path, &change);
+
+        assert!(failure.is_err());
+        assert_eq!(fs::read(&jpeg_path).unwrap(), jpeg);
+    }
+
+    fn packet_dated(date_created: &str) -> String {
+        let mut original = PhotoMetadata::default();
+        original.fields.date_created = Some(date_created.to_owned());
+        crate::xmp::packet_for(&original)
+    }
+
+    #[test]
+    fn a_jpeg_with_a_partial_date_takes_edits_and_keeps_the_date() {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("partial.jpg");
+        let jpeg = crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(
+            packet_dated("2026").as_bytes(),
+        );
+        fs::write(&jpeg_path, jpeg).unwrap();
+
+        write_metadata_change(&jpeg_path, &MetadataChange::of_rating(Rating(2))).unwrap();
+        let change = change_from_the_file(&jpeg_path, |metadata| {
+            metadata.fields.city = Some("Kiel".to_owned());
+        });
+        write_metadata_change(&jpeg_path, &change).unwrap();
+
+        let read_back = read_photo_metadata(&jpeg_path).unwrap();
+        assert_eq!(read_back.rating, Rating(2));
+        assert_eq!(read_back.fields.city.as_deref(), Some("Kiel"));
+        assert_eq!(read_back.fields.date_created.as_deref(), Some("2026"));
+    }
+
+    #[test]
+    fn a_change_to_a_new_unparseable_date_is_refused_and_leaves_the_jpeg_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let jpeg_path = directory.path().join("typed.jpg");
+        let jpeg = crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(
+            packet_dated("2026-12-01").as_bytes(),
+        );
+        fs::write(&jpeg_path, &jpeg).unwrap();
+        let change = change_from_the_file(&jpeg_path, |metadata| {
+            metadata.fields.date_created = Some("last tuesday".to_owned());
+        });
+
+        let failure = write_metadata_change(&jpeg_path, &change);
+
+        assert!(matches!(failure, Err(MetaError::InvalidDateCreated { .. })));
+        assert_eq!(fs::read(&jpeg_path).unwrap(), jpeg);
+    }
+
+    #[test]
+    fn an_empty_change_creates_no_sidecar() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("sample.NEF");
+        fs::write(&raw_path, b"a raw file").unwrap();
+
+        write_metadata_change(&raw_path, &MetadataChange::default()).unwrap();
+
+        assert!(!directory.path().join("sample.xmp").exists());
     }
 
     #[test]

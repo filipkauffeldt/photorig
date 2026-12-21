@@ -1,5 +1,6 @@
 mod atomic_replace;
 mod capture_time;
+mod change;
 mod codes;
 mod crop;
 mod error;
@@ -33,6 +34,7 @@ pub use capture_time::{
     sidecar_capture_time, undo_capture_time_shift,
 };
 
+pub use change::{MetadataChange, MetadataPart};
 pub use codes::{
     CodeReplacementSet, CodeReplacementTable, ReplacedRange, Replacement, SelectedReplacement,
     decode_code_replacement_file, expand_code_replacements, instant_replacement,
@@ -64,7 +66,8 @@ pub use paths::{
     sidecar_path_for,
 };
 pub use photo::{
-    read_photo_metadata, sidecar_of, write_photo_metadata, write_photo_metadata_with_preserved_xmp,
+    read_photo_metadata, sidecar_of, write_metadata_change, write_photo_metadata,
+    write_photo_metadata_with_preserved_xmp,
 };
 pub use photomechanic::{
     import_photomechanic_template, photomechanic_template_from_packet,
