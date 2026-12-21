@@ -4,6 +4,7 @@ use rune::Tx;
 use super::marking::{AutoAdvance, Mark};
 use super::paging::CursorMove;
 use super::{MarkFilter, Overlay, SettingsTab, State, SwitcherStep, Turn, ViewMode, ZoomStep};
+use crate::metadata::MarkEdit;
 use crate::{ingest, upload};
 
 const ROTATING_JOB_LABEL: &str = "Rotating photos";
@@ -246,7 +247,7 @@ impl State {
             self.photos.read_camera_orientation_if_unknown(index);
             self.photos.rotate(index, turn);
         }
-        self.save_marks_of(targets);
+        self.save_marks_of(targets, |shown| MarkEdit::Orientation(shown.orientation));
     }
 }
 

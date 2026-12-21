@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use photorig_core::{ImageId, Orientation};
+use photorig_core::{ImageId, ImageRecord, Orientation};
 use photorig_meta::Crop;
 
 use super::Photos;
@@ -82,10 +82,19 @@ impl Photos {
 
     pub(in crate::state) fn adopt_marks_of_open_photos(&mut self, metadata: &EditedPhotos) {
         for record in &mut self.records {
-            if let Some(marks) = metadata.marks(record.id) {
-                record.rating = marks.rating;
-                record.label = marks.label;
-                record.tagged = marks.tagged;
+            adopt_marks_held_by(record, metadata);
+        }
+        self.counts_stale = true;
+    }
+
+    pub(in crate::state) fn adopt_marks_held_for(
+        &mut self,
+        indices: &[usize],
+        metadata: &EditedPhotos,
+    ) {
+        for &index in indices {
+            if let Some(record) = self.records.get_mut(index) {
+                adopt_marks_held_by(record, metadata);
             }
         }
         self.counts_stale = true;
@@ -135,5 +144,13 @@ impl Photos {
             self.crops.insert(photo, crop);
         }
         Some(photo)
+    }
+}
+
+fn adopt_marks_held_by(record: &mut ImageRecord, metadata: &EditedPhotos) {
+    if let Some(marks) = metadata.marks(record.id) {
+        record.rating = marks.rating;
+        record.label = marks.label;
+        record.tagged = marks.tagged;
     }
 }

@@ -4,7 +4,7 @@ use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
 use photorig_meta::{decode_iim, iptc_resources, read_jpeg_segments, read_photo_metadata};
 use photorig_preview::{RgbaImage, encode_jpeg};
 
-use super::edited_photos::{EditedPhotos, Marks, TemplatedWrite};
+use super::edited_photos::{EditedPhotos, MarkEdit, Marks, TemplatedWrite};
 use super::store::SidecarStore;
 
 const PHOTO: ImageId = ImageId(0);
@@ -49,7 +49,7 @@ fn a_pair_open_for_editing() -> Pair {
     Pair { folder, photos }
 }
 
-fn grey_jpeg() -> Vec<u8> {
+pub(super) fn grey_jpeg() -> Vec<u8> {
     let grey = RgbaImage {
         width: 16,
         height: 16,
@@ -58,7 +58,7 @@ fn grey_jpeg() -> Vec<u8> {
     encode_jpeg(&grey, 80).unwrap()
 }
 
-fn embedded_iptc_of(jpeg: &Path) -> MetadataFields {
+pub(super) fn embedded_iptc_of(jpeg: &Path) -> MetadataFields {
     let segments = read_jpeg_segments(std::fs::File::open(jpeg).unwrap()).unwrap();
     let blocks: Vec<u8> = iptc_resources(&segments.photoshop_resources().unwrap())
         .flatten()
@@ -101,10 +101,8 @@ fn a_field_edit_on_a_pair_reaches_the_jpegs_xmp_and_iptc() {
 #[test]
 fn an_edit_committed_while_typing_reaches_the_jpeg() {
     let mut pair = a_pair_open_for_editing();
-    let before = pair.photos.fields(PHOTO).unwrap().clone();
-
     pair.photos.unsaved_fields_mut(PHOTO).unwrap().description = Some("Late winner".into());
-    pair.photos.commit_edits_since(PHOTO, before);
+    pair.photos.commit_unsaved_fields(PHOTO);
 
     assert_eq!(
         pair.companion_fields().description.as_deref(),
@@ -120,15 +118,13 @@ fn an_edit_committed_while_typing_reaches_the_jpeg() {
 fn rating_label_and_tag_reach_the_jpeg() {
     let mut pair = a_pair_open_for_editing();
 
-    pair.photos.save_marks(vec![(
-        PHOTO,
-        Marks {
-            rating: Rating(4),
-            label: Some(ColorLabel::Red),
-            tagged: true,
-            orientation: None,
-        },
-    )]);
+    for mark in [
+        MarkEdit::Rating(Rating(4)),
+        MarkEdit::Label(Some(ColorLabel::Red)),
+        MarkEdit::Tagged(true),
+    ] {
+        pair.photos.save_marks(vec![(PHOTO, mark)]);
+    }
     pair.settle();
 
     let companion = read_photo_metadata(&pair.jpeg()).unwrap();
@@ -141,13 +137,8 @@ fn rating_label_and_tag_reach_the_jpeg() {
 fn a_rotation_leaves_the_jpegs_own_orientation_alone() {
     let mut pair = a_pair_open_for_editing();
 
-    pair.photos.save_marks(vec![(
-        PHOTO,
-        Marks {
-            orientation: Some(Orientation::Rotate90),
-            ..Marks::default()
-        },
-    )]);
+    let turned = MarkEdit::Orientation(Some(Orientation::Rotate90));
+    pair.photos.save_marks(vec![(PHOTO, turned)]);
     pair.settle();
 
     assert_eq!(

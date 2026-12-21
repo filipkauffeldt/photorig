@@ -18,6 +18,8 @@ mod keywords;
 mod mark_scan;
 #[cfg(test)]
 mod pair_tests;
+#[cfg(test)]
+mod save_tests;
 mod store;
 mod summary;
 
@@ -28,7 +30,9 @@ pub(crate) use caption_start::{CaptionPreview, CaptionStartRule, CaptionStartRul
 pub(crate) use code_sheet::{CodeLine, CodeRow, CodeSection, ShownCodes};
 pub(crate) use code_tables::{CodeFile, CodeTables};
 pub(crate) use context::{expansion_context, metadata_after_template};
-pub(crate) use edited_photos::{EditedPhotos, Marks, MetadataError, TemplatedWrite, Written};
+pub(crate) use edited_photos::{
+    EditedPhotos, MarkEdit, Marks, MetadataError, TemplatedWrite, Written,
+};
 pub(crate) use editor::FieldEditor;
 pub(crate) use field::comma_separated;
 pub(crate) use field::{

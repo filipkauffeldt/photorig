@@ -5,7 +5,9 @@ use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::{BackgroundOpens, State};
-use crate::metadata::{EditedPhotos, FoldedGroup, MemoryStore, SaveFence, ScannedPhoto};
+use crate::metadata::{
+    EditedPhotos, FoldedGroup, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto,
+};
 use crate::sample;
 use crate::sidebar_layout;
 
@@ -212,15 +214,16 @@ impl State {
         self.show_in_inspector_once_opened(photo);
     }
 
-    pub(super) fn save_marks_of(&mut self, indices: &[usize]) {
+    pub(super) fn save_marks_of(&mut self, indices: &[usize], edit_of: impl Fn(Marks) -> MarkEdit) {
         let marked = indices
             .iter()
             .filter_map(|&index| {
                 let record = self.photos.record(index)?;
-                Some((record.id, self.photos.marks_shown_of(index)?))
+                Some((record.id, edit_of(self.photos.marks_shown_of(index)?)))
             })
             .collect();
         self.metadata.save_marks(marked);
+        self.photos.adopt_marks_held_for(indices, &self.metadata);
     }
 
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {

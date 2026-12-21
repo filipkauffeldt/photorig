@@ -350,8 +350,10 @@ impl State {
             Direction::Backward => photo.before,
         };
         self.photos.show_capture_time_of(photo.photo, shown);
-        if let Some(date_created) = date_created_after(photo, direction) {
-            self.metadata.adopt_date_created(photo.photo, date_created);
+        if let Some(date_created) = date_created_after(photo, direction, ShiftedFile::Primary) {
+            let of_companion = date_created_after(photo, direction, ShiftedFile::Companion);
+            self.metadata
+                .adopt_date_created(photo.photo, date_created, of_companion);
         }
     }
 
@@ -474,14 +476,15 @@ fn shift_files_of(record: &ImageRecord, offset: i64) -> (Option<ShiftedPhoto>, V
     (shifted, failures)
 }
 
-fn date_created_after(photo: &ShiftedPhoto, direction: Direction) -> Option<Option<String>> {
-    let (_, primary) = photo
-        .files
-        .iter()
-        .find(|(file, _)| *file == ShiftedFile::Primary)?;
+fn date_created_after(
+    photo: &ShiftedPhoto,
+    direction: Direction,
+    wanted: ShiftedFile,
+) -> Option<Option<String>> {
+    let (_, shift) = photo.files.iter().find(|(file, _)| *file == wanted)?;
     Some(match direction {
-        Direction::Forward => StoredCaptureDates::at(primary.after).photoshop_date_created,
-        Direction::Backward => primary.previous_dates.photoshop_date_created.clone(),
+        Direction::Forward => StoredCaptureDates::at(shift.after).photoshop_date_created,
+        Direction::Backward => shift.previous_dates.photoshop_date_created.clone(),
     })
 }
 

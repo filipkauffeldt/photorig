@@ -112,9 +112,8 @@ fn read_photo_for_opening(generation: u64, wanted: OpenWanted, read: &ReadMetada
 }
 
 fn read_companion(jpeg: &Path, read: &ReadMetadata) -> Option<Companion> {
-    let metadata = read(jpeg).ok()?;
     Some(Companion {
         path: jpeg.to_owned(),
-        orientation: metadata.orientation,
+        metadata: read(jpeg).ok()?,
     })
 }

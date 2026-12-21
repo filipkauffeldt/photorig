@@ -121,14 +121,8 @@ fn a_raw_photo_opened_in_the_background_keeps_the_orientation_of_its_companion_j
         .unwrap();
     folder.wait_for_the_background_open();
 
-    folder.photos.save_marks(vec![(
-        PHOTO,
-        super::edited_photos::Marks {
-            rating: Rating(2),
-            orientation: Some(Orientation::Rotate90),
-            ..Default::default()
-        },
-    )]);
+    let rated = super::edited_photos::MarkEdit::Rating(Rating(2));
+    folder.photos.save_marks(vec![(PHOTO, rated)]);
     folder.photos.wait_for_saves();
 
     let companion = read_photo_metadata(&folder.jpeg()).unwrap();

@@ -12,7 +12,6 @@ use crate::metadata::{
 struct TypingSession {
     field: Field,
     photo: ImageId,
-    fields_before: MetadataFields,
 }
 
 pub(crate) struct Inspector {
@@ -177,8 +176,7 @@ impl State {
         let Some(session) = self.inspector.typing.take() else {
             return;
         };
-        self.metadata
-            .commit_edits_since(session.photo, session.fields_before);
+        self.metadata.commit_unsaved_fields(session.photo);
         if self.inspector.focused != Some(session.field) {
             self.refresh_inspector();
         }
@@ -194,11 +192,10 @@ impl State {
         let Some(photo) = self.current_photo() else {
             return;
         };
-        self.inspector.typing = self.metadata.fields(photo).map(|fields| TypingSession {
-            field,
-            photo,
-            fields_before: fields.clone(),
-        });
+        self.inspector.typing = self
+            .metadata
+            .is_open(photo)
+            .then_some(TypingSession { field, photo });
     }
 
     pub(crate) fn field_typed(&mut self, field: Field, cause: Option<InputCause>) {
