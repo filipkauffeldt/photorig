@@ -19,7 +19,7 @@ Downloads and documentation are on [PhotoRig.app](https://photorig.app). Release
 
 ## Supported formats
 
-Supports NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RW2, SRW, and JPEG files out of the box, including RAW + JPEG pairs and camera WAV voice memos. Fujifilm RAF and video files are not supported yet.
+Supports NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, SRW, and JPEG files out of the box, including RAW + JPEG pairs and camera WAV voice memos. Video files are not supported yet.
 
 ## Install
 

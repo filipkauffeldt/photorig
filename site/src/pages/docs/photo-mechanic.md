@@ -28,7 +28,7 @@ PhotoRig is built around the same folder-based ingest, culling, captioning, and 
 If your workflow depends on any of the following, keep them in mind before switching completely:
 
 - **Live Ingest** (automatically watching hot folders for incoming tethered or FTP shots)
-- **Fujifilm RAF** previews and **video files** (supported formats are NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RW2, SRW, and JPEG)
+- **Video files** (supported formats are NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, SRW, and JPEG)
 - **Structured keywords** (flat keyword lists are supported today)
 - **GPS / map view**
 - **Contact sheet PDFs, web galleries, and slideshows**
