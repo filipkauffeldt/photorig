@@ -9,6 +9,7 @@ use crate::self_test::self_test_runs_as_root;
 
 const PKEXEC_DISMISSED: i32 = 126;
 const PKEXEC_NOT_AUTHORISED: i32 = 127;
+const SYSTEM_PROGRAM_FOLDERS: [&str; 4] = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PackageManager {
@@ -24,7 +25,7 @@ pub(crate) enum Elevation {
 }
 
 pub(crate) fn install_rpm_with_package_manager(rpm: &Path) -> Result<(), UpdateError> {
-    let package_manager = find_package_manager(find_program_on_path)
+    let package_manager = find_package_manager(find_system_program)
         .ok_or(UpdateError::InstallerMissing { program: "dnf" })?;
     let elevation = elevation_for_this_run()?;
     let command_line = elevated_command_line(&elevation, &package_manager, rpm);
@@ -51,7 +52,7 @@ pub(crate) fn elevated_command_line(
 fn elevation_for_this_run() -> Result<Elevation, UpdateError> {
     match self_test_runs_as_root() {
         true => Ok(Elevation::AlreadyRoot),
-        false => find_program_on_path("pkexec")
+        false => find_system_program("pkexec")
             .map(Elevation::Pkexec)
             .ok_or(UpdateError::InstallerMissing { program: "pkexec" }),
     }
@@ -112,9 +113,14 @@ fn package_manager_name(manager: &PackageManager) -> &'static str {
     }
 }
 
-fn find_program_on_path(name: &str) -> Option<PathBuf> {
-    let search_path = std::env::var_os("PATH")?;
-    std::env::split_paths(&search_path)
+fn find_system_program(name: &str) -> Option<PathBuf> {
+    let folders = SYSTEM_PROGRAM_FOLDERS.map(Path::new);
+    find_program_in_folders(name, &folders)
+}
+
+fn find_program_in_folders(name: &str, folders: &[&Path]) -> Option<PathBuf> {
+    folders
+        .iter()
         .map(|folder| folder.join(name))
         .find(|candidate| candidate.is_file())
 }
@@ -129,6 +135,32 @@ mod tests {
                 .contains(&name)
                 .then(|| PathBuf::from(format!("/usr/bin/{name}")))
         }
+    }
+
+    #[test]
+    fn a_program_outside_the_system_folders_is_not_found() {
+        let system_folder = tempfile::tempdir().expect("temp dir");
+        let user_folder = tempfile::tempdir().expect("temp dir");
+        std::fs::write(user_folder.path().join("dnf"), b"").expect("write program");
+
+        assert_eq!(
+            find_program_in_folders("dnf", &[system_folder.path()]),
+            None
+        );
+    }
+
+    #[test]
+    fn the_first_folder_with_the_program_wins() {
+        let first_folder = tempfile::tempdir().expect("temp dir");
+        let second_folder = tempfile::tempdir().expect("temp dir");
+        let first_program = first_folder.path().join("dnf");
+        std::fs::write(&first_program, b"").expect("write program");
+        std::fs::write(second_folder.path().join("dnf"), b"").expect("write program");
+
+        assert_eq!(
+            find_program_in_folders("dnf", &[first_folder.path(), second_folder.path()]),
+            Some(first_program)
+        );
     }
 
     #[test]
