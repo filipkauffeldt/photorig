@@ -30,8 +30,8 @@ pub enum TransferError {
     CredentialUnresolved { message: String },
     #[error("cannot read the private key {path}: {message}")]
     KeyFileUnreadable { path: String, message: String },
-    #[error("invalid destination URL {url}: {message}")]
-    InvalidDestinationUrl { url: String, message: String },
+    #[error("invalid destination URL: {message}")]
+    InvalidDestinationUrl { message: &'static str },
     #[error("no such upload preset: {name}")]
     PresetNotFound { name: String },
     #[error("cannot read the presets file {path}: {message}")]

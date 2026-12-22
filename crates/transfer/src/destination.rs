@@ -79,15 +79,12 @@ struct ParsedUrl {
 
 impl ParsedUrl {
     fn parse(text: &str) -> Result<Self> {
-        let invalid = |message: String| TransferError::InvalidDestinationUrl {
-            url: text.into(),
-            message,
-        };
+        // Neither the URL nor a piece of it is repeated: a password may sit anywhere in a bad one.
+        let invalid = |message: &'static str| TransferError::InvalidDestinationUrl { message };
         let (scheme, rest) = text
             .split_once("://")
-            .ok_or_else(|| invalid("expected ftp://, ftps:// or sftp://".into()))?;
-        let protocol = Protocol::from_scheme(scheme)
-            .ok_or_else(|| invalid(format!("unknown protocol {scheme:?}")))?;
+            .ok_or_else(|| invalid("expected ftp://, ftps:// or sftp://"))?;
+        let protocol = Protocol::from_scheme(scheme).ok_or_else(|| invalid("unknown protocol"))?;
         let (authority, path) = match rest.split_once('/') {
             Some((authority, path)) => (authority, format!("/{path}")),
             None => (rest, String::new()),
@@ -95,19 +92,15 @@ impl ParsedUrl {
         let (user_info, host_port) = match authority.rsplit_once('@') {
             Some((user_info, host_port)) => (user_info, host_port),
             None => {
-                return Err(invalid(
-                    "the URL needs a user, as in sftp://user@host/path".into(),
-                ));
+                return Err(invalid("the URL needs a user, as in sftp://user@host/path"));
             }
         };
         if host_port.contains('[') {
-            return Err(invalid("IPv6 addresses are not supported yet".into()));
+            return Err(invalid("IPv6 addresses are not supported yet"));
         }
         let (host, port) = match split_host_and_port(host_port) {
             (host, Some(port)) => {
-                let port = port
-                    .parse::<u16>()
-                    .map_err(|_| invalid(format!("invalid port {port:?}")))?;
+                let port = port.parse::<u16>().map_err(|_| invalid("invalid port"))?;
                 (host.into(), port)
             }
             (host, None) => (host.into(), protocol.default_port()),
@@ -146,6 +139,20 @@ mod tests {
 
     fn unparsed_credential() -> Result<Credential> {
         Ok(Credential::Password("prompted".into()))
+    }
+
+    #[test]
+    fn an_invalid_url_is_reported_without_its_password() {
+        for url in [
+            "fpt://photographer:hunter2@ftp.example",
+            "photographer:hunter2@ftp.example",
+            "ftp://photographer:hunter2/@ftp.example",
+            "ftp://photographer@agency.example:hunter2/@ftp.example",
+        ] {
+            let failure = ResolvedDestination::from_url(url, unparsed_credential).unwrap_err();
+
+            assert!(!failure.to_string().contains("hunter2"), "{failure}");
+        }
     }
 
     #[test]
