@@ -1310,7 +1310,14 @@ impl UpdateSource for StillUpdates {
         Ok(())
     }
 
-    fn install_and_start_new_version(&self) -> Result<Installed, UpdateProblem> {
+    fn install(&self) -> Result<Installed, UpdateProblem> {
+        Err(UpdateProblem::NothingDownloaded)
+    }
+
+    fn start_new_version(
+        &self,
+        _relaunch: &photorig_update::Relaunch,
+    ) -> Result<(), UpdateProblem> {
         Err(UpdateProblem::NothingDownloaded)
     }
 }

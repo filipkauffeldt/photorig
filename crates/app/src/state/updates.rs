@@ -1,9 +1,9 @@
 use std::sync::{Arc, mpsc};
 
-use photorig_update::DownloadProgress;
+use photorig_update::{DownloadProgress, Relaunch};
 use rune::{Tx, Waker};
 
-use super::update_status::UpdateStatus;
+use super::update_status::{RestartWait, UpdateStatus};
 use super::{Overlay, State};
 use crate::inbox::{Inbox, Post};
 use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
@@ -23,6 +23,7 @@ pub(crate) struct Updates {
     source: Option<Arc<dyn UpdateSource>>,
     pub(crate) status: UpdateStatus,
     pub(crate) notice_shown: bool,
+    ready_to_start: Option<Relaunch>,
     inbox: Inbox<UpdateMessage>,
 }
 
@@ -116,15 +117,23 @@ impl State {
         self.note_unstarted_update_work(started);
     }
 
-    pub(crate) fn can_restart_to_update(&self) -> bool {
-        self.ingest.is_idle()
+    pub(crate) fn restart_wait(&self) -> RestartWait {
+        let waits_for_ingest = !self.ingest.is_idle();
+        let waits_for_uploads = self.uploads.unfinished_count() > 0 || self.uploads.is_preparing();
+        let waits_for_work = !self.batch_jobs.is_idle();
+        match (waits_for_ingest, waits_for_uploads, waits_for_work) {
+            (false, false, false) => RestartWait::Nothing,
+            (true, false, false) => RestartWait::Ingest,
+            (false, true, false) => RestartWait::Uploads,
+            _ => RestartWait::RunningWork,
+        }
     }
 
     pub(crate) fn restart_to_update(&mut self) {
         let UpdateStatus::ReadyToRestart(offer) = &self.updates.status else {
             return;
         };
-        if !self.can_restart_to_update() {
+        if self.restart_wait() != RestartWait::Nothing {
             return;
         }
         let offer = offer.clone();
@@ -132,25 +141,30 @@ impl State {
             return;
         };
         self.updates.status = UpdateStatus::Installing(offer);
+        self.updates.ready_to_start = None;
         let post = self.updates.inbox.post();
         let started = spawn_update_work("install", move || {
-            post.send(UpdateMessage::Installed(
-                source.install_and_start_new_version(),
-            ));
+            post.send(UpdateMessage::Installed(source.install()));
         });
         self.note_unstarted_update_work(started);
     }
 
     pub(crate) fn apply_update_messages(&mut self, transaction: &mut Tx) -> bool {
         let messages = self.updates.inbox.take();
-        let changed = !messages.is_empty();
+        let mut changed = !messages.is_empty();
         for message in messages {
-            self.apply_update_message(message, transaction);
+            self.apply_update_message(message);
+        }
+        if self.restart_wait() == RestartWait::Nothing
+            && let Some(relaunch) = self.updates.ready_to_start.take()
+        {
+            self.start_the_installed_version(transaction, &relaunch);
+            changed = true;
         }
         changed
     }
 
-    fn apply_update_message(&mut self, message: UpdateMessage, transaction: &mut Tx) {
+    fn apply_update_message(&mut self, message: UpdateMessage) {
         match message {
             UpdateMessage::Checked {
                 at_startup,
@@ -158,7 +172,7 @@ impl State {
             } => self.note_update_check(at_startup, outcome),
             UpdateMessage::Downloading(progress) => self.note_download_progress(progress),
             UpdateMessage::Downloaded(outcome) => self.note_download_finished(outcome),
-            UpdateMessage::Installed(outcome) => self.note_install_finished(outcome, transaction),
+            UpdateMessage::Installed(outcome) => self.note_install_finished(outcome),
         }
     }
 
@@ -196,25 +210,38 @@ impl State {
         };
     }
 
-    fn note_install_finished(
-        &mut self,
-        outcome: Result<Installed, UpdateProblem>,
-        transaction: &mut Tx,
-    ) {
+    fn note_install_finished(&mut self, outcome: Result<Installed, UpdateProblem>) {
         let Some(offer) = self.updates.status.offer().cloned() else {
             return;
         };
-        self.updates.status = match outcome {
-            Ok(Installed::NewVersionStarting) => {
+        match outcome {
+            Ok(Installed::DiskImageOpened { path }) => {
+                self.updates.status = UpdateStatus::DiskImageOpened { offer, path };
+            }
+            Ok(Installed::ReadyToStart(relaunch)) => {
+                self.updates.ready_to_start = Some(relaunch);
+                self.updates.status = UpdateStatus::Installed(offer);
+            }
+            Err(problem) => self.updates.status = failed_update(offer, &problem),
+        }
+    }
+
+    fn start_the_installed_version(&mut self, transaction: &mut Tx, relaunch: &Relaunch) {
+        let Some(offer) = self.updates.status.offer().cloned() else {
+            return;
+        };
+        let Some(source) = self.updates.source.clone() else {
+            return;
+        };
+        self.save_before_closing();
+        match source.start_new_version(relaunch) {
+            Ok(()) => {
                 self.close_overlay();
                 transaction.close_window();
-                UpdateStatus::Installing(offer)
+                self.updates.status = UpdateStatus::Installing(offer);
             }
-            Ok(Installed::DiskImageOpened { path }) => {
-                UpdateStatus::DiskImageOpened { offer, path }
-            }
-            Err(problem) => failed_update(offer, &problem),
-        };
+            Err(problem) => self.updates.status = failed_update(offer, &problem),
+        }
     }
 
     fn note_unstarted_update_work(&mut self, started: Result<(), std::io::Error>) {
@@ -238,10 +265,6 @@ impl State {
 
     pub(crate) fn put_off_the_update_notice(&mut self) {
         self.updates.notice_shown = false;
-    }
-
-    pub(crate) fn restart_waits_for_ingest(&self) -> bool {
-        !self.can_restart_to_update()
     }
 
     pub(crate) fn open_release_notes(&mut self) {

@@ -18,6 +18,7 @@ pub(crate) enum UpdateStatus {
     },
     ReadyToRestart(UpdateOffer),
     Installing(UpdateOffer),
+    Installed(UpdateOffer),
     Failed {
         offer: UpdateOffer,
         message: String,
@@ -32,7 +33,10 @@ impl UpdateStatus {
     pub(crate) fn is_busy(&self) -> bool {
         matches!(
             self,
-            UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing(_)
+            UpdateStatus::Checking
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Installing(_)
+                | UpdateStatus::Installed(_)
         )
     }
 
@@ -42,6 +46,7 @@ impl UpdateStatus {
             | UpdateStatus::Downloading { offer, .. }
             | UpdateStatus::ReadyToRestart(offer)
             | UpdateStatus::Installing(offer)
+            | UpdateStatus::Installed(offer)
             | UpdateStatus::Failed { offer, .. }
             | UpdateStatus::DiskImageOpened { offer, .. } => Some(offer),
             UpdateStatus::Idle
@@ -50,6 +55,14 @@ impl UpdateStatus {
             | UpdateStatus::CheckFailed(_) => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RestartWait {
+    Nothing,
+    Ingest,
+    Uploads,
+    RunningWork,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +91,7 @@ pub(crate) struct UpdateReading {
 pub(crate) fn read_update_status(
     status: &UpdateStatus,
     place: UpdatePlace,
-    restart_waits_for_ingest: bool,
+    restart_wait: RestartWait,
 ) -> Option<UpdateReading> {
     match (status, place) {
         (UpdateStatus::Idle, _) => None,
@@ -102,7 +115,7 @@ pub(crate) fn read_update_status(
             ..plain(format!("Downloading PhotoRig {}…", offer.version))
         }),
         (UpdateStatus::ReadyToRestart(offer), _) => Some(offering(
-            ready_line(offer, restart_waits_for_ingest),
+            ready_line(offer, restart_wait),
             UpdateAction::RestartToUpdate,
             offer,
             place,
@@ -110,6 +123,7 @@ pub(crate) fn read_update_status(
         (UpdateStatus::Installing(offer), _) => {
             Some(plain(format!("Installing PhotoRig {}…", offer.version)))
         }
+        (UpdateStatus::Installed(offer), _) => Some(plain(starts_line(offer, restart_wait))),
         (UpdateStatus::Failed { offer, message }, _) => Some(failure(
             format!("Couldn't update to PhotoRig {}: {message}", offer.version),
             later_where_it_can_be_put_off(vec![UpdateAction::TryAgain], place),
@@ -156,13 +170,26 @@ fn offering(
     }
 }
 
-fn ready_line(offer: &UpdateOffer, restart_waits_for_ingest: bool) -> String {
-    match restart_waits_for_ingest {
-        true => format!(
-            "PhotoRig {} is ready to install once ingest finishes.",
-            offer.version
-        ),
-        false => format!("PhotoRig {} is ready to install.", offer.version),
+fn finish_phrase(restart_wait: RestartWait) -> Option<&'static str> {
+    match restart_wait {
+        RestartWait::Nothing => None,
+        RestartWait::Ingest => Some("once ingest finishes"),
+        RestartWait::Uploads => Some("once uploads finish"),
+        RestartWait::RunningWork => Some("once running work finishes"),
+    }
+}
+
+fn ready_line(offer: &UpdateOffer, restart_wait: RestartWait) -> String {
+    match finish_phrase(restart_wait) {
+        Some(ending) => format!("PhotoRig {} is ready to install {ending}.", offer.version),
+        None => format!("PhotoRig {} is ready to install.", offer.version),
+    }
+}
+
+fn starts_line(offer: &UpdateOffer, restart_wait: RestartWait) -> String {
+    match finish_phrase(restart_wait) {
+        Some(ending) => format!("PhotoRig {} starts {ending}.", offer.version),
+        None => format!("PhotoRig {} is starting.", offer.version),
     }
 }
 
@@ -195,7 +222,7 @@ mod tests {
     }
 
     fn actions(status: &UpdateStatus, place: UpdatePlace) -> Vec<UpdateAction> {
-        read_update_status(status, place, false)
+        read_update_status(status, place, RestartWait::Nothing)
             .map(|reading| reading.actions)
             .unwrap_or_default()
     }
@@ -233,14 +260,15 @@ mod tests {
         let statuses = [
             UpdateStatus::Available(offer_with_notes("")),
             UpdateStatus::ReadyToRestart(offer_with_notes("")),
+            UpdateStatus::Installed(offer_with_notes("")),
             UpdateStatus::Failed {
                 offer: offer_with_notes(""),
                 message: "the update server took too long to answer".to_owned(),
             },
         ];
         for status in statuses {
-            let notice = read_update_status(&status, UpdatePlace::Notice, false);
-            let about = read_update_status(&status, UpdatePlace::About, false);
+            let notice = read_update_status(&status, UpdatePlace::Notice, RestartWait::Nothing);
+            let about = read_update_status(&status, UpdatePlace::About, RestartWait::Nothing);
             assert_eq!(
                 notice.map(|reading| reading.line),
                 about.map(|reading| reading.line)
@@ -258,7 +286,7 @@ mod tests {
             },
         };
         let percent = |status: UpdateStatus| {
-            read_update_status(&status, UpdatePlace::Notice, false)
+            read_update_status(&status, UpdatePlace::Notice, RestartWait::Nothing)
                 .and_then(|reading| reading.percent)
         };
 
@@ -277,7 +305,7 @@ mod tests {
             UpdateStatus::CheckFailed("offline".to_owned()),
         ] {
             assert_eq!(
-                read_update_status(&status, UpdatePlace::Notice, false),
+                read_update_status(&status, UpdatePlace::Notice, RestartWait::Nothing),
                 None
             );
         }
@@ -299,7 +327,8 @@ mod tests {
             [UpdateAction::TryAgain]
         );
         assert_eq!(
-            read_update_status(&opened, UpdatePlace::About, false).map(|reading| reading.line),
+            read_update_status(&opened, UpdatePlace::About, RestartWait::Nothing)
+                .map(|reading| reading.line),
             Some(
                 "PhotoRig 0.2.0 is in your Downloads folder as photorig-0.2.0-mac-arm64.dmg, \
                  and it is open."
@@ -309,14 +338,49 @@ mod tests {
     }
 
     #[test]
-    fn a_ready_update_waits_for_a_running_ingest() {
+    fn a_ready_update_names_the_work_it_waits_for() {
         let ready = UpdateStatus::ReadyToRestart(offer_with_notes(""));
 
-        let reading = read_update_status(&ready, UpdatePlace::About, true).unwrap();
+        for (wait, line) in [
+            (RestartWait::Nothing, "PhotoRig 0.2.0 is ready to install."),
+            (
+                RestartWait::Ingest,
+                "PhotoRig 0.2.0 is ready to install once ingest finishes.",
+            ),
+            (
+                RestartWait::Uploads,
+                "PhotoRig 0.2.0 is ready to install once uploads finish.",
+            ),
+            (
+                RestartWait::RunningWork,
+                "PhotoRig 0.2.0 is ready to install once running work finishes.",
+            ),
+        ] {
+            let reading = read_update_status(&ready, UpdatePlace::About, wait).unwrap();
+            assert_eq!(reading.line, line);
+        }
+    }
 
-        assert_eq!(
-            reading.line,
-            "PhotoRig 0.2.0 is ready to install once ingest finishes."
-        );
+    #[test]
+    fn an_installed_update_names_the_work_it_starts_after() {
+        let installed = UpdateStatus::Installed(offer_with_notes(""));
+
+        for (wait, line) in [
+            (
+                RestartWait::Ingest,
+                "PhotoRig 0.2.0 starts once ingest finishes.",
+            ),
+            (
+                RestartWait::Uploads,
+                "PhotoRig 0.2.0 starts once uploads finish.",
+            ),
+            (
+                RestartWait::RunningWork,
+                "PhotoRig 0.2.0 starts once running work finishes.",
+            ),
+        ] {
+            let reading = read_update_status(&installed, UpdatePlace::Notice, wait).unwrap();
+            assert_eq!(reading.line, line);
+        }
     }
 }

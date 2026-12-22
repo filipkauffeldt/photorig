@@ -182,7 +182,7 @@ pub(crate) use settings_keys::{
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use update_status::{
-    UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
+    RestartWait, UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
 };
 pub(crate) use updates::Updates;
 pub(crate) use uploads::{

@@ -26,8 +26,8 @@ test "$(installed_version)" = "$older"
 work=$(mktemp -d)
 report="$work/report.txt"
 PHOTORIG_UPDATE_SELF_TEST="$(cygpath -w "$report")" "$installed" &
-"$helpers/wait-for-report.sh" "$report" "installer started" 120
 "$helpers/wait-for-report.sh" "$report" "started $newer" 300
+grep -qE '^relaunching .*\.exe' "$report"
 "$helpers/wait-for-report.sh" "$report" "up to date" 60
 test "$(installed_version)" = "$newer"
 grep -qaF "$newer" "$installed"
