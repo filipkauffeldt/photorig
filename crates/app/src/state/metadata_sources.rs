@@ -36,12 +36,14 @@ impl State {
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
         self.stop_the_batch_waiting_for_opens_of_the_old_listing();
-        if let Err(error) = self.photos.start_reading_marks(
+        let awaited: Vec<ImageId> = photos_to_scan.iter().map(|(photo, _)| *photo).collect();
+        match self.photos.start_reading_marks(
             photos_to_scan,
             saves_flushed.clone(),
             self.metadata.unsaved(),
         ) {
-            eprintln!("metadata: {error}; marks show as photos are visited");
+            Ok(()) => self.metadata.expect_a_scan_of(awaited),
+            Err(error) => eprintln!("metadata: {error}; marks show as photos are visited"),
         }
         saves_flushed
     }
@@ -85,12 +87,15 @@ impl State {
         let unsaved_changed = self.metadata.take_unsaved_news();
         let scan_had_finished = self.photos.has_scanned_every_sidecar();
         let scanned = self.photos.take_scanned_marks();
+        self.metadata.note_scanned(&scanned.read);
         let fields_read = self.metadata.take_background_reads();
         let shooting_info_read = self.photos.take_shooting_info_reads();
         let opens = self.metadata.take_background_opens();
         let photos_opened = !opens.opened.is_empty();
+        let captions_read = !scanned.read.is_empty() && self.browsing.filter().details.no_caption;
         let mut changed = unsaved_changed
-            || !scanned.is_empty()
+            || !scanned.found.is_empty()
+            || captions_read
             || fields_read
             || shooting_info_read
             || photos_opened
@@ -102,16 +107,18 @@ impl State {
             self.show_opened_photo(photo);
         }
         changed |= self.advance_the_batch_waiting_for_opens(&opens.arrived, transaction);
-        let marks_arrived = !scanned.is_empty() || photos_opened;
-        for found in scanned {
+        let marks_arrived = !scanned.found.is_empty() || photos_opened;
+        let saved_filter_asks_for_captions = !scanned.read.is_empty()
+            && (self.settings.saved_filters.iter()).any(|saved| saved.details.no_caption);
+        for found in scanned.found {
             self.show_scanned_photo(found);
         }
-        let saved_filter_searches = self
-            .settings
-            .saved_filters
-            .iter()
-            .any(|saved| !saved.search_text.is_empty());
-        if marks_arrived || (fields_read && saved_filter_searches) {
+        let saved_filter_reads_fields = (self.settings.saved_filters.iter())
+            .any(|saved| !saved.search_text.is_empty() || saved.details.no_caption);
+        if marks_arrived
+            || saved_filter_asks_for_captions
+            || (fields_read && saved_filter_reads_fields)
+        {
             self.photos.invalidate_counts();
         }
         let marks_changed = self.photos.counts_are_stale();
@@ -121,12 +128,28 @@ impl State {
         let hides_by_marks_or_text =
             self.browsing.filter().filters_marks() || self.browsing.filter().searches();
         let moves_by_marks = marks_changed && self.settings.general.sort.orders_by_marks();
-        let text_arrived = fields_read && self.browsing.filter().searches();
-        if (marks_arrived && hides_by_marks_or_text) || moves_by_marks || text_arrived {
+        let text_arrived = fields_read
+            && (self.browsing.filter().searches() || self.browsing.filter().details.no_caption);
+        if (marks_arrived && hides_by_marks_or_text)
+            || moves_by_marks
+            || text_arrived
+            || captions_read
+        {
             self.reorder(transaction);
         }
         self.photos.finish_reading_marks(scan_had_finished);
-        changed
+        changed | self.show_caption_edits(transaction)
+    }
+
+    fn show_caption_edits(&mut self, transaction: &mut Tx) -> bool {
+        if !self.metadata.take_caption_news() {
+            return false;
+        }
+        match self.browsing.filter().details.no_caption {
+            true => self.reorder(transaction),
+            false => self.refresh_counts(),
+        }
+        true
     }
 
     pub(super) fn show_scanned_photo(&mut self, found: ScannedPhoto) {

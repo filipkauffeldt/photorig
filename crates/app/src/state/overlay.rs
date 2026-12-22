@@ -518,6 +518,7 @@ impl State {
 
     pub(crate) fn open_filter_popover(&mut self) {
         self.commit_open_field();
+        self.browsing.show_bounds_of_the_filter();
         self.overlay = Overlay::Filters;
     }
 

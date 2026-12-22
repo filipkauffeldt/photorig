@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::saved_filters::SentFilter;
+use crate::state::DetailFilters;
 
 const FORMAT_VERSION: u32 = 1;
 const BAD_EXTENSION: &str = "toml.bad";
@@ -91,6 +92,8 @@ pub(crate) struct SavedFolderView {
     pub(crate) search_text: String,
     #[serde(default)]
     pub(crate) search_is_open: bool,
+    #[serde(default, skip_serializing_if = "DetailFilters::is_unused")]
+    pub(crate) details: DetailFilters,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) place: Option<SavedPlace>,
 }

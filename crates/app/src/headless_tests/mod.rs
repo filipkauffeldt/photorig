@@ -41,6 +41,7 @@ mod keyword_suggestions;
 mod long_folder_list;
 mod memory;
 mod metadata;
+mod more_filters;
 mod mouse_buttons;
 mod multiple_folders;
 mod name_truncation;

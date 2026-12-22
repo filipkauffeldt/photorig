@@ -81,7 +81,7 @@ impl State {
     fn show_photos_changed_by(&mut self, step: &Step, transaction: &mut Tx) {
         let touched = self.photos.indices_of(step.photos());
         self.adopt_orientations_of(&touched);
-        if step.changes_marks() {
+        if step.changes_marks() || self.browsing.filter().details.no_caption {
             self.reorder(transaction);
         }
         let touched_in_view_order = self.in_view_order(&touched);

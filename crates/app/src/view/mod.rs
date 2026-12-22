@@ -7,6 +7,7 @@ mod compare;
 mod context_menu;
 mod copy_fields;
 mod crop;
+mod detail_filters;
 mod export;
 mod file_ops;
 mod files_not_shown;
@@ -130,12 +131,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::BatchJobs => return Some(batch_jobs::batch_jobs_popover(&state.batch_jobs)),
-        Overlay::Filters => {
-            return Some(folded_filters::filter_popover(
-                &state.photos,
-                state.browsing.filter(),
-            ));
-        }
+        Overlay::Filters => return Some(folded_filters::filter_popover(state)),
         Overlay::FindReplace(dialog) => {
             return Some(find_replace::find_replace_sheet(state, dialog));
         }

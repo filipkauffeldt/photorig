@@ -121,6 +121,7 @@ impl State {
         if let Some(found) = scan_sidecar(photo, &path, &self.metadata.unsaved()) {
             self.show_scanned_photo(found);
         }
+        self.metadata.note_scanned(&[photo]);
     }
 
     pub(super) fn append_record(&mut self, record: ImageRecord) -> usize {
@@ -134,7 +135,9 @@ impl State {
             companion: None,
             voice_memo: None,
         };
-        let index = self.append_record(unculled_record(self.photos.image_count(), &item));
+        let record = unculled_record(self.photos.image_count(), &item);
+        self.metadata.expect_a_scan_of([record.id]);
+        let index = self.append_record(record);
         self.photos.show_placeholder(index, shown);
         self.ingest.record_of_arrival.insert(key, index);
     }

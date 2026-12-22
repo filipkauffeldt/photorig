@@ -258,6 +258,7 @@ fn filter_editor(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -
             .child(editor_row("Sent", sent_choice(window)))
             .child(editor_row("Camera", camera_choice(state, window, popups)))
             .child(editor_row("Search", search_field(window)))
+            .children(draft_details(window).map(|details| editor_row("More", details)))
             .child(editor_buttons()),
     )
 }
@@ -503,6 +504,38 @@ fn draft_option_cell(key: &str, content: El, checked: bool, name: &str) -> El {
             .keyboard_focus_only(),
     )
     .key(key.to_owned())
+}
+
+fn draft_details(window: &SettingsWindow) -> Option<El> {
+    let shown = window.saved_filter_editor.draft.details.summary_parts();
+    if shown.is_empty() {
+        return None;
+    }
+    let clear = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Clear more filters")
+        .on_press(|state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.clear_saved_filter_draft_details();
+        })
+        .build(kit())
+        .key("saved-filter-details-clear");
+    let summary = text(shown.join(" · "))
+        .grow(1.0)
+        .min_w(0.0)
+        .truncate()
+        .font(type_::MONO)
+        .color(colors().text);
+    Some(
+        row()
+            .key("saved-filter-details")
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(space::M)
+            .center_y()
+            .child(summary)
+            .child(clear),
+    )
 }
 
 fn editor_buttons() -> El {

@@ -12,6 +12,7 @@ mod view;
 mod zoom;
 
 pub(super) use cursor::Travel;
+pub(crate) use filtering::RangeInputs;
 use filtering::Search;
 use grid_viewport::GridViewport;
 pub(super) use order::FolderRanks;
@@ -33,6 +34,7 @@ pub(crate) struct Browsing {
     order: Order,
     selection: Selection,
     search: Search,
+    range_inputs: RangeInputs,
     pending_view: Option<RememberedView>,
     grid: GridViewport,
     compare_panes: Vec<usize>,
@@ -51,6 +53,7 @@ impl Browsing {
             order: Order::default(),
             selection: Selection::default(),
             search: Search::default(),
+            range_inputs: RangeInputs::default(),
             pending_view: None,
             grid: GridViewport::new(grid_width),
             compare_panes: Vec::new(),
@@ -64,6 +67,7 @@ impl Browsing {
         self.view_mode = ViewMode::Grid;
         self.filter = Filter::default();
         self.search = Search::default();
+        self.range_inputs = RangeInputs::default();
         self.show_the_top_of_the_grid(photo_count);
     }
 }

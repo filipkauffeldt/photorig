@@ -1,6 +1,6 @@
 use rune::TextEdit;
 
-use super::{Filter, MarkFilter, State};
+use super::{DetailFilters, Filter, MarkFilter, State};
 use crate::saved_filters::{SavedFilter, SentFilter};
 
 pub(crate) struct SavedFilterEditor {
@@ -27,6 +27,7 @@ pub(crate) struct SavedFilterDraft {
     pub(crate) sent: SentFilter,
     pub(crate) camera: Option<String>,
     pub(crate) search: TextEdit,
+    pub(crate) details: DetailFilters,
 }
 
 impl SavedFilterDraft {
@@ -37,6 +38,7 @@ impl SavedFilterDraft {
             sent: SentFilter::Any,
             camera: None,
             search: TextEdit::new(""),
+            details: DetailFilters::default(),
         }
     }
 
@@ -48,6 +50,7 @@ impl SavedFilterDraft {
             sent: filter.sent,
             camera: filter.camera,
             search: TextEdit::new(&filter.search_text),
+            details: filter.details,
         }
     }
 
@@ -57,6 +60,7 @@ impl SavedFilterDraft {
             sent: self.sent,
             camera: self.camera.clone(),
             search_text: self.search.text.trim().to_owned(),
+            details: self.details.clone(),
         };
         let preliminary = SavedFilter::from_filter(String::new(), &filter);
         let typed = self.name.text.trim();
@@ -76,7 +80,11 @@ impl State {
         self.show_saved_filter_editor(SavedFilterEditor {
             open: true,
             editing_index: None,
-            draft: SavedFilterDraft::blank(),
+            draft: SavedFilterDraft {
+                // The editor cannot type a lens, ISO or time, so a new filter takes the applied ones.
+                details: self.browsing.filter().details.clone(),
+                ..SavedFilterDraft::blank()
+            },
             camera_open: false,
         });
     }
@@ -163,6 +171,12 @@ impl State {
     pub(crate) fn set_saved_filter_draft_sent(&mut self, sent: SentFilter) {
         if let Some(editor) = self.saved_filter_editor_mut() {
             editor.draft.sent = sent;
+        }
+    }
+
+    pub(crate) fn clear_saved_filter_draft_details(&mut self) {
+        if let Some(editor) = self.saved_filter_editor_mut() {
+            editor.draft.details = DetailFilters::default();
         }
     }
 

@@ -44,9 +44,7 @@ impl State {
             Action::ShowRatedOnly => {
                 self.change_mark_filter(MarkFilter::toggle_rated_only, transaction);
             }
-            Action::ClearFilters => {
-                self.change_mark_filter(MarkFilter::switch_every_group_off, transaction);
-            }
+            Action::ClearFilters => self.switch_header_filters_off(transaction),
             Action::ShowShortcuts => self.overlay = Overlay::Shortcuts,
             Action::OpenSettings => self.open_settings(SettingsTab::General),
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),

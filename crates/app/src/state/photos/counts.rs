@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use chrono::NaiveDate;
 use photorig_core::ImageRecord;
 
 use super::{Photos, Placeholders};
@@ -17,6 +18,9 @@ pub(crate) struct LibraryCounts {
     pub(crate) by_label: [usize; LabelOption::ALL.len()],
     pub(crate) tagged: usize,
     pub(crate) by_camera: BTreeMap<String, usize>,
+    pub(crate) by_lens: BTreeMap<String, usize>,
+    first_day_shot: Option<NaiveDate>,
+    shot_on_several_days: bool,
     pub(crate) by_saved_filter: Vec<usize>,
     pub(crate) by_folder: HashMap<PathBuf, usize>,
 }
@@ -43,7 +47,13 @@ impl LibraryCounts {
             if !placeholders.is_withdrawn(index) {
                 counts.tagged += usize::from(record.tagged);
                 if let Some(model) = &record.camera.model {
-                    counts.count_camera(model);
+                    count_name(&mut counts.by_camera, model);
+                }
+                if let Some(lens) = &record.shooting.lens {
+                    count_name(&mut counts.by_lens, lens);
+                }
+                if let Some(taken) = record.capture_time {
+                    counts.note_day_shot(taken.date());
                 }
                 for (slot, saved) in counts.by_saved_filter.iter_mut().zip(&compiled_saved) {
                     if saved.matches(record, metadata, uploads) {
@@ -89,12 +99,21 @@ impl LibraryCounts {
         self.in_scope - self.tagged_in_scope
     }
 
-    fn count_camera(&mut self, model: &str) {
-        match self.by_camera.get_mut(model) {
-            Some(count) => *count += 1,
-            None => {
-                self.by_camera.insert(model.to_owned(), 1);
-            }
+    pub(crate) fn shot_on_several_days(&self) -> bool {
+        self.shot_on_several_days
+    }
+
+    fn note_day_shot(&mut self, day: NaiveDate) {
+        let first_day = *self.first_day_shot.get_or_insert(day);
+        self.shot_on_several_days |= day != first_day;
+    }
+}
+
+fn count_name(counts: &mut BTreeMap<String, usize>, name: &str) {
+    match counts.get_mut(name) {
+        Some(count) => *count += 1,
+        None => {
+            counts.insert(name.to_owned(), 1);
         }
     }
 }

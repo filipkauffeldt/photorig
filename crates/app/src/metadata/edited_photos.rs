@@ -10,7 +10,7 @@ use super::background_open::{
     OpenRead, OpenRequest, OpenWanted, OpeningSeveral, open_each_in_background, open_worker,
 };
 use super::background_read::{BackgroundRead, FieldsRead, read_fields_in_background};
-use super::field::search_text_of;
+use super::field::{Field, search_text_of};
 use super::history::{
     Direction, FileChange, History, NextStep, OutsideStep, PhotoChange, Step, StepId,
 };
@@ -143,6 +143,9 @@ pub(crate) struct EditedPhotos {
     renamed: HashMap<ImageId, PhotoPaths>,
     scanned: HashMap<ImageId, ScannedText>,
     reading_in_background: HashSet<ImageId>,
+    awaiting_scan: HashSet<ImageId>,
+    kept_as_captionless: Option<ImageId>,
+    captions_to_look_at: bool,
     background_read: Option<BackgroundRead>,
     background_reads: Inbox<Vec<FieldsRead>>,
     background_opens: Inbox<OpenRead>,
@@ -179,6 +182,9 @@ impl EditedPhotos {
             renamed: HashMap::new(),
             scanned: HashMap::new(),
             reading_in_background: HashSet::new(),
+            awaiting_scan: HashSet::new(),
+            kept_as_captionless: None,
+            captions_to_look_at: false,
             background_read: None,
             background_reads: Inbox::default(),
             open_worker: open_worker(background_opens.post()),
@@ -375,6 +381,41 @@ impl EditedPhotos {
                 fields,
             },
         );
+    }
+
+    pub(crate) fn expect_a_scan_of(&mut self, photos: impl IntoIterator<Item = ImageId>) {
+        self.awaiting_scan.extend(photos);
+    }
+
+    pub(crate) fn note_scanned(&mut self, photos: &[ImageId]) {
+        for photo in photos {
+            self.awaiting_scan.remove(photo);
+        }
+    }
+
+    pub(crate) fn is_captionless(&self, photo: ImageId) -> bool {
+        if self.kept_as_captionless == Some(photo) {
+            return true;
+        }
+        match self.searchable_fields(photo) {
+            Some(fields) => fields
+                .description
+                .as_deref()
+                .is_none_or(|caption| caption.trim().is_empty()),
+            None => !self.awaiting_scan.contains(&photo),
+        }
+    }
+
+    pub(crate) fn keep_as_captionless(&mut self, photo: Option<ImageId>) {
+        self.kept_as_captionless = photo;
+    }
+
+    pub(crate) fn look_at_captions_again(&mut self) {
+        self.captions_to_look_at = true;
+    }
+
+    pub(crate) fn take_caption_news(&mut self) -> bool {
+        std::mem::take(&mut self.captions_to_look_at)
     }
 
     pub(crate) fn search_text(&self, photo: ImageId) -> &str {
@@ -683,6 +724,7 @@ impl EditedPhotos {
             };
             let primary = change.primary.replay(direction, &open.metadata);
             self.fields_version += u64::from(primary.changes_fields());
+            self.captions_to_look_at |= primary.parts().any(is_the_caption);
             open.apply(&primary);
             save_if_changed(self.store.as_mut(), &open.path, primary);
             if let (Some(file), Some(companion)) = (&change.companion, &mut open.companion) {
@@ -717,6 +759,7 @@ impl EditedPhotos {
         }
         self.fields_version += u64::from(change.changes_fields());
         let primary = open.apply(&change);
+        self.captions_to_look_at |= primary.parts().any(is_the_caption);
         let for_companion = change.clone().without(MetadataPart::Orientation);
         save_if_changed(self.store.as_mut(), &open.path, change);
         let companion = open.companion.as_mut().map(|companion| {
@@ -730,6 +773,10 @@ impl EditedPhotos {
             companion,
         })
     }
+}
+
+fn is_the_caption(part: MetadataPart) -> bool {
+    part == MetadataPart::Field(Field::Description)
 }
 
 fn save_if_changed(store: &mut dyn MetadataStore, path: &Path, change: MetadataChange) {
@@ -1181,6 +1228,17 @@ mod tests {
         assert_eq!(written, "göteborg");
         assert_eq!(undone, "");
         assert_eq!(photos.search_text(FIRST), "göteborg");
+    }
+
+    #[test]
+    fn a_photo_counts_as_captionless_only_once_its_metadata_is_read() {
+        let mut photos = EditedPhotos::new(MemoryStore::default());
+        photos.expect_a_scan_of([FIRST]);
+        assert!(!photos.is_captionless(FIRST));
+
+        photos.note_scanned(&[FIRST]);
+
+        assert!(photos.is_captionless(FIRST));
     }
 
     #[test]

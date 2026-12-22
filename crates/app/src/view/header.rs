@@ -52,7 +52,7 @@ pub(super) fn sheet_header(state: &State) -> El {
     let header_width = state.window.header_width();
     let filters = match header_folds_its_filters(header_width, panels.sidebar) {
         true => filter_button(state.browsing.filter(), &state.overlay),
-        false => mark_filters(&state.photos, state.browsing.filter()),
+        false => mark_filters(&state.photos, state.browsing.filter(), &state.overlay),
     };
     let sort = match header_shortens_its_sort(header_width, panels.sidebar) {
         true => sort_icon_button(general.sorting()),

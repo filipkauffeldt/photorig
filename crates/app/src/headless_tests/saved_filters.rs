@@ -5,7 +5,7 @@ use super::*;
 use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::state::{Filter, SettingsTab, TagOption, UploadMark};
 
-fn open_display_tab(app: &mut Harness) {
+pub(super) fn open_display_tab(app: &mut Harness) {
     app.command_key(',');
     app.click(SettingsTab::Display.key());
 }
@@ -29,7 +29,7 @@ fn scroll_display_settings_to(app: &mut Harness, key: &str) {
     }
 }
 
-fn click_in_display_settings(app: &mut Harness, key: &str) {
+pub(super) fn click_in_display_settings(app: &mut Harness, key: &str) {
     scroll_display_settings_to(app, key);
     app.click(key);
 }

@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::folder_views_file::SavedChecks;
 use crate::state::{
-    CheckGroup, Filter, LABEL_OPTIONS, LabelOption, MarkFilter, TAG_OPTIONS, TagOption, UploadMark,
-    filterable_ratings,
+    CheckGroup, DetailFilters, Filter, LABEL_OPTIONS, LabelOption, MarkFilter, TAG_OPTIONS,
+    TagOption, UploadMark, filterable_ratings,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +61,8 @@ pub(crate) struct SavedFilter {
     pub(crate) camera: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) search_text: String,
+    #[serde(skip_serializing_if = "DetailFilters::is_unused")]
+    pub(crate) details: DetailFilters,
 }
 
 impl Default for SavedFilter {
@@ -79,6 +81,7 @@ impl SavedFilter {
             sent: filter.sent,
             camera: filter.camera.clone(),
             search_text: filter.search_text.clone(),
+            details: filter.details.clone(),
         }
     }
 
@@ -95,6 +98,7 @@ impl SavedFilter {
             sent: self.sent,
             camera: self.camera.clone(),
             search_text: self.search_text.clone(),
+            details: self.details.clone(),
         }
     }
 
@@ -108,6 +112,7 @@ impl SavedFilter {
         if let Some(camera) = &filter.camera {
             parts.push(camera.clone());
         }
+        parts.extend(filter.details.summary_parts());
         if let Some(tags) = tag_summary(&filter.marks) {
             parts.push(tags.to_owned());
         }
