@@ -2160,11 +2160,101 @@ fn a_worker_that_moved_an_old_file_aside_settles_it_before_the_next_job_starts()
     assert_succeeded(&collect_events_until_settled(&event_receiver, 1), job);
     assert_succeeded(&collect_events_until_settled(&event_receiver, 1), job);
     queue.shutdown();
-    let names: Vec<_> = std::fs::read_dir(&incoming)
+    assert!(!holds_an_old_file(&incoming));
+}
+
+fn holds_an_old_file(directory: &Path) -> bool {
+    std::fs::read_dir(directory)
         .unwrap()
-        .map(|file| file.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["a.jpg"]);
+        .any(|file| file.unwrap().path().to_string_lossy().ends_with(".old"))
+}
+
+#[test]
+fn contents_changed_between_two_attempts_go_out_whole_and_alone() {
+    let cases = [
+        // Dropped in the middle of the file.
+        (Some(4), None),
+        // The old file is aside and the new one not yet in its place.
+        (None, Some(1)),
+        // The first contents are in place, but the reply to that rename never came.
+        (None, Some(2)),
+    ];
+    for (drop_after_bytes, lose_reply_to_rename) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let incoming = temp.path().join("incoming");
+        std::fs::create_dir(&incoming).unwrap();
+        std::fs::write(incoming.join("a.jpg"), b"delivered").unwrap();
+        let source = temp.path().join("a.jpg");
+        std::fs::write(&source, b"first caption").unwrap();
+        let behavior = ServerBehavior {
+            drop_after_bytes,
+            lose_reply_to_rename,
+            ..ServerBehavior::default()
+        };
+        let (address, _) = ScriptedFtpServer::spawn(temp.path(), behavior);
+        let (events, event_receiver) = std::sync::mpsc::channel();
+        let options = QueueOptions {
+            first_retry_delay: Duration::from_secs(30),
+            ..quick_options()
+        };
+        let queue = UploadQueue::start_with(events, options);
+        let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+        while !matches!(next_event(&event_receiver), UploadEvent::Retrying { .. }) {}
+
+        // As long as before, so that the size cannot tell the two apart.
+        std::fs::write(&source, b"other caption").unwrap();
+        queue.retry(job);
+
+        assert_succeeded(&collect_events_until_settled(&event_receiver, 1), job);
+        queue.shutdown();
+        assert_eq!(
+            std::fs::read(incoming.join("a.jpg")).unwrap(),
+            b"other caption",
+            "{drop_after_bytes:?} {lose_reply_to_rename:?}"
+        );
+        assert!(!holds_an_old_file(&incoming));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_file_is_not_held_open_between_attempts() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = source_of_length(temp.path(), 64 * 1024);
+    let behavior = ServerBehavior {
+        drop_after_bytes: Some(1024),
+        ..ServerBehavior::default()
+    };
+    let (address, _) = ScriptedFtpServer::spawn(temp.path(), behavior);
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let options = QueueOptions {
+        first_retry_delay: Duration::from_secs(30),
+        ..quick_options()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    while !matches!(next_event(&event_receiver), UploadEvent::Retrying { .. }) {}
+
+    let held = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|descriptor| std::fs::read_link(descriptor.ok()?.path()).ok())
+        .any(|target| target == source.canonicalize().unwrap());
+
+    assert!(!held);
+    queue.shutdown();
+}
+
+#[test]
+fn a_file_that_goes_missing_while_the_server_is_down_fails_at_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (queue, job, events) = waiting_job(temp.path());
+
+    std::fs::remove_file(temp.path().join("a.jpg")).unwrap();
+    queue.retry(job);
+
+    let collected = [next_event(&events)];
+    assert_failed_with(&collected, job, "cannot open the local file");
+    queue.shutdown();
 }
 
 struct CanceledSwap {

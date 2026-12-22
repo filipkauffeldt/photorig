@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::commit::{Unsettled, move_part_file_into_place, settle_earlier_attempt};
+use crate::commit::{
+    Unsettled, move_part_file_into_place, settle_earlier_attempt, settle_old_file_moved_aside,
+};
 use crate::fingerprint::SourceFingerprint;
 use crate::job::{JobId, UploadEvent, UploadJob};
 use crate::placement::{Placement, choose_placement, placement_named};
@@ -584,23 +586,9 @@ fn upload_with_retries(
     events: &Sender<UploadEvent>,
     signals: &JobSignals,
 ) -> Result<Delivery> {
-    let mut source =
-        File::open(&job.local_path).map_err(|failure| TransferError::LocalFileUnreadable {
-            path: job.local_path.display().to_string(),
-            message: failure.to_string(),
-        })?;
-    let source_metadata =
-        source
-            .metadata()
-            .map_err(|failure| TransferError::LocalFileUnreadable {
-                path: job.local_path.display().to_string(),
-                message: failure.to_string(),
-            })?;
-    let total_bytes = source_metadata.len();
     let wanted_file_name = remote_file_name_of(&job.local_path, job.remote_file_name.as_deref())?;
     reject_control_characters(&wanted_file_name)?;
     reject_control_characters(&job.destination.remote_directory)?;
-    let source_fingerprint = SourceFingerprint::of_content(&source)?;
     let mut progress = ProgressReporter {
         job_id,
         events: events.clone(),
@@ -609,8 +597,6 @@ fn upload_with_retries(
     let attempt_input = AttemptInput {
         job,
         wanted_file_name: &wanted_file_name,
-        source_fingerprint: &source_fingerprint,
-        total_bytes,
         cancel_flag: &signals.cancel,
         superseded: &signals.superseded,
         options,
@@ -626,7 +612,6 @@ fn upload_with_retries(
         let attempted = attempt_upload(
             &attempt_input,
             &mut trace,
-            &mut source,
             &mut progress,
             &mut unsettled,
             &mut drops,
@@ -684,8 +669,6 @@ fn upload_with_retries(
 struct AttemptInput<'a> {
     job: &'a UploadJob,
     wanted_file_name: &'a str,
-    source_fingerprint: &'a SourceFingerprint,
-    total_bytes: u64,
     cancel_flag: &'a Arc<AtomicBool>,
     superseded: &'a Arc<AtomicBool>,
     options: &'a QueueOptions,
@@ -715,12 +698,26 @@ struct AttemptTrace {
 // Progress is what the server holds, not what was sent: sent bytes may still sit in a buffer.
 #[derive(Default)]
 struct DropRecord {
+    contents: Option<SourceFingerprint>,
     since_progress: u32,
     furthest_held: u64,
     last_drop: Option<TransferError>,
 }
 
 impl DropRecord {
+    // How far the server got with other contents says nothing about these.
+    fn start_over_if_the_contents_changed(&mut self, contents: &SourceFingerprint) -> bool {
+        let changed = self
+            .contents
+            .as_ref()
+            .is_some_and(|earlier| earlier != contents);
+        if changed {
+            *self = Self::default();
+        }
+        self.contents = Some(contents.clone());
+        changed
+    }
+
     fn add(&mut self, drop: TransferError) {
         self.since_progress = self.since_progress.saturating_add(1);
         self.last_drop = Some(drop);
@@ -766,12 +763,16 @@ fn next_step(
 fn attempt_upload(
     input: &AttemptInput,
     trace: &mut AttemptTrace,
-    source: &mut File,
     progress: &mut ProgressReporter,
     unsettled: &mut Unsettled,
     drops: &mut DropRecord,
 ) -> Result<Delivery> {
     let destination = &input.job.destination;
+    // A file that cannot be read fails at once, not when the server gets round to answering. An old
+    // file renamed aside on the server still has to be settled first.
+    if !unsettled.holds_an_old_file() {
+        open_source(&input.job.local_path)?;
+    }
     let mut server_wait = input.server_wait();
     if !unsettled.holds_an_old_file() {
         server_wait = server_wait.ending_before_login_once(input.superseded.clone());
@@ -783,16 +784,21 @@ fn attempt_upload(
         input.options.known_hosts_path.as_deref(),
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
+    settle_old_file_moved_aside(transport.as_mut(), unsettled)?;
+    let source = read_source(&input.job.local_path)?;
+    if drops.start_over_if_the_contents_changed(&source.fingerprint) {
+        unsettled.forget_unanswered_rename();
+    }
     let wanted = placement_named(
         &destination.remote_directory,
         input.wanted_file_name,
-        input.source_fingerprint,
+        &source.fingerprint,
     );
     if let Some(remote_file_name) = settle_earlier_attempt(
         transport.as_mut(),
         &wanted,
         input.job.if_exists,
-        input.total_bytes,
+        source.total_bytes,
         unsettled,
     )? {
         return Ok(Delivery::Sent { remote_file_name });
@@ -802,7 +808,7 @@ fn attempt_upload(
         &destination.remote_directory,
         input.wanted_file_name,
         input.job.if_exists,
-        input.source_fingerprint,
+        &source.fingerprint,
     )?;
     let Some(placement) = placement else {
         return Ok(Delivery::Skipped);
@@ -825,7 +831,7 @@ fn attempt_upload(
 fn send_into_part_file(
     input: &AttemptInput,
     transport: &mut dyn Transport,
-    source: &mut File,
+    mut source: Source,
     placement: &Placement,
     progress: &mut ProgressReporter,
     trace: &mut AttemptTrace,
@@ -834,21 +840,55 @@ fn send_into_part_file(
     let held = transport
         .remote_file_size(&placement.part_path)?
         .unwrap_or(0);
-    drops.note_held_by_server(held.min(input.total_bytes), input.options.max_attempts)?;
-    let resume_offset = if held < input.total_bytes { held } else { 0 };
-    if resume_offset >= input.total_bytes {
+    drops.note_held_by_server(held.min(source.total_bytes), input.options.max_attempts)?;
+    let resume_offset = if held < source.total_bytes { held } else { 0 };
+    if resume_offset >= source.total_bytes {
         return Ok(());
     }
-    source.seek(SeekFrom::Start(resume_offset))?;
+    source.content.seek(SeekFrom::Start(resume_offset))?;
     transport.upload_file(
-        source,
+        &mut source.content,
         &placement.part_path,
         resume_offset,
         &mut |bytes_sent| {
             trace.sent_bytes = true;
-            progress.report(bytes_sent, input.total_bytes, input.cancel_flag)
+            progress.report(bytes_sent, source.total_bytes, input.cancel_flag)
         },
     )
+}
+
+// Opened afresh for every attempt, so that nothing holds the file while the queue waits, and what
+// goes out is what the file holds then.
+struct Source {
+    content: File,
+    total_bytes: u64,
+    fingerprint: SourceFingerprint,
+}
+
+fn open_source(local_path: &Path) -> Result<(File, u64)> {
+    let content = File::open(local_path).map_err(|failure| unreadable(local_path, failure))?;
+    let metadata = content
+        .metadata()
+        .map_err(|failure| unreadable(local_path, failure))?;
+    Ok((content, metadata.len()))
+}
+
+fn read_source(local_path: &Path) -> Result<Source> {
+    let (content, total_bytes) = open_source(local_path)?;
+    let fingerprint = SourceFingerprint::of_content(&content)
+        .map_err(|failure| unreadable(local_path, failure))?;
+    Ok(Source {
+        content,
+        total_bytes,
+        fingerprint,
+    })
+}
+
+fn unreadable(local_path: &Path, failure: std::io::Error) -> TransferError {
+    TransferError::LocalFileUnreadable {
+        path: local_path.display().to_string(),
+        message: failure.to_string(),
+    }
 }
 
 fn remote_file_name_of(local_path: &Path, override_name: Option<&str>) -> Result<String> {
