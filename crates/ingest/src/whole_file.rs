@@ -87,10 +87,6 @@ impl End {
     }
 }
 
-pub(crate) fn is_whole(file: &mut (impl Read + Seek), extension: &str) -> io::Result<bool> {
-    Ok(completeness_of(file, extension)? != Completeness::CutShort)
-}
-
 /// Looks into a file that has stopped changing.
 ///
 /// A file ending in zeros may be one whose full size was set aside before it was written, so
