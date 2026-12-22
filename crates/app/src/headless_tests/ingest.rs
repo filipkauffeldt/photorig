@@ -537,7 +537,12 @@ fn a_scrolled_grid_is_not_left_for_the_subfolder_that_receives_photos() {
         state.settings.ingest.folder_template = "{date}".into();
     });
     start_ingest(&mut app);
+    // Capture times arriving after a scroll take the grid back to the first photo.
+    app.wait_until("the destination's capture times", |state| {
+        state.photos.has_read_every_photo()
+    });
     super::grid_scrollbar::wheel_grid(&mut app, -400.0);
+    assert!(app.state().browsing.grid().scroll_offset() > 0.0);
 
     gate.release_everything();
     wait_until_idle(&mut app);
