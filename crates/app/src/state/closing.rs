@@ -69,6 +69,8 @@ impl State {
     }
 
     fn no_work_is_running(&self) -> bool {
-        self.ingest.is_idle() && self.batch_jobs.is_idle() && !self.uploads.is_preparing()
+        self.ingest.is_idle()
+            && self.batch_jobs.is_idle()
+            && !self.uploads.preparations.is_preparing()
     }
 }

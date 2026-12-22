@@ -133,7 +133,7 @@ fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> 
     let wanted = MarksWanted {
         rating: record.rating,
         label: record.label.is_some(),
-        upload: parts.uploads.mark_of(&record.path).is_some(),
+        upload: parts.uploads.marks.mark_of(&record.path).is_some(),
         memo: record.voice_memo.is_some(),
     };
     marks_that_fit(

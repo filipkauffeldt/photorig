@@ -480,7 +480,9 @@ impl State {
             .map(|record| record.path.as_path())
             .collect();
         for folder in &self.folder.members {
-            (self.uploads).forget_marks_of_photos_gone_from(folder, |photo| listed.contains(photo));
+            (self.uploads)
+                .marks
+                .forget_marks_of_photos_gone_from(folder, |photo| listed.contains(photo));
         }
     }
 

@@ -23,7 +23,7 @@ pub(super) fn photo_accessible_name(
     if record.tagged {
         parts.push("tagged".to_owned());
     }
-    if let Some(mark) = uploads.mark_of(&record.path) {
+    if let Some(mark) = uploads.marks.mark_of(&record.path) {
         parts.push(
             match mark {
                 UploadMark::Sending => "uploading",

@@ -56,8 +56,11 @@ fn folder_with_cameras_and_marks() -> (TempDir, Harness) {
     let first_photo = app.state().photos.records()[0].path.clone();
     let failed_photo = app.state().photos.records()[3].path.clone();
     app.runtime.update(move |state, transaction| {
-        state.uploads.set_mark(first_photo, UploadMark::Sent);
-        state.uploads.set_mark(failed_photo, UploadMark::Failed);
+        state.uploads.marks.set_mark(first_photo, UploadMark::Sent);
+        state
+            .uploads
+            .marks
+            .set_mark(failed_photo, UploadMark::Failed);
         state.refresh_order(transaction);
     });
     app.settle();
@@ -119,7 +122,7 @@ fn creating_editing_and_removing_a_saved_filter_updates_the_sidebar_and_persists
     app.type_text("t");
     let first_photo = app.state().photos.records()[0].path.clone();
     app.runtime.update(move |state, transaction| {
-        state.uploads.set_mark(first_photo, UploadMark::Sent);
+        state.uploads.marks.set_mark(first_photo, UploadMark::Sent);
         state.refresh_order(transaction);
     });
     app.settle();

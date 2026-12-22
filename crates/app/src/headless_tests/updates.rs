@@ -526,7 +526,7 @@ fn work_started_while_the_update_installs_finishes_before_restarting() {
         source.installs.load(Ordering::SeqCst) == 1
     });
     app.runtime.update(|state, _| {
-        state.uploads.hold_back_preparation();
+        state.uploads.preparations.hold_back_preparation();
         state.select_several(vec![0]);
         state.send_selection(a_destination(), "agency", SendOptions::default(), false);
     });

@@ -89,7 +89,7 @@ impl State {
         let held_files = (self.holds.held.take()).map_or_else(Vec::new, |hold| hold.files);
         let renamed = moves.iter().map(|one| (one.from.clone(), one.to.clone()));
         self.metadata.release_saves(renamed.collect(), deleted);
-        self.uploads.carry_marks_along(moves);
+        self.uploads.marks.carry_marks_along(moves);
         self.adopt_moved_paths(&held_files, moves);
     }
 

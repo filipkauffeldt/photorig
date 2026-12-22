@@ -1,53 +1,124 @@
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use photorig_meta::CodeReplacementSet;
 use photorig_transfer::{JobId, UploadJob};
 
-use super::{
-    QueuedUpload, SendHistory, UploadJobView, UploadPhase, Uploads, attempt_without_details,
-};
+use super::{QueuedUpload, SendHistory, UploadJobView, UploadPhase, Uploads};
 use crate::send::{restore_planned_file, save_planned_file};
 use crate::upload::marks_file::KeptMark;
 use crate::upload::queue_file::{
-    KEPT_SENT_RECORDS, QueueFile, SavedDestination, SavedJob, SavedPhase,
+    KEPT_SENT_RECORDS, QueueFile, SavedDestination, SavedJob, SavedPhase, SentRecord,
 };
-use crate::upload::queue_writer::QueueToWrite;
+use crate::upload::queue_writer::{QueueToWrite, QueueWriter};
+use crate::upload::work::NoticeSink;
 
 const SOURCE_MISSING: &str = "source file missing";
 
-impl Uploads {
+pub(crate) struct SavedQueue {
+    queue_file: Option<PathBuf>,
+    queue_writer: QueueWriter,
+    unsaved_changes: bool,
+    sent: VecDeque<SentRecord>,
+}
+
+impl SavedQueue {
+    pub(super) fn new() -> Self {
+        Self {
+            queue_file: None,
+            queue_writer: QueueWriter::new(),
+            unsaved_changes: false,
+            sent: VecDeque::new(),
+        }
+    }
+
     pub(crate) fn keep_the_queue_in(&mut self, path: PathBuf) {
         self.queue_file = Some(path);
     }
 
-    pub(crate) fn save_the_queue_if_changed(&mut self) {
-        let Some(destination) = self.queue_file.clone().filter(|_| self.unsaved_changes) else {
+    pub(super) fn note_a_change(&mut self) {
+        self.unsaved_changes = true;
+    }
+
+    pub(super) fn remember_sent(&mut self, record: SentRecord) {
+        self.sent.retain(|earlier| *earlier != record);
+        self.sent.push_back(record);
+        self.drop_the_oldest_sent_records();
+        self.note_a_change();
+    }
+
+    fn restore_sent(&mut self, records: Vec<SentRecord>) {
+        self.sent.extend(records);
+        self.drop_the_oldest_sent_records();
+    }
+
+    fn drop_the_oldest_sent_records(&mut self) {
+        while self.sent.len() > KEPT_SENT_RECORDS {
+            self.sent.pop_front();
+        }
+    }
+
+    fn sent_photos(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.sent.iter().map(|record| record.photo.clone())
+    }
+
+    fn has_changes_to_write(&self) -> bool {
+        self.queue_file.is_some() && self.unsaved_changes
+    }
+
+    fn write(&mut self, jobs: Vec<SavedJob>, failures: NoticeSink) {
+        let Some(destination) = self.queue_file.clone() else {
             return;
         };
         let request = QueueToWrite {
             destination,
-            file: self.to_queue_file(),
-            failures: self.sink(),
+            file: QueueFile::new(jobs, self.sent.iter().cloned().collect()),
+            failures,
         };
         self.unsaved_changes = false;
         self.queue_writer.write_the_latest(request);
     }
 
-    pub(crate) fn save_the_queue_and_wait(&mut self) {
-        self.queue_writer.wait_until_written();
+    fn wait_and_take_back_a_failed_write(&mut self) {
+        self.wait_until_written();
         self.unsaved_changes |= self.queue_writer.latest_write_failed();
-        self.save_the_queue_if_changed();
-        self.queue_writer.wait_until_written();
     }
 
-    fn to_queue_file(&self) -> QueueFile {
+    fn wait_until_written(&mut self) {
+        self.queue_writer.wait_until_written();
+    }
+}
+
+impl Uploads {
+    pub(crate) fn save_the_queue_if_changed(&mut self) {
+        if !self.saved_queue.has_changes_to_write() {
+            return;
+        }
         let jobs = self
             .jobs
             .iter()
             .filter_map(|view| self.saved_job_of(view))
             .collect();
-        QueueFile::new(jobs, self.sent.iter().cloned().collect())
+        let failures = self.sink();
+        self.saved_queue.write(jobs, failures);
+    }
+
+    pub(crate) fn save_the_queue_and_wait(&mut self) {
+        self.saved_queue.wait_and_take_back_a_failed_write();
+        self.save_the_queue_if_changed();
+        self.saved_queue.wait_until_written();
+    }
+
+    pub(crate) fn record_sent(&mut self, job: JobId) {
+        let Some(recipe) = self.recipes.get(&job) else {
+            return;
+        };
+        let record = SentRecord {
+            destination: recipe.upload.destination_name.clone(),
+            photo: recipe.upload.photo.clone(),
+        };
+        self.saved_queue.remember_sent(record);
     }
 
     fn saved_job_of(&self, view: &UploadJobView) -> Option<SavedJob> {
@@ -76,22 +147,8 @@ impl Uploads {
         for saved in file.jobs {
             self.restore_job(saved, codes);
         }
-        self.sent.extend(file.sent);
-        while self.sent.len() > KEPT_SENT_RECORDS {
-            self.sent.pop_front();
-        }
-        if !self.marks_came_from_a_file {
-            let sent_photos: Vec<PathBuf> = self
-                .sent
-                .iter()
-                .map(|record| record.photo.clone())
-                .collect();
-            for photo in sent_photos {
-                if !self.has_sends(&photo) {
-                    self.add_send(photo, attempt_without_details(KeptMark::Sent));
-                }
-            }
-        }
+        self.saved_queue.restore_sent(file.sent);
+        (self.marks).mark_as_sent_unless_a_marks_file_was_read(self.saved_queue.sent_photos());
     }
 
     fn restore_job(&mut self, saved: SavedJob, codes: &Arc<CodeReplacementSet>) {
@@ -131,9 +188,9 @@ impl Uploads {
         failure: Option<String>,
         send_history: SendHistory,
     ) {
-        self.clear_sending_mark(&upload.photo);
-        if !self.has_sends(&upload.photo) {
-            self.record_send(
+        self.marks.clear_sending_mark(&upload.photo);
+        if !self.marks.has_sends(&upload.photo) {
+            self.marks.record_send(
                 upload.photo.clone(),
                 KeptMark::Failed,
                 &upload.destination_name,
@@ -149,7 +206,7 @@ impl Uploads {
             self.restore_as_failed(job_id, upload, failure, send_history);
             return;
         }
-        self.mark_sending(upload.photo.clone());
+        self.marks.mark_sending(upload.photo.clone());
         match upload.needs_preparing() {
             false => {
                 self.register(job_id, upload, UploadPhase::Queued, None, send_history);
@@ -181,7 +238,9 @@ mod tests {
 
     use super::*;
     use crate::state::uploads::UploadMark;
-    use crate::state::uploads::test_uploads::{no_codes, queued_render_of, sent_record};
+    use crate::state::uploads::test_uploads::{
+        no_codes, queued_render_of, queued_send_of, sent_record,
+    };
     use crate::upload::queue_file;
 
     #[test]
@@ -191,10 +250,10 @@ mod tests {
 
         uploads.restore(QueueFile::new(Vec::new(), records), &no_codes());
 
-        assert_eq!(uploads.sent.len(), KEPT_SENT_RECORDS);
-        assert_eq!(uploads.mark_of(Path::new("/photos/4.NEF")), None);
+        assert_eq!(uploads.saved_queue.sent.len(), KEPT_SENT_RECORDS);
+        assert_eq!(uploads.marks.mark_of(Path::new("/photos/4.NEF")), None);
         assert_eq!(
-            uploads.mark_of(Path::new("/photos/5.NEF")),
+            uploads.marks.mark_of(Path::new("/photos/5.NEF")),
             Some(UploadMark::Sent)
         );
     }
@@ -204,8 +263,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let queue_path = folder.path().join("queue.toml");
         let mut uploads = Uploads::new();
-        uploads.hold_back_preparation();
-        uploads.keep_the_queue_in(queue_path.clone());
+        uploads.preparations.hold_back_preparation();
+        uploads.saved_queue.keep_the_queue_in(queue_path.clone());
         uploads
             .start_preparing(queued_render_of("/photos/1.NEF", "agency"))
             .unwrap();
@@ -215,5 +274,31 @@ mod tests {
         let saved = queue_file::load(&queue_path).unwrap().unwrap();
         assert_eq!(saved.jobs.len(), 1);
         assert_eq!(saved.jobs[0].phase, SavedPhase::Queued);
+    }
+
+    #[test]
+    fn sending_the_same_photo_twice_keeps_one_record() {
+        let mut uploads = Uploads::new();
+        uploads.restore(
+            QueueFile::new(Vec::new(), vec![sent_record(1), sent_record(2)]),
+            &no_codes(),
+        );
+        let job = uploads.enqueue(queued_send_of("/photos/1.NEF", "agency"));
+
+        uploads.record_sent(job);
+
+        let remembered: Vec<_> = uploads
+            .saved_queue
+            .sent
+            .iter()
+            .map(|record| record.photo.clone())
+            .collect();
+        assert_eq!(
+            remembered,
+            [
+                PathBuf::from("/photos/2.NEF"),
+                PathBuf::from("/photos/1.NEF")
+            ]
+        );
     }
 }

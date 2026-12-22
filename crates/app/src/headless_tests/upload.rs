@@ -57,7 +57,7 @@ pub(super) fn ftp_preset(
 
 fn job_names(app: &mut Harness) -> Vec<String> {
     app.wait_until("the photos to be planned", |state| {
-        !state.uploads.is_planning()
+        !state.uploads.preparations.is_planning()
     });
     listed_names(app)
 }
@@ -416,7 +416,7 @@ fn a_failed_job_keeps_its_whole_reason_behind_the_icon_beside_failed() {
 fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the_icon() {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.uploads.hold_back_preparation();
+        state.uploads.preparations.hold_back_preparation();
         let photo = state.photos.records()[0].path.clone();
         let destination = password_destination("127.0.0.1:21".parse().unwrap());
         let job = state
@@ -1148,12 +1148,12 @@ fn queued_photos_carry_a_sending_mark_until_the_upload_is_canceled() {
     app.command_key('u');
 
     assert!(is_still_to_be_sent(
-        app.state().uploads.mark_of(&first_photo)
+        app.state().uploads.marks.mark_of(&first_photo)
     ));
     let job = app.state().uploads.jobs()[0].job;
     app.runtime.update(|state, _| state.cancel_upload_job(job));
     app.wait_until("the mark is cleared", |state| {
-        state.uploads.mark_of(&first_photo).is_none()
+        state.uploads.marks.mark_of(&first_photo).is_none()
     });
 }
 
@@ -1180,9 +1180,9 @@ fn an_upload_mark_stays_with_its_photo_when_another_folder_opens() {
 
     let other_photo = app.state().photos.records()[0].path.clone();
     assert_ne!(other_photo, sent_photo);
-    assert_eq!(app.state().uploads.mark_of(&other_photo), None);
+    assert_eq!(app.state().uploads.marks.mark_of(&other_photo), None);
     assert!(is_still_to_be_sent(
-        app.state().uploads.mark_of(&sent_photo)
+        app.state().uploads.marks.mark_of(&sent_photo)
     ));
 }
 
@@ -1602,7 +1602,7 @@ fn send_both_photos_as_jpegs_while_preparation_waits(app: &mut Harness) {
 
 fn send_both_photos_while_preparation_waits(app: &mut Harness, options: SendOptions) {
     app.runtime.update(|state, _| {
-        state.uploads.hold_back_preparation();
+        state.uploads.preparations.hold_back_preparation();
         state.select_several(vec![0, 1]);
         let destination = password_destination("127.0.0.1:21".parse().unwrap());
         state.send_selection(destination, "agency", options, false);
@@ -1627,7 +1627,7 @@ fn starting_an_upload_shows_a_preparing_job_per_file_and_marks_the_photos_as_sen
     for index in [0, 1] {
         let photo = photo_path(&app, index);
         assert_eq!(
-            app.state().uploads.mark_of(&photo),
+            app.state().uploads.marks.mark_of(&photo),
             Some(UploadMark::Sending)
         );
     }
@@ -1638,7 +1638,7 @@ fn starting_an_upload_shows_a_preparing_job_per_file_and_marks_the_photos_as_sen
 
 fn run_the_held_back_work(app: &mut Harness) {
     app.runtime.update(|state, _| {
-        for work in state.uploads.take_held_back_work() {
+        for work in state.uploads.preparations.take_held_back_work() {
             if let Some(notice) = crate::upload::work::run_prepare_work(work) {
                 state.uploads.sink().deliver(notice);
             }
@@ -1660,9 +1660,12 @@ fn canceling_a_job_before_its_photo_is_planned_removes_it_and_clears_the_mark() 
     run_the_held_back_work(&mut app);
 
     assert_eq!(job_names(&mut app), ["b.jpg"]);
-    assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
+    assert_eq!(
+        app.state().uploads.marks.mark_of(&photo_path(&app, 0)),
+        None
+    );
     assert!(is_still_to_be_sent(
-        app.state().uploads.mark_of(&photo_path(&app, 1))
+        app.state().uploads.marks.mark_of(&photo_path(&app, 1))
     ));
     assert_eq!(app.state().uploads.staged_file_count(), 1);
 }
@@ -1681,9 +1684,18 @@ fn canceling_a_file_that_is_being_prepared_stops_it_and_leaves_no_file_behind() 
     let jobs = app.state().uploads.jobs();
     assert_eq!(jobs[0].phase, UploadPhase::Canceled);
     assert_eq!(jobs[1].phase, UploadPhase::Preparing);
-    assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
+    assert_eq!(
+        app.state().uploads.marks.mark_of(&photo_path(&app, 0)),
+        None
+    );
     assert!(app.shows(&format!("job{}-retry", first_job.0)));
-    let mut works = app.runtime.state.uploads.take_held_back_work().into_iter();
+    let mut works = app
+        .runtime
+        .state
+        .uploads
+        .preparations
+        .take_held_back_work()
+        .into_iter();
     let canceled = works.next().expect("the first file's work");
     let waiting = works.next().expect("the second file's work");
     assert!(works.next().is_none());
@@ -1809,7 +1821,7 @@ fn a_batch_is_prepared_and_sent_even_when_one_photo_cannot_be_prepared() {
         assert!(photorig_preview::decode_jpeg(&uploaded.unwrap(), None).is_ok());
     }
     let marks: Vec<Option<UploadMark>> = (0..6)
-        .map(|index| app.state().uploads.mark_of(&photo_path(&app, index)))
+        .map(|index| app.state().uploads.marks.mark_of(&photo_path(&app, index)))
         .collect();
     assert_eq!(
         marks,
@@ -1862,7 +1874,7 @@ fn canceling_a_retry_that_is_still_preparing_stops_the_waiting_upload_too() {
     let canceled = waiting_jobs(app.state())[0];
 
     app.runtime.update(|state, _| {
-        state.uploads.hold_back_preparation();
+        state.uploads.preparations.hold_back_preparation();
         state.retry_upload_job(canceled);
         state.cancel_upload_job(canceled);
     });
@@ -1939,7 +1951,7 @@ fn a_photo_whose_metadata_cannot_be_read_fails_and_is_sent_by_a_retry_once_it_re
         );
     });
     app.wait_until("the failure", |state| {
-        state.uploads.mark_of(&never_opened) == Some(UploadMark::Failed)
+        state.uploads.marks.mark_of(&never_opened) == Some(UploadMark::Failed)
     });
 
     let diagnostics = app.state().diagnostics_text();
@@ -1957,7 +1969,7 @@ fn a_photo_whose_metadata_cannot_be_read_fails_and_is_sent_by_a_retry_once_it_re
     app.runtime
         .update(|state, _| state.retry_upload_job(failed.job));
     app.wait_until("the retried send", |state| {
-        state.uploads.mark_of(&never_opened) == Some(UploadMark::Sent)
+        state.uploads.marks.mark_of(&never_opened) == Some(UploadMark::Sent)
     });
 
     assert!(server_root.path().join("incoming/b.jpg").exists());
@@ -1988,7 +2000,7 @@ fn a_photo_with_unsaved_metadata_fails_and_a_retry_sends_the_new_value_once_it_i
         );
     });
     app.wait_until("the failure", |state| {
-        state.uploads.mark_of(&edited) == Some(UploadMark::Failed)
+        state.uploads.marks.mark_of(&edited) == Some(UploadMark::Failed)
     });
 
     let failed = app.state().uploads.jobs()[0].clone();
@@ -1999,7 +2011,7 @@ fn a_photo_with_unsaved_metadata_fails_and_a_retry_sends_the_new_value_once_it_i
     app.runtime
         .update(|state, _| state.retry_upload_job(failed.job));
     app.wait_until("the retried send", |state| {
-        state.uploads.mark_of(&edited) == Some(UploadMark::Sent)
+        state.uploads.marks.mark_of(&edited) == Some(UploadMark::Sent)
     });
 
     let received = server_root.path().join("incoming/a.jpg");
@@ -2030,7 +2042,7 @@ fn retrying_a_failed_send_does_not_send_a_photo_whose_later_edit_is_not_saved() 
     });
     let edited = app.state().photos.records()[0].path.clone();
     app.wait_until("the refused send", |state| {
-        state.uploads.mark_of(&edited) == Some(UploadMark::Failed)
+        state.uploads.marks.mark_of(&edited) == Some(UploadMark::Failed)
     });
     let refused = app.state().uploads.jobs()[0].job;
     std::fs::write(&edited, b"no jpeg any more").unwrap();
@@ -2113,17 +2125,22 @@ fn retry_all_starts_the_failed_jobs_oldest_first_and_leaves_canceled_and_waiting
     wait_for_phase(&mut app, waiting, UploadPhase::Waiting);
     wait_for_phase(&mut app, canceled, UploadPhase::Canceled);
     app.runtime
-        .update(|state, _| state.uploads.hold_back_preparation());
+        .update(|state, _| state.uploads.preparations.hold_back_preparation());
     app.settle();
 
     app.click("panel-retry-all");
 
-    let started: Vec<JobId> = (app.state().uploads.take_held_back_work().iter())
-        .map(|work| match work {
-            PrepareWork::PrepareFile(file) => file.request.job,
-            PrepareWork::PlanPhoto(plan) => plan.placeholder,
-        })
-        .collect();
+    let started: Vec<JobId> = (app
+        .state()
+        .uploads
+        .preparations
+        .take_held_back_work()
+        .iter())
+    .map(|work| match work {
+        PrepareWork::PrepareFile(file) => file.request.job,
+        PrepareWork::PlanPhoto(plan) => plan.placeholder,
+    })
+    .collect();
     assert_eq!(started, [first, second, third]);
     let phase_of = |job| app.state().uploads.view_of(job).unwrap().phase;
     assert_eq!(phase_of(waiting), UploadPhase::Waiting);
@@ -2183,23 +2200,28 @@ fn retry_all_does_not_redirect_a_half_sent_photo_to_the_server_its_destination_n
             include_xmp_sidecar: false,
             default_destination: false,
         }]);
-        state.uploads.hold_back_preparation();
+        state.uploads.preparations.hold_back_preparation();
     });
     app.settle();
 
     app.click("panel-retry-all");
 
-    let started: Vec<(JobId, String)> = (app.state().uploads.take_held_back_work().iter())
-        .map(|work| match work {
-            PrepareWork::PrepareFile(file) => (
-                file.request.job,
-                file.request.target.destination.host.clone(),
-            ),
-            PrepareWork::PlanPhoto(plan) => {
-                (plan.placeholder, plan.photo.target.destination.host.clone())
-            }
-        })
-        .collect();
+    let started: Vec<(JobId, String)> = (app
+        .state()
+        .uploads
+        .preparations
+        .take_held_back_work()
+        .iter())
+    .map(|work| match work {
+        PrepareWork::PrepareFile(file) => (
+            file.request.job,
+            file.request.target.destination.host.clone(),
+        ),
+        PrepareWork::PlanPhoto(plan) => {
+            (plan.placeholder, plan.photo.target.destination.host.clone())
+        }
+    })
+    .collect();
     assert_eq!(started, [(unsent, "elsewhere.invalid".to_owned())]);
     let toast = app.state().notices.toast().expect("a failure notice");
     assert_eq!(toast.message, "Upload failed");

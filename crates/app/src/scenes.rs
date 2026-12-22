@@ -232,6 +232,7 @@ fn sample_saved_filters(state: &mut State) {
         if index % 2 == 0 {
             state
                 .uploads
+                .marks
                 .set_mark(record.path.clone(), UploadMark::Sent);
         }
     }
@@ -1234,7 +1235,7 @@ fn show_uploads_mid_send(state: &mut State) {
         (6, UploadMark::Failed),
     ] {
         let photo = state.photos.records()[image].path.clone();
-        state.uploads.set_mark(photo, mark);
+        state.uploads.marks.set_mark(photo, mark);
     }
     state.uploads_ui.stage_panel_open(true);
 }
@@ -1263,7 +1264,7 @@ fn show_uploads_after_a_restart(state: &mut State) {
         (7, UploadMark::Failed),
     ] {
         let photo = state.photos.records()[image].path.clone();
-        state.uploads.set_mark(photo, mark);
+        state.uploads.marks.set_mark(photo, mark);
     }
     state.uploads_ui.stage_panel_open(true);
 }
@@ -1284,7 +1285,7 @@ fn show_photos_sent_twice_and_failed(state: &mut State) {
                 destination: Arc::from(destination),
             }),
         };
-        state.uploads.add_send(photo, attempt);
+        state.uploads.marks.add_send(photo, attempt);
     }
 }
 

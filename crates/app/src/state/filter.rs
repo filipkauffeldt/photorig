@@ -42,7 +42,10 @@ impl PreparedFilter<'_> {
                 .details
                 .includes(record, || metadata.is_captionless(record.id))
             && self.matches_search(record, metadata)
-            && self.filter.sent.matches(uploads.mark_of(&record.path))
+            && self
+                .filter
+                .sent
+                .matches(uploads.marks.mark_of(&record.path))
     }
 
     fn matches_search(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
@@ -340,8 +343,12 @@ mod tests {
         let sent_photo = record_named("sent.NEF");
         let failed_photo = record_named("failed.NEF");
         let unsent_photo = record_named("unsent.NEF");
-        uploads.set_mark(sent_photo.path.clone(), UploadMark::Sent);
-        uploads.set_mark(failed_photo.path.clone(), UploadMark::Failed);
+        uploads
+            .marks
+            .set_mark(sent_photo.path.clone(), UploadMark::Sent);
+        uploads
+            .marks
+            .set_mark(failed_photo.path.clone(), UploadMark::Failed);
 
         let sent_only = Filter {
             sent: SentFilter::Sent,

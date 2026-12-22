@@ -78,7 +78,7 @@ impl State {
             WorkNotice::Prepared(prepared) => {
                 let photo = prepared.photo.clone();
                 if self.uploads.enqueue_prepared(*prepared).is_some() {
-                    self.uploads.mark_sending(photo);
+                    self.uploads.marks.mark_sending(photo);
                 }
             }
             WorkNotice::PlanFailed {
@@ -86,7 +86,11 @@ impl State {
                 photo,
                 reason,
             } => {
-                if !self.uploads.is_waiting_to_be_prepared(placeholder) {
+                if !self
+                    .uploads
+                    .preparations
+                    .is_waiting_to_be_prepared(placeholder)
+                {
                     return;
                 }
                 let path = photo.record.path.clone();
@@ -101,7 +105,7 @@ impl State {
                 target,
                 job,
             } => {
-                if !self.uploads.is_waiting_to_be_prepared(job) {
+                if !self.uploads.preparations.is_waiting_to_be_prepared(job) {
                     return;
                 }
                 self.uploads.fail_while_waiting(job, &reason);
@@ -337,10 +341,12 @@ impl State {
             target: send.target.clone(),
         };
         match self.uploads.plan_photo(to_plan, send.check.clone()) {
-            Ok(()) => self.uploads.mark_sending(photo),
+            Ok(()) => self.uploads.marks.mark_sending(photo),
             Err(reason) => {
                 let destination = &send.target.destination_name;
-                (self.uploads).record_send(photo.clone(), KeptMark::Failed, destination);
+                (self.uploads)
+                    .marks
+                    .record_send(photo.clone(), KeptMark::Failed, destination);
                 (self.notices).show_failure(upload_failure(&file_name_of(&photo), &reason));
             }
         }
@@ -353,7 +359,9 @@ impl State {
         target: &UploadTarget,
         reason: &str,
     ) {
-        (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
+        (self.uploads)
+            .marks
+            .record_send(photo, KeptMark::Failed, &target.destination_name);
         self.report_upload_failure(file_name, reason);
         self.write_upload_log_line(
             target.log_folder.as_deref(),
@@ -377,7 +385,9 @@ impl State {
             .collect();
         for refused in self.uploads.start_planned_files(placeholder, uploads) {
             let destination = &target.destination_name;
-            (self.uploads).record_send(photo.clone(), KeptMark::Failed, destination);
+            (self.uploads)
+                .marks
+                .record_send(photo.clone(), KeptMark::Failed, destination);
             (self.notices).show_failure(upload_failure(&refused.file_name, &refused.reason));
         }
     }
@@ -691,7 +701,7 @@ impl State {
             None => return self.uploads.cancel(job),
             Some(CanceledPreparation::OfARetryWhileWaiting) => {}
             Some(CanceledPreparation::BeforePlanning { photo }) => {
-                self.uploads.clear_sending_mark(&photo)
+                self.uploads.marks.clear_sending_mark(&photo)
             }
             Some(CanceledPreparation::OfFile) => {
                 self.log_the_cancellation_of(job);
@@ -740,7 +750,7 @@ impl State {
 
 impl Uploads {
     fn clear_failed_uploads_if_the_queue_is_empty(&mut self) {
-        if self.unfinished_count() > 0 || self.is_preparing() {
+        if self.unfinished_count() > 0 || self.preparations.is_preparing() {
             return;
         }
         self.clear_failed_uploads();
@@ -748,7 +758,7 @@ impl Uploads {
 
     fn clear_sending_mark_of(&mut self, job: JobId) {
         if let Some(photo) = self.photo_of(job) {
-            self.clear_sending_mark(&photo);
+            self.marks.clear_sending_mark(&photo);
         }
     }
 }

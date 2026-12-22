@@ -6,7 +6,7 @@ mod send_history;
 #[cfg(test)]
 mod test_uploads;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -14,19 +14,14 @@ use std::sync::{Arc, Mutex};
 use photorig_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
-pub(crate) use self::marks::UploadMark;
-use self::marks::{PhotoUploads, attempt_without_details};
-pub(crate) use self::preparing::CanceledPreparation;
+pub(crate) use self::marks::{UploadMark, UploadMarks};
+pub(crate) use self::preparing::{CanceledPreparation, Preparations};
 use self::saved_destinations::SavedDestinations;
-use self::saved_queue::saved_phase_of;
+use self::saved_queue::{SavedQueue, saved_phase_of};
 use self::send_history::SendHistory;
 use crate::send::PlannedFile;
-use crate::upload::marks_file::{DestinationNames, MarksJournal};
-use crate::upload::queue_file::SentRecord;
-use crate::upload::queue_writer::QueueWriter;
 use crate::upload::work::{
-    CancelFlag, NoticeSink, PendingCopy, PhotoToPlan, PreparePool, WorkNotice,
-    prepare_worker_limit, relay_queue_events, save_copy_in_background,
+    NoticeSink, PendingCopy, WorkNotice, relay_queue_events, save_copy_in_background,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,27 +132,16 @@ pub(crate) struct Uploads {
     shutdown_handle: Option<UploadQueue>,
     incoming: Arc<Mutex<Vec<WorkNotice>>>,
     queue_events: Option<Receiver<UploadEvent>>,
-    prepare_pool: PreparePool,
+    pub(crate) preparations: Preparations,
     jobs: Vec<UploadJobView>,
     jobs_revision: u64,
     recipes: HashMap<JobId, Recipe>,
-    preparing: HashMap<JobId, CancelFlag>,
-    placeholders: HashMap<JobId, PathBuf>,
-    unplanned: HashMap<JobId, PhotoToPlan>,
-    retried_while_waiting: HashSet<JobId>,
     temporary_files: HashMap<JobId, PathBuf>,
     handed_to_the_queue: HashSet<JobId>,
     saved_destinations: SavedDestinations,
     pending_copies: HashMap<JobId, PendingCopy>,
-    marks: HashMap<PathBuf, PhotoUploads>,
-    waiting_photos: HashSet<PathBuf>,
-    destination_names: DestinationNames,
-    marks_journal: Option<MarksJournal>,
-    marks_came_from_a_file: bool,
-    sent: VecDeque<SentRecord>,
-    queue_file: Option<PathBuf>,
-    unsaved_changes: bool,
-    queue_writer: QueueWriter,
+    pub(crate) marks: UploadMarks,
+    pub(crate) saved_queue: SavedQueue,
     waker: Option<Waker>,
     failed_uploads: Vec<FailedUpload>,
 }
@@ -171,27 +155,16 @@ impl Uploads {
             queue,
             incoming: Arc::new(Mutex::new(Vec::new())),
             queue_events: Some(queue_events),
-            prepare_pool: PreparePool::new(prepare_worker_limit()),
+            preparations: Preparations::new(),
             jobs: Vec::new(),
             jobs_revision: 0,
             recipes: HashMap::new(),
-            preparing: HashMap::new(),
-            placeholders: HashMap::new(),
-            unplanned: HashMap::new(),
-            retried_while_waiting: HashSet::new(),
             temporary_files: HashMap::new(),
             handed_to_the_queue: HashSet::new(),
             saved_destinations: SavedDestinations::default(),
             pending_copies: HashMap::new(),
-            marks: HashMap::new(),
-            waiting_photos: HashSet::new(),
-            destination_names: DestinationNames::default(),
-            marks_journal: None,
-            marks_came_from_a_file: false,
-            sent: VecDeque::new(),
-            queue_file: None,
-            unsaved_changes: false,
-            queue_writer: QueueWriter::new(),
+            marks: UploadMarks::default(),
+            saved_queue: SavedQueue::new(),
             waker: None,
             failed_uploads: Vec::new(),
         }
@@ -272,7 +245,7 @@ impl Uploads {
                 send_history,
             },
         );
-        self.unsaved_changes = true;
+        self.saved_queue.note_a_change();
     }
 
     fn remember_the_copy_to_save(&mut self, job_id: JobId, upload: &QueuedUpload) {
@@ -398,7 +371,7 @@ impl Uploads {
         self.recipes
             .get(&job)
             .map(|recipe| recipe.upload.photo.clone())
-            .or_else(|| self.placeholders.get(&job).cloned())
+            .or_else(|| self.preparations.photo_being_planned(job).cloned())
     }
 
     #[cfg(test)]
@@ -479,10 +452,9 @@ impl Uploads {
         let phase = view.phase;
         let history_grew =
             (self.recipes.get_mut(&job)).is_some_and(|recipe| recipe.send_history.note(event));
-        self.unsaved_changes |= history_grew;
         // A server waited for reports again and again, and the queue file has nothing new to say.
-        if saved_phase_of(phase) != saved_phase_of(phase_before) {
-            self.unsaved_changes = true;
+        if history_grew || saved_phase_of(phase) != saved_phase_of(phase_before) {
+            self.saved_queue.note_a_change();
         }
         true
     }
@@ -491,10 +463,7 @@ impl Uploads {
 impl Drop for Uploads {
     fn drop(&mut self) {
         self.save_the_queue_and_wait();
-        for cancel in self.preparing.values() {
-            cancel.cancel();
-        }
-        self.prepare_pool.stop_and_wait();
+        self.preparations.stop_and_wait();
         if let Some(queue) = self.shutdown_handle.take() {
             queue.shutdown();
         }

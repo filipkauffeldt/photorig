@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use photorig_transfer::{DestinationPreset, JobId, UploadJob};
@@ -5,8 +6,8 @@ use photorig_transfer::{DestinationPreset, JobId, UploadJob};
 use super::{QueuedUpload, Recipe, SendHistory, UploadJobView, UploadPhase, Uploads};
 use crate::metadata::SaveCheck;
 use crate::upload::work::{
-    CancelFlag, PhotoToPlan, PlanPhoto, PrepareFile, PrepareUpload, PrepareWork, PreparedUpload,
-    UploadTarget, file_name_of,
+    CancelFlag, NoticeSink, PhotoToPlan, PlanPhoto, PrepareFile, PreparePool, PrepareUpload,
+    PrepareWork, PreparedUpload, UploadTarget, file_name_of, prepare_worker_limit,
 };
 
 pub(crate) enum CanceledPreparation {
@@ -46,6 +47,155 @@ impl Recipe {
     }
 }
 
+pub(crate) struct Preparations {
+    prepare_pool: PreparePool,
+    preparing: HashMap<JobId, CancelFlag>,
+    placeholders: HashMap<JobId, PathBuf>,
+    unplanned: HashMap<JobId, PhotoToPlan>,
+    retried_while_waiting: HashSet<JobId>,
+}
+
+impl Preparations {
+    pub(super) fn new() -> Self {
+        Self {
+            prepare_pool: PreparePool::new(prepare_worker_limit()),
+            preparing: HashMap::new(),
+            placeholders: HashMap::new(),
+            unplanned: HashMap::new(),
+            retried_while_waiting: HashSet::new(),
+        }
+    }
+
+    fn start_planning(
+        &mut self,
+        placeholder: JobId,
+        photo: PhotoToPlan,
+        check: SaveCheck,
+        sink: NoticeSink,
+    ) -> Result<(), String> {
+        let path = photo.record.path.clone();
+        let cancel = CancelFlag::default();
+        let work = PrepareWork::PlanPhoto(Box::new(PlanPhoto {
+            photo,
+            placeholder,
+            cancel: cancel.clone(),
+            check,
+        }));
+        self.submit(placeholder, work, cancel, sink)?;
+        self.placeholders.insert(placeholder, path);
+        self.unplanned.remove(&placeholder);
+        Ok(())
+    }
+
+    fn prepare(
+        &mut self,
+        request: PrepareUpload,
+        check: SaveCheck,
+        sink: NoticeSink,
+    ) -> Result<(), String> {
+        let cancel = CancelFlag::default();
+        let job = request.job;
+        let work = PrepareWork::PrepareFile(Box::new(PrepareFile {
+            request,
+            cancel: cancel.clone(),
+            check,
+        }));
+        self.submit(job, work, cancel, sink)
+    }
+
+    fn submit(
+        &mut self,
+        job: JobId,
+        work: PrepareWork,
+        cancel: CancelFlag,
+        sink: NoticeSink,
+    ) -> Result<(), String> {
+        self.prepare_pool.submit(work, &sink)?;
+        self.preparing.insert(job, cancel);
+        Ok(())
+    }
+
+    fn keep_unplanned(&mut self, placeholder: JobId, photo: PhotoToPlan) {
+        self.preparing.remove(&placeholder);
+        self.placeholders.remove(&placeholder);
+        self.unplanned.insert(placeholder, photo);
+    }
+
+    fn finish_planning(&mut self, placeholder: JobId) -> bool {
+        let was_planning = self.placeholders.remove(&placeholder).is_some();
+        if was_planning {
+            self.preparing.remove(&placeholder);
+        }
+        was_planning
+    }
+
+    fn finish_preparing(&mut self, job: JobId) -> bool {
+        self.preparing.remove(&job).is_some()
+    }
+
+    fn cancel(&mut self, job: JobId) -> Option<CanceledPreparation> {
+        let cancel = self.preparing.remove(&job)?;
+        cancel.cancel();
+        if let Some(photo) = self.placeholders.remove(&job) {
+            return Some(CanceledPreparation::BeforePlanning { photo });
+        }
+        match self.retried_while_waiting.remove(&job) {
+            true => Some(CanceledPreparation::OfARetryWhileWaiting),
+            false => Some(CanceledPreparation::OfFile),
+        }
+    }
+
+    fn note_a_retry(&mut self, job: JobId, while_waiting: bool) {
+        if while_waiting {
+            self.retried_while_waiting.insert(job);
+        } else {
+            self.retried_while_waiting.remove(&job);
+        }
+    }
+
+    fn unplanned_photo(&self, job: JobId) -> Option<PhotoToPlan> {
+        self.unplanned.get(&job).cloned()
+    }
+
+    pub(super) fn unplanned_photo_mut(&mut self, job: JobId) -> Option<&mut PhotoToPlan> {
+        self.unplanned.get_mut(&job)
+    }
+
+    pub(super) fn photo_being_planned(&self, job: JobId) -> Option<&PathBuf> {
+        self.placeholders.get(&job)
+    }
+
+    pub(crate) fn is_waiting_to_be_prepared(&self, job: JobId) -> bool {
+        self.preparing.contains_key(&job)
+    }
+
+    pub(crate) fn is_preparing(&self) -> bool {
+        !self.preparing.is_empty()
+    }
+
+    pub(super) fn stop_and_wait(&mut self) {
+        for cancel in self.preparing.values() {
+            cancel.cancel();
+        }
+        self.prepare_pool.stop_and_wait();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_back_preparation(&mut self) {
+        self.prepare_pool.hold_back_work();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_held_back_work(&self) -> Vec<PrepareWork> {
+        self.prepare_pool.take_held_back_work()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_planning(&self) -> bool {
+        !self.placeholders.is_empty()
+    }
+}
+
 impl Uploads {
     pub(crate) fn plan_photo(
         &mut self,
@@ -63,36 +213,20 @@ impl Uploads {
             failure: None,
         });
         self.jobs_revision += 1;
-        self.start_planning(placeholder, photo, check)
-            .inspect_err(|_| {
-                self.jobs.retain(|view| view.job != placeholder);
-                self.jobs_revision += 1;
-            })
+        let sink = self.sink();
+        (self
+            .preparations
+            .start_planning(placeholder, photo, check, sink))
+        .inspect_err(|_| self.remove_the_row(placeholder))
     }
 
-    fn start_planning(
-        &mut self,
-        placeholder: JobId,
-        photo: PhotoToPlan,
-        check: SaveCheck,
-    ) -> Result<(), String> {
-        let path = photo.record.path.clone();
-        let cancel = CancelFlag::default();
-        let work = PrepareWork::PlanPhoto(Box::new(PlanPhoto {
-            photo,
-            placeholder,
-            cancel: cancel.clone(),
-            check,
-        }));
-        self.submit(placeholder, work, cancel)?;
-        self.placeholders.insert(placeholder, path);
-        Ok(())
+    fn remove_the_row(&mut self, job: JobId) {
+        self.jobs.retain(|view| view.job != job);
+        self.jobs_revision += 1;
     }
 
     pub(crate) fn keep_unplanned(&mut self, placeholder: JobId, photo: PhotoToPlan, reason: &str) {
-        self.preparing.remove(&placeholder);
-        self.placeholders.remove(&placeholder);
-        self.unplanned.insert(placeholder, photo);
+        self.preparations.keep_unplanned(placeholder, photo);
         self.show_job_as_failed(placeholder, reason);
     }
 
@@ -104,10 +238,9 @@ impl Uploads {
         let Some(row) = self.jobs.iter().position(|view| view.job == placeholder) else {
             return Vec::new();
         };
-        if self.placeholders.remove(&placeholder).is_none() {
+        if !self.preparations.finish_planning(placeholder) {
             return Vec::new();
         }
-        self.preparing.remove(&placeholder);
         self.jobs.remove(row);
         let first_new_row = self.jobs.len();
         let refused = files
@@ -138,7 +271,8 @@ impl Uploads {
         let send_history = SendHistory::default();
         self.register(job_id, upload, UploadPhase::Preparing, None, send_history);
         let request = self.recipes[&job_id].prepare_request(job_id);
-        match self.prepare(request, SaveCheck::not_needed()) {
+        let sink = self.sink();
+        match (self.preparations).prepare(request, SaveCheck::not_needed(), sink) {
             Ok(()) => Ok(job_id),
             Err(reason) => {
                 self.fail_while_waiting(job_id, &reason);
@@ -149,7 +283,7 @@ impl Uploads {
 
     pub(crate) fn enqueue_prepared(&mut self, prepared: PreparedUpload) -> Option<JobId> {
         let job_id = prepared.job;
-        if self.preparing.remove(&job_id).is_none() {
+        if !self.preparations.finish_preparing(job_id) {
             prepared.discard_temporary_file();
             return None;
         }
@@ -185,53 +319,24 @@ impl Uploads {
         (self.recipes.get(&job)).map_or_else(SendHistory::default, |recipe| recipe.send_history)
     }
 
-    pub(super) fn prepare(
-        &mut self,
-        request: PrepareUpload,
-        check: SaveCheck,
-    ) -> Result<(), String> {
-        let cancel = CancelFlag::default();
-        let job = request.job;
-        let work = PrepareWork::PrepareFile(Box::new(PrepareFile {
-            request,
-            cancel: cancel.clone(),
-            check,
-        }));
-        self.submit(job, work, cancel)
-    }
-
-    fn submit(&mut self, job: JobId, work: PrepareWork, cancel: CancelFlag) -> Result<(), String> {
-        let sink = self.sink();
-        self.prepare_pool.submit(work, &sink)?;
-        self.preparing.insert(job, cancel);
-        Ok(())
-    }
-
     pub(crate) fn cancel_preparing(&mut self, job: JobId) -> Option<CanceledPreparation> {
-        let cancel = self.preparing.remove(&job)?;
-        cancel.cancel();
-        if let Some(photo) = self.placeholders.remove(&job) {
-            self.jobs.retain(|view| view.job != job);
-            self.jobs_revision += 1;
-            return Some(CanceledPreparation::BeforePlanning { photo });
+        let canceled = self.preparations.cancel(job)?;
+        match canceled {
+            CanceledPreparation::BeforePlanning { .. } => self.remove_the_row(job),
+            CanceledPreparation::OfFile => self.show_job_as_canceled(job),
+            CanceledPreparation::OfARetryWhileWaiting => {
+                self.show_job_as_canceled(job);
+                self.queue.cancel(job);
+            }
         }
+        Some(canceled)
+    }
+
+    fn show_job_as_canceled(&mut self, job: JobId) {
         if let Some(view) = self.jobs.iter_mut().find(|view| view.job == job) {
             view.phase = UploadPhase::Canceled;
         }
-        self.unsaved_changes = true;
-        if self.retried_while_waiting.remove(&job) {
-            self.queue.cancel(job);
-            return Some(CanceledPreparation::OfARetryWhileWaiting);
-        }
-        Some(CanceledPreparation::OfFile)
-    }
-
-    pub(crate) fn is_waiting_to_be_prepared(&self, job: JobId) -> bool {
-        self.preparing.contains_key(&job)
-    }
-
-    pub(crate) fn is_preparing(&self) -> bool {
-        !self.preparing.is_empty()
+        self.saved_queue.note_a_change();
     }
 
     pub(crate) fn retry(
@@ -242,22 +347,21 @@ impl Uploads {
     ) -> Result<(), String> {
         self.take_the_presets_current_settings(job, presets)?;
         let is_waiting = (self.view_of(job)).is_some_and(|view| view.phase == UploadPhase::Waiting);
-        match (self.unplanned.get(&job).cloned(), self.recipes.get(&job)) {
+        let sink = self.sink();
+        match (
+            self.preparations.unplanned_photo(job),
+            self.recipes.get(&job),
+        ) {
             (Some(photo), _) => {
-                self.start_planning(job, photo, check)?;
-                self.unplanned.remove(&job);
+                self.preparations.start_planning(job, photo, check, sink)?;
             }
             (None, Some(recipe)) => {
                 let request = recipe.prepare_request(job);
-                self.prepare(request, check)?;
+                self.preparations.prepare(request, check, sink)?;
             }
             (None, None) => return Ok(()),
         }
-        if is_waiting {
-            self.retried_while_waiting.insert(job);
-        } else {
-            self.retried_while_waiting.remove(&job);
-        }
+        self.preparations.note_a_retry(job, is_waiting);
         self.show_job_as_preparing(job);
         Ok(())
     }
@@ -267,39 +371,25 @@ impl Uploads {
             view.phase = UploadPhase::Preparing;
             view.failure = None;
         }
-        self.unsaved_changes = true;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn hold_back_preparation(&mut self) {
-        self.prepare_pool.hold_back_work();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn take_held_back_work(&self) -> Vec<PrepareWork> {
-        self.prepare_pool.take_held_back_work()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_planning(&self) -> bool {
-        !self.placeholders.is_empty()
+        self.saved_queue.note_a_change();
     }
 
     pub(super) fn prepare_again(&mut self, job_id: JobId) {
         let request = self.recipes[&job_id].prepare_request(job_id);
-        if let Err(reason) = self.prepare(request, SaveCheck::not_needed()) {
+        let sink = self.sink();
+        if let Err(reason) = (self.preparations).prepare(request, SaveCheck::not_needed(), sink) {
             self.fail_while_waiting(job_id, &reason);
         }
     }
 
     pub(crate) fn fail_while_waiting(&mut self, job_id: JobId, reason: &str) {
-        self.preparing.remove(&job_id);
+        self.preparations.finish_preparing(job_id);
         let Some(recipe) = self.recipes.get(&job_id) else {
             return;
         };
         self.queue.restore_failed(job_id, recipe.upload.job.clone());
         self.show_job_as_failed(job_id, reason);
-        self.unsaved_changes = true;
+        self.saved_queue.note_a_change();
     }
 
     fn show_job_as_failed(&mut self, job: JobId, reason: &str) {
@@ -339,13 +429,13 @@ mod tests {
     fn a_file_to_render_shows_as_preparing_until_its_prepared_copy_arrives() {
         let folder = tempfile::tempdir().unwrap();
         let mut uploads = Uploads::new();
-        uploads.hold_back_preparation();
+        uploads.preparations.hold_back_preparation();
         let upload = queued_render_of("/photos/1.NEF", "agency");
 
         let job = uploads.start_preparing(upload.clone()).unwrap();
 
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Preparing);
-        assert!(uploads.is_preparing());
+        assert!(uploads.preparations.is_preparing());
         assert_eq!(uploads.unfinished_count(), 1);
         let prepared_copy = folder.path().join("1.jpg");
         std::fs::write(&prepared_copy, b"jpeg").unwrap();
@@ -353,7 +443,7 @@ mod tests {
         uploads.enqueue_prepared(prepared_in(&prepared_copy, job, &upload));
 
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Queued);
-        assert!(!uploads.is_preparing());
+        assert!(!uploads.preparations.is_preparing());
         assert_eq!(uploads.staged_file_count(), 1);
     }
 
@@ -361,7 +451,7 @@ mod tests {
     fn canceling_a_preparing_file_cancels_it_and_throws_away_a_copy_that_still_arrives() {
         let folder = tempfile::tempdir().unwrap();
         let mut uploads = Uploads::new();
-        uploads.hold_back_preparation();
+        uploads.preparations.hold_back_preparation();
         let upload = queued_render_of("/photos/1.NEF", "agency");
         let job = uploads.start_preparing(upload.clone()).unwrap();
 
@@ -376,14 +466,14 @@ mod tests {
         assert_eq!(enqueued, None);
         assert!(!late_copy.exists());
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Canceled);
-        assert!(!uploads.is_preparing());
+        assert!(!uploads.preparations.is_preparing());
         assert_eq!(uploads.staged_file_count(), 0);
     }
 
     #[test]
     fn a_canceled_preparing_file_is_prepared_again_by_retry() {
         let mut uploads = Uploads::new();
-        uploads.hold_back_preparation();
+        uploads.preparations.hold_back_preparation();
         let job = uploads
             .start_preparing(queued_render_of("/photos/1.NEF", "agency"))
             .unwrap();
@@ -392,7 +482,7 @@ mod tests {
         uploads.retry(job, SaveCheck::not_needed(), &[]).unwrap();
 
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Preparing);
-        let works = uploads.take_held_back_work();
+        let works = uploads.preparations.take_held_back_work();
         let [first, second] = works.as_slice() else {
             panic!("two works, not {}", works.len());
         };
@@ -414,6 +504,7 @@ mod tests {
             failure: None,
         });
         uploads
+            .preparations
             .placeholders
             .insert(placeholder, PathBuf::from("/photos/first.jpg"));
         uploads.enqueue(queued_send_of("/photos/second.jpg", "agency"));

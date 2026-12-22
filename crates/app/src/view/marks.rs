@@ -126,8 +126,8 @@ pub(super) fn upload_mark_of(
     key_prefix: &str,
     index: usize,
 ) -> Option<El> {
-    let mark = uploads.mark_of(photo)?;
-    let sends_newest_first = uploads.sends_newest_first(photo);
+    let mark = uploads.marks.mark_of(photo)?;
+    let sends_newest_first = uploads.marks.sends_newest_first(photo);
     Some(upload_mark(
         mark,
         sends_newest_first,
