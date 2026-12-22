@@ -56,11 +56,7 @@ fn sniff_format(reader: &mut (impl BufRead + Seek)) -> Result<Format> {
         }
         [0x89, b'P', b'N', b'G', ..] => Format::Png,
         [b'8', b'B', b'P', b'S', ..] => Format::Photoshop,
-        _ => {
-            return Err(Error::Unsupported(
-                "it is not a TIFF, PNG or Photoshop file",
-            ));
-        }
+        _ => return Err(Error::UnknownPicture),
     };
     Ok(format)
 }

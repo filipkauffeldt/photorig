@@ -22,6 +22,8 @@ pub enum Error {
     ImageTooLarge { width: usize, height: usize },
     #[error("picture is too large to decode: its {width}x{height} pixels are stored in one piece")]
     PictureInOnePiece { width: usize, height: usize },
+    #[error("it is not a TIFF, PNG or Photoshop file")]
+    UnknownPicture,
     #[error("{0}, which PhotoRig can't open")]
     Unsupported(&'static str),
     #[error("it has no merged picture; save it with Maximize Compatibility on")]

@@ -550,7 +550,7 @@ fn says_why_it_cannot_show_a_file() {
         ),
         (
             b"GIF89a".to_vec(),
-            "it is not a TIFF, PNG or Photoshop file, which PhotoRig can't open",
+            "it is not a TIFF, PNG or Photoshop file",
         ),
     ];
 
