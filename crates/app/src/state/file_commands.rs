@@ -578,8 +578,7 @@ impl State {
     }
 
     fn forget_histograms_keyed_by_old_photo_ids(&mut self) {
-        self.histograms.clear();
-        self.histogram_awaited = None;
+        self.histograms = Default::default();
     }
 
     fn restore_view_after_reload(

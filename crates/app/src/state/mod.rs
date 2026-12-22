@@ -102,7 +102,6 @@ mod wheel_travel;
 mod window;
 mod zoom;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -156,7 +155,6 @@ pub(crate) use grid::{GridLayout, PointerPosition, cell_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
 pub(crate) use header::{header_folds_its_filters, header_shortens_its_sort};
 pub(crate) use histograms::Histograms;
-use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
@@ -242,8 +240,7 @@ pub(crate) struct State {
     pub(crate) inspector: Inspector,
     pub(crate) metadata_tools: MetadataTools,
     pub(crate) notices: Notices,
-    histograms: HashMap<ImageId, KeptHistogram>,
-    histogram_awaited: Option<AwaitedHistogram>,
+    pub(crate) histograms: Histograms,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_ui: UploadsUi,
     pub(crate) sidebar_layout: SidebarLayout,
@@ -291,8 +288,7 @@ impl State {
             background_opens: BackgroundOpens::default(),
             inspector: Inspector::default(),
             metadata_tools: MetadataTools::new(),
-            histograms: HashMap::new(),
-            histogram_awaited: None,
+            histograms: Histograms::default(),
             uploads: Uploads::new(),
             uploads_ui: UploadsUi::new(),
             sidebar_layout: SidebarLayout::default(),

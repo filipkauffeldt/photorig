@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use photorig_core::ImageId;
 
 use rune::Pixels;
@@ -9,7 +11,7 @@ use crate::loader::HistogramRequest;
 
 const READ_FROM_THE_FILE: u64 = u64::MAX;
 
-pub(super) struct KeptHistogram {
+struct KeptHistogram {
     histogram: Histogram,
     kind: PictureKind,
 }
@@ -30,24 +32,28 @@ struct Fineness {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AwaitedHistogram {
+struct AwaitedHistogram {
     photo: ImageId,
     fineness: Fineness,
 }
 
-pub(crate) struct Histograms<'a> {
-    kept: &'a std::collections::HashMap<ImageId, KeptHistogram>,
+#[derive(Default)]
+pub(crate) struct Histograms {
+    kept: HashMap<ImageId, KeptHistogram>,
+    awaited: Option<AwaitedHistogram>,
 }
 
-impl<'a> Histograms<'a> {
-    pub(crate) fn of(state: &'a State) -> Self {
-        Self {
-            kept: &state.histograms,
-        }
+impl Histograms {
+    pub(crate) fn of_photo(&self, photo: ImageId) -> Option<&Histogram> {
+        self.kept.get(&photo).map(|kept| &kept.histogram)
     }
 
-    pub(crate) fn of_photo(&self, photo: ImageId) -> Option<&'a Histogram> {
-        self.kept.get(&photo).map(|kept| &kept.histogram)
+    pub(super) fn forget(&mut self, photo: ImageId) {
+        self.kept.remove(&photo);
+    }
+
+    pub(super) fn forget_those_kept(&mut self) {
+        self.kept.clear();
     }
 }
 
@@ -70,7 +76,7 @@ impl State {
         if !self.would_be_finer(&wanted) {
             return;
         }
-        self.histogram_awaited = Some(wanted);
+        self.histograms.awaited = Some(wanted);
         self.loader.want_histogram(request);
     }
 
@@ -99,11 +105,13 @@ impl State {
 
     fn would_be_finer(&self, wanted: &AwaitedHistogram) -> bool {
         let awaited = self
-            .histogram_awaited
+            .histograms
+            .awaited
             .filter(|awaited| awaited.photo == wanted.photo)
             .map(|awaited| awaited.fineness);
         let kept = self
             .histograms
+            .kept
             .get(&wanted.photo)
             .map(KeptHistogram::fineness);
         match awaited.max(kept) {
@@ -126,21 +134,22 @@ impl State {
             kind,
         };
         if self
-            .histogram_awaited
+            .histograms
+            .awaited
             .is_some_and(|awaited| awaited.photo == photo && awaited.fineness.kind <= arrived.kind)
         {
-            self.histogram_awaited = None;
+            self.histograms.awaited = None;
         }
-        let keeps_a_finer_one =
-            (self.histograms.get(&photo)).is_some_and(|kept| kept.fineness() > arrived.fineness());
+        let keeps_a_finer_one = (self.histograms.kept.get(&photo))
+            .is_some_and(|kept| kept.fineness() > arrived.fineness());
         if !keeps_a_finer_one {
-            self.histograms.insert(photo, arrived);
+            self.histograms.kept.insert(photo, arrived);
         }
     }
 
     #[cfg(test)]
     pub(crate) fn histogram_of(&self, photo: ImageId) -> Option<&Histogram> {
-        Histograms::of(self).of_photo(photo)
+        self.histograms.of_photo(photo)
     }
 }
 

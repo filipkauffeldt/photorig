@@ -262,7 +262,7 @@ impl State {
         self.background_opens = BackgroundOpens::default();
         self.inspector = Default::default();
         self.notices.clear_toast();
-        self.histograms.clear();
+        self.histograms.forget_those_kept();
     }
 
     pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
