@@ -284,11 +284,12 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
         if new_value == fields::value(&current.fields, property.field) {
             continue;
         }
-        remove_property(document, property.spec);
         let texts = field_texts(&metadata.fields, property.field);
-        if !texts.is_empty() {
-            append_property(document, property.spec, texts);
-        }
+        replace_property(
+            document,
+            property.spec,
+            (!texts.is_empty()).then_some(texts),
+        );
     }
     let rating_is_set =
         metadata.rating != current.rating || metadata.raw_rating != current.raw_rating;
@@ -512,20 +513,142 @@ pub(crate) fn replace_property(
     spec: PropertySpec,
     texts: Option<Vec<String>>,
 ) {
-    remove_property(document, spec);
-    if let Some(texts) = texts {
-        append_property(document, spec, texts);
+    match texts {
+        None => remove_property(document, spec),
+        Some(texts) => replace_property_texts(document, spec, texts),
     }
 }
 
-fn append_property(document: &mut XmlElement, spec: PropertySpec, texts: Vec<String>) {
-    let element = property_element(spec, &texts);
-    let rdf = ensure_rdf_container(document);
-    let target_index = description_index_for(rdf, spec.namespace);
-    if let XmlContent::Element(target) = &mut rdf.content[target_index] {
-        ensure_namespace(target, spec.namespace, spec.prefix);
-        target.content.push(XmlContent::Element(element));
+fn replace_property_texts(document: &mut XmlElement, spec: PropertySpec, texts: Vec<String>) {
+    let existing_alt = existing_alt(document, spec);
+    remove_property(document, spec);
+    match existing_alt {
+        Some(mut alt) if texts.len() == 1 => {
+            replace_alt_text(&mut alt, &texts[0]);
+            let property =
+                XmlElement::qualified(spec.namespace, spec.local, spec.prefix).with_child(alt);
+            append_element_to_description(document, property);
+        }
+        _ => append_property(document, spec, texts),
     }
+}
+
+fn existing_alt(document: &XmlElement, spec: PropertySpec) -> Option<XmlElement> {
+    if spec.container != Container::Alt {
+        return None;
+    }
+    find_property_element_with_alt(document, spec.namespace, spec.local)
+        .and_then(rdf_alt_child)
+        .cloned()
+}
+
+fn find_property_element_with_alt<'a>(
+    element: &'a XmlElement,
+    namespace: &str,
+    local: &str,
+) -> Option<&'a XmlElement> {
+    element.child_elements().find_map(|child| {
+        if child.namespace == namespace && child.local == local && rdf_alt_child(child).is_some() {
+            return Some(child);
+        }
+        find_property_element_with_alt(child, namespace, local)
+    })
+}
+
+fn rdf_alt_child(element: &XmlElement) -> Option<&XmlElement> {
+    element
+        .child_elements()
+        .find(|child| child.namespace == RDF_NAMESPACE && child.local == "Alt")
+}
+
+fn replace_alt_text(alt: &mut XmlElement, text: &str) {
+    drop_repeated_default_language(alt);
+    match default_language_text(alt) {
+        Some(old_default) => replace_default_language_text(alt, &old_default, text),
+        None => replace_text_without_default_language(alt, text),
+    }
+}
+
+fn drop_repeated_default_language(alt: &mut XmlElement) {
+    let repeated_defaults: Vec<usize> = alt
+        .content
+        .iter()
+        .enumerate()
+        .filter(|(_, content)| is_default_language_content(content))
+        .map(|(index, _)| index)
+        .skip(1)
+        .collect();
+    for index in repeated_defaults.into_iter().rev() {
+        alt.content.remove(index);
+    }
+}
+
+fn is_default_language_content(content: &XmlContent) -> bool {
+    matches!(
+        content,
+        XmlContent::Element(item) if is_alt_item(item) && is_default_language(item)
+    )
+}
+
+fn default_language_text(alt: &XmlElement) -> Option<String> {
+    alt.child_elements()
+        .find(|item| is_alt_item(item) && is_default_language(item))
+        .map(XmlElement::direct_text)
+}
+
+fn replace_default_language_text(alt: &mut XmlElement, old_default: &str, text: &str) {
+    for item in alt.child_elements_mut() {
+        if !is_alt_item(item) {
+            continue;
+        }
+        if is_default_language(item) || item.direct_text() == old_default {
+            replace_direct_text(item, text);
+        }
+    }
+}
+
+fn replace_text_without_default_language(alt: &mut XmlElement, text: &str) {
+    let item_count = alt
+        .child_elements()
+        .filter(|item| is_alt_item(item))
+        .count();
+    if item_count == 1 {
+        let item = alt
+            .child_elements_mut()
+            .find(|item| is_alt_item(item))
+            .expect("the Alt has one item");
+        replace_direct_text(item, text);
+    } else {
+        append_default_language_item(alt, text);
+    }
+}
+
+fn append_default_language_item(alt: &mut XmlElement, text: &str) {
+    // The reader joins every language without x-default, so an x-default entry wins on read-back.
+    let prefix = alt.name.split_once(':').map_or("rdf", |(prefix, _)| prefix);
+    let item = XmlElement::qualified(RDF_NAMESPACE, "li", prefix)
+        .with_attribute("xml:lang", DEFAULT_LANGUAGE)
+        .with_text(text);
+    alt.content.push(XmlContent::Element(item));
+}
+
+fn is_alt_item(element: &XmlElement) -> bool {
+    element.namespace == RDF_NAMESPACE && element.local == "li"
+}
+
+fn is_default_language(element: &XmlElement) -> bool {
+    element.attribute("xml:lang") == Some(DEFAULT_LANGUAGE)
+}
+
+fn replace_direct_text(element: &mut XmlElement, text: &str) {
+    element
+        .content
+        .retain(|content| !matches!(content, XmlContent::Text(_)));
+    element.content.push(XmlContent::Text(text.to_owned()));
+}
+
+fn append_property(document: &mut XmlElement, spec: PropertySpec, texts: Vec<String>) {
+    append_element_to_description(document, property_element(spec, &texts));
 }
 
 fn property_element(spec: PropertySpec, texts: &[String]) -> XmlElement {
@@ -886,6 +1009,145 @@ mod tests {
         assert_eq!(read_back.fields.city.as_deref(), Some("Bergen"));
         let serialized = serialize_document(&document);
         assert!(!serialized.contains("photoshop:City=\""));
+    }
+
+    fn descriptions_packet(descriptions: &[&str]) -> String {
+        let descriptions: String = descriptions
+            .iter()
+            .map(|property| {
+                format!(
+                    "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">{property}</rdf:Description>"
+                )
+            })
+            .collect();
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">{descriptions}</rdf:RDF></x:xmpmeta>"
+        )
+    }
+
+    fn description_packet(property: &str) -> String {
+        descriptions_packet(&[property])
+    }
+
+    fn description_attribute_packet(value: &str) -> String {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" dc:description=\"{value}\"/></rdf:RDF></x:xmpmeta>"
+        )
+    }
+
+    #[test]
+    fn merging_a_language_alternative_keeps_the_entries_it_did_not_edit() {
+        let cases = [
+            (
+                "x-default replaced, other languages kept with attributes and order",
+                description_packet(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\" xml:note=\"keep\">Svensk</rdf:li><rdf:li xml:lang=\"x-default\">Gammal</rdf:li><rdf:li xml:lang=\"de-DE\">Deutsch</rdf:li></rdf:Alt></dc:description>",
+                ),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\" xml:note=\"keep\">Svensk</rdf:li><rdf:li xml:lang=\"x-default\">Ny</rdf:li><rdf:li xml:lang=\"de-DE\">Deutsch</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+            (
+                "concrete entry repeating the old x-default text is updated",
+                description_packet(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Gammal</rdf:li><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li><rdf:li xml:lang=\"en-US\">Gammal</rdf:li></rdf:Alt></dc:description>",
+                ),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Ny</rdf:li><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li><rdf:li xml:lang=\"en-US\">Ny</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+            (
+                "fallback entry edited when there is no x-default",
+                description_packet(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\" xml:note=\"keep\">Gammal</rdf:li></rdf:Alt></dc:description>",
+                ),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\" xml:note=\"keep\">Ny</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+            (
+                "no x-default: all languages kept and new x-default added",
+                description_packet(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li><rdf:li xml:lang=\"de-DE\">Deutsch</rdf:li></rdf:Alt></dc:description>",
+                ),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li><rdf:li xml:lang=\"de-DE\">Deutsch</rdf:li><rdf:li xml:lang=\"x-default\">Ny</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+            (
+                "attribute and rdf:Alt collapse to the edited rdf:Alt",
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" dc:description=\"Gammal\"><dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Gammal</rdf:li><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>".to_owned(),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Ny</rdf:li><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+            (
+                "two descriptions collapse to the edited first rdf:Alt",
+                descriptions_packet(&[
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li><rdf:li xml:lang=\"x-default\">Gammal</rdf:li></rdf:Alt></dc:description>",
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"de-DE\">Deutsch</rdf:li><rdf:li xml:lang=\"x-default\">Gammal</rdf:li></rdf:Alt></dc:description>",
+                ]),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li><rdf:li xml:lang=\"x-default\">Ny</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+            (
+                "clearing removes every language",
+                description_packet(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\">Svensk</rdf:li><rdf:li xml:lang=\"x-default\">Gammal</rdf:li></rdf:Alt></dc:description>",
+                ),
+                None,
+                None,
+            ),
+            (
+                "attribute caption replaced",
+                description_attribute_packet("Gammal"),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Ny</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+            (
+                "plain text caption replaced",
+                description_packet("<dc:description>Gammal</dc:description>"),
+                Some("Ny"),
+                Some(
+                    "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Ny</rdf:li></rdf:Alt></dc:description>",
+                ),
+            ),
+        ];
+        for (name, packet, new_description, expected_property) in cases {
+            let mut document = parse_xmp(&packet).unwrap();
+            let mut metadata = read_metadata(&document);
+            metadata.fields.description = new_description.map(str::to_owned);
+
+            merge_metadata(&mut document, &metadata);
+
+            let serialized = serialize_document(&document);
+            assert_eq!(
+                serialized.matches("<dc:description").count(),
+                usize::from(new_description.is_some()),
+                "{name}: {serialized}"
+            );
+            match expected_property {
+                Some(expected) => assert!(serialized.contains(expected), "{name}: {serialized}"),
+                None => assert!(
+                    !serialized.contains("dc:description"),
+                    "{name}: {serialized}"
+                ),
+            }
+            assert_eq!(
+                read_metadata(&document).fields.description.as_deref(),
+                new_description,
+                "{name}"
+            );
+        }
     }
 
     #[test]

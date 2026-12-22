@@ -233,7 +233,31 @@ fn reject_a_new_unparseable_date(
     if existing_date == Some(date_created) {
         return Ok(());
     }
-    split_date_created(date_created).map(|_| ())
+    if split_date_created(date_created).is_ok() || is_partial_xmp_date(date_created) {
+        return Ok(());
+    }
+    Err(MetaError::InvalidDateCreated {
+        text: date_created.to_owned(),
+    })
+}
+
+fn is_partial_xmp_date(text: &str) -> bool {
+    const YEAR_LENGTH: usize = 4;
+    const MONTH_LENGTH: usize = 2;
+    let Some((year, rest)) = text.split_at_checked(YEAR_LENGTH) else {
+        return false;
+    };
+    if !year.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let Some(month) = rest.strip_prefix('-') else {
+        return rest.is_empty();
+    };
+    month.len() == MONTH_LENGTH
+        && month.bytes().all(|byte| byte.is_ascii_digit())
+        && month
+            .parse::<u8>()
+            .is_ok_and(|month| (1..=12).contains(&month))
 }
 
 fn existing_packet_document(segments: &JpegSegments) -> XmlElement {
@@ -596,6 +620,56 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_caption_in_a_sidecar_keeps_the_other_languages_and_undo_restores_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("sample.NEF");
+        fs::write(&raw_path, b"a raw file").unwrap();
+        let sidecar = directory.path().join("sample.xmp");
+        let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\">Gammal bildtext</rdf:li><rdf:li xml:lang=\"x-default\">Old caption</rdf:li><rdf:li xml:lang=\"de-DE\">Alte Bildunterschrift</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>";
+        fs::write(&sidecar, packet).unwrap();
+        let before = read_photo_metadata(&raw_path).unwrap();
+        assert_eq!(before.fields.description.as_deref(), Some("Old caption"));
+        let mut after = before.clone();
+        after.fields.description = Some("New caption".to_owned());
+        let change = MetadataChange::between(&before, &after);
+
+        write_metadata_change(&raw_path, &change).unwrap();
+
+        let written = fs::read_to_string(&sidecar).unwrap();
+        assert!(written.contains("<rdf:li xml:lang=\"sv-SE\">Gammal bildtext</rdf:li>"));
+        assert!(written.contains("<rdf:li xml:lang=\"x-default\">New caption</rdf:li>"));
+        assert!(written.contains("<rdf:li xml:lang=\"de-DE\">Alte Bildunterschrift</rdf:li>"));
+        assert_eq!(
+            read_photo_metadata(&raw_path)
+                .unwrap()
+                .fields
+                .description
+                .as_deref(),
+            Some("New caption")
+        );
+
+        let undo = MetadataChange::between(&after, &before);
+        write_metadata_change(&raw_path, &undo).unwrap();
+
+        let undone = fs::read_to_string(&sidecar).unwrap();
+        assert_eq!(
+            undone,
+            written.replace(
+                "<rdf:li xml:lang=\"x-default\">New caption</rdf:li>",
+                "<rdf:li xml:lang=\"x-default\">Old caption</rdf:li>",
+            )
+        );
+        assert_eq!(
+            read_photo_metadata(&raw_path)
+                .unwrap()
+                .fields
+                .description
+                .as_deref(),
+            Some("Old caption")
+        );
+    }
+
+    #[test]
     fn editing_one_field_of_a_jpeg_keeps_an_unparseable_existing_date_out_of_iim() {
         for existing_date in ["2026-10-27T12:\u{20ac}", "2026", "2026-10"] {
             let directory = tempfile::tempdir().unwrap();
@@ -640,11 +714,12 @@ mod tests {
     fn a_newly_typed_unparseable_date_still_fails_the_save() {
         for (stored_date, typed_date) in [
             (None, "2026-10-27T12:\u{20ac}"),
-            (None, "2026"),
-            (None, "2026-10"),
+            (None, "2026-13"),
+            (None, "2026-00"),
+            (None, "2026-1"),
             (Some("2026-10-27T20:15:04"), "2026-10-27T12:\u{20ac}"),
             (Some("2026-10-27T12:\u{20ac}"), "last tuesday"),
-            (Some("2026"), "2026-10"),
+            (Some("2026"), "2026-13"),
         ] {
             let directory = tempfile::tempdir().unwrap();
             let jpeg_path = directory.path().join("typed.jpg");
@@ -664,6 +739,59 @@ mod tests {
                 "{stored_date:?} -> {typed_date:?}"
             );
             assert_eq!(fs::read(&jpeg_path).unwrap(), jpeg);
+        }
+    }
+
+    #[test]
+    fn undoing_a_date_edit_restores_a_partial_date_and_leaves_it_out_of_iim() {
+        for partial_date in ["2026", "2026-10"] {
+            let directory = tempfile::tempdir().unwrap();
+            let jpeg_path = directory.path().join("partial.jpg");
+            let mut original = PhotoMetadata::default();
+            original.fields.date_created = Some(partial_date.to_owned());
+            let jpeg = crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(
+                crate::xmp::packet_for(&original).as_bytes(),
+            );
+            fs::write(&jpeg_path, jpeg).unwrap();
+            let before = read_photo_metadata(&jpeg_path).unwrap();
+            let mut edited = before.clone();
+            edited.fields.date_created = Some("2026-12-01T10:00:00".to_owned());
+            let edit = MetadataChange::between(&before, &edited);
+
+            write_metadata_change(&jpeg_path, &edit).unwrap();
+
+            assert_eq!(
+                read_photo_metadata(&jpeg_path)
+                    .unwrap()
+                    .fields
+                    .date_created
+                    .as_deref(),
+                Some("2026-12-01T10:00:00")
+            );
+
+            let undo = MetadataChange::between(&edited, &before);
+            write_metadata_change(&jpeg_path, &undo).unwrap();
+
+            let read_back = read_photo_metadata(&jpeg_path).unwrap();
+            assert_eq!(
+                read_back.fields.date_created.as_deref(),
+                Some(partial_date),
+                "{partial_date}"
+            );
+            let segments =
+                crate::jpeg::read_jpeg_segments(fs::File::open(&jpeg_path).unwrap()).unwrap();
+            let resources = segments.photoshop_resources().unwrap();
+            let mut iim = Vec::new();
+            for resource_data in crate::iim::iptc_resources(&resources) {
+                iim.extend_from_slice(resource_data);
+            }
+            let datasets = crate::iim::parse_datasets(&iim).unwrap();
+            assert!(
+                !datasets
+                    .iter()
+                    .any(|(record, dataset, _)| *record == 2 && matches!(*dataset, 55 | 60)),
+                "{partial_date}"
+            );
         }
     }
 
