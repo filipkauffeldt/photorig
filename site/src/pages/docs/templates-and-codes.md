@@ -134,7 +134,7 @@ A photo from camera `6012345` gets `Alex Example` for `[full]`. A file named `JD
 - A row that lacks a name's column, or leaves it empty, gives nothing rather than the default.
 - Names ignore case. Brackets around anything no file declares, such as `[sic]`, stay as typed.
 - With several code files, a name declared again in the same namespace takes its column and default from the later file, and the namespace's lookups are tried in file order.
-- Hot codes expand first, then codes, then variables: `=backup[last]=` looks up the code `backupExample`, and a replacement may hold variables. Text read from a photo is never expanded again.
+- Hot codes expand first, then codes, then variables: `=backup[last]=` looks up the code `backupExample`, and a replacement may hold variables. Codes inside a replacement expand in templates and metadata fields, not in file names. Text read from a photo is never expanded again.
 - They work in templates, metadata fields, ingest **Subfolder** and **Rename**, batch rename, export and upload names. Only a `/` typed in **Subfolder** starts a folder, as in `[editor]/{date}`. A `/` or `\` inside a value becomes `_`, except in batch rename, which leaves such a photo under its old name and says so.
 - During ingest, `{folder}` and `{fbas}` inside a `//==` lookup mean the folder and file name on the card, while written in a template they mean the destination.
 - In ingest **Subfolder** and **Rename**, a lookup can use what the camera wrote in the file's header, such as the serial number, but not caption fields.
