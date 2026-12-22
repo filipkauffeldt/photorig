@@ -549,6 +549,22 @@ impl EditedPhotos {
         Some(open.fields_mut())
     }
 
+    pub(crate) fn show_held_changes_again(&mut self) {
+        self.store.wait_for_saves();
+        let unsaved = self.store.unsaved();
+        for open in self.open.values_mut() {
+            if let Some(change) = unsaved.held_change_of(&open.path) {
+                open.apply(&change);
+                self.fields_version += 1;
+            }
+            if let Some(companion) = &mut open.companion
+                && let Some(change) = unsaved.held_change_of(&companion.path)
+            {
+                change.apply_to(&mut companion.metadata);
+            }
+        }
+    }
+
     pub(crate) fn typed_into(&self, photo: ImageId) -> Option<MetadataChange> {
         let open = self.open.get(&photo)?;
         let holding = |fields: &MetadataFields| PhotoMetadata {

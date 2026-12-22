@@ -204,6 +204,32 @@ fn a_rating_given_during_a_time_shift_is_written_once_the_shift_is_done() {
 }
 
 #[test]
+fn a_date_typed_during_a_time_shift_is_the_one_shown_once_it_is_done() {
+    let folder = raw_folder(&["a.NEF"]);
+    let mut app = open_at_its_first_photo(&folder);
+    app.runtime
+        .update(|state, _| state.capture_time_shifts.hold_the_worker());
+    app.runtime.update(shift_by_an_hour);
+
+    app.runtime.update(|state, _| {
+        let photo = state.current_photo().unwrap();
+        let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
+        fields.date_created = Some("2026-12-24".to_owned());
+        state.metadata.commit_unsaved_fields(photo);
+        state.metadata.wait_for_saves();
+    });
+    app.runtime
+        .update(|state, _| state.capture_time_shifts.release_the_worker());
+    wait_for_the_jobs(&mut app);
+
+    let raw = folder.path().join("a.NEF");
+    let on_disk = read_photo_metadata(&raw).unwrap().fields.date_created;
+    let shown = app.state().current_fields().unwrap().date_created.clone();
+    assert_eq!(on_disk.as_deref(), Some("2026-12-24"));
+    assert_eq!(shown.as_deref(), Some("2026-12-24"));
+}
+
+#[test]
 fn a_rating_given_while_photos_are_trashed_leaves_no_sidecar_behind() {
     let folder = raw_folder(&["a.NEF"]);
     let mut app = open_at_its_first_photo(&folder);

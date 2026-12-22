@@ -57,7 +57,7 @@ impl UnsavedChanges {
     ) -> photorig_meta::Result<PhotoMetadata> {
         // Taken before the read, so a save landing in between is applied twice rather than missed.
         let failed = self.change_of(file);
-        let held = self.lock().held.get(file).map(|held| held.changes.clone());
+        let held = self.held_change_of(file);
         let read_now = read(file);
         // Looked up after the read: without it, the read was over before the operation began on
         // this file; with it, the read may have raced the operation and is not used.
@@ -71,6 +71,10 @@ impl UnsavedChanges {
             change.apply_to(&mut metadata);
         }
         Ok(metadata)
+    }
+
+    pub(super) fn held_change_of(&self, file: &Path) -> Option<MetadataChange> {
+        self.lock().held.get(file).map(|held| held.changes.clone())
     }
 
     pub(crate) fn remember_before_the_operation(&self, file: &Path) {

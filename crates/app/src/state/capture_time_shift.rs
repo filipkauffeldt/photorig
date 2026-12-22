@@ -268,6 +268,7 @@ impl State {
     }
 
     fn finish_shift(&mut self, stopped_early: bool, transaction: &mut Tx) {
+        self.metadata.show_held_changes_again();
         self.release_photos(&[], Vec::new());
         let Some(mut run) = self.capture_time_shifts.run.take() else {
             return;
