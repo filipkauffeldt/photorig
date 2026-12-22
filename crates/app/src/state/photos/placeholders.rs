@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Placeholder {
     Copying,
@@ -9,17 +7,17 @@ pub(crate) enum Placeholder {
 
 #[derive(Debug, Default)]
 pub(crate) struct Placeholders {
-    by_index: HashMap<usize, Placeholder>,
+    by_index: Vec<Option<Placeholder>>,
     withdrawn: usize,
 }
 
 impl Placeholders {
     pub(crate) fn get(&self, index: usize) -> Option<Placeholder> {
-        self.by_index.get(&index).copied()
+        self.by_index.get(index).copied().flatten()
     }
 
     pub(crate) fn contains(&self, index: usize) -> bool {
-        self.by_index.contains_key(&index)
+        self.get(index).is_some()
     }
 
     pub(crate) fn is_withdrawn(&self, index: usize) -> bool {
@@ -33,19 +31,21 @@ impl Placeholders {
     #[cfg(test)]
     pub(super) fn with_withdrawn_count(withdrawn: usize) -> Self {
         Self {
-            by_index: HashMap::new(),
+            by_index: Vec::new(),
             withdrawn,
         }
     }
 
     pub(super) fn entries(&self) -> impl Iterator<Item = (usize, Placeholder)> + '_ {
-        self.by_index
-            .iter()
-            .map(|(&photo, &placeholder)| (photo, placeholder))
+        (self.by_index.iter().enumerate())
+            .filter_map(|(photo, placeholder)| Some((photo, (*placeholder)?)))
     }
 
     pub(super) fn set(&mut self, index: usize, placeholder: Placeholder) {
-        let before = self.by_index.insert(index, placeholder);
+        if index >= self.by_index.len() {
+            self.by_index.resize(index + 1, None);
+        }
+        let before = self.by_index[index].replace(placeholder);
         self.forget(before);
         if placeholder == Placeholder::Withdrawn {
             self.withdrawn += 1;
@@ -53,7 +53,7 @@ impl Placeholders {
     }
 
     pub(super) fn remove(&mut self, index: usize) {
-        let before = self.by_index.remove(&index);
+        let before = self.by_index.get_mut(index).and_then(Option::take);
         self.forget(before);
     }
 
