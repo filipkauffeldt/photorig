@@ -81,6 +81,7 @@ mod updates;
 mod upload;
 mod upload_marks;
 mod upload_spinner;
+mod videos;
 mod views;
 mod zoom;
 mod zoom_in_compare;

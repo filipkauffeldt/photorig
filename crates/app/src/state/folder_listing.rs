@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn showing_a_folder_at_once_drops_the_listing_still_in_flight() {
-        let first = folder_holding(&["a.jpg", "clip.MOV"]);
+        let first = folder_holding(&["a.jpg", "scan.PNG"]);
         let slow = folder_holding(&["slow.jpg", "slow.HEIC"]);
         let mut state = state_over(first.path(), false);
         state.view_only(slow.path(), &mut Tx::default());
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_cannot_be_listed_is_reported_and_leaves_the_open_folder_shown() {
-        let first = folder_holding(&["a.jpg", "clip.MOV"]);
+        let first = folder_holding(&["a.jpg", "scan.PNG"]);
         let gone = first.path().join("gone");
         let mut state = state_over(first.path(), false);
 

@@ -11,6 +11,8 @@ use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, lock};
 use crate::display_color::DisplayColors;
 use crate::error::describe;
+use crate::facts::read_movie_info;
+use crate::library::Item;
 
 pub(crate) const BASE_THUMBNAIL_EDGE: u32 = 320;
 const THUMBNAIL_EDGES: [u32; 3] = [BASE_THUMBNAIL_EDGE, 640, 1280];
@@ -112,6 +114,10 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
     let Some(item) = shared.item(index) else {
         return;
     };
+    if item.is_video() {
+        read_video_length(shared, index, &item);
+        return;
+    }
     let started = Instant::now();
     let from_ingest = lock(&shared.previews)
         .get(index)
@@ -143,6 +149,18 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
                 shared.publish(LoaderEvent::UnreadableChanged);
             }
         }
+    }
+}
+
+// A video has no picture to decode. Its tile asks for a thumbnail all the same, which keeps
+// reading its length off the UI thread and in the order the cells are needed.
+fn read_video_length(shared: &Shared, index: usize, video: &Item) {
+    let Some(length) = read_movie_info(&video.path()).and_then(|movie| movie.duration) else {
+        return;
+    };
+    if shared.item(index).as_ref() == Some(video) {
+        lock(&shared.video_lengths).insert(index, length);
+        shared.publish(LoaderEvent::VideoLengthRead);
     }
 }
 
@@ -254,7 +272,6 @@ mod tests {
     use super::*;
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::facts::tests::jpeg_taken_with;
-    use crate::library::Item;
     use crate::loader::LoaderEvent;
     use crate::loader::tests::{synthetic_items, wait_until};
 

@@ -1,0 +1,92 @@
+use photorig_core::Action;
+use rune::Tx;
+
+use super::*;
+
+const SECONDS: u32 = 75;
+
+// ISO/IEC 14496-12: a movie that is only its header, `mvhd`, stating the length.
+fn movie_of(seconds: u32) -> Vec<u8> {
+    let boxed = |kind: &[u8; 4], body: &[u8]| {
+        let length = u32::try_from(body.len() + 8).unwrap();
+        [&length.to_be_bytes()[..], kind, body].concat()
+    };
+    let header = [0, 0, 0, 1, seconds].map(u32::to_be_bytes).concat();
+    boxed(b"moov", &boxed(b"mvhd", &header))
+}
+
+fn folder_with_a_photo_and_a_video() -> TempDir {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    std::fs::write(folder.path().join("clip.MOV"), movie_of(SECONDS)).unwrap();
+    folder
+}
+
+fn label_of(app: &Harness, key: &str) -> Option<String> {
+    let label = format!("{key}-label");
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(label.as_str()))
+        .and_then(|element| element.text)
+}
+
+fn index_of(app: &Harness, name: &str) -> usize {
+    (0..app.state().photos.image_count())
+        .find(|&index| app.state().photos.image_name(index) == name)
+        .unwrap_or_else(|| panic!("no file {name}"))
+}
+
+#[test]
+fn a_video_stands_as_a_tile_with_its_type_and_length_in_every_view() {
+    let folder = folder_with_a_photo_and_a_video();
+    let mut app = open_listed_folder(&folder, 2);
+    let (photo, video) = (index_of(&app, "a.jpg"), index_of(&app, "clip.MOV"));
+    app.wait_until("the length of the video", |state| {
+        state.loader.video_length(video).is_some()
+    });
+    app.settle();
+
+    let grid = format!("unreadable{video}");
+    assert_eq!(label_of(&app, &grid).as_deref(), Some("MOV · 1:15"));
+
+    app.click(&format!("c{video}"));
+    app.type_text("e");
+    app.settle();
+    assert_eq!(
+        label_of(&app, "stage-unreadable").as_deref(),
+        Some("MOV · 1:15")
+    );
+    app.runtime.update(|state, _| {
+        state.apply(Action::ZoomIn, &mut Tx::default());
+    });
+    app.settle();
+    assert!(app.shows("stage-unreadable"));
+
+    app.type_text("g");
+    app.click(&format!("c{photo}"));
+    app.click_holding(&format!("c{video}"), command());
+    app.type_text("v");
+    app.settle();
+    assert_eq!(
+        label_of(&app, &format!("pane-unreadable{video}")).as_deref(),
+        Some("MOV · 1:15")
+    );
+    assert!(!app.state().loader.is_unreadable(video));
+    assert!(!app.shows_text("Unreadable"));
+}
+
+#[test]
+fn rotating_a_selection_leaves_its_videos_as_they_are() {
+    let folder = folder_with_a_photo_and_a_video();
+    let mut app = open_listed_folder(&folder, 2);
+    let (photo, video) = (index_of(&app, "a.jpg"), index_of(&app, "clip.MOV"));
+    app.command_key('a');
+
+    app.runtime.update(|state, _| {
+        state.apply(Action::RotateRight, &mut Tx::default());
+    });
+    app.settle();
+
+    assert!(app.state().photos.turns_of(photo).swaps_sides());
+    assert!(!app.state().photos.turns_of(video).swaps_sides());
+}

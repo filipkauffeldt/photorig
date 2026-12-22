@@ -1,8 +1,8 @@
 use chrono::NaiveDateTime;
-use photorig_core::{ImageId, ImageRecord, ShootingData};
+use photorig_core::{ImageId, ImageRecord, ShootingData, is_video_path};
 use photorig_preview::{FocusPoints, RawFile, RawInfo, jpeg_frame_size};
 
-use crate::facts::{CaptureFacts, is_jpeg, jpeg_exif, read_jpeg_header};
+use crate::facts::{CaptureFacts, is_jpeg, jpeg_exif, read_jpeg_header, read_movie_info};
 use crate::inbox::Post;
 use crate::latest_request_worker::LatestRequestWorker;
 
@@ -69,9 +69,23 @@ fn read_for_the_inspector(request: ShootingInfoRequest) -> ShootingInfoRead {
 }
 
 pub(crate) fn read_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
-    match is_jpeg(&record.path) {
-        true => read_jpeg_shooting_info(record),
-        false => read_raw_shooting_info(record),
+    match (is_jpeg(&record.path), is_video_path(&record.path)) {
+        (true, _) => read_jpeg_shooting_info(record),
+        (_, true) => read_video_shooting_info(record),
+        (false, false) => read_raw_shooting_info(record),
+    }
+}
+
+fn read_video_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
+    let Some(movie) = read_movie_info(&record.path) else {
+        return ShootingInfo::default();
+    };
+    record.capture_time = corrected_or_camera_time(&record.path, movie.capture_time());
+    record.camera = movie.camera.clone();
+    ShootingInfo {
+        camera_time: movie.capture_time(),
+        camera: movie.camera.model,
+        ..ShootingInfo::default()
     }
 }
 

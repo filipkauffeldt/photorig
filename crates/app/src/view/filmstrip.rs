@@ -7,9 +7,9 @@ use rune_kit::ScrollBar;
 use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, picture_opacity, rejected_mark, speaker_mark, upload_mark_of};
+use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
-use super::unreadable;
 use crate::loader::Loader;
 use crate::settings::PanelEdge;
 use crate::state::{Browsing, FILMSTRIP, PictureSources, State, Uploads, filmstrip_frame_key};
@@ -179,10 +179,8 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         .label(photo_accessible_name(
             record,
             parts.uploads,
-            parts
-                .loader
-                .is_unreadable(index)
-                .then_some(unreadable::LABEL),
+            (parts.pictures.has_no_thumbnail_of(index))
+                .then(|| no_picture::spoken_state(parts.pictures, index)),
         ))
         .a11y_selected(parts.browsing.selection().contains(index))
 }
@@ -194,8 +192,8 @@ fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
         .w(width)
         .h(frame_height)
         .radius(size::IMAGE_RADIUS);
-    if parts.loader.is_unreadable(index) {
-        return frame.child(unreadable::placeholder(
+    if parts.pictures.has_no_thumbnail_of(index) {
+        return frame.child(no_picture::placeholder(
             parts.pictures,
             index,
             width,

@@ -242,11 +242,15 @@ impl State {
     }
 
     fn rotate_opened(&mut self, targets: &[usize], turn: Turn) {
-        for &index in targets {
+        // A video has no picture here to turn.
+        let pictures: Vec<usize> = (targets.iter().copied())
+            .filter(|&index| !self.picture_sources().is_video(index))
+            .collect();
+        for &index in &pictures {
             self.photos.read_camera_orientation_if_unknown(index);
             self.photos.rotate(index, turn);
         }
-        self.save_marks_of(targets, |shown| MarkEdit::Orientation(shown.orientation));
+        self.save_marks_of(&pictures, |shown| MarkEdit::Orientation(shown.orientation));
     }
 }
 

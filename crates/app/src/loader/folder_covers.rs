@@ -259,7 +259,8 @@ fn first_photos_in_sort_order(
     is_cancelled: impl Fn() -> bool,
 ) -> Result<Vec<Item>, AppError> {
     let mut photos = Vec::new();
-    for photo in library::items_in_folder(folder)?.items {
+    let listed = library::items_in_folder(folder)?.items;
+    for photo in listed.into_iter().filter(|item| !item.is_video()) {
         if is_cancelled() {
             return Ok(Vec::new());
         }
@@ -329,6 +330,23 @@ mod tests {
 
     fn nothing_known(_: &Path) -> KnownCaptureTimes {
         KnownCaptureTimes::default()
+    }
+
+    #[test]
+    fn a_cover_is_made_of_the_files_that_have_a_picture() {
+        let folder = folder_of(&[("b.jpg", 1)]);
+        std::fs::write(folder.path().join("a.MOV"), b"").unwrap();
+
+        let items = first_photos_in_sort_order(
+            folder.path(),
+            forward(SortOrder::Filename),
+            &nothing_known(folder.path()),
+            || false,
+        )
+        .unwrap();
+
+        let names: Vec<String> = items.iter().map(Item::name).collect();
+        assert_eq!(names, ["b.jpg"]);
     }
 
     fn forward(sort: SortOrder) -> Sorting {

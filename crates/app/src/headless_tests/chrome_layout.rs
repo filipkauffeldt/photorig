@@ -191,8 +191,8 @@ fn the_footer_fits_the_short_window_with_a_hidden_count_and_a_running_job() {
         .unwrap();
     }
     for name in [
-        "a.MOV", "b.MOV", "c.MOV", "d.HEIC", "e.HEIC", "f.TIF", "g.TIF", "h.PNG", "i.AVI", "j.MP4",
-        "k.WEBP", "l.BMP",
+        "a.PSD", "b.PSD", "c.PSD", "d.HEIC", "e.HEIC", "f.TIF", "g.TIF", "h.PNG", "i.AVIF",
+        "j.GIF", "k.WEBP", "l.BMP",
     ] {
         std::fs::write(folder.path().join(name), b"").unwrap();
     }
