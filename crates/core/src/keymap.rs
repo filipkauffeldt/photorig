@@ -159,6 +159,7 @@ impl Keymap {
             ("enter", OpenLoupe),
             ("escape", CloseLoupe),
             ("z", ZoomToggle),
+            ("f", ToggleFocusPeaking),
             ("mod+=", ZoomIn),
             ("mod++", ZoomIn),
             ("+", ZoomIn),

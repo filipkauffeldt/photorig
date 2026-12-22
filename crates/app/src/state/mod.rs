@@ -470,8 +470,14 @@ impl State {
 
     fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
         let untouched = self.browsing.rests_untouched_on_the_first_photo();
+        let place = (!self.browsing.shows_the_untouched_top())
+            .then(|| self.place_to_keep_while_refreshing())
+            .flatten();
         self.photos.record_capture_facts(facts);
         self.reorder(transaction);
+        if let Some(place) = place {
+            self.keep_place_in_grid(place, transaction);
+        }
         if untouched && let Some(first) = self.browsing.order().first() {
             self.move_cursor(first, transaction);
         }

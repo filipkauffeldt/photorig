@@ -152,10 +152,16 @@ impl State {
     }
 
     fn restore_cursor_and_place(&mut self, view: &RememberedView, transaction: &mut Tx) {
+        let scrolled_to = (!self.browsing.shows_the_untouched_top())
+            .then(|| self.place_to_keep_while_refreshing())
+            .flatten();
         self.browsing.leave_the_cursor_to_the_user();
         self.restore_selection_cursor_and_panes(view);
         self.reorder(transaction);
-        self.show_remembered_place(view.place.as_ref(), transaction);
+        match scrolled_to {
+            Some(place) => self.keep_place_in_grid(place, transaction),
+            None => self.show_remembered_place(view.place.as_ref(), transaction),
+        }
     }
 
     fn remembered_view_of_the_open_folder(&self) -> Option<RememberedView> {

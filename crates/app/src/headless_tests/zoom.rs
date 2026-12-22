@@ -692,3 +692,86 @@ fn a_double_click_in_compare_opens_single_view_without_zooming() {
         ViewMode::Single { zoomed: false }
     );
 }
+
+const SMALL_WINDOW: (f32, f32) = (1100.0, 700.0);
+const LARGE_WINDOW: (f32, f32) = (2400.0, 1600.0);
+
+fn a_large_photo_in_single_view(window: (f32, f32)) -> SingleView {
+    let turn = wait_for_a_decoding_turn();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("large.jpg"), grey_jpeg(4800, 3200)).unwrap();
+    let options = Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), window);
+    app.wait_until("the photo is listed", |state| {
+        state.photos.image_count() == 1
+    });
+    app.type_text("e");
+    app.wait_for_the_shown_picture();
+    SingleView {
+        app,
+        _folder: folder,
+        _turn: turn,
+    }
+}
+
+pub(super) fn assert_sharp_wherever_it_shows(
+    app: &Harness,
+    viewport: &str,
+    picture: &str,
+    detail: &str,
+) {
+    let [left, top, width, height] = rect_of(app, viewport);
+    let [picture_left, picture_top, picture_width, picture_height] = rect_of(app, picture);
+    let [detail_left, detail_top, detail_width, detail_height] = rect_of(app, detail);
+    let soft_strips = [
+        detail_left - left.max(picture_left),
+        detail_top - top.max(picture_top),
+        (left + width).min(picture_left + picture_width) - (detail_left + detail_width),
+        (top + height).min(picture_top + picture_height) - (detail_top + detail_height),
+    ];
+    assert!(
+        soft_strips.iter().all(|&strip| strip <= 1.0),
+        "soft strips {soft_strips:?} points wide at the left, top, right and bottom"
+    );
+}
+
+fn assert_the_stage_is_sharp(app: &mut Harness) {
+    app.wait_for_the_shown_picture();
+    assert_sharp_wherever_it_shows(app, "stage", "zoomed-picture", "detail0");
+}
+
+fn detail_held(app: &Harness) -> Option<crate::detail_region::Region> {
+    app.state().loupe.images[&0].detail
+}
+
+#[test]
+fn a_zoomed_picture_stays_sharp_when_hiding_the_panels_or_resizing_grows_the_stage() {
+    let mut app = a_large_photo_in_single_view(SMALL_WINDOW);
+    app.type_text("z");
+    assert_the_stage_is_sharp(&mut app);
+    let held_at_first = detail_held(&app);
+
+    app.runtime.set_viewport((1110.0, 705.0), 1.0);
+    assert_the_stage_is_sharp(&mut app);
+    assert_eq!(detail_held(&app), held_at_first);
+
+    app.press(Key::Tab);
+    assert_the_stage_is_sharp(&mut app);
+
+    app.runtime.set_viewport(LARGE_WINDOW, 1.0);
+    assert_the_stage_is_sharp(&mut app);
+}
+
+#[test]
+fn a_zoomed_picture_stays_sharp_when_the_display_scale_changes() {
+    let mut app = a_large_photo_in_single_view(SMALL_WINDOW);
+    app.type_text("z");
+    assert_the_stage_is_sharp(&mut app);
+
+    app.runtime.set_viewport(SMALL_WINDOW, 3.0);
+
+    assert_the_stage_is_sharp(&mut app);
+}

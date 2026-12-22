@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use photorig_core::Rating;
 use rune::WheelEvent;
 
+use super::grid_scrollbar::wheel_grid;
 use super::*;
 
 const LATEST_SECOND: usize = 59 * 60;
@@ -229,6 +230,167 @@ fn a_first_open_shows_the_remembered_place_only_once_the_order_is_final() {
     app.wait_until_settled();
 
     assert_eq!(what_the_user_sees(&app), settled);
+}
+
+impl Harness {
+    fn let_the_grid_come_to_rest(&mut self) {
+        for _ in 0..3 {
+            self.runtime.frame(1.0);
+        }
+        self.settle();
+    }
+
+    fn wheel_the_grid_to_rest(&mut self, delta_y: f32) {
+        wheel_grid(self, delta_y);
+        self.let_the_grid_come_to_rest();
+    }
+
+    fn first_photo_in_view(&self) -> usize {
+        let [_, grid_top, ..] = rect_of(self, "grid");
+        (self.runtime.elements().into_iter())
+            .filter(|element| element.rect[1] >= grid_top)
+            .filter_map(|element| {
+                let index: usize = element.key?.strip_prefix('c')?.parse().ok()?;
+                Some((index, element.rect[1], element.rect[0]))
+            })
+            .min_by(|first, second| {
+                (first.1, first.2)
+                    .partial_cmp(&(second.1, second.2))
+                    .unwrap()
+            })
+            .map(|(index, ..)| index)
+            .expect("a photo in view")
+    }
+
+    fn assert_still_in_view(&mut self, photo: usize) {
+        self.let_the_grid_come_to_rest();
+        let [_, grid_top, _, grid_height] = rect_of(self, "grid");
+        let [_, top, _, height] = rect_of(self, &format!("c{photo}"));
+        assert!(
+            top >= grid_top && top + height <= grid_top + grid_height,
+            "photo {photo} is at {top}, out of the grid at {grid_top} to {}",
+            grid_top + grid_height
+        );
+    }
+}
+
+fn assert_capture_times_leave_the_photos_in_view(folder: &TempDir, scrolled_by: f32) {
+    let mut app = open(&small_folder());
+    app.hold_the_capture_facts();
+    app.switch_to(folder);
+    app.settle();
+    app.wheel_the_grid_to_rest(scrolled_by);
+    let cursor = app.state().browsing.cursor();
+    let in_view = app.first_photo_in_view();
+
+    app.release_the_capture_facts();
+    app.wait_until_settled();
+
+    app.assert_still_in_view(in_view);
+    assert_eq!(app.state().browsing.cursor(), cursor);
+}
+
+#[test]
+fn capture_times_arriving_leave_a_scrolled_grid_on_the_photos_in_view() {
+    let reshuffled = photos_taken_in_reverse_name_order(200);
+
+    assert_capture_times_leave_the_photos_in_view(&reshuffled, -1200.0);
+}
+
+#[test]
+fn a_grid_scrolled_a_little_does_not_follow_the_first_photo_to_where_it_sorts() {
+    let folder = tempfile::tempdir().unwrap();
+    write_photo_taken_at(folder.path(), 0, LATEST_SECOND);
+    for number in 1..200 {
+        write_photo_taken_at(folder.path(), number, number);
+    }
+
+    // The first photo, under a cursor nobody chose, is still partly in view.
+    assert_capture_times_leave_the_photos_in_view(&folder, -40.0);
+}
+
+#[test]
+fn a_grid_scrolled_while_reading_is_not_moved_to_the_remembered_place() {
+    let folder = photos_taken_in_reverse_name_order(200);
+    let other = small_folder();
+    let mut app = open(&folder);
+    app.scroll_the_grid_and_pick_a_photo_in_view();
+    let remembered = what_the_user_sees(&app).cursor;
+    app.switch_to(&other);
+    app.wait_until_settled();
+    app.runtime.update(|state, _| state.save_before_closing());
+    let mut app = restart(app);
+    app.hold_the_capture_facts();
+    app.switch_to(&folder);
+    app.settle();
+    app.wheel_the_grid_to_rest(-300.0);
+    let in_view = app.first_photo_in_view();
+
+    app.release_the_capture_facts();
+    app.wait_until_settled();
+
+    app.assert_still_in_view(in_view);
+    assert_eq!(what_the_user_sees(&app).cursor, remembered);
+}
+
+#[test]
+fn capture_times_arriving_during_a_wheel_glide_let_it_finish() {
+    let folder = tempfile::tempdir().unwrap();
+    for number in 0..200 {
+        write_photo_taken_at(folder.path(), number, number);
+    }
+    let mut app = open(&small_folder());
+    app.hold_the_capture_facts();
+    app.switch_to(&folder);
+    app.settle();
+    app.wheel_the_grid_to_rest(-600.0);
+    let one_wheel_turn = app.state().browsing.grid().scroll_offset();
+    let [left, top, width, height] = rect_of(&app, "grid");
+    let wheel = WheelEvent::new(0.0, -600.0).at(left + width / 2.0, top + height / 2.0);
+    app.runtime.wheel_event(wheel.notch(true));
+    app.run_three_frames();
+
+    app.release_the_capture_facts();
+    // Frames of no length take the batch in without moving the glide on.
+    while app.state().photos.records()[199].capture_time.is_none() {
+        std::thread::sleep(Duration::from_millis(2));
+        app.runtime.frame(0.0);
+    }
+    assert!(app.state().browsing.grid().scroll_offset() < 2.0 * one_wheel_turn);
+    app.let_the_grid_come_to_rest();
+
+    assert_eq!(
+        app.state().browsing.grid().scroll_offset(),
+        2.0 * one_wheel_turn
+    );
+}
+
+#[test]
+fn a_reordered_row_above_the_photos_in_view_does_not_take_the_grid_with_it() {
+    let folder = tempfile::tempdir().unwrap();
+    for number in 0..200 {
+        // The row half out of view at the top trades places with the last one.
+        let second = match number {
+            15..20 => number + 180,
+            195..200 => number - 180,
+            _ => number,
+        };
+        write_photo_taken_at(folder.path(), number, second);
+    }
+    let mut app = open(&small_folder());
+    app.hold_the_capture_facts();
+    app.switch_to(&folder);
+    app.settle();
+    app.wheel_the_grid_to_rest(-600.0);
+    let seen = what_the_user_sees(&app);
+    assert_eq!(app.first_photo_in_view(), 20);
+
+    app.release_the_capture_facts();
+    app.wait_until_settled();
+    app.let_the_grid_come_to_rest();
+
+    assert_eq!(app.first_photo_in_view(), 20);
+    assert_eq!(what_the_user_sees(&app).scroll_offset, seen.scroll_offset);
 }
 
 impl Harness {

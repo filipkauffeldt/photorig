@@ -56,8 +56,8 @@ impl Browsing {
         self.cursor_follows_the_first_photo
     }
 
-    pub(in crate::state) fn cursor_follows_arrivals(&self) -> bool {
-        self.cursor_follows_arrivals
+    pub(in crate::state) fn awaits_arrivals_at_the_top(&self) -> bool {
+        self.cursor_follows_arrivals && self.grid.is_at_the_top()
     }
 
     pub(in crate::state) fn follow_arrivals(&mut self) {
@@ -69,8 +69,12 @@ impl Browsing {
         self.cursor_follows_arrivals = false;
     }
 
+    pub(in crate::state) fn shows_the_untouched_top(&self) -> bool {
+        self.cursor_follows_the_first_photo && self.grid.is_at_the_top()
+    }
+
     pub(in crate::state) fn rests_untouched_on_the_first_photo(&self) -> bool {
-        self.cursor_follows_the_first_photo
+        self.shows_the_untouched_top()
             && self.order.first() == Some(self.cursor)
             && self.selection.len() <= 1
     }

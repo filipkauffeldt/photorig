@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::memory::{DecodingTurn, wait_for_a_decoding_turn};
 use super::zoom::assert_within_a_pixel;
 use super::*;
+use crate::metadata::Field;
 
 const LONG_EDGE: u32 = 3000;
 const SHORT_EDGE: u32 = 2000;
@@ -220,6 +221,31 @@ fn turning_focus_peaking_off_drops_the_marks_and_remembers_the_choice() {
         let textures = &image.textures;
         textures.screen_marks.over(&textures.screen).is_none()
     }));
+}
+
+#[test]
+fn f_turns_focus_peaking_on_and_off() {
+    let mut app = single_view_of_the_sharp_photo();
+
+    app.type_text("f");
+    wait_for_the_drawn(&mut app, "peaking0");
+    assert!(app.saved_settings().contains("show_focus_peaking = true"));
+    app.type_text("f");
+
+    assert!(!app.shows("peaking0"));
+    assert!(app.saved_settings().contains("show_focus_peaking = false"));
+}
+
+#[test]
+fn an_f_typed_into_the_caption_is_text() {
+    let mut app = single_view_of_the_sharp_photo();
+    app.command_key('i');
+
+    app.type_text("f");
+
+    let caption = &app.state().inspector.editor(Field::Description).text;
+    assert_eq!(caption.text, "f");
+    assert!(!app.state().settings.general.show_focus_peaking);
 }
 
 #[test]

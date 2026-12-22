@@ -37,6 +37,10 @@ impl GridViewport {
         self.scroll_offset.get()
     }
 
+    pub(in crate::state) fn is_at_the_top(&self) -> bool {
+        self.scroll_offset() <= 0.0
+    }
+
     // The scroll container reports the user's scrolling to a callback that outlives this borrow.
     pub(crate) fn scroll_offset_reporter(&self) -> impl Fn(f32) + use<> {
         let scroll_offset = self.scroll_offset.clone();
