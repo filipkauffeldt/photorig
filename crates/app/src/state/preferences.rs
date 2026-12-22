@@ -182,6 +182,12 @@ impl State {
         self.sort_by(self.settings.general.sort.next(), transaction);
     }
 
+    pub(crate) fn toggle_reverse_sort(&mut self, transaction: &mut Tx) {
+        self.settings.general.reverse_sort = !self.settings.general.reverse_sort;
+        self.save_settings();
+        self.refresh_order(transaction);
+    }
+
     pub(crate) fn typed_editor_command(&self) -> Option<String> {
         self.settings_window()
             .map(|window| window.editor_command.text.clone())

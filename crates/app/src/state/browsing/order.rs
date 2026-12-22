@@ -10,7 +10,7 @@ use chrono::NaiveDateTime;
 use photorig_core::{ColorLabel, ImageRecord};
 
 use crate::metadata::EditedPhotos;
-use crate::settings::SortOrder;
+use crate::settings::{SortOrder, Sorting};
 use crate::state::{Filter, Placeholders, Uploads};
 
 static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
@@ -83,7 +83,7 @@ impl Order {
         filter: &Filter,
         metadata: &EditedPhotos,
         uploads: &Uploads,
-        sort: SortOrder,
+        sorting: Sorting,
         folders: &FolderRanks,
     ) -> Self {
         let filter = filter.prepared();
@@ -101,8 +101,8 @@ impl Order {
         };
         grid.sort_by(|&first, &second| {
             (section_of(first).cmp(&section_of(second)))
-                .then_with(|| compare(&records[first], &records[second], sort))
-                .then_with(|| rank_of(first).cmp(&rank_of(second)))
+                .then_with(|| compare(&records[first], &records[second], sorting))
+                .then_with(|| directed(rank_of(first).cmp(&rank_of(second)), sorting.reversed))
         });
         let sections = match folders.grouped {
             true => sections_of(&grid, rank_of),
@@ -342,23 +342,24 @@ fn positions_of(indices: &[usize], record_count: usize) -> Vec<Option<usize>> {
     positions
 }
 
-fn compare(first: &ImageRecord, second: &ImageRecord, sort: SortOrder) -> Ordering {
-    by_marks(first, second, sort).then_with(|| {
+fn compare(first: &ImageRecord, second: &ImageRecord, sorting: Sorting) -> Ordering {
+    by_marks(first, second, sorting).then_with(|| {
         compare_in_sort_order(
             (&first.path, first.capture_time),
             (&second.path, second.capture_time),
-            sort,
+            sorting,
         )
     })
 }
 
-fn by_marks(first: &ImageRecord, second: &ImageRecord, sort: SortOrder) -> Ordering {
-    match sort {
+fn by_marks(first: &ImageRecord, second: &ImageRecord, sorting: Sorting) -> Ordering {
+    let marks = match sorting.order {
         SortOrder::Rating => second.rating.cmp(&first.rating),
         SortOrder::Label => label_rank(first.label).cmp(&label_rank(second.label)),
         SortOrder::Tagged => second.tagged.cmp(&first.tagged),
         SortOrder::CaptureTime | SortOrder::Filename => Ordering::Equal,
-    }
+    };
+    directed(marks, sorting.reversed)
 }
 
 fn label_rank(label: Option<ColorLabel>) -> u8 {
@@ -375,18 +376,32 @@ fn label_rank(label: Option<ColorLabel>) -> u8 {
 pub(crate) fn compare_in_sort_order(
     (first_path, first_capture_time): (&Path, Option<NaiveDateTime>),
     (second_path, second_capture_time): (&Path, Option<NaiveDateTime>),
-    sort: SortOrder,
+    sorting: Sorting,
 ) -> Ordering {
-    let by_name = || first_path.file_name().cmp(&second_path.file_name());
-    match sort {
+    let by_name = || {
+        directed(
+            first_path.file_name().cmp(&second_path.file_name()),
+            sorting.reversed,
+        )
+    };
+    match sorting.order {
         SortOrder::Filename => by_name(),
         SortOrder::CaptureTime | SortOrder::Rating | SortOrder::Label | SortOrder::Tagged => {
-            let timed_first =
-                |capture_time: Option<NaiveDateTime>| (capture_time.is_none(), capture_time);
-            timed_first(first_capture_time)
-                .cmp(&timed_first(second_capture_time))
-                .then_with(by_name)
+            let by_time = match (first_capture_time, second_capture_time) {
+                (Some(first), Some(second)) => directed(first.cmp(&second), sorting.reversed),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            };
+            by_time.then_with(by_name)
         }
+    }
+}
+
+fn directed(ordering: Ordering, reversed: bool) -> Ordering {
+    match reversed {
+        true => ordering.reverse(),
+        false => ordering,
     }
 }
 
@@ -403,6 +418,13 @@ mod tests {
 
     fn no_metadata() -> EditedPhotos {
         EditedPhotos::new(MemoryStore::default())
+    }
+
+    fn forward(sort: SortOrder) -> Sorting {
+        Sorting {
+            order: sort,
+            reversed: false,
+        }
     }
 
     fn taken_at(name: &str, second: Option<u32>) -> ImageRecord {
@@ -427,7 +449,7 @@ mod tests {
             &everything,
             &no_metadata(),
             &Uploads::new(),
-            SortOrder::CaptureTime,
+            forward(SortOrder::CaptureTime),
             &FolderRanks::default(),
         );
         let by_name = Order::of(
@@ -436,7 +458,7 @@ mod tests {
             &everything,
             &no_metadata(),
             &Uploads::new(),
-            SortOrder::Filename,
+            forward(SortOrder::Filename),
             &FolderRanks::default(),
         );
 
@@ -444,14 +466,14 @@ mod tests {
         assert_eq!(by_name.visible(), [0, 1, 2]);
     }
 
-    fn visible_in(records: &[ImageRecord], sort: SortOrder) -> Vec<usize> {
+    fn visible_in(records: &[ImageRecord], sorting: Sorting) -> Vec<usize> {
         Order::of(
             records,
             &Placeholders::default(),
             &Filter::default(),
             &no_metadata(),
             &Uploads::new(),
-            sort,
+            sorting,
             &FolderRanks::default(),
         )
         .visible()
@@ -474,7 +496,10 @@ mod tests {
             marked("e", 1, |record| record.rating = Rating(5)),
         ];
 
-        assert_eq!(visible_in(&records, SortOrder::Rating), [4, 1, 2, 0, 3]);
+        assert_eq!(
+            visible_in(&records, forward(SortOrder::Rating)),
+            [4, 1, 2, 0, 3]
+        );
     }
 
     #[test]
@@ -491,7 +516,7 @@ mod tests {
         ];
 
         assert_eq!(
-            visible_in(&records, SortOrder::Label),
+            visible_in(&records, forward(SortOrder::Label)),
             [4, 2, 5, 3, 7, 1, 6, 0]
         );
     }
@@ -507,7 +532,10 @@ mod tests {
             marked("f", 2, |_| {}),
         ];
 
-        assert_eq!(visible_in(&records, SortOrder::Tagged), [1, 3, 2, 5, 0, 4]);
+        assert_eq!(
+            visible_in(&records, forward(SortOrder::Tagged)),
+            [1, 3, 2, 5, 0, 4]
+        );
     }
 
     #[test]
@@ -518,7 +546,48 @@ mod tests {
             marked("c.NEF", 9, |_| {}),
         ];
 
-        assert_eq!(visible_in(&records, SortOrder::Rating), [2, 1, 0]);
+        assert_eq!(visible_in(&records, forward(SortOrder::Rating)), [2, 1, 0]);
+    }
+
+    #[test]
+    fn reversed_orders_reverse_each_sort_order_with_untimed_photos_last_and_ties_reversed() {
+        let mut records = [
+            taken_at("a.NEF", Some(9)),
+            taken_at("b.NEF", Some(5)),
+            taken_at("c.NEF", Some(9)),
+            taken_at("d.NEF", None),
+            taken_at("e.NEF", None),
+        ];
+        records[0].rating = Rating(2);
+        records[0].label = Some(ColorLabel::Red);
+        records[0].tagged = true;
+        records[1].rating = Rating(5);
+        records[2].rating = Rating(2);
+        records[2].label = Some(ColorLabel::Green);
+        records[2].tagged = true;
+        records[3].rating = Rating(2);
+        records[3].label = Some(ColorLabel::Blue);
+        records[4].rating = Rating(5);
+        records[4].label = Some(ColorLabel::Red);
+        let expected = [
+            (SortOrder::CaptureTime, [2, 0, 1, 4, 3]),
+            (SortOrder::Filename, [4, 3, 2, 1, 0]),
+            (SortOrder::Rating, [2, 0, 3, 1, 4]),
+            (SortOrder::Label, [1, 3, 2, 0, 4]),
+            (SortOrder::Tagged, [1, 4, 3, 2, 0]),
+        ];
+
+        for (order, expected) in expected {
+            let reversed = Sorting {
+                order,
+                reversed: true,
+            };
+            assert_eq!(
+                visible_in(&records, reversed),
+                expected,
+                "{order:?} reversed"
+            );
+        }
     }
 
     fn in_folder(folder: &str, name: &str, second: u32) -> ImageRecord {
@@ -530,13 +599,17 @@ mod tests {
     }
 
     fn ordered(records: &[ImageRecord], sort: SortOrder, folders: &FolderRanks) -> Order {
+        ordered_in(records, forward(sort), folders)
+    }
+
+    fn ordered_in(records: &[ImageRecord], sorting: Sorting, folders: &FolderRanks) -> Order {
         Order::of(
             records,
             &Placeholders::default(),
             &Filter::default(),
             &no_metadata(),
             &Uploads::new(),
-            sort,
+            sorting,
             folders,
         )
     }
@@ -568,6 +641,37 @@ mod tests {
         let order = ordered(&records, SortOrder::CaptureTime, &sidebar_order(true));
 
         assert_eq!(order.visible(), [3, 1, 2, 0]);
+        assert_eq!(
+            order.sections(),
+            [
+                GridSection {
+                    folder: 0,
+                    positions: 0..2
+                },
+                GridSection {
+                    folder: 1,
+                    positions: 2..4
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn reversed_order_keeps_folder_sections_in_sidebar_order() {
+        let records = [
+            in_folder("a", "_DSC0001.NEF", 1),
+            in_folder("b", "_DSC0009.NEF", 9),
+            in_folder("a", "_DSC0002.NEF", 0),
+            in_folder("b", "_DSC0008.NEF", 8),
+        ];
+        let reversed = Sorting {
+            order: SortOrder::CaptureTime,
+            reversed: true,
+        };
+
+        let order = ordered_in(&records, reversed, &sidebar_order(true));
+
+        assert_eq!(order.visible(), [1, 3, 0, 2]);
         assert_eq!(
             order.sections(),
             [
@@ -628,7 +732,7 @@ mod tests {
             &Filter::default(),
             &no_metadata(),
             &Uploads::new(),
-            SortOrder::Filename,
+            forward(SortOrder::Filename),
             &FolderRanks::default(),
         );
         records.iter_mut().for_each(|record| record.tagged = true);
@@ -643,7 +747,7 @@ mod tests {
             &tagged,
             &no_metadata(),
             &Uploads::new(),
-            SortOrder::Filename,
+            forward(SortOrder::Filename),
             &FolderRanks::default(),
         );
 

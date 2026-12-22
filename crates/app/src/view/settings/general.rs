@@ -19,6 +19,7 @@ pub(super) fn general_settings(state: &State) -> El {
             show_focus_point_switch(state),
         ))
         .child(sort_setting(state))
+        .child(setting_row("Reverse order", reverse_order_switch(state)))
         .child(setting_row("Version", version_text()))
         .child(setting_row("Diagnostics", copy_diagnostics_button()))
 }
@@ -73,6 +74,17 @@ fn auto_advance_switch(state: &State) -> El {
         state.toggle_auto_advance();
     };
     switch_stop("auto-advance-switch", switch, toggle)
+}
+
+fn reverse_order_switch(state: &State) -> El {
+    let switch = Switch::new(state.settings.general.reverse_sort)
+        .label("Reverse order")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_reverse_sort(transaction);
+    };
+    switch_stop("reverse-order-switch", switch, toggle)
 }
 
 fn sort_setting(state: &State) -> El {

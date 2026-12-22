@@ -67,4 +67,4 @@ Quick filter shortcuts:
 
 Click any camera model under **Cameras** in the left sidebar to filter to that body, and click again to clear. Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="F" data-mac="F">F</kbd> to filter the view by filename, caption, or keywords (case-insensitive).
 
-Change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) from the header sort menu or **Settings → General**.
+Change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) from the header sort menu or **Settings → General**, and turn on **Reverse order** in either place to reverse it.

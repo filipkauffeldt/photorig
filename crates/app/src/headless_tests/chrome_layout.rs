@@ -90,7 +90,9 @@ fn switching_the_sort_order_moves_nothing_in_the_header() {
     let by_capture_time = rects(&app, &controls);
 
     app.choose_sort("sort-filename");
+    assert_eq!(rects(&app, &controls), by_capture_time);
 
+    app.choose_sort("sort-reverse-order");
     assert_eq!(rects(&app, &controls), by_capture_time);
 }
 

@@ -234,6 +234,16 @@ pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
         }
         menu = menu.item(sort_item(current_sort == sort, sort));
     }
+    menu = menu.separator_keyed("sort-menu-reverse-sep").item(
+        MenuItem::new("Reverse order")
+            .key("sort-reverse-order")
+            .checked(state.settings.general.reverse_sort)
+            .on_select_tx(|state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                state.menus.close_sort_menu();
+                state.toggle_reverse_sort(transaction);
+            }),
+    );
     menu.build(kit(), &mut layer);
     layer
 }
