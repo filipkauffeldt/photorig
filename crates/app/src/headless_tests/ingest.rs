@@ -687,7 +687,7 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
         "{saved}"
     );
     app.click("card-check0");
-    assert!(!app.state().can_start_ingest());
+    assert!(app.is_disabled("start-ingest"));
     app.press(Key::Escape);
     assert!(matches!(app.state().overlay, Overlay::None));
 }

@@ -216,15 +216,15 @@ fn start_row(state: &State) -> El {
             .color(colors().text);
         problem_line(summary, &problem, ProblemSource::IngestSheet).key("ingest-problem")
     });
-    let can_start = state.can_start_ingest();
-    let mut start = Button::new("Ingest").variant(ButtonVariant::Contrast);
-    if can_start {
-        start = start.on_press(|state: &mut State, transaction: &mut Tx| {
+    let start = Button::new("Ingest")
+        .variant(ButtonVariant::Contrast)
+        .disabled(!state.can_start_ingest())
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_ingest(transaction);
-        });
-    }
-    let start = start.build(kit()).key("start-ingest");
+        })
+        .build(kit())
+        .key("start-ingest");
     let total = state
         .amount_to_copy()
         .map(|amount| files_and_size("total", files_text(amount.files), amount.bytes));
@@ -236,5 +236,5 @@ fn start_row(state: &State) -> El {
         .children(problem)
         .child(spacer())
         .children(total)
-        .child(start.opacity(if can_start { 1.0 } else { size::DISABLED }))
+        .child(start)
 }
