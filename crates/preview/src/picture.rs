@@ -1,4 +1,5 @@
 mod png_file;
+mod psd_file;
 mod reduce;
 mod tiff_file;
 
@@ -16,7 +17,7 @@ use crate::{Error, Result, RgbaImage};
 const EXIF_ORIENTATION_TAG: u16 = 0x0112;
 const ENDS_EARLY: Error = Error::Corrupt("the file ends early");
 
-/// The picture of a TIFF or PNG file.
+/// The picture of a TIFF, PNG or Photoshop file.
 #[derive(Debug)]
 pub struct Picture {
     /// As stored: `orientation` says which way up to show them, and `icc_profile` what their
@@ -26,7 +27,7 @@ pub struct Picture {
     pub orientation: Orientation,
 }
 
-/// Decodes a TIFF or PNG file, no larger than `long_edge` or, without one,
+/// Decodes a TIFF, PNG or Photoshop (PSD, PSB) file, no larger than `long_edge` or, without one,
 /// no larger than the largest JPEG PhotoRig opens. Transparency is shown on white.
 pub fn decode_picture(reader: impl Read + Seek, long_edge: Option<u32>) -> Result<Picture> {
     let mut reader = BufReader::new(reader);
@@ -34,6 +35,7 @@ pub fn decode_picture(reader: impl Read + Seek, long_edge: Option<u32>) -> Resul
     let reduced = match format {
         Format::Tiff => tiff_file::decode(reader, long_edge),
         Format::Png => png_file::decode(reader, long_edge),
+        Format::Photoshop => psd_file::decode(reader, long_edge),
     }?;
     into_picture(reduced, long_edge)
 }
@@ -41,6 +43,7 @@ pub fn decode_picture(reader: impl Read + Seek, long_edge: Option<u32>) -> Resul
 enum Format {
     Tiff,
     Png,
+    Photoshop,
 }
 
 fn sniff_format(reader: &mut (impl BufRead + Seek)) -> Result<Format> {
@@ -48,8 +51,11 @@ fn sniff_format(reader: &mut (impl BufRead + Seek)) -> Result<Format> {
     let format = match start {
         [b'I', b'I', ..] | [b'M', b'M', ..] => Format::Tiff,
         [0x89, b'P', b'N', b'G', ..] => Format::Png,
+        [b'8', b'B', b'P', b'S', ..] => Format::Photoshop,
         _ => {
-            return Err(Error::Unsupported("it is not a TIFF or PNG file"));
+            return Err(Error::Unsupported(
+                "it is not a TIFF, PNG or Photoshop file",
+            ));
         }
     };
     Ok(format)
@@ -138,7 +144,7 @@ fn fill(reader: &mut impl Read, bytes: &mut [u8]) -> Result<()> {
         })
 }
 
-// PackBits: a count byte, then either that many plus one literal bytes,
+// PackBits, as PSD and TIFF use it: a count byte, then either that many plus one literal bytes,
 // or one byte to repeat.
 fn unpack_packbits_row(packed: &mut impl Read, row: &mut [u8]) -> Result<()> {
     const PAST_THE_ROW: Error = Error::Corrupt("a packed row is longer than the picture is wide");

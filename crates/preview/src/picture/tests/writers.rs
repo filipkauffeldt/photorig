@@ -406,6 +406,112 @@ impl PngFile {
     }
 }
 
+pub(super) struct PsdFile {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) large: bool,
+    pub(super) bits: u16,
+    pub(super) mode: u16,
+    pub(super) channels: u16,
+    pub(super) packed: bool,
+    /// Overrides the compression method written.
+    pub(super) compression: Option<u16>,
+    pub(super) resources: Vec<(u16, Vec<u8>)>,
+    pub(super) value: Value,
+}
+
+impl PsdFile {
+    pub(super) fn rgb(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            large: false,
+            bits: 8,
+            mode: 3,
+            channels: 3,
+            packed: false,
+            compression: None,
+            resources: Vec::new(),
+            value: Box::new(pattern),
+        }
+    }
+
+    pub(super) fn gray(width: u32, height: u32) -> Self {
+        Self {
+            mode: 1,
+            channels: 1,
+            ..Self::rgb(width, height)
+        }
+    }
+
+    pub(super) fn bytes(self) -> Vec<u8> {
+        let mut file = b"8BPS".to_vec();
+        file.extend(u16::to_be_bytes(if self.large { 2 } else { 1 }));
+        file.extend([0; 6]);
+        file.extend(self.channels.to_be_bytes());
+        file.extend(self.height.to_be_bytes());
+        file.extend(self.width.to_be_bytes());
+        file.extend(self.bits.to_be_bytes());
+        file.extend(self.mode.to_be_bytes());
+        file.extend(0u32.to_be_bytes());
+        let resources: Vec<u8> = self
+            .resources
+            .iter()
+            .flat_map(|(id, data)| {
+                let mut block = b"8BIM".to_vec();
+                block.extend(id.to_be_bytes());
+                block.extend([0, 0]);
+                block.extend((data.len() as u32).to_be_bytes());
+                block.extend(data);
+                block.extend(vec![0; data.len() % 2]);
+                block
+            })
+            .collect();
+        file.extend((resources.len() as u32).to_be_bytes());
+        file.extend(resources);
+        // A layer section of made-up bytes, to be skipped.
+        if self.large {
+            file.extend(8u64.to_be_bytes());
+        } else {
+            file.extend(8u32.to_be_bytes());
+        }
+        file.extend([0xAB; 8]);
+        file.extend(
+            self.compression
+                .unwrap_or(u16::from(self.packed))
+                .to_be_bytes(),
+        );
+        self.append_planes(&mut file);
+        file
+    }
+
+    fn append_planes(&self, file: &mut Vec<u8>) {
+        let rows: Vec<Vec<u8>> = (0..u32::from(self.channels))
+            .flat_map(|channel| (0..self.height).map(move |y| (channel, y)))
+            .map(|(channel, y)| {
+                (0..self.width)
+                    .flat_map(|x| {
+                        vec![(self.value)(x, y, channel); usize::from((self.bits / 8).max(1))]
+                    })
+                    .collect()
+            })
+            .collect();
+        if !self.packed {
+            file.extend(rows.concat());
+            return;
+        }
+        let packed_rows: Vec<Vec<u8>> = rows.iter().map(|row| pack_bits(row)).collect();
+        for packed in &packed_rows {
+            if self.large {
+                file.extend((packed.len() as u32).to_be_bytes());
+            } else {
+                file.extend((packed.len() as u16).to_be_bytes());
+            }
+        }
+        file.extend(packed_rows.concat());
+    }
+}
+
 // Pairs of equal bytes become repeats, the rest literals.
 fn pack_bits(row: &[u8]) -> Vec<u8> {
     let mut packed = Vec::new();

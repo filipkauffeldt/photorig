@@ -3,7 +3,7 @@ mod writers;
 use std::io::Cursor;
 
 use photorig_core::Orientation;
-use writers::{Compression, Pieces, PngFile, TiffFile};
+use writers::{Compression, Pieces, PngFile, PsdFile, TiffFile};
 
 use super::{Picture, decode_picture, unpack_packbits_row};
 use crate::{Error, Result};
@@ -138,6 +138,26 @@ fn reads_the_pixels_of_every_kind_of_file() {
             .bytes(),
         ),
         ("PNG palette", PngFile::palette(WIDTH, HEIGHT).bytes()),
+        ("PSD raw", PsdFile::rgb(WIDTH, HEIGHT).bytes()),
+        (
+            "PSD RLE 16 bit with a saved selection",
+            PsdFile {
+                bits: 16,
+                packed: true,
+                channels: 4,
+                ..PsdFile::rgb(WIDTH, HEIGHT)
+            }
+            .bytes(),
+        ),
+        (
+            "PSB RLE",
+            PsdFile {
+                large: true,
+                packed: true,
+                ..PsdFile::rgb(WIDTH, HEIGHT)
+            }
+            .bytes(),
+        ),
     ];
     let gray_files = [
         ("grey TIFF", gray_tiff.clone().bytes()),
@@ -151,6 +171,14 @@ fn reads_the_pixels_of_every_kind_of_file() {
             .bytes(),
         ),
         ("grey PNG", PngFile::gray(WIDTH, HEIGHT).bytes()),
+        (
+            "grey PSD 16 bit",
+            PsdFile {
+                bits: 16,
+                ..PsdFile::gray(WIDTH, HEIGHT)
+            }
+            .bytes(),
+        ),
     ];
     let cases = rgb_files
         .into_iter()
@@ -254,6 +282,14 @@ fn averages_the_pixels_while_reading_a_picture_smaller() {
             }
             .bytes(),
         ),
+        (
+            "PSD",
+            PsdFile {
+                value: Box::new(move |x, _, _| stripes(x)),
+                ..PsdFile::rgb(42, 20)
+            }
+            .bytes(),
+        ),
     ];
 
     for (kind, bytes) in cases {
@@ -274,7 +310,18 @@ fn averages_the_pixels_while_reading_a_picture_smaller() {
 
 #[test]
 fn opens_a_picture_too_wide_for_a_full_decode_at_half_its_size() {
-    let cases = [("TIFF", TiffFile::rgb(20_000, 4).bytes())];
+    let cases = [
+        ("TIFF", TiffFile::rgb(20_000, 4).bytes()),
+        (
+            "PSB",
+            PsdFile {
+                large: true,
+                packed: true,
+                ..PsdFile::rgb(40_000, 4)
+            }
+            .bytes(),
+        ),
+    ];
 
     for (kind, bytes) in cases {
         let picture = decode(&bytes, None).unwrap();
@@ -339,6 +386,14 @@ fn returns_the_profile_and_orientation_the_file_carries() {
             }
             .bytes(),
         ),
+        (
+            "PSD",
+            PsdFile {
+                resources: vec![(1039, profile.clone()), (1058, exif_turned_right)],
+                ..PsdFile::rgb(WIDTH, HEIGHT)
+            }
+            .bytes(),
+        ),
     ];
 
     for (kind, bytes) in cases {
@@ -353,6 +408,7 @@ fn returns_the_profile_and_orientation_the_file_carries() {
 #[test]
 fn says_why_it_cannot_show_a_file() {
     let tiff = || TiffFile::rgb(2, 2);
+    let psd = || PsdFile::rgb(2, 2);
     let png = |chunk_type: &[u8; 4], data: Vec<u8>| {
         PngFile {
             chunks_before_pixels: vec![(*chunk_type, data)],
@@ -417,8 +473,32 @@ fn says_why_it_cannot_show_a_file() {
             "it stores linear light without a color profile, which PhotoRig can't open",
         ),
         (
+            PsdFile { mode: 4, ..psd() }.bytes(),
+            "it is CMYK, which PhotoRig can't open",
+        ),
+        (
+            PsdFile { bits: 32, ..psd() }.bytes(),
+            "its samples are neither 8 nor 16 bit, which PhotoRig can't open",
+        ),
+        (
+            PsdFile {
+                compression: Some(2),
+                ..psd()
+            }
+            .bytes(),
+            "its merged picture is ZIP-compressed, which PhotoRig can't open",
+        ),
+        (
+            PsdFile {
+                resources: vec![(1057, vec![0, 0, 0, 1, 0])],
+                ..psd()
+            }
+            .bytes(),
+            "it has no merged picture; save it with Maximize Compatibility on",
+        ),
+        (
             b"GIF89a".to_vec(),
-            "it is not a TIFF or PNG file, which PhotoRig can't open",
+            "it is not a TIFF, PNG or Photoshop file, which PhotoRig can't open",
         ),
     ];
 
@@ -460,6 +540,18 @@ fn survives_every_cut_and_damaged_byte() {
         }
         .bytes(),
         PngFile::palette(5, 3).bytes(),
+        PsdFile {
+            bits: 16,
+            packed: true,
+            resources: vec![(1039, vec![1; 9]), (1057, vec![0, 0, 0, 1, 1])],
+            ..PsdFile::rgb(5, 3)
+        }
+        .bytes(),
+        PsdFile {
+            large: true,
+            ..PsdFile::gray(5, 3)
+        }
+        .bytes(),
     ];
 
     for bytes in files {

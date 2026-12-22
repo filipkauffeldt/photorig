@@ -24,6 +24,8 @@ pub enum Error {
     PictureInOnePiece { width: usize, height: usize },
     #[error("{0}, which PhotoRig can't open")]
     Unsupported(&'static str),
+    #[error("it has no merged picture; save it with Maximize Compatibility on")]
+    NoMergedPicture,
     #[error("JPEG encode failed: {0}")]
     Encode(String),
     #[error("the {0} decoder was not compiled in")]
