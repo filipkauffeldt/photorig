@@ -52,7 +52,7 @@ fn open_at_its_first_photo(folder: &TempDir) -> Harness {
     app
 }
 
-fn switch_to(app: &mut Harness, folder: &TempDir) {
+pub(super) fn switch_to(app: &mut Harness, folder: &TempDir) {
     app.runtime
         .update(|state, transaction| state.open_folder(folder.path(), transaction));
     app.wait_until("the folder", |state| {

@@ -708,7 +708,7 @@ impl EditedPhotos {
     }
 
     pub(crate) fn continue_outside_history_of(&mut self, previous: &mut EditedPhotos) {
-        self.history = std::mem::take(&mut previous.history).without_metadata_steps();
+        self.history = std::mem::take(&mut previous.history).keeping_only_file_operations();
     }
 
     pub(crate) fn unsaved(&self) -> UnsavedChanges {
@@ -1004,6 +1004,7 @@ mod tests {
     fn reading_the_photos_again_keeps_file_operations_but_not_edits() {
         let mut photos = three_photos();
         photos.record_outside(OutsideStep::FileOperation);
+        photos.record_outside(OutsideStep::CaptureTimeShift);
         photos.save_marks(vec![(FIRST, rated(2))]);
 
         let mut reread = three_photos();

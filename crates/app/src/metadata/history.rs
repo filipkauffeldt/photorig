@@ -131,16 +131,16 @@ impl History {
         self.push_done(Entry::Outside(step));
     }
 
-    pub(crate) fn without_metadata_steps(self) -> History {
-        let outside_only = |entries: Vec<Entry>| {
+    pub(crate) fn keeping_only_file_operations(self) -> History {
+        let file_operations = |entries: Vec<Entry>| {
             entries
                 .into_iter()
-                .filter(|entry| matches!(entry, Entry::Outside(_)))
+                .filter(|entry| entry.is_outside(OutsideStep::FileOperation))
                 .collect()
         };
         History {
-            done: outside_only(self.done),
-            undone: outside_only(self.undone),
+            done: file_operations(self.done),
+            undone: file_operations(self.undone),
             steps_recorded: self.steps_recorded,
         }
     }

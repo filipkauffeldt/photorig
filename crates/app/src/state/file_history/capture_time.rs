@@ -18,6 +18,10 @@ impl FileHistory {
         }
     }
 
+    pub(crate) fn forget_capture_time_shifts(&mut self) {
+        self.capture_time_history = CaptureTimeHistory::default();
+    }
+
     pub(crate) fn take_latest_capture_time_shift(&mut self) -> Option<CaptureTimeStep> {
         self.capture_time_history.done.pop()
     }
