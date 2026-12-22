@@ -1,9 +1,9 @@
+use std::ops::Range;
+
 use super::pixel_size::plausible;
 use super::previews::{jpeg_preview_spanning, sort_smallest_first_without_duplicates};
 use super::{Preview, PreviewKind, RawInfo, read_exif_of_jpeg};
 use crate::Result;
-use std::ops::Range;
-
 use crate::tiff::{Source, none_if_damaged};
 
 // The RAF header is big-endian: magic, then at fixed positions the offset and length of a

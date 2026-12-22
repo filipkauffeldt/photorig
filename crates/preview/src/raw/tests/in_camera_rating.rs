@@ -81,6 +81,16 @@ fn tells_no_stars_from_no_rating_and_from_a_file_it_cannot_read() {
             Some(CameraRating::NotStated),
         ),
         (
+            "a JPEG whose packet names no rating",
+            xmp_jpeg(""),
+            Some(CameraRating::NoStars),
+        ),
+        (
+            "a JPEG whose packet is cut short",
+            jpeg(b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta><rdf:RDF>"),
+            Some(CameraRating::NotStated),
+        ),
+        (
             "a bare JPEG",
             solid_jpeg(64, 48),
             Some(CameraRating::NotStated),

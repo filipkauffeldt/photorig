@@ -13,6 +13,8 @@ use crate::tiff::{PagedSource, Source, Tiff, TiffHeader};
 
 const MAX_XMP_PACKET_LENGTH: u64 = 256 * 1024;
 const RATING_PROPERTY: &str = "xmp:Rating";
+// A packet cut short or overwritten may have lost its rating, so only a whole one speaks by omission.
+const END_OF_XMP_PROPERTIES: &str = "</rdf:RDF>";
 // https://exiftool.org/TagNames/FujiFilm.html: the X-T1, X-T2 and X-T3 write no XMP packet.
 const FUJIFILM_RATING: u16 = 0x1431;
 const FEWEST_STARS: u8 = 1;
@@ -21,10 +23,34 @@ const MOST_STARS: u8 = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraRating {
     Stars(Rating),
-    /// The file states a rating outside 1 to 5: unrated or rejected.
+    /// Unrated or rejected: a rating outside 1 to 5, or an XMP packet that names none.
     NoStars,
-    /// The file holds no rating where this reader looks.
+    /// No XMP packet and no maker note rating, or a rating that cannot be parsed.
     NotStated,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum XmpRating {
+    Stated(CameraRating),
+    Unparsable,
+    Omitted,
+    NoPacket,
+}
+
+impl XmpRating {
+    // Where the packet states nothing, whatever else the file holds speaks before its silence does.
+    fn or_else(
+        self,
+        read_elsewhere: impl FnOnce() -> Result<CameraRating>,
+    ) -> Result<CameraRating> {
+        if let Self::Stated(rating) = self {
+            return Ok(rating);
+        }
+        Ok(match (read_elsewhere()?, self) {
+            (CameraRating::NotStated, Self::Omitted) => CameraRating::NoStars,
+            (elsewhere, _) => elsewhere,
+        })
+    }
 }
 
 impl CameraRating {
@@ -45,7 +71,7 @@ pub(super) fn rating_of_file(source: &mut impl Source) -> Result<CameraRating> {
     match container_of(source)? {
         Container::CanonCr3 => {
             let packet = locate_xmp_box(source)?;
-            rating_in_xmp(source, packet)
+            rating_in_xmp(source, packet)?.or_else(|| Ok(CameraRating::NotStated))
         }
         Container::FujifilmRaf => {
             let jpeg = read_jpeg_range(source)?;
@@ -67,14 +93,12 @@ fn rating_in_jpeg(
     byte_length: u64,
 ) -> Result<CameraRating> {
     let packet = find_xmp_in_jpeg(source, jpeg_start, byte_length)?;
-    let from_xmp = rating_in_xmp(source, packet)?;
-    if from_xmp != CameraRating::NotStated {
-        return Ok(from_xmp);
-    }
-    match open_exif_in_jpeg(source, jpeg_start, byte_length)? {
-        Some(header) => rating_in_tiff(source, header),
-        None => Ok(CameraRating::NotStated),
-    }
+    rating_in_xmp(source, packet)?.or_else(|| {
+        match open_exif_in_jpeg(source, jpeg_start, byte_length)? {
+            Some(header) => rating_in_tiff(source, header),
+            None => Ok(CameraRating::NotStated),
+        }
+    })
 }
 
 fn rating_in_tiff(source: &mut impl Source, header: TiffHeader) -> Result<CameraRating> {
@@ -82,16 +106,13 @@ fn rating_in_tiff(source: &mut impl Source, header: TiffHeader) -> Result<Camera
     let packet = directories.main_ifd.entry(tag::XMP_PACKET).map(|entry| {
         entry.value_position..entry.value_position.saturating_add(entry.byte_length())
     });
-    let from_xmp = rating_in_xmp(source, packet)?;
-    if from_xmp != CameraRating::NotStated {
-        return Ok(from_xmp);
-    }
-    rating_in_fujifilm_note(source, directories.vendor_note.as_ref())
+    rating_in_xmp(source, packet)?
+        .or_else(|| rating_in_fujifilm_note(source, directories.vendor_note.as_ref()))
 }
 
-fn rating_in_xmp(source: &mut impl Source, packet: Option<Range<u64>>) -> Result<CameraRating> {
+fn rating_in_xmp(source: &mut impl Source, packet: Option<Range<u64>>) -> Result<XmpRating> {
     let Some(packet) = packet else {
-        return Ok(CameraRating::NotStated);
+        return Ok(XmpRating::NoPacket);
     };
     let packet_length = (packet.end - packet.start).min(MAX_XMP_PACKET_LENGTH);
     let mut packet_bytes = vec![0; packet_length as usize];
@@ -114,10 +135,18 @@ fn rating_in_fujifilm_note(
     }))
 }
 
-fn rating_in_packet(packet: &str) -> CameraRating {
+fn rating_in_packet(packet: &str) -> XmpRating {
+    if !packet.contains(RATING_PROPERTY) {
+        return match packet.contains(END_OF_XMP_PROPERTIES) {
+            true => XmpRating::Omitted,
+            false => XmpRating::NoPacket,
+        };
+    }
     stated_value(packet)
         .and_then(|value| value.trim().parse().ok())
-        .map_or(CameraRating::NotStated, camera_rating)
+        .map_or(XmpRating::Unparsable, |stars| {
+            XmpRating::Stated(camera_rating(stars))
+        })
 }
 
 fn stated_value(packet: &str) -> Option<&str> {
