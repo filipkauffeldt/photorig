@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
+use photorig_ingest::rename_without_replacing;
 use rune::TrashError;
 
 use crate::durable_copy::{self, DurableCopyError};
@@ -496,16 +497,37 @@ fn move_file(from: &Path, to: &Path) -> Result<(), FileOpError> {
     if from == to {
         return Ok(());
     }
-    match std::fs::rename(from, to) {
+    match rename_without_replacing(from, to) {
         Ok(()) => Ok(()),
         Err(source) if source.kind() == ErrorKind::CrossesDevices => {
             move_file_across_drives(from, to)
         }
-        Err(source) => Err(FileOpError::Move {
-            from: from.to_owned(),
-            to: to.to_owned(),
-            source,
-        }),
+        // A case-insensitive drive finds the file itself under the new spelling.
+        Err(source)
+            if source.kind() == ErrorKind::AlreadyExists && respells_the_same_file(from, to) =>
+        {
+            std::fs::rename(from, to).map_err(|source| move_failure(from, to, source))
+        }
+        Err(source) => Err(move_failure(from, to, source)),
+    }
+}
+
+fn respells_the_same_file(from: &Path, to: &Path) -> bool {
+    let lowercase_name = |path: &Path| file_name_of(path).to_string_lossy().to_lowercase();
+    let differ_only_in_case =
+        from.parent() == to.parent() && lowercase_name(from) == lowercase_name(to);
+    let is_listed_as_asked = || {
+        std::fs::read_dir(folder_of(to))
+            .is_ok_and(|entries| entries.flatten().any(|entry| entry.path() == to))
+    };
+    differ_only_in_case && !is_listed_as_asked()
+}
+
+fn move_failure(from: &Path, to: &Path, source: std::io::Error) -> FileOpError {
+    FileOpError::Move {
+        from: from.to_owned(),
+        to: to.to_owned(),
+        source,
     }
 }
 
@@ -516,11 +538,7 @@ fn move_file_across_drives(from: &Path, to: &Path) -> Result<(), FileOpError> {
 fn move_error(from: &Path, to: &Path, failure: DurableCopyError) -> FileOpError {
     match failure {
         DurableCopyError::NameTakenMeanwhile(path) => FileOpError::NameTakenMeanwhile { path },
-        DurableCopyError::Failed(source) => FileOpError::Move {
-            from: from.to_owned(),
-            to: to.to_owned(),
-            source,
-        },
+        DurableCopyError::Failed(source) => move_failure(from, to, source),
     }
 }
 
@@ -595,6 +613,57 @@ mod tests {
 
     fn existing(folder: &Path, name: &str) -> bool {
         folder.join(name).exists()
+    }
+
+    #[test]
+    fn a_move_never_replaces_a_file_that_appeared_after_the_folder_was_listed() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"mine").unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let mut taken = TakenStems::in_folder(destination.path()).unwrap();
+        std::fs::write(destination.path().join("a.NEF"), b"theirs").unwrap();
+        let record = photo_in(folder.path(), "a.NEF");
+
+        let moved = move_one_photo(&record, destination.path(), &mut taken, move_file);
+
+        assert!(matches!(moved, Err(FileOpError::Move { .. })));
+        assert_eq!(
+            std::fs::read(destination.path().join("a.NEF")).unwrap(),
+            b"theirs"
+        );
+        assert!(existing(folder.path(), "a.NEF"));
+    }
+
+    #[test]
+    fn an_undo_never_replaces_a_file_that_took_the_old_name() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"mine").unwrap();
+        let record = photo_in(folder.path(), "a.NEF");
+        let renamed = placed(&record, rename_photo(&record, "final").unwrap());
+        std::fs::write(folder.path().join("a.NEF"), b"theirs").unwrap();
+
+        let undone = undo_one_photo(&renamed);
+
+        assert!(undone.is_err());
+        assert_eq!(
+            std::fs::read(folder.path().join("a.NEF")).unwrap(),
+            b"theirs"
+        );
+        assert!(existing(folder.path(), "final.NEF"));
+    }
+
+    #[test]
+    fn only_another_spelling_of_a_file_that_is_not_listed_under_it_is_a_case_change() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let from = folder.path().join("a.NEF");
+        let other_case = folder.path().join("A.NEF");
+
+        assert!(respells_the_same_file(&from, &other_case));
+        assert!(!respells_the_same_file(&from, &folder.path().join("b.NEF")));
+        std::fs::write(&other_case, b"another file").unwrap();
+        let both_listed = std::fs::read_dir(folder.path()).unwrap().count() == 2;
+        assert_eq!(!respells_the_same_file(&from, &other_case), both_listed);
     }
 
     #[test]
