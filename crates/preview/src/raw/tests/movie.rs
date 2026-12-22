@@ -93,6 +93,94 @@ fn canon_tiff_blocks_give_the_camera_and_its_own_clock() {
     assert_eq!(info.capture_time(), Some(time("2026-10-03T18:13:16.420")));
 }
 
+const MAKERS_CLOCK: &str = "2026:12:01 11:30:00";
+
+fn user_data(boxes: &[Vec<u8>]) -> Vec<u8> {
+    iso_box(b"udta", &boxes.concat())
+}
+
+fn exif_jpeg(model: &'static str) -> Vec<u8> {
+    let mut writer = TiffWriter::new(Little);
+    let taken = vec![(tag::DATE_TIME_ORIGINAL, TagValue::Ascii(MAKERS_CLOCK))];
+    let exif = writer.append_ifd(taken, 0);
+    let camera = vec![
+        (tag::MODEL, TagValue::Ascii(model)),
+        (tag::EXIF_IFD, TagValue::IfdPointer(exif)),
+    ];
+    let main = writer.append_ifd(camera, 0);
+    with_exif_segment(&solid_jpeg(8, 8), &writer.finish(main))
+}
+
+// A directory without a TIFF header, its offsets counted from its own start.
+fn headerless_ifd() -> Vec<u8> {
+    const MODEL_POSITION: u32 = 30;
+    const EXIF_IFD_POSITION: u32 = 36;
+    const TIME_POSITION: u32 = 54;
+    let entry = |tag: u16, value_type: u16, count: u32, value: u32| {
+        let head = [tag, value_type].map(u16::to_le_bytes).concat();
+        [head, [count, value].map(u32::to_le_bytes).concat()].concat()
+    };
+    [
+        &2u16.to_le_bytes()[..],
+        &entry(tag::MODEL, 2, 6, MODEL_POSITION),
+        &entry(tag::EXIF_IFD, 4, 1, EXIF_IFD_POSITION),
+        &[0; 4],
+        b"X100S\0",
+        &1u16.to_le_bytes(),
+        &entry(tag::DATE_TIME_ORIGINAL, 2, 20, TIME_POSITION),
+        &[0; 4],
+        MAKERS_CLOCK.as_bytes(),
+        &[0],
+    ]
+    .concat()
+}
+
+fn sony_metadata() -> Vec<u8> {
+    let xml = br#"<?xml version="1.0"?><NonRealTimeMeta>
+        <CreationDate value="2026-12-01T11:30:00+02:00"/>
+        <Device manufacturer="Sony" modelName="ILCE-7M3" serialNo="1"/></NonRealTimeMeta>"#;
+    let xml_box = iso_box(b"xml ", &[&[0; 4][..], xml].concat());
+    iso_box(b"meta", &[&[0; 4][..], &xml_box].concat())
+}
+
+#[test]
+fn each_makers_boxes_give_the_camera_and_its_own_clock() {
+    let header = movie_header(0, 1000, 4000);
+    let canon_version = iso_box(b"CNCV", b"CanonAVC0010");
+    let canon_thumbnail = iso_box(b"CNTH", &iso_box(b"CNDA", &exif_jpeg("Canon EOS 650D")));
+    let canon_model = iso_box(b"CNMN", b"Canon EOS 550D\0\0\0");
+    let fujifilm = iso_box(b"MVTG", &[vec![0; 16], headerless_ifd()].concat());
+    let panasonic = iso_box(b"PANA", &[vec![0; 0x4080], exif_jpeg("DMC-GH4")].concat());
+    let in_movie = |maker: &[Vec<u8>]| movie_of(&[header.clone(), user_data(maker)]);
+    let cases = [
+        (
+            in_movie(&[canon_version.clone(), canon_thumbnail]),
+            "Canon EOS 650D",
+            "2026-12-01T11:30:00",
+        ),
+        // Canon writes the movie header's time on the camera's own clock.
+        (
+            in_movie(&[canon_version, canon_model]),
+            "Canon EOS 550D",
+            "2026-12-01T09:30:00",
+        ),
+        (in_movie(&[fujifilm]), "X100S", "2026-12-01T11:30:00"),
+        (in_movie(&[panasonic]), "DMC-GH4", "2026-12-01T11:30:00"),
+        (
+            [movie_of(std::slice::from_ref(&header)), sony_metadata()].concat(),
+            "ILCE-7M3",
+            "2026-12-01T11:30:00",
+        ),
+    ];
+
+    for (bytes, model, clock) in cases {
+        let info = read(&bytes);
+
+        assert_eq!(info.camera.model.as_deref(), Some(model));
+        assert_eq!(info.capture_time(), Some(time(clock)), "{model}");
+    }
+}
+
 #[test]
 fn a_damaged_or_foreign_file_gives_the_facts_that_can_still_be_read() {
     let header = movie_header(0, 1000, 4000);
@@ -102,7 +190,17 @@ fn a_damaged_or_foreign_file_gives_the_facts_that_can_still_be_read() {
         b"udta",
         &iso_box(b"NCDT", &iso_box(b"NCTG", &unfinished_tag)),
     );
-    let cases: [(&str, Vec<u8>, Option<u64>); 6] = [
+    let short_maker_boxes = user_data(&[
+        iso_box(b"PANA", &[0; 40]),
+        iso_box(b"MVTG", &[0; 17]),
+        iso_box(b"CNTH", &[0; 3]),
+    ]);
+    let cases: [(&str, Vec<u8>, Option<u64>); 7] = [
+        (
+            "makers' boxes too short",
+            movie_of(&[header.clone(), short_maker_boxes]),
+            Some(4),
+        ),
         ("empty", Vec::new(), None),
         ("an AVI", b"RIFF\x10\0\0\0AVI LIST\0\0\0\0".to_vec(), None),
         ("cut short", whole[..whole.len() - 4].to_vec(), None),
