@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
@@ -283,7 +283,7 @@ impl Ledger {
     fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection
             .lock()
-            .expect("no thread panics while holding the ledger")
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 

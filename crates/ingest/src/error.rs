@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
 pub enum IngestError {
+    #[error("the work stopped unexpectedly")]
+    StoppedUnexpectedly,
     #[error("{} is not a folder", .0.display())]
     NotAFolder(PathBuf),
     #[error("cannot list mounted volumes: {0}")]

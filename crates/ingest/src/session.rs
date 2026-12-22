@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,7 +119,7 @@ impl IngestSession {
         let mut rejected = Vec::new();
         let filters = &self.context.settings.filters;
         for (card, listing) in list_cards_in_parallel(cards, filters) {
-            match listing.and_then(|kept| self.enlist_card(&card, kept)) {
+            match contain_enlisting(|| listing.and_then(|kept| self.enlist_card(&card, kept))) {
                 Ok(pending_shots) => self.start_card_worker(card, pending_shots),
                 Err(reason) => rejected.push(RejectedCard { card, reason }),
             }
@@ -128,7 +129,7 @@ impl IngestSession {
 
     /// Ingests files a watched folder has finished, as a run of their own.
     pub fn add_batch(&mut self, card: Card, batch: FileBatch) -> Option<RejectedCard> {
-        match self.enlist_batch(&card, batch) {
+        match contain_enlisting(|| self.enlist_batch(&card, batch)) {
             Ok(pending_shots) => {
                 self.start_card_worker(card, pending_shots);
                 None
@@ -150,7 +151,12 @@ impl IngestSession {
     pub fn finish(self) -> Vec<CardSummary> {
         self.workers
             .into_iter()
-            .map(|worker| worker.thread.join().expect("card workers never panic"))
+            .map(|worker| {
+                worker
+                    .thread
+                    .join()
+                    .expect("card workers contain their panics")
+            })
             .collect()
     }
 
@@ -265,6 +271,12 @@ impl IngestSession {
     }
 }
 
+fn contain_enlisting(
+    enlist: impl FnOnce() -> Result<Vec<PendingShot>, IngestError>,
+) -> Result<Vec<PendingShot>, IngestError> {
+    catch_unwind(AssertUnwindSafe(enlist)).unwrap_or(Err(IngestError::StoppedUnexpectedly))
+}
+
 // Filtering may read every photo for its rating, so each card does it on its own thread.
 fn list_cards_in_parallel(
     cards: Vec<Card>,
@@ -281,7 +293,11 @@ fn list_cards_in_parallel(
             .collect();
         listers
             .into_iter()
-            .map(|lister| lister.join().expect("listing never panics"))
+            .map(|lister| {
+                lister
+                    .join()
+                    .unwrap_or(Err(IngestError::StoppedUnexpectedly))
+            })
             .collect()
     });
     cards.into_iter().zip(listings).collect()

@@ -141,6 +141,24 @@ fn a_batch_rejected_while_the_ledger_is_away_is_ingested_after_the_next_one() {
 }
 
 #[test]
+fn a_batch_whose_copy_panics_is_ingested_after_the_next_one() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+    let mut app = app_with_a_watched_folder(card.clone(), shoot.destination());
+    app.runtime.update(|state, _| {
+        state.ingest.writer_wrapper_for_tests = Some(panicking_once_on("a2.NEF"))
+    });
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "1 ingested", None);
+
+    arrive(&card, "a2.NEF", 2);
+    wait_for_the_row(&mut app, "1 ingested", Some("1 failed"));
+    arrive(&card, "a3.NEF", 3);
+
+    wait_for_the_row(&mut app, "3 ingested", None);
+}
+
+#[test]
 fn every_photo_arrives_once_when_the_watched_folder_goes_in_the_middle_of_a_copy() {
     let shoot = Shoot::new();
     // The reader is one photo ahead of the writer, so only the fourth is still to be read.

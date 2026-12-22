@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -71,7 +71,7 @@ impl Drop for ReservedStems {
 fn reserved_stems() -> MutexGuard<'static, HashMap<String, Reservation>> {
     RESERVED_STEMS
         .lock()
-        .expect("no thread panics while holding the reserved stems")
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

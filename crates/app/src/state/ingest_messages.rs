@@ -3,6 +3,7 @@ use rune::Tx;
 
 use super::grid::PlaceInGrid;
 use super::{Placeholder, State, ViewMode};
+use crate::contained_panic::StoppedUnexpectedly;
 use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, FailedFile, IngestMessage};
 use crate::problem::Problem;
 
@@ -169,6 +170,7 @@ impl State {
             }
             IngestEvent::CardFinished { card } => self.finish_card(card),
             IngestEvent::CardRemoved { card } => self.remove_card(card),
+            IngestEvent::CardFailed { card } => self.fail_card(card),
             IngestEvent::CardDetected { .. } => return false,
         }
         true
@@ -230,6 +232,19 @@ impl State {
             return self.end_watched_batch(card);
         }
         self.eject_finished_card_if_asked(card);
+        self.survey_finished_card_if_on_the_open_sheet(card);
+    }
+
+    fn fail_card(&mut self, card: CardId) {
+        let problem = Problem::new("Ingest failed", StoppedUnexpectedly.to_string());
+        self.notices.show_failure(problem.clone());
+        self.withdraw_unfinished(card);
+        if self.ingest.watched_folder(card).is_some() {
+            return self.reject_watched_batch(card, problem);
+        }
+        if let Some(run) = self.ingest.run_mut(card) {
+            run.status = CardStatus::Failed(problem);
+        }
         self.survey_finished_card_if_on_the_open_sheet(card);
     }
 
