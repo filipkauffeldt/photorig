@@ -99,20 +99,17 @@ fn action_button(state: &State, action: UpdateAction, place: UpdatePlace) -> El 
         true => ButtonVariant::Neutral,
         false => ButtonVariant::Ghost,
     };
-    let button = Button::new(label)
+    let waits = action == UpdateAction::RestartToUpdate && state.restart_waits_for_ingest();
+    Button::new(label)
         .variant(variant)
         .control_size(button_size(place))
+        .disabled(waits)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             take_update_action(state, action);
         })
         .build(kit())
-        .key(format!("{}{key}", key_prefix(place)));
-    let waits = action == UpdateAction::RestartToUpdate && state.restart_waits_for_ingest();
-    match waits {
-        true => button.inert().opacity(size::DISABLED),
-        false => button,
-    }
+        .key(format!("{}{key}", key_prefix(place)))
 }
 
 fn button_size(place: UpdatePlace) -> ControlSize {

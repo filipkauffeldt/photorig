@@ -132,6 +132,9 @@ fn a_reopened_find_dialog_starts_from_empty_fields() {
 
     assert_eq!(typed(&mut app), (Some(String::new()), Some(String::new())));
     assert_eq!(scope_line(&app), "Whole folder");
+    assert!(app.is_disabled("find-next"));
+    assert!(app.is_disabled("find-replace"));
+    assert!(app.is_disabled("find-replace-all"));
 }
 
 #[test]

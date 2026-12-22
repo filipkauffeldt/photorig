@@ -3,12 +3,10 @@ use std::sync::OnceLock;
 static DESCRIPTION: OnceLock<String> = OnceLock::new();
 
 pub(crate) fn describe_in_the_background() {
-    std::thread::Builder::new()
-        .name("operating-system".into())
-        .spawn(|| {
-            description();
-        })
-        .ok();
+    rune::task::spawn("operating-system", || {
+        description();
+    })
+    .ok();
 }
 
 pub(crate) fn description() -> &'static str {

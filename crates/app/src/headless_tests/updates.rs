@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 
-use photorig_core::Action;
+use photorig_core::{Action, CardId};
 use photorig_update::{DownloadProgress, UpdateError};
 use rune::{Key, Shell};
 
 use super::*;
+use crate::ingest::{CardRun, Media};
 use crate::state::{Overlay, SettingsTab, UpdateStatus};
 use crate::update_source::{
     Installed, SuppliedUpdateSource, UpdateOffer, UpdateProblem, UpdateSource,
@@ -546,19 +547,40 @@ fn later_closes_the_notice_for_this_run_and_about_still_offers_the_update() {
 
 #[test]
 fn about_shows_the_same_status_and_the_notice_waits_behind_it() {
-    let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
+    let held = CountingUpdates::offering("0.2.0");
+    held.holds_downloads.store(true, Ordering::SeqCst);
+    let (mut app, source) = launch_with_a_startup_offer(held);
 
     open_about(&mut app);
     assert!(app.shows_text("PhotoRig 0.2.0 is available."));
     assert!(!app.shows("update-notice"));
     app.click("about-update-start");
+    wait_for_status(
+        &mut app,
+        "the progress report",
+        |status| matches!(status, UpdateStatus::Downloading { progress, .. } if progress.received_bytes > 0),
+    );
+    assert!(app.is_disabled("check-for-updates"));
+
+    source.release_downloads();
     wait_for_status(&mut app, "the download", |status| {
         matches!(status, UpdateStatus::ReadyToRestart(_))
     });
     assert!(app.shows("about-update-restart"));
+    app.runtime.update(|state, _| {
+        state
+            .ingest
+            .runs
+            .push(CardRun::starting(CardId(1), "NIKON D5", Media::Xqd));
+    });
+    app.settle();
+    assert!(app.is_disabled("about-update-restart"));
 
     app.press(Key::Escape);
-    assert!(notice_says(&app, "PhotoRig 0.2.0 is ready to install."));
+    assert!(notice_says(
+        &app,
+        "PhotoRig 0.2.0 is ready to install once ingest finishes."
+    ));
 }
 
 #[test]

@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 
 use photorig_transfer::JobId;
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
+use super::cards::progress_line;
 use super::name_cut::cut_to;
 use super::problem::details_button;
 use crate::settings::NameTruncation;
@@ -115,13 +116,7 @@ fn job_progress(job: &UploadJobView) -> El {
         UploadPhase::Succeeded | UploadPhase::Skipped => 1.0,
         _ => job.fraction(),
     };
-    row()
-        .key(format!("job{}-bar", job.job.0))
-        .w_full()
-        .h(size::PROGRESS)
-        .radius(size::PROGRESS / 2.0)
-        .fill(colors().line_strong)
-        .child(el().w_frac(filled).h_full().fill(colors().text))
+    progress_line(filled).key(format!("job{}-bar", job.job.0))
 }
 
 fn job_control(job: &UploadJobView) -> Option<El> {

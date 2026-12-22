@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use photorig_core::ColorLabel;
-use rune::{Color, El, Icon, LoopSpec, TextStyle, Tx, el, icon, row, text};
+use rune::{Color, El, Icon, TextStyle, Tx, el, icon, row, text};
+use rune_kit::Loader;
 use rune_theme_opencode::icons;
 
 use crate::state::{State, UploadMark, Uploads};
-use crate::theme::{self, colors, size, type_};
+use crate::theme::{self, colors, kit, size, type_};
 use crate::upload::marks_file::{KeptMark, SendAttempt};
 pub(super) use crate::view_text::grouped_thousands;
 use crate::view_text::local_minute;
@@ -66,18 +67,6 @@ pub(super) fn tag_square(tagged: bool) -> El {
     }
 }
 
-pub(super) static SPINNER_RING: Icon = Icon {
-    name: "upload-spinner-ring",
-    view: 16.0,
-    body: r#"<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2" fill="none"/>"#,
-};
-
-pub(super) static SPINNER_ARC: Icon = Icon {
-    name: "upload-spinner-arc",
-    view: 16.0,
-    body: r#"<path d="M8 2A6 6 0 0 1 14 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>"#,
-};
-
 fn upload_mark<'a>(
     mark: UploadMark,
     sends_newest_first: impl Iterator<Item = &'a SendAttempt>,
@@ -90,9 +79,11 @@ fn upload_mark<'a>(
         sends_newest_first.fold(arrow, with_send_in_its_card)
     };
     match mark {
-        UploadMark::Sending => {
-            upload_spinner(side).key(format!("{key_prefix}upload-spinner{index}"))
-        }
+        UploadMark::Sending => Loader::new()
+            .size(side)
+            .color(colors().text)
+            .build(kit())
+            .key(format!("{key_prefix}upload-spinner{index}")),
         UploadMark::Sent => arrow(colors().text),
         UploadMark::Failed => arrow(colors().dim),
     }
@@ -118,21 +109,6 @@ fn upload_arrow(side: f32, ink: Color, key_prefix: &str, index: usize) -> El {
     icon(&icons::ARROW_UP, side)
         .color(ink)
         .key(format!("{key_prefix}upload-arrow{index}"))
-}
-
-fn upload_spinner(side: f32) -> El {
-    el().size(side, side)
-        .child(
-            icon(&SPINNER_RING, side)
-                .absolute(0.0, 0.0)
-                .color(colors().line_strong),
-        )
-        .child(
-            icon(&SPINNER_ARC, side)
-                .absolute(0.0, 0.0)
-                .color(colors().text)
-                .looping(LoopSpec::rotation(size::UPLOAD_SPINNER_TURN_SECONDS)),
-        )
 }
 
 pub(super) fn upload_mark_of(
