@@ -86,4 +86,4 @@ Only photos, videos, voice memos and camera sidecars are taken, so temporary upl
 
 ## Metadata on ingest
 
-When a template is selected, PhotoRig writes an XMP sidecar (`<basename>.xmp`) next to each RAW file without modifying the RAW file itself. For JPEGs, XMP and IPTC-IIM metadata are embedded directly into the file as it is written. A video gets its own sidecar named after the whole file, such as `DSC_0002.MOV.xmp`.
+When a template is selected, PhotoRig writes an XMP sidecar (`<basename>.xmp`) next to each RAW file without modifying the RAW file itself. For JPEGs, XMP and IPTC-IIM metadata are embedded directly into the file as it is written. A HEIF beside a RAW is ingested with it and shares the RAW's sidecar. A video gets its own sidecar named after the whole file, such as `DSC_0002.MOV.xmp`.

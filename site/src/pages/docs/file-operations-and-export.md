@@ -8,7 +8,7 @@ Right-click any photo or selection in Grid, Single, or Filmstrip view to manage 
 
 ## Companion files
 
-Rename, copy, move, and delete always act on a photo's complete file set: the primary RAW or JPEG file, its RAW + JPEG companion, its `.xmp` sidecar, and any attached `.wav` voice memo. A video's sidecar is `<name>.xmp`, or `<name>.<type>.xmp` (such as `DSC_0001.MOV.xmp`) when the video already has one or a photo of the same name sits beside it. Ingest always writes the longer name, while the first edit of a video that stands alone and has no sidecar creates the shorter one.
+Rename, copy, move, and delete always act on a photo's complete file set: the primary file, its paired JPEG or HEIF, its `.xmp` sidecar, and any attached `.wav` voice memo. A raw and its paired HEIF share the raw's sidecar. A HEIF listed on its own leaves `<name>.xmp` to any other picture of its name, such as a JPEG or TIFF, and uses `<name>.<type>.xmp` (such as `DSC_0001.HIF.xmp`). A video's sidecar is `<name>.xmp`, or `<name>.<type>.xmp` (such as `DSC_0001.MOV.xmp`) when the video already has one or a photo of the same name sits beside it. Ingest always writes the longer name, while the first edit of a video that stands alone and has no sidecar creates the shorter one.
 
 If a target filename already exists on disk, PhotoRig appends a numeric suffix (`_1`, `_2`, and so on) instead of overwriting.
 
@@ -50,6 +50,8 @@ Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shif
 | Rename | Optional filename template using [variables](/docs/variables). Defaults to `{filenamebase}`. |
 | Resize | Off by default. When off, PhotoRig copies the original file with its existing extension. When on, PhotoRig writes a resized `.jpg` with embedded metadata up to the target long edge in pixels (maximum 10,000 px). |
 | Convert to sRGB | Offered when Resize is on, and off by default. Converts from Adobe RGB and other RGB color profiles and marks the exported file as sRGB with an embedded profile. A photo whose colors cannot be converted, because its profile is damaged, is not RGB, or it is marked uncalibrated and has no profile, stops the export with the reason. |
+
+A JPEG cannot be made from a HEIF or from a raw shot in HDR PQ, so resizing one fails with that reason. A raw paired with a HEIF is converted from the raw.
 
 Export never overwrites existing files in the destination folder. An export that needs the metadata of a photo, to rename or resize it, stops with an error when that metadata cannot be read.
 

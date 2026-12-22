@@ -46,7 +46,7 @@ Each preset also stores default sending options, which you can override per batc
 
 - **If it exists**: Choose whether to **Replace**, **Skip**, or **Rename** when a file with the same name already exists on the server.
 - **Send as**: Send the **Original** file or convert to **JPEG** with configurable **Quality** and optional **Size limit**. Videos are always sent as they are.
-- **RAW + JPEG**: For paired files, send **Both**, **RAW**, or **JPEG** only.
+- **RAW + JPEG**: For paired files, send **Both**, **RAW**, or **JPEG** only. A paired HEIF is sent where the JPEG would be, but a conversion to JPEG is always made from the RAW.
 - **Voice memos**: Optionally include attached camera voice memos.
 - **Operations**: When sending as JPEG, you can apply the photo's **Crop**, **Resize**, **Convert to sRGB**, and add a **Watermark**. For all transfers, you can apply a **Template**, **Rename** files on upload, **Save copy** locally, and write an **Upload log**.
 
