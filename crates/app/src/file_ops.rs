@@ -182,7 +182,7 @@ pub(crate) fn with_base(path: &Path, base: &str) -> PathBuf {
     }
 }
 
-// A video's own sidecar, `name.mov.xmp`, is named `name` with the extensions `mov.xmp`.
+// A video's or a HEIF's own sidecar, `name.mov.xmp`, is named `name` with the extensions `mov.xmp`.
 fn split_base_name(path: &Path) -> (String, String) {
     let text_of = |part: Option<&std::ffi::OsStr>| {
         part.map(|part| part.to_string_lossy().into_owned())
@@ -190,11 +190,12 @@ fn split_base_name(path: &Path) -> (String, String) {
     };
     let base = text_of(path.file_stem());
     let extension = text_of(path.extension());
-    let video = Path::new(&base);
-    match photorig_meta::is_xmp_path(path) && photorig_core::is_video_path(video) {
+    let described = Path::new(&base);
+    match photorig_meta::is_xmp_path(path) && photorig_meta::may_yield_the_shared_sidecar(described)
+    {
         true => (
-            text_of(video.file_stem()),
-            format!("{}.{extension}", text_of(video.extension())),
+            text_of(described.file_stem()),
+            format!("{}.{extension}", text_of(described.extension())),
         ),
         false => (base, extension),
     }
@@ -501,8 +502,8 @@ fn files_to_put_back(placed: &PlacedPhoto) -> Vec<MovedFile> {
 
 fn where_a_sidecar_goes_back(sidecar: &Path, photo_before: &Path) -> PathBuf {
     let is_shared_name = split_base_name(sidecar).1.eq_ignore_ascii_case("xmp");
-    match is_shared_name && photorig_core::is_video_path(photo_before) {
-        // A still picture of the same name may have stayed behind, and `name.xmp` is its own.
+    match is_shared_name && photorig_meta::may_yield_the_shared_sidecar(photo_before) {
+        // A picture of the same name may have stayed behind, and `name.xmp` is its own.
         true => photorig_meta::sidecar_path_for(photo_before),
         false => {
             let renamed = with_base(sidecar, &base_name_of(photo_before));
@@ -1413,6 +1414,43 @@ mod tests {
         let three_stars =
             photorig_meta::MetadataChange::of_rating(photorig_core::Rating::new(3).unwrap());
         photorig_meta::write_metadata_change(video, &three_stars).unwrap();
+    }
+
+    #[test]
+    fn a_jpeg_and_a_heif_of_one_name_leave_each_other_their_sidecars() {
+        let jpeg_files = ["a.JPG", "a.xmp"];
+        let heif_files = ["a.HIF", "a.HIF.xmp"];
+        for (leaving, staying, renamed) in [
+            (jpeg_files, heif_files, ["b.JPG", "b.xmp"]),
+            (heif_files, jpeg_files, ["b.HIF", "b.HIF.xmp"]),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let destination = tempfile::tempdir().unwrap();
+            write_files(folder.path(), &["a.JPG", "a.HIF"]);
+            std::fs::write(folder.path().join("a.xmp"), RAW_SIDECAR).unwrap();
+            rate(&folder.path().join("a.HIF"));
+            let record = photo_in(folder.path(), leaving[0]);
+            let both = ["a.HIF", "a.HIF.xmp", "a.JPG", "a.xmp"];
+
+            assert_eq!(
+                photo_files_of(&record).files,
+                leaving.map(|name| folder.path().join(name))
+            );
+            let moved = move_photos(
+                std::slice::from_ref(&record),
+                destination.path(),
+                never_cancelled,
+            );
+            assert_eq!(sorted_names(destination.path()), leaving);
+            assert_eq!(sorted_names(folder.path()), staying);
+            undo_photos(&moved.placed, never_cancelled);
+            assert_eq!(sorted_names(folder.path()), both);
+
+            rename_photo(&record, "b").unwrap();
+            let mut expected = [staying, renamed].concat();
+            expected.sort_unstable();
+            assert_eq!(sorted_names(folder.path()), expected);
+        }
     }
 
     #[test]

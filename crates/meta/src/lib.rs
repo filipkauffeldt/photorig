@@ -66,7 +66,7 @@ pub use jpeg::{
 pub use paste::{PasteOutcome, copy_metadata, paste_metadata};
 pub use paths::{
     MetadataTarget, existing_sidecar_of, extension_of, is_jpeg_path, is_raw_path, is_xmp_path,
-    listing_each_folder_once, metadata_target, sidecar_path_for,
+    listing_each_folder_once, may_yield_the_shared_sidecar, metadata_target, sidecar_path_for,
 };
 pub use photo::{read_photo_metadata, sidecar_of, write_metadata_change, write_photo_metadata};
 pub use photomechanic::{
