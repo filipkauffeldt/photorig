@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -39,7 +39,7 @@ impl TestKey {
     }
 }
 
-type ServedFiles = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+type ServedFiles = Arc<Mutex<HashMap<String, VecDeque<Vec<u8>>>>>;
 
 struct FakeReleaseServer {
     base_url: String,
@@ -65,8 +65,8 @@ impl FakeReleaseServer {
                 let body = served
                     .lock()
                     .expect("the file table is not poisoned")
-                    .get(request.url())
-                    .cloned();
+                    .get_mut(request.url())
+                    .and_then(next_body);
                 let response = match body {
                     Some(body) => {
                         tiny_http::Response::from_data(body).with_chunked_threshold(usize::MAX)
@@ -89,7 +89,16 @@ impl FakeReleaseServer {
         self.files
             .lock()
             .expect("the file table is not poisoned")
-            .insert(path.to_owned(), body);
+            .insert(path.to_owned(), VecDeque::from([body]));
+    }
+
+    fn serve_once_before_that(&self, path: &str, body: Vec<u8>) {
+        self.files
+            .lock()
+            .expect("the file table is not poisoned")
+            .get_mut(path)
+            .expect("the path is served")
+            .push_front(body);
     }
 
     fn url(&self, path: &str) -> String {
@@ -101,6 +110,13 @@ impl FakeReleaseServer {
     }
 }
 
+fn next_body(bodies: &mut VecDeque<Vec<u8>>) -> Option<Vec<u8>> {
+    match bodies.len() {
+        1 => bodies.front().cloned(),
+        _ => bodies.pop_front(),
+    }
+}
+
 struct Release {
     package_bytes: Vec<u8>,
     signature: String,
@@ -108,6 +124,15 @@ struct Release {
 
 fn signed_release(key: &TestKey) -> Release {
     let package_bytes: Vec<u8> = (0..700_000u32).map(|index| (index % 251) as u8).collect();
+    let signature = key.sign(&package_bytes);
+    Release {
+        package_bytes,
+        signature,
+    }
+}
+
+fn older_release(key: &TestKey) -> Release {
+    let package_bytes = b"an earlier release with a known hole".to_vec();
     let signature = key.sign(&package_bytes);
     Release {
         package_bytes,
@@ -136,9 +161,20 @@ fn appimage_entry(server: &FakeReleaseServer, signature: &str) -> String {
     )
 }
 
-fn publish_rpm_release(server: &FakeReleaseServer, version: &str, release: &Release) {
-    server.serve(
-        "/latest.json",
+fn publish_manifest(server: &FakeReleaseServer, key: &TestKey, manifest: Vec<u8>) {
+    server.serve("/latest.json.sig", key.sign(&manifest).into_bytes());
+    server.serve("/latest.json", manifest);
+}
+
+fn publish_rpm_release(
+    server: &FakeReleaseServer,
+    key: &TestKey,
+    version: &str,
+    release: &Release,
+) {
+    publish_manifest(
+        server,
+        key,
         manifest(version, &rpm_entry(server, &release.signature)),
     );
     server.serve("/photorig.rpm", release.package_bytes.clone());
@@ -165,7 +201,7 @@ fn expect_available(check: Result<UpdateCheck, UpdateError>) -> photorig_update:
 fn the_same_version_is_up_to_date() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
-    publish_rpm_release(&server, "0.2.0", &signed_release(&key));
+    publish_rpm_release(&server, &key, "0.2.0", &signed_release(&key));
 
     let check = check_for_update(&feed(&server, &key), "0.2.0", &rpm_install());
 
@@ -176,7 +212,7 @@ fn the_same_version_is_up_to_date() {
 fn a_newer_release_is_offered_with_its_notes() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
-    publish_rpm_release(&server, "0.2.0", &signed_release(&key));
+    publish_rpm_release(&server, &key, "0.2.0", &signed_release(&key));
 
     let update = expect_available(check_for_update(
         &feed(&server, &key),
@@ -193,7 +229,7 @@ fn a_newer_release_downloads_verified_with_progress() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
     let release = signed_release(&key);
-    publish_rpm_release(&server, "0.2.0", &release);
+    publish_rpm_release(&server, &key, "0.2.0", &release);
     let feed = feed(&server, &key);
     let update = expect_available(check_for_update(&feed, "0.1.0", &rpm_install()));
     let (progress_sender, progress) = mpsc::channel();
@@ -228,7 +264,7 @@ fn a_newer_release_downloads_verified_with_progress() {
 fn a_prerelease_in_the_feed_is_ignored() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
-    publish_rpm_release(&server, "0.3.0-beta.1", &signed_release(&key));
+    publish_rpm_release(&server, &key, "0.3.0-beta.1", &signed_release(&key));
 
     let check = check_for_update(&feed(&server, &key), "0.2.0", &rpm_install());
 
@@ -239,7 +275,7 @@ fn a_prerelease_in_the_feed_is_ignored() {
 fn an_older_release_in_the_feed_is_never_a_downgrade() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
-    publish_rpm_release(&server, "0.1.0", &signed_release(&key));
+    publish_rpm_release(&server, &key, "0.1.0", &signed_release(&key));
 
     let check = check_for_update(&feed(&server, &key), "0.2.0", &rpm_install());
 
@@ -250,7 +286,7 @@ fn an_older_release_in_the_feed_is_never_a_downgrade() {
 fn a_development_build_makes_no_request() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
-    publish_rpm_release(&server, "0.2.0", &signed_release(&key));
+    publish_rpm_release(&server, &key, "0.2.0", &signed_release(&key));
 
     let check = check_for_update(&feed(&server, &key), "0.0.0-dev.gabc1234", &rpm_install());
 
@@ -263,7 +299,7 @@ fn a_download_signed_by_another_key_is_rejected_and_discarded() {
     let key = TestKey::generate();
     let stranger = TestKey::generate();
     let server = FakeReleaseServer::start();
-    publish_rpm_release(&server, "0.2.0", &signed_release(&stranger));
+    publish_rpm_release(&server, &key, "0.2.0", &signed_release(&stranger));
     let feed = feed(&server, &key);
     let update = expect_available(check_for_update(&feed, "0.1.0", &rpm_install()));
     let (progress_sender, _progress) = mpsc::channel();
@@ -278,7 +314,7 @@ fn a_download_changed_after_signing_is_rejected() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
     let release = signed_release(&key);
-    publish_rpm_release(&server, "0.2.0", &release);
+    publish_rpm_release(&server, &key, "0.2.0", &release);
     let mut tampered = release.package_bytes.clone();
     tampered[1234] ^= 1;
     server.serve("/photorig.rpm", tampered);
@@ -292,12 +328,103 @@ fn a_download_changed_after_signing_is_rejected() {
 }
 
 #[test]
-fn a_release_without_a_package_for_this_computer_is_an_error() {
+fn an_older_genuine_package_behind_a_signed_manifest_is_rejected() {
+    let key = TestKey::generate();
+    let server = FakeReleaseServer::start();
+    publish_rpm_release(&server, &key, "0.2.0", &signed_release(&key));
+    server.serve("/photorig.rpm", older_release(&key).package_bytes);
+    let feed = feed(&server, &key);
+    let update = expect_available(check_for_update(&feed, "0.1.0", &rpm_install()));
+    let (progress_sender, _progress) = mpsc::channel();
+
+    let download = download_update(&feed, &update, &progress_sender);
+
+    assert!(matches!(download, Err(UpdateError::SignatureMismatch)));
+}
+
+#[test]
+fn a_manifest_rewritten_to_pass_off_an_older_package_offers_nothing() {
+    let key = TestKey::generate();
+    let server = FakeReleaseServer::start();
+    publish_rpm_release(&server, &key, "0.2.0", &signed_release(&key));
+    server.serve(
+        "/latest.json",
+        manifest("0.9.0", &rpm_entry(&server, &older_release(&key).signature)),
+    );
+
+    let check = check_for_update(&feed(&server, &key), "0.1.0", &rpm_install());
+
+    assert!(matches!(check, Err(UpdateError::UnverifiedManifest)));
+    assert_eq!(server.request_count(), 4, "one retry, then give up");
+}
+
+#[test]
+fn a_manifest_signed_by_another_key_offers_nothing() {
+    let key = TestKey::generate();
+    let stranger = TestKey::generate();
+    let server = FakeReleaseServer::start();
+    publish_rpm_release(&server, &stranger, "0.2.0", &signed_release(&key));
+
+    let check = check_for_update(&feed(&server, &key), "0.1.0", &rpm_install());
+
+    assert!(matches!(check, Err(UpdateError::UnverifiedManifest)));
+}
+
+#[test]
+fn a_manifest_without_a_signature_offers_nothing() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
     let release = signed_release(&key);
     server.serve(
         "/latest.json",
+        manifest("0.2.0", &rpm_entry(&server, &release.signature)),
+    );
+
+    let check = check_for_update(&feed(&server, &key), "0.1.0", &rpm_install());
+
+    assert!(matches!(check, Err(UpdateError::UnsignedManifest)));
+}
+
+#[test]
+fn a_signature_file_that_holds_no_signature_offers_nothing() {
+    let key = TestKey::generate();
+    let server = FakeReleaseServer::start();
+    publish_rpm_release(&server, &key, "0.2.0", &signed_release(&key));
+    server.serve("/latest.json.sig", b"<html>rate limited</html>".to_vec());
+
+    let check = check_for_update(&feed(&server, &key), "0.1.0", &rpm_install());
+
+    assert!(matches!(check, Err(UpdateError::UnverifiedManifest)));
+}
+
+#[test]
+fn a_release_published_between_the_two_requests_is_found_on_the_second_try() {
+    let key = TestKey::generate();
+    let server = FakeReleaseServer::start();
+    let release = signed_release(&key);
+    publish_rpm_release(&server, &key, "0.3.0", &release);
+    server.serve_once_before_that(
+        "/latest.json",
+        manifest("0.2.0", &rpm_entry(&server, &release.signature)),
+    );
+
+    let update = expect_available(check_for_update(
+        &feed(&server, &key),
+        "0.1.0",
+        &rpm_install(),
+    ));
+
+    assert_eq!(update.version, "0.3.0");
+}
+
+#[test]
+fn a_release_without_a_package_for_this_computer_is_an_error() {
+    let key = TestKey::generate();
+    let server = FakeReleaseServer::start();
+    let release = signed_release(&key);
+    publish_manifest(
+        &server,
+        &key,
         manifest("0.2.0", &appimage_entry(&server, &release.signature)),
     );
 
@@ -345,7 +472,7 @@ fn a_missing_feed_reports_the_status() {
 fn a_feed_that_is_not_json_is_malformed() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
-    server.serve("/latest.json", b"<html>rate limited</html>".to_vec());
+    publish_manifest(&server, &key, b"<html>rate limited</html>".to_vec());
 
     let check = check_for_update(&feed(&server, &key), "0.1.0", &rpm_install());
 
@@ -362,8 +489,9 @@ fn an_appimage_update_replaces_the_appimage_file_and_relaunches_it() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
     let release = signed_release(&key);
-    server.serve(
-        "/latest.json",
+    publish_manifest(
+        &server,
+        &key,
         manifest("0.2.0", &appimage_entry(&server, &release.signature)),
     );
     server.serve("/photorig.AppImage", release.package_bytes.clone());

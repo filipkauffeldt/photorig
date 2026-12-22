@@ -572,14 +572,15 @@ commit. Nothing is committed back. `.github/` and packaging metadata are coordin
     draft, build, check every file is in the draft, publish as Latest; remove the draft and the
     tag on any failure.
   - Sign every update file with the minisign key (`CARGO_PACKAGER_SIGN_PRIVATE_KEY` and
-    `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`), write `latest.json` for the updater, and a
+    `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`), write and sign `latest.json` for the updater, and a
     `SHA256SUMS` with a plain minisign `.minisig` so users can verify with `minisign -Vm`. The
     public key goes in the README.
   - The owner generates the key once (`cargo packager signer generate`) and keeps it and its
     password in a password manager. Losing it means installed copies refuse every later update.
 - **Q. Updater** (`feature/auto-update`, after N and P; can start against a local feed).
   - A `photorig-update` crate: parse `latest.json`, compare versions (stable releases only, never
-    a downgrade), download, verify the minisign signature against the built-in public key,
+    a downgrade), download, verify the minisign signatures of `latest.json` and the package
+    against the built-in public key,
     install. `cargo-packager-updater` for the Mac `.app` (replaced in place), nsis and AppImage;
     the rpm downloads, checks, and installs through `pkexec dnf install`. AppImage vs rpm is told
     apart by `APPIMAGE`/`APPDIR`, as in pixlad. HTTP through `ureq` with rustls.

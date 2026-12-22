@@ -60,7 +60,7 @@ On macOS, run `shasum -a 256 -c --ignore-missing SHA256SUMS` instead of `sha256s
 
 Update checks are opt-in. On the first launch of a release build, PhotoRig asks whether to check for updates at startup. You can change this choice or check manually at any time in **Settings → About**.
 
-PhotoRig verifies every update against its built-in minisign public key before installing. Development and source builds do not check for updates automatically.
+PhotoRig verifies the release information and every download against its built-in minisign public key, and offers or installs nothing that fails the check. Development and source builds do not check for updates automatically.
 
 ## Building from source
 

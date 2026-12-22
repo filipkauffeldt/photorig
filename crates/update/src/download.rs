@@ -10,7 +10,7 @@ use crate::check::{AvailableUpdate, Package};
 use crate::feed::UpdateFeed;
 use crate::http::{OpenDownload, download_read_failure, open_download};
 use crate::install_kind::InstallStep;
-use crate::signature::{PackageSignature, ReleaseKey, SignatureCheck};
+use crate::signature::{ReleaseKey, ReleaseSignature, SignatureCheck};
 
 const CHUNK_SIZE: usize = 256 * 1024;
 
@@ -58,7 +58,7 @@ fn download_package(
     package: &Package,
     progress: &Sender<DownloadProgress>,
 ) -> Result<DownloadedUpdate, UpdateError> {
-    let signature = PackageSignature::decode(&package.link.signature)?;
+    let signature = ReleaseSignature::decode(&package.link.signature)?;
     let mut download = open_download(&package.link.url)?;
     let mut file = create_download_file(&package.step)?;
     copy_while_verifying(
@@ -97,7 +97,7 @@ fn copy_while_verifying(
     download: &mut OpenDownload,
     file: &mut File,
     key: &ReleaseKey,
-    signature: &PackageSignature,
+    signature: &ReleaseSignature,
     progress: &Sender<DownloadProgress>,
 ) -> Result<(), UpdateError> {
     let mut check = SignatureCheck::start(key, signature)?;

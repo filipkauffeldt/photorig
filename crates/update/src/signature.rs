@@ -17,9 +17,9 @@ impl ReleaseKey {
 }
 
 #[derive(Clone)]
-pub(crate) struct PackageSignature(Signature);
+pub(crate) struct ReleaseSignature(Signature);
 
-impl PackageSignature {
+impl ReleaseSignature {
     pub(crate) fn decode(packager_form: &str) -> Result<Self, UpdateError> {
         let signature_text =
             decode_packager_base64(packager_form).ok_or(UpdateError::MalformedSignature)?;
@@ -34,7 +34,7 @@ pub(crate) struct SignatureCheck<'a>(StreamVerifier<'a>);
 impl<'a> SignatureCheck<'a> {
     pub(crate) fn start(
         key: &'a ReleaseKey,
-        signature: &'a PackageSignature,
+        signature: &'a ReleaseSignature,
     ) -> Result<Self, UpdateError> {
         let verifier = key
             .0
@@ -52,6 +52,17 @@ impl<'a> SignatureCheck<'a> {
             .finalize()
             .map_err(|_| UpdateError::SignatureMismatch)
     }
+}
+
+pub(crate) fn check_signature(
+    key: &ReleaseKey,
+    signature_file: &[u8],
+    signed_bytes: &[u8],
+) -> Result<(), UpdateError> {
+    let signature = ReleaseSignature::decode(&String::from_utf8_lossy(signature_file))?;
+    let mut check = SignatureCheck::start(key, &signature)?;
+    check.add(signed_bytes);
+    check.finish()
 }
 
 fn decode_packager_base64(text: &str) -> Option<String> {
@@ -87,7 +98,7 @@ mod tests {
 
     fn check(key: &str, signature: &str, bytes: &[u8]) -> Result<(), UpdateError> {
         let key = ReleaseKey::decode(key)?;
-        let signature = PackageSignature::decode(signature)?;
+        let signature = ReleaseSignature::decode(signature)?;
         let mut check = SignatureCheck::start(&key, &signature)?;
         bytes.chunks(3).for_each(|chunk| check.add(chunk));
         check.finish()
@@ -129,7 +140,7 @@ mod tests {
     #[test]
     fn a_signature_that_is_not_base64_is_malformed() {
         assert!(matches!(
-            PackageSignature::decode("not a signature"),
+            ReleaseSignature::decode("not a signature"),
             Err(UpdateError::MalformedSignature)
         ));
     }

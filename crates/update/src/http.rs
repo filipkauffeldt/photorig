@@ -6,8 +6,8 @@ use ureq::tls::{TlsConfig, TlsProvider};
 use crate::UpdateError;
 
 const USER_AGENT: &str = "PhotoRig";
-const MANIFEST_SIZE_LIMIT: u64 = 1024 * 1024;
-const MANIFEST_TIMEOUT: Duration = Duration::from_secs(20);
+const FEED_FILE_SIZE_LIMIT: u64 = 1024 * 1024;
+const FEED_FILE_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -16,13 +16,13 @@ pub(crate) struct OpenDownload {
     pub(crate) body: ureq::BodyReader<'static>,
 }
 
-pub(crate) fn fetch_manifest_text(url: &str) -> Result<String, UpdateError> {
-    let mut response = manifest_agent().get(url).call().map_err(request_failure)?;
+pub(crate) fn fetch_feed_file(url: &str) -> Result<Vec<u8>, UpdateError> {
+    let mut response = feed_agent().get(url).call().map_err(request_failure)?;
     response
         .body_mut()
         .with_config()
-        .limit(MANIFEST_SIZE_LIMIT)
-        .read_to_string()
+        .limit(FEED_FILE_SIZE_LIMIT)
+        .read_to_vec()
         .map_err(request_failure)
 }
 
@@ -42,11 +42,11 @@ pub(crate) fn download_read_failure(error: std::io::Error) -> UpdateError {
     }
 }
 
-fn manifest_agent() -> ureq::Agent {
+fn feed_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(rustls_with_ring())
         .user_agent(USER_AGENT)
-        .timeout_global(Some(MANIFEST_TIMEOUT))
+        .timeout_global(Some(FEED_FILE_TIMEOUT))
         .build()
         .new_agent()
 }

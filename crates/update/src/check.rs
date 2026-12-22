@@ -2,9 +2,9 @@ use semver::Version;
 
 use crate::UpdateError;
 use crate::feed::UpdateFeed;
-use crate::http::fetch_manifest_text;
 use crate::install_kind::{InstallKind, InstallStep};
 use crate::manifest::{PackageLink, ReleaseManifest, parse_manifest};
+use crate::signed_manifest::fetch_signed_manifest;
 use crate::version::{is_offered_update, release_version_of_this_build};
 
 #[derive(Clone, Debug)]
@@ -39,7 +39,7 @@ pub fn check_for_update(
     install_kind: &InstallKind,
 ) -> Result<UpdateCheck, UpdateError> {
     let running = release_version_of_this_build(running_version)?;
-    let manifest_text = fetch_manifest_text(feed.manifest_url())?;
+    let manifest_text = fetch_signed_manifest(feed)?;
     let manifest = parse_manifest(&manifest_text)?;
     decide_update(&running, &manifest, install_kind)
 }

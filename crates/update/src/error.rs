@@ -16,6 +16,10 @@ pub enum UpdateError {
     TimedOut,
     #[error("the update server answered {status}")]
     UnexpectedStatus { status: u16 },
+    #[error("the release information is not signed")]
+    UnsignedManifest,
+    #[error("the release information's signature doesn't match")]
+    UnverifiedManifest,
     #[error("the release information is unreadable: {message}")]
     MalformedManifest { message: String },
     #[error("PhotoRig {version} has no download for this computer")]
