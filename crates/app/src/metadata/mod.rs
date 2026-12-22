@@ -54,4 +54,4 @@ pub(crate) use store::MetadataStore;
 pub(crate) use store::SidecarStore;
 pub(crate) use store::{MemoryStore, SaveFence, SaveWave};
 pub(crate) use summary::{Shared, shared, shared_keywords};
-pub(crate) use unsaved::UnsavedChanges;
+pub(crate) use unsaved::{SaveCheck, UnsavedChanges};

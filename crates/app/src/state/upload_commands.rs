@@ -14,6 +14,7 @@ use super::uploads::FailedUpload;
 use super::{DialogPlace, State};
 use crate::error::describe;
 use crate::library;
+use crate::metadata::SaveCheck;
 use crate::problem::Problem;
 use crate::send::{
     LogLine, PlannedFile, SendOptions, append_to_upload_log, format_log_line, result_of,
@@ -308,6 +309,7 @@ impl State {
         let codes = Arc::new(self.metadata_tools.codes().set().clone());
         let photos = self.browsing.action_targets();
         let options = Arc::new(options);
+        let check = self.metadata.retry_unsaved_then_check();
         for (position, &photo) in photos.iter().enumerate() {
             let sequence = options.next_sequence.saturating_add(position as u32);
             let photo_send = PhotoSend {
@@ -317,6 +319,7 @@ impl State {
                 target: &target,
                 include_sidecar,
                 codes: &codes,
+                check: &check,
             };
             self.send_photo(&photo_send);
         }
@@ -340,7 +343,7 @@ impl State {
             codes: send.codes.clone(),
             target: send.target.clone(),
         };
-        match self.uploads.plan_photo(to_plan) {
+        match self.uploads.plan_photo(to_plan, send.check.clone()) {
             Ok(()) => self.uploads.mark_sending(photo),
             Err(reason) => {
                 let destination = &send.target.destination_name;
@@ -438,7 +441,12 @@ impl State {
         if entries.is_empty() {
             return;
         }
-        let request = ExportRequest { folder, entries };
+        let check = self.metadata.retry_unsaved_then_check();
+        let request = ExportRequest {
+            folder,
+            entries,
+            check,
+        };
         let job = self.start_export_job(&request);
         let sink = self.uploads.sink();
         match std::thread::Builder::new()
@@ -684,7 +692,8 @@ impl State {
     }
 
     pub(crate) fn retry_upload_job(&mut self, job: JobId) {
-        if let Err(reason) = self.uploads.retry(job) {
+        let check = self.metadata.retry_unsaved_then_check();
+        if let Err(reason) = self.uploads.retry(job, check) {
             let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
             self.notices
                 .show_failure(upload_failure(&name.unwrap_or_default(), &reason));
@@ -824,4 +833,5 @@ struct PhotoSend<'a> {
     target: &'a UploadTarget,
     include_sidecar: bool,
     codes: &'a Arc<photorig_meta::CodeReplacementSet>,
+    check: &'a SaveCheck,
 }

@@ -308,3 +308,29 @@ fn apply_can_be_pressed_while_the_notice_is_showing() {
 
     assert!(matches!(app.state().overlay, Overlay::TemplatePicker));
 }
+
+#[test]
+fn an_export_fails_a_photo_whose_companion_jpeg_is_not_saved() {
+    let folder = one_jpeg();
+    let raw = exif_tiff("NIKON Z 6", "2026:12:01 10:00:01", 1);
+    std::fs::write(folder.path().join("a.NEF"), raw).unwrap();
+    make_unreadable(&folder.path().join("a.jpg"));
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    rate_three(&mut app);
+    let target = tempfile::tempdir().unwrap();
+    let chosen = target.path().to_owned();
+
+    app.runtime.update(|state, _| {
+        state.open_export_dialog();
+        state.set_export_folder(chosen);
+        state.run_export();
+    });
+    app.wait_until("the export", |state| state.batch_jobs.is_idle());
+    app.settle();
+
+    let toast = app.state().notices.toast().unwrap();
+    assert_eq!(toast.message, "Export failed");
+    assert!(toast.detail.as_deref().unwrap().contains("is not saved"));
+    assert!(!target.path().join("a.NEF").exists());
+}

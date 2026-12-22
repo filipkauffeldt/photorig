@@ -17,9 +17,9 @@ use rune::Waker;
 
 use crate::durable_copy;
 use crate::facts::is_jpeg;
-use crate::metadata::expansion_context;
+use crate::metadata::{SaveCheck, expansion_context};
 use crate::send::{
-    PlannedFile, SendOptions, SendRequest, copy_folder_for, discard_prepared_file,
+    PlannedFile, PreparedFile, SendOptions, SendRequest, copy_folder_for, discard_prepared_file,
     embed_in_upright_jpeg, plan_files, prepare_file, read_source_facts, save_copy,
 };
 use crate::state::BatchJobHandle;
@@ -131,6 +131,7 @@ impl PreparedUpload {
 pub(crate) struct PrepareUpload {
     pub(crate) photo: PathBuf,
     pub(crate) planned: PlannedFile,
+    pub(crate) already_prepared: Option<PathBuf>,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) target: UploadTarget,
     pub(crate) job: JobId,
@@ -161,11 +162,13 @@ pub(crate) struct PlanPhoto {
     pub(crate) photo: PhotoToPlan,
     pub(crate) placeholder: JobId,
     pub(crate) cancel: CancelFlag,
+    pub(crate) check: SaveCheck,
 }
 
 pub(crate) struct PrepareFile {
     pub(crate) request: PrepareUpload,
     pub(crate) cancel: CancelFlag,
+    pub(crate) check: SaveCheck,
 }
 
 pub(crate) enum PrepareWork {
@@ -193,6 +196,7 @@ pub(crate) struct ExportEntry {
 pub(crate) struct ExportRequest {
     pub(crate) folder: PathBuf,
     pub(crate) entries: Vec<ExportEntry>,
+    pub(crate) check: SaveCheck,
 }
 
 pub(crate) fn relay_queue_events(events: Receiver<UploadEvent>, sink: NoticeSink) {
@@ -302,12 +306,18 @@ pub(crate) fn run_prepare_work(work: PrepareWork) -> Option<WorkNotice> {
 
 fn plan_photo(plan: PlanPhoto) -> WorkNotice {
     let PlanPhoto {
-        photo, placeholder, ..
+        photo,
+        placeholder,
+        check,
+        ..
     } = plan;
-    let read = match &photo.fields_in_memory {
-        Some(fields) => Ok(fields.clone()),
-        None => fields_of(&photo.record.path),
-    };
+    let read =
+        check
+            .refuse_unsaved(&photo.record.path)
+            .and_then(|()| match &photo.fields_in_memory {
+                Some(fields) => Ok(fields.clone()),
+                None => fields_of(&photo.record.path),
+            });
     let fields = match read {
         Ok(fields) => fields,
         Err(reason) => {
@@ -340,8 +350,15 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
 }
 
 fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
-    let PrepareFile { request, cancel } = file;
-    match prepare_file(&request.planned) {
+    let PrepareFile {
+        request,
+        cancel,
+        check,
+    } = file;
+    match check
+        .refuse_unsaved(&request.photo)
+        .and_then(|()| prepared_file_of(&request))
+    {
         Ok(prepared) if cancel.is_cancelled() => {
             discard_prepared_file(&prepared);
             None
@@ -358,10 +375,20 @@ fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
         Err(failure) => Some(WorkNotice::PrepareFailed {
             photo: request.photo,
             file_name: request.planned.remote_file_name,
-            reason: failure.to_string(),
+            reason: failure,
             target: request.target,
             job: request.job,
         }),
+    }
+}
+
+fn prepared_file_of(request: &PrepareUpload) -> Result<PreparedFile, String> {
+    match &request.already_prepared {
+        Some(temporary_file) => Ok(PreparedFile {
+            local_path: temporary_file.clone(),
+            is_temporary: true,
+        }),
+        None => prepare_file(&request.planned).map_err(|failure| failure.to_string()),
     }
 }
 
@@ -411,6 +438,7 @@ fn export_each_entry(
         if position == 0 {
             std::fs::create_dir_all(&request.folder).map_err(export_failure(&request.folder))?;
         }
+        request.check.refuse_unsaved(&entry.record.path)?;
         export_entry(entry, &request.folder)?;
     }
     Ok(ExportOutcome::Completed {
@@ -688,6 +716,7 @@ mod tests {
             },
             placeholder: JobId(1),
             cancel: cancel.clone(),
+            check: SaveCheck::not_needed(),
         }))
     }
 
@@ -772,6 +801,7 @@ mod tests {
                     resize,
                     ..copy_entry(&source)
                 }],
+                check: SaveCheck::not_needed(),
             };
 
             let outcome = export_each_entry(&request, |_, _| ControlFlow::Continue(()));
@@ -815,11 +845,13 @@ mod tests {
                     content,
                     remote_file_name: file_name_of(source),
                 },
+                already_prepared: None,
                 copy_folder: None,
                 target: a_target(),
                 job: JobId(job),
             },
             cancel: CancelFlag::default(),
+            check: SaveCheck::not_needed(),
         }))
     }
 
@@ -945,6 +977,7 @@ mod tests {
                     resize: Some(24),
                 },
             ],
+            check: SaveCheck::not_needed(),
         };
 
         let exported = export_everything(&request);
@@ -981,6 +1014,7 @@ mod tests {
                 resize: Some(48),
                 ..copy_entry(&source)
             }],
+            check: SaveCheck::not_needed(),
         };
 
         export_everything(&request);
@@ -1026,6 +1060,7 @@ mod tests {
         let request = ExportRequest {
             folder: out.clone(),
             entries: vec![copy_entry(&source), copy_entry(&source)],
+            check: SaveCheck::not_needed(),
         };
 
         let exported = export_everything(&request);
@@ -1063,6 +1098,7 @@ mod tests {
                 copy_entry(&source),
                 copy_entry(&source),
             ],
+            check: SaveCheck::not_needed(),
         };
 
         let outcome = export_until_the_first_entries_are_done(&request, 2);
@@ -1082,6 +1118,7 @@ mod tests {
         let request = ExportRequest {
             folder: out.clone(),
             entries: vec![copy_entry(&source)],
+            check: SaveCheck::not_needed(),
         };
 
         let outcome = export_until_the_first_entries_are_done(&request, 0);
@@ -1100,6 +1137,7 @@ mod tests {
         let request = ExportRequest {
             folder: folder.path().join("out"),
             entries: vec![copy_entry(&source), copy_entry(&source)],
+            check: SaveCheck::not_needed(),
         };
         let mut reported = Vec::new();
 
@@ -1123,6 +1161,7 @@ mod tests {
         let request = ExportRequest {
             folder: folder.path().join("out"),
             entries: vec![resized],
+            check: SaveCheck::not_needed(),
         };
 
         export_everything(&request);
@@ -1144,6 +1183,7 @@ mod tests {
         let request = ExportRequest {
             folder: folder.path().join("out"),
             entries: vec![entry],
+            check: SaveCheck::not_needed(),
         };
         export_everything(&request);
         std::fs::read(request.folder.join("a.jpg")).unwrap()
@@ -1209,6 +1249,7 @@ mod tests {
         let request = ExportRequest {
             folder: out.clone(),
             entries: vec![entry],
+            check: SaveCheck::not_needed(),
         };
 
         export_everything(&request);

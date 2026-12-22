@@ -15,7 +15,7 @@ use super::history::{
     Direction, FileChange, History, NextStep, OutsideStep, PhotoChange, Step, StepId,
 };
 use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave};
-use super::unsaved::UnsavedChanges;
+use super::unsaved::{SaveCheck, UnsavedChanges};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::work_gate::WorkGate;
@@ -615,6 +615,11 @@ impl EditedPhotos {
 
     pub(crate) fn unsaved(&self) -> UnsavedChanges {
         self.store.unsaved()
+    }
+
+    pub(crate) fn retry_unsaved_then_check(&mut self) -> SaveCheck {
+        self.store.retry_unsaved();
+        SaveCheck::after(self.store.fence_saves(), self.store.unsaved())
     }
 
     pub(crate) fn retry_unsaved(&mut self) {

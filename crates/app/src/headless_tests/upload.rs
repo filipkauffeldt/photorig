@@ -1811,3 +1811,84 @@ fn a_photo_whose_metadata_cannot_be_read_fails_and_is_sent_by_a_retry_once_it_re
     assert!(server_root.path().join("incoming/b.jpg").exists());
     assert_eq!(app.state().uploads.jobs().len(), 1);
 }
+
+#[test]
+fn a_photo_with_unsaved_metadata_fails_and_a_retry_sends_the_new_value_once_it_is_saved() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+    let edited = app.state().photos.records()[0].path.clone();
+    let readable = std::fs::read(&edited).unwrap();
+    std::fs::write(&edited, b"no jpeg any more").unwrap();
+    app.press(Key::Text("3".into()));
+
+    app.runtime.update(|state, _| {
+        state.send_selection(
+            password_destination(server.address),
+            "agency",
+            SendOptions::default(),
+            false,
+        );
+    });
+    app.wait_until("the failure", |state| {
+        state.uploads.mark_of(&edited) == Some(UploadMark::Failed)
+    });
+
+    let failed = app.state().uploads.jobs()[0].clone();
+    assert!(failed.failure.unwrap().contains("is not saved"));
+    assert!(!server_root.path().join("incoming/a.jpg").exists());
+
+    std::fs::write(&edited, &readable).unwrap();
+    app.runtime
+        .update(|state, _| state.retry_upload_job(failed.job));
+    app.wait_until("the retried send", |state| {
+        state.uploads.mark_of(&edited) == Some(UploadMark::Sent)
+    });
+
+    let received = server_root.path().join("incoming/a.jpg");
+    let sent = photorig_meta::read_photo_metadata(&received).unwrap();
+    assert_eq!(sent.rating, Rating(3));
+}
+
+#[test]
+fn retrying_a_failed_send_does_not_send_a_photo_whose_later_edit_is_not_saved() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior {
+            refuse_login: true,
+            ..super::ftp_server::ServerBehavior::default()
+        },
+    );
+    app.runtime.update(|state, _| {
+        state.send_selection(
+            password_destination(server.address),
+            "agency",
+            SendOptions::default(),
+            false,
+        );
+    });
+    let edited = app.state().photos.records()[0].path.clone();
+    app.wait_until("the refused send", |state| {
+        state.uploads.mark_of(&edited) == Some(UploadMark::Failed)
+    });
+    let refused = app.state().uploads.jobs()[0].job;
+    std::fs::write(&edited, b"no jpeg any more").unwrap();
+    app.press(Key::Text("3".into()));
+
+    app.runtime
+        .update(|state, _| state.retry_upload_job(refused));
+
+    app.wait_until("the retry to be refused here", |state| {
+        let failure = state.uploads.jobs()[0].failure.as_deref();
+        failure.is_some_and(|reason| reason.contains("is not saved"))
+    });
+}

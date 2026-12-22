@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use photorig_core::path::display_path;
 use photorig_meta::{MetadataChange, PhotoMetadata};
 
+use super::store::SaveFence;
 use crate::facts::is_jpeg;
 
 #[derive(Debug, Clone)]
@@ -89,7 +90,7 @@ impl UnsavedChanges {
 
     pub(crate) fn one_file_per_photo(&self) -> Vec<PathBuf> {
         let files = self.files();
-        let other_than_jpeg: HashSet<(Option<&Path>, OsString)> = files
+        let other_than_jpeg: HashSet<(Option<&Path>, String)> = files
             .iter()
             .filter(|file| !is_jpeg(file))
             .map(|file| folder_and_stem(file))
@@ -99,6 +100,13 @@ impl UnsavedChanges {
             .filter(|file| !is_jpeg(file) || !other_than_jpeg.contains(&folder_and_stem(file)))
             .cloned()
             .collect()
+    }
+
+    fn file_of_photo(&self, photo: &Path) -> Option<PathBuf> {
+        let is_of_the_photo = |file: &PathBuf| {
+            file == photo || (is_jpeg(file) && folder_and_stem(file) == folder_and_stem(photo))
+        };
+        self.files().into_iter().find(is_of_the_photo)
     }
 
     pub(crate) fn reason_of(&self, file: &Path) -> Option<String> {
@@ -122,7 +130,37 @@ impl UnsavedChanges {
     }
 }
 
-fn folder_and_stem(file: &Path) -> (Option<&Path>, OsString) {
-    let stem = file.file_stem().unwrap_or_default();
-    (file.parent(), stem.to_ascii_lowercase())
+#[derive(Clone)]
+pub(crate) struct SaveCheck {
+    saves_flushed: SaveFence,
+    unsaved: UnsavedChanges,
+}
+
+impl SaveCheck {
+    pub(super) fn after(saves_flushed: SaveFence, unsaved: UnsavedChanges) -> Self {
+        Self {
+            saves_flushed,
+            unsaved,
+        }
+    }
+
+    pub(crate) fn not_needed() -> Self {
+        Self::after(SaveFence::already_passed(), UnsavedChanges::default())
+    }
+
+    pub(crate) fn refuse_unsaved(&self, photo: &Path) -> Result<(), String> {
+        self.saves_flushed.wait();
+        match self.unsaved.file_of_photo(photo) {
+            Some(file) => Err(format!(
+                "the metadata of {} is not saved",
+                display_path(&file)
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+fn folder_and_stem(file: &Path) -> (Option<&Path>, String) {
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    (file.parent(), stem.to_lowercase())
 }
