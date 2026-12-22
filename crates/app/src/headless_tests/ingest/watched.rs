@@ -27,10 +27,12 @@ fn arrive(card: &Path, name: &str, second: u32) {
     std::fs::write(card.join("DCIM/100NCZ_6").join(name), contents).unwrap();
 }
 
-fn wait_for_the_row(app: &mut Harness, status: &str) {
-    app.wait_until(status, |state| {
+fn wait_for_the_row(app: &mut Harness, ingested: &str, problems: Option<&str>) {
+    app.wait_until(ingested, |state| {
         let watched = &state.ingest.watched[0].progress;
-        state.ingest.is_idle() && watched.status_text() == status
+        state.ingest.is_idle()
+            && watched.ingested_text() == ingested
+            && watched.problem_text().as_deref() == problems
     });
 }
 
@@ -41,14 +43,14 @@ fn a_watched_folder_ingests_what_arrives_until_it_is_stopped() {
     let mut app = app_with_a_watched_folder(card.clone(), shoot.destination());
 
     app.click("start-ingest");
-    wait_for_the_row(&mut app, "1 ingested");
+    wait_for_the_row(&mut app, "1 ingested", None);
     arrive(&card, "a2.NEF", 2);
-    wait_for_the_row(&mut app, "2 ingested");
+    wait_for_the_row(&mut app, "2 ingested", None);
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
     assert!(app.shows_text("2 ingested") && !app.state().ingest_settings_are_locked());
     std::fs::write(card.join("DCIM/100NCZ_6/a3.NEF"), [0; 64]).unwrap();
-    wait_for_the_row(&mut app, "2 ingested · 1 incomplete");
+    wait_for_the_row(&mut app, "2 ingested", Some("1 incomplete"));
     let watched = app.state().ingest.watched[0].card.id();
     app.click(&format!("card{}-details", watched.0));
     assert!(shown_details(&app).is_some_and(|details| details.ends_with("a3.NEF")));
@@ -69,14 +71,14 @@ fn photos_stay_in_the_grid_when_a_watched_folder_comes_back() {
         state.settings.ingest.folder_template = "{date}".into();
     });
     app.click("start-ingest");
-    wait_for_the_row(&mut app, "1 ingested");
+    wait_for_the_row(&mut app, "1 ingested", None);
 
     let unplugged = card.with_file_name("unplugged");
     std::fs::rename(&card, &unplugged).unwrap();
-    wait_for_the_row(&mut app, "waiting · 1 ingested");
+    wait_for_the_row(&mut app, "waiting · 1 ingested", None);
     arrive(&unplugged, "a2.NEF", 2);
     std::fs::rename(&unplugged, &card).unwrap();
-    wait_for_the_row(&mut app, "2 ingested");
+    wait_for_the_row(&mut app, "2 ingested", None);
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
 }

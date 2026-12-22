@@ -5,7 +5,8 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 
 use photorig_core::{Action, CardId, ColorLabel, FileCounts, Rating};
 use photorig_ingest::{
-    Card, CardSurvey, ShotKind, Standing, SurveyedFile, SurveyedShot, survey_card,
+    Card, CardSurvey, FileBatch, ShotKind, Standing, SurveyedFile, SurveyedShot, WatchPace,
+    survey_card, watch_folder,
 };
 use photorig_meta::{
     CodeReplacementSet, Crop, FieldMode, FieldName, MetadataTemplate, TemplateEntry, TemplateLabel,
@@ -16,7 +17,9 @@ use photorig_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
 use rune::{InputCause, TextEdit, Tx};
 
 use crate::info_rows::InfoRow;
-use crate::ingest::{CardOrigin, CardRun, FailedFile, Media};
+use crate::ingest::{
+    CardOrigin, CardRun, FailedFile, IngestOrder, Media, WatchProgress, WatchedFolder,
+};
 use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
 };
@@ -79,6 +82,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("ingest", show_ingest_sheet),
     ("ingesting", show_ingest_under_way),
     ("ingest-failures", show_ingest_failures),
+    ("watch-sheet", show_ingest_sheet_while_watching),
+    ("watching", show_watched_folder_idle),
+    ("watching-copying", show_watched_folder_copying),
     ("memo", show_voice_memo),
     ("quit", show_quit_question),
     ("batch-progress", show_batch_progress),
@@ -851,6 +857,58 @@ fn show_ingest_failures(state: &mut State) {
     state
         .notices
         .show_problem_details(ProblemSource::IngestSummary);
+}
+
+fn show_ingest_sheet_while_watching(state: &mut State) {
+    let watched = watch_scene_folder(state);
+    state.ingest.watched[watched].progress.end_batch();
+    show_ingest_sheet(state);
+}
+
+fn show_watched_folder_idle(state: &mut State) {
+    mark_the_first_photos(state);
+    let watched = watch_scene_folder(state);
+    let progress = &mut state.ingest.watched[watched].progress;
+    progress.end_batch();
+    progress.incomplete = vec!["_DSC8402.NEF".into()];
+}
+
+fn show_watched_folder_copying(state: &mut State) {
+    mark_the_first_photos(state);
+    show_photos_still_copying(state, 17..60);
+    let watched = watch_scene_folder(state);
+    let progress = &mut state.ingest.watched[watched].progress;
+    progress.end_batch();
+    progress.batch_to_start(CardId(4), "FTP inbox", FileBatch::default());
+    if let Some(run) = &mut progress.run {
+        run.record_progress(3, 8, 75_000_000, 200_000_000, copied(3));
+        run.started -= Duration::from_secs(2);
+    }
+}
+
+fn watch_scene_folder(state: &mut State) -> usize {
+    let destination = "/home/alex/Pictures/2026-12-01 Match day".into();
+    state.settings.ingest.destination.get_or_insert(destination);
+    let card = Card::open(&scene_card_folder("FTP inbox")).unwrap();
+    state
+        .ingest
+        .available
+        .add(card.clone(), Media::Folder, CardOrigin::AddedFolder);
+    state.ingest.available.toggle_watch(card.id());
+    let mut progress = WatchProgress::default();
+    progress.batch_to_start(card.id(), card.label(), FileBatch::default());
+    if let Some(run) = &mut progress.run {
+        run.record_progress(42, 42, 1, 1, copied(42));
+    }
+    let serial = state.ingest.next_watch_serial();
+    state.ingest.watched.push(WatchedFolder {
+        order: IngestOrder::from_settings(&state.settings).unwrap(),
+        serial,
+        watcher: watch_folder(&card, WatchPace::default(), |_| {}).unwrap(),
+        card,
+        progress,
+    });
+    state.ingest.watched.len() - 1
 }
 
 fn give_voice_memos(state: &mut State, indices: &[usize]) {

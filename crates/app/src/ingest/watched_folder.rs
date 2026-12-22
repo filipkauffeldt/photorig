@@ -63,29 +63,30 @@ impl WatchProgress {
         self.end_batch()
     }
 
-    pub(crate) fn status_text(&self) -> String {
+    pub(crate) fn ingested_text(&self) -> String {
+        let ingested = self.ingested + self.run.as_ref().map_or(0, CardRun::copied);
+        let ingested = format!("{} ingested", grouped_thousands(ingested as usize));
+        match self.is_waiting {
+            true => format!("waiting · {ingested}"),
+            false => ingested,
+        }
+    }
+
+    pub(crate) fn problem_text(&self) -> Option<String> {
         let (without_metadata, failed): (Vec<_>, Vec<_>) = self
             .all_failures()
             .partition(|failure| failure.copied_anyway);
-        let ingested = self.ingested + self.run.as_ref().map_or(0, CardRun::copied);
-        let counted = |number: usize, what: &str| {
-            (number > 0).then(|| format!("{} {what}", grouped_thousands(number)))
-        };
-        [
-            self.is_waiting.then(|| "waiting".to_owned()),
-            Some(format!("{} ingested", grouped_thousands(ingested as usize))),
-            counted(failed.len(), "failed"),
-            counted(without_metadata.len(), "without metadata"),
-            counted(self.incomplete.len(), "incomplete"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
-    }
-
-    pub(crate) fn has_problem_details(&self) -> bool {
-        !self.incomplete.is_empty() || self.all_failures().next().is_some()
+        let counts = [
+            (failed.len(), "failed"),
+            (without_metadata.len(), "without metadata"),
+            (self.incomplete.len(), "incomplete"),
+        ];
+        let problems: Vec<String> = counts
+            .into_iter()
+            .filter(|(number, _)| *number > 0)
+            .map(|(number, what)| format!("{} {what}", grouped_thousands(number)))
+            .collect();
+        (!problems.is_empty()).then(|| problems.join(" · "))
     }
 
     pub(crate) fn problem_details(&self) -> Option<String> {
@@ -165,9 +166,9 @@ mod tests {
 
         assert!(start(&mut progress, batch_holding(folder.path(), "a1.jpg")).is_none());
         let waiting = progress.end_batch().expect("the batch that waited");
-        assert_eq!(progress.status_text(), "0 ingested · 1 failed");
+        assert_eq!(progress.problem_text().as_deref(), Some("1 failed"));
 
         start(&mut progress, waiting);
-        assert_eq!(progress.status_text(), "0 ingested");
+        assert_eq!(progress.problem_text(), None);
     }
 }

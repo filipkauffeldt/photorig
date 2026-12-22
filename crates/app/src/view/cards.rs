@@ -75,11 +75,14 @@ fn watched_row(position: usize, folder: &WatchedFolder) -> El {
     let copying = batch
         .as_ref()
         .map(|batch| progress_line(batch.done as f32 / batch.total.max(1) as f32));
-    let details = folder
-        .progress
-        .has_problem_details()
-        .then(|| details_button(ProblemSource::Card(id)));
     let time_left = batch.map(|batch| dim_mono(batch.time_left));
+    let ingested = row()
+        .w_full()
+        .gap(space::M)
+        .center_y()
+        .child(dim_mono(folder.progress.ingested_text()))
+        .child(spacer())
+        .children(time_left);
     col()
         .key(format!("watched{position}"))
         .w_full()
@@ -88,22 +91,26 @@ fn watched_row(position: usize, folder: &WatchedFolder) -> El {
         .gap(space::S)
         .child(title)
         .children(copying)
-        .child(
-            row()
-                .w_full()
-                .gap(space::S)
-                .center_y()
-                .child(
-                    text(folder.progress.status_text())
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap()
-                        .font(type_::MONO)
-                        .color(colors().dim),
-                )
-                .children(time_left)
-                .children(details),
-        )
+        .child(ingested)
+        .children(watched_problems(folder))
+}
+
+fn watched_problems(folder: &WatchedFolder) -> Option<El> {
+    let problem = text(folder.progress.problem_text()?)
+        .grow(1.0)
+        .min_w(0.0)
+        .wrap()
+        .font(type_::SMALL)
+        .color(colors().text);
+    let details = details_button(ProblemSource::Card(folder.card.id()));
+    Some(
+        row()
+            .w_full()
+            .gap(space::S)
+            .center_y()
+            .child(problem)
+            .child(details),
+    )
 }
 
 fn summary_line(ingest: &IngestState) -> El {
