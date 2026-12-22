@@ -1,6 +1,7 @@
 use photorig_ingest::WatchPace;
 
 use super::*;
+use crate::headless_tests::code_viewer::load_code_files;
 
 const UNHURRIED_ENOUGH_FOR_A_TEST: WatchPace = WatchPace {
     poll_every: Duration::from_millis(5),
@@ -63,6 +64,31 @@ fn a_watched_folder_ingests_what_arrives_until_it_is_stopped() {
     app.press(Key::Escape);
     app.click("stop-watching0");
     assert!(app.state().ingest.watched.is_empty() && !app.shows_text("1 incomplete"));
+}
+
+#[test]
+fn a_watched_folder_names_by_hot_codes_and_a_video_takes_their_default() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[]);
+    let folder = card.join("DCIM/100NCZ_6");
+    std::fs::write(folder.join("a1.NEF"), nef_from_camera("6012345")).unwrap();
+    let codes = "//==\t{serial}\n//##\tdesk\n//??\tloose\n6012345\tsport";
+    let mut app = app_with_a_watched_folder(card, shoot.destination());
+    let _codes = load_code_files(&mut app, &[("codes.txt", codes)]);
+    app.runtime.update(|state, _| {
+        state.settings.ingest.folder_template = "[desk]".into();
+        state.settings.ingest.rename = true;
+        state.settings.ingest.file_name_template = "[desk]_{filename:0,2}".into();
+    });
+
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "1 ingested", None);
+    let clip = [&movie_of(75)[..], &16u32.to_be_bytes(), b"mdat", &[1; 8]].concat();
+    std::fs::write(folder.join("a2.MOV"), clip).unwrap();
+    wait_for_the_row(&mut app, "2 ingested", None);
+
+    assert!(shoot.destination().join("sport/sport_a1.NEF").is_file());
+    assert!(shoot.destination().join("loose/loose_a2.MOV").is_file());
 }
 
 #[test]
