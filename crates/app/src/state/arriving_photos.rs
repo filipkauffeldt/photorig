@@ -86,11 +86,7 @@ impl State {
             .path
             .parent()
             .is_some_and(|folder| folder != destination);
-        let is_at_the_top = self.browsing.grid().scroll_offset() <= 0.0;
-        self.browsing.cursor_follows_arrivals()
-            && is_at_the_top
-            && shows_destination
-            && received_below_it
+        self.browsing.awaits_arrivals_at_the_top() && shows_destination && received_below_it
     }
 
     fn follow_into_the_receiving_folder(

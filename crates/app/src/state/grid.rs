@@ -9,6 +9,7 @@ use crate::theme::size;
 
 pub(super) const RETAINED_VIEWPORTS: usize = 3;
 const FIT_TOLERANCE: f32 = 0.01;
+const SAME_SCROLL_OFFSET_SLACK: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GridLayout {
@@ -303,7 +304,9 @@ fn scroll_grid_to(browsing: &mut Browsing, lines: &GridLines, offset: f32, trans
 
 fn place_to_keep(browsing: &Browsing, lines: &GridLines, frame_height: f32) -> Option<PlaceInGrid> {
     let offset = browsing.grid().scroll_offset();
-    let index = match cursor_is_in_view(browsing, lines, frame_height)
+    let chose_the_cursor = !browsing.cursor_follows_the_first_photo();
+    let index = match chose_the_cursor
+        && cursor_is_in_view(browsing, lines, frame_height)
         && browsing.order().contains(browsing.cursor())
     {
         true => browsing.cursor(),
@@ -325,8 +328,17 @@ fn keep_position_at(
 ) {
     let line = lines.line_of_position(position);
     let offset = lines.top_of_line(line) - screen_y;
+    let photo = browsing.order().grid().get(position).copied();
+    // Rune stops a wheel's glide for any scroll asked for, even one to where the grid already is.
+    if (offset - browsing.grid().scroll_offset()).abs() < SAME_SCROLL_OFFSET_SLACK {
+        // Left to itself, Rune follows the row above, which may just have been reordered.
+        if let Some(index) = photo {
+            transaction.keep_on_screen(cell_key(index));
+        }
+        return;
+    }
     scroll_grid_to(browsing, lines, offset, transaction);
-    if let Some(&index) = browsing.order().grid().get(position)
+    if let Some(index) = photo
         && !browsing.order().sections().is_empty()
     {
         transaction.scroll_key_to(cell_key(index), screen_y);
