@@ -1,7 +1,7 @@
 use std::path::{Component, Path};
 
 use super::IngestOrder;
-use super::metadata_writer::hot_code_in_a_name;
+use super::name_codes::hot_code_in_a_name;
 use crate::state::State;
 
 pub(crate) fn first_file_landing_line(state: &State) -> Option<String> {

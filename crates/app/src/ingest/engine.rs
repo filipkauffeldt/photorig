@@ -10,9 +10,8 @@ use photorig_ingest::{
 use photorig_meta::{CodeReplacementSet, MetadataTemplate};
 
 use super::inbox::{IngestMessage, Post};
-use super::metadata_writer::{
-    apply_template_to_file, hot_code_in_a_name, write_in_camera_rating_to_file,
-};
+use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_file};
+use super::name_codes::hot_code_in_a_name;
 use super::order::{IngestOrder, OrderError, load_codes};
 use crate::error::{AppError, describe};
 use crate::problem::Problem;
