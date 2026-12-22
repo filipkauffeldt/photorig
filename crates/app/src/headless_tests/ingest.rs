@@ -776,6 +776,24 @@ fn the_file_count_shows_how_many_files_the_filters_keep() {
 }
 
 #[test]
+fn turning_rated_only_on_counts_the_rated_photos_and_is_remembered() {
+    let shoot = Shoot::new();
+    let folder =
+        shoot.card_rated_in_camera("A", &[("a1.NEF", 1, 3), ("a2.NEF", 2, 0), ("a3.NEF", 3, 5)]);
+    let mut app = synthetic(5);
+    app.command_key('g');
+    add_folder_as_card(&mut app, folder);
+    wait_for_file_count(&mut app, 3, 3);
+
+    app.click("rated-only");
+
+    wait_for_file_count(&mut app, 2, 3);
+    app.settle();
+    assert!(app.shows_text("2 of 3"));
+    assert!(app.saved_settings().contains("rated_only = true"));
+}
+
+#[test]
 fn a_destination_on_the_card_is_refused_before_anything_changes() {
     let shoot = Shoot::new();
     let card = shoot.card("A", &[("a1.NEF", 1)]);

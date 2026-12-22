@@ -19,6 +19,10 @@ const CANON_METADATA_UUID: [u8; 16] = [
 const CANON_PREVIEW_UUID: [u8; 16] = [
     0xEA, 0xF4, 0x2B, 0x5E, 0x1C, 0x98, 0x4B, 0x88, 0xB9, 0xFB, 0xB7, 0xDC, 0x40, 0x6E, 0x4D, 0x16,
 ];
+// https://exiftool.org/TagNames/Canon.html#uuid: the XMP box is a top-level one with Adobe's XMP UUID.
+const XMP_UUID: [u8; 16] = [
+    0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC,
+];
 const PREVIEW_UUID_HEADER_LENGTH: u64 = 8;
 const CAMERA_TIFF_BOX: &str = "CMT1";
 const EXIF_TIFF_BOX: &str = "CMT2";
@@ -66,6 +70,11 @@ pub(super) fn read_canon_cr3(source: &mut impl Source) -> Result<RawInfo> {
     let directories = read_metadata_directories(source, &canon_boxes)?;
     let previews = read_embedded_jpegs(source, &canon_boxes)?;
     describe(source, &directories, previews)
+}
+
+pub(super) fn locate_xmp_box(source: &mut impl Source) -> Result<Option<Range<u64>>> {
+    let top_level = read_children(source, 0..source.byte_length())?;
+    Ok(find_uuid(source, &top_level, XMP_UUID)?.map(|xmp_box| xmp_box.body))
 }
 
 fn locate_canon_boxes(source: &mut impl Source) -> Result<CanonBoxes> {

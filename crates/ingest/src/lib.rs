@@ -19,6 +19,7 @@ mod name_probe;
 mod naming;
 mod no_replace_rename;
 mod presence;
+mod rating;
 mod read_back;
 mod session;
 mod source;

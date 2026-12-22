@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use photorig_core::{CardId, ImageRecord, IngestEvent};
 use photorig_ingest::{
     Card, CardOutcome, CardSummary, IngestError, IngestPlan, IngestSession, Layout,
-    MAX_CONCURRENT_CARDS, MetadataOutput,
+    MAX_CONCURRENT_CARDS, MetadataOutput, survey_card,
 };
 use tempfile::TempDir;
 
@@ -1175,4 +1175,111 @@ fn two_sessions_into_one_destination_never_lose_a_shot() {
         assert_eq!(destination, files_below(&root.path().join("backup")));
         assert!(destination.keys().all(|name| !name.ends_with(".part")));
     }
+}
+
+fn jpeg_stating(stars: Option<u8>) -> Vec<u8> {
+    let Some(stars) = stars else {
+        return vec![0xFF, 0xD8, 0xFF, 0xD9];
+    };
+    let payload = format!("http://ns.adobe.com/xap/1.0/\0<xmp:Rating>{stars}</xmp:Rating>");
+    let segment_length = u16::try_from(payload.len() + 2).unwrap().to_be_bytes();
+    [
+        &[0xFF, 0xD8, 0xFF, 0xE1],
+        &segment_length[..],
+        payload.as_bytes(),
+        &[0xFF, 0xD9],
+    ]
+    .concat()
+}
+
+// A TIFF header and one IFD whose only entry is the XMP packet, tag 0x02BC.
+fn raw_stating(stars: u8) -> Vec<u8> {
+    const PACKET_POSITION: u32 = 26;
+    let packet = format!("<xmp:Rating>{stars}</xmp:Rating>");
+    [
+        &b"II*\0\x08\0\0\0\x01\0\xBC\x02\x01\0"[..],
+        &(packet.len() as u32).to_le_bytes(),
+        &PACKET_POSITION.to_le_bytes(),
+        &[0; 4],
+        packet.as_bytes(),
+    ]
+    .concat()
+}
+
+#[test]
+fn rated_only_copies_the_shots_the_survey_counted_and_never_one_it_cannot_tell() {
+    let card_root = TempDir::new().unwrap();
+    let card = card_root.path().join("card");
+    for (name, content) in [
+        ("DSC_0000.NEF", raw_stating(0)),
+        ("DSC_0001.NEF", raw_stating(3)),
+        ("DSC_0001.JPG", jpeg_stating(None)),
+        ("DSC_0001.WAV", b"memo".to_vec()),
+        ("DSC_0001.XMP", b"sidecar".to_vec()),
+        ("DSC_0002.NEF", raw_stating(0)),
+        ("DSC_0002.JPG", jpeg_stating(Some(0))),
+        ("DSC_0003.NEF", raw_stating(0)),
+        ("DSC_0003.JPG", jpeg_stating(Some(5))),
+        ("DSC_0004.NEF", raw_stating(0)),
+        ("DSC_0004.JPG", jpeg_stating(None)),
+        ("DSC_0005.NEF", b"damaged".to_vec()),
+        ("DSC_0006.JPG", jpeg_stating(None)),
+        ("DSC_0007.HEIC", b"a format not read".to_vec()),
+        ("DSC_0008.MOV", b"clip".to_vec()),
+        ("DSC_0009.JPG", jpeg_stating(Some(4))),
+    ] {
+        write_file(&card.join("DCIM/100").join(name), &content);
+    }
+    let filters = photorig_ingest::IngestFilters {
+        rated_only: true,
+        ..photorig_ingest::IngestFilters::default()
+    };
+    let without_ratings = survey_card(
+        &open(&card),
+        None,
+        &photorig_ingest::IngestFilters::default(),
+    )
+    .unwrap();
+    assert!(!without_ratings.covers(&filters));
+    let survey = survey_card(&open(&card), None, &filters).unwrap();
+    let run_root = TempDir::new().unwrap();
+    let plan = IngestPlan {
+        filters,
+        ..IngestPlan::new(
+            run_root.path().join("destination"),
+            run_root.path().join("ledger.sqlite"),
+        )
+    };
+    let first_landing = survey
+        .first_file(&filters)
+        .unwrap()
+        .destination_in(&plan.layout, &plan.destination);
+
+    let run = ingest(plan, vec![open(&card)]);
+
+    let destination = files_below(&run_root.path().join("destination"));
+    assert_eq!(
+        destination.keys().collect::<Vec<_>>(),
+        [
+            "DSC_0001.JPG",
+            "DSC_0001.NEF",
+            "DSC_0001.WAV",
+            "DSC_0001.XMP",
+            "DSC_0003.JPG",
+            "DSC_0003.NEF",
+            "DSC_0005.NEF",
+            "DSC_0006.JPG",
+            "DSC_0007.HEIC",
+            "DSC_0009.JPG",
+        ]
+    );
+    assert!(first_landing.ends_with("DSC_0001.NEF"));
+    let selection = survey.selection(&filters);
+    assert_eq!(selection.count.kept, run.totals().0);
+    assert_eq!(selection.count.total, 16);
+    let rated_jpeg = run
+        .records()
+        .into_iter()
+        .find(|record| record.path.ends_with("DSC_0009.JPG"));
+    assert_eq!(rated_jpeg.map(|record| record.rating.0), Some(4));
 }

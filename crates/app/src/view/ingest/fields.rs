@@ -57,6 +57,7 @@ pub(crate) fn ingest_fields(state: &State) -> El {
         .child(field_row("Rename", rename_row(state, locked)))
         .child(field_row("Types", file_types_choice(state)))
         .child(field_row("Lock", locks_choice(state)))
+        .child(field_row("Rated only", rated_only_switch(state, locked)))
         .child(field_row("Skip ingested", skip_row(state, locked)))
         .child(field_row("Template", template_choice(state, locked)))
         .child(field_row("Verify", verify_switch(state, locked)))
@@ -292,6 +293,17 @@ fn locks_choice(state: &State) -> El {
     segment_stops(control, "ingest-locks", labels.len(), pick)
         .build(theme::segmented_kit())
         .key("ingest-locks")
+}
+
+fn rated_only_switch(state: &State, locked: bool) -> El {
+    let switch = Switch::new(state.settings.ingest.rated_only)
+        .label("Rated only")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_ingest_rated_only();
+    };
+    lockable_switch("rated-only", switch, toggle, locked)
 }
 
 fn skip_row(state: &State, locked: bool) -> El {

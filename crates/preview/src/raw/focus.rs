@@ -37,9 +37,13 @@ pub(super) fn read_focus_points(
         Some(VendorNote::Nikon(note)) => nikon::read_focus_points(source, Some(note), picture_size),
         Some(VendorNote::Canon(note)) => canon::read_focus_points(source, note, camera_model),
         Some(VendorNote::Sony(note)) => sony::read_focus_points(source, note),
-        Some(VendorNote::Olympus(_) | VendorNote::Pentax(_) | VendorNote::Panasonic(_)) | None => {
-            Ok(FocusPoints::default())
-        }
+        Some(
+            VendorNote::Olympus(_)
+            | VendorNote::Pentax(_)
+            | VendorNote::Panasonic(_)
+            | VendorNote::Fujifilm(_),
+        )
+        | None => Ok(FocusPoints::default()),
     }
 }
 

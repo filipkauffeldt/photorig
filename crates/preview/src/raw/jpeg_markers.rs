@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::tiff::{Source, Tiff, TiffHeader};
 use crate::{Error, Result};
 
@@ -8,6 +10,8 @@ const START_OF_SCAN: u8 = 0xDA;
 const APP1: u8 = 0xE1;
 const APP2: u8 = 0xE2;
 const EXIF_SIGNATURE: &[u8; 6] = b"Exif\0\0";
+// Adobe XMP Specification Part 3 §1.1.3: the XMP APP1 segment starts with this identifier.
+const XMP_SIGNATURE: &[u8; 29] = b"http://ns.adobe.com/xap/1.0/\0";
 // CIPA DC-007 §5.2.1: the MP Extensions APP2 segment starts with this identifier, then a TIFF header.
 const MPF_SIGNATURE: &[u8; 4] = b"MPF\0";
 // ITU-T T.81 Annex B: a segment length counts itself; SOF0–2 carry precision, height, width.
@@ -46,12 +50,29 @@ pub(super) fn read_jpeg_frame_size(
     read_frame_header_size(source, &frame)
 }
 
+pub(super) fn starts_a_jpeg(source: &mut impl Source) -> Result<bool> {
+    let mut first_bytes = [0; START_OF_IMAGE.len()];
+    if !source.contains(0, first_bytes.len() as u64) {
+        return Ok(false);
+    }
+    source.read_at(0, &mut first_bytes)?;
+    Ok(first_bytes == START_OF_IMAGE)
+}
+
 pub(super) fn open_exif_in_jpeg(
     source: &mut impl Source,
     jpeg_start: u64,
     byte_length: u64,
 ) -> Result<Option<TiffHeader>> {
     open_tiff_after_signature(source, jpeg_start, byte_length, APP1, EXIF_SIGNATURE)
+}
+
+pub(super) fn find_xmp_in_jpeg(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+) -> Result<Option<Range<u64>>> {
+    find_after_signature(source, jpeg_start, byte_length, APP1, XMP_SIGNATURE)
 }
 
 pub(super) fn open_mpf_in_jpeg(
@@ -69,14 +90,27 @@ fn open_tiff_after_signature<const SIGNATURE_BYTES: usize>(
     app_marker: u8,
     signature: &[u8; SIGNATURE_BYTES],
 ) -> Result<Option<TiffHeader>> {
+    match find_after_signature(source, jpeg_start, byte_length, app_marker, signature)? {
+        Some(payload) => Tiff::open(source, payload.start).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn find_after_signature<const SIGNATURE_BYTES: usize>(
+    source: &mut impl Source,
+    jpeg_start: u64,
+    byte_length: u64,
+    app_marker: u8,
+    signature: &[u8; SIGNATURE_BYTES],
+) -> Result<Option<Range<u64>>> {
     let mut search_start = first_segment_after_start_of_image(source, jpeg_start)?;
     let jpeg_end = jpeg_start + byte_length;
     while let Some(segment) = find_segment(source, search_start, jpeg_end, |marker| {
         marker == app_marker
     })? {
         if starts_with_signature(source, &segment, signature)? {
-            let tiff_start = segment.payload_start() + SIGNATURE_BYTES as u64;
-            return Tiff::open(source, tiff_start).map(Some);
+            let payload_start = segment.payload_start() + SIGNATURE_BYTES as u64;
+            return Ok(Some(payload_start..segment.end()));
         }
         search_start = segment.end();
     }

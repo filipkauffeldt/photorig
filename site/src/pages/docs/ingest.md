@@ -20,6 +20,7 @@ Default ingest settings are remembered between sessions and can also be edited i
 | Rename | Enable to rename files on ingest instead of keeping camera filenames. |
 | Types | Copy **RAW**, **JPEG**, or **All** image files. |
 | Lock | Filter by camera-protected status: **Locked**, **Unlocked**, or **All**. |
+| Rated only | Copy only photos rated 1 to 5 stars in the camera, along with their paired files. Videos are left out. If PhotoRig can't tell whether a photo is rated, it is copied. Off by default. |
 | Skip ingested | Enables incremental ingest so files copied in earlier sessions are skipped when you re-insert a card. See [Incremental ingest](#incremental-ingest). |
 | Copy missing files | Copies an ingested file again when it is no longer where it was put in the destination. On by default; unavailable when **Skip ingested** is off. |
 | Template | Optional [IPTC metadata template](/docs/templates-and-codes) applied automatically during ingest. |

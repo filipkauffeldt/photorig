@@ -116,8 +116,9 @@ impl IngestSession {
 
     pub fn add_cards(&mut self, cards: Vec<Card>) -> Vec<RejectedCard> {
         let mut rejected = Vec::new();
-        for (card, listing) in list_cards_in_parallel(cards) {
-            match listing.and_then(|shots| self.enlist_card(&card, shots)) {
+        let filters = &self.context.settings.filters;
+        for (card, listing) in list_cards_in_parallel(cards, filters) {
+            match listing.and_then(|kept| self.enlist_card(&card, kept)) {
                 Ok(pending_shots) => self.start_card_worker(card, pending_shots),
                 Err(reason) => rejected.push(RejectedCard { card, reason }),
             }
@@ -145,13 +146,12 @@ impl IngestSession {
     fn enlist_card(
         &mut self,
         card: &Card,
-        shots: Vec<Shot>,
+        kept_shots: Vec<Shot>,
     ) -> Result<Vec<PendingShot>, IngestError> {
         self.reject_running_card(card.id())?;
         reject_destination_on_card(&self.context.settings.roots, card)?;
         let filters = &self.context.settings.filters;
         crate::filters::reject_unreadable_locks(card.root(), filters)?;
-        let kept_shots = filters.keep_shots(shots);
         let shots_to_enlist: Vec<ShotToEnlist> = kept_shots
             .iter()
             .map(|shot| ShotToEnlist {
@@ -229,11 +229,19 @@ impl IngestSession {
     }
 }
 
-fn list_cards_in_parallel(cards: Vec<Card>) -> Vec<(Card, Result<Vec<Shot>, IngestError>)> {
+// Filtering may read every photo for its rating, so each card does it on its own thread.
+fn list_cards_in_parallel(
+    cards: Vec<Card>,
+    filters: &IngestFilters,
+) -> Vec<(Card, Result<Vec<Shot>, IngestError>)> {
     let listings: Vec<_> = thread::scope(|scope| {
         let listers: Vec<_> = cards
             .iter()
-            .map(|card| scope.spawn(|| list_shots_in_filename_order(card.root())))
+            .map(|card| {
+                scope.spawn(|| {
+                    list_shots_in_filename_order(card.root()).map(|shots| filters.keep_shots(shots))
+                })
+            })
             .collect();
         listers
             .into_iter()

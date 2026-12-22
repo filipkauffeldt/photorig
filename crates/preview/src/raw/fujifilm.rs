@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::pixel_size::plausible;
 use super::previews::{jpeg_preview_spanning, sort_smallest_first_without_duplicates};
 use super::{Preview, PreviewKind, RawInfo, read_exif_of_jpeg};
@@ -50,6 +52,11 @@ pub(super) fn read_fujifilm_raf(source: &mut impl Source) -> Result<RawInfo> {
         previews,
         ..exif
     })
+}
+
+pub(super) fn read_jpeg_range(source: &mut impl Source) -> Result<Range<u64>> {
+    let jpeg = read_header_range(source, JPEG_RANGE_POSITION)?;
+    Ok(jpeg.start..jpeg.start + jpeg.length)
 }
 
 fn read_header_range(source: &mut impl Source, position: u64) -> Result<FileRange> {

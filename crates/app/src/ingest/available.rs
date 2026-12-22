@@ -20,7 +20,11 @@ pub(crate) struct AvailableCard {
 
 impl AvailableCard {
     pub(crate) fn selection(&self, filters: &IngestFilters) -> Option<CopySelection> {
-        self.survey.as_ref().map(|survey| survey.selection(filters))
+        let survey = self
+            .survey
+            .as_ref()
+            .filter(|survey| survey.covers(filters))?;
+        Some(survey.selection(filters))
     }
 
     pub(crate) fn first_file(&self, filters: &IngestFilters) -> Option<&FirstFile> {

@@ -17,13 +17,22 @@ const OM_SYSTEM_NOTE_IFD_OFFSET: u64 = 16;
 const OLYMP_NOTE_IFD_OFFSET: u64 = 8;
 const PENTAX_AOC_NOTE_BYTE_ORDER_OFFSET: usize = 4;
 const PENTAX_AOC_NOTE_IFD_OFFSET: u64 = 6;
+// X-T1, X-T2 and X-T3 samples: little-endian, with offsets counted from the note's first byte.
+const FUJIFILM_NOTE_IFD_OFFSET: u64 = 12;
 // https://exiftool.org/TagNames/Sony.html: some bodies prefix the IFD with "SONY DSC ".
 const SONY_NOTE_IFD_OFFSET: u64 = 12;
 // Canon CR2 and ILCE ARW samples: the IFD has no header.
 const HEADERLESS_NOTE_IFD_OFFSET: u64 = 0;
 const HEADERLESS_NOTES: [(&str, Vendor); 2] = [("Canon", Vendor::Canon), ("SONY", Vendor::Sony)];
 
-const KNOWN_NOTES: [(&[u8], Vendor, Offsets); 8] = [
+const KNOWN_NOTES: [(&[u8], Vendor, Offsets); 9] = [
+    (
+        b"FUJIFILM",
+        Vendor::Fujifilm,
+        Offsets::LittleEndianFromNoteStart {
+            ifd_position: FUJIFILM_NOTE_IFD_OFFSET,
+        },
+    ),
     (
         b"SONY DSC \0\0\0",
         Vendor::Sony,
@@ -83,6 +92,7 @@ pub(super) enum VendorNote {
     Panasonic(MakerNote),
     Canon(MakerNote),
     Sony(MakerNote),
+    Fujifilm(MakerNote),
 }
 
 impl VendorNote {
@@ -93,7 +103,8 @@ impl VendorNote {
             | Self::Pentax(_)
             | Self::Panasonic(_)
             | Self::Canon(_)
-            | Self::Sony(_) => None,
+            | Self::Sony(_)
+            | Self::Fujifilm(_) => None,
         }
     }
 }
@@ -106,6 +117,7 @@ enum Vendor {
     Panasonic,
     Canon,
     Sony,
+    Fujifilm,
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +127,9 @@ enum Offsets {
     },
     FromNoteStart {
         byte_order_position: usize,
+        ifd_position: u64,
+    },
+    LittleEndianFromNoteStart {
         ifd_position: u64,
     },
     FromOuterTiff {
@@ -185,6 +200,7 @@ fn parse_vendor_note(
         Vendor::Panasonic => VendorNote::Panasonic(note),
         Vendor::Canon => VendorNote::Canon(note),
         Vendor::Sony => VendorNote::Sony(note),
+        Vendor::Fujifilm => VendorNote::Fujifilm(note),
     }))
 }
 
@@ -252,6 +268,13 @@ fn place_note_ifd(
                 (tiff, ifd_position)
             }),
         ),
+        Offsets::LittleEndianFromNoteStart { ifd_position } => {
+            let tiff = Tiff {
+                base: note_start,
+                byte_order: ByteOrder::Little,
+            };
+            Ok(Some((tiff, ifd_position)))
+        }
         Offsets::FromOuterTiff {
             byte_order_position,
             ifd_position,

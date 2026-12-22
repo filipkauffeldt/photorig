@@ -32,7 +32,7 @@ fn jpeg_previews(info: &RawInfo) -> Vec<(u32, u32)> {
         .collect()
 }
 
-fn camera_tags(make: &'static str, model: &'static str) -> Vec<(u16, TagValue)> {
+pub(super) fn camera_tags(make: &'static str, model: &'static str) -> Vec<(u16, TagValue)> {
     vec![
         (MAKE, TagValue::Ascii(make)),
         (tag::MODEL, TagValue::Ascii(model)),
@@ -445,25 +445,6 @@ fn finds_the_pentax_preview_in_new_and_old_maker_notes() {
         assert_eq!(info.previews[0].kind, PreviewKind::MakerNotePreview);
         assert_eq!(info.camera.model.as_deref(), Some("PENTAX K-3"));
     }
-}
-
-fn rated_in_camera_by(make: &'static str) -> Option<Rating> {
-    let mut writer = TiffWriter::new(Little);
-    let mut main_tags = camera_tags(make, "Some Body");
-    main_tags.push((
-        tag::XMP_PACKET,
-        TagValue::Undefined(nikon_xmp_packet("element:3").into_bytes()),
-    ));
-    let main_ifd = writer.append_ifd(main_tags, 0);
-    RawInfo::from_bytes(&writer.finish(main_ifd))
-        .unwrap()
-        .in_camera_rating
-}
-
-#[test]
-fn reads_the_in_camera_rating_only_from_nikon_files() {
-    assert_eq!(rated_in_camera_by("NIKON CORPORATION"), Some(Rating(3)));
-    assert_eq!(rated_in_camera_by("SONY"), None);
 }
 
 #[test]

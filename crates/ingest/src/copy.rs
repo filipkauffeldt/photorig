@@ -1,9 +1,11 @@
 use std::borrow::Cow;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 use photorig_core::{FileTiming, ImageId, ImageRecord, Rating, SourceInfo};
+use photorig_preview::{CameraRating, read_camera_rating};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::capture::{CaptureFacts, read_capture_facts};
@@ -425,6 +427,13 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
     };
     if let Some(info) = &shot.facts.info {
         info.apply_to(&mut record);
+    }
+    // A JPEG's facts come from its Exif block alone, which leaves out its XMP.
+    if primary.kind == FileKind::Jpeg
+        && let Ok(CameraRating::Stars(rating)) =
+            read_camera_rating(&mut Cursor::new(&shot.bytes_per_file[0]))
+    {
+        record.rating = rating;
     }
     record
 }

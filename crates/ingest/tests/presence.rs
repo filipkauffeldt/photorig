@@ -68,7 +68,7 @@ impl Shoot {
 
     fn survey(&self, plan: &IngestPlan) -> CopySelection {
         let card = Card::open(&self.path("card")).unwrap();
-        survey_card(&card, Some(&history_of(plan)))
+        survey_card(&card, Some(&history_of(plan)), &plan.filters)
             .unwrap()
             .selection(&plan.filters)
     }
@@ -425,7 +425,7 @@ fn a_folder_that_cannot_be_read_fails_its_files_and_is_never_called_missing() {
         let plan = leaving_missing_files(shoot.plan_with_backup());
 
         let card = Card::open(&shoot.path("card")).unwrap();
-        let survey = survey_card(&card, Some(&history_of(&plan))).unwrap();
+        let survey = survey_card(&card, Some(&history_of(&plan)), &plan.filters).unwrap();
         let run = shoot.ingest(plan);
 
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();

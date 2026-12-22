@@ -6,6 +6,9 @@ const CANON_METADATA_UUID: [u8; 16] = [
 const CANON_PREVIEW_UUID: [u8; 16] = [
     0xEA, 0xF4, 0x2B, 0x5E, 0x1C, 0x98, 0x4B, 0x88, 0xB9, 0xFB, 0xB7, 0xDC, 0x40, 0x6E, 0x4D, 0x16,
 ];
+const XMP_UUID: [u8; 16] = [
+    0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC,
+];
 const THUMBNAIL_SIZE: (u32, u32) = (160, 120);
 const PREVIEW_SIZE: (u32, u32) = (480, 320);
 const TRACK_SIZE: (u32, u32) = (1200, 800);
@@ -70,7 +73,7 @@ fn maker_note_tiff() -> Vec<u8> {
     writer.finish(ifd)
 }
 
-struct SyntheticCr3 {
+pub(super) struct SyntheticCr3 {
     orientation: u16,
     with_camera_box: bool,
     with_exif_box: bool,
@@ -89,7 +92,7 @@ impl Default for SyntheticCr3 {
 }
 
 impl SyntheticCr3 {
-    fn build(&self) -> Vec<u8> {
+    pub(super) fn build(&self) -> Vec<u8> {
         let track_jpeg = solid_jpeg(TRACK_SIZE.0, TRACK_SIZE.1);
         let header_with_placeholder = self.header_boxes(0, track_jpeg.len());
         let track_offset = header_with_placeholder.len() as u64 + 8;
@@ -125,6 +128,10 @@ impl SyntheticCr3 {
         children.extend(thumbnail_box());
         uuid_box(CANON_METADATA_UUID, &children)
     }
+}
+
+pub(super) fn with_xmp_box(cr3: Vec<u8>, packet: &str) -> Vec<u8> {
+    [cr3, uuid_box(XMP_UUID, packet.as_bytes())].concat()
 }
 
 fn thumbnail_box() -> Vec<u8> {
@@ -352,11 +359,11 @@ fn reads_only_a_small_part_of_a_large_cr3() {
 
 #[test]
 fn never_panics_on_a_truncated_or_corrupted_cr3() {
-    let intact = SyntheticCr3 {
+    let cr3 = SyntheticCr3 {
         maker_note_box: Some(maker_note_tiff()),
         ..Default::default()
-    }
-    .build();
+    };
+    let intact = with_xmp_box(cr3.build(), "<xmp:Rating>3</xmp:Rating>");
     for truncated_length in (0..intact.len()).step_by(37) {
         parse_and_render_ignoring_errors(&intact[..truncated_length]);
     }

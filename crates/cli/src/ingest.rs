@@ -85,6 +85,11 @@ pub struct Args {
         help = "Which files to copy by the camera's protect flag"
     )]
     locks: LocksArgument,
+    #[arg(
+        long,
+        help = "Copy only photos rated in the camera, or whose rating cannot be told"
+    )]
+    rated_only: bool,
     #[arg(long, help = "Copy files again even when the ledger lists them")]
     reingest: bool,
     #[arg(
@@ -169,6 +174,7 @@ fn filters_of(arguments: &Args) -> IngestFilters {
             LocksArgument::Locked => LockFilter::LockedOnly,
             LocksArgument::Unlocked => LockFilter::UnlockedOnly,
         },
+        rated_only: arguments.rated_only,
         skip_ingested: !arguments.reingest,
         copy_missing: !arguments.skip_missing,
     }

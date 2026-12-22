@@ -6,6 +6,7 @@ use crate::first_file::FirstFile;
 use crate::ledger::{FIRST_SEQUENCE_NUMBER, Ledger, read_next_sequence_number};
 use crate::listing::{Shot, list_shots_in_filename_order};
 use crate::presence::{CopyCheck, DESTINATION, FileWork, ShotCheck, Standing};
+use crate::rating::passes_rated_only;
 use crate::session::{file_keys, resolved_path};
 use crate::{Card, IngestError};
 
@@ -26,6 +27,8 @@ pub struct SurveyedFile {
 pub struct SurveyedShot {
     pub kind: ShotKind,
     pub locked: bool,
+    /// `None` when the survey did not read ratings.
+    pub passes_rated_only: Option<bool>,
     pub files: Vec<SurveyedFile>,
     pub first_file: Option<FirstFile>,
 }
@@ -37,7 +40,11 @@ impl SurveyedShot {
     ) -> impl Iterator<Item = (u64, FileWork)> + 'a {
         self.files
             .iter()
-            .filter(|_| filters.keeps(self.kind, self.locked))
+            .filter(|_| {
+                filters.keeps(self.kind, self.locked, || {
+                    self.passes_rated_only.unwrap_or(true)
+                })
+            })
             .map(|file| (file.bytes, FileWork::of(file.standing, filters)))
     }
 
@@ -98,6 +105,15 @@ impl CardSurvey {
         }
     }
 
+    /// Whether the survey read all that these filters ask about.
+    pub fn covers(&self, filters: &IngestFilters) -> bool {
+        !filters.rated_only
+            || self
+                .shots
+                .iter()
+                .all(|shot| shot.passes_rated_only.is_some())
+    }
+
     pub fn selection(&self, filters: &IngestFilters) -> CopySelection {
         let of_the_card = CopySelection {
             count: CardFileCount {
@@ -130,10 +146,11 @@ impl CardSurvey {
 pub fn survey_card(
     card: &Card,
     history: Option<&IngestHistory>,
+    filters: &IngestFilters,
 ) -> Result<CardSurvey, IngestError> {
     let shots = list_shots_in_filename_order(card.root())?;
     let checks = check_what_is_already_there(card, &shots, history)?;
-    let mut surveyed = describe_shots(&shots, &checks);
+    let mut surveyed = describe_shots(&shots, &checks, filters.rated_only);
     let next_sequence_number = find_next_sequence_number(history)?;
     read_first_file_of_each_filterable_group(card, &shots, next_sequence_number, &mut surveyed);
     let check_failure = checks.iter().find_map(ShotCheck::failure);
@@ -184,13 +201,14 @@ fn find_next_sequence_number(history: Option<&IngestHistory>) -> Result<u32, Ing
     }
 }
 
-fn describe_shots(shots: &[Shot], checks: &[ShotCheck]) -> Vec<SurveyedShot> {
+fn describe_shots(shots: &[Shot], checks: &[ShotCheck], read_ratings: bool) -> Vec<SurveyedShot> {
     shots
         .iter()
         .zip(checks)
         .map(|(shot, check)| SurveyedShot {
             kind: ShotKind::of(shot),
             locked: shot_is_locked(shot),
+            passes_rated_only: read_ratings.then(|| passes_rated_only(shot)),
             files: shot
                 .files()
                 .zip(&check.files)
@@ -213,7 +231,12 @@ fn read_first_file_of_each_filterable_group(
     let mut groups_seen = HashSet::new();
     for (shot, described) in shots.iter().zip(surveyed) {
         let standings: Vec<Standing> = described.files.iter().map(|file| file.standing).collect();
-        if groups_seen.insert((described.kind, described.locked, standings)) {
+        if groups_seen.insert((
+            described.kind,
+            described.locked,
+            described.passes_rated_only,
+            standings,
+        )) {
             described.first_file = Some(FirstFile::read_from(
                 shot,
                 card.label(),
@@ -279,7 +302,7 @@ mod tests {
             ("DSC_0003.JPG", 40),
         ]);
 
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         let under = |file_types| kept_files_and_bytes(&survey, &of_types(file_types));
         assert_eq!(under(FileTypes::All), (4, 4240));
@@ -304,8 +327,9 @@ mod tests {
             ..history.clone()
         };
 
-        let survey = survey_card(&card, Some(&history)).unwrap();
-        let survey_elsewhere = survey_card(&card, Some(&elsewhere)).unwrap();
+        let survey = survey_card(&card, Some(&history), &IngestFilters::default()).unwrap();
+        let survey_elsewhere =
+            survey_card(&card, Some(&elsewhere), &IngestFilters::default()).unwrap();
 
         let skipping = IngestFilters::default();
         let copying_again = IngestFilters {
@@ -330,7 +354,7 @@ mod tests {
             backup: None,
         };
 
-        survey_card(&card, Some(&history)).unwrap();
+        survey_card(&card, Some(&history), &IngestFilters::default()).unwrap();
 
         assert!(!history.ledger_path.exists());
     }
@@ -338,7 +362,7 @@ mod tests {
     #[test]
     fn the_first_file_lands_in_the_destination_under_its_camera_name() {
         let (_root, card) = card_with(&[("DSC_0002.NEF", 1), ("DSC_0001.NEF", 1)]);
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         let landing = survey
             .first_file(&IngestFilters::default())
@@ -351,7 +375,7 @@ mod tests {
     #[test]
     fn the_first_file_follows_the_filters() {
         let (_root, card) = card_with(&[("DSC_0001.NEF", 1), ("DSC_0002.JPG", 1)]);
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         let landing = survey
             .first_file(&of_types(FileTypes::Jpeg))
@@ -364,7 +388,7 @@ mod tests {
     #[test]
     fn the_folder_template_puts_the_first_file_in_a_subfolder() {
         let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
         let layout = Layout::keeping_camera_names("{card}").unwrap();
 
         let landing = survey
@@ -392,7 +416,7 @@ mod tests {
     #[test]
     fn the_first_file_starts_the_sequence_at_one_without_any_earlier_ingest() {
         let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         let landing = landing_of_first_file(&survey, &numbered_layout(), Path::new("/photos"));
 
@@ -412,7 +436,7 @@ mod tests {
         ingest(&earlier_card, &history);
         drop(earlier_root);
 
-        let survey = survey_card(&card, Some(&history)).unwrap();
+        let survey = survey_card(&card, Some(&history), &IngestFilters::default()).unwrap();
 
         let landing = landing_of_first_file(&survey, &numbered_layout(), &history.destination);
         assert_eq!(landing, history.destination.join("0003_DSC_0003.NEF"));
@@ -424,7 +448,7 @@ mod tests {
         let destination = tempfile::tempdir().unwrap();
         std::fs::write(destination.path().join("DSC_0001.NEF"), b"another shoot").unwrap();
         std::fs::write(destination.path().join("DSC_0001_1.JPG"), b"another shoot").unwrap();
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         let landing = landing_of_first_file(&survey, &Layout::default(), destination.path());
 
@@ -436,7 +460,7 @@ mod tests {
         let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
         let destination = tempfile::tempdir().unwrap();
         std::fs::write(destination.path().join("0001_DSC_0001.NEF"), b"another").unwrap();
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         let landing = landing_of_first_file(&survey, &numbered_layout(), destination.path());
 
@@ -447,7 +471,7 @@ mod tests {
     fn the_prediction_creates_nothing_in_the_destination() {
         let (_root, card) = card_with(&[("DSC_0001.NEF", 1)]);
         let destination = tempfile::tempdir().unwrap();
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         landing_of_first_file(&survey, &Layout::default(), destination.path());
 
@@ -458,7 +482,7 @@ mod tests {
     fn a_card_without_files_has_nothing_to_copy() {
         let (_root, card) = card_with(&[]);
 
-        let survey = survey_card(&card, None).unwrap();
+        let survey = survey_card(&card, None, &IngestFilters::default()).unwrap();
 
         assert!(survey.first_file(&IngestFilters::default()).is_none());
         assert_eq!(
