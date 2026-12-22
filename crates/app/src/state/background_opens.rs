@@ -124,7 +124,12 @@ impl State {
     }
 
     // Forgetting what was read of any photo drops every open on its way.
-    pub(super) fn restart_the_batch_waiting_for_opens(&mut self, transaction: &mut Tx) {
+    pub(super) fn open_again_what_is_awaited(&mut self, transaction: &mut Tx) {
+        self.open_summarized_selection();
+        self.restart_the_batch_waiting_for_opens(transaction);
+    }
+
+    fn restart_the_batch_waiting_for_opens(&mut self, transaction: &mut Tx) {
         let Some(mut batch) = self.background_opens.batch.take() else {
             return;
         };

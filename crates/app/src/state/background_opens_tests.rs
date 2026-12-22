@@ -1,12 +1,15 @@
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use photorig_core::MetadataFields;
 use photorig_meta::{PhotoMetadata, write_photo_metadata};
 use rune::Tx;
 
 use super::State;
+use super::changed_while_away::ChangedPhoto;
 use super::reading_without_blocking_tests::state_over;
+use super::refresh::inspect;
+use crate::metadata::UnsavedChanges;
 use crate::shooting_info::tests::jpeg_with_exposure;
 
 const PHOTO_COUNT: usize = 12;
@@ -131,4 +134,30 @@ fn closing_the_inspector_stops_reading_the_selection() {
     state.apply_metadata_events(&mut Tx::default());
 
     assert!(!is_open(&state, 9));
+}
+
+#[test]
+fn a_selected_photo_changed_from_outside_is_opened_again() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_over(folder.path(), false);
+    state.select_several(every_photo());
+    wait_until_every_photo_is_open(&mut state);
+    write_caption(&folder.path().join("p07.jpg"), "Rewritten");
+    let changed = ChangedPhoto {
+        index: 7,
+        marks_shown_when_checked: state.photos.marks_shown_of(7).unwrap(),
+        rescanned: inspect(
+            state.loader.items()[7].clone(),
+            None,
+            SystemTime::UNIX_EPOCH,
+            &UnsavedChanges::default(),
+        ),
+    };
+
+    state.show_changed_photos(vec![changed], &mut Tx::default());
+
+    wait_until_every_photo_is_open(&mut state);
+    let photo = state.photos.records()[7].id;
+    let caption = state.metadata.fields(photo).unwrap().description.as_deref();
+    assert_eq!(caption, Some("Rewritten"));
 }

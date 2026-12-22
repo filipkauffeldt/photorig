@@ -121,7 +121,6 @@ impl State {
         // Leaving a folder while its photos were read kept what they showed then.
         self.forget_readings_of_folders_holding(paths.iter().map(PathBuf::as_path));
         self.show_changed_photos(still_listed, transaction);
-        self.open_summarized_selection();
         self.release_photos(&[], Vec::new());
     }
 
