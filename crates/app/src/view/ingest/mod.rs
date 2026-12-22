@@ -60,6 +60,8 @@ fn card_list(state: &State) -> El {
         .key("card-list")
         .w_full()
         .h(size::CARD_LIST)
+        .min_h(0.0)
+        .shrink()
         .scroll(ScrollSpec {
             stick_bottom: false,
         });

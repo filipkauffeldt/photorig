@@ -85,6 +85,7 @@ use crate::options::Options;
 use crate::state::State;
 
 const SIZE: (f32, f32) = (1440.0, 900.0);
+const SHORT_WINDOW: (f32, f32) = (1093.0, 614.0);
 
 struct Harness {
     runtime: Runtime<State>,
@@ -173,6 +174,15 @@ fn rect_of(app: &Harness, key: &str) -> [f32; 4] {
         .find(|element| element.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("no element {key:?}"))
         .rect
+}
+
+fn assert_inside_window(name: &str, rect: [f32; 4]) {
+    let (width, height) = SHORT_WINDOW;
+    let [x, y, w, h] = rect;
+    assert!(
+        x >= 0.0 && y >= 0.0 && x + w <= width + 0.5 && y + h <= height + 0.5,
+        "{name} {x},{y} {w}×{h} is cut off by {width}×{height}"
+    );
 }
 
 fn command() -> Mods {
