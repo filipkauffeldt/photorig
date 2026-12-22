@@ -23,6 +23,7 @@ const FOLDER_VIEWS_FILE: &str = "folder-views.toml";
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConfigFiles {
     pub(crate) settings: Option<PathBuf>,
+    settings_save_blocked: Option<String>,
     pub(crate) keymap: Option<PathBuf>,
     pub(crate) sidebar_layout: Option<PathBuf>,
     pub(crate) ingest_ledger: Option<PathBuf>,
@@ -40,6 +41,7 @@ impl ConfigFiles {
     pub(crate) fn in_directory(directory: &Path, writable: bool) -> Self {
         Self {
             settings: Some(directory.join(SETTINGS_FILE)),
+            settings_save_blocked: None,
             keymap: Some(directory.join(KEYMAP_FILE)),
             sidebar_layout: Some(directory.join(SIDEBAR_LAYOUT_FILE)),
             ingest_ledger: Some(directory.join(INGEST_LEDGER_FILE)),
@@ -61,11 +63,24 @@ impl ConfigFiles {
         }
     }
 
-    pub(crate) fn save_settings(&self, settings: &Settings) -> Result<(), AppError> {
-        let settings_toml = settings
-            .to_toml()
-            .map_err(|source| AppError::EncodeSettings { source })?;
-        self.write(self.settings.as_deref(), &settings_toml)
+    pub(crate) fn writable_settings_path(&self) -> Option<PathBuf> {
+        self.settings.clone().filter(|_| self.writable)
+    }
+
+    pub(crate) fn settings_save_blocked_reason(&self) -> Option<&str> {
+        self.settings_save_blocked.as_deref()
+    }
+
+    pub(crate) fn block_saving_settings(&mut self, reason: String) {
+        self.settings = None;
+        if self.writable {
+            self.settings_save_blocked = Some(reason);
+        }
+    }
+
+    pub(crate) fn set_aside_damaged_settings(&self) -> Option<std::io::Result<PathBuf>> {
+        let path = self.settings.as_deref().filter(|_| self.writable)?;
+        Some(set_aside_as_bad(path))
     }
 
     pub(crate) fn load_upload_presets(
@@ -147,6 +162,13 @@ pub(crate) fn write_file(path: &Path, contents: &str) -> Result<(), AppError> {
     })
 }
 
+pub(crate) fn save_settings_to(path: &Path, settings: &Settings) -> Result<(), AppError> {
+    let settings_toml = settings
+        .to_toml()
+        .map_err(|source| AppError::EncodeSettings { source })?;
+    write_file(path, &settings_toml)
+}
+
 pub(crate) fn crash_log_folder(config_directory: &Path) -> PathBuf {
     config_directory.join(CRASH_LOGS_FOLDER)
 }
@@ -163,9 +185,25 @@ pub(crate) fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
 }
 
 pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
-    let bad = path.with_extension("toml.bad");
-    std::fs::rename(path, &bad)?;
-    Ok(bad)
+    let mut number = 0u64;
+    loop {
+        let bad = bad_path(path, number);
+        match std::fs::symlink_metadata(&bad) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::rename(path, &bad)?;
+                return Ok(bad);
+            }
+            Err(error) => return Err(error),
+            Ok(_) => number += 1,
+        }
+    }
+}
+
+fn bad_path(path: &Path, number: u64) -> PathBuf {
+    match number {
+        0 => path.with_extension("toml.bad"),
+        number => path.with_extension(format!("toml.bad.{number}")),
+    }
 }
 
 #[cfg(all(test, unix))]

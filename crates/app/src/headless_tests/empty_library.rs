@@ -46,6 +46,7 @@ struct Choices {
 }
 
 fn choices(app: &Harness) -> Choices {
+    app.wait_for_the_settings_to_be_written();
     let state = app.state();
     Choices {
         saved_settings: std::fs::read_to_string(app.config_file("settings.toml")).ok(),

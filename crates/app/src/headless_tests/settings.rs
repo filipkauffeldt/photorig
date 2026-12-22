@@ -272,6 +272,7 @@ fn editor_settings_are_typed_saved_and_read_back() {
     app.click("editor-command");
     app.type_text("darktable");
     app.click_text("JPEG");
+    app.wait_for_the_settings_to_be_written();
 
     let config = app.config;
     let reopened = launch_with_config(Options::default(), config);
