@@ -2,13 +2,18 @@ mod cache;
 mod decode;
 mod error;
 mod orient;
+mod peaking;
 mod raw;
 mod tiff;
 
 pub use cache::{CacheKey, CacheLevel, PreviewCache};
-pub use decode::{Backend, RgbaImage, decode_jpeg, decode_jpeg_with, encode_jpeg, resize_to_fit};
+pub use decode::{
+    Backend, LumaImage, RgbaImage, decode_jpeg, decode_jpeg_luma, decode_jpeg_with, encode_jpeg,
+    resize_to_fit,
+};
 pub use error::{Error, Result};
 pub use orient::orient;
+pub use peaking::sharp_edges;
 pub use raw::{
     CameraColorSpace, CameraRating, FocusArea, FocusPoints, MovieInfo, Preview, PreviewFormat,
     PreviewKind, RawFile, RawInfo, data_end, is_readable_raw, jpeg_embedded_preview,
