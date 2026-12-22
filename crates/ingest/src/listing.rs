@@ -298,7 +298,15 @@ impl Attachments {
     }
 }
 
-pub(crate) fn pairing_key(file: &SourceFile) -> PathBuf {
+// A video is a shot of its own: it neither waits for a photo of its name nor holds one back.
+pub(crate) fn key_of_files_taken_together(file: &SourceFile) -> PathBuf {
+    match file.kind {
+        FileKind::Video => file.relative_path.clone(),
+        _ => pairing_key(file),
+    }
+}
+
+fn pairing_key(file: &SourceFile) -> PathBuf {
     let stem = file.stem().to_lowercase();
     file.relative_path.with_file_name(stem)
 }
