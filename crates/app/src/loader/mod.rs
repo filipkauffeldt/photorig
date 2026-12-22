@@ -260,6 +260,16 @@ impl Loader {
         self.shared.loupe_render_gate.release();
     }
 
+    #[cfg(test)]
+    pub(crate) fn loupe_requests_not_started(&self) -> usize {
+        self.shared.loupe.not_started_count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_compare_and_zoom_decodes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.shared.loupe.hold_compare_and_zoom_decodes()
+    }
+
     pub(crate) fn take_events(&self) -> Vec<LoaderEvent> {
         lock(&self.shared.events).drain()
     }

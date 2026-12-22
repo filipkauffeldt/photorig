@@ -148,6 +148,16 @@ impl Queue {
         lock(&self.pending).decoded_full.len()
     }
 
+    #[cfg(test)]
+    pub(super) fn not_started_count(&self) -> usize {
+        lock(&self.pending).in_priority_order.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_compare_and_zoom_decodes(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.compare_decoding)
+    }
+
     fn take_first(&self) -> Option<LoupeRequest> {
         let mut pending = lock(&self.pending);
         loop {

@@ -51,10 +51,17 @@ fn must_release_full_pixels(held: LoupeResolution, wanted: LoupeResolution) -> b
     held != wanted && held != LoupeResolution::Screen && !keeps_showing_the_old_detail
 }
 
-fn must_decode(held: LoupeResolution, wanted: LoupeResolution) -> bool {
-    let keeps_the_screen_picture_already_decoded =
-        wanted == LoupeResolution::Stage && matches!(held, LoupeResolution::Detail(_));
-    held != wanted && wanted != LoupeResolution::Screen && !keeps_the_screen_picture_already_decoded
+fn must_decode(
+    held: LoupeResolution,
+    wanted: LoupeResolution,
+    holds_the_screen_picture: bool,
+) -> bool {
+    let zooms_out =
+        matches!(held, LoupeResolution::Detail(_)) && !matches!(wanted, LoupeResolution::Detail(_));
+    match zooms_out {
+        true => !holds_the_screen_picture,
+        false => held != wanted && wanted != LoupeResolution::Screen,
+    }
 }
 
 pub(crate) struct Loupe {
@@ -162,7 +169,11 @@ impl State {
                 detail: None,
                 resolution: wanted,
             });
-        let needs_decoding = must_decode(image.resolution, wanted);
+        let needs_decoding = must_decode(
+            image.resolution,
+            wanted,
+            image.textures.holds_the_screen_picture(),
+        );
         image.change_resolution(wanted);
         LoupeRequest {
             index,
@@ -343,6 +354,61 @@ mod tests {
         state.apply(Action::ZoomToggle, &mut Tx::default());
         state.loader.release_loupe_renders();
         record_until(&mut state, "the render", |state| shows_the_render(state, 5));
+    }
+
+    fn keep_every_loupe_worker_busy_with_other_photos(state: &State) {
+        state.loader.hold_loupe_renders();
+        let others: Vec<LoupeRequest> = [7, 8, 9]
+            .map(|index| LoupeRequest {
+                index,
+                textures: LoupeTextures::default(),
+                resolution: LoupeResolution::Stage,
+                is_new: true,
+            })
+            .into();
+        state.loader.want_loupe(&others);
+        wait_until("every loupe worker to be busy", || {
+            (others.iter()).all(|request| request.textures.screen.size() != (0, 0))
+        });
+    }
+
+    #[test]
+    fn zooming_out_before_the_screen_picture_ever_arrived_asks_for_it_again() {
+        let mut state = five_column_state(10);
+        state.loupe.prefetch = 0;
+        keep_every_loupe_worker_busy_with_other_photos(&state);
+        state.select(5);
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+        state.loupe.images.get_mut(&5).unwrap().full_size = Some(synthetic::FULL_EDGES);
+        state.apply(Action::ZoomToggle, &mut Tx::default());
+        let loader = state.loader.clone();
+        let zoomed_decodes = loader.hold_compare_and_zoom_decodes();
+        loader.release_loupe_renders();
+        wait_until("a worker to take the detail", || {
+            loader.loupe_requests_not_started() == 0
+        });
+
+        state.apply(Action::ZoomToggle, &mut Tx::default());
+        drop(zoomed_decodes);
+
+        record_until(&mut state, "the screen picture", |state| {
+            shows_the_render(state, 5) && state.current_photo_holds_what_it_asked_for()
+        });
+    }
+
+    #[test]
+    fn zooming_out_asks_for_the_screen_picture_only_when_none_is_there() {
+        let detail = LoupeResolution::Detail(Region {
+            left: 0.0,
+            top: 0.0,
+            right: 0.5,
+            bottom: 0.5,
+        });
+
+        for fit in [LoupeResolution::Stage, LoupeResolution::Screen] {
+            assert!(must_decode(detail, fit, false));
+            assert!(!must_decode(detail, fit, true));
+        }
     }
 
     #[test]
