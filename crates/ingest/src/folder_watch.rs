@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::listing::{FileKind, SourceFile, Vanished, key_of_files_taken_together, list_files};
-use crate::whole_file::is_whole;
+use crate::whole_file::{Completeness, completeness_of};
 use crate::{Card, IngestError};
 
 // A poll waits at least this many times as long as the last one took.
@@ -20,7 +20,8 @@ pub struct WatchPace {
     pub poll_every: Duration,
     /// Unchanged for this long, a file is looked into and taken if it is whole.
     pub steady_for: Duration,
-    /// Unchanged for this long and still not whole, a file is reported and holds nothing back.
+    /// Unchanged for this long, a file that is not whole is reported and holds nothing back, and
+    /// one whose end cannot be told is taken.
     pub incomplete_after: Duration,
 }
 
@@ -190,8 +191,8 @@ fn refresh_from_the_file_itself(file: &mut SourceFile) -> bool {
     true
 }
 
-fn examine(file: &SourceFile) -> io::Result<bool> {
-    is_whole(&mut File::open(&file.path)?, &file.extension())
+fn examine(file: &SourceFile) -> io::Result<Completeness> {
+    completeness_of(&mut File::open(&file.path)?, &file.extension())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +200,7 @@ enum FileState {
     Settling,
     CutShort,
     Unopenable,
+    Unproven,
     Whole,
     Taken,
 }
@@ -226,6 +228,12 @@ impl Sighting {
             && now.duration_since(self.unchanged_since) >= pace.incomplete_after
     }
 
+    // Nothing more will be learnt of its end than that it has stayed as it is.
+    fn has_outwaited_its_doubt(&self, now: Instant, pace: WatchPace) -> bool {
+        self.state == FileState::Unproven
+            && now.duration_since(self.unchanged_since) >= pace.incomplete_after
+    }
+
     fn may_still_be_finished(&self, now: Instant, pace: WatchPace) -> bool {
         !matches!(self.state, FileState::Whole | FileState::Taken) && !self.is_incomplete(now, pace)
     }
@@ -233,12 +241,13 @@ impl Sighting {
 
 fn look_into(
     file: &SourceFile,
-    examine: &mut impl FnMut(&SourceFile) -> io::Result<bool>,
+    examine: &mut impl FnMut(&SourceFile) -> io::Result<Completeness>,
 ) -> FileState {
     match catch_unwind(AssertUnwindSafe(|| examine(file))) {
-        Ok(Ok(true)) => FileState::Whole,
+        Ok(Ok(Completeness::Whole)) => FileState::Whole,
+        Ok(Ok(Completeness::Unproven)) => FileState::Unproven,
         // A file that panics the look would do so again, so it waits for a change like a short one.
-        Ok(Ok(false)) | Err(_) => FileState::CutShort,
+        Ok(Ok(Completeness::CutShort)) | Err(_) => FileState::CutShort,
         Ok(Err(_)) => FileState::Unopenable,
     }
 }
@@ -263,7 +272,7 @@ impl WatchedFiles {
         now: Instant,
         listing: Vec<SourceFile>,
         pace: WatchPace,
-        mut examine: impl FnMut(&SourceFile) -> io::Result<bool>,
+        mut examine: impl FnMut(&SourceFile) -> io::Result<Completeness>,
     ) -> Observed {
         let mut previous = std::mem::take(&mut self.0);
         for file in &listing {
@@ -278,6 +287,9 @@ impl WatchedFiles {
                 });
             if sighting.is_due_for_a_look(now, pace) {
                 sighting.state = look_into(file, &mut examine);
+            }
+            if sighting.has_outwaited_its_doubt(now, pace) {
+                sighting.state = FileState::Whole;
             }
             self.0.insert(file.relative_path.clone(), sighting);
         }
@@ -358,6 +370,7 @@ mod tests {
         Short,
         Locked,
         Crashing,
+        Endless,
     }
 
     // One poll: seconds since the first, each file with its size and what looking into it finds,
@@ -393,8 +406,9 @@ mod tests {
                 listing,
                 WatchPace::default(),
                 |file| match files.iter().find(|(name, ..)| file.path == Path::new(name)) {
-                    Some((_, _, Looks::Whole)) => Ok(true),
-                    Some((_, _, Looks::Short)) => Ok(false),
+                    Some((_, _, Looks::Whole)) => Ok(Completeness::Whole),
+                    Some((_, _, Looks::Short)) => Ok(Completeness::CutShort),
+                    Some((_, _, Looks::Endless)) => Ok(Completeness::Unproven),
                     Some((_, _, Looks::Crashing)) => panic!("looking into the file fails"),
                     _ => Err(io::ErrorKind::PermissionDenied.into()),
                 },
@@ -492,6 +506,45 @@ mod tests {
                 (
                     73,
                     &[("a.NEF", 1, Whole), ("a.JPG", 2, Whole)],
+                    &["a.JPG", "a.NEF"],
+                    &[],
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_proven_whole_is_taken_after_the_longer_wait() {
+        use Looks::{Endless, Whole};
+
+        follow(
+            "left as it is",
+            &[
+                (0, &[("a.MTS", 1, Endless)], &[], &[]),
+                (3, &[("a.MTS", 1, Endless)], &[], &[]),
+                (59, &[("a.MTS", 1, Endless)], &[], &[]),
+                (60, &[("a.MTS", 1, Endless)], &["a.MTS"], &[]),
+                (90, &[("a.MTS", 1, Endless)], &[], &[]),
+            ],
+        );
+        follow(
+            "grown in between",
+            &[
+                (0, &[("a.MTS", 1, Endless)], &[], &[]),
+                (40, &[("a.MTS", 2, Endless)], &[], &[]),
+                (60, &[("a.MTS", 2, Endless)], &[], &[]),
+                (99, &[("a.MTS", 2, Endless)], &[], &[]),
+                (100, &[("a.MTS", 2, Endless)], &["a.MTS"], &[]),
+            ],
+        );
+        follow(
+            "holding its shot",
+            &[
+                (0, &[("a.NEF", 1, Whole), ("a.JPG", 1, Endless)], &[], &[]),
+                (3, &[("a.NEF", 1, Whole), ("a.JPG", 1, Endless)], &[], &[]),
+                (
+                    60,
+                    &[("a.NEF", 1, Whole), ("a.JPG", 1, Endless)],
                     &["a.JPG", "a.NEF"],
                     &[],
                 ),
