@@ -9,6 +9,8 @@ pub enum IngestError {
     ListVolumes(String),
     #[error("cannot list {}: {source}", path.display())]
     ListCard { path: PathBuf, source: io::Error },
+    #[error("cannot check {}: {reason}", path.display())]
+    CheckCopy { path: PathBuf, reason: String },
     #[error("cannot read {}: {source}", path.display())]
     ReadSource { path: PathBuf, source: io::Error },
     #[error("cannot write {}: {source}", path.display())]

@@ -82,8 +82,8 @@ impl CardRun {
         self.status == CardStatus::Copying
     }
 
-    pub(crate) fn finished_without_failures(&self) -> bool {
-        self.status == CardStatus::Done && self.failures.is_empty()
+    pub(crate) fn finished_with_every_file_present(&self) -> bool {
+        self.status == CardStatus::Done && self.failures.is_empty() && self.counts.missing == 0
     }
 
     pub(crate) fn rejection(&self) -> Option<&Problem> {

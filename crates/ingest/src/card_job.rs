@@ -118,9 +118,11 @@ impl FinishedShot<'_> {
 
 fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> FinishedShot<'a> {
     match staged {
-        StagedShot::AlreadyIngested(pending) => {
-            FinishedShot::without_voice_memo(pending, ShotOutcome::Skipped, CopyMeasures::default())
-        }
+        StagedShot::NothingToCopy(pending) => FinishedShot::without_voice_memo(
+            pending,
+            outcome_without_copying(pending),
+            CopyMeasures::default(),
+        ),
         StagedShot::InMemory(pending, Ok(read)) => copy_photo(job, pending, read),
         StagedShot::InMemory(pending, Err(failure)) => FinishedShot::without_voice_memo(
             pending,
@@ -178,6 +180,13 @@ impl<'a> FinishedShot<'a> {
     }
 }
 
+fn outcome_without_copying(pending: &PendingShot) -> ShotOutcome {
+    match pending.check.failure() {
+        Some(failure) => ShotOutcome::Failed(failure),
+        None => ShotOutcome::Skipped,
+    }
+}
+
 fn report_skipped_metadata(job: &CardJob, outcome: &ShotOutcome, tally: &mut Tally) {
     let ShotOutcome::CopiedPhoto(copied) = outcome else {
         return;
@@ -204,23 +213,37 @@ fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestE
 fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Option<IngestEvent> {
     let id = pending.id;
     match outcome {
-        ShotOutcome::CopiedPhoto(copied) => Some(IngestEvent::FileCopied {
-            card,
-            record: copied.record,
-            preview_jpeg: copied.preview_jpeg,
-        }),
+        ShotOutcome::CopiedPhoto(copied) => match copied.record {
+            Some(record) => Some(IngestEvent::FileCopied {
+                card,
+                record,
+                preview_jpeg: copied.preview_jpeg,
+            }),
+            None => Some(skipped_event(card, pending)),
+        },
         ShotOutcome::CopiedFile => None,
-        ShotOutcome::Skipped => pending.shot.is_photo().then(|| IngestEvent::FileSkipped {
-            card,
-            id,
-            reason: "already ingested".to_owned(),
-        }),
+        ShotOutcome::Skipped => pending
+            .shot
+            .is_photo()
+            .then(|| skipped_event(card, pending)),
         ShotOutcome::Failed(failure) => Some(IngestEvent::FileFailed {
             card,
             id,
             name: file_name_of(&pending.shot.primary.path),
             error: failure.to_string(),
         }),
+    }
+}
+
+fn skipped_event(card: CardId, pending: &PendingShot) -> IngestEvent {
+    let reason = match pending.has_missing_files() {
+        true => "missing",
+        false => "already ingested",
+    };
+    IngestEvent::FileSkipped {
+        card,
+        id: pending.id,
+        reason: reason.to_owned(),
     }
 }
 
@@ -287,20 +310,28 @@ impl Tally {
     }
 
     fn record(&mut self, pending: &PendingShot, outcome: &ShotOutcome, measures: CopyMeasures) {
-        let shot_bytes = pending.shot.total_bytes();
-        let files = file_count(pending);
-        self.bytes_done += shot_bytes;
-        self.files_done += files;
-        match outcome {
-            ShotOutcome::CopiedPhoto(_) | ShotOutcome::CopiedFile => {
-                self.counts.copied += files;
-                self.bytes_copied += shot_bytes;
-                self.timing = self.timing + measures.timing;
-                self.counts.verified_from_cache += measures.files_verified_from_cache;
-            }
-            ShotOutcome::Skipped => self.counts.already_there += files,
-            ShotOutcome::Failed(_) => self.counts.failed += files,
+        self.bytes_done += pending.shot.total_bytes();
+        self.files_done += file_count(pending);
+        if pending.check.failure().is_some() {
+            self.counts.failed += file_count(pending);
+            return;
         }
+        for (file, work) in pending.shot.files().zip(&pending.work) {
+            if work.is_missing {
+                self.counts.missing += 1;
+            }
+            match (work.writes(), outcome) {
+                (true, ShotOutcome::Failed(_)) => self.counts.failed += 1,
+                (true, _) => {
+                    self.counts.copied += 1;
+                    self.bytes_copied += file.size;
+                }
+                (false, _) if work.is_missing => {}
+                (false, _) => self.counts.already_there += 1,
+            }
+        }
+        self.timing = self.timing + measures.timing;
+        self.counts.verified_from_cache += measures.files_verified_from_cache;
     }
 
     fn record_skipped_metadata(&mut self) {

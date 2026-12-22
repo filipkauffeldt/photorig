@@ -47,6 +47,8 @@ pub(crate) struct OutputFile<'a> {
     pub(crate) bytes: Cow<'a, [u8]>,
     pub(crate) hash: u64,
     pub(crate) modified: SystemTime,
+    pub(crate) is_generated: bool,
+    pub(crate) yields_to_existing: bool,
 }
 
 impl OutputFile<'_> {
@@ -58,18 +60,23 @@ impl OutputFile<'_> {
     }
 }
 
+pub(crate) struct Target<'a, 'b> {
+    pub(crate) root: &'a Path,
+    pub(crate) outputs: Vec<&'a OutputFile<'b>>,
+}
+
 pub(crate) fn inspect_stem(
-    roots: &[PathBuf],
+    targets: &[Target],
     folder: &Path,
     stem: &str,
-    outputs: &[OutputFile],
+    related_files_are_own: bool,
 ) -> Result<StemState, IngestError> {
     let mut found_same_content = false;
     let mut found_related_file = false;
-    for root in roots {
-        let directory = root.join(folder);
-        found_related_file |= has_related_file(&directory, stem)?;
-        for output in outputs {
+    for target in targets {
+        let directory = target.root.join(folder);
+        found_related_file |= !related_files_are_own && has_related_file(&directory, stem)?;
+        for output in target.outputs.iter().filter(|output| !output.is_generated) {
             match inspect_path(
                 &file_path(&directory, stem, &output.extension),
                 output.content(),
@@ -133,18 +140,16 @@ impl std::ops::AddAssign for WritePhases {
 }
 
 pub(crate) fn publish_missing_files(
-    roots: &[PathBuf],
+    targets: &[Target],
     folder: &Path,
     stem: &str,
-    outputs: &[OutputFile],
-    sidecar: Option<&OutputFile>,
     verification: Verification,
 ) -> Result<WritePhases, IngestError> {
     let created = Mutex::new(Vec::new());
-    let published = on_each_in_parallel(roots, |root| {
-        let directory = root.join(folder);
+    let published = on_each_in_parallel(targets, |target| {
+        let directory = target.root.join(folder);
         prepare_directory(&directory)?;
-        publish_outputs_into(&directory, stem, outputs, sidecar, verification, &created)
+        publish_outputs_into(&directory, stem, &target.outputs, verification, &created)
     });
     if published.is_err() {
         remove_files_created_here(&created);
@@ -155,13 +160,12 @@ pub(crate) fn publish_missing_files(
 fn publish_outputs_into(
     directory: &Path,
     stem: &str,
-    outputs: &[OutputFile],
-    sidecar: Option<&OutputFile>,
+    outputs: &[&OutputFile],
     verification: Verification,
     created: &Mutex<Vec<PathBuf>>,
 ) -> Result<WritePhases, IngestError> {
     let mut phases = WritePhases::default();
-    for output in outputs.iter().chain(sidecar) {
+    for output in outputs {
         let path = file_path(directory, stem, &output.extension);
         if publish_unless_present(&path, output, verification, &mut phases)? == Publication::Created
         {
@@ -497,6 +501,9 @@ fn publish_unless_present(
 ) -> Result<Publication, IngestError> {
     match inspect_path(final_path, output.content())? {
         StemState::HoldsSameContent => return Ok(Publication::AlreadyThere),
+        StemState::Occupied if output.yields_to_existing => {
+            return Ok(Publication::AlreadyThere);
+        }
         StemState::Occupied => {
             return Err(IngestError::NameTakenMeanwhile(final_path.to_owned()));
         }
@@ -538,7 +545,7 @@ fn write_verify_and_rename(
     phases.durability += durability_started.elapsed();
 
     let bypass = verify_written_part(verification, part, output.hash, phases)?;
-    if bypass == CacheBypass::Refused {
+    if bypass == CacheBypass::Refused && !output.is_generated {
         phases
             .extensions_verified_from_cache
             .insert(output.extension.clone());
@@ -629,14 +636,35 @@ mod tests {
             bytes: Cow::Borrowed(content),
             hash: xxh3_64(content),
             modified: SystemTime::UNIX_EPOCH,
+            is_generated: false,
+            yields_to_existing: false,
         }
+    }
+
+    fn inspect(root: &Path, folder: &Path, output: &OutputFile) -> Result<StemState, IngestError> {
+        let targets = [Target {
+            root,
+            outputs: vec![output],
+        }];
+        inspect_stem(&targets, folder, "shot", false)
+    }
+
+    fn publish(
+        root: &Path,
+        outputs: &[OutputFile],
+        verification: Verification,
+    ) -> Result<WritePhases, IngestError> {
+        let targets = [Target {
+            root,
+            outputs: outputs.iter().collect(),
+        }];
+        publish_missing_files(&targets, Path::new(""), "shot", verification)
     }
 
     fn state_after_writing(existing_name: &str, content: &[u8]) -> StemState {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join(existing_name), content).unwrap();
-        let roots = [root.path().to_owned()];
-        inspect_stem(&roots, Path::new(""), "shot", &[output(b"new")]).unwrap()
+        inspect(root.path(), Path::new(""), &output(b"new")).unwrap()
     }
 
     #[test]
@@ -702,8 +730,7 @@ mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
         let can_still_read = fs::metadata(folder.join("shot.NEF")).is_ok();
 
-        let roots = [root.path().to_owned()];
-        let inspected = inspect_stem(&roots, Path::new("day"), "shot", &[output(b"new")]);
+        let inspected = inspect(root.path(), Path::new("day"), &output(b"new"));
 
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         if can_still_read {
@@ -766,25 +793,13 @@ mod tests {
     }
 
     fn publish_one(root: &Path, content: &'static [u8]) -> Result<WritePhases, IngestError> {
-        let roots = [root.to_owned()];
-        publish_missing_files(
-            &roots,
-            Path::new(""),
-            "shot",
-            &[output(content)],
-            None,
-            Verification::when(true),
-        )
+        publish(root, &[output(content)], Verification::when(true))
     }
 
     fn publish_one_verified_through_the_cache(root: &Path) -> Result<WritePhases, IngestError> {
-        let roots = [root.to_owned()];
-        publish_missing_files(
-            &roots,
-            Path::new(""),
-            "shot",
+        publish(
+            root,
             &[output(b"raw")],
-            None,
             Verification::ReadBack(open_through_the_cache),
         )
     }
@@ -811,17 +826,8 @@ mod tests {
     #[test]
     fn a_file_published_without_verification_is_not_counted() {
         let root = tempfile::tempdir().unwrap();
-        let roots = [root.path().to_owned()];
 
-        let phases = publish_missing_files(
-            &roots,
-            Path::new(""),
-            "shot",
-            &[output(b"raw")],
-            None,
-            Verification::Skipped,
-        )
-        .unwrap();
+        let phases = publish(root.path(), &[output(b"raw")], Verification::Skipped).unwrap();
 
         assert_eq!(phases.files_verified_from_cache(), 0);
         assert_eq!(phases.verify, std::time::Duration::ZERO);
@@ -915,18 +921,14 @@ mod tests {
     fn files_written_before_a_name_clash_are_taken_back() {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("shot.JPG"), b"someone else's").unwrap();
-        let roots = [root.path().to_owned()];
         let jpeg = OutputFile {
             extension: "JPG".to_owned(),
             ..output(b"jpeg")
         };
 
-        let published = publish_missing_files(
-            &roots,
-            Path::new(""),
-            "shot",
+        let published = publish(
+            root.path(),
             &[output(b"raw"), jpeg],
-            None,
             Verification::when(true),
         );
 

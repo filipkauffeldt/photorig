@@ -14,7 +14,7 @@ use crate::source::{FileChunks, read_whole_file};
 use crate::stream::{Chunk, Chunks};
 
 pub(crate) enum StagedShot<'a> {
-    AlreadyIngested(&'a PendingShot),
+    NothingToCopy(&'a PendingShot),
     InMemory(&'a PendingShot, Result<PhotoBytes, IngestError>),
     Streaming(&'a PendingShot, Chunks),
 }
@@ -40,10 +40,10 @@ pub(crate) fn read_in_filename_order<'a>(
         if job.cancellation.is_requested() {
             return CardOutcome::Cancelled;
         }
-        let read = match (pending.already_ingested, pending.shot.is_photo()) {
-            (true, _) => stage(&staged_shots, StagedShot::AlreadyIngested(pending)),
-            (false, true) => read_photo(pending, &staged_shots),
-            (false, false) => stream_file(job, pending, &staged_shots),
+        let read = match (pending.writes_anything(), pending.shot.is_photo()) {
+            (false, _) => stage(&staged_shots, StagedShot::NothingToCopy(pending)),
+            (true, true) => read_photo(pending, &staged_shots),
+            (true, false) => stream_file(job, pending, &staged_shots),
         };
         if let Err(interruption) = read {
             return interruption;
@@ -105,6 +105,8 @@ fn leave_out_voice_memo(
     let mut shot_without_it = pending.clone();
     shot_without_it.shot.voice_memo = None;
     let memo_key = shot_without_it.keys.remove(position_among_files);
+    shot_without_it.check.files.remove(position_among_files);
+    shot_without_it.work.remove(position_among_files);
     UnreadVoiceMemo {
         id: image_id(&memo_key),
         source: source.to_owned(),

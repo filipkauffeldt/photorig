@@ -848,6 +848,7 @@ pub(crate) struct IngestDefaults {
     pub(crate) file_types: IngestFileTypes,
     pub(crate) locks: IngestLocks,
     pub(crate) skip_ingested: bool,
+    pub(crate) copy_missing: bool,
     pub(crate) verify: bool,
     pub(crate) eject_when_done: bool,
     pub(crate) apply_template: bool,
@@ -870,6 +871,7 @@ impl Default for IngestDefaults {
             file_types: IngestFileTypes::default(),
             locks: IngestLocks::default(),
             skip_ingested: true,
+            copy_missing: true,
             verify: true,
             eject_when_done: false,
             apply_template: true,
@@ -892,6 +894,7 @@ impl IngestDefaults {
                 IngestLocks::Unlocked => photorig_ingest::LockFilter::UnlockedOnly,
             },
             skip_ingested: self.skip_ingested,
+            copy_missing: self.copy_missing,
         }
     }
 }
@@ -1205,6 +1208,7 @@ mod tests {
         settings.ingest.file_types = IngestFileTypes::Raw;
         settings.ingest.locks = IngestLocks::Unlocked;
         settings.ingest.skip_ingested = false;
+        settings.ingest.copy_missing = false;
 
         let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 

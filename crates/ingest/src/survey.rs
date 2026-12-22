@@ -3,10 +3,9 @@ use std::path::PathBuf;
 
 use crate::filters::{CardFileCount, IngestFilters, ShotKind, shot_is_locked};
 use crate::first_file::FirstFile;
-use crate::ledger::{
-    FIRST_SEQUENCE_NUMBER, FileKey, read_next_sequence_number, read_which_shots_are_ingested,
-};
+use crate::ledger::{FIRST_SEQUENCE_NUMBER, Ledger, read_next_sequence_number};
 use crate::listing::{Shot, list_shots_in_filename_order};
+use crate::presence::{CopyCheck, DESTINATION, FileWork, ShotCheck, Standing};
 use crate::session::{file_keys, resolved_path};
 use crate::{Card, IngestError};
 
@@ -14,22 +13,50 @@ use crate::{Card, IngestError};
 pub struct IngestHistory {
     pub ledger_path: PathBuf,
     pub destination: PathBuf,
+    pub backup: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurveyedFile {
+    pub bytes: u64,
+    pub standing: Standing,
 }
 
 #[derive(Debug, Clone)]
 pub struct SurveyedShot {
     pub kind: ShotKind,
     pub locked: bool,
-    pub already_ingested: bool,
-    pub files: u32,
-    pub bytes: u64,
+    pub files: Vec<SurveyedFile>,
     pub first_file: Option<FirstFile>,
 }
 
 impl SurveyedShot {
-    fn is_copied_with(&self, filters: &IngestFilters) -> bool {
-        let skipped = filters.skip_ingested && self.already_ingested;
-        filters.keeps(self.kind, self.locked) && !skipped
+    fn files_under<'a>(
+        &'a self,
+        filters: &'a IngestFilters,
+    ) -> impl Iterator<Item = (u64, FileWork)> + 'a {
+        self.files
+            .iter()
+            .filter(|_| filters.keeps(self.kind, self.locked))
+            .map(|file| (file.bytes, FileWork::of(file.standing, filters)))
+    }
+
+    // A shot with a file still in place keeps that file's name, so it shows nothing about naming.
+    fn lands_under_a_new_name_with(&self, filters: &IngestFilters) -> bool {
+        let is_beside_a_kept_file = filters.skip_ingested
+            && self.files.iter().any(|file| {
+                matches!(
+                    file.standing,
+                    Standing::Ingested {
+                        in_destination: true,
+                        ..
+                    }
+                )
+            });
+        !is_beside_a_kept_file
+            && self
+                .files_under(filters)
+                .any(|(_, work)| work.to_destination)
     }
 }
 
@@ -37,37 +64,66 @@ impl SurveyedShot {
 pub struct CopySelection {
     pub count: CardFileCount,
     pub bytes: u64,
+    pub destination_bytes: u64,
+    pub backup_bytes: u64,
+}
+
+impl CopySelection {
+    fn including(mut self, (bytes, work): (u64, FileWork)) -> Self {
+        if work.writes() {
+            self.count.kept += 1;
+            self.bytes += bytes;
+        }
+        if work.to_destination {
+            self.destination_bytes += bytes;
+        }
+        if work.to_backup {
+            self.backup_bytes += bytes;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct CardSurvey {
     shots: Vec<SurveyedShot>,
+    check_failure: Option<String>,
 }
 
 impl CardSurvey {
     pub fn of_shots_in_filename_order(shots: Vec<SurveyedShot>) -> Self {
-        Self { shots }
-    }
-
-    pub fn selection(&self, filters: &IngestFilters) -> CopySelection {
-        CopySelection {
-            count: CardFileCount {
-                total: self.shots.iter().map(|shot| shot.files).sum(),
-                kept: self.copied_with(filters).map(|shot| shot.files).sum(),
-            },
-            bytes: self.copied_with(filters).map(|shot| shot.bytes).sum(),
+        Self {
+            shots,
+            check_failure: None,
         }
     }
 
-    pub fn first_file(&self, filters: &IngestFilters) -> Option<&FirstFile> {
-        self.copied_with(filters)
-            .find_map(|shot| shot.first_file.as_ref())
-    }
-
-    fn copied_with(&self, filters: &IngestFilters) -> impl Iterator<Item = &SurveyedShot> {
+    pub fn selection(&self, filters: &IngestFilters) -> CopySelection {
+        let of_the_card = CopySelection {
+            count: CardFileCount {
+                total: self.shots.iter().map(|shot| shot.files.len() as u32).sum(),
+                kept: 0,
+            },
+            ..CopySelection::default()
+        };
         self.shots
             .iter()
-            .filter(|shot| shot.is_copied_with(filters))
+            .flat_map(|shot| shot.files_under(filters))
+            .fold(of_the_card, CopySelection::including)
+    }
+
+    /// Why files ingested before could not be looked for, which leaves them out of the selection.
+    pub fn check_failure(&self, filters: &IngestFilters) -> Option<&str> {
+        self.check_failure
+            .as_deref()
+            .filter(|_| filters.skip_ingested)
+    }
+
+    pub fn first_file(&self, filters: &IngestFilters) -> Option<&FirstFile> {
+        self.shots
+            .iter()
+            .filter(|shot| shot.lands_under_a_new_name_with(filters))
+            .find_map(|shot| shot.first_file.as_ref())
     }
 }
 
@@ -76,27 +132,49 @@ pub fn survey_card(
     history: Option<&IngestHistory>,
 ) -> Result<CardSurvey, IngestError> {
     let shots = list_shots_in_filename_order(card.root())?;
-    let already_ingested = find_already_ingested(card, &shots, history)?;
-    let mut surveyed = describe_shots(&shots, already_ingested);
+    let checks = check_what_is_already_there(card, &shots, history)?;
+    let mut surveyed = describe_shots(&shots, &checks);
     let next_sequence_number = find_next_sequence_number(history)?;
     read_first_file_of_each_filterable_group(card, &shots, next_sequence_number, &mut surveyed);
-    Ok(CardSurvey::of_shots_in_filename_order(surveyed))
+    let check_failure = checks.iter().find_map(ShotCheck::failure);
+    Ok(CardSurvey {
+        shots: surveyed,
+        check_failure: check_failure.map(|failure| failure.to_string()),
+    })
 }
 
-fn find_already_ingested(
+fn check_what_is_already_there(
     card: &Card,
     shots: &[Shot],
     history: Option<&IngestHistory>,
-) -> Result<Vec<bool>, IngestError> {
-    let Some(history) = history.filter(|history| history.ledger_path.exists()) else {
-        return Ok(vec![false; shots.len()]);
+) -> Result<Vec<ShotCheck>, IngestError> {
+    let new_to_the_ledger = || {
+        shots
+            .iter()
+            .map(|shot| ShotCheck::unchecked(shot.files().count()))
+            .collect()
     };
-    let keys: Vec<Vec<FileKey>> = shots.iter().map(|shot| file_keys(card, shot)).collect();
-    read_which_shots_are_ingested(
-        &history.ledger_path,
-        &resolved_path(&history.destination)?,
-        &keys,
-    )
+    let Some(history) = history else {
+        return Ok(new_to_the_ledger());
+    };
+    let roots = resolved_roots(history)?;
+    let Some(ledger) = Ledger::open_existing(&history.ledger_path, &roots[DESTINATION])? else {
+        return Ok(new_to_the_ledger());
+    };
+    let mut copy_check = CopyCheck::new(&ledger, &roots);
+    shots
+        .iter()
+        .map(|shot| copy_check.check(shot, &file_keys(card, shot)))
+        .collect()
+}
+
+fn resolved_roots(history: &IngestHistory) -> Result<Vec<PathBuf>, IngestError> {
+    let destination = resolved_path(&history.destination)?;
+    let backup = history.backup.as_deref().map(resolved_path).transpose()?;
+    let separate_backup = backup.filter(|backup| backup != &destination);
+    Ok(std::iter::once(destination)
+        .chain(separate_backup)
+        .collect())
 }
 
 fn find_next_sequence_number(history: Option<&IngestHistory>) -> Result<u32, IngestError> {
@@ -106,16 +184,21 @@ fn find_next_sequence_number(history: Option<&IngestHistory>) -> Result<u32, Ing
     }
 }
 
-fn describe_shots(shots: &[Shot], already_ingested: Vec<bool>) -> Vec<SurveyedShot> {
+fn describe_shots(shots: &[Shot], checks: &[ShotCheck]) -> Vec<SurveyedShot> {
     shots
         .iter()
-        .zip(already_ingested)
-        .map(|(shot, already_ingested)| SurveyedShot {
+        .zip(checks)
+        .map(|(shot, check)| SurveyedShot {
             kind: ShotKind::of(shot),
             locked: shot_is_locked(shot),
-            already_ingested,
-            files: shot.files().count() as u32,
-            bytes: shot.total_bytes(),
+            files: shot
+                .files()
+                .zip(&check.files)
+                .map(|(file, checked)| SurveyedFile {
+                    bytes: file.size,
+                    standing: checked.standing,
+                })
+                .collect(),
             first_file: None,
         })
         .collect()
@@ -129,8 +212,8 @@ fn read_first_file_of_each_filterable_group(
 ) {
     let mut groups_seen = HashSet::new();
     for (shot, described) in shots.iter().zip(surveyed) {
-        let group = (described.kind, described.locked, described.already_ingested);
-        if groups_seen.insert(group) {
+        let standings: Vec<Standing> = described.files.iter().map(|file| file.standing).collect();
+        if groups_seen.insert((described.kind, described.locked, standings)) {
             described.first_file = Some(FirstFile::read_from(
                 shot,
                 card.label(),
@@ -212,6 +295,7 @@ mod tests {
         let history = IngestHistory {
             ledger_path: output.path().join("ledger.sqlite"),
             destination: output.path().join("match"),
+            backup: None,
         };
         ingest(&card, &history);
         write(root.path(), "DSC_0002.NEF", 30);
@@ -243,6 +327,7 @@ mod tests {
         let history = IngestHistory {
             ledger_path: output.path().join("ledger.sqlite"),
             destination: output.path().join("match"),
+            backup: None,
         };
 
         survey_card(&card, Some(&history)).unwrap();
@@ -322,6 +407,7 @@ mod tests {
         let history = IngestHistory {
             ledger_path: output.path().join("ledger.sqlite"),
             destination: output.path().join("match"),
+            backup: None,
         };
         ingest(&earlier_card, &history);
         drop(earlier_root);

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use photorig_core::{CardId, IngestEvent};
-use photorig_ingest::{Card, CardSurvey};
+use photorig_ingest::{Card, CardSurvey, IngestHistory};
 
 use super::eject::EjectError;
 use super::media::Media;
@@ -25,7 +25,7 @@ pub(crate) enum IngestMessage {
     VolumeDisappeared(CardId),
     CardSurveyed {
         card: CardId,
-        destination: Option<PathBuf>,
+        history: Option<IngestHistory>,
         survey: CardSurvey,
     },
     FreeSpaceMeasured {

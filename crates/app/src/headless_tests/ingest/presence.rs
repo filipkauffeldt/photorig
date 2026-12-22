@@ -52,3 +52,140 @@ fn a_card_whose_template_could_not_be_applied_is_not_ejected() {
     );
     assert!(app.shows_text("1 card · 1 copied · 1 without metadata"));
 }
+
+fn ingest_again(app: &mut Harness) {
+    wait_until_idle(app);
+    app.runtime
+        .update(|state, _| state.dismiss_ingest_summary());
+    app.settle();
+    start_ingest(app);
+    wait_until_idle(app);
+    app.settle();
+}
+
+fn ingested_once(shoot: &Shoot, card: &Path) -> Harness {
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(shoot, &[card], &gate);
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.settle();
+    app
+}
+
+// The test card is on the system drive, so this would ask Windows to eject C:.
+#[cfg(not(windows))]
+#[test]
+fn a_card_with_a_culled_photo_left_uncopied_is_not_ejected() {
+    let shoot = Shoot::new();
+    let gate = Gate::default();
+    gate.release_everything();
+    let (mut app, _) = mounted_card_ready_to_ingest(&shoot, &gate);
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    std::fs::remove_file(shoot.destination().join("a1.NEF")).unwrap();
+    app.runtime.update(|state, _| {
+        state.settings.ingest.copy_missing = false;
+        state.settings.ingest.eject_when_done = true;
+    });
+
+    ingest_again(&mut app);
+
+    assert!(app.shows_text("1 card · 1 missing"));
+    assert!(app.state().ingest.ejecting.is_empty());
+    assert!(!notice_of(&app).contains("eject"), "{}", notice_of(&app));
+}
+
+// The test card is on the system drive, so this would ask Windows to eject C:.
+#[cfg(not(windows))]
+#[test]
+fn a_card_whose_files_are_all_there_already_is_ejected() {
+    let shoot = Shoot::new();
+    let gate = Gate::default();
+    gate.release_everything();
+    let (mut app, _) = mounted_card_ready_to_ingest(&shoot, &gate);
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.runtime
+        .update(|state, _| state.settings.ingest.eject_when_done = true);
+
+    ingest_again(&mut app);
+
+    assert!(app.shows_text("1 card · 1 already there"));
+    app.wait_until("the eject attempt", |state| {
+        state
+            .notices
+            .toast()
+            .as_ref()
+            .is_some_and(|toast| toast.message == "Cannot eject NIKON D5")
+    });
+}
+
+#[test]
+fn copying_missing_files_cannot_be_chosen_while_ingested_files_are_copied_anyway() {
+    let mut app = synthetic(5);
+    app.command_key('g');
+    app.click("copy-missing");
+    assert!(!app.state().settings.ingest.copy_missing);
+    assert!(app.saved_settings().contains("copy_missing = false"));
+    app.click("copy-missing");
+
+    app.click("skip-ingested");
+    app.click("copy-missing");
+
+    assert!(app.state().settings.ingest.copy_missing);
+}
+
+#[test]
+fn a_restored_raw_and_the_jpeg_left_behind_show_as_one_photo() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1), ("a1.jpg", 1)]);
+    let mut app = ingested_once(&shoot, &card);
+    let landed = shoot.destination();
+    app.runtime
+        .update(|state, transaction| state.open_folder(&card, transaction));
+    app.settle();
+    std::fs::remove_file(landed.join("a1.NEF")).unwrap();
+    app.runtime
+        .update(|state, transaction| state.open_folder(&landed, transaction));
+    app.wait_until("the jpeg alone", |state| names_listed(state) == ["a1.jpg"]);
+
+    ingest_again(&mut app);
+
+    app.wait_until("the pair", |state| names_listed(state) == ["a1.NEF"]);
+}
+
+fn names_listed(state: &State) -> Vec<String> {
+    state
+        .browsing
+        .order()
+        .grid()
+        .iter()
+        .map(|&index| state.photos.image_name(index))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_sheet_says_when_the_destination_cannot_be_checked() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let mut app = ingested_once(&shoot, &card);
+    let locked = shoot.destination();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&locked).is_ok() {
+        return;
+    }
+
+    app.command_key('g');
+    app.click("refresh-cards");
+    app.wait_until("the card to be checked again", |state| {
+        state.ingest_sheet_problem().is_some()
+    });
+    app.settle();
+
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(app.shows_text("Cannot check ingested files"));
+}

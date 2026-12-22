@@ -82,9 +82,9 @@ impl State {
             } => self.apply_card_ejected(card, &label, result),
             IngestMessage::CardSurveyed {
                 card,
-                destination,
+                history,
                 survey,
-            } => self.record_survey_for(card, destination.as_deref(), survey),
+            } => self.record_survey_for(card, history, survey),
             IngestMessage::FreeSpaceMeasured { folder, available } => {
                 self.ingest.record_free_space(folder, available)
             }

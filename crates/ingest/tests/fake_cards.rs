@@ -814,7 +814,7 @@ fn a_voice_memo_recorded_after_ingest_joins_its_photo() {
 
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
 
-    assert_eq!(again.totals(), (2, 1, 0));
+    assert_eq!(again.totals(), (1, 2, 0));
     let voice_memo = again.records()[0].voice_memo.clone().unwrap();
     assert!(voice_memo.ends_with("destination/_DSC0002.WAV"));
     let names: Vec<String> = files_below(&root.path().join("destination"))
@@ -1009,7 +1009,7 @@ fn a_photo_is_copied_when_its_voice_memo_cannot_be_read_and_the_memo_is_reported
     fs::set_permissions(&memo, fs::Permissions::from_mode(0o644)).unwrap();
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
 
-    assert_eq!(again.totals(), (2, 1, 0));
+    assert_eq!(again.totals(), (1, 2, 0));
     let names: Vec<String> = files_below(&root.path().join("destination"))
         .into_keys()
         .collect();

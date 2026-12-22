@@ -4,7 +4,9 @@ use std::time::Duration;
 use chrono::{DateTime, Local, TimeZone, Utc};
 
 use photorig_core::{Action, CardId, ColorLabel, FileCounts, Rating};
-use photorig_ingest::{Card, CardSurvey, ShotKind, SurveyedShot, survey_card};
+use photorig_ingest::{
+    Card, CardSurvey, ShotKind, Standing, SurveyedFile, SurveyedShot, survey_card,
+};
 use photorig_meta::{
     CodeReplacementSet, Crop, FieldMode, FieldName, MetadataTemplate, TemplateEntry, TemplateLabel,
     TemplateValue, parse_code_replacement_file,
@@ -707,9 +709,10 @@ fn sample_shots(kind: ShotKind, count: u32, total_bytes: u64) -> Vec<SurveyedSho
     let shot = SurveyedShot {
         kind,
         locked: false,
-        already_ingested: false,
-        files: 1,
-        bytes: total_bytes / u64::from(count),
+        files: vec![SurveyedFile {
+            bytes: total_bytes / u64::from(count),
+            standing: Standing::New,
+        }],
         first_file: None,
     };
     vec![shot; count as usize]

@@ -37,6 +37,7 @@ pub struct CardId(pub u32);
 pub struct FileCounts {
     pub copied: u32,
     pub already_there: u32,
+    pub missing: u32,
     pub failed: u32,
     pub without_metadata: u32,
     pub verified_from_cache: u32,
@@ -47,6 +48,7 @@ impl FileCounts {
         [
             (self.copied, "copied"),
             (self.already_there, "already there"),
+            (self.missing, "missing"),
             (self.failed, "failed"),
             (self.without_metadata, "without metadata"),
             (self.verified_from_cache, "verified from cache"),
@@ -62,6 +64,7 @@ impl std::ops::Add for FileCounts {
         Self {
             copied: self.copied + other.copied,
             already_there: self.already_there + other.already_there,
+            missing: self.missing + other.missing,
             failed: self.failed + other.failed,
             without_metadata: self.without_metadata + other.without_metadata,
             verified_from_cache: self.verified_from_cache + other.verified_from_cache,

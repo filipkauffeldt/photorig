@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
@@ -13,18 +13,25 @@ const MAX_NAME_TAKEN_RETRIES: u32 = 100;
 const LONGEST_PAUSE_BEFORE_RETRY_MILLIS: u64 = 10;
 
 #[derive(Debug, Default)]
-pub(crate) struct ReservedStems(Mutex<HashSet<String>>);
+pub(crate) struct ReservedStems(Mutex<HashMap<String, Vec<FileKey>>>);
 
 impl ReservedStems {
-    fn try_reserve(&self, stem_key: &str) -> bool {
-        self.stems().insert(stem_key.to_owned())
+    fn try_reserve(&self, stem_key: &str, own_files: &[FileKey]) -> bool {
+        let mut stems = self.stems();
+        let is_reserved_by_others = stems
+            .get(stem_key)
+            .is_some_and(|holders| !holders.iter().any(|holder| own_files.contains(holder)));
+        if !is_reserved_by_others {
+            stems.insert(stem_key.to_owned(), own_files.to_vec());
+        }
+        !is_reserved_by_others
     }
 
     pub(crate) fn release(&self, stem_key: &str) {
         self.stems().remove(stem_key);
     }
 
-    fn stems(&self) -> MutexGuard<'_, HashSet<String>> {
+    fn stems(&self) -> MutexGuard<'_, HashMap<String, Vec<FileKey>>> {
         self.0
             .lock()
             .expect("no thread panics while holding the reserved stems")
@@ -82,7 +89,7 @@ pub(crate) fn claim_free_stem<T>(
 ) -> Result<Claim<T>, IngestError> {
     for stem in candidate_stems(wanted_stem) {
         let key = key_for(&stem);
-        if !context.reserved_stems.try_reserve(&key) {
+        if !context.reserved_stems.try_reserve(&key, own_files) {
             continue;
         }
         let usable = inspect(&stem).and_then(|(state, prepared)| {

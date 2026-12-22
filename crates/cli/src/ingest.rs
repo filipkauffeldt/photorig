@@ -89,6 +89,12 @@ pub struct Args {
     reingest: bool,
     #[arg(
         long,
+        conflicts_with = "reingest",
+        help = "Do not copy ingested files that are gone from the destination again"
+    )]
+    skip_missing: bool,
+    #[arg(
+        long,
         help = "Print a timing line per copied file and a summary at the end"
     )]
     timings: bool,
@@ -164,6 +170,7 @@ fn filters_of(arguments: &Args) -> IngestFilters {
             LocksArgument::Unlocked => LockFilter::UnlockedOnly,
         },
         skip_ingested: !arguments.reingest,
+        copy_missing: !arguments.skip_missing,
     }
 }
 

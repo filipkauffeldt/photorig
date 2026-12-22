@@ -61,7 +61,19 @@ impl State {
             (None, None) => return,
         };
         self.ingest.record_of_arrival.insert(key, index);
+        self.withdraw_companion_listed_alone(index, &record);
         self.fill_record(index, record, preview_jpeg);
+    }
+
+    fn withdraw_companion_listed_alone(&mut self, index: usize, record: &ImageRecord) {
+        let Some(companion) = &record.companion else {
+            return;
+        };
+        if let Some(alone) = self.photos.index_of_path(companion)
+            && alone != index
+        {
+            self.photos.withdraw(alone);
+        }
     }
 
     fn is_following_into_the_receiving_folder(

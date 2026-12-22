@@ -7,13 +7,17 @@ use photorig_core::{FileTiming, ImageId, ImageRecord, Rating, SourceInfo};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::capture::{CaptureFacts, read_capture_facts};
-use crate::claim::{Claim, ReservedStems, claim_free_stem, retry_while_name_is_taken, stem_key};
-use crate::destination::{
-    OutputFile, SIDECAR_EXTENSION, WritePhases, file_path, inspect_stem, publish_missing_files,
+use crate::claim::{
+    Claim, ReservedStems, StemState, claim_free_stem, retry_while_name_is_taken, stem_key,
 };
-use crate::ledger::{FileKey, Ledger};
+use crate::destination::{
+    OutputFile, SIDECAR_EXTENSION, Target, WritePhases, file_path, inspect_stem,
+    publish_missing_files,
+};
+use crate::ledger::{FileKey, Ledger, WrittenFile};
 use crate::listing::{FileKind, Shot, SourceFile};
 use crate::naming::{Layout, NameValues};
+use crate::presence::{BACKUP, DESTINATION, FileWork, ShotCheck};
 use crate::read_back::Verification;
 use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
 
@@ -39,7 +43,18 @@ pub(crate) struct PendingShot {
     pub(crate) shot: Shot,
     pub(crate) keys: Vec<FileKey>,
     pub(crate) sequence_number: u32,
-    pub(crate) already_ingested: bool,
+    pub(crate) check: ShotCheck,
+    pub(crate) work: Vec<FileWork>,
+}
+
+impl PendingShot {
+    pub(crate) fn writes_anything(&self) -> bool {
+        self.work.iter().any(|work| work.writes())
+    }
+
+    pub(crate) fn has_missing_files(&self) -> bool {
+        self.work.iter().any(|work| work.is_missing)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -50,7 +65,7 @@ pub(crate) struct CopyMeasures {
 
 #[derive(Debug)]
 pub(crate) struct CopiedShot {
-    pub(crate) record: ImageRecord,
+    pub(crate) record: Option<ImageRecord>,
     pub(crate) skipped_metadata: Vec<SkippedMetadata>,
     pub(crate) preview_jpeg: Option<Vec<u8>>,
     pub(crate) measures: CopyMeasures,
@@ -73,13 +88,36 @@ pub(crate) fn destination_name(
     pending: &PendingShot,
     facts: &CaptureFacts,
 ) -> DestinationName {
-    name_for_file(
-        &context.settings.layout,
-        card.label(),
-        &pending.shot.primary,
-        pending.sequence_number,
-        facts,
-    )
+    // A file coming back takes the place the backup has it, so the two stay alike.
+    let files = &pending.check.files;
+    let kept = files
+        .iter()
+        .find_map(|file| file.path_in_destination.as_deref());
+    let backed_up = files.iter().find_map(|file| file.path_in_backup.as_deref());
+    match kept.or(backed_up) {
+        Some(existing) => name_of_copy(existing),
+        None => name_for_file(
+            &context.settings.layout,
+            card.label(),
+            &pending.shot.primary,
+            pending.sequence_number,
+            facts,
+        ),
+    }
+}
+
+fn name_of_copy(relative_path: &Path) -> DestinationName {
+    DestinationName {
+        folder: relative_path
+            .parent()
+            .map(Path::to_owned)
+            .unwrap_or_default(),
+        wanted_stem: relative_path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+    }
 }
 
 pub(crate) fn name_for_file(
@@ -143,10 +181,15 @@ struct ShotInMemory<'a> {
 
 struct PreparedOutputs<'a> {
     record: ImageRecord,
-    files: Vec<OutputFile<'a>>,
-    sidecar: Option<OutputFile<'a>>,
-    skipped_metadata: Vec<SkippedMetadata>,
+    outputs: Vec<PlannedOutput<'a>>,
+    skipped_metadata: Vec<(usize, SkippedMetadata)>,
     metadata_time: Duration,
+}
+
+struct PlannedOutput<'a> {
+    // The card file whose work decides which folders this is written to.
+    goes_with: usize,
+    output: OutputFile<'a>,
 }
 
 fn read_shot_facts<'a>(
@@ -178,17 +221,52 @@ fn claim_name_for_shot<'a>(
         shot.context,
         &shot.pending.keys,
         &name.wanted_stem,
-        |stem| stem_key(&roots[0], &name.folder, stem),
+        |stem| stem_key(&roots[DESTINATION], &name.folder, stem),
         |stem| {
-            let outputs = prepare_outputs(shot, &name.folder, stem)?;
-            let state = inspect_stem(roots, &name.folder, stem, &outputs.files)?;
-            Ok((state, outputs))
+            let mut prepared = prepare_outputs(shot, &name.folder, stem)?;
+            // Where the shot was written before, the other files under its name are its own.
+            let claim_key = stem_key(&roots[DESTINATION], &name.folder, stem);
+            let is_own_place = shot.pending.check.recorded_stem == Some(claim_key);
+            let targets = targets_of(shot, &prepared.outputs);
+            let state = inspect_stem(&targets, &name.folder, stem, is_own_place)?;
+            if is_own_place || state == StemState::HoldsSameContent {
+                keep_existing_generated_sidecars(&mut prepared.outputs);
+            }
+            Ok((state, prepared))
         },
     )
 }
 
+fn targets_of<'a, 'b>(
+    shot: &ShotInMemory<'a>,
+    outputs: &'a [PlannedOutput<'b>],
+) -> Vec<Target<'a, 'b>> {
+    let roots = shot.context.settings.roots.iter().enumerate();
+    roots
+        .map(|(position, root)| Target {
+            root,
+            outputs: outputs
+                .iter()
+                .filter(|planned| shot.pending.work[planned.goes_with].writes_to(position))
+                .map(|planned| &planned.output)
+                .collect(),
+        })
+        .filter(|target| !target.outputs.is_empty())
+        .collect()
+}
+
+fn keep_existing_generated_sidecars(outputs: &mut [PlannedOutput]) {
+    for planned in outputs
+        .iter_mut()
+        .filter(|planned| planned.output.is_generated)
+    {
+        planned.output.yields_to_existing = true;
+    }
+}
+
 #[derive(Clone, Copy)]
 struct FileInMemory<'a> {
+    position: usize,
     source: &'a SourceFile,
     bytes: &'a [u8],
     hash: u64,
@@ -201,6 +279,8 @@ impl<'a> FileInMemory<'a> {
             bytes: Cow::Borrowed(self.bytes),
             hash: self.hash,
             modified: self.source.modified,
+            is_generated: false,
+            yields_to_existing: false,
         }
     }
 }
@@ -212,7 +292,9 @@ impl<'a> ShotInMemory<'a> {
             .files()
             .zip(self.bytes_per_file)
             .zip(&self.source_hashes)
-            .map(|((source, bytes), &hash)| FileInMemory {
+            .enumerate()
+            .map(|(position, ((source, bytes), &hash))| FileInMemory {
+                position,
                 source,
                 bytes,
                 hash,
@@ -225,11 +307,11 @@ fn prepare_outputs<'a>(
     folder: &Path,
     stem: &str,
 ) -> Result<PreparedOutputs<'a>, IngestError> {
-    let directory = shot.context.settings.roots[0].join(folder);
+    let directory = shot.context.settings.roots[DESTINATION].join(folder);
     let mut record = describe_record(shot, &directory, stem);
     let is_card_sidecar = |file: &FileInMemory| file.source.kind == FileKind::CardSidecar;
     let card_sidecar = shot.files().find(is_card_sidecar);
-    let mut files = Vec::new();
+    let mut outputs = Vec::new();
     let mut written_sidecar = None;
     let mut skipped_metadata = Vec::new();
     let mut metadata_time = Duration::ZERO;
@@ -246,28 +328,55 @@ fn prepare_outputs<'a>(
         let metadata_started = Instant::now();
         match metadata_for(shot, file.source.kind, request)? {
             MetadataOutput::Unchanged => {}
-            MetadataOutput::Sidecar(xmp) => written_sidecar = Some(sidecar_output(xmp)),
+            MetadataOutput::Sidecar(xmp) => {
+                written_sidecar = Some((file.position, sidecar_output(xmp)));
+            }
             MetadataOutput::RewrittenFile(rewritten) => {
                 output.hash = xxh3_64(&rewritten);
                 output.bytes = Cow::Owned(rewritten);
             }
-            MetadataOutput::Skipped(reason) => skipped_metadata.push(SkippedMetadata {
-                file_name: file_name_of(&destination),
-                reason,
-            }),
+            MetadataOutput::Skipped(reason) => {
+                let skipped = SkippedMetadata {
+                    file_name: file_name_of(&destination),
+                    reason,
+                };
+                skipped_metadata.push((file.position, skipped));
+            }
         }
         metadata_time += metadata_started.elapsed();
-        files.push(output);
+        outputs.push(PlannedOutput {
+            goes_with: file.position,
+            output,
+        });
     }
-    record.file_size = files[0].bytes.len() as u64;
-    let sidecar = written_sidecar.or_else(|| card_sidecar.map(FileInMemory::unchanged_output));
+    record.file_size = outputs[0].output.bytes.len() as u64;
+    outputs.extend(sidecar_to_write(card_sidecar, written_sidecar));
     Ok(PreparedOutputs {
         record,
-        files,
-        sidecar,
+        outputs,
         skipped_metadata,
         metadata_time,
     })
+}
+
+fn sidecar_to_write<'a>(
+    card_sidecar: Option<FileInMemory<'a>>,
+    written: Option<(usize, OutputFile<'static>)>,
+) -> Option<PlannedOutput<'a>> {
+    match (card_sidecar, written) {
+        (Some(on_card), written) => Some(PlannedOutput {
+            goes_with: on_card.position,
+            output: written.map_or_else(
+                || on_card.unchanged_output(),
+                |(_, output)| OutputFile {
+                    is_generated: false,
+                    ..output
+                },
+            ),
+        }),
+        (None, Some((goes_with, output))) => Some(PlannedOutput { goes_with, output }),
+        (None, None) => None,
+    }
 }
 
 fn metadata_for(
@@ -288,17 +397,19 @@ fn sidecar_output(xmp: Vec<u8>) -> OutputFile<'static> {
         hash: xxh3_64(&xmp),
         bytes: Cow::Owned(xmp),
         modified: SystemTime::now(),
+        is_generated: true,
+        yields_to_existing: false,
     }
 }
 
 fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRecord {
     let primary = &shot.pending.shot.primary;
-    let destination_of = |source: &SourceFile| file_path(directory, stem, &source.extension());
+    let path_of = |source: &SourceFile| file_path(directory, stem, &source.extension());
     let mut record = ImageRecord {
         id: shot.pending.id,
-        path: destination_of(primary),
-        companion: shot.pending.shot.companion.as_ref().map(destination_of),
-        voice_memo: shot.pending.shot.voice_memo.as_ref().map(destination_of),
+        path: path_of(primary),
+        companion: shot.pending.shot.companion.as_ref().map(path_of),
+        voice_memo: shot.pending.shot.voice_memo.as_ref().map(path_of),
         source: Some(SourceInfo {
             card: shot.card.id(),
             original_path: primary.path.clone(),
@@ -318,8 +429,48 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
     record
 }
 
+// Files left where they were keep their own names; `None` when the photo itself is not there.
+fn record_as_in_destination(shot: &ShotInMemory, written: ImageRecord) -> Option<ImageRecord> {
+    let work = &shot.pending.work;
+    if !work.iter().any(|work| work.to_destination) {
+        return None;
+    }
+    let root = &shot.context.settings.roots[DESTINATION];
+    let mut places = shot
+        .pending
+        .shot
+        .files()
+        .zip(work.iter().zip(&shot.pending.check.files))
+        .map(|(source, (work, checked))| {
+            let path = match work.to_destination {
+                true => Some(written.path.with_extension(source.extension())),
+                false => checked
+                    .path_in_destination
+                    .as_ref()
+                    .map(|kept| root.join(kept)),
+            };
+            (source.kind, path)
+        });
+    let (_, primary) = places.next()?;
+    let others: Vec<(FileKind, Option<PathBuf>)> = places.collect();
+    let place_of = |wanted: FileKind| {
+        others
+            .iter()
+            .find(|(kind, _)| *kind == wanted)
+            .and_then(|(_, path)| path.clone())
+    };
+    Some(ImageRecord {
+        path: primary?,
+        companion: written.companion.and_then(|_| place_of(FileKind::Jpeg)),
+        voice_memo: written
+            .voice_memo
+            .and_then(|_| place_of(FileKind::VoiceMemo)),
+        ..written
+    })
+}
+
 struct WrittenShot {
-    record: ImageRecord,
+    record: Option<ImageRecord>,
     skipped_metadata: Vec<SkippedMetadata>,
     measures: CopyMeasures,
 }
@@ -330,26 +481,15 @@ fn write_claimed_name(
     claim: Claim<PreparedOutputs>,
     read: Duration,
 ) -> Result<WrittenShot, IngestError> {
-    let hashed_keys: Vec<(FileKey, u64)> = shot
-        .pending
-        .keys
-        .iter()
-        .cloned()
-        .zip(shot.source_hashes.iter().copied())
-        .collect();
+    let targets = targets_of(shot, &claim.prepared.outputs);
     let written = publish_missing_files(
-        &shot.context.settings.roots,
+        &targets,
         folder,
         &claim.stem,
-        &claim.prepared.files,
-        claim.prepared.sidecar.as_ref(),
         shot.context.settings.verification,
     )
     .and_then(|phases: WritePhases| {
-        shot.context
-            .ledger
-            .record_ingested(&hashed_keys, &claim.key)
-            .map(|()| phases)
+        record_written_files(shot, &claim.key, &claim.prepared.outputs).map(|()| phases)
     });
     if written.is_err() {
         shot.context.reserved_stems.release(&claim.key);
@@ -366,11 +506,45 @@ fn write_claimed_name(
         },
         files_verified_from_cache: phases.files_verified_from_cache(),
     };
+    let skipped_metadata = claim
+        .prepared
+        .skipped_metadata
+        .into_iter()
+        .filter(|(position, _)| shot.pending.work[*position].writes())
+        .map(|(_, skipped)| skipped)
+        .collect();
     Ok(WrittenShot {
-        record: claim.prepared.record,
-        skipped_metadata: claim.prepared.skipped_metadata,
+        record: record_as_in_destination(shot, claim.prepared.record),
+        skipped_metadata,
         measures,
     })
+}
+
+fn record_written_files(
+    shot: &ShotInMemory,
+    claim_key: &str,
+    outputs: &[PlannedOutput],
+) -> Result<(), IngestError> {
+    let has_backup = shot.context.settings.roots.len() > BACKUP;
+    let card_files = outputs
+        .iter()
+        .filter(|planned| !planned.output.is_generated);
+    let written: Vec<WrittenFile> = card_files
+        .filter(|planned| shot.pending.work[planned.goes_with].writes())
+        .map(|planned| {
+            let work = shot.pending.work[planned.goes_with];
+            let size = planned.output.bytes.len() as u64;
+            WrittenFile {
+                key: shot.pending.keys[planned.goes_with].clone(),
+                hash: shot.source_hashes[planned.goes_with],
+                to_destination: work.to_destination,
+                backup_size: (has_backup && work.to_backup).then_some(size),
+            }
+        })
+        .collect();
+    shot.context
+        .ledger
+        .record_written(&shot.pending.keys, claim_key, &written)
 }
 
 pub(crate) fn file_name_of(path: &Path) -> String {
