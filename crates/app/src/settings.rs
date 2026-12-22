@@ -136,17 +136,20 @@ pub(crate) enum SettingsError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("invalid settings {path}")]
-    Invalid {
-        path: PathBuf,
-        source: Box<toml::de::Error>,
-    },
+    #[error("invalid settings {path}: {message}")]
+    Invalid { path: PathBuf, message: String },
 }
 
 pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
     let toml_text = match std::fs::read_to_string(path) {
         Ok(toml_text) => toml_text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(error) if error.kind() == ErrorKind::InvalidData => {
+            return Err(SettingsError::Invalid {
+                path: path.to_owned(),
+                message: error.to_string(),
+            });
+        }
         Err(source) => {
             return Err(SettingsError::Unreadable {
                 path: path.to_owned(),
@@ -157,7 +160,7 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
     let settings: Settings =
         toml::from_str(&toml_text).map_err(|source| SettingsError::Invalid {
             path: path.to_owned(),
-            source: Box::new(source),
+            message: source.to_string(),
         })?;
     Ok(settings
         .with_one_recency_order()

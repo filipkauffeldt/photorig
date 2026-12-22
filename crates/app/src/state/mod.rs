@@ -79,6 +79,7 @@ mod selection;
 mod send_option_choices;
 mod send_options_draft;
 mod settings_keys;
+mod settings_writer;
 mod subfolder_scan;
 mod template_editor;
 mod template_picker;
@@ -179,6 +180,7 @@ pub(crate) use send_options_draft::{DraftSlot, SendOptionsDraft};
 pub(crate) use settings_keys::{
     CLOSE_SETTINGS, SETTINGS_PAGE, SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, typing_key,
 };
+use settings_writer::SettingsWriter;
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use update_status::{
@@ -210,6 +212,7 @@ pub(crate) struct State {
     keymap_file_watch: keymap::KeymapFileWatch,
     pub(crate) settings: Settings,
     pub(crate) config: ConfigFiles,
+    settings_writer: SettingsWriter,
     pub(crate) wheel_travel: WheelTravel,
     pub(crate) overlay: Overlay,
     beneath: Vec<Overlay>,
@@ -257,6 +260,7 @@ impl State {
             keys,
             settings: Settings::default(),
             config: ConfigFiles::default(),
+            settings_writer: SettingsWriter::new(),
             wheel_travel: WheelTravel::default(),
             overlay: Overlay::default(),
             beneath: Vec::new(),

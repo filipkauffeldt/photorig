@@ -113,6 +113,7 @@ fn upload_presets_are_added_edited_and_removed_and_persist() {
     assert_eq!(presets[0].host, "ftp.example2");
     assert_eq!(presets[0].name, "agency");
 
+    app.wait_for_the_settings_to_be_written();
     let config = app.config;
     let reopened = launch_with_config(Options::default(), config);
     let presets = &reopened.state().uploads_ui.presets().presets;

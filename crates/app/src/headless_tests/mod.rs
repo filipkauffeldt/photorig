@@ -56,6 +56,7 @@ mod scaling;
 mod selection;
 mod sent_details;
 mod settings;
+mod settings_file;
 mod settings_keys;
 mod sidebar_marks;
 mod sort;
@@ -481,7 +482,12 @@ impl Harness {
         self.config.path().join(name)
     }
 
+    fn wait_for_the_settings_to_be_written(&self) {
+        self.state().wait_for_the_settings_to_be_written();
+    }
+
     fn saved_settings(&self) -> String {
+        self.wait_for_the_settings_to_be_written();
         std::fs::read_to_string(self.config_file("settings.toml")).unwrap_or_default()
     }
 }

@@ -6,11 +6,12 @@ use rune::{
 
 use crate::config_files::{self, ConfigFiles};
 use crate::dispatch::{dispatch_key, dispatch_modifier_key};
-use crate::error::AppError;
+use crate::error::{AppError, describe};
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::options::Options;
+use crate::problem::Problem;
 use crate::settings::{Settings, SettingsError};
 use crate::state::{Folder, Overlay, State};
 use crate::update_source::update_source_for_this_run;
@@ -63,7 +64,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     // `headless_run` only answers from `init` on, and a one-frame `--snap` needs inline decode.
     let is_headless_run = rune::tooling::headless_run().is_some();
     let mut config = config_files_for(options, is_headless_run);
-    let (settings, settings_problem) = load_settings_or_stop_saving_them(&mut config);
+    let (settings, settings_problem) = load_settings_or_use_defaults(&mut config);
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));
     let mut state = State::new(items, loader, load_keys(&config), WINDOW.0);
     if let Some(file) = &config.sidebar_layout {
@@ -89,7 +90,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
         state.add_card_folder(folder);
     }
     if let Some(problem) = settings_problem {
-        state.notices.report_problem("Settings error", &problem);
+        state.notices.show_failure(problem);
     }
     state.announce_the_crash_from_the_last_run();
     state.restore_the_upload_queue();
@@ -160,16 +161,54 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
     config
 }
 
-fn load_settings_or_stop_saving_them(
-    config: &mut ConfigFiles,
-) -> (Settings, Option<SettingsError>) {
+fn load_settings_or_use_defaults(config: &mut ConfigFiles) -> (Settings, Option<Problem>) {
     match config.load_settings() {
         Ok(settings) => (settings, None),
-        Err(error) => {
-            config.settings = None;
-            (Settings::default(), Some(error))
+        Err(error @ SettingsError::Invalid { .. }) => {
+            let detail = move_invalid_settings_aside(config, &error);
+            (
+                Settings::default(),
+                Some(settings_problem(&error, "is invalid", detail)),
+            )
+        }
+        Err(error @ SettingsError::Unreadable { .. }) => {
+            let detail = format!("{}. Changes will not be saved.", describe(&error));
+            config.block_saving_settings(detail.clone());
+            (
+                Settings::default(),
+                Some(settings_problem(&error, "could not be read", detail)),
+            )
         }
     }
+}
+
+fn move_invalid_settings_aside(config: &mut ConfigFiles, error: &SettingsError) -> String {
+    match config.set_aside_damaged_settings() {
+        Some(Ok(bad)) => format!(
+            "{}. The file was kept as {}.",
+            describe(error),
+            photorig_core::path::display_path(&bad)
+        ),
+        Some(Err(failure)) => {
+            let detail = format!(
+                "{}. It could not be moved aside: {failure}",
+                describe(error)
+            );
+            config.block_saving_settings(detail.clone());
+            detail
+        }
+        None => describe(error),
+    }
+}
+
+fn settings_problem(error: &SettingsError, summary_end: &str, detail: String) -> Problem {
+    let path = match error {
+        SettingsError::Invalid { path, .. } | SettingsError::Unreadable { path, .. } => path,
+    };
+    Problem::new(
+        format!("{} {summary_end}", library::file_name(path)),
+        detail,
+    )
 }
 
 fn load_keys(config: &ConfigFiles) -> Keys {
@@ -200,6 +239,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.capture_time_shifts.wake_through(waker.clone());
     state.file_operations.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
+    state.wake_settings_writes_through(waker.clone());
     state.uploads.connect_waker(waker.clone());
     state.folder_list.wake_through(waker.clone());
     state.refresh.wake_through(waker.clone());
@@ -249,6 +289,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let metadata_changed = state.apply_metadata_events(transaction);
     let view_restored = state.apply_pending_view_once_loaded(transaction);
     let uploads_changed = state.apply_upload_events(transaction);
+    let settings_write_failed = state.apply_settings_write_failures();
     let ingest_changed = state.apply_ingest_messages(transaction);
     let capture_time_shifted = state.apply_capture_time_shift_events(transaction);
     let metadata_saves_shown = state.show_metadata_saves_when_slow(now, transaction);
@@ -273,6 +314,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || metadata_changed
         || view_restored
         || uploads_changed
+        || settings_write_failed
         || ingest_changed
         || capture_time_shifted
         || metadata_saves_shown
