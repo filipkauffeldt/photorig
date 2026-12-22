@@ -16,7 +16,31 @@ pub(crate) struct SidebarLayout {
 #[derive(Default)]
 pub(crate) struct SavedSidebarLayout {
     pub(crate) current: SidebarLayout,
-    pub(crate) file: Option<PathBuf>,
+    file: Option<PathBuf>,
+}
+
+impl SavedSidebarLayout {
+    pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
+        self.current = load_or_default(&file);
+        self.file = Some(file);
+    }
+
+    pub(crate) fn toggle_group(&mut self, group: FoldedGroup) {
+        let open_groups = &mut self.current.open_groups;
+        if !open_groups.remove(&group) {
+            open_groups.insert(group);
+        }
+        self.save_sidebar_layout();
+    }
+
+    fn save_sidebar_layout(&self) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        if let Err(error) = save(file, &self.current) {
+            eprintln!("sidebar layout: {}: {error}", file.display());
+        }
+    }
 }
 
 pub(crate) fn load_or_default(path: &Path) -> SidebarLayout {

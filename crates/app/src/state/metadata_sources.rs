@@ -5,11 +5,8 @@ use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::{BackgroundOpens, State};
-use crate::metadata::{
-    EditedPhotos, FoldedGroup, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto,
-};
+use crate::metadata::{EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto};
 use crate::sample;
-use crate::sidebar_layout;
 
 impl State {
     pub(crate) fn show_sample_content(&mut self) {
@@ -263,28 +260,6 @@ impl State {
         self.inspector = Default::default();
         self.notices.clear_toast();
         self.histograms.forget_those_kept();
-    }
-
-    pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
-        self.sidebar_layout.current = sidebar_layout::load_or_default(&file);
-        self.sidebar_layout.file = Some(file);
-    }
-
-    pub(crate) fn toggle_group(&mut self, group: FoldedGroup) {
-        let open_groups = &mut self.sidebar_layout.current.open_groups;
-        if !open_groups.remove(&group) {
-            open_groups.insert(group);
-        }
-        self.save_sidebar_layout();
-    }
-
-    fn save_sidebar_layout(&self) {
-        let Some(file) = &self.sidebar_layout.file else {
-            return;
-        };
-        if let Err(error) = sidebar_layout::save(file, &self.sidebar_layout.current) {
-            eprintln!("sidebar layout: {}: {error}", file.display());
-        }
     }
 }
 
