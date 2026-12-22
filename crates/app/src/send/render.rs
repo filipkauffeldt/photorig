@@ -64,7 +64,7 @@ fn decode_largest_embedded_jpeg(source: &Path) -> Result<(RgbaImage, SourceFacts
     let mut file =
         RawFile::open(source).map_err(|failure| SendError::undecodable(source, failure))?;
     let preview = largest_embedded_preview(&file.info)
-        .ok_or_else(|| SendError::undecodable(source, "it has no preview"))?;
+        .ok_or_else(|| SendError::undecodable(source, file.info.missing_preview()))?;
     let bytes = file
         .read(&preview)
         .map_err(|failure| SendError::unreadable(source, failure))?;
@@ -273,6 +273,23 @@ mod tests {
     fn decoded_size(jpeg: &[u8]) -> (u32, u32) {
         let image = decode_jpeg(jpeg, None).unwrap();
         (image.width, image.height)
+    }
+
+    #[test]
+    fn sending_a_heif_as_a_jpeg_says_that_its_picture_is_hevc() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.HIF");
+        std::fs::write(&source, crate::facts::tests::BARE_HEIF).unwrap();
+
+        let failure = render_jpeg(&source, &spec(), &PhotoMetadata::default()).unwrap_err();
+
+        assert_eq!(
+            failure.to_string(),
+            format!(
+                "cannot decode {}: its picture is HEVC (HEIF), which PhotoRig can't open",
+                photorig_core::path::display_path(&source)
+            )
+        );
     }
 
     #[test]

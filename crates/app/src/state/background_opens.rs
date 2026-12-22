@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use photorig_core::ImageId;
 use rune::Tx;
@@ -177,7 +178,7 @@ impl State {
             .map(|record| OpenWanted {
                 photo: record.id,
                 path: record.path.clone(),
-                companion: record.companion.clone(),
+                companion: record.companion_with_own_metadata().map(Path::to_owned),
             })
             .collect();
         self.metadata.open_several_in_background(wanted)

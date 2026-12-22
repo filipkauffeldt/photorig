@@ -37,6 +37,7 @@ mod full_screen;
 mod grid_scrollbar;
 mod header_fit;
 mod held_photos;
+mod hevc_pictures;
 mod hidden_files;
 mod info_rows;
 mod ingest;

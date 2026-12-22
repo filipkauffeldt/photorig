@@ -264,7 +264,7 @@ pub(super) fn work(shared: &Shared) {
 
 pub(super) fn decode_into(shared: &Shared, request: &LoupeRequest) {
     let index = request.index;
-    let Some(item) = shared.item(index).filter(|item| !item.is_video()) else {
+    let Some(item) = (shared.item(index)).filter(|item| !item.has_no_full_picture()) else {
         return;
     };
     match request.resolution {
@@ -296,6 +296,7 @@ fn publish_outcome(shared: &Shared, index: usize, outcome: Result<Shown, AppErro
             bounds,
         }),
         Ok(Shown::Preview) => shared.publish(LoaderEvent::PictureShapeChanged),
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
         Err(error) => shared.publish(LoaderEvent::Failed {
             index,
             reason: describe(&error),

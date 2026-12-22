@@ -260,7 +260,10 @@ fn first_photos_in_sort_order(
 ) -> Result<Vec<Item>, AppError> {
     let mut photos = Vec::new();
     let listed = library::items_in_folder(folder)?.items;
-    for photo in listed.into_iter().filter(|item| !item.is_video()) {
+    for photo in listed
+        .into_iter()
+        .filter(|item| !item.has_no_full_picture())
+    {
         if is_cancelled() {
             return Ok(Vec::new());
         }

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
+use photorig_core::{ImageRecord, MetadataFields, Orientation, is_heif_path, is_video_path};
 use photorig_meta::{
     CodeReplacementSet, Crop, ExpansionContext, existing_sidecar_of,
     expand_hot_codes_then_variables, sidecar_path_for,
@@ -63,18 +63,23 @@ pub(crate) fn plan_files(request: &SendRequest) -> Vec<PlannedFile> {
 }
 
 fn photo_files_to_send(record: &ImageRecord, options: &SendOptions) -> Vec<PathBuf> {
-    let Some(jpeg) = &record.companion else {
+    let Some(companion) = &record.companion else {
         return vec![record.path.clone()];
     };
     match (options.paired_files, options.saves_as_jpeg()) {
-        (PairedFiles::Both, true) | (PairedFiles::JpegOnly, _) => vec![jpeg.clone()],
-        (PairedFiles::Both, false) => vec![record.path.clone(), jpeg.clone()],
         (PairedFiles::RawOnly, _) => vec![record.path.clone()],
+        // Nothing can be made of a HEIF, so the JPEG is rendered from its raw.
+        (_, true) if is_heif_path(companion) => vec![record.path.clone()],
+        (PairedFiles::Both, true) | (PairedFiles::JpegOnly, _) => vec![companion.clone()],
+        (PairedFiles::Both, false) => vec![record.path.clone(), companion.clone()],
     }
 }
 
 fn plan_photo_file(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
     let saves_as_jpeg = request.options.saves_as_jpeg();
+    if !saves_as_jpeg && is_heif_companion(request.record, &source) {
+        return heif_companion_as_it_is(request, source);
+    }
     match (is_video_path(&source), saves_as_jpeg, is_jpeg(&source)) {
         (true, ..) | (false, false, false) => original_with_its_sidecar(request, source),
         (false, true, _) => vec![rendered_jpeg(request, source)],
@@ -122,23 +127,27 @@ fn pair_metadata_source(record: &ImageRecord, planned_source: &Path) -> Option<P
     is_the_companion.then(|| record.path.clone())
 }
 
-fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
-    let sidecar_name = remote_sidecar_name(request, &source);
-    let sidecar = match (template_use(request), request.include_sidecar) {
-        (Some(template), _) => Some(PlannedFile {
-            source: source.clone(),
-            metadata_source: None,
-            content: Content::TemplatedSidecar(template),
-            remote_file_name: sidecar_name,
-        }),
-        (None, true) => existing_sidecar_of(&source).map(|sidecar| PlannedFile {
-            source: sidecar,
-            metadata_source: None,
-            content: Content::Original,
-            remote_file_name: sidecar_name,
-        }),
-        (None, false) => None,
+fn is_heif_companion(record: &ImageRecord, source: &Path) -> bool {
+    record.companion.as_deref() == Some(source) && is_heif_path(source)
+}
+
+// The two share one sidecar. It goes once: with the raw where that is sent, else with the HEIF.
+fn heif_companion_as_it_is(request: &SendRequest, heif: PathBuf) -> Vec<PlannedFile> {
+    let sidecar = match request.options.paired_files {
+        PairedFiles::JpegOnly => planned_sidecar(request, &request.record.path),
+        PairedFiles::Both | PairedFiles::RawOnly => None,
     };
+    let original = PlannedFile {
+        metadata_source: pair_metadata_source(request.record, &heif),
+        remote_file_name: remote_name(request, &heif, &extension_of(&heif)),
+        content: Content::Original,
+        source: heif,
+    };
+    std::iter::once(original).chain(sidecar).collect()
+}
+
+fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
+    let sidecar = planned_sidecar(request, &source);
     let original = PlannedFile {
         metadata_source: None,
         remote_file_name: remote_name(request, &source, &extension_of(&source)),
@@ -146,6 +155,25 @@ fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<Plan
         source,
     };
     std::iter::once(original).chain(sidecar).collect()
+}
+
+fn planned_sidecar(request: &SendRequest, described: &Path) -> Option<PlannedFile> {
+    let sidecar_name = remote_sidecar_name(request, described);
+    match (template_use(request), request.include_sidecar) {
+        (Some(template), _) => Some(PlannedFile {
+            source: described.to_owned(),
+            metadata_source: None,
+            content: Content::TemplatedSidecar(template),
+            remote_file_name: sidecar_name,
+        }),
+        (None, true) => existing_sidecar_of(described).map(|sidecar| PlannedFile {
+            source: sidecar,
+            metadata_source: None,
+            content: Content::Original,
+            remote_file_name: sidecar_name,
+        }),
+        (None, false) => None,
+    }
 }
 
 // A video's own `name.mov.xmp` keeps that name, or it would land on the sidecar of the picture of
@@ -393,6 +421,43 @@ mod tests {
             .into_iter()
             .map(|planned| planned.remote_file_name)
             .collect()
+    }
+
+    #[test]
+    fn a_heif_beside_its_raw_goes_as_a_jpeg_would_but_is_never_rendered_from() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a.NEF", "a.HIF", "a.xmp"] {
+            std::fs::write(folder.path().join(name), b"").unwrap();
+        }
+        let mut pair = scenario();
+        pair.record.path = folder.path().join("a.NEF");
+        pair.record.companion = Some(folder.path().join("a.HIF"));
+        pair.include_sidecar = true;
+        use PairedFiles::{Both, JpegOnly, RawOnly};
+        let cases: &[(PairedFiles, Transmit, &[&str])] = &[
+            (Both, Transmit::Original, &["a.NEF", "a.xmp", "a.HIF"]),
+            (RawOnly, Transmit::Original, &["a.NEF", "a.xmp"]),
+            (JpegOnly, Transmit::Original, &["a.HIF", "a.xmp"]),
+            (Both, Transmit::SavedAsJpeg, &["a.jpg"]),
+            (JpegOnly, Transmit::SavedAsJpeg, &["a.jpg"]),
+        ];
+
+        for &(paired_files, transmit, expected) in cases {
+            pair.options.paired_files = paired_files;
+            pair.options.transmit = transmit;
+
+            assert_eq!(
+                planned_names(&pair),
+                expected,
+                "{paired_files:?} {transmit:?}"
+            );
+            assert!(
+                planned_metadata_sources(&pair)
+                    .iter()
+                    .all(|(source, _)| transmit != Transmit::SavedAsJpeg
+                        || source == &pair.record.path)
+            );
+        }
     }
 
     #[test]

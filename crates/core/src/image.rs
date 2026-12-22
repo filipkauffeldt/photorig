@@ -1,7 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
+
+use crate::media::is_heif_path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ImageId(pub u64);
@@ -125,4 +127,14 @@ pub struct ImageRecord {
     pub label: Option<ColorLabel>,
     #[serde(default)]
     pub shooting: crate::ShootingData,
+}
+
+impl ImageRecord {
+    /// The companion that keeps metadata of its own, as a JPEG does. A HEIF beside a raw keeps
+    /// none: the two are one picture with one sidecar.
+    pub fn companion_with_own_metadata(&self) -> Option<&Path> {
+        self.companion
+            .as_deref()
+            .filter(|companion| !is_heif_path(companion))
+    }
 }

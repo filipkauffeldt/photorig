@@ -4,10 +4,20 @@ pub const VIDEO_EXTENSIONS: [&str; 11] = [
     "mov", "mp4", "m4v", "avi", "nev", "mts", "m2ts", "mxf", "crm", "r3d", "braw",
 ];
 
+pub const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
+
 pub fn is_video_path(path: &Path) -> bool {
+    has_one_of_the_extensions(path, &VIDEO_EXTENSIONS)
+}
+
+pub fn is_heif_path(path: &Path) -> bool {
+    has_one_of_the_extensions(path, &HEIF_EXTENSIONS)
+}
+
+fn has_one_of_the_extensions(path: &Path, extensions: &[&str]) -> bool {
     path.extension().is_some_and(|extension| {
-        VIDEO_EXTENSIONS
+        extensions
             .iter()
-            .any(|video| extension.eq_ignore_ascii_case(video))
+            .any(|listed| extension.eq_ignore_ascii_case(listed))
     })
 }

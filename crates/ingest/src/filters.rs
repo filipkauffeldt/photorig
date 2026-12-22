@@ -33,7 +33,8 @@ impl ShotKind {
         match shot.primary.kind {
             FileKind::Raw => Self::Raw,
             FileKind::Jpeg => Self::Jpeg,
-            FileKind::OtherPhoto
+            FileKind::Heif
+            | FileKind::OtherPhoto
             | FileKind::VoiceMemo
             | FileKind::CardSidecar
             | FileKind::Video

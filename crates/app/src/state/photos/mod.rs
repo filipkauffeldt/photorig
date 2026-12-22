@@ -12,7 +12,9 @@ mod staging;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use photorig_core::{CameraInfo, ImageId, ImageRecord, Orientation, Rating, is_video_path};
+use photorig_core::{
+    CameraInfo, ImageId, ImageRecord, Orientation, Rating, is_heif_path, is_video_path,
+};
 use photorig_meta::Crop;
 
 pub(crate) use counts::LibraryCounts;
@@ -84,6 +86,16 @@ impl Photos {
     pub(crate) fn is_video(&self, index: usize) -> bool {
         self.record(index)
             .is_some_and(|record| is_video_path(&record.path))
+    }
+
+    pub(crate) fn is_heif(&self, index: usize) -> bool {
+        self.record(index)
+            .is_some_and(|record| is_heif_path(&record.path))
+    }
+
+    pub(crate) fn has_no_full_picture(&self, index: usize) -> bool {
+        self.record(index)
+            .is_some_and(|record| library::has_no_full_picture(&record.path))
     }
 
     pub(crate) fn holds_a_video_among(&self, indices: impl IntoIterator<Item = usize>) -> bool {

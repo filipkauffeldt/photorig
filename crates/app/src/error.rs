@@ -64,6 +64,18 @@ pub(crate) fn describe(error: &dyn Error) -> String {
     description
 }
 
+impl AppError {
+    pub(crate) fn is_hevc_picture(&self) -> bool {
+        matches!(
+            self,
+            AppError::Preview {
+                source: photorig_preview::Error::HevcPicture,
+                ..
+            }
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

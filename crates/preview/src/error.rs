@@ -14,6 +14,8 @@ pub enum Error {
     TruncatedBox(&'static str),
     #[error("no embedded preview found")]
     NoPreview,
+    #[error("its picture is HEVC (HEIF), which PhotoRig can't open")]
+    HevcPicture,
     #[error("JPEG decode failed: {0}")]
     Decode(String),
     #[error("JPEG is too large to decode: {width}x{height} pixels")]

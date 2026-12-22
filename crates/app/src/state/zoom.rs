@@ -335,7 +335,8 @@ fn zoomed_frame(
     let level = browsing.zoomed_level()?;
     let frame = zoom_frames(browsing, pictures, stage_size, display_scale)
         .into_iter()
-        .nth(position)?;
+        .nth(position)
+        .filter(|frame| !pictures.photos.has_no_full_picture(frame.index))?;
     let spot = browsing.frame_spots().get(position).copied()?;
     let size = scaled(frame.picture_at_actual_size?, level);
     let image = pictures.loupe.images.get(&frame.index)?;

@@ -32,6 +32,8 @@ The footer counts files in the open folders that PhotoRig does not show (such as
 
 Videos are listed with the photos and can be rated, captioned, renamed, copied and uploaded like them. PhotoRig does not play them: each shows a tile with its type and, where the file states it, its length.
 
+HEIF files (`.hif`, `.heif`, `.heic`) are listed too. Their pictures are HEVC, which PhotoRig does not decode: the grid and filmstrip show the small preview the camera stored, where it stored one, and Single and Compare show a tile. A Canon raw shot in HDR PQ holds its previews as HEVC as well, so it stands as a tile in every view. A HEIF beside a raw of the same name belongs to that raw, as a paired JPEG does; with both there, the JPEG is the raw's companion and the HEIF is listed on its own.
+
 Press <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> to hide or restore both sidebars. Toggle them individually with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (left) and <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (metadata). Drag the edge of either sidebar or the filmstrip to resize it, and double-click the handle to reset.
 
 ### Zoom, focus point, crop, and voice memos

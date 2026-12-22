@@ -81,7 +81,7 @@ pub(super) fn work(shared: &Shared) {
 
 pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
     let index = request.index;
-    if shared.item(index).is_some_and(|item| item.is_video()) {
+    if (shared.item(index)).is_some_and(|item| item.has_no_full_picture()) {
         return;
     }
     let shown_with_stored_values = request
@@ -103,6 +103,7 @@ pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
             histogram: Box::new(histogram),
             kind: request.kind,
         }),
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
         Err(error) => shared.publish(LoaderEvent::Failed {
             index,
             reason: describe(&error),

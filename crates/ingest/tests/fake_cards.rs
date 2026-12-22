@@ -817,6 +817,32 @@ fn a_raw_jpeg_and_voice_memo_are_one_record_with_a_shared_name_and_a_sidecar() {
 }
 
 #[test]
+fn a_heif_beside_its_raw_is_its_companion_and_the_raw_alone_is_described() {
+    let root = TempDir::new().unwrap();
+    let card = root.path().join("card");
+    write_file(&card.join("DCIM/100NCZ_8/DSC_0001.NEF"), b"raw");
+    write_file(&card.join("DCIM/100NCZ_8/DSC_0001.HIF"), b"heif");
+    let plan = IngestPlan {
+        layout: Layout::new("{card}", "{seq:3}").unwrap(),
+        metadata: Some(Box::new(|file| {
+            let extension = file.destination.extension().unwrap().to_string_lossy();
+            Ok(MetadataOutput::Sidecar(extension.into_owned().into_bytes()))
+        })),
+        ..plan_in(root.path())
+    };
+
+    let run = ingest(plan, vec![open(&card)]);
+
+    let records = run.records();
+    assert_eq!(records.len(), 1);
+    let companion = records[0].companion.as_ref().unwrap();
+    assert!(companion.ends_with("destination/card/001.HIF"));
+    let destination = files_below(&root.path().join("destination/card"));
+    assert_eq!(destination["001.HIF"], b"heif");
+    assert_eq!(destination["001.xmp"], b"NEF");
+}
+
+#[test]
 fn nothing_in_dcim_is_left_behind() {
     let root = TempDir::new().unwrap();
     let card = root.path().join("card");

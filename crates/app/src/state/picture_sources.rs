@@ -15,12 +15,13 @@ impl PictureSources<'_> {
     }
 
     pub(crate) fn has_nothing_to_show_of(&self, index: usize) -> bool {
-        self.has_no_thumbnail_of(index)
-            && !self
-                .loupe
-                .images
-                .get(&index)
-                .is_some_and(|image| image.textures.screen.size().0 > 0)
+        self.photos.has_no_full_picture(index)
+            || (self.loader.is_unreadable(index)
+                && !self
+                    .loupe
+                    .images
+                    .get(&index)
+                    .is_some_and(|image| image.textures.screen.size().0 > 0))
     }
 }
 

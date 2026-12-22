@@ -1,13 +1,20 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use photorig_core::ImageRecord;
 use rune::{OpenPathError, OpenWithRequest, Tx};
 
 use super::State;
 use crate::external_editor::{Launch, plan_launch};
-use crate::facts::is_jpeg;
 use crate::file_ops::file_set_of;
 use crate::settings::PairFile;
+
+fn file_to_open(record: &ImageRecord, send: PairFile) -> PathBuf {
+    match record.companion_with_own_metadata() {
+        Some(jpeg) if send == PairFile::Jpeg => jpeg.to_owned(),
+        _ => record.path.clone(),
+    }
+}
 
 impl State {
     pub(crate) fn open_in_editor(&mut self, transaction: &mut Tx) {
@@ -77,17 +84,11 @@ impl State {
     }
 
     fn files_to_open(&self) -> Vec<PathBuf> {
-        let wants_jpeg = self.settings.editor.send == PairFile::Jpeg;
+        let send = self.settings.editor.send;
         self.browsing
             .action_targets()
             .into_iter()
-            .map(|index| {
-                let record = &self.photos.records()[index];
-                match &record.companion {
-                    Some(companion) if wants_jpeg == is_jpeg(companion) => companion.clone(),
-                    _ => record.path.clone(),
-                }
-            })
+            .map(|index| file_to_open(&self.photos.records()[index], send))
             .collect()
     }
 
@@ -111,6 +112,34 @@ impl State {
             if let Err(error) = transaction.open_path(file) {
                 self.notices.report_problem("Cannot open file", &error);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::record_named;
+
+    #[test]
+    fn only_a_jpeg_beside_a_raw_is_sent_in_its_place() {
+        let cases = [
+            ("a.jpg", PairFile::Jpeg, "a.jpg"),
+            ("a.jpg", PairFile::Raw, "a.NEF"),
+            ("a.HIF", PairFile::Jpeg, "a.NEF"),
+            ("a.HIF", PairFile::Raw, "a.NEF"),
+        ];
+
+        for (companion, send, expected) in cases {
+            let mut record = record_named("a");
+            record.path = "a.NEF".into();
+            record.companion = Some(companion.into());
+
+            assert_eq!(
+                file_to_open(&record, send),
+                PathBuf::from(expected),
+                "{companion} {send:?}"
+            );
         }
     }
 }

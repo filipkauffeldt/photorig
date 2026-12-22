@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use photorig_core::{ImageId, ImageRecord};
@@ -522,9 +522,8 @@ fn shift_files_of(record: &ImageRecord, offset: i64) -> (Option<ShiftedPhoto>, V
     let files = [
         Some((ShiftedFile::Primary, record.path.clone())),
         record
-            .companion
-            .clone()
-            .map(|path| (ShiftedFile::Companion, path)),
+            .companion_with_own_metadata()
+            .map(|path| (ShiftedFile::Companion, path.to_owned())),
     ];
     let mut shifts = Vec::new();
     let mut failures = Vec::new();
@@ -615,7 +614,7 @@ fn has_the_primary_file(photo: &ShiftedPhoto) -> bool {
 fn path_of(record: &ImageRecord, file: ShiftedFile) -> Option<PathBuf> {
     match file {
         ShiftedFile::Primary => Some(record.path.clone()),
-        ShiftedFile::Companion => record.companion.clone(),
+        ShiftedFile::Companion => record.companion_with_own_metadata().map(Path::to_owned),
     }
 }
 
@@ -693,6 +692,25 @@ mod tests {
         state.shift_seconds_mut().unwrap().text = seconds.to_string();
         state.apply_shift_capture_time(transaction);
         wait_for_the_shift(state, transaction);
+    }
+
+    #[test]
+    fn a_raw_and_its_heif_share_one_sidecar_that_is_shifted_and_rated_once() {
+        let folder = tempfile::tempdir().unwrap();
+        write_nef(folder.path(), "a", false);
+        std::fs::write(folder.path().join("a.HIF"), b"picture").unwrap();
+        let mut state = state_over(folder.path());
+        let mut transaction = Tx::default();
+        state.click(0, Mods::default());
+
+        shift_by_seconds(&mut state, 10, &mut transaction);
+        state.apply(Action::Rate3, &mut transaction);
+        state.metadata.fence_saves().wait();
+
+        let raw = folder.path().join("a.NEF");
+        assert_eq!(sidecar_capture_time(&raw), Some(at("2026-12-01 17:42:18")));
+        assert_eq!(read_photo_metadata(&raw).unwrap().rating.stars(), 3);
+        assert!(!folder.path().join("a.HIF.xmp").exists());
     }
 
     fn shift_on_this_thread_until(

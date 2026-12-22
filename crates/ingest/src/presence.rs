@@ -307,7 +307,7 @@ fn has_its_size(file: &IngestedCardFile, root: usize, size: u64) -> bool {
 // A template rewrites some files while copying, and people edit them and sidecars afterwards.
 fn can_be_rewritten(source: &SourceFile) -> bool {
     match source.kind {
-        FileKind::CardSidecar | FileKind::Jpeg | FileKind::OtherPhoto => true,
+        FileKind::CardSidecar | FileKind::Jpeg | FileKind::Heif | FileKind::OtherPhoto => true,
         FileKind::Raw => source
             .extension()
             .eq_ignore_ascii_case(EDITABLE_RAW_EXTENSION),

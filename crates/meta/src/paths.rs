@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use photorig_core::is_video_path;
+use photorig_core::{is_heif_path, is_video_path};
 
 const RAW_EXTENSIONS: [&str; 25] = [
     "3fr", "arw", "cr2", "cr3", "crw", "dng", "erf", "fff", "iiq", "kdc", "mef", "mos", "mrw",
@@ -35,25 +35,59 @@ pub fn is_xmp_path(path: &Path) -> bool {
 const SIDECAR_EXTENSION: &str = "xmp";
 const UPPERCASE_SIDECAR_EXTENSION: &str = "XMP";
 
-// A still picture and a video of one name would share `name.xmp`. The picture keeps it, and the
-// video then uses `name.mov.xmp`.
+// Files of one name would share `name.xmp`. Any other still picture keeps it before a HEIF, and
+// any still picture before a video, and the other then uses `name.ext.xmp`.
 pub fn sidecar_path_for(path: &Path) -> PathBuf {
     match existing_sidecar_of(path) {
         Some(sidecar) => sidecar,
-        None if is_video_path(path) && has_still_picture_beside(path) => own_sidecar_path(path),
+        None if may_yield_the_shared_sidecar(path) && is_kept_by_another_picture(path) => {
+            own_sidecar_path(path)
+        }
         None => path.with_extension(SIDECAR_EXTENSION),
     }
 }
 
-/// Unlike [`sidecar_path_for`], lists the folder only when a video could be taking a `name.xmp`
-/// that is there, so it is cheap to ask of every file in a folder.
+/// Unlike [`sidecar_path_for`], lists the folder only when a video or a HEIF could be taking a
+/// `name.xmp` that is there, so it is cheap to ask of every file in a folder.
 pub fn existing_sidecar_of(path: &Path) -> Option<PathBuf> {
     let shared = || file_in_either_case(path.with_extension(SIDECAR_EXTENSION));
-    if !is_video_path(path) {
+    if !may_yield_the_shared_sidecar(path) {
         return shared();
     }
     file_in_either_case(own_sidecar_path(path))
-        .or_else(|| shared().filter(|_| !has_still_picture_beside(path)))
+        .or_else(|| shared().filter(|_| !is_kept_by_another_picture(path)))
+}
+
+/// Whether a file of this kind can have `name.ext.xmp` as its sidecar.
+pub fn may_yield_the_shared_sidecar(path: &Path) -> bool {
+    is_video_path(path) || is_heif_path(path)
+}
+
+// A folder that cannot be listed counts as holding one: `name.ext.xmp` overwrites nobody's file.
+fn is_kept_by_another_picture(file: &Path) -> bool {
+    let Some(stem) = file.file_stem() else {
+        return false;
+    };
+    let folder = file
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stem = stem.to_string_lossy().to_lowercase();
+    let is_among = |pictures: &StillPictures| {
+        let Some(pictures) = pictures else {
+            return true;
+        };
+        pictures.contains(&(stem.clone(), false))
+            || (is_video_path(file) && pictures.contains(&(stem.clone(), true)))
+    };
+    LISTED_BY_THIS_SCAN.with_borrow_mut(|listed| match listed {
+        Some(listed) => is_among(
+            listed
+                .entry(folder.to_owned())
+                .or_insert_with(|| still_pictures_in(folder)),
+        ),
+        None => is_among(&still_pictures_in(folder)),
+    })
 }
 
 fn own_sidecar_path(path: &Path) -> PathBuf {
@@ -73,16 +107,17 @@ fn file_in_either_case(sidecar: PathBuf) -> Option<PathBuf> {
     }
 }
 
-// None for a folder that cannot be listed.
-type StillPictureStems = Option<HashSet<String>>;
+// Each still picture's stem, and whether that file is a HEIF. None for a folder that cannot be
+// listed.
+type StillPictures = Option<HashSet<(String, bool)>>;
 
 thread_local! {
-    static LISTED_BY_THIS_SCAN: RefCell<Option<HashMap<PathBuf, StillPictureStems>>> =
+    static LISTED_BY_THIS_SCAN: RefCell<Option<HashMap<PathBuf, StillPictures>>> =
         const { RefCell::new(None) };
 }
 
 /// For reading through many files: the sidecar questions `scan` asks on this thread list each
-/// folder once, not once per video, and so do not see pictures that arrive while it runs.
+/// folder once, not once per file, and so do not see pictures that arrive while it runs.
 pub fn listing_each_folder_once<T>(scan: impl FnOnce() -> T) -> T {
     let outer = LISTED_BY_THIS_SCAN.replace(Some(HashMap::new()));
     let result = scan();
@@ -90,41 +125,19 @@ pub fn listing_each_folder_once<T>(scan: impl FnOnce() -> T) -> T {
     result
 }
 
-// A folder that cannot be listed counts as holding one: `name.mov.xmp` overwrites nobody's file.
-fn has_still_picture_beside(video: &Path) -> bool {
-    let Some(stem) = video.file_stem() else {
-        return false;
-    };
-    let folder = video
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let stem = stem.to_string_lossy().to_lowercase();
-    let is_among =
-        |stems: &StillPictureStems| stems.as_ref().is_none_or(|stems| stems.contains(&stem));
-    LISTED_BY_THIS_SCAN.with_borrow_mut(|listed| match listed {
-        Some(listed) => is_among(
-            listed
-                .entry(folder.to_owned())
-                .or_insert_with(|| still_picture_stems(folder)),
-        ),
-        None => is_among(&still_picture_stems(folder)),
-    })
-}
-
-fn still_picture_stems(folder: &Path) -> StillPictureStems {
+fn still_pictures_in(folder: &Path) -> StillPictures {
     let entries = std::fs::read_dir(folder).ok()?;
-    let stems = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = PathBuf::from(entry.file_name());
-            is_still_picture_path(&name)
-                .then(|| name.file_stem())
-                .flatten()
-                .map(|stem| stem.to_string_lossy().to_lowercase())
-        })
-        .collect();
-    Some(stems)
+    let mut pictures = HashSet::new();
+    for entry in entries.flatten() {
+        let name = PathBuf::from(entry.file_name());
+        if !is_still_picture_path(&name) {
+            continue;
+        }
+        if let Some(stem) = name.file_stem() {
+            pictures.insert((stem.to_string_lossy().to_lowercase(), is_heif_path(&name)));
+        }
+    }
+    Some(pictures)
 }
 
 fn is_still_picture_path(path: &Path) -> bool {
@@ -229,6 +242,38 @@ mod tests {
             );
             assert_eq!(
                 existing_sidecar_of(&video),
+                Some(folder.path().join(expected)).filter(|sidecar| sidecar.is_file()),
+                "{beside:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_heif_yields_name_xmp_to_any_picture_of_its_name_that_is_not_a_heif() {
+        let cases: &[(&[&str], &str)] = &[
+            (&[], "a.xmp"),
+            (&["a.heic", "a.MOV", "b.NEF"], "a.xmp"),
+            (&["A.nef"], "a.HIF.xmp"),
+            (&["a.jpg", "a.xmp"], "a.HIF.xmp"),
+            (&["a.tif"], "a.HIF.xmp"),
+            (&["a.CR3", "a.xmp"], "a.HIF.xmp"),
+            (&["a.NEF", "a.HIF.xmp"], "a.HIF.xmp"),
+        ];
+
+        for (beside, expected) in cases {
+            let folder = tempfile::tempdir().unwrap();
+            for name in *beside {
+                std::fs::write(folder.path().join(name), "").unwrap();
+            }
+            let heif = folder.path().join("a.HIF");
+
+            assert_eq!(
+                sidecar_path_for(&heif),
+                folder.path().join(expected),
+                "{beside:?}"
+            );
+            assert_eq!(
+                existing_sidecar_of(&heif),
                 Some(folder.path().join(expected)).filter(|sidecar| sidecar.is_file()),
                 "{beside:?}"
             );

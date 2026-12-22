@@ -28,15 +28,7 @@ fn write_file(folder: &TempDir, name: &str) {
 #[test]
 fn the_footer_counts_files_not_shown_across_folder_switches_and_refreshes() {
     let with_hidden = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
-    for name in [
-        "a.HEIC",
-        "b.HEIC",
-        "c.tif",
-        "d.PNG",
-        "e.png",
-        "f.PNG",
-        "notes.txt",
-    ] {
+    for name in ["a.AVIF", "c.tif", "d.PNG", "e.png", "f.PNG", "notes.txt"] {
         write_file(&with_hidden, name);
     }
     let without_hidden = photo_folder(&[("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01")]);
@@ -45,11 +37,11 @@ fn the_footer_counts_files_not_shown_across_folder_switches_and_refreshes() {
     assert!(app.shows_text("5 not shown"));
     assert_eq!(
         tooltip_over(&mut app, "files-not-shown").as_deref(),
-        Some("3 PNG, 1 HEIC, 1 TIF")
+        Some("3 PNG, 1 AVIF, 1 TIF")
     );
     assert_eq!(
         accessible_label(&app, "files-not-shown").as_deref(),
-        Some("5 files not shown: 3 PNG, 1 HEIC, 1 TIF")
+        Some("5 files not shown: 3 PNG, 1 AVIF, 1 TIF")
     );
 
     app.runtime.update(|state, transaction| {
@@ -123,8 +115,8 @@ fn an_empty_grid_lists_the_files_not_shown_unless_a_filter_hides_photos() {
 fn an_empty_grid_wraps_many_types_inside_a_narrow_grid() {
     let folder = tempfile::tempdir().unwrap();
     for name in [
-        "a.HEIC", "b.HEIF", "c.HIF", "d.AVIF", "e.TIF", "f.TIFF", "g.PNG", "h.PSD", "i.WEBP",
-        "j.GIF", "k.BMP", "l.3FR", "m.FFF", "n.IIQ", "o.X3F", "p.CRW", "q.GPR", "r.RWL",
+        "d.AVIF", "e.TIF", "f.TIFF", "g.PNG", "h.PSD", "i.WEBP", "j.GIF", "k.BMP", "l.3FR",
+        "m.FFF", "n.IIQ", "o.X3F", "p.CRW", "q.GPR", "r.RWL",
     ] {
         write_file(&folder, name);
     }
@@ -132,11 +124,11 @@ fn an_empty_grid_wraps_many_types_inside_a_narrow_grid() {
         folder: Some(folder.path().to_owned()),
         ..Options::default()
     };
-    let narrow_window = (900.0, 614.0);
+    let narrow_window = (820.0, 614.0);
     let app = launch_in_a_window(options, tempfile::tempdir().unwrap(), narrow_window);
 
     assert!(app.shows_text("No images"));
-    assert!(app.shows_text("18 files not shown"));
+    assert!(app.shows_text("15 files not shown"));
     let grid = rect_of(&app, "empty-grid");
     let count = rect_of(&app, "empty-files-not-shown");
     let types = rect_of(&app, "empty-files-not-shown-types");
