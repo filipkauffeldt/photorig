@@ -1,7 +1,7 @@
 use photorig_core::{ColorLabel, MetadataFields, Orientation, Rating};
 use serde::{Deserialize, Serialize};
 
-use crate::contact::{self, unshown_contact_members};
+use crate::contact::{self, contact_members, member_texts, serialize_unshown};
 use crate::crop::{Crop, crop_of};
 use crate::fields::{self, FieldName, FieldValue};
 use crate::xml::{XmlAttribute, XmlContent, XmlElement, parse_document, serialize_document};
@@ -328,8 +328,12 @@ pub fn packet_for(metadata: &PhotoMetadata) -> String {
 
 pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
     let mut fields = MetadataFields::default();
+    let contact_members = contact_members(document);
     for property in FIELD_PROPERTIES {
-        let texts = property_texts(document, property.spec);
+        let texts = match property.spec.container {
+            Container::ContactMember => member_texts(&contact_members, property.spec.local),
+            _ => property_texts(document, property.spec),
+        };
         assign_field(&mut fields, property.field, texts);
     }
     let (rating, raw_rating) = rating_of(document);
@@ -340,7 +344,7 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         label,
         tagged: tagged_of(document),
         orientation: orientation_of(document),
-        unshown_contact_info: unshown_contact_members(document),
+        unshown_contact_info: serialize_unshown(contact_members),
         crop: crop_of(document),
         raw_rating,
         raw_label,
@@ -797,6 +801,10 @@ fn ensure_namespace(description: &mut XmlElement, namespace: &str, prefix: &str)
 }
 
 pub(crate) fn remove_property(element: &mut XmlElement, spec: PropertySpec) {
+    if spec.container == Container::ContactMember {
+        contact::set_member(element, spec.local, None);
+        return;
+    }
     element.content.retain(|item| !is_spec_element(item, spec));
     element
         .attributes
@@ -819,7 +827,7 @@ fn attribute_matches_spec(attribute: &XmlAttribute, spec: PropertySpec) -> bool 
 
 pub(crate) fn property_texts(document: &XmlElement, spec: PropertySpec) -> Vec<String> {
     if spec.container == Container::ContactMember {
-        return contact::member_texts(document, spec.local);
+        return member_texts(&contact_members(document), spec.local);
     }
     let mut texts = Vec::new();
     collect_property_texts(document, spec, &mut texts);
@@ -1430,5 +1438,20 @@ mod tests {
 
         assert_eq!(read.orientation, None);
         assert!(serialize_packet(&document).contains("<tiff:Orientation>9</tiff:Orientation>"));
+    }
+
+    #[test]
+    fn removing_a_contact_member_takes_it_out_of_the_structure() {
+        let mut document = new_document();
+        let mut metadata = PhotoMetadata::default();
+        metadata.fields.creator_city = Some("Exampleton".to_owned());
+        metadata.fields.creator_country = Some("Sweden".to_owned());
+        merge_metadata(&mut document, &metadata);
+
+        remove_property(&mut document, property_of(FieldName::CreatorCity));
+
+        let read_back = read_metadata(&document).fields;
+        assert_eq!(read_back.creator_city, None);
+        assert_eq!(read_back.creator_country.as_deref(), Some("Sweden"));
     }
 }

@@ -21,8 +21,8 @@ const SHOWN_MEMBERS: [&str; 8] = [
     "CiUrlWork",
 ];
 
-pub(crate) fn member_texts(document: &XmlElement, local: &str) -> Vec<String> {
-    members_of_document(document)
+pub(crate) fn member_texts(members: &[XmlElement], local: &str) -> Vec<String> {
+    members
         .iter()
         .filter(|member| is_member(member, local))
         .flat_map(element_value_texts)
@@ -30,7 +30,7 @@ pub(crate) fn member_texts(document: &XmlElement, local: &str) -> Vec<String> {
 }
 
 pub(crate) fn has_member(document: &XmlElement, local: &str) -> bool {
-    members_of_document(document)
+    contact_members(document)
         .iter()
         .any(|member| is_member(member, local))
 }
@@ -39,7 +39,7 @@ pub(crate) fn set_member(document: &mut XmlElement, local: &str, text: Option<St
     if text.is_none() && !has_member(document, local) {
         return;
     }
-    let mut members = members_of_document(document);
+    let mut members = contact_members(document);
     members.retain(|member| !is_member(member, local));
     if let Some(text) = text {
         members.push(XmlElement::qualified(IPTC_CORE_NAMESPACE, local, PREFIX).with_text(&text));
@@ -48,9 +48,12 @@ pub(crate) fn set_member(document: &mut XmlElement, local: &str, text: Option<St
 }
 
 pub(crate) fn unshown_contact_members(document: &XmlElement) -> Option<String> {
-    let mut unshown = members_of_document(document);
-    unshown.retain(|member| !is_shown(member));
-    (!unshown.is_empty()).then(|| serialize_document(&structure_of(unshown)))
+    serialize_unshown(contact_members(document))
+}
+
+pub(crate) fn serialize_unshown(mut members: Vec<XmlElement>) -> Option<String> {
+    members.retain(|member| !is_shown(member));
+    (!members.is_empty()).then(|| serialize_document(&structure_of(members)))
 }
 
 pub(crate) fn replace_unshown_members(document: &mut XmlElement, structure: Option<&str>) {
@@ -59,7 +62,7 @@ pub(crate) fn replace_unshown_members(document: &mut XmlElement, structure: Opti
         Some(Err(_)) => return,
         None => Vec::new(),
     };
-    let mut members = members_of_document(document);
+    let mut members = contact_members(document);
     members.retain(is_shown);
     members.extend(replacement.into_iter().filter(|member| !is_shown(member)));
     store_members(document, members);
@@ -84,9 +87,7 @@ pub(crate) fn without_shown_members(structure: &str) -> Option<String> {
     let Ok(parsed) = parse_document(structure) else {
         return Some(structure.to_owned());
     };
-    let mut unshown = members_of_structure(&parsed);
-    unshown.retain(|member| !is_shown(member));
-    (!unshown.is_empty()).then(|| serialize_document(&structure_of(unshown)))
+    serialize_unshown(members_of_structure(&parsed))
 }
 
 fn is_member(member: &XmlElement, local: &str) -> bool {
@@ -99,7 +100,7 @@ fn is_shown(member: &XmlElement) -> bool {
         .any(|local| is_member(member, local))
 }
 
-fn members_of_document(document: &XmlElement) -> Vec<XmlElement> {
+pub(crate) fn contact_members(document: &XmlElement) -> Vec<XmlElement> {
     let mut members = Vec::new();
     collect_members(document, &mut Vec::new(), &mut members);
     members
