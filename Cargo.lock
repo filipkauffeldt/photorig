@@ -2182,11 +2182,13 @@ dependencies = [
  "photorig-update",
  "png",
  "rand",
+ "rcgen",
  "regex",
  "rune",
  "rune-kit",
  "rune-theme-opencode",
  "russh",
+ "rustls",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -2279,6 +2281,7 @@ name = "photorig-transfer"
 version = "0.0.0-dev"
 dependencies = [
  "apple-native-keyring-store",
+ "der",
  "dirs",
  "keyring-core",
  "photorig-core",
@@ -2297,6 +2300,7 @@ dependencies = [
  "windows-native-keyring-store",
  "x509-parser",
  "zbus-secret-service-keyring-store",
+ "zeroize",
 ]
 
 [[package]]

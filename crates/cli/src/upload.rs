@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use photorig_transfer::{
-    AuthMethod, Credential, DestinationPreset, IfExists, JobId, PresetFile, Protocol, QueueOptions,
-    ResolvedDestination, TransferError, UploadEvent, UploadJob, UploadQueue, fresh_preset_id,
-    ftps_certificate_fingerprint, keychain,
+    AuthMethod, Credential, DestinationPreset, IfExists, JobId, KeyPassphrase, PresetFile,
+    Protocol, QueueOptions, ResolvedDestination, TransferError, UploadEvent, UploadJob,
+    UploadQueue, fresh_preset_id, ftps_certificate_fingerprint, keychain,
 };
 
 #[derive(clap::Args)]
@@ -165,18 +165,19 @@ fn resolve_destination(arguments: &Args) -> Result<ResolvedDestination> {
 
 fn credential_from_arguments(arguments: &Args) -> std::result::Result<Credential, TransferError> {
     if let Some(password) = &arguments.password {
-        return Ok(Credential::Password(password.clone()));
+        return Ok(Credential::Password(password.clone().into()));
     }
     if let Some(key_file) = &arguments.key_file {
         return Ok(Credential::KeyFile {
             path: key_file.clone(),
+            passphrase: KeyPassphrase::NotGiven,
         });
     }
     match rpassword::prompt_password(format!(
         "Password for {}: ",
         arguments.to.clone().unwrap_or_default()
     )) {
-        Ok(password) => Ok(Credential::Password(password)),
+        Ok(password) => Ok(Credential::Password(password.into())),
         Err(failure) => Err(TransferError::CredentialUnresolved {
             message: format!("cannot read a password from the terminal: {failure}"),
         }),
@@ -364,6 +365,7 @@ fn list_presets() -> Result<()> {
         let auth = match &preset.auth {
             AuthMethod::Password => "keychain".into(),
             AuthMethod::KeyFile { path } => path.clone(),
+            AuthMethod::SshAgent => "ssh-agent".into(),
         };
         let pin = if preset.pinned_certificate.is_some() {
             " pinned"
@@ -433,6 +435,9 @@ fn remove_preset(name: &str) -> Result<()> {
     file.save(&path)?;
     if let Err(failure) = keychain::delete_password(preset.keychain_account()) {
         println!("note: the keychain password was not deleted: {failure}");
+    }
+    if let Err(failure) = keychain::delete_passphrase(preset.keychain_account()) {
+        println!("note: the key file passphrase was not deleted: {failure}");
     }
     println!("removed preset {name}");
     Ok(())

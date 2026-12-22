@@ -30,6 +30,7 @@ mod folder_switcher;
 mod folders;
 #[path = "ftp_server.rs"]
 mod ftp_server;
+mod ftps_server;
 mod full_screen;
 mod grid_scrollbar;
 mod header_fit;

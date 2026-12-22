@@ -6,12 +6,17 @@ use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::Duration;
 
 use russh::keys::Algorithm;
-use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
+use russh::server::{
+    Auth, ChannelOpenHandle, Msg, PublicKeyOffer, Server as _, Session, VerifiedPublicKey,
+};
 use russh::{Channel, ChannelId};
 use russh_sftp::protocol::{
     Attrs, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle,
     SftpString, Status, StatusCode, Version,
 };
+
+#[cfg(unix)]
+mod fake_agent;
 
 use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, TransferError,
@@ -35,6 +40,9 @@ struct TestState {
     refuse_writes_saying: Option<&'static str>,
     free_blocks: Option<u64>,
     shares_no_cipher: bool,
+    authorized_keys: Vec<russh::keys::ssh_key::PublicKey>,
+    offered_keys: Mutex<Vec<(russh::keys::ssh_key::PublicKey, Algorithm)>>,
+    keys_refused_before_the_server_hangs_up: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -48,6 +56,11 @@ enum SilentAt {
 }
 
 impl TestState {
+    fn accepts(&self, offered: &russh::keys::ssh_key::PublicKey) -> bool {
+        self.accept_any_public_key
+            || (self.authorized_keys.iter()).any(|key| key.key_data() == offered.key_data())
+    }
+
     async fn go_silent_at(&self, point: SilentAt) {
         if self.silent_at == Some(point) {
             std::future::pending::<()>().await;
@@ -97,12 +110,26 @@ impl russh::server::Handler for TestSshSession {
         }
     }
 
+    async fn auth_publickey_offered(
+        &mut self,
+        _user: &str,
+        offer: PublicKeyOffer<'_>,
+    ) -> Result<Auth, Self::Error> {
+        let offered = (offer.public_key.clone(), offer.algorithm.clone());
+        self.state.offered_keys.lock().unwrap().push(offered);
+        if self.state.accepts(offer.public_key) {
+            Ok(Auth::Accept)
+        } else {
+            Ok(Auth::reject())
+        }
+    }
+
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        _key: VerifiedPublicKey<'_>,
+        key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        if self.state.accept_any_public_key {
+        if self.state.accepts(key.public_key) {
             Ok(Auth::Accept)
         } else {
             Ok(Auth::reject())
@@ -401,6 +428,7 @@ fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
         },
         false => russh::Preferred::default(),
     };
+    let max_auth_attempts = state.keys_refused_before_the_server_hangs_up.unwrap_or(10);
     let mut server = TestSshServer { state };
     let (port_sender, port_receiver) = mpsc::channel();
     std::thread::spawn(move || {
@@ -425,6 +453,7 @@ fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
                 auth_rejection_time_initial: Some(Duration::ZERO),
                 keys: vec![host_key],
                 preferred,
+                max_auth_attempts,
                 ..Default::default()
             };
             server
@@ -795,7 +824,14 @@ fn authenticates_with_a_private_key_file() {
     );
     let job = queue.enqueue(upload_job(
         &source,
-        sftp_destination(port, "/incoming", Credential::KeyFile { path: key_path }),
+        sftp_destination(
+            port,
+            "/incoming",
+            Credential::KeyFile {
+                path: key_path,
+                passphrase: photorig_transfer::KeyPassphrase::NotGiven,
+            },
+        ),
     ));
     let collected = collect_events_until_settled(&event_receiver, 1);
     queue.shutdown();
@@ -1338,4 +1374,253 @@ fn a_slow_upload_that_keeps_moving_is_not_cut() {
     queue.shutdown();
 
     assert_succeeded(&collected, job);
+}
+
+fn a_client_key(algorithm: Algorithm) -> russh::keys::PrivateKey {
+    russh::keys::PrivateKey::random(&mut rand::rng(), algorithm).expect("generating a client key")
+}
+
+fn key_file_credential(folder: &Path, key: &russh::keys::PrivateKey) -> Credential {
+    let text = key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .expect("serializing the client key");
+    let path = folder.join("id_client");
+    std::fs::write(&path, text.as_str()).expect("writing the client key");
+    Credential::KeyFile {
+        path,
+        passphrase: photorig_transfer::KeyPassphrase::NotGiven,
+    }
+}
+
+fn sign_in_to(
+    state: &Arc<TestState>,
+    folder: &Path,
+    credential: Credential,
+    time_limit: Duration,
+) -> Result<(), TransferError> {
+    let port = spawn_test_sftp_server(state.clone());
+    let destination = sftp_destination(port, "/incoming", credential);
+    test_connection_with_known_hosts(
+        &destination,
+        time_limit,
+        Some(&store_trusting_server(port, folder)),
+    )
+}
+
+#[test]
+fn signs_with_an_rsa_key_using_sha2() {
+    let temp = tempfile::tempdir().unwrap();
+    let key = a_client_key(Algorithm::Rsa { hash: None });
+    let state = Arc::new(TestState {
+        authorized_keys: vec![key.public_key().clone()],
+        ..password_state(temp.path())
+    });
+    let credential = key_file_credential(temp.path(), &key);
+
+    sign_in_to(&state, temp.path(), credential, Duration::from_secs(10)).unwrap();
+
+    let offered = state.offered_keys.lock().unwrap();
+    assert!(
+        matches!(offered[0].1, Algorithm::Rsa { hash: Some(_) }),
+        "offered as {:?}",
+        offered[0].1
+    );
+}
+
+#[cfg(unix)]
+mod agent_sign_in {
+    use super::*;
+    use crate::fake_agent::FakeAgent;
+
+    const AMPLE_TIME: Duration = Duration::from_secs(10);
+
+    fn keys(count: usize) -> Vec<russh::keys::PrivateKey> {
+        (0..count)
+            .map(|_| a_client_key(Algorithm::Ed25519))
+            .collect()
+    }
+
+    fn public_data(key: &russh::keys::PrivateKey) -> russh::keys::ssh_key::public::KeyData {
+        key.public_key().key_data().clone()
+    }
+
+    fn offered_keys(state: &TestState) -> Vec<russh::keys::ssh_key::public::KeyData> {
+        (state.offered_keys.lock().unwrap().iter())
+            .map(|(key, _)| key.key_data().clone())
+            .collect()
+    }
+
+    fn server_knowing(folder: &Path, known: &[&russh::keys::PrivateKey]) -> TestState {
+        TestState {
+            authorized_keys: known.iter().map(|key| key.public_key().clone()).collect(),
+            ..password_state(folder)
+        }
+    }
+
+    fn sign_in_with(
+        state: TestState,
+        folder: &Path,
+        agent: FakeAgent,
+        time_limit: Duration,
+    ) -> (Arc<TestState>, Result<(), TransferError>) {
+        let state = Arc::new(state);
+        let credential = Credential::Agent {
+            socket: Some(agent.listen_in(folder)),
+        };
+        let outcome = sign_in_to(&state, folder, credential, time_limit);
+        (state, outcome)
+    }
+
+    #[test]
+    fn offers_the_agents_keys_in_its_order_until_one_is_accepted() {
+        let temp = tempfile::tempdir().unwrap();
+        let keys = keys(3);
+        let state = server_knowing(temp.path(), &[&keys[1]]);
+        let agent = FakeAgent {
+            keys: keys.clone(),
+            ..FakeAgent::default()
+        };
+
+        let (state, outcome) = sign_in_with(state, temp.path(), agent, AMPLE_TIME);
+
+        outcome.unwrap();
+        assert_eq!(
+            offered_keys(&state),
+            [public_data(&keys[0]), public_data(&keys[1])]
+        );
+    }
+
+    #[test]
+    fn says_that_the_server_accepted_none_of_the_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = server_knowing(temp.path(), &[]);
+        let agent = FakeAgent {
+            keys: keys(2),
+            ..FakeAgent::default()
+        };
+
+        let (state, outcome) = sign_in_with(state, temp.path(), agent, AMPLE_TIME);
+
+        assert!(
+            matches!(outcome, Err(TransferError::AgentKeysRefused { .. })),
+            "{outcome:?}"
+        );
+        assert_eq!(offered_keys(&state).len(), 2);
+    }
+
+    #[test]
+    fn stops_when_the_server_hangs_up_after_a_few_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let keys = keys(5);
+        let state = TestState {
+            keys_refused_before_the_server_hangs_up: Some(2),
+            ..server_knowing(temp.path(), &[&keys[4]])
+        };
+        let agent = FakeAgent {
+            keys,
+            ..FakeAgent::default()
+        };
+
+        let (state, outcome) = sign_in_with(state, temp.path(), agent, AMPLE_TIME);
+
+        assert!(
+            matches!(
+                outcome,
+                Err(TransferError::AgentKeysCutOff { tried: 3, .. })
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(offered_keys(&state).len(), 2);
+    }
+
+    #[test]
+    fn goes_on_to_the_next_key_when_the_agent_will_not_sign_with_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let keys = keys(2);
+        let state = server_knowing(temp.path(), &[&keys[0], &keys[1]]);
+        let agent = FakeAgent {
+            keys,
+            keys_it_will_not_sign_with: 1,
+            ..FakeAgent::default()
+        };
+
+        let (_, outcome) = sign_in_with(state, temp.path(), agent, AMPLE_TIME);
+
+        outcome.unwrap();
+    }
+
+    #[test]
+    fn says_that_the_agent_did_not_sign() {
+        let temp = tempfile::tempdir().unwrap();
+        let keys = keys(1);
+        let state = server_knowing(temp.path(), &[&keys[0]]);
+        let agent = FakeAgent {
+            keys,
+            keys_it_will_not_sign_with: 1,
+            ..FakeAgent::default()
+        };
+
+        let (_, outcome) = sign_in_with(state, temp.path(), agent, AMPLE_TIME);
+
+        assert!(
+            matches!(outcome, Err(TransferError::AgentDidNotSign)),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn says_that_the_agent_has_no_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = server_knowing(temp.path(), &[]);
+
+        let (_, outcome) = sign_in_with(state, temp.path(), FakeAgent::default(), AMPLE_TIME);
+
+        assert!(
+            matches!(outcome, Err(TransferError::AgentHasNoKeys)),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn says_that_no_agent_is_running() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = Arc::new(server_knowing(temp.path(), &[]));
+        let credential = Credential::Agent {
+            socket: Some(temp.path().join("nobody.socket")),
+        };
+
+        let outcome = sign_in_to(&state, temp.path(), credential, AMPLE_TIME);
+
+        assert!(
+            matches!(outcome, Err(TransferError::AgentNotRunning)),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn does_not_wait_longer_than_the_time_limit_for_the_agent() {
+        let time_limit = Duration::from_secs(2);
+        let keys = keys(1);
+        let silent = FakeAgent {
+            never_answers: true,
+            ..FakeAgent::default()
+        };
+        let never_signing = FakeAgent {
+            keys: keys.clone(),
+            never_signs: true,
+            ..FakeAgent::default()
+        };
+
+        for agent in [silent, never_signing] {
+            let temp = tempfile::tempdir().unwrap();
+            let state = server_knowing(temp.path(), &[&keys[0]]);
+
+            let (_, outcome) = sign_in_with(state, temp.path(), agent, time_limit);
+
+            assert!(
+                matches!(outcome, Err(TransferError::AgentSilent)),
+                "{outcome:?}"
+            );
+        }
+    }
 }

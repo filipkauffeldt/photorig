@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use photorig_transfer::{Credential, IfExists, Protocol, ResolvedDestination};
+use photorig_transfer::{Credential, IfExists, KeyPassphrase, Protocol, ResolvedDestination};
 use serde::{Deserialize, Serialize};
 
 use crate::config_files;
@@ -51,6 +51,10 @@ fn current_version() -> u32 {
     FORMAT_VERSION
 }
 
+fn taken_to_have_sent_bytes() -> bool {
+    true
+}
+
 impl QueueFile {
     pub(crate) fn new(jobs: Vec<SavedJob>, sent: Vec<SentRecord>) -> Self {
         Self {
@@ -67,6 +71,8 @@ pub(crate) struct SavedJob {
     pub(crate) photo: PathBuf,
     pub(crate) planned: SavedPlannedFile,
     pub(crate) destination_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) preset_id: Option<String>,
     pub(crate) destination: SavedDestination,
     pub(crate) if_exists: IfExists,
     #[serde(
@@ -90,6 +96,9 @@ pub(crate) struct SavedJob {
     pub(crate) failure: Option<String>,
     #[serde(default)]
     pub(crate) attempts: u32,
+    // A file from before this was kept may hold a half-sent job.
+    #[serde(default = "taken_to_have_sent_bytes")]
+    pub(crate) has_sent_bytes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,7 +132,10 @@ enum SavedCredential {
     KeyFile {
         #[serde(with = "crate::saved_path")]
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passphrase_account: Option<String>,
     },
+    SshAgent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,7 +151,15 @@ impl SavedDestination {
             Credential::Keychain { account } => SavedCredential::Keychain {
                 account: account.clone(),
             },
-            Credential::KeyFile { path } => SavedCredential::KeyFile { path: path.clone() },
+            Credential::KeyFile { path, passphrase } => SavedCredential::KeyFile {
+                path: path.clone(),
+                passphrase_account: match passphrase {
+                    KeyPassphrase::Keychain { account } => Some(account.clone()),
+                    KeyPassphrase::NotGiven => None,
+                    KeyPassphrase::Typed(_) => return None,
+                },
+            },
+            Credential::Agent { .. } => SavedCredential::SshAgent,
             Credential::Password(_) => return None,
         };
         Some(Self {
@@ -157,7 +177,16 @@ impl SavedDestination {
     pub(crate) fn resolve(self) -> ResolvedDestination {
         let credential = match self.credential {
             SavedCredential::Keychain { account } => Credential::Keychain { account },
-            SavedCredential::KeyFile { path } => Credential::KeyFile { path },
+            SavedCredential::KeyFile {
+                path,
+                passphrase_account,
+            } => Credential::KeyFile {
+                path,
+                passphrase: passphrase_account.map_or(KeyPassphrase::NotGiven, |account| {
+                    KeyPassphrase::Keychain { account }
+                }),
+            },
+            SavedCredential::SshAgent => Credential::Agent { socket: None },
         };
         ResolvedDestination {
             protocol: self.protocol,
@@ -228,6 +257,7 @@ mod tests {
             photo: PathBuf::from("/photos/a.NEF"),
             planned: save_planned_file(&planned),
             destination_name: "agency".into(),
+            preset_id: Some("agency-id".into()),
             destination: SavedDestination {
                 protocol: Protocol::Ftp,
                 host: "ftp.example".into(),
@@ -248,6 +278,7 @@ mod tests {
             phase,
             failure: (phase == SavedPhase::Failed).then(|| "login refused".to_owned()),
             attempts: 3,
+            has_sent_bytes: false,
         }
     }
 
@@ -381,6 +412,42 @@ mod tests {
         };
 
         assert_eq!(SavedDestination::of(&destination), None);
+    }
+
+    #[test]
+    fn a_key_file_or_agent_sign_in_comes_back_from_the_queue_file_without_a_passphrase() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        let signing_in_with = |credential| ResolvedDestination {
+            credential,
+            ..a_saved_job(SavedPhase::Queued).destination.resolve()
+        };
+        let key_file = |passphrase| Credential::KeyFile {
+            path: PathBuf::from("/keys/agency"),
+            passphrase,
+        };
+        let kept = KeyPassphrase::Keychain {
+            account: "agency-id".into(),
+        };
+
+        for credential in [
+            key_file(kept),
+            key_file(KeyPassphrase::NotGiven),
+            Credential::Agent { socket: None },
+        ] {
+            let destination = signing_in_with(credential);
+            let job = SavedJob {
+                destination: SavedDestination::of(&destination).unwrap(),
+                ..a_saved_job(SavedPhase::Queued)
+            };
+            save(&path, &QueueFile::new(vec![job], Vec::new())).unwrap();
+
+            let mut loaded = load(&path).unwrap().unwrap();
+
+            assert_eq!(loaded.jobs.remove(0).destination.resolve(), destination);
+        }
+        let typed = signing_in_with(key_file(KeyPassphrase::Typed("secret".into())));
+        assert_eq!(SavedDestination::of(&typed), None);
     }
 
     #[test]

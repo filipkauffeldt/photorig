@@ -132,6 +132,16 @@ fn failure_summary(error: &TransferError) -> &'static str {
         TransferError::HostKeyNotTrusted { .. } => "Host key not trusted",
         TransferError::HostKeyChanged { .. } => "Host key changed",
         TransferError::LoginRefused { .. } => "Login refused",
+        TransferError::KeyFileUnreadable { .. } => "Key file unreadable",
+        TransferError::KeyPassphraseMissing { .. } => "Passphrase needed",
+        TransferError::KeyPassphraseWrong { .. } => "Wrong passphrase",
+        TransferError::AgentNotRunning => "No SSH agent",
+        TransferError::AgentHasNoKeys => "No keys in SSH agent",
+        TransferError::AgentSilent => "SSH agent not answering",
+        TransferError::AgentDidNotSign => "SSH agent did not sign",
+        TransferError::AgentKeysRefused { .. } | TransferError::AgentKeysCutOff { .. } => {
+            "No key accepted"
+        }
         TransferError::HostUnreachable { .. } => "Host unreachable",
         _ => "Connection failed",
     }

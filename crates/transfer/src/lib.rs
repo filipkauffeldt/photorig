@@ -1,6 +1,7 @@
 pub mod keychain;
 pub mod known_hosts;
 
+mod agent;
 mod commit;
 mod destination;
 mod error;
@@ -8,14 +9,17 @@ mod fingerprint;
 mod ftp;
 mod identity;
 mod job;
+mod key_file;
 mod placement;
 mod preset;
 mod queue;
+mod secret;
 mod server_wait;
 mod sftp;
+mod sign_in;
 mod transport;
 
-pub use destination::{Credential, ResolvedDestination};
+pub use destination::{Credential, KeyPassphrase, ResolvedDestination};
 pub use error::{Result, TransferError};
 pub use ftp::{ftps_certificate_fingerprint, ftps_server_identity};
 pub use identity::{ServerIdentity, TrustProblem, fingerprint_in_groups};
@@ -25,4 +29,5 @@ pub use preset::{
     AuthMethod, DestinationPreset, PresetFile, Protocol, fresh_preset_id, is_sha256_fingerprint,
 };
 pub use queue::{QueueOptions, UploadQueue};
+pub use secret::Secret;
 pub use transport::{test_connection, test_connection_with_known_hosts};

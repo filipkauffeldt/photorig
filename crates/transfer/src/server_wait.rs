@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::{Result, TransferError};
+use crate::{JobId, Result, TransferError};
 
 pub(crate) const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
 // Long enough for a healthy server to finish a few renames, short enough to still feel immediate.
@@ -20,6 +21,31 @@ pub(crate) struct Timeouts {
     pub(crate) completion: Duration,
 }
 
+// The name of each job's destination and the host it points at now. Written before a changed password
+// is stored, so a sign-in that reads that password finds the move before sending it.
+pub(crate) type NamedHosts = Arc<Mutex<HashMap<JobId, (String, String)>>>;
+
+#[derive(Clone, Default)]
+pub(crate) struct DestinationWatch {
+    pub(crate) named_hosts: NamedHosts,
+    pub(crate) job_id: Option<JobId>,
+    pub(crate) job_host: String,
+}
+
+impl DestinationWatch {
+    pub(crate) fn check(&self) -> Result<()> {
+        let named_hosts = (self.named_hosts.lock()).unwrap_or_else(PoisonError::into_inner);
+        match self.job_id.and_then(|job_id| named_hosts.get(&job_id)) {
+            Some((destination, host)) if !host.eq_ignore_ascii_case(&self.job_host) => {
+                Err(TransferError::ServerChanged {
+                    destination: destination.clone(),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 // Every network exchange with one server runs through this, so none can hang or ignore a cancel.
 pub(crate) struct ServerWait {
     host: String,
@@ -29,6 +55,7 @@ pub(crate) struct ServerWait {
     cancel_noticed: OnceLock<Instant>,
     logged_in: Arc<AtomicBool>,
     superseded: Arc<AtomicBool>,
+    destination: DestinationWatch,
 }
 
 impl ServerWait {
@@ -41,7 +68,14 @@ impl ServerWait {
             cancel_noticed: OnceLock::new(),
             logged_in: Arc::default(),
             superseded: Arc::default(),
+            destination: DestinationWatch::default(),
         }
+    }
+
+    // A connection that is signed in may finish; the next one is refused.
+    pub(crate) fn watching(mut self, destination: DestinationWatch) -> Self {
+        self.destination = destination;
+        self
     }
 
     pub(crate) fn not_cancelable(host: &str, every_step: Duration) -> Self {
@@ -132,6 +166,9 @@ impl ServerWait {
                 if self.cancel_is_due() {
                     return Err(TransferError::Canceled);
                 }
+                if !self.logged_in.load(Ordering::Relaxed) {
+                    self.destination.check()?;
+                }
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 let slice = remaining.min(CANCEL_POLL_INTERVAL);
                 if let Ok(output) = tokio::time::timeout(slice, &mut exchange).await {
@@ -142,5 +179,37 @@ impl ServerWait {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moved_destination_stops_a_sign_in_but_not_a_connection_already_signed_in() {
+        let destination = DestinationWatch {
+            named_hosts: NamedHosts::default(),
+            job_id: Some(JobId(1)),
+            job_host: "old.example".into(),
+        };
+        let named = ("agency".into(), "new.example".into());
+        destination
+            .named_hosts
+            .lock()
+            .unwrap()
+            .insert(JobId(1), named);
+        let server_wait =
+            ServerWait::not_cancelable("old.example", Duration::from_secs(1)).watching(destination);
+
+        let before_signing_in = server_wait.reply("the login", async {});
+        server_wait.note_login();
+        let once_signed_in = server_wait.reply("the login", async {});
+
+        assert!(matches!(
+            before_signing_in,
+            Err(TransferError::ServerChanged { .. })
+        ));
+        assert!(once_signed_in.is_ok());
     }
 }

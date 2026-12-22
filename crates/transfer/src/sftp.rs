@@ -4,7 +4,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use russh::keys::PrivateKeyWithHashAlg;
 use russh::keys::ssh_key::PublicKey;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::{Config as SftpConfig, SftpSession};
@@ -12,10 +11,10 @@ use russh_sftp::protocol::{OpenFlags, StatusCode};
 use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
-use crate::keychain;
 use crate::server_wait::ServerWait;
+use crate::sign_in::sign_in;
 use crate::transport::Transport;
-use crate::{Credential, ResolvedDestination, Result, TransferError, known_hosts};
+use crate::{ResolvedDestination, Result, TransferError, known_hosts};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 // `ServerWait` times every request. The library's own limit counts from when a request is queued
@@ -122,7 +121,7 @@ impl SftpTransport {
         if !matches!(&*lock_verdict(&outcome), HostKeyCheck::Matched) {
             return Err(host_key_failure(&outcome, &host));
         }
-        authenticate(&mut session, destination, &server_wait)?;
+        sign_in(&mut session, destination, &server_wait)?;
         server_wait.note_login();
         let sftp = start_sftp_subsystem(&session, &server_wait, &host)?;
         Ok(Self {
@@ -177,45 +176,6 @@ fn host_key_failure(outcome: &Arc<StdMutex<HostKeyCheck>>, host: &str) -> Transf
         HostKeyCheck::Matched | HostKeyCheck::Pending => {
             TransferError::HostUnreachable { host: host.into() }
         }
-    }
-}
-
-fn authenticate(
-    session: &mut russh::client::Handle<HostKeyCheckingHandler>,
-    destination: &ResolvedDestination,
-    server_wait: &ServerWait,
-) -> Result<()> {
-    const AWAITED: &str = "the authentication";
-    let username = destination.username.clone();
-    let authentication = match &destination.credential {
-        Credential::Password(password) => server_wait.reply(
-            AWAITED,
-            session.authenticate_password(username, password.clone()),
-        )?,
-        Credential::Keychain { account } => {
-            let password = keychain::password(account)?;
-            server_wait.reply(AWAITED, session.authenticate_password(username, password))?
-        }
-        Credential::KeyFile { path } => {
-            let private_key = russh::keys::load_secret_key(path, None).map_err(|failure| {
-                TransferError::KeyFileUnreadable {
-                    path: path.display().to_string(),
-                    message: failure.to_string(),
-                }
-            })?;
-            let key = PrivateKeyWithHashAlg::new(Arc::new(private_key), None);
-            server_wait.reply(AWAITED, session.authenticate_publickey(username, key))?
-        }
-    };
-    match authentication {
-        Ok(authenticated) if authenticated.success() => Ok(()),
-        Ok(_) => Err(TransferError::LoginRefused {
-            username: destination.username.clone(),
-            host: destination.host.clone(),
-        }),
-        Err(_) => Err(TransferError::ConnectionDropped {
-            host: destination.host.clone(),
-        }),
     }
 }
 

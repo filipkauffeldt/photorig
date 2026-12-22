@@ -2,12 +2,13 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 
 use photorig_transfer::{
-    Credential, IfExists, JobId, Protocol, ResolvedDestination, UploadJob, keychain,
+    Credential, IfExists, JobId, PresetFile, Protocol, ResolvedDestination, UploadJob, keychain,
 };
 
 use rune::CloseResponse;
 
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
+use super::upload::ftp_preset;
 use super::upload_spinner::is_still_to_be_sent;
 use super::*;
 use crate::problem::Problem;
@@ -290,6 +291,45 @@ fn a_job_waiting_for_the_server_says_why_and_is_taken_up_again_after_a_restart()
     });
 
     wait_until_sent(&mut reopened, "a.jpg");
+}
+
+#[test]
+fn an_upload_restored_for_a_destination_that_moved_meanwhile_fails_without_signing_in() {
+    let account = "moved-while-closed-id";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let address = address_nobody_listens_on();
+    let mut app = open(&folder);
+    enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
+    wait_until_the_queue_file_lists(&mut app, &["a.jpg"]);
+    let presets_file = app.config_file("upload-presets.toml");
+    let server_root = tempfile::tempdir().unwrap();
+    let mut old_server = None;
+
+    let mut reopened = restart_after(app, || {
+        let moved = ftp_preset(
+            "moved-while-closed",
+            "elsewhere.invalid",
+            None,
+            false,
+            false,
+        );
+        PresetFile {
+            presets: vec![moved],
+        }
+        .save(&presets_file)
+        .unwrap();
+        old_server = Some(server_that_wants_the_password(server_root.path(), address));
+    });
+
+    reopened.wait_until("a ends", |state| state.uploads.unfinished_count() == 0);
+    let job = job_named(&reopened, "a.jpg");
+    assert_eq!(
+        job.failure.as_deref(),
+        Some("moved-while-closed now points at another server")
+    );
+    let passwords_offered = &old_server.unwrap().passwords_offered;
+    assert!(passwords_offered.lock().unwrap().is_empty());
 }
 
 #[test]

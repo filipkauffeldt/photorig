@@ -285,6 +285,13 @@ impl Default for UploadSettingsWindow {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignInChoice {
+    Password,
+    KeyFile,
+    SshAgent,
+}
+
 #[derive(Clone)]
 pub(crate) struct PresetDraft {
     pub(crate) id: String,
@@ -296,8 +303,10 @@ pub(crate) struct PresetDraft {
     pub(crate) host: TextEdit,
     pub(crate) port: NumberFieldState,
     pub(crate) user: TextEdit,
+    sign_in: SignInChoice,
     pub(crate) password: TextEdit,
     pub(crate) key_file: TextEdit,
+    pub(crate) passphrase: TextEdit,
     pub(crate) remote_directory: TextEdit,
     pub(crate) passive_mode: bool,
     pub(crate) auto_send_tagged: bool,
@@ -319,8 +328,10 @@ impl PresetDraft {
             host: TextEdit::new(""),
             port: NumberFieldState::empty(),
             user: TextEdit::new(""),
+            sign_in: SignInChoice::Password,
             password: TextEdit::new(""),
             key_file: TextEdit::new(""),
+            passphrase: TextEdit::new(""),
             remote_directory: TextEdit::new(""),
             passive_mode: true,
             auto_send_tagged: false,
@@ -335,9 +346,12 @@ impl PresetDraft {
         preset: &photorig_transfer::DestinationPreset,
         options: &SendOptions,
     ) -> Self {
-        let key_file_path = match &preset.auth {
-            photorig_transfer::AuthMethod::KeyFile { path } => path.clone(),
-            photorig_transfer::AuthMethod::Password => String::new(),
+        let (sign_in, key_file_path) = match &preset.auth {
+            photorig_transfer::AuthMethod::Password => (SignInChoice::Password, String::new()),
+            photorig_transfer::AuthMethod::KeyFile { path } => {
+                (SignInChoice::KeyFile, path.clone())
+            }
+            photorig_transfer::AuthMethod::SshAgent => (SignInChoice::SshAgent, String::new()),
         };
         Self {
             id: preset.keychain_account().to_owned(),
@@ -349,8 +363,10 @@ impl PresetDraft {
             host: TextEdit::new(&preset.host),
             port: NumberFieldState::new(preset.port.map(f64::from)),
             user: TextEdit::new(&preset.user),
+            sign_in,
             password: TextEdit::new(""),
             key_file: TextEdit::new(&key_file_path),
+            passphrase: TextEdit::new(""),
             remote_directory: TextEdit::new(&preset.remote_directory),
             passive_mode: preset.passive_mode,
             auto_send_tagged: preset.auto_send_tagged,
@@ -359,6 +375,23 @@ impl PresetDraft {
             options: SendOptionsDraft::from_options(options),
             test: ConnectionTest::Idle,
         }
+    }
+
+    // Only SFTP has a choice, and the draft keeps it while another protocol is tried.
+    pub(crate) fn sign_in(&self) -> SignInChoice {
+        match self.protocol {
+            Protocol::Sftp => self.sign_in,
+            Protocol::Ftp | Protocol::Ftps => SignInChoice::Password,
+        }
+    }
+
+    pub(crate) fn set_sign_in(&mut self, sign_in: SignInChoice) {
+        self.sign_in = sign_in;
+    }
+
+    pub(crate) fn forget_the_typed_secrets(&mut self) {
+        self.password = TextEdit::new("");
+        self.passphrase = TextEdit::new("");
     }
 }
 

@@ -4,14 +4,14 @@ use std::sync::Arc;
 use chrono::Local;
 use photorig_core::ImageRecord;
 use photorig_transfer::{
-    AuthMethod, Credential, DestinationPreset, JobId, Protocol, ResolvedDestination, UploadEvent,
-    UploadJob,
+    AuthMethod, Credential, DestinationPreset, JobId, KeyPassphrase, Protocol, ResolvedDestination,
+    UploadEvent, UploadJob,
 };
 use rune::Tx;
 use rune_kit::NumberFieldState;
 
-use super::uploads::FailedUpload;
-use super::{DialogPlace, State};
+use super::uploads::{FailedUpload, Uploads};
+use super::{DialogPlace, Notices, State};
 use crate::error::describe;
 use crate::library;
 use crate::metadata::SaveCheck;
@@ -301,9 +301,11 @@ impl State {
         options: SendOptions,
         include_sidecar: bool,
     ) {
+        let preset = self.uploads_ui.presets().find(destination_name);
         let target = UploadTarget {
             destination,
             destination_name: destination_name.to_owned(),
+            preset_id: preset.map(|preset| preset.keychain_account().to_owned()),
             if_exists: options.if_exists,
             log_folder: options.upload_log_folder.clone(),
         };
@@ -495,6 +497,7 @@ impl State {
     pub(crate) fn cancel_preset_draft(&mut self) {
         if let Some(window) = self.settings_window_mut() {
             window.upload.editing = false;
+            window.upload.draft.forget_the_typed_secrets();
         }
     }
 
@@ -503,6 +506,12 @@ impl State {
             let port = port_after_switching_protocol(draft.port.as_i64(), draft.protocol, protocol);
             draft.port = NumberFieldState::new(port.map(f64::from));
             draft.protocol = protocol;
+        }
+    }
+
+    pub(crate) fn set_preset_sign_in(&mut self, sign_in: super::SignInChoice) {
+        if let Some(draft) = self.preset_draft_mut() {
+            draft.set_sign_in(sign_in);
         }
     }
 
@@ -526,7 +535,10 @@ impl State {
 
     pub(crate) fn restore_the_upload_presets(&mut self) {
         match self.config.load_upload_presets() {
-            Ok(presets) => self.uploads_ui.replace_presets(presets),
+            Ok(presets) => {
+                self.uploads.follow_the_destinations(&presets.presets);
+                self.uploads_ui.replace_presets(presets);
+            }
             Err(failure) => self.report_unreadable_upload_presets(&failure),
         }
     }
@@ -560,9 +572,11 @@ impl State {
                 .show_failure(Problem::new("Preset not saved", error.to_string()));
             return;
         }
-        self.store_draft_password(&preset.id, &draft.password.text);
+        self.uploads_ui.save_preset(preset.clone());
+        self.uploads
+            .follow_the_destinations(&self.uploads_ui.presets().presets);
+        store_draft_secret(&preset, &draft, &mut self.notices);
         self.store_draft_options(&preset.name, &draft);
-        self.uploads_ui.save_preset(preset);
         if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
             self.notices
                 .report_problem("Upload presets not saved", &error);
@@ -594,6 +608,12 @@ impl State {
         {
             self.notices.report_problem("Password not removed", &error);
         }
+        if let Err(error) =
+            photorig_transfer::keychain::delete_passphrase(preset.keychain_account())
+        {
+            self.notices
+                .report_problem("Passphrase not removed", &error);
+        }
         let name = preset.name;
         if self.settings.uploads.options.remove(&name).is_some() {
             self.save_settings();
@@ -610,7 +630,9 @@ impl State {
         };
         let preset = preset_from_draft(draft);
         let name = preset.name.clone();
-        let destination = match destination_to_test(&preset, &draft.password.text) {
+        let destination =
+            destination_to_test(&preset, &draft.password.text, &draft.passphrase.text);
+        let destination = match destination {
             Ok(destination) => destination,
             Err(error) => {
                 self.show_connection_test(ConnectionTest::Failed(failure_problem(&error)));
@@ -661,15 +683,6 @@ impl State {
         };
     }
 
-    fn store_draft_password(&mut self, preset_id: &str, typed: &str) {
-        if typed.is_empty() {
-            return;
-        }
-        if let Err(error) = photorig_transfer::keychain::store_password(preset_id, typed) {
-            self.notices.report_problem("Password not saved", &error);
-        }
-    }
-
     pub(crate) fn cancel_upload_job(&mut self, job: JobId) {
         match self.uploads.cancel_preparing(job) {
             None => return self.uploads.cancel(job),
@@ -697,16 +710,36 @@ impl State {
     }
 
     pub(crate) fn retry_upload_job(&mut self, job: JobId) {
+        self.retry_upload_jobs(&[job]);
+    }
+
+    pub(crate) fn retry_failed_uploads(&mut self) {
+        let failed: Vec<JobId> = self.uploads.failed_jobs().collect();
+        self.retry_upload_jobs(&failed);
+    }
+
+    fn retry_upload_jobs(&mut self, jobs: &[JobId]) {
         let check = self.metadata.retry_unsaved_then_check();
-        if let Err(reason) = self.uploads.retry(job, check) {
-            let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
+        let mut not_started = Vec::new();
+        for &job in jobs {
+            let presets = &self.uploads_ui.presets().presets;
+            match self.uploads.retry(job, check.clone(), presets) {
+                Ok(()) => self.uploads.mark_sending_again(job),
+                Err(reason) => not_started.push(upload_not_started(&self.uploads, job, reason)),
+            }
+        }
+        if !not_started.is_empty() {
             self.notices
-                .show_failure(upload_failure(&name.unwrap_or_default(), &reason));
-            return;
+                .show_failure(upload_failures_problem(&not_started));
         }
-        if let Some(photo) = self.uploads.photo_of(job) {
-            self.uploads.mark_sending(photo);
-        }
+    }
+}
+
+fn upload_not_started(uploads: &Uploads, job: JobId, reason: String) -> FailedUpload {
+    let file_name = uploads.view_of(job).map(|view| view.file_name.clone());
+    FailedUpload {
+        file_name: file_name.unwrap_or_default(),
+        reason,
     }
 }
 
@@ -743,17 +776,48 @@ fn queued_upload_of(
         },
         planned,
         destination_name: target.destination_name.clone(),
+        preset_id: target.preset_id.clone(),
         temporary_file: None,
         log_folder: target.log_folder.clone(),
         copy_folder,
     }
 }
 
+// An empty field leaves what the keychain holds.
+fn store_draft_secret(
+    preset: &DestinationPreset,
+    draft: &super::PresetDraft,
+    notices: &mut Notices,
+) {
+    let (typed, store, failure): (_, fn(&str, &str) -> photorig_transfer::Result<()>, _) =
+        match preset.auth {
+            AuthMethod::Password => (
+                &draft.password.text,
+                photorig_transfer::keychain::store_password,
+                "Password not saved",
+            ),
+            AuthMethod::KeyFile { .. } => (
+                &draft.passphrase.text,
+                photorig_transfer::keychain::store_passphrase,
+                "Passphrase not saved",
+            ),
+            AuthMethod::SshAgent => return,
+        };
+    if typed.is_empty() {
+        return;
+    }
+    if let Err(error) = store(&preset.id, typed) {
+        notices.report_problem(failure, &error);
+    }
+}
+
 fn preset_from_draft(draft: &super::PresetDraft) -> DestinationPreset {
-    let key_file = draft.key_file.text.trim().to_owned();
-    let auth = match (draft.protocol, key_file.is_empty()) {
-        (Protocol::Sftp, false) => AuthMethod::KeyFile { path: key_file },
-        _ => AuthMethod::Password,
+    let auth = match draft.sign_in() {
+        super::SignInChoice::Password => AuthMethod::Password,
+        super::SignInChoice::KeyFile => AuthMethod::KeyFile {
+            path: draft.key_file.text.trim().to_owned(),
+        },
+        super::SignInChoice::SshAgent => AuthMethod::SshAgent,
     };
     let host = draft.host.text.trim().to_owned();
     let pinned_certificate = draft
@@ -783,12 +847,19 @@ fn preset_from_draft(draft: &super::PresetDraft) -> DestinationPreset {
 fn destination_to_test(
     preset: &DestinationPreset,
     typed_password: &str,
+    typed_passphrase: &str,
 ) -> photorig_transfer::Result<ResolvedDestination> {
     preset.validate()?;
     let destination = preset.resolve()?;
-    let credential = match (&destination.credential, typed_password.is_empty()) {
-        (Credential::Keychain { .. }, false) => Credential::Password(typed_password.to_owned()),
-        (existing, _) => existing.clone(),
+    let credential = match &destination.credential {
+        Credential::Keychain { .. } if !typed_password.is_empty() => {
+            Credential::Password(typed_password.into())
+        }
+        Credential::KeyFile { path, .. } if !typed_passphrase.is_empty() => Credential::KeyFile {
+            path: path.clone(),
+            passphrase: KeyPassphrase::Typed(typed_passphrase.into()),
+        },
+        saved => saved.clone(),
     };
     Ok(ResolvedDestination {
         credential,

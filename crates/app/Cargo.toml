@@ -44,7 +44,9 @@ winresource = "0.1"
 [dev-dependencies]
 photorig-transfer = { workspace = true, features = ["in-memory-keychain"] }
 rand = "0.10"
+rcgen = "0.14"
 russh = { version = "0.65", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 
