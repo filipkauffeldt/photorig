@@ -13,6 +13,7 @@ use super::field::search_text_of;
 use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 use super::store::SaveFence;
 use super::unsaved::UnsavedChanges;
+use crate::contained_panic::contain_a_panic;
 
 const PHOTOS_PER_BATCH: usize = 128;
 const MOST_TIME_PER_BATCH: Duration = Duration::from_millis(50);
@@ -133,7 +134,10 @@ fn send_scanned_photos_in_batches(
         if signals.is_cancelled() {
             return;
         }
-        batch.found.extend(scan(photo, &path));
+        // A photo whose scan panics counts as read and unmarked, like one that cannot be read.
+        batch
+            .found
+            .extend(contain_a_panic(|| scan(photo, &path)).ok().flatten());
         batch.read.push(photo);
         let is_due =
             batch.found.len() >= PHOTOS_PER_BATCH || last_delivery.elapsed() >= most_time_per_batch;
@@ -334,6 +338,31 @@ mod tests {
             .map(|scanned| scanned.photo)
             .collect();
         assert_eq!(delivered, expected);
+    }
+
+    #[test]
+    fn a_scan_that_panics_on_one_photo_goes_on_and_finishes() {
+        let scan = MarkScan::scanning_with(
+            unscanned_paths(3),
+            |photo, _| {
+                assert_ne!(photo, ImageId(1), "scanning fails");
+                Some(found_nothing_marked(photo))
+            },
+            NEVER,
+            SaveFence::already_passed(),
+        )
+        .unwrap();
+
+        let give_up = Instant::now() + Duration::from_secs(30);
+        while !scan.has_found_everything() && Instant::now() < give_up {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(scan.has_found_everything());
+        let scanned = scan.take_scanned();
+        assert_eq!(scanned.read, [ImageId(0), ImageId(1), ImageId(2)]);
+        let found: Vec<ImageId> = scanned.found.iter().map(|scanned| scanned.photo).collect();
+        assert_eq!(found, [ImageId(0), ImageId(2)]);
     }
 
     #[test]
