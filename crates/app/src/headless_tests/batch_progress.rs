@@ -9,7 +9,7 @@ use crate::facts::tests::jpeg_taken_with;
 use crate::ingest::{CardRun, Media};
 use crate::metadata::SaveCheck;
 use crate::state::{BatchJobHandle, JobProgress, Overlay};
-use crate::upload::work::{ExportEntry, ExportRequest, run_export};
+use crate::upload::work::{ExportEntry, ExportRequest, run_export, run_export_writing_with};
 
 fn determinate(total: usize) -> JobProgress {
     JobProgress::Determinate { done: 0, total }
@@ -424,6 +424,49 @@ fn an_export_reports_what_it_copied_and_clears_its_job() {
     assert!(app.state().batch_jobs.is_idle());
     assert!(target.path().join("Finals/p0.jpg").exists());
     drop(source_folder);
+}
+
+#[test]
+fn an_export_that_panics_reports_what_it_finished_and_the_next_export_runs() {
+    let mut app = synthetic(3);
+    let (_source_folder, entries) = photos_to_export(3);
+    let target = tempfile::tempdir().unwrap();
+    let job = exporting(&mut app, entries.len());
+    let sink = app.state().uploads.sink();
+    let request = ExportRequest {
+        folder: target.path().join("Finals"),
+        entries,
+        check: SaveCheck::not_needed(),
+    };
+
+    run_export_writing_with(
+        |entry, _| {
+            assert!(!entry.source.ends_with("p1.jpg"), "exporting fails");
+            Ok(())
+        },
+        request,
+        sink,
+        job,
+    );
+    app.settle();
+
+    let detail = app.state().notices.toast().unwrap().detail.clone();
+    assert_eq!(toast_message(&app).as_deref(), Some("Export failed"));
+    assert_eq!(
+        detail.as_deref(),
+        Some("the work stopped unexpectedly after 1 photo")
+    );
+    assert!(app.state().batch_jobs.is_idle());
+    let (_source_folder, entries) = photos_to_export(1);
+    let job = exporting(&mut app, entries.len());
+    let sink = app.state().uploads.sink();
+    let request = ExportRequest {
+        folder: target.path().join("Again"),
+        entries,
+        check: SaveCheck::not_needed(),
+    };
+    run_export(request, sink, job);
+    assert!(target.path().join("Again/p0.jpg").exists());
 }
 
 #[test]
