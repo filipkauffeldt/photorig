@@ -93,7 +93,8 @@ fn read_maker_note_color_space(
             VendorNote::Pentax(_)
             | VendorNote::Panasonic(_)
             | VendorNote::Canon(_)
-            | VendorNote::Sony(_),
+            | VendorNote::Sony(_)
+            | VendorNote::Fujifilm(_),
         )
         | None => Ok(None),
     }

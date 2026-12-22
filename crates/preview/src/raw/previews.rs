@@ -105,9 +105,13 @@ fn read_vendor_note_previews(
         Some(VendorNote::Pentax(note)) => {
             Ok(pentax::read_preview(source, note)?.into_iter().collect())
         }
-        Some(VendorNote::Panasonic(_) | VendorNote::Canon(_) | VendorNote::Sony(_)) | None => {
-            Ok(Vec::new())
-        }
+        Some(
+            VendorNote::Panasonic(_)
+            | VendorNote::Canon(_)
+            | VendorNote::Sony(_)
+            | VendorNote::Fujifilm(_),
+        )
+        | None => Ok(Vec::new()),
     }
 }
 

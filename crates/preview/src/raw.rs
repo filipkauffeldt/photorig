@@ -18,10 +18,10 @@ use color_space::read_color_space;
 use focus::read_focus_points;
 use fujifilm::{is_fujifilm_raf, read_fujifilm_raf};
 use gps::read_gps_fix;
+use in_camera_rating::read_directory_rating;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
 use mpf::find_covering_preview;
-use nikon::read_in_camera_rating;
 use pixel_size::{largest_jpeg_size, read_pixel_size};
 use previews::read_previews;
 use shooting::read_shooting_data;
@@ -36,6 +36,7 @@ mod color_space;
 mod focus;
 mod fujifilm;
 mod gps;
+mod in_camera_rating;
 mod jpeg_markers;
 mod maker_note;
 mod mpf;
@@ -52,7 +53,6 @@ const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
 const RGB_CHANNELS: usize = 3;
 const OPAQUE_ALPHA: u8 = 255;
 const UPRIGHT_ORIENTATION: u16 = 1;
-const NIKON_MAKE: &str = "NIKON";
 const READABLE_RAW_EXTENSIONS: [&str; 11] = [
     "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
 ];
@@ -440,7 +440,7 @@ fn describe(
             camera.model.as_deref(),
             largest_jpeg_size(&previews),
         )?,
-        in_camera_rating: read_nikon_in_camera_rating(source, directories, camera_make.as_deref())?,
+        in_camera_rating: read_directory_rating(source, directories)?,
         pixel_size: read_pixel_size(source, directories, &previews)?,
         camera_make,
         camera,
@@ -549,7 +549,8 @@ fn read_lens(
             VendorNote::Canon(_)
             | VendorNote::Sony(_)
             | VendorNote::Olympus(_)
-            | VendorNote::Pentax(_),
+            | VendorNote::Pentax(_)
+            | VendorNote::Fujifilm(_),
         )
         | None => Ok(None),
     }
@@ -563,21 +564,6 @@ fn read_orientation(source: &mut impl Source, directories: &Directories) -> Resu
     Ok(exif_value.map_or_else(Orientation::default, |value| {
         Orientation::from_exif(u16::try_from(value).unwrap_or(UPRIGHT_ORIENTATION))
     }))
-}
-
-fn read_nikon_in_camera_rating(
-    source: &mut impl Source,
-    directories: &Directories,
-    camera_make: Option<&str>,
-) -> Result<Option<Rating>> {
-    match is_nikon(camera_make) {
-        true => read_in_camera_rating(source, &directories.main_ifd),
-        false => Ok(None),
-    }
-}
-
-fn is_nikon(camera_make: Option<&str>) -> bool {
-    camera_make.is_some_and(|make| make.to_ascii_uppercase().starts_with(NIKON_MAKE))
 }
 
 #[cfg(test)]

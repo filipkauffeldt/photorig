@@ -1,3 +1,5 @@
+use super::in_camera_rating::read_xmp_rating;
+use super::jpeg_markers::find_xmp_in_jpeg;
 use super::pixel_size::plausible;
 use super::previews::{jpeg_preview_spanning, sort_smallest_first_without_duplicates};
 use super::{Preview, PreviewKind, RawInfo, read_exif_of_jpeg};
@@ -41,6 +43,8 @@ pub(super) fn read_fujifilm_raf(source: &mut impl Source) -> Result<RawInfo> {
     let exif = read_exif_of_jpeg(source, jpeg.start, jpeg.length)?.unwrap_or_default();
     let jpeg_size = full_jpeg.map(|full| (full.width, full.height));
     let directory_size = read_cropped_size(source)?;
+    let xmp_packet = none_if_damaged(find_xmp_in_jpeg(source, jpeg.start, jpeg.length))?;
+    let xmp_rating = read_xmp_rating(source, xmp_packet.flatten())?;
     let mut previews = exif.previews.clone();
     previews.extend(full_jpeg);
     sort_smallest_first_without_duplicates(&mut previews);
@@ -48,6 +52,7 @@ pub(super) fn read_fujifilm_raf(source: &mut impl Source) -> Result<RawInfo> {
         // The Exif pixel dimensions describe the embedded JPEG, which older bodies store small.
         pixel_size: photo_size(directory_size, jpeg_size),
         previews,
+        in_camera_rating: xmp_rating.or(exif.in_camera_rating),
         ..exif
     })
 }

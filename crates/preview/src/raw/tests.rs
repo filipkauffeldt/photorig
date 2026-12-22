@@ -206,7 +206,10 @@ fn solid_jpeg(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn with_exif_segment(jpeg: &[u8], exif_tiff: &[u8]) -> Vec<u8> {
-    let payload = [b"Exif\0\0".as_slice(), exif_tiff].concat();
+    with_app1_segment(jpeg, &[b"Exif\0\0".as_slice(), exif_tiff].concat())
+}
+
+fn with_app1_segment(jpeg: &[u8], payload: &[u8]) -> Vec<u8> {
     let segment_length = u16::try_from(payload.len() + 2).unwrap();
     let mut combined = jpeg[..2].to_vec();
     combined.extend([0xFF, 0xE1]);
@@ -700,113 +703,11 @@ fn a_file_that_names_no_lens_has_none() {
     assert_eq!(RawInfo::from_bytes(&file_bytes).unwrap().lens, None);
 }
 
-fn nikon_xmp_packet(rating_property: &str) -> String {
-    format!(
-        concat!(
-            r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>"#,
-            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
-            r#"<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" {attribute}>"#,
-            r#"<xmp:CreatorTool>NIKON Z 6 Ver.03.40</xmp:CreatorTool>{element}</rdf:Description>"#,
-            r#"<rdf:Description rdf:about="" xmlns:crd="http://ns.adobe.com/camera-raw-defaults/1.0/">"#,
-            r#"<crd:Exposure2012>0.00</crd:Exposure2012></rdf:Description></rdf:RDF></x:xmpmeta>"#,
-        ),
-        attribute = rating_property
-            .strip_prefix("attribute:")
-            .map(|value| format!(r#"xmp:Rating="{value}""#))
-            .unwrap_or_default(),
-        element = rating_property
-            .strip_prefix("element:")
-            .map(|value| format!("<xmp:Rating>{value}</xmp:Rating> "))
-            .unwrap_or_default(),
-    )
-}
-
-fn in_camera_rating_of(packet: Option<String>, outer_byte_order: ByteOrder) -> Option<Rating> {
-    let file_bytes = SyntheticNef {
-        outer_byte_order,
-        xmp_packet: packet,
-        ..Default::default()
-    }
-    .build();
-    RawInfo::from_bytes(&file_bytes).unwrap().in_camera_rating
-}
-
-#[test]
-fn reads_the_rating_the_camera_wrote_into_the_embedded_xmp_packet() {
-    for byte_order in [Little, Big] {
-        for stars in 1..=5u8 {
-            let as_element = nikon_xmp_packet(&format!("element:{stars}"));
-            let as_attribute = nikon_xmp_packet(&format!("attribute:{stars}"));
-
-            assert_eq!(
-                in_camera_rating_of(Some(as_element), byte_order),
-                Some(Rating(stars))
-            );
-            assert_eq!(
-                in_camera_rating_of(Some(as_attribute), byte_order),
-                Some(Rating(stars))
-            );
-        }
-    }
-}
-
-#[test]
-fn the_zero_every_nikon_writes_by_default_is_no_rating() {
-    let packet = nikon_xmp_packet("element:0");
-
-    assert_eq!(in_camera_rating_of(Some(packet), Little), None);
-}
-
-#[test]
-fn rejected_and_out_of_range_ratings_are_no_rating() {
-    for text in ["-1", "6", "99", "five", ""] {
-        let packet = nikon_xmp_packet(&format!("element:{text}"));
-
-        assert_eq!(in_camera_rating_of(Some(packet), Little), None, "{text:?}");
-    }
-}
-
-#[test]
-fn a_packet_without_a_rating_or_a_file_without_a_packet_has_no_rating() {
-    assert_eq!(
-        in_camera_rating_of(Some(nikon_xmp_packet("")), Little),
-        None
-    );
-    assert_eq!(in_camera_rating_of(None, Little), None);
-}
-
-#[test]
-fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
-    let rated = RawInfo {
-        in_camera_rating: Some(Rating(4)),
-        ..RawInfo::default()
-    };
-    let mut record = ImageRecord {
-        id: ImageId(1),
-        path: PathBuf::from("DSC_0001.NEF"),
-        companion: None,
-        voice_memo: None,
-        source: None,
-        capture_time: None,
-        camera: CameraInfo::default(),
-        orientation: Orientation::Normal,
-        file_size: 5,
-        tagged: false,
-        rating: Rating(0),
-        label: None,
-        shooting: Default::default(),
-    };
-
-    RawInfo::default().apply_to(&mut record);
-    assert_eq!(record.rating, Rating(0));
-    rated.apply_to(&mut record);
-    assert_eq!(record.rating, Rating(4));
-}
-
 mod camera_data;
 mod canon_cr3;
 mod formats;
 mod fujifilm;
+mod in_camera_rating;
 mod mpf;
 
 const LATITUDE_REF: u16 = 0x0001;

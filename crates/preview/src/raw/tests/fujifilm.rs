@@ -13,23 +13,22 @@ const CROPPED_SIZE: (u16, u16) = (6240, 4160);
 const RAW_DATA_BYTES: usize = 4 << 20;
 const ROTATED_RIGHT: u16 = 8;
 
-fn camera_exif_tiff() -> Vec<u8> {
+fn camera_exif_tiff(extra_exif_tags: Vec<(u16, TagValue)>) -> Vec<u8> {
     let mut writer = TiffWriter::new(Little);
     let thumbnail = solid_jpeg(160, 120);
     let thumbnail_offset = writer.append(&thumbnail);
     let thumbnail_ifd = writer.append_ifd(jpeg_tags(thumbnail_offset, &thumbnail), 0);
-    let exif_ifd = writer.append_ifd(
-        vec![
-            (
-                tag::DATE_TIME_ORIGINAL,
-                TagValue::Ascii("2026:10:03 18:13:16"),
-            ),
-            (tag::EXPOSURE_TIME, TagValue::Rational(vec![(1, 250)])),
-            (tag::PIXEL_X_DIMENSION, TagValue::Short(vec![1200])),
-            (tag::PIXEL_Y_DIMENSION, TagValue::Short(vec![800])),
-        ],
-        0,
-    );
+    let mut exif_tags = vec![
+        (
+            tag::DATE_TIME_ORIGINAL,
+            TagValue::Ascii("2026:10:03 18:13:16"),
+        ),
+        (tag::EXPOSURE_TIME, TagValue::Rational(vec![(1, 250)])),
+        (tag::PIXEL_X_DIMENSION, TagValue::Short(vec![1200])),
+        (tag::PIXEL_Y_DIMENSION, TagValue::Short(vec![800])),
+    ];
+    exif_tags.extend(extra_exif_tags);
+    let exif_ifd = writer.append_ifd(exif_tags, 0);
     let main_ifd = writer.append_ifd(
         vec![
             (MAKE, TagValue::Ascii("FUJIFILM")),
@@ -43,7 +42,35 @@ fn camera_exif_tiff() -> Vec<u8> {
 }
 
 fn camera_jpeg() -> Vec<u8> {
-    with_exif_segment(&solid_jpeg(FULL_SIZE.0, FULL_SIZE.1), &camera_exif_tiff())
+    with_exif_segment(
+        &solid_jpeg(FULL_SIZE.0, FULL_SIZE.1),
+        &camera_exif_tiff(Vec::new()),
+    )
+}
+
+// The XMP segment goes in first so that the Exif one lands ahead of it, as cameras order them.
+pub(super) fn raf_with_xmp_segment(packet: &str) -> Vec<u8> {
+    let payload = [
+        b"http://ns.adobe.com/xap/1.0/\0".as_slice(),
+        packet.as_bytes(),
+    ]
+    .concat();
+    let jpeg = with_app1_segment(&solid_jpeg(FULL_SIZE.0, FULL_SIZE.1), &payload);
+    raf_holding(
+        &with_exif_segment(&jpeg, &camera_exif_tiff(Vec::new())),
+        &tag_directory(),
+    )
+}
+
+pub(super) fn raf_with_maker_note_rating(stars: u32) -> Vec<u8> {
+    let mut note = TiffWriter::with_prefix(Little, b"FUJIFILM\x0c\0\0\0");
+    note.append_ifd(vec![(0x1431, TagValue::Long(vec![stars]))], 0);
+    let maker_note = vec![(tag::MAKER_NOTE, TagValue::Undefined(note.into_bytes()))];
+    let jpeg = with_exif_segment(
+        &solid_jpeg(FULL_SIZE.0, FULL_SIZE.1),
+        &camera_exif_tiff(maker_note),
+    );
+    raf_holding(&jpeg, &tag_directory())
 }
 
 fn directory_entry(tag: u16, value: (u16, u16)) -> Vec<u8> {
@@ -255,19 +282,23 @@ fn rejects_a_file_named_raf_that_does_not_start_like_one() {
 
 #[test]
 fn never_panics_on_a_truncated_or_corrupted_raf() {
-    let mut intact = camera_raf();
-    intact.truncate(intact.len() - RAW_DATA_BYTES);
-    for truncated_length in (0..intact.len()).step_by(7) {
-        parse_and_render_ignoring_errors(&intact[..truncated_length]);
-    }
     let mut random_state = 0x2545_F491_4F6C_DD1Du64;
-    for _ in 0..2000 {
-        let mut corrupted = intact.clone();
-        for _ in 0..8 {
-            let position = xorshift_below(&mut random_state, corrupted.len());
-            corrupted[position] = xorshift_below(&mut random_state, 256) as u8;
+    for mut intact in [
+        raf_with_xmp_segment("<xmp:Rating>3</xmp:Rating>"),
+        raf_with_maker_note_rating(3),
+    ] {
+        intact.truncate(intact.len() - RAW_DATA_BYTES);
+        for truncated_length in (0..intact.len()).step_by(14) {
+            parse_and_render_ignoring_errors(&intact[..truncated_length]);
         }
-        parse_and_render_ignoring_errors(&corrupted);
+        for _ in 0..1000 {
+            let mut corrupted = intact.clone();
+            for _ in 0..8 {
+                let position = xorshift_below(&mut random_state, corrupted.len());
+                corrupted[position] = xorshift_below(&mut random_state, 256) as u8;
+            }
+            parse_and_render_ignoring_errors(&corrupted);
+        }
     }
 }
 
