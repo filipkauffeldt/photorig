@@ -567,7 +567,7 @@ fn file_name_base_of(context: &ExpansionContext) -> String {
     }
 }
 
-fn folder_name_of(context: &ExpansionContext) -> String {
+pub(crate) fn folder_name_of(context: &ExpansionContext) -> String {
     context
         .file_path
         .as_deref()

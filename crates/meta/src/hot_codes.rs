@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::codes::{CodeReplacementSet, ReplacedRange};
-use crate::variables::{ExpansionContext, expand_variables};
+use crate::variables::{ExpansionContext, expand_variables, folder_name_of};
 
 // Photo Mechanic's declaration lines, which look like comments to anything that does not know them.
 const LOOKUP_MARKER: &str = "//==";
@@ -210,12 +210,16 @@ pub(crate) fn bracketed(text: &str) -> impl Iterator<Item = (Range<usize>, &str)
 fn context_of_the_lookups(context: &ExpansionContext) -> Cow<'_, ExpansionContext> {
     match &context.path_on_card {
         None => Cow::Borrowed(context),
-        Some(path_on_card) => Cow::Owned(ExpansionContext {
-            file_path: Some(path_on_card.clone()),
-            file_name: None,
-            file_name_base: None,
-            ..context.clone()
-        }),
+        Some(path_on_card) => {
+            let mut on_card = ExpansionContext {
+                file_path: Some(path_on_card.clone()),
+                file_name: None,
+                file_name_base: None,
+                ..context.clone()
+            };
+            on_card.photo_folder = Some(folder_name_of(&on_card));
+            Cow::Owned(on_card)
+        }
     }
 }
 
@@ -454,7 +458,9 @@ mod tests {
 
     #[test]
     fn a_lookup_sees_the_folder_and_name_on_the_card() {
-        let set = set_of(&["//==\t{folder}/{fbas}\n//##\twho\n101CAMB/DSC_7\tCamera B"]);
+        let set = set_of(&[
+            "//==\t{folder}/{photofolder}/{fbas}\n//##\twho\n101CAMB/101CAMB/DSC_7\tCamera B",
+        ]);
         let context = ExpansionContext {
             path_on_card: Some("/media/card/DCIM/101CAMB/DSC_7.NEF".to_owned()),
             ..shot_by("1", "renamed_0001.NEF")
