@@ -17,8 +17,18 @@ const OM_SYSTEM_NOTE_IFD_OFFSET: u64 = 16;
 const OLYMP_NOTE_IFD_OFFSET: u64 = 8;
 const PENTAX_AOC_NOTE_BYTE_ORDER_OFFSET: usize = 4;
 const PENTAX_AOC_NOTE_IFD_OFFSET: u64 = 6;
+// https://exiftool.org/TagNames/Sony.html: some bodies prefix the IFD with "SONY DSC ".
+const SONY_NOTE_IFD_OFFSET: u64 = 12;
+// Canon CR2 and ILCE ARW samples: the IFD has no header.
+const HEADERLESS_NOTE_IFD_OFFSET: u64 = 0;
+const HEADERLESS_NOTES: [(&str, Vendor); 2] = [("Canon", Vendor::Canon), ("SONY", Vendor::Sony)];
 
-const KNOWN_NOTES: [(&[u8], Vendor, Offsets); 7] = [
+const KNOWN_NOTES: [(&[u8], Vendor, Offsets); 8] = [
+    (
+        b"SONY DSC \0\0\0",
+        Vendor::Sony,
+        Offsets::from_outer_tiff(None, SONY_NOTE_IFD_OFFSET),
+    ),
     (
         b"Nikon\0",
         Vendor::Nikon,
@@ -71,13 +81,19 @@ pub(super) enum VendorNote {
     Olympus(MakerNote),
     Pentax(MakerNote),
     Panasonic(MakerNote),
+    Canon(MakerNote),
+    Sony(MakerNote),
 }
 
 impl VendorNote {
     pub(super) fn nikon(&self) -> Option<&MakerNote> {
         match self {
             Self::Nikon(note) => Some(note),
-            Self::Olympus(_) | Self::Pentax(_) | Self::Panasonic(_) => None,
+            Self::Olympus(_)
+            | Self::Pentax(_)
+            | Self::Panasonic(_)
+            | Self::Canon(_)
+            | Self::Sony(_) => None,
         }
     }
 }
@@ -88,6 +104,8 @@ enum Vendor {
     Olympus,
     Pentax,
     Panasonic,
+    Canon,
+    Sony,
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +148,7 @@ struct Layout {
 pub(super) fn read_vendor_note(
     source: &mut impl Source,
     exif: Option<&ExifDirectory>,
+    camera_make: Option<&str>,
 ) -> Result<Option<VendorNote>> {
     let Some(exif) = exif else {
         return Ok(None);
@@ -137,7 +156,12 @@ pub(super) fn read_vendor_note(
     let Some(entry) = exif.ifd.entry(tag::MAKER_NOTE) else {
         return Ok(None);
     };
-    let parsed = none_if_damaged(parse_vendor_note(source, exif.tiff, entry.value_position))?;
+    let parsed = none_if_damaged(parse_vendor_note(
+        source,
+        exif.tiff,
+        entry.value_position,
+        camera_make,
+    ))?;
     Ok(parsed.flatten())
 }
 
@@ -145,8 +169,9 @@ fn parse_vendor_note(
     source: &mut impl Source,
     outer: Tiff,
     note_start: u64,
+    camera_make: Option<&str>,
 ) -> Result<Option<VendorNote>> {
-    let Some(layout) = recognize_layout(source, outer, note_start)? else {
+    let Some(layout) = recognize_layout(source, outer, note_start, camera_make)? else {
         return Ok(None);
     };
     let note = MakerNote {
@@ -158,6 +183,8 @@ fn parse_vendor_note(
         Vendor::Olympus => VendorNote::Olympus(note),
         Vendor::Pentax => VendorNote::Pentax(note),
         Vendor::Panasonic => VendorNote::Panasonic(note),
+        Vendor::Canon => VendorNote::Canon(note),
+        Vendor::Sony => VendorNote::Sony(note),
     }))
 }
 
@@ -165,11 +192,11 @@ fn recognize_layout(
     source: &mut impl Source,
     outer: Tiff,
     note_start: u64,
+    camera_make: Option<&str>,
 ) -> Result<Option<Layout>> {
     let header = read_note_header(source, note_start)?;
-    let Some(&(_, vendor, offsets)) = KNOWN_NOTES
-        .iter()
-        .find(|(signature, _, _)| header.starts_with(signature))
+    let Some((vendor, offsets)) =
+        layout_of_header(&header).or_else(|| layout_of_headerless_note(camera_make?))
     else {
         return Ok(None);
     };
@@ -181,6 +208,21 @@ fn recognize_layout(
             ifd_offset: u32::try_from(ifd_offset).ok()?,
         })
     }))
+}
+
+fn layout_of_header(header: &[u8; LONGEST_HEADER]) -> Option<(Vendor, Offsets)> {
+    KNOWN_NOTES
+        .iter()
+        .find(|(signature, _, _)| header.starts_with(signature))
+        .map(|&(_, vendor, offsets)| (vendor, offsets))
+}
+
+fn layout_of_headerless_note(camera_make: &str) -> Option<(Vendor, Offsets)> {
+    let offsets = Offsets::from_outer_tiff(None, HEADERLESS_NOTE_IFD_OFFSET);
+    HEADERLESS_NOTES
+        .iter()
+        .find(|(make, _)| camera_make.starts_with(make))
+        .map(|&(_, vendor)| (vendor, offsets))
 }
 
 fn place_note_ifd(

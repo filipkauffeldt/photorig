@@ -34,7 +34,7 @@ Press <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> to hide or restore both s
 
 Press <kbd data-windows="Z" data-mac="Z">Z</kbd> in Single or Compare view (or double-click in Single view) to toggle 100% zoom. In Compare view, double-clicking a pane opens that photo in Single view. Use <kbd data-windows="+" data-mac="+">+</kbd> and <kbd data-windows="-" data-mac="-">-</kbd> in either view, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel and pinch in Single view, to zoom up to 400%. Drag or trackpad-scroll to pan. Moving to the next photo keeps the current zoom level and position.
 
-On Nikon NEF files with AF point data, pressing <kbd data-windows="Z" data-mac="Z">Z</kbd> centers 100% zoom on the active focus point. Turn on the focus point overlay in **Settings → General → Show focus point**.
+On Nikon NEF, Canon CR2 and CR3, and Sony ARW files with AF point data, pressing <kbd data-windows="Z" data-mac="Z">Z</kbd> centers 100% zoom on the active focus point. Turn on the focus point overlay in **Settings → General → Show focus point**.
 
 When an XMP sidecar contains Lightroom or Camera Raw crop settings (`crs:`), PhotoRig previews the crop by default. Toggle this in **Settings → General → Show crop**.
 
