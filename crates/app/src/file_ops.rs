@@ -1489,6 +1489,77 @@ mod tests {
         );
     }
 
+    fn contents(folder: &Path, name: &str) -> String {
+        std::fs::read_to_string(folder.join(name)).unwrap()
+    }
+
+    #[test]
+    fn a_batch_that_cannot_rename_a_video_of_a_pair_overwrites_nothing_and_undo_restores_names() {
+        let folder = tempfile::tempdir().unwrap();
+        let names = ["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp"];
+        write_files(folder.path(), &names);
+        // A folder in the way of the video's sidecar, which the free names do not count.
+        std::fs::create_dir(folder.path().join("x.MOV.xmp")).unwrap();
+        let plans = ["a.NEF", "a.MOV"].map(|name| rename_plan(&photo_in(folder.path(), name), "x"));
+
+        let outcome = rename_photos(&plans, never_cancelled);
+
+        assert_eq!(outcome.failures.len(), 1);
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["a.MOV", "a.MOV.xmp", "x.MOV.xmp", "x.NEF", "x.xmp"]
+        );
+        undo_photos(&outcome.placed, never_cancelled);
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp", "x.MOV.xmp"]
+        );
+        assert_eq!(names.map(|name| contents(folder.path(), name)), names);
+    }
+
+    fn move_only_a_video_leaving_its_sidecar(from: &Path, to: &Path) -> Result<(), FileOpError> {
+        let is_leaving = from.with_file_name("a.MOV.xmp").exists()
+            && from.extension().is_some_and(|extension| extension == "MOV");
+        match is_leaving {
+            true => move_file(from, to),
+            false => Err(move_failure(
+                from,
+                to,
+                std::io::Error::other("the drive was unplugged"),
+            )),
+        }
+    }
+
+    #[test]
+    fn a_stranded_video_is_reported_and_its_still_can_still_be_moved_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        write_files(folder.path(), &["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp"]);
+        let [raw, video] = ["a.NEF", "a.MOV"].map(|name| photo_in(folder.path(), name));
+        let mut taken = TakenStems::in_folder(destination.path()).unwrap();
+        let moved_raw = move_one_photo(&raw, destination.path(), &mut taken, move_file).unwrap();
+
+        let failure = move_one_photo(
+            &video,
+            destination.path(),
+            &mut taken,
+            move_only_a_video_leaving_its_sidecar,
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            failure.stranded(),
+            [MovedFile {
+                from: video.path.clone(),
+                to: destination.path().join("a.MOV"),
+            }]
+        );
+        undo_photos(&[moved_raw], never_cancelled);
+        assert_eq!(sorted_names(folder.path()), ["a.MOV.xmp", "a.NEF", "a.xmp"]);
+        assert_eq!(sorted_names(destination.path()), ["a.MOV"]);
+        assert_eq!(contents(destination.path(), "a.MOV"), "a.MOV");
+    }
+
     fn set_modified_long_ago(path: &Path) {
         let long_ago =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1e9 as u64);

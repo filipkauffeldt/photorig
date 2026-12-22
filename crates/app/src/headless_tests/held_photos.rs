@@ -8,8 +8,9 @@ use photorig_meta::{
 use rune::{Key, Shell, TextEdit, Tx};
 
 use super::background_file_operations::{
-    hold_the_file_operation, names_in, release_the_file_operation, start_copy,
+    hold_the_file_operation, names_in, release_the_file_operation, start_copy, start_move,
 };
+use super::videos::movie_of;
 use super::*;
 use crate::facts::tests::exif_tiff;
 use crate::file_ops::{BatchOutcome, FileOpError, MovedFile};
@@ -640,4 +641,53 @@ fn a_rename_that_left_a_companion_behind_lists_the_photo_where_its_files_are() {
     app.click("batch-progress-cancel");
     release_the_file_operation(&mut app);
     wait_for_the_jobs(&mut app);
+}
+
+fn open_a_lone_video() -> (TempDir, Harness) {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("clip.MOV"), movie_of(75)).unwrap();
+    let app = open_listed_folder(&folder, 1);
+    (folder, app)
+}
+
+#[test]
+fn a_rating_given_while_a_video_moves_waits_and_follows_it() {
+    let (folder, mut app) = open_a_lone_video();
+    let destination = tempfile::tempdir().unwrap();
+    hold_the_file_operation(&mut app);
+    start_move(&mut app, &destination);
+
+    app.runtime.update(rate_three);
+    assert_eq!(names_in(folder.path()), ["clip.MOV"]);
+    release_the_file_operation(&mut app);
+    wait_for_the_jobs(&mut app);
+
+    assert!(names_in(folder.path()).is_empty());
+    assert_eq!(names_in(destination.path()), ["clip.MOV", "clip.xmp"]);
+    assert_eq!(
+        rating_of_file(&destination.path().join("clip.MOV")),
+        Rating::new(3).unwrap()
+    );
+}
+
+#[test]
+fn a_rating_given_while_a_video_is_trashed_waits_and_leaves_no_sidecar_behind() {
+    let (folder, mut app) = open_a_lone_video();
+    app.runtime.update(|state, transaction| {
+        state.open_delete_confirmation();
+        state.confirm_delete(transaction);
+    });
+    app.settle();
+    let request = app.runtime.take_trash_requests().remove(0);
+
+    app.runtime.update(rate_three);
+    assert_eq!(names_in(folder.path()), ["clip.MOV"]);
+    for trashed in &request.paths {
+        std::fs::remove_file(trashed).unwrap();
+    }
+    app.runtime.complete_trash(request.id, Ok(()));
+    app.settle();
+    wait_for_the_jobs(&mut app);
+
+    assert!(names_in(folder.path()).is_empty());
 }
