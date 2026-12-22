@@ -66,7 +66,7 @@ const SAMPLES: [(&str, Option<[f32; 4]>); 29] = [
     ("arw/ILCE_1M2_21.7.ARW", None),
     ("arw/ILCE_1M2_50.96.ARW", None),
     ("arw/ILCE_1_60.29.ARW", Some([0.5, 0.5, 0.1187, 0.1583])),
-    ("arw/ILCE_7M3_24.44.ARW", None),
+    ("arw/ILCE_7M3_24.44.ARW", Some([0.5, 0.5, 0.05, 0.075])),
     ("arw/ILCE_7M5_22.16.ARW", Some([0.5, 0.5, 0.1063, 0.1271])),
     (
         "arw/ILCE_7RM5_30.48.ARW",

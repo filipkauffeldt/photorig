@@ -6,10 +6,22 @@ use crate::tiff::{ByteOrder, Source, none_if_damaged};
 // https://exiftool.org/TagNames/Sony.html
 const FOCUS_LOCATION: u16 = 0x2027;
 const FOCUS_FRAME_SIZE: u16 = 0x2037;
+const FOCUS_MODE: u16 = 0x201B;
+const MANUAL_FOCUS: u32 = 0;
 // Width, height and a word that is zero when they mean nothing.
 const FOCUS_FRAME_SIZE_BYTES: u64 = 6;
 
+#[derive(Debug, Clone, Copy)]
+enum FrameSize {
+    Absent,
+    MarkedMeaningless,
+    Stated { width: f32, height: f32 },
+}
+
 pub(super) fn read_focus_points(source: &mut impl Source, note: &MakerNote) -> Result<FocusPoints> {
+    let focus_mode = note
+        .tiff
+        .first_unsigned_value(source, &note.ifd, FOCUS_MODE)?;
     let location = match note.ifd.entry(FOCUS_LOCATION) {
         Some(entry) => none_if_damaged(note.tiff.read_unsigned_values(source, entry))?,
         None => None,
@@ -17,34 +29,49 @@ pub(super) fn read_focus_points(source: &mut impl Source, note: &MakerNote) -> R
     let frame =
         note.tiff
             .read_bytes(source, &note.ifd, FOCUS_FRAME_SIZE, FOCUS_FRAME_SIZE_BYTES)?;
-    let frame_size = frame.and_then(|bytes| stated_frame_size(&bytes, note.tiff.byte_order));
+    let frame_size = frame_size_of(frame.as_deref(), note.tiff.byte_order);
     Ok(FocusPoints {
-        primary: location.and_then(|location| area_at_location(&location, frame_size)),
+        primary: location.and_then(|location| area_at_location(focus_mode, &location, frame_size)),
         others: Vec::new(),
     })
 }
 
-fn stated_frame_size(bytes: &[u8], byte_order: ByteOrder) -> Option<(f32, f32)> {
-    let [width, height, validity] = bytes.as_chunks().0 else {
-        return None;
+fn frame_size_of(bytes: Option<&[u8]>, byte_order: ByteOrder) -> FrameSize {
+    let Some([width, height, validity]) = bytes.map(|bytes| bytes.as_chunks().0) else {
+        return FrameSize::Absent;
     };
     let side = |pair: &[u8; 2]| f32::from(byte_order.u16(*pair));
-    (byte_order.u16(*validity) != 0).then(|| (side(width), side(height)))
+    match byte_order.u16(*validity) {
+        0 => FrameSize::MarkedMeaningless,
+        _ => FrameSize::Stated {
+            width: side(width),
+            height: side(height),
+        },
+    }
 }
 
-fn area_at_location(location: &[u32], frame_size: Option<(f32, f32)>) -> Option<FocusArea> {
+fn area_at_location(
+    focus_mode: Option<u32>,
+    location: &[u32],
+    frame_size: FrameSize,
+) -> Option<FocusArea> {
     let &[image_width, image_height, x, y] = location else {
         return None;
     };
-    // why: without a point to report, as in manual focus, Sony stores the middle of the picture
-    // and no frame size.
-    if frame_size.is_none() && (x, y) == (image_width / 2, image_height / 2) {
+    if focus_mode == Some(MANUAL_FOCUS) {
         return None;
     }
+    let is_in_the_middle = (x, y) == (image_width / 2, image_height / 2);
+    let size = match frame_size {
+        // A body with no point to report stores the middle and a meaningless size (ILCE-1M2).
+        FrameSize::MarkedMeaningless if is_in_the_middle => return None,
+        FrameSize::Absent | FrameSize::MarkedMeaningless => (0.0, 0.0),
+        FrameSize::Stated { width, height } => (width, height),
+    };
     area_in_image(
         (image_width as f32, image_height as f32),
         (x as f32, y as f32),
-        frame_size.unwrap_or_default(),
+        size,
     )
 }
 
@@ -91,10 +118,10 @@ mod tests {
                 Some([0.25, 0.25, 0.05, 0.075]),
             ),
             (
-                "the middle without a frame",
+                "no frame in the middle",
                 &[600, 400, 300, 200],
                 None,
-                None,
+                Some([0.5, 0.5, 0.05, 0.075]),
             ),
             (
                 "the middle with a meaningless frame",
@@ -111,16 +138,24 @@ mod tests {
                 None,
             ),
         ] {
-            let frame_size =
-                frame_bytes.and_then(|bytes| stated_frame_size(bytes, ByteOrder::Little));
+            let frame_size = frame_size_of(frame_bytes, ByteOrder::Little);
 
-            let area = area_at_location(location, frame_size);
+            let area = area_at_location(None, location, frame_size);
 
             let shown = area.map(|area| [area.center_x, area.center_y, area.width, area.height]);
             assert_eq!(shown.is_some(), expected.is_some(), "{name}");
             for (actual, expected) in shown.iter().flatten().zip(expected.iter().flatten()) {
                 assert!((actual - expected).abs() < TOLERANCE, "{name}: {shown:?}");
             }
+        }
+    }
+
+    #[test]
+    fn manual_focus_hides_the_point_and_an_unstated_focus_mode_does_not() {
+        for (focus_mode, is_shown) in [(Some(MANUAL_FOCUS), false), (Some(2), true), (None, true)] {
+            let area = area_at_location(focus_mode, &[600, 400, 150, 100], FrameSize::Absent);
+
+            assert_eq!(area.is_some(), is_shown, "{focus_mode:?}");
         }
     }
 }
