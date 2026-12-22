@@ -549,6 +549,31 @@ impl EditedPhotos {
         Some(open.fields_mut())
     }
 
+    pub(crate) fn typed_into(&self, photo: ImageId) -> Option<MetadataChange> {
+        let open = self.open.get(&photo)?;
+        let holding = |fields: &MetadataFields| PhotoMetadata {
+            fields: fields.clone(),
+            ..PhotoMetadata::default()
+        };
+        let before_typing = holding(open.fields_before_typing.as_ref()?);
+        Some(MetadataChange::between(
+            &before_typing,
+            &holding(&open.metadata.fields),
+        ))
+    }
+
+    pub(crate) fn type_again(&mut self, photo: ImageId, typed: &MetadataChange) {
+        let Some(fields) = self.unsaved_fields_mut(photo) else {
+            return;
+        };
+        let mut retyped = PhotoMetadata {
+            fields: std::mem::take(fields),
+            ..PhotoMetadata::default()
+        };
+        typed.apply_to(&mut retyped);
+        *fields = retyped.fields;
+    }
+
     pub(crate) fn commit_unsaved_fields(&mut self, photo: ImageId) -> bool {
         let Some(open) = self.open.get_mut(&photo) else {
             return false;

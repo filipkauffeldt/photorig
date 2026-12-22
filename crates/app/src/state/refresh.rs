@@ -259,8 +259,10 @@ impl State {
         self.loader.replace(index, photo.item);
         match photo.reread {
             Some(reread) => {
+                let typed = self.typed_into(index);
                 self.forget_what_was_shown_of(index);
                 self.show_reread(index, reread, marks);
+                self.type_again(index, typed);
             }
             None if self.loader.is_unreadable(index) => self.retry_thumbnail(index),
             None => {}

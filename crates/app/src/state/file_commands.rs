@@ -508,6 +508,7 @@ impl State {
         if self.folder.members.is_empty() {
             return;
         }
+        self.commit_open_field();
         let scroll = self.browsing.grid().scroll_offset();
         let selected_paths: Vec<PathBuf> = self
             .browsing

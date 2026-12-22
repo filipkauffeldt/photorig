@@ -8,11 +8,13 @@ use photorig_meta::{
 use rune::{Key, Shell, TextEdit, Tx};
 
 use super::background_file_operations::{
-    hold_the_file_operation, names_in, release_the_file_operation,
+    hold_the_file_operation, names_in, release_the_file_operation, start_copy,
 };
 use super::*;
 use crate::facts::tests::exif_tiff;
+use crate::metadata::{EditedPhotos, SidecarStore};
 use crate::state::{Overlay, State, canonical};
+use crate::work_gate::WorkGate;
 
 const CAPTURED_AT: &str = "2026:12:01 10:00:00";
 const CAPTURED_LATER: &str = "2026:12:01 10:00:01";
@@ -294,6 +296,24 @@ fn quitting_asks_again_when_an_edit_held_by_the_rename_cannot_be_saved() {
 }
 
 #[test]
+fn a_copy_into_the_open_folder_keeps_the_caption_being_typed() {
+    let folder = raw_folder(&["a.NEF"]);
+    let mut app = open_at_its_first_photo(&folder);
+    hold_the_file_operation(&mut app);
+    start_copy(&mut app, &folder);
+    app.command_key('i');
+    app.type_text("Fans arrive");
+
+    release_the_file_operation(&mut app);
+    wait_for_the_jobs(&mut app);
+    app.press(Key::Escape);
+    app.runtime.state.metadata.wait_for_saves();
+
+    let raw = folder.path().join("a.NEF");
+    assert_eq!(caption_of_file(&raw).as_deref(), Some("Fans arrive"));
+}
+
+#[test]
 fn a_refresh_that_listed_the_folder_before_a_rename_lists_no_photo_twice() {
     let folder = raw_folder(&["a.NEF", "b.NEF"]);
     let mut app = open_at_its_first_photo(&folder);
@@ -398,4 +418,26 @@ fn a_folder_come_back_to_during_its_rename_is_checked_for_changes_afterwards() {
     wait_for_the_jobs(&mut app);
 
     release_the_away_check_and_expect_both_photos_read_as_they_are(&mut app, &folder);
+}
+
+#[test]
+fn a_refresh_that_arrives_while_a_field_is_typed_in_keeps_the_typing() {
+    let folder = raw_folder(&["a.NEF"]);
+    let slow_disk = WorkGate::default();
+    let mut app = open(&folder);
+    app.runtime.state.metadata =
+        EditedPhotos::new(SidecarStore::with_write_gate(slow_disk.clone()));
+    app.command_key('i');
+    app.type_text("Fans");
+    slow_disk.hold();
+    app.runtime.update(|state, _| state.refresh_folder());
+    app.type_text(" arrive");
+
+    slow_disk.release();
+    app.wait_until("the refresh", |state| !state.is_refreshing_folder());
+    app.press(Key::Escape);
+    app.runtime.state.metadata.wait_for_saves();
+
+    let raw = folder.path().join("a.NEF");
+    assert_eq!(caption_of_file(&raw).as_deref(), Some("Fans arrive"));
 }
