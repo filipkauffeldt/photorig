@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
+
 use crate::error::{MetaError, Result};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -108,64 +110,20 @@ pub fn parse_code_replacement_file(text: &str) -> CodeReplacementTable {
 }
 
 pub fn decode_code_replacement_file(bytes: &[u8]) -> String {
-    if bytes.starts_with(&[0xff, 0xfe]) {
-        return decode_utf16(
-            bytes[2..]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_le_bytes(*pair)),
-        );
-    }
-    if bytes.starts_with(&[0xfe, 0xff]) {
-        return decode_utf16(
-            bytes[2..]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_be_bytes(*pair)),
-        );
-    }
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_owned(),
-        Err(_) => bytes.iter().map(|byte| windows_1252_char(*byte)).collect(),
-    }
+    let encoding_without_byte_order_mark = match std::str::from_utf8(bytes) {
+        Ok(_) => UTF_8,
+        Err(_) => WINDOWS_1252,
+    };
+    let (text, _, _) = encoding_without_byte_order_mark.decode(without_half_a_utf16_unit(bytes));
+    text.into_owned()
 }
 
-fn decode_utf16(units: impl Iterator<Item = u16>) -> String {
-    String::from_utf16_lossy(&units.collect::<Vec<u16>>())
-}
-
-fn windows_1252_char(byte: u8) -> char {
-    match byte {
-        0x80 => '\u{20ac}',
-        0x82 => '\u{201a}',
-        0x83 => '\u{0192}',
-        0x84 => '\u{201e}',
-        0x85 => '\u{2026}',
-        0x86 => '\u{2020}',
-        0x87 => '\u{2021}',
-        0x88 => '\u{02c6}',
-        0x89 => '\u{2030}',
-        0x8a => '\u{0160}',
-        0x8b => '\u{2039}',
-        0x8c => '\u{0152}',
-        0x8e => '\u{017d}',
-        0x91 => '\u{2018}',
-        0x92 => '\u{2019}',
-        0x93 => '\u{201c}',
-        0x94 => '\u{201d}',
-        0x95 => '\u{2022}',
-        0x96 => '\u{2013}',
-        0x97 => '\u{2014}',
-        0x98 => '\u{02dc}',
-        0x99 => '\u{2122}',
-        0x9a => '\u{0161}',
-        0x9b => '\u{203a}',
-        0x9c => '\u{0153}',
-        0x9e => '\u{017e}',
-        0x9f => '\u{0178}',
-        other => char::from(other),
+fn without_half_a_utf16_unit(bytes: &[u8]) -> &[u8] {
+    match Encoding::for_bom(bytes) {
+        Some((encoding, _)) if encoding == UTF_16LE || encoding == UTF_16BE => {
+            &bytes[..bytes.len() - bytes.len() % 2]
+        }
+        _ => bytes,
     }
 }
 
@@ -505,6 +463,14 @@ mod tests {
         let mut big_endian = vec![0xfe, 0xff];
         big_endian.extend(units.chunks(2).flat_map(|pair| [pair[1], pair[0]]));
         assert!(decode_code_replacement_file(&big_endian).contains("Åsa Svensson"));
+    }
+
+    #[test]
+    fn ignores_half_a_unit_at_the_end_of_a_utf16_file() {
+        let little_endian = [0xff, 0xfe, b'a', 0, b'b'];
+        let big_endian = [0xfe, 0xff, 0, b'a', 0];
+        assert_eq!(decode_code_replacement_file(&little_endian), "a");
+        assert_eq!(decode_code_replacement_file(&big_endian), "a");
     }
 
     #[test]
