@@ -16,7 +16,7 @@ const THREE_PHOTOS: &[(&str, &str, &str)] = &[
     ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
 ];
 
-fn names_in(folder: &Path) -> Vec<String> {
+pub(super) fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -29,7 +29,7 @@ fn folder_name(folder: &TempDir) -> String {
     library::file_name(&canonical(folder.path()))
 }
 
-fn toast_message(app: &Harness) -> Option<String> {
+pub(super) fn toast_message(app: &Harness) -> Option<String> {
     app.state()
         .notices
         .toast()
@@ -40,24 +40,24 @@ fn toast_offers_undo(app: &Harness) -> bool {
     (app.state().notices.toast()).is_some_and(|toast| toast.undo.is_some())
 }
 
-fn hold_the_file_operation(app: &mut Harness) {
+pub(super) fn hold_the_file_operation(app: &mut Harness) {
     app.runtime
         .update(|state, _| state.file_operations.hold_workers());
 }
 
-fn release_the_file_operation(app: &mut Harness) {
+pub(super) fn release_the_file_operation(app: &mut Harness) {
     app.runtime
         .update(|state, _| state.file_operations.release_workers());
 }
 
-fn start_copy(app: &mut Harness, destination: &TempDir) {
+pub(super) fn start_copy(app: &mut Harness, destination: &TempDir) {
     let destination = canonical(destination.path());
     app.runtime
         .update(move |state, _| state.copy_selection_to(&destination));
     app.settle();
 }
 
-fn start_move(app: &mut Harness, destination: &TempDir) {
+pub(super) fn start_move(app: &mut Harness, destination: &TempDir) {
     let destination = canonical(destination.path());
     app.runtime
         .update(move |state, _| state.move_selection_to(&destination));
@@ -285,7 +285,7 @@ fn a_copy_stopped_after_some_photos_says_how_many_and_offers_no_undo() {
         let destination = canonical(destination.path());
         move |state, _| {
             let records = state.photos.records().to_vec();
-            let outcome = file_ops::copy_photos(&records, &destination, stop_after(2));
+            let outcome = file_ops::copy_photos(&records, &destination, |_| Ok(()), stop_after(2));
             state
                 .file_operations
                 .post()

@@ -1,5 +1,6 @@
 use tempfile::TempDir;
 
+use super::held_photos::switch_to;
 use super::*;
 use crate::facts::tests::nef_rated_in_camera;
 use crate::state::Overlay;
@@ -315,4 +316,22 @@ fn opening_another_folder_mid_shift_leaves_that_folder_alone() {
     assert!(app.state().notices.toast().unwrap().undo.is_none());
     app.command_key('z');
     assert!(shoot.path().join("a.xmp").exists());
+}
+
+#[test]
+fn undoing_after_another_folder_was_opened_leaves_its_photos_alone() {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 17:00:00")]);
+    let other = photo_folder(&[("c.jpg", "NIKON Z 6", "2026:11:05 08:00:00")]);
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    shift_the_first_photo_by_half_a_minute(&mut app);
+    switch_to(&mut app, &other);
+    let before = std::fs::read(other.path().join("c.jpg")).unwrap();
+
+    app.command_key('z');
+    wait_for_the_shift(&mut app);
+    app.runtime.state.metadata.wait_for_saves();
+
+    assert!(toast_message(&app).is_none());
+    assert_eq!(std::fs::read(other.path().join("c.jpg")).unwrap(), before);
 }

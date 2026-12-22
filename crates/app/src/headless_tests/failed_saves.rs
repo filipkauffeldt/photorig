@@ -340,3 +340,39 @@ fn an_export_fails_a_photo_whose_companion_jpeg_is_not_saved() {
     assert!(toast.detail.as_deref().unwrap().contains("is not saved"));
     assert!(!target.path().join("a.NEF").exists());
 }
+
+fn copy_to_a_new_folder(app: &mut Harness) -> TempDir {
+    let destination = tempfile::tempdir().unwrap();
+    let chosen = destination.path().to_owned();
+    app.runtime
+        .update(move |state, _| state.copy_selection_to(&chosen));
+    app.wait_until("the copy", |state| state.batch_jobs.is_idle());
+    destination
+}
+
+#[test]
+fn a_copy_first_saves_what_failed() {
+    let folder = one_jpeg();
+    let (mut app, original) = open_with_an_unsaved_rating(&folder);
+    repair(&folder.path().join("a.jpg"), &original);
+
+    let destination = copy_to_a_new_folder(&mut app);
+
+    assert_eq!(
+        rating_on_disk(&destination.path().join("a.jpg")),
+        Rating::new(3).unwrap()
+    );
+}
+
+#[test]
+fn a_copy_fails_a_photo_whose_metadata_is_not_saved() {
+    let folder = one_jpeg();
+    let (mut app, _) = open_with_an_unsaved_rating(&folder);
+
+    let destination = copy_to_a_new_folder(&mut app);
+
+    let toast = app.state().notices.toast().unwrap();
+    assert_eq!(toast.message, "Cannot copy");
+    assert!(toast.detail.as_deref().unwrap().contains("is not saved"));
+    assert!(!destination.path().join("a.jpg").exists());
+}

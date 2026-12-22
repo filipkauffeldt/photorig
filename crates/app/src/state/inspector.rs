@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use photorig_core::{ImageId, MetadataFields};
+use photorig_meta::MetadataChange;
 use rune::{InputCause, Key, KeyEvent};
 
 use super::State;
@@ -83,8 +84,9 @@ impl Inspector {
     }
 
     fn refresh(&mut self, fields: &MetadataFields) {
+        let typed = self.typing.as_ref().map(|session| session.field);
         for (&field, editor) in &mut self.editors {
-            if field != Field::Keywords {
+            if field != Field::Keywords && Some(field) != typed {
                 editor.show_if_different(&field_text(field, fields));
             }
         }
@@ -92,6 +94,12 @@ impl Inspector {
 
     pub(super) fn is_in_use(&self) -> bool {
         self.focused.is_some() || self.typing.is_some()
+    }
+
+    fn is_typing_about(&self, photo: Option<ImageId>) -> bool {
+        self.typing
+            .as_ref()
+            .is_some_and(|session| Some(session.photo) == photo)
     }
 
     fn is_typing_in(&self, field: Field) -> bool {
@@ -122,6 +130,10 @@ impl State {
     pub(crate) fn show_current_photo_in_inspector(&mut self) {
         self.open_metadata_without_blocking(self.browsing.cursor());
         self.want_histogram_of_cursor();
+        if self.inspector.is_typing_about(self.current_photo()) {
+            self.refresh_inspector();
+            return;
+        }
         let fields = self.current_fields().cloned();
         self.inspector.awaiting_fields_of = match fields {
             Some(_) => None,
@@ -140,6 +152,23 @@ impl State {
         };
         self.inspector.awaiting_fields_of = None;
         self.inspector.show_photo(&fields);
+    }
+
+    pub(super) fn typed_into(&self, index: usize) -> Option<MetadataChange> {
+        let photo = self.photos.record(index)?.id;
+        if !self.inspector.is_typing_about(Some(photo)) {
+            return None;
+        }
+        self.metadata.typed_into(photo)
+    }
+
+    pub(super) fn type_again(&mut self, index: usize, typed: Option<MetadataChange>) {
+        let Some(typed) = typed else {
+            return;
+        };
+        if let Some(photo) = self.open_fields_of(index) {
+            self.metadata.type_again(photo, &typed);
+        }
     }
 
     pub(super) fn refresh_inspector(&mut self) {

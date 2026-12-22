@@ -25,7 +25,7 @@ The **Caption** group (Caption, Keywords, Headline, and Object name) stays open.
 
 **Digital source type** is a choice from the IPTC list and is stored as the list's address. A value from outside the list is shown as it is and kept. Contact details and alt text in another language, or parts PhotoRig does not show, stay in the file. These fields are XMP only, so IPTC-IIM has no copy of them.
 
-If an edit cannot be written, for example because a drive is full or unplugged, PhotoRig keeps it and shows that it is not saved. **Retry** writes it again, and so does the next edit of the same photo. Sending and exporting try to write it first. If it still is not saved, the send fails that photo and the export stops there. Quitting with unsaved edits asks first.
+If an edit cannot be written, for example because a drive is full or unplugged, PhotoRig keeps it and shows that it is not saved. **Retry** writes it again, and so does the next edit of the same photo. Copying, sending and exporting try to write it first. If it still is not saved, the copy or send fails that photo and the export stops there. Quitting with unsaved edits asks first.
 
 ## Captioning a sequence
 

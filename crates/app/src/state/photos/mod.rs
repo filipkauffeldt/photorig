@@ -109,6 +109,10 @@ impl Photos {
         at_its_ingest_position.filter(|record| record.id == photo)
     }
 
+    pub(super) fn is_withdrawn(&self, photo: ImageId) -> bool {
+        self.placeholders.is_withdrawn(photo.0 as usize)
+    }
+
     pub(super) fn indices_of(&self, photos: impl Iterator<Item = ImageId>) -> Vec<usize> {
         photos
             .filter_map(|photo| {

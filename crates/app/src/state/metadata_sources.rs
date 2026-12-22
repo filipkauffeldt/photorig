@@ -35,6 +35,9 @@ impl State {
         let mut reread = self.metadata.starting_afresh_after(saves_flushed.clone());
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
+        // Shift steps name photos by id, which the new listing gives to other photos.
+        self.file_history.forget_capture_time_shifts();
+        self.notices.dismiss_capture_time_undo_toast();
         self.stop_the_batch_waiting_for_opens_of_the_old_listing();
         let awaited: Vec<ImageId> = photos_to_scan.iter().map(|(photo, _)| *photo).collect();
         match self.photos.start_reading_marks(

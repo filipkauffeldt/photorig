@@ -6,14 +6,12 @@ use photorig_core::ImageRecord;
 use photorig_meta::expand_variables;
 use rune::{TextEdit, TrashError, Tx};
 
-use super::background_file_operations::{
-    FileOperationReport, announce_each_photo_unless_cancelled,
-};
+use super::background_file_operations::FileOperationReport;
 use super::file_history::FileUndoStep;
 use super::file_operation::{FileOperation, counted};
-use super::photos::renames_by_origin;
 use super::{
-    BatchJobHandle, DialogPlace, JobProgress, Overlay, Photos, RenameWindow, State, ViewMode,
+    BatchJobHandle, DialogPlace, HoldingWork, JobProgress, Overlay, Photos, RenameWindow, State,
+    ViewMode,
 };
 use crate::file_ops::{
     self, BatchOutcome, MovedFile, PhotoFiles, PlacedPhoto, RenamePlan, base_name_of,
@@ -42,7 +40,7 @@ impl State {
     pub(crate) fn confirm_delete(&mut self, transaction: &mut Tx) {
         self.close_overlay();
         let targets = self.action_target_records();
-        if targets.is_empty() {
+        if targets.is_empty() || self.refuse_while_photos_are_held() {
             return;
         }
         self.save_open_field_and_wait_for_metadata();
@@ -52,14 +50,17 @@ impl State {
             .collect();
         let folders_when_asked = self.folder.members.clone();
         let job = self.start_delete_job(photos.len());
+        self.hold_photos(HoldingWork::Delete, job.id(), files.clone());
         let queued = transaction.trash_paths(
             files,
             move |state: &mut State, outcome, transaction: &mut Tx| {
                 state.report_trashed_photos(&photos, &folders_when_asked, &outcome, transaction);
                 job.finish();
+                state.resume_what_waited_for_the_photos(transaction);
             },
         );
         if let Err(error) = queued {
+            self.release_photos(&[], Vec::new());
             self.notices.report_problem("Cannot delete", &error);
         }
     }
@@ -78,8 +79,7 @@ impl State {
         transaction: &mut Tx,
     ) {
         let gone_files = file_ops::trashed_files(photos, outcome);
-        self.metadata
-            .forget_deleted_files(gone_files.into_iter().map(Path::to_owned).collect());
+        self.release_photos(&[], gone_files.into_iter().map(Path::to_owned).collect());
         let failures = file_ops::failed_deletions(photos, outcome);
         let deleted = photos.len() - failures.len();
         if file_ops::any_file_trashed(outcome) && self.folder.members == folders_when_asked {
@@ -165,20 +165,21 @@ impl State {
         self.save_open_field_and_wait_for_metadata();
         let plans = self.planned_renames();
         self.close_overlay();
-        if plans.is_empty() || self.refuse_while_a_file_operation_runs() {
+        if plans.is_empty() || self.refuse_while_photos_are_held() {
             return;
         }
         let folders_when_asked = self.folder.members.clone();
         let label = format!("Renaming {}", counted(plans.len()));
+        let moved_files = plans
+            .iter()
+            .map(|plan| files_holding_metadata(&plan.record));
         self.start_file_operation(
             FileOperation::Rename,
             label,
             plans.len(),
-            move |job, gate| {
-                let outcome = file_ops::rename_photos(
-                    &plans,
-                    announce_each_photo_unless_cancelled(job, gate),
-                );
+            moved_files.collect(),
+            move |before_each_photo| {
+                let outcome = file_ops::rename_photos(&plans, before_each_photo);
                 FileOperationReport::Renamed {
                     folders_when_asked,
                     outcome,
@@ -209,29 +210,19 @@ impl State {
         outcome: BatchOutcome,
         transaction: &mut Tx,
     ) {
+        let moves = [outcome.moves(), outcome.stranded()].concat();
+        self.release_photos(&moves, Vec::new());
         if !outcome.placed.is_empty() {
-            self.carry_along(&outcome.moves());
             self.remember_file_undo(FileUndoStep {
                 photos: outcome.placed.clone(),
                 left_the_folder: false,
             });
-            if self.folder.members == folders_when_asked {
-                self.adopt_renamed_photos(&outcome);
-                self.refresh_order(transaction);
-            }
+        }
+        if !moves.is_empty() && self.folder.members == folders_when_asked {
+            self.refresh_order(transaction);
         }
         self.show_operation_result(FileOperation::Rename, &outcome);
         self.report_failures(FileOperation::Rename, outcome.failures);
-    }
-
-    fn adopt_renamed_photos(&mut self, outcome: &BatchOutcome) {
-        let indices = self.photos.indices_of_listed_photos_by_path();
-        let renamed: Vec<_> = (outcome.placed.iter())
-            .filter_map(|placed| Some((*indices.get(placed.photo.as_path())?, &placed.files)))
-            .collect();
-        for (index, moves) in renamed {
-            self.adopt_renamed_paths(index, &renames_by_origin(moves));
-        }
     }
 
     fn expanded_rename_base(&self, record: &ImageRecord, position: usize) -> Option<String> {
@@ -246,7 +237,7 @@ impl State {
         (!base.trim().is_empty()).then_some(base)
     }
 
-    fn adopt_renamed_paths(&mut self, index: usize, renames: &HashMap<&Path, &Path>) {
+    pub(super) fn adopt_renamed_paths(&mut self, index: usize, renames: &HashMap<&Path, &Path>) {
         if let Some(record) = self.photos.rename_files(index, renames) {
             self.metadata
                 .follow_rename(record.id, &record.path, record.companion.as_deref());
@@ -280,20 +271,24 @@ impl State {
 
     pub(crate) fn copy_selection_to(&mut self, destination: &Path) {
         let targets = self.action_target_records();
-        if targets.is_empty() || self.refuse_while_a_file_operation_runs() {
+        if targets.is_empty() || self.refuse_while_photos_are_held() {
             return;
         }
+        self.commit_open_field();
+        let check = self.metadata.retry_unsaved_then_check();
         let destination = destination.to_owned();
         let label = format!("Copying to {}", library::file_name(&destination));
         self.start_file_operation(
             FileOperation::Copy,
             label,
             targets.len(),
-            move |job, gate| {
+            Vec::new(),
+            move |before_each_photo| {
                 let outcome = file_ops::copy_photos(
                     &targets,
                     &destination,
-                    announce_each_photo_unless_cancelled(job, gate),
+                    |photo| check.refuse_unsaved(photo),
+                    before_each_photo,
                 );
                 FileOperationReport::Copied {
                     destination,
@@ -309,6 +304,7 @@ impl State {
         outcome: BatchOutcome,
         transaction: &mut Tx,
     ) {
+        self.release_photos(&[], Vec::new());
         if !outcome.placed.is_empty() && self.folder.holds(destination) {
             self.reload_folder_keeping_view(transaction);
         }
@@ -324,23 +320,21 @@ impl State {
             self.notices.show_notice("Already in this folder".into());
             return;
         }
-        if self.refuse_while_a_file_operation_runs() {
+        if self.refuse_while_photos_are_held() {
             return;
         }
         self.save_open_field_and_wait_for_metadata();
         let folders_when_asked = self.folder.members.clone();
         let destination = destination.to_owned();
         let label = format!("Moving to {}", library::file_name(&destination));
+        let moved_files = targets.iter().map(files_holding_metadata);
         self.start_file_operation(
             FileOperation::Move,
             label,
             targets.len(),
-            move |job, gate| {
-                let outcome = file_ops::move_photos(
-                    &targets,
-                    &destination,
-                    announce_each_photo_unless_cancelled(job, gate),
-                );
+            moved_files.collect(),
+            move |before_each_photo| {
+                let outcome = file_ops::move_photos(&targets, &destination, before_each_photo);
                 FileOperationReport::Moved {
                     destination,
                     folders_when_asked,
@@ -357,8 +351,9 @@ impl State {
         outcome: BatchOutcome,
         transaction: &mut Tx,
     ) {
+        let moves = [outcome.moves(), outcome.stranded()].concat();
+        self.release_photos(&moves, Vec::new());
         if !outcome.placed.is_empty() {
-            self.carry_along(&outcome.moves());
             self.remember_file_undo(FileUndoStep {
                 photos: outcome.placed.clone(),
                 left_the_folder: true,
@@ -380,7 +375,10 @@ impl State {
         match (self.folder.holds(destination), asked_from_these_folders) {
             (true, _) => self.reload_folder_keeping_view(transaction),
             (false, true) => {
-                let moved = outcome.placed.iter().map(|placed| placed.photo.as_path());
+                let moved = outcome
+                    .placed
+                    .iter()
+                    .filter_map(path_the_photo_was_moved_to);
                 let leaving = self.photos.indices_of_listed_paths(moved);
                 self.withdraw_photos_at(&leaving, transaction);
             }
@@ -414,7 +412,7 @@ impl State {
     }
 
     pub(crate) fn undo_latest_file_operation(&mut self) -> bool {
-        if self.refuse_while_a_file_operation_runs() {
+        if self.refuse_while_photos_are_held() {
             return false;
         }
         let Some(step) = self.file_history.take_latest_file_undo() else {
@@ -426,18 +424,23 @@ impl State {
         let label = format!("Undoing {}", counted(step.photos.len()));
         let photo_count = step.photos.len();
         let kept_in_case_the_worker_cannot_start = step.clone();
-        let started =
-            self.start_file_operation(FileOperation::Undo, label, photo_count, move |job, gate| {
-                let outcome = file_ops::undo_photos(
-                    &step.photos,
-                    announce_each_photo_unless_cancelled(job, gate),
-                );
+        let moved_files = (step.photos.iter().rev())
+            .map(|placed| placed.files.iter().map(|moved| moved.to.clone()).collect())
+            .collect();
+        let started = self.start_file_operation(
+            FileOperation::Undo,
+            label,
+            photo_count,
+            moved_files,
+            move |before_each_photo| {
+                let outcome = file_ops::undo_photos(&step.photos, before_each_photo);
                 FileOperationReport::Undone {
                     step,
                     folders_when_asked,
                     outcome,
                 }
-            });
+            },
+        );
         if !started {
             self.file_history
                 .restore_file_undo(kept_in_case_the_worker_cannot_start);
@@ -452,11 +455,15 @@ impl State {
         outcome: BatchOutcome,
         transaction: &mut Tx,
     ) {
-        if !outcome.placed.is_empty() {
-            self.carry_along(&reversed_moves(&outcome.moves()));
+        let mut moves = reversed_moves(&outcome.moves());
+        moves.extend(outcome.stranded());
+        self.release_photos(&moves, Vec::new());
+        if !moves.is_empty() {
             self.show_undone_photos(&step, folders_when_asked, &outcome, transaction);
         }
-        let still_to_undo = step.without_photos_undone_in(&outcome.placed);
+        let still_to_undo = step
+            .without_photos_undone_in(&outcome.placed)
+            .without_files_put_back(&outcome.stranded());
         match still_to_undo.photos.is_empty() {
             true => self
                 .metadata
@@ -476,9 +483,7 @@ impl State {
     ) {
         match step.left_the_folder {
             true => self.show_photos_moved_back(&outcome.placed, transaction),
-            false if self.folder.members == folders_when_asked => {
-                self.adopt_reversed_renames(&outcome.moves(), transaction);
-            }
+            false if self.folder.members == folders_when_asked => self.refresh_order(transaction),
             false => {}
         }
     }
@@ -492,31 +497,16 @@ impl State {
         match came_back_to_an_open_folder {
             true => self.reload_folder_keeping_view(transaction),
             false => {
-                let moved_away = undone.iter().filter_map(path_the_photo_was_moved_to);
+                let moved_away = undone.iter().map(|placed| placed.photo.as_path());
                 let leaving = self.photos.indices_of_listed_paths(moved_away);
                 self.withdraw_photos_at(&leaving, transaction);
             }
         }
     }
 
-    fn carry_along(&mut self, moves: &[MovedFile]) {
-        self.uploads.carry_marks_along(moves);
-        let renamed = moves.iter().map(|one| (one.from.clone(), one.to.clone()));
-        self.metadata.follow_moved_files(renamed.collect());
-    }
-
     fn remember_file_undo(&mut self, step: FileUndoStep) {
         self.file_history.remember_file_undo(step);
         self.metadata.record_outside(OutsideStep::FileOperation);
-    }
-
-    fn adopt_reversed_renames(&mut self, moves: &[MovedFile], transaction: &mut Tx) {
-        let reversed = reversed_moves(moves);
-        let renames = renames_by_origin(&reversed);
-        for index in 0..self.photos.image_count() {
-            self.adopt_renamed_paths(index, &renames);
-        }
-        self.refresh_order(transaction);
     }
 
     fn save_open_field_and_wait_for_metadata(&mut self) {
@@ -528,6 +518,7 @@ impl State {
         if self.folder.members.is_empty() {
             return;
         }
+        self.commit_open_field();
         let scroll = self.browsing.grid().scroll_offset();
         let selected_paths: Vec<PathBuf> = self
             .browsing
@@ -603,6 +594,12 @@ impl State {
             self.reveal_cursor_in_grid(transaction);
         }
     }
+}
+
+fn files_holding_metadata(record: &ImageRecord) -> Vec<PathBuf> {
+    std::iter::once(record.path.clone())
+        .chain(record.companion.clone())
+        .collect()
 }
 
 fn is_in_folder(record: &ImageRecord, folder: &Path) -> bool {

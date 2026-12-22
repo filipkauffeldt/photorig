@@ -62,6 +62,7 @@ mod notices;
 mod overlay;
 mod paging;
 mod pane_details;
+mod photo_holds;
 mod photos;
 mod photos_leaving;
 mod picture_sources;
@@ -172,6 +173,7 @@ pub(crate) use overlay::{
     SettingsWindow, ShiftWindow, UploadDialog,
 };
 pub(crate) use paging::CursorMove;
+use photo_holds::{HoldingWork, PhotoHolds};
 use photos::unculled_record;
 pub(crate) use photos::{Photos, Placeholder, Placeholders};
 pub(crate) use picture_sources::PictureSources;
@@ -229,6 +231,7 @@ pub(crate) struct State {
     pub(crate) batch_jobs: BatchJobs,
     pub(crate) capture_time_shifts: CaptureTimeShifts,
     pub(crate) file_operations: FileOperations,
+    holds: PhotoHolds,
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
@@ -278,6 +281,7 @@ impl State {
             batch_jobs: BatchJobs::default(),
             capture_time_shifts: CaptureTimeShifts::default(),
             file_operations: FileOperations::default(),
+            holds: PhotoHolds::default(),
             voice_memos: VoiceMemos::default(),
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),

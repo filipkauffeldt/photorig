@@ -25,6 +25,10 @@ If a target filename already exists on disk, PhotoRig appends a numeric suffix (
 
 Rename and move update the library in place and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
 
+Copy, move, rename, delete and capture time shifts run one at a time. You can keep rating and captioning meanwhile: edits to the photos in the operation are written when it ends, wherever their files are by then.
+
+An operation never replaces a file, even one that appears after it has started. If a photo fails and some of its files cannot be put back, the error names them and where they are now.
+
 ## Shift capture time
 
 When two camera bodies had out-of-sync clocks or the wrong time zone, you can shift capture timestamps in bulk:
@@ -34,7 +38,7 @@ When two camera bodies had out-of-sync clocks or the wrong time zone, you can sh
 3. Pick **+** or **-**, enter hours, minutes, and seconds, and check the **Now** and **After** preview on the active photo.
 4. Click **Shift**.
 
-PhotoRig writes the corrected capture time to the `.xmp` sidecar without modifying RAW files, and embeds it into JPEGs, including companion JPEGs of RAW + JPEG pairs. Shifted photos show their original camera time below **Taken** in the metadata sidebar, sort by the corrected time everywhere, and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
+PhotoRig writes the corrected capture time to the `.xmp` sidecar without modifying RAW files, and embeds it into JPEGs, including companion JPEGs of RAW + JPEG pairs. Shifted photos show their original camera time below **Taken** in the metadata sidebar, sort by the corrected time everywhere, and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>. A file that an undo or redo cannot rewrite keeps its time, and the next one tries it again.
 
 ## Export
 

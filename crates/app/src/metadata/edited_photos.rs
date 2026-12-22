@@ -532,10 +532,14 @@ impl EditedPhotos {
             return;
         };
         self.fields_version += 1;
+        let is_typing_a_date = (open.fields_before_typing.as_ref())
+            .is_some_and(|before| before.date_created != open.metadata.fields.date_created);
         if let Some(before_typing) = &mut open.fields_before_typing {
             before_typing.date_created.clone_from(&of_primary);
         }
-        open.fields_mut().date_created = of_primary;
+        if !is_typing_a_date {
+            open.fields_mut().date_created = of_primary;
+        }
         if let (Some(companion), Some(date_created)) = (&mut open.companion, of_companion) {
             companion.metadata.fields.date_created = date_created;
         }
@@ -547,6 +551,47 @@ impl EditedPhotos {
         open.fields_before_typing
             .get_or_insert_with(|| open.metadata.fields.clone());
         Some(open.fields_mut())
+    }
+
+    pub(crate) fn show_held_changes_again(&mut self) {
+        self.store.wait_for_saves();
+        let unsaved = self.store.unsaved();
+        for open in self.open.values_mut() {
+            if let Some(change) = unsaved.held_change_of(&open.path) {
+                open.apply(&change);
+                self.fields_version += 1;
+            }
+            if let Some(companion) = &mut open.companion
+                && let Some(change) = unsaved.held_change_of(&companion.path)
+            {
+                change.apply_to(&mut companion.metadata);
+            }
+        }
+    }
+
+    pub(crate) fn typed_into(&self, photo: ImageId) -> Option<MetadataChange> {
+        let open = self.open.get(&photo)?;
+        let holding = |fields: &MetadataFields| PhotoMetadata {
+            fields: fields.clone(),
+            ..PhotoMetadata::default()
+        };
+        let before_typing = holding(open.fields_before_typing.as_ref()?);
+        Some(MetadataChange::between(
+            &before_typing,
+            &holding(&open.metadata.fields),
+        ))
+    }
+
+    pub(crate) fn type_again(&mut self, photo: ImageId, typed: &MetadataChange) {
+        let Some(fields) = self.unsaved_fields_mut(photo) else {
+            return;
+        };
+        let mut retyped = PhotoMetadata {
+            fields: std::mem::take(fields),
+            ..PhotoMetadata::default()
+        };
+        typed.apply_to(&mut retyped);
+        *fields = retyped.fields;
     }
 
     pub(crate) fn commit_unsaved_fields(&mut self, photo: ImageId) -> bool {
@@ -650,8 +695,20 @@ impl EditedPhotos {
         self.history.forget_latest_outside(step);
     }
 
+    pub(crate) fn note_outside_partly_undone(&mut self, step: OutsideStep) {
+        self.history.note_outside_partly_undone(step);
+    }
+
+    pub(crate) fn note_outside_partly_redone(&mut self, step: OutsideStep) {
+        self.history.note_outside_partly_redone(step);
+    }
+
+    pub(crate) fn forget_next_outside_redo(&mut self, step: OutsideStep) {
+        self.history.forget_next_outside_redo(step);
+    }
+
     pub(crate) fn continue_outside_history_of(&mut self, previous: &mut EditedPhotos) {
-        self.history = std::mem::take(&mut previous.history).without_metadata_steps();
+        self.history = std::mem::take(&mut previous.history).keeping_only_file_operations();
     }
 
     pub(crate) fn unsaved(&self) -> UnsavedChanges {
@@ -667,13 +724,13 @@ impl EditedPhotos {
         self.store.retry_unsaved();
     }
 
-    pub(crate) fn follow_moved_files(&mut self, moves: Vec<(PathBuf, PathBuf)>) {
-        self.store.follow_moves(moves);
+    pub(crate) fn hold_saves(&mut self, files: Vec<PathBuf>) {
+        self.store.hold(files);
     }
 
-    pub(crate) fn forget_deleted_files(&mut self, files: Vec<PathBuf>) {
-        self.stop_writing_to(&files);
-        self.store.forget_deleted(files);
+    pub(crate) fn release_saves(&mut self, moves: Vec<(PathBuf, PathBuf)>, deleted: Vec<PathBuf>) {
+        self.stop_writing_to(&deleted);
+        self.store.release(moves, deleted);
     }
 
     fn stop_writing_to(&mut self, files: &[PathBuf]) {
@@ -947,6 +1004,7 @@ mod tests {
     fn reading_the_photos_again_keeps_file_operations_but_not_edits() {
         let mut photos = three_photos();
         photos.record_outside(OutsideStep::FileOperation);
+        photos.record_outside(OutsideStep::CaptureTimeShift);
         photos.save_marks(vec![(FIRST, rated(2))]);
 
         let mut reread = three_photos();

@@ -33,6 +33,7 @@ mod ftp_server;
 mod full_screen;
 mod grid_scrollbar;
 mod header_fit;
+mod held_photos;
 mod hidden_files;
 mod info_rows;
 mod ingest;

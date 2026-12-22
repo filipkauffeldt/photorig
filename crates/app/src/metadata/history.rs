@@ -131,16 +131,16 @@ impl History {
         self.push_done(Entry::Outside(step));
     }
 
-    pub(crate) fn without_metadata_steps(self) -> History {
-        let outside_only = |entries: Vec<Entry>| {
+    pub(crate) fn keeping_only_file_operations(self) -> History {
+        let file_operations = |entries: Vec<Entry>| {
             entries
                 .into_iter()
-                .filter(|entry| matches!(entry, Entry::Outside(_)))
+                .filter(|entry| entry.is_outside(OutsideStep::FileOperation))
                 .collect()
         };
         History {
-            done: outside_only(self.done),
-            undone: outside_only(self.undone),
+            done: file_operations(self.done),
+            undone: file_operations(self.undone),
             steps_recorded: self.steps_recorded,
         }
     }
@@ -177,6 +177,21 @@ impl History {
     pub(crate) fn note_outside_redone(&mut self, kind: OutsideStep) {
         if let Some(position) = self.undone.iter().rposition(|entry| entry.is_outside(kind)) {
             move_entry(&mut self.undone, position, &mut self.done);
+        }
+    }
+
+    // Part of the step was undone, so it can be both redone and undone again.
+    pub(crate) fn note_outside_partly_undone(&mut self, kind: OutsideStep) {
+        self.undone.push(Entry::Outside(kind));
+    }
+
+    pub(crate) fn note_outside_partly_redone(&mut self, kind: OutsideStep) {
+        self.done.push(Entry::Outside(kind));
+    }
+
+    pub(crate) fn forget_next_outside_redo(&mut self, kind: OutsideStep) {
+        if let Some(position) = self.undone.iter().rposition(|entry| entry.is_outside(kind)) {
+            self.undone.remove(position);
         }
     }
 

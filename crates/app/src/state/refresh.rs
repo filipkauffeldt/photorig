@@ -129,8 +129,18 @@ impl State {
         if self.folder.members.is_empty() || self.is_refreshing_folder() {
             return;
         }
-        let folders = self.folder.members.clone();
         self.commit_open_field();
+        match self.photos_are_held() {
+            true => self.holds.postpone_the_refresh(),
+            false => self.rescan_in_background(),
+        }
+    }
+
+    pub(super) fn rescan_in_background(&mut self) {
+        if self.folder.members.is_empty() || self.is_refreshing_folder() {
+            return;
+        }
+        let folders = self.folder.members.clone();
         let saves_flushed = self.metadata.fence_saves();
         let known_sizes = self.photos.sizes_of_listed_photos_by_path();
         let read_at = self.folder.read_at;
@@ -249,8 +259,10 @@ impl State {
         self.loader.replace(index, photo.item);
         match photo.reread {
             Some(reread) => {
+                let typed = self.typed_into(index);
                 self.forget_what_was_shown_of(index);
                 self.show_reread(index, reread, marks);
+                self.type_again(index, typed);
             }
             None if self.loader.is_unreadable(index) => self.retry_thumbnail(index),
             None => {}

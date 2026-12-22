@@ -80,6 +80,11 @@ impl Notices {
         self.toast.take_if(|toast| toast.undo.is_some());
     }
 
+    pub(in crate::state) fn dismiss_capture_time_undo_toast(&mut self) {
+        self.toast
+            .take_if(|toast| matches!(toast.undo, Some(UndoTarget::CaptureTime)));
+    }
+
     pub(in crate::state) fn report<Value>(
         &mut self,
         outcome: Result<Value, MetadataError>,

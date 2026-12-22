@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use photorig_core::path::display_path;
 use photorig_meta::{MetadataChange, PhotoMetadata};
 
+use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 use super::store::SaveFence;
 use crate::facts::is_jpeg;
 
@@ -14,22 +15,37 @@ pub(super) struct SaveFailure {
     pub(super) reason: String,
 }
 
+// A file an operation is working on: its saves wait here until the operation says where it is.
 #[derive(Default)]
-struct Failures {
-    by_file: BTreeMap<PathBuf, SaveFailure>,
+struct HeldFile {
+    changes: MetadataChange,
+    before_the_operation: Option<PhotoMetadata>,
+}
+
+#[derive(Default)]
+struct NotOnDisk {
+    failures: BTreeMap<PathBuf, SaveFailure>,
+    held: HashMap<PathBuf, HeldFile>,
     not_yet_logged: Vec<(PathBuf, String)>,
     revision: u64,
 }
 
-// Only the metadata writer changes this, so it agrees with what the writer still has to write.
+#[derive(Default)]
+struct Shared {
+    changes: Mutex<NotOnDisk>,
+    released: Condvar,
+}
+
+// The changes themselves are changed by the metadata writer only, so they agree with what it
+// still has to write.
 #[derive(Clone, Default)]
-pub(crate) struct UnsavedChanges(Arc<Mutex<Failures>>);
+pub(crate) struct UnsavedChanges(Arc<Shared>);
 
 impl UnsavedChanges {
     pub(super) fn change_of(&self, file: &Path) -> Option<MetadataChange> {
-        let failures = self.lock();
-        failures
-            .by_file
+        let unsaved = self.lock();
+        unsaved
+            .failures
             .get(file)
             .map(|failed| failed.change.clone())
     }
@@ -40,38 +56,98 @@ impl UnsavedChanges {
         read: impl FnOnce(&Path) -> photorig_meta::Result<PhotoMetadata>,
     ) -> photorig_meta::Result<PhotoMetadata> {
         // Taken before the read, so a save landing in between is applied twice rather than missed.
-        let unsaved = self.change_of(file);
-        let mut metadata = read(file)?;
-        if let Some(change) = unsaved {
+        let failed = self.change_of(file);
+        let held = self.held_change_of(file);
+        let read_now = read(file);
+        // Looked up after the read: without it, the read was over before the operation began on
+        // this file; with it, the read may have raced the operation and is not used.
+        let before_the_operation =
+            (self.lock().held.get(file)).and_then(|held| held.before_the_operation.clone());
+        let mut metadata = match before_the_operation {
+            Some(metadata) => metadata,
+            None => read_now?,
+        };
+        for change in failed.into_iter().chain(held) {
             change.apply_to(&mut metadata);
         }
         Ok(metadata)
     }
 
+    pub(super) fn held_change_of(&self, file: &Path) -> Option<MetadataChange> {
+        self.lock().held.get(file).map(|held| held.changes.clone())
+    }
+
+    pub(crate) fn remember_before_the_operation(&self, file: &Path) {
+        let Ok(metadata) = read_photo_metadata_showing_the_in_camera_rating(file) else {
+            return;
+        };
+        if let Some(held) = self.lock().held.get_mut(file) {
+            held.before_the_operation = Some(metadata);
+        }
+    }
+
+    pub(super) fn hold(&self, files: Vec<PathBuf>) {
+        let held = files.into_iter().map(|file| (file, HeldFile::default()));
+        self.lock().held.extend(held);
+    }
+
+    pub(super) fn holds_back(&self, file: &Path, change: &MetadataChange) -> bool {
+        let mut unsaved = self.lock();
+        let Some(held) = unsaved.held.get_mut(file) else {
+            return false;
+        };
+        held.changes = std::mem::take(&mut held.changes).followed_by(change);
+        true
+    }
+
+    pub(super) fn held_changes(&self) -> Vec<(PathBuf, MetadataChange)> {
+        (self.lock().held.iter())
+            .filter(|(_, held)| !held.changes.is_empty())
+            .map(|(file, held)| (file.clone(), held.changes.clone()))
+            .collect()
+    }
+
+    pub(crate) fn holds_changes(&self) -> bool {
+        (self.lock().held.values()).any(|held| !held.changes.is_empty())
+    }
+
+    pub(super) fn release(&self) {
+        self.lock().held.clear();
+        self.0.released.notify_all();
+    }
+
+    fn wait_until_released(&self, photo: &Path) {
+        let _released = (self.0.released)
+            .wait_while(self.lock(), |unsaved| {
+                unsaved.held.keys().any(|file| is_of_the_photo(file, photo))
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
     pub(super) fn keep(&self, file: PathBuf, failure: SaveFailure) {
-        let mut failures = self.lock();
+        let mut unsaved = self.lock();
         let newly_failed =
-            (!failures.by_file.contains_key(&file)).then(|| (file.clone(), failure.reason.clone()));
-        failures.not_yet_logged.extend(newly_failed);
-        failures.by_file.insert(file, failure);
-        failures.revision += 1;
+            (!unsaved.failures.contains_key(&file)).then(|| (file.clone(), failure.reason.clone()));
+        unsaved.not_yet_logged.extend(newly_failed);
+        unsaved.failures.insert(file, failure);
+        unsaved.revision += 1;
     }
 
     pub(super) fn note_saved(&self, file: &Path) {
-        let mut failures = self.lock();
-        if failures.by_file.remove(file).is_some() {
-            failures.revision += 1;
+        let mut unsaved = self.lock();
+        if unsaved.failures.remove(file).is_some() {
+            unsaved.revision += 1;
         }
     }
 
     pub(super) fn follow_moves(&self, moves: &[(PathBuf, PathBuf)]) {
-        let mut failures = self.lock();
+        let mut unsaved = self.lock();
         let moved: Vec<(PathBuf, SaveFailure)> = moves
             .iter()
-            .filter_map(|(from, to)| Some((to.clone(), failures.by_file.remove(from)?)))
+            .filter_map(|(from, to)| Some((to.clone(), unsaved.failures.remove(from)?)))
             .collect();
-        failures.revision += u64::from(!moved.is_empty());
-        failures.by_file.extend(moved);
+        unsaved.revision += u64::from(!moved.is_empty());
+        unsaved.failures.extend(moved);
     }
 
     pub(super) fn forget(&self, files: &[PathBuf]) {
@@ -81,11 +157,11 @@ impl UnsavedChanges {
     }
 
     pub(super) fn files(&self) -> Vec<PathBuf> {
-        self.lock().by_file.keys().cloned().collect()
+        self.lock().failures.keys().cloned().collect()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.lock().by_file.is_empty()
+        self.lock().failures.is_empty()
     }
 
     pub(crate) fn one_file_per_photo(&self) -> Vec<PathBuf> {
@@ -103,16 +179,15 @@ impl UnsavedChanges {
     }
 
     fn file_of_photo(&self, photo: &Path) -> Option<PathBuf> {
-        let is_of_the_photo = |file: &PathBuf| {
-            file == photo || (is_jpeg(file) && folder_and_stem(file) == folder_and_stem(photo))
-        };
-        self.files().into_iter().find(is_of_the_photo)
+        self.files()
+            .into_iter()
+            .find(|file| is_of_the_photo(file, photo))
     }
 
     pub(crate) fn reason_of(&self, file: &Path) -> Option<String> {
-        let failures = self.lock();
-        failures
-            .by_file
+        let unsaved = self.lock();
+        unsaved
+            .failures
             .get(file)
             .map(|failed| failed.reason.clone())
     }
@@ -125,8 +200,11 @@ impl UnsavedChanges {
         std::mem::take(&mut self.lock().not_yet_logged)
     }
 
-    fn lock(&self) -> MutexGuard<'_, Failures> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, NotOnDisk> {
+        self.0
+            .changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -150,6 +228,7 @@ impl SaveCheck {
 
     pub(crate) fn refuse_unsaved(&self, photo: &Path) -> Result<(), String> {
         self.saves_flushed.wait();
+        self.unsaved.wait_until_released(photo);
         match self.unsaved.file_of_photo(photo) {
             Some(file) => Err(format!(
                 "the metadata of {} is not saved",
@@ -158,6 +237,10 @@ impl SaveCheck {
             None => Ok(()),
         }
     }
+}
+
+fn is_of_the_photo(file: &Path, photo: &Path) -> bool {
+    file == photo || (is_jpeg(file) && folder_and_stem(file) == folder_and_stem(photo))
 }
 
 fn folder_and_stem(file: &Path) -> (Option<&Path>, String) {
