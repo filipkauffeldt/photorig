@@ -349,11 +349,19 @@ fn removable_pill(name: &str) -> Button {
         })
 }
 
+fn sort_label(sorting: Sorting) -> String {
+    let name = sorting.order.name();
+    match sorting.reversed {
+        true => format!("{name}, reversed"),
+        false => name.to_owned(),
+    }
+}
+
 fn sort_button(sorting: Sorting, sort_menu_is_open: bool) -> El {
     let ink = colors().muted;
     let name = sorting.order.name();
     let reversed = sorting.reversed;
-    let button = Button::new(name)
+    let button = Button::new(sort_label(sorting))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
         .expanded(sort_menu_is_open)
@@ -376,15 +384,10 @@ fn sort_button(sorting: Sorting, sort_menu_is_open: bool) -> El {
 }
 
 fn sort_icon_button(sorting: Sorting) -> El {
-    let name = sorting.order.name();
-    let help = match sorting.reversed {
-        true => format!("{name}, reversed"),
-        false => name.to_owned(),
-    };
     let button = IconButton::new(&glyphs::SORT)
         .variant(IconButtonVariant::GhostMuted)
         .label("Sort")
-        .help(help)
+        .help(sort_label(sorting))
         .on_press(open_sort_menu)
         .build(kit())
         .key("sort");

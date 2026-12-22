@@ -141,6 +141,13 @@ fn picking_reverse_order_reverses_the_grid_keeps_the_active_photo_and_saves_the_
     assert!(app.state().settings.general.reverse_sort);
     assert!(app.saved_settings().contains("reverse_sort = true"));
     assert!(!app.shows("sort-reverse-order"));
+    let sort = app
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("sort"))
+        .and_then(|element| element.label);
+    assert_eq!(sort.as_deref(), Some("Capture time, reversed"));
     app.click("sort");
     assert_eq!(
         items_with_a_check(&app),
