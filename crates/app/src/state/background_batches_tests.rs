@@ -609,27 +609,28 @@ fn nothing_is_asked_about_discarding_while_a_batch_waits_for_opens() {
 }
 
 #[test]
-fn no_batch_starts_waiting_for_opens_while_the_discarded_photos_are_read() {
+fn a_batch_started_while_the_discarded_photos_are_read_reaches_every_photo() {
     let folder = folder_of_captioned_jpegs();
     let mut state = state_with_an_unsaved_rating(folder.path());
+    std::fs::write(jpeg_number(folder.path(), 0), jpeg_with_exposure(1)).unwrap();
     state.away_check.hold_the_worker();
     state.ask_to_discard_unsaved_metadata();
     state.discard_unsaved_metadata();
     state.select_several((0..PHOTO_COUNT).collect());
 
     rate_the_selection(&mut state, 4);
-
-    let waiting = state.batch_jobs.active();
-    assert_eq!(
-        waiting.filter(|job| job.label == "Marking photos").count(),
-        0
-    );
     state.away_check.release_the_worker();
     let give_up = Instant::now() + Duration::from_secs(30);
-    while !state.batch_jobs.is_idle() && Instant::now() < give_up {
+    while state.photos_are_held() {
+        assert!(Instant::now() < give_up, "the photos were never read");
         state.apply_changes_found_while_away(&mut Tx::default());
-        state.apply_batch_job_events();
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(state.batch_jobs.is_idle());
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    assert!(every_photo_is_rated(&state, 4));
+    state.metadata.wait_for_saves();
+    let discarded = read_photo_metadata(&jpeg_number(folder.path(), 0)).unwrap();
+    assert_eq!(discarded.rating, Rating::new(4).unwrap());
 }
