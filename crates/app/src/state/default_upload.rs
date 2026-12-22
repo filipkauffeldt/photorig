@@ -2,6 +2,7 @@ use photorig_transfer::DestinationPreset;
 
 use super::State;
 use crate::send::SendOptions;
+use crate::settings::Settings;
 
 impl State {
     pub(crate) fn send_to_default_destination(&mut self) -> bool {
@@ -11,7 +12,7 @@ impl State {
         let Some(preset) = self.default_preset().cloned() else {
             return self.open_upload_dialog();
         };
-        let options = self.saved_upload_options(Some(&preset.name));
+        let options = self.settings.saved_upload_options(Some(&preset.name));
         match preset.resolve() {
             Ok(destination) => self.send_selection(
                 destination,
@@ -25,7 +26,7 @@ impl State {
     }
 
     pub(crate) fn choose_upload_destination(&mut self, name: &str) {
-        let options = self.saved_upload_options(Some(name));
+        let options = self.settings.saved_upload_options(Some(name));
         if let Some(dialog) = self.upload_dialog_mut() {
             dialog.destination = Some(name.to_owned());
             dialog.use_options(&options);
@@ -34,13 +35,6 @@ impl State {
 
     pub(crate) fn default_destination_name(&self) -> Option<String> {
         self.default_preset().map(|preset| preset.name.clone())
-    }
-
-    pub(crate) fn saved_upload_options(&self, destination: Option<&str>) -> SendOptions {
-        destination
-            .and_then(|name| self.settings.uploads.options.get(name))
-            .cloned()
-            .unwrap_or_default()
     }
 
     fn default_preset(&self) -> Option<&DestinationPreset> {
@@ -62,5 +56,14 @@ impl State {
         if let Some(draft) = self.preset_draft_mut() {
             draft.default_destination = !draft.default_destination;
         }
+    }
+}
+
+impl Settings {
+    pub(crate) fn saved_upload_options(&self, destination: Option<&str>) -> SendOptions {
+        destination
+            .and_then(|name| self.uploads.options.get(name))
+            .cloned()
+            .unwrap_or_default()
     }
 }

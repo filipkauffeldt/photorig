@@ -283,12 +283,14 @@ fn hiding_the_histogram_stops_computing_it_until_it_is_shown_again() {
     }
 
     let photo = app.state().photos.records()[0].id;
-    assert!(app.state().histogram_of(photo).is_none());
+    assert!(app.state().histograms.of_photo(photo).is_none());
     assert!(!app.inspector_shows(InfoRow::Histogram));
 
     app.runtime
         .update(|state, _| state.toggle_info_row(InfoRow::Histogram));
-    app.wait_until("the histogram", |state| state.histogram_of(photo).is_some());
+    app.wait_until("the histogram", |state| {
+        state.histograms.of_photo(photo).is_some()
+    });
     assert!(app.inspector_shows(InfoRow::Histogram));
 }
 

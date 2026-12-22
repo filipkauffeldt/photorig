@@ -54,7 +54,7 @@ fn the_footer_counts_files_not_shown_across_folder_switches_and_refreshes() {
 
     write_file(&without_hidden, "clip.PSD");
     app.press(Key::Function(5));
-    app.wait_until("the refresh", |state| !state.is_refreshing_folder());
+    app.wait_until("the refresh", |state| !state.refresh.is_refreshing_folder());
     app.wait_for_the_capture_facts();
 
     assert!(app.shows_text("1 not shown"));

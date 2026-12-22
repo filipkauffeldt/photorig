@@ -55,11 +55,23 @@ impl Histograms {
     pub(super) fn forget_those_kept(&mut self) {
         self.kept.clear();
     }
+
+    fn would_be_finer(&self, wanted: &AwaitedHistogram) -> bool {
+        let awaited = self
+            .awaited
+            .filter(|awaited| awaited.photo == wanted.photo)
+            .map(|awaited| awaited.fineness);
+        let kept = self.kept.get(&wanted.photo).map(KeptHistogram::fineness);
+        match awaited.max(kept) {
+            Some(finest_so_far) => wanted.fineness > finest_so_far,
+            None => true,
+        }
+    }
 }
 
 impl State {
     pub(super) fn want_histogram_of_cursor(&mut self) {
-        if !self.shows_info_row(InfoRow::Histogram) {
+        if !self.settings.shows_info_row(InfoRow::Histogram) {
             return;
         }
         let Some(photo) = self.current_photo() else {
@@ -73,7 +85,7 @@ impl State {
             photo,
             fineness: fineness_of(&request),
         };
-        if !self.would_be_finer(&wanted) {
+        if !self.histograms.would_be_finer(&wanted) {
             return;
         }
         self.histograms.awaited = Some(wanted);
@@ -103,23 +115,6 @@ impl State {
         loupe_picture.or_else(grid_thumbnail)
     }
 
-    fn would_be_finer(&self, wanted: &AwaitedHistogram) -> bool {
-        let awaited = self
-            .histograms
-            .awaited
-            .filter(|awaited| awaited.photo == wanted.photo)
-            .map(|awaited| awaited.fineness);
-        let kept = self
-            .histograms
-            .kept
-            .get(&wanted.photo)
-            .map(KeptHistogram::fineness);
-        match awaited.max(kept) {
-            Some(finest_so_far) => wanted.fineness > finest_so_far,
-            None => true,
-        }
-    }
-
     pub(crate) fn keep_histogram(
         &mut self,
         index: usize,
@@ -145,11 +140,6 @@ impl State {
         if !keeps_a_finer_one {
             self.histograms.kept.insert(photo, arrived);
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn histogram_of(&self, photo: ImageId) -> Option<&Histogram> {
-        self.histograms.of_photo(photo)
     }
 }
 
@@ -200,7 +190,7 @@ mod tests {
         wait_until("the histogram of the render", || {
             state.apply_loader_events(&mut Tx::default());
             let (width, height) = state.loupe.images[&0].textures.screen.size();
-            (state.histogram_of(photo))
+            (state.histograms.of_photo(photo))
                 .is_some_and(|histogram| histogram.pixel_count() == u64::from(width * height))
                 && width == SCREEN_EDGE
         });
@@ -215,7 +205,7 @@ mod tests {
         state.keep_histogram(0, grey_histogram(16, 20), PictureKind::GridThumbnail);
 
         let photo = state.photos.records()[0].id;
-        assert_eq!(state.histogram_of(photo), Some(&*from_the_screen));
+        assert_eq!(state.histograms.of_photo(photo), Some(&*from_the_screen));
     }
 
     #[test]
@@ -227,6 +217,6 @@ mod tests {
         state.keep_histogram(0, from_the_screen.clone(), PictureKind::LoupeScreen);
 
         let photo = state.photos.records()[0].id;
-        assert_eq!(state.histogram_of(photo), Some(&*from_the_screen));
+        assert_eq!(state.histograms.of_photo(photo), Some(&*from_the_screen));
     }
 }

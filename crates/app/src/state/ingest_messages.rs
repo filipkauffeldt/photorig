@@ -4,16 +4,10 @@ use rune::Tx;
 use super::grid::PlaceInGrid;
 use super::{Placeholder, State, ViewMode};
 use crate::contained_panic::StoppedUnexpectedly;
-use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, FailedFile, IngestMessage};
+use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, FailedFile, IngestMessage, IngestState};
 use crate::problem::Problem;
 
 impl State {
-    pub(crate) fn dismiss_ingest_summary(&mut self) {
-        if self.ingest.cards_are_idle() {
-            self.ingest.runs.clear();
-        }
-    }
-
     pub(crate) fn apply_ingest_messages(&mut self, transaction: &mut Tx) -> bool {
         let messages = self.ingest.inbox.take();
         if messages.is_empty() {
@@ -96,7 +90,7 @@ impl State {
     fn reject_card(&mut self, card: CardId, problem: Problem) {
         self.notices.show_failure(problem.clone());
         if self.ingest.watched_folder(card).is_some() {
-            self.reject_watched_batch(card, problem);
+            self.ingest.reject_watched_batch(card, problem);
         } else if let Some(run) = self.ingest.run_mut(card) {
             run.status = CardStatus::Rejected(problem);
         }
@@ -109,7 +103,7 @@ impl State {
                 files,
                 total_bytes,
             } => {
-                self.record_card_listing(card, total_bytes);
+                self.ingest.record_card_listing(card, total_bytes);
                 self.list_arrivals(card, files);
             }
             IngestEvent::FileCopied {
@@ -132,7 +126,7 @@ impl State {
                 name,
                 error,
             } => {
-                self.record_card_failure(
+                self.ingest.record_card_failure(
                     card,
                     FailedFile {
                         name,
@@ -143,7 +137,7 @@ impl State {
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Failed);
             }
             IngestEvent::FileTimed { card, name, timing } => {
-                self.record_card_timing(card, &timing);
+                self.ingest.record_card_timing(card, &timing);
                 self.ingest.timing_log.append(&name, &timing);
                 return false;
             }
@@ -155,7 +149,7 @@ impl State {
                 bytes_total,
                 counts,
             } => {
-                self.record_card_progress(
+                self.ingest.record_card_progress(
                     card,
                     (files_done, files_total),
                     (bytes_done, bytes_total),
@@ -175,19 +169,6 @@ impl State {
         true
     }
 
-    fn record_card_listing(&mut self, card: CardId, total_bytes: u64) {
-        if let Some(run) = self.ingest.run_mut(card) {
-            run.record_listing(total_bytes);
-        }
-    }
-
-    fn record_card_failure(&mut self, card: CardId, failure: FailedFile) {
-        eprintln!("ingest: {}", failure.reason);
-        if let Some(run) = self.ingest.run_mut(card) {
-            run.record_failure(failure);
-        }
-    }
-
     fn report_skipped_metadata(&mut self, card: CardId, name: String, reason: String) {
         let summary = format!("Metadata not applied: {name}");
         self.notices
@@ -197,25 +178,7 @@ impl State {
             reason: format!("metadata not applied: {reason}"),
             copied_anyway: true,
         };
-        self.record_card_failure(card, failure);
-    }
-
-    fn record_card_timing(&mut self, card: CardId, timing: &photorig_core::FileTiming) {
-        if let Some(run) = self.ingest.run_mut(card) {
-            run.record_timing(timing);
-        }
-    }
-
-    fn record_card_progress(
-        &mut self,
-        card: CardId,
-        (files_done, files_total): (u32, u32),
-        (bytes_done, bytes_total): (u64, u64),
-        counts: FileCounts,
-    ) {
-        if let Some(run) = self.ingest.run_mut(card) {
-            run.record_progress(files_done, files_total, bytes_done, bytes_total, counts);
-        }
+        self.ingest.record_card_failure(card, failure);
     }
 
     fn finish_card(&mut self, card: CardId) {
@@ -228,7 +191,7 @@ impl State {
             self.ingest.retire_finished_sessions();
         }
         if self.ingest.watched_folder(card).is_some() {
-            return self.end_watched_batch(card);
+            return self.ingest.end_watched_batch(card);
         }
         self.eject_finished_card_if_asked(card);
         self.survey_finished_card_if_on_the_open_sheet(card);
@@ -239,7 +202,7 @@ impl State {
         self.notices.show_failure(problem.clone());
         self.withdraw_unfinished(card);
         if self.ingest.watched_folder(card).is_some() {
-            return self.reject_watched_batch(card, problem);
+            return self.ingest.reject_watched_batch(card, problem);
         }
         if let Some(run) = self.ingest.run_mut(card) {
             run.status = CardStatus::Failed(problem);
@@ -250,11 +213,50 @@ impl State {
     fn remove_card(&mut self, card: CardId) {
         self.withdraw_unfinished(card);
         if self.ingest.watched_folder(card).is_some() {
-            return self.offer_watched_files_again(card);
+            return self.ingest.offer_watched_files_again(card);
         }
         if let Some(run) = self.ingest.run_mut(card) {
             run.status = CardStatus::Removed;
             self.notices.show_notice("Card removed".to_owned());
+        }
+    }
+}
+
+impl IngestState {
+    pub(crate) fn dismiss_ingest_summary(&mut self) {
+        if self.cards_are_idle() {
+            self.runs.clear();
+        }
+    }
+
+    fn record_card_listing(&mut self, card: CardId, total_bytes: u64) {
+        if let Some(run) = self.run_mut(card) {
+            run.record_listing(total_bytes);
+        }
+    }
+
+    fn record_card_failure(&mut self, card: CardId, failure: FailedFile) {
+        eprintln!("ingest: {}", failure.reason);
+        if let Some(run) = self.run_mut(card) {
+            run.record_failure(failure);
+        }
+    }
+
+    fn record_card_timing(&mut self, card: CardId, timing: &photorig_core::FileTiming) {
+        if let Some(run) = self.run_mut(card) {
+            run.record_timing(timing);
+        }
+    }
+
+    fn record_card_progress(
+        &mut self,
+        card: CardId,
+        (files_done, files_total): (u32, u32),
+        (bytes_done, bytes_total): (u64, u64),
+        counts: FileCounts,
+    ) {
+        if let Some(run) = self.run_mut(card) {
+            run.record_progress(files_done, files_total, bytes_done, bytes_total, counts);
         }
     }
 }

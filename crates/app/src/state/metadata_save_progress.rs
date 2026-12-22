@@ -36,7 +36,8 @@ impl State {
         match self.metadata.save_wave() {
             Some(wave) => self.follow_the_save_wave(wave, now, transaction),
             None => {
-                self.stop_following_the_save_wave(transaction);
+                self.saving_metadata
+                    .stop_following_the_save_wave(transaction);
                 false
             }
         }
@@ -70,12 +71,14 @@ impl State {
             reported: wave,
         });
     }
+}
 
+impl SavingMetadata {
     fn stop_following_the_save_wave(&mut self, transaction: &mut Tx) {
-        if self.saving_metadata.wave_first_seen_at.is_none() {
+        if self.wave_first_seen_at.is_none() {
             return;
         }
         transaction.cancel_wake(SAVES_BECOME_SLOW);
-        self.saving_metadata = SavingMetadata::default();
+        *self = SavingMetadata::default();
     }
 }

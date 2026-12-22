@@ -206,7 +206,7 @@ impl State {
     }
 
     pub(crate) fn is_the_open_view(&self, card: &SwitcherCard) -> bool {
-        self.views(&card.folders)
+        self.folder.views(&card.folders)
     }
 
     pub(crate) fn switch_to_selected_folder(&mut self, transaction: &mut Tx) {
@@ -220,13 +220,9 @@ impl State {
         };
         let chosen = card.folders.clone();
         self.close_overlay();
-        if !self.views(&chosen) {
+        if !self.folder.views(&chosen) {
             self.open_view(&chosen, transaction);
         }
-    }
-
-    fn views(&self, folders: &ViewedFolders) -> bool {
-        self.folder.viewed().as_ref() == Some(folders)
     }
 
     fn views_to_switch_between(&self) -> Vec<ViewedFolders> {
@@ -238,7 +234,9 @@ impl State {
     }
 
     fn first_selected_card(&self, views: &[ViewedFolders], step: SwitcherStep) -> usize {
-        let starts_on_the_open_view = views.first().is_some_and(|viewed| self.views(viewed));
+        let starts_on_the_open_view = views
+            .first()
+            .is_some_and(|viewed| self.folder.views(viewed));
         match step {
             SwitcherStep::Forward if starts_on_the_open_view => 1,
             SwitcherStep::Forward => 0,
@@ -259,6 +257,12 @@ impl State {
     fn leave_menus_and_text_fields(&mut self, transaction: &mut Tx) {
         self.menus.close_all();
         transaction.blur();
+    }
+}
+
+impl Folder {
+    fn views(&self, folders: &ViewedFolders) -> bool {
+        self.viewed().as_ref() == Some(folders)
     }
 }
 

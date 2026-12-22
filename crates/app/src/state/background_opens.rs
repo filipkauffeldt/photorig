@@ -4,7 +4,7 @@ use std::path::Path;
 use photorig_core::ImageId;
 use rune::Tx;
 
-use super::{BatchJobHandle, BatchJobId, JobProgress, State};
+use super::{BatchJobHandle, BatchJobId, JobProgress, Photos, State};
 use crate::library;
 use crate::metadata::{OpenWanted, OpeningSeveral};
 
@@ -43,7 +43,7 @@ impl State {
         }
         let unopened = self.unopened_among(&targets);
         let total = unopened.len();
-        let waiting = self.photo_ids_of(&unopened);
+        let waiting = self.photos.photo_ids_of(&unopened);
         let Some(opening) = self.open_without_blocking_beyond_a_few(&unopened) else {
             apply(self, targets, transaction);
             return;
@@ -55,7 +55,7 @@ impl State {
             _opening: opening,
             waiting: waiting.into_iter().collect(),
             total,
-            targets: self.photo_ids_of(&targets),
+            targets: self.photos.photo_ids_of(&targets),
             apply: Box::new(apply),
         });
     }
@@ -132,7 +132,7 @@ impl State {
         let targets = self.photos.indices_of(batch.targets.iter().copied());
         let unopened = self.unopened_among(&targets);
         let done = batch.total - batch.waiting.len();
-        batch.waiting = self.photo_ids_of(&unopened).into_iter().collect();
+        batch.waiting = self.photos.photo_ids_of(&unopened).into_iter().collect();
         batch.total = done + batch.waiting.len();
         batch.job.resize(batch.total);
         match self.open_without_blocking_beyond_a_few(&unopened) {
@@ -184,13 +184,6 @@ impl State {
             .collect()
     }
 
-    fn photo_ids_of(&self, indices: &[usize]) -> Vec<ImageId> {
-        let records = indices
-            .iter()
-            .filter_map(|&index| self.photos.record(index));
-        records.map(|record| record.id).collect()
-    }
-
     fn start_opening_in_background(&mut self, unopened: &[usize]) -> Option<OpeningSeveral> {
         let wanted = unopened
             .iter()
@@ -202,5 +195,12 @@ impl State {
             })
             .collect();
         self.metadata.open_several_in_background(wanted)
+    }
+}
+
+impl Photos {
+    fn photo_ids_of(&self, indices: &[usize]) -> Vec<ImageId> {
+        let records = indices.iter().filter_map(|&index| self.record(index));
+        records.map(|record| record.id).collect()
     }
 }

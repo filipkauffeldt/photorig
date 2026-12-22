@@ -50,13 +50,13 @@ impl PhotoHolds {
     pub(super) fn postpone_the_refresh(&mut self) {
         self.refresh_is_waiting = true;
     }
+
+    pub(super) fn photos_are_held(&self) -> bool {
+        self.held.is_some()
+    }
 }
 
 impl State {
-    pub(super) fn photos_are_held(&self) -> bool {
-        self.holds.held.is_some()
-    }
-
     pub(super) fn refuse_while_photos_are_held(&mut self) -> bool {
         let Some(work) = self.holds.work() else {
             return false;
@@ -67,7 +67,7 @@ impl State {
 
     pub(super) fn hold_photos(&mut self, work: HoldingWork, job: BatchJobId, files: Vec<PathBuf>) {
         debug_assert!(
-            !self.photos_are_held(),
+            !self.holds.photos_are_held(),
             "only one operation holds the photos at a time"
         );
         self.postpone_reading_the_folder_again();
@@ -76,7 +76,7 @@ impl State {
     }
 
     fn postpone_reading_the_folder_again(&mut self) {
-        let was_refreshing = self.is_refreshing_folder();
+        let was_refreshing = self.refresh.is_refreshing_folder();
         if was_refreshing {
             self.refresh.cancel();
         }
@@ -108,7 +108,7 @@ impl State {
     }
 
     pub(super) fn resume_what_waited_for_the_photos(&mut self, transaction: &mut Tx) {
-        if self.photos_are_held() {
+        if self.holds.photos_are_held() {
             return;
         }
         if std::mem::take(&mut self.holds.refresh_is_waiting) {

@@ -52,7 +52,7 @@ fn check_now_button(state: &State) -> El {
         .disabled(state.updates.status.is_busy())
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.check_for_updates_now();
+            state.updates.check_for_updates_now();
         })
         .build(kit())
         .key("check-for-updates")

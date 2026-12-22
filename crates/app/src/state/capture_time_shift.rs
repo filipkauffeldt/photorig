@@ -11,6 +11,7 @@ use photorig_meta::{
 };
 use rune::{TextEdit, Tx, Waker};
 
+use super::photo_holds::PhotoHolds;
 use super::{BatchJobHandle, HoldingWork, JobProgress, Overlay, Photos, State};
 use crate::inbox::{Inbox, Post};
 use crate::library;
@@ -130,7 +131,7 @@ impl State {
         if self.browsing.action_targets().is_empty() {
             return false;
         }
-        if self.is_shifting_capture_times() {
+        if self.holds.is_shifting_capture_times() {
             self.notices.show_notice(SHIFT_RUNNING_NOTICE.into());
             return true;
         }
@@ -249,10 +250,6 @@ impl State {
             }
         }
         changed
-    }
-
-    fn is_shifting_capture_times(&self) -> bool {
-        self.holds.work() == Some(HoldingWork::CaptureTimeShift)
     }
 
     fn adopt_shifted_photo(&mut self, photo: ShiftedPhoto) {
@@ -444,6 +441,12 @@ impl State {
             self.notices
                 .report_problem("Cannot shift capture time", &failure);
         }
+    }
+}
+
+impl PhotoHolds {
+    fn is_shifting_capture_times(&self) -> bool {
+        self.work() == Some(HoldingWork::CaptureTimeShift)
     }
 }
 

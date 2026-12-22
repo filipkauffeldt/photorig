@@ -177,7 +177,7 @@ use photo_holds::{HoldingWork, PhotoHolds};
 use photos::unculled_record;
 pub(crate) use photos::{Photos, Placeholder, Placeholders};
 pub(crate) use picture_sources::PictureSources;
-pub(crate) use refresh::{Refresh, is_refreshing_folder, refresh_turn_is_playing, refresh_turns};
+pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use saved_filters::SavedFilterEditor;

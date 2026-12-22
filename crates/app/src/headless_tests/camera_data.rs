@@ -90,7 +90,10 @@ fn the_histogram_sits_under_the_info_rows_once_it_is_computed() {
     let mut app = open_the_exposure_jpeg(&folder);
 
     app.wait_until("the histogram", |state| {
-        state.histogram_of(state.photos.records()[0].id).is_some()
+        state
+            .histograms
+            .of_photo(state.photos.records()[0].id)
+            .is_some()
     });
 
     let [_, _, _, height] = rect_of(&app, "histogram");
@@ -131,7 +134,8 @@ fn with_exif(jpeg: &[u8], taken: &str) -> Vec<u8> {
 
 fn kept_histogram_of_cursor(state: &State) -> Option<Histogram> {
     state
-        .histogram_of(state.photos.records()[state.browsing.cursor()].id)
+        .histograms
+        .of_photo(state.photos.records()[state.browsing.cursor()].id)
         .cloned()
 }
 

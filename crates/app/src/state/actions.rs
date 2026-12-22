@@ -37,7 +37,7 @@ impl State {
             }
             Action::TogglePanels | Action::ToggleLeftSidebar => self.toggle_sidebar(transaction),
             Action::ToggleMetadataSidebar => self.toggle_metadata_panel(transaction),
-            Action::ToggleFullScreen => self.toggle_full_screen(transaction),
+            Action::ToggleFullScreen => self.window.toggle_full_screen(transaction),
             Action::ShowTaggedOnly => {
                 self.change_mark_filter(MarkFilter::toggle_tagged_only, transaction);
             }

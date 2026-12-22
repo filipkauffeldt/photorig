@@ -5,7 +5,8 @@ use rune::{TextEdit, Tx};
 use super::{State, ViewMode};
 use crate::info_rows::InfoRow;
 use crate::settings::{
-    MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, SortOrder, SwitcherLimit,
+    MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, Settings, SortOrder,
+    SwitcherLimit,
 };
 use crate::strip_geometry::StripMetrics;
 
@@ -81,10 +82,6 @@ impl State {
         self.settings.general.hidden_info_rows.toggle(row);
         self.save_settings();
         self.want_histogram_of_cursor();
-    }
-
-    pub(crate) fn shows_info_row(&self, row: InfoRow) -> bool {
-        self.settings.general.hidden_info_rows.shows(row)
     }
 
     pub(crate) fn toggle_cameras_in_sidebar(&mut self) {
@@ -248,5 +245,11 @@ impl State {
     fn apply_panel_change(&mut self, transaction: &mut Tx) {
         self.save_settings();
         self.reveal_cursor_in_grid(transaction);
+    }
+}
+
+impl Settings {
+    pub(crate) fn shows_info_row(&self, row: InfoRow) -> bool {
+        self.general.hidden_info_rows.shows(row)
     }
 }

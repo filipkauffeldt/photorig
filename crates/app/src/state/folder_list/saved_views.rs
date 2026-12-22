@@ -8,6 +8,7 @@ use super::super::{Filter, State};
 use super::FolderList;
 use super::memory::{RememberedPlace, RememberedView};
 use super::view_writer::FolderViewsToWrite;
+use crate::config_files::ConfigFiles;
 use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::folder_views_file::{self, FolderViewsFile, SavedChecks, SavedFolderView, SavedPlace};
 
@@ -61,7 +62,7 @@ impl FolderList {
         self.view_writer.write_the_latest(request);
     }
 
-    pub(super) fn wait_for_the_folder_views_to_be_written(&self) {
+    pub(crate) fn wait_for_the_folder_views_to_be_written(&self) {
         self.view_writer.wait_until_written();
     }
 
@@ -73,7 +74,7 @@ impl FolderList {
 
 impl State {
     pub(crate) fn load_the_folder_views(&mut self) {
-        let Some(path) = self.folder_views_path() else {
+        let Some(path) = self.config.folder_views_path() else {
             return;
         };
         match folder_views_file::load(&path) {
@@ -86,7 +87,7 @@ impl State {
     }
 
     pub(crate) fn save_the_folder_views_when_due(&mut self, now: f64, transaction: &mut Tx) {
-        if self.folder_views_path().is_none() || self.listed_open_folders().is_none() {
+        if self.config.folder_views_path().is_none() || self.listed_open_folders().is_none() {
             return;
         }
         match self.folder_list.saving_turn_at(now) {
@@ -103,7 +104,7 @@ impl State {
     }
 
     pub(in crate::state) fn save_the_folder_views(&mut self) {
-        let Some(destination) = self.folder_views_path() else {
+        let Some(destination) = self.config.folder_views_path() else {
             return;
         };
         let Some(views) = self.folder_list.take_unsaved_views() else {
@@ -113,22 +114,17 @@ impl State {
             .write_the_folder_views_in_the_background(FolderViewsToWrite { destination, views });
     }
 
-    pub(crate) fn wait_for_the_folder_views_to_be_written(&self) {
-        self.folder_list.wait_for_the_folder_views_to_be_written();
-    }
-
-    fn folder_views_path(&self) -> Option<PathBuf> {
-        self.config
-            .folder_views
-            .clone()
-            .filter(|_| self.config.writable)
-    }
-
     fn save_the_open_folder_view_if_it_changed(&mut self, now: f64) {
         self.folder_list.note_views_checked_at(now);
         if self.remember_changes_to_the_open_folder_view() {
             self.save_the_folder_views();
         }
+    }
+}
+
+impl ConfigFiles {
+    fn folder_views_path(&self) -> Option<PathBuf> {
+        self.folder_views.clone().filter(|_| self.writable)
     }
 }
 

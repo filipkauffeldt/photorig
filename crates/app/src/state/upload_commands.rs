@@ -50,16 +50,9 @@ impl State {
             self.refresh_after_upload_change(transaction);
             self.drop_quit_confirmation_once_work_ends();
         }
-        self.clear_failed_uploads_if_the_queue_is_empty();
+        self.uploads.clear_failed_uploads_if_the_queue_is_empty();
         self.uploads.save_the_queue_if_changed();
         changed
-    }
-
-    fn clear_failed_uploads_if_the_queue_is_empty(&mut self) {
-        if self.uploads.unfinished_count() > 0 || self.uploads.is_preparing() {
-            return;
-        }
-        self.uploads.clear_failed_uploads();
     }
 
     fn report_upload_failure(&mut self, file_name: &str, reason: &str) {
@@ -172,7 +165,7 @@ impl State {
             _ => return,
         };
         match outcome {
-            None => self.clear_sending_mark_of(job),
+            None => self.uploads.clear_sending_mark_of(job),
             Some(outcome) => self.uploads.record_the_send_of(job, outcome),
         }
         if outcome == Some(KeptMark::Sent) {
@@ -228,12 +221,6 @@ impl State {
         }
     }
 
-    fn clear_sending_mark_of(&mut self, job: JobId) {
-        if let Some(photo) = self.uploads.photo_of(job) {
-            self.uploads.clear_sending_mark(&photo);
-        }
-    }
-
     pub(crate) fn send_from_upload_dialog(&mut self) {
         let Some(dialog) = self.upload_dialog() else {
             return;
@@ -286,7 +273,7 @@ impl State {
         }
         for preset in auto_send {
             let name = preset.name.clone();
-            let options = self.saved_upload_options(Some(&name));
+            let options = self.settings.saved_upload_options(Some(&name));
             match preset.resolve() {
                 Ok(destination) => {
                     self.send_selection(destination, &name, options, preset.include_xmp_sidecar)
@@ -489,7 +476,7 @@ impl State {
         let Some(preset) = self.uploads_ui.presets().presets.get(position).cloned() else {
             return;
         };
-        let options = self.saved_upload_options(Some(&preset.name));
+        let options = self.settings.saved_upload_options(Some(&preset.name));
         self.show_in_the_preset_editor(super::PresetDraft::editing(&preset, &options));
     }
 
@@ -708,12 +695,12 @@ impl State {
             }
             Some(CanceledPreparation::OfFile) => {
                 self.log_the_cancellation_of(job);
-                self.clear_sending_mark_of(job);
+                self.uploads.clear_sending_mark_of(job);
             }
         }
         self.uploads.find_the_waiting_photos();
         self.drop_quit_confirmation_once_work_ends();
-        self.clear_failed_uploads_if_the_queue_is_empty();
+        self.uploads.clear_failed_uploads_if_the_queue_is_empty();
     }
 
     fn log_the_cancellation_of(&mut self, job: JobId) {
@@ -747,6 +734,21 @@ impl State {
         if !not_started.is_empty() {
             self.notices
                 .show_failure(upload_failures_problem(&not_started));
+        }
+    }
+}
+
+impl Uploads {
+    fn clear_failed_uploads_if_the_queue_is_empty(&mut self) {
+        if self.unfinished_count() > 0 || self.is_preparing() {
+            return;
+        }
+        self.clear_failed_uploads();
+    }
+
+    fn clear_sending_mark_of(&mut self, job: JobId) {
+        if let Some(photo) = self.photo_of(job) {
+            self.clear_sending_mark(&photo);
         }
     }
 }

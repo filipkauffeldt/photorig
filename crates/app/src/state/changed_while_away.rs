@@ -155,7 +155,7 @@ impl State {
             return;
         }
         // Files may be moving; the refresh after the operation reads what changed since then.
-        if self.photos_are_held() {
+        if self.holds.photos_are_held() {
             self.folder.read_at = known.read_at;
             self.holds.postpone_the_refresh();
             return;

@@ -184,7 +184,7 @@ fn eject_slot(position: usize, known: &AvailableCard, state: &State) -> El {
     let eject = IconButton::new(&glyphs::EJECT)
         .variant(IconButtonVariant::Ghost)
         .label("Eject card")
-        .disabled(!state.can_eject_card(id))
+        .disabled(!state.ingest.can_eject_card(id))
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.eject_card_in_background(id);

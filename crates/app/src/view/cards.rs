@@ -141,7 +141,7 @@ fn summary_line(ingest: &IngestState) -> El {
         .hover_fill(colors().raised)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.dismiss_ingest_summary();
+            state.ingest.dismiss_ingest_summary();
         })
 }
 

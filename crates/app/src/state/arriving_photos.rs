@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use photorig_core::{CardId, ImageId, ImageRecord};
 use rune::Tx;
 
-use super::{Placeholder, State, unculled_record};
+use super::{Photos, Placeholder, State, unculled_record};
 use crate::ingest::{Arrival, ArrivalKey, ArrivalState};
 use crate::library::{self, Item};
 use crate::metadata::scan_sidecar;
@@ -61,19 +61,8 @@ impl State {
             (None, None) => return,
         };
         self.ingest.record_of_arrival.insert(key, index);
-        self.withdraw_companion_listed_alone(index, &record);
+        self.photos.withdraw_companion_listed_alone(index, &record);
         self.fill_record(index, record, preview_jpeg);
-    }
-
-    fn withdraw_companion_listed_alone(&mut self, index: usize, record: &ImageRecord) {
-        let Some(companion) = &record.companion else {
-            return;
-        };
-        if let Some(alone) = self.photos.index_of_path(companion)
-            && alone != index
-        {
-            self.photos.withdraw(alone);
-        }
     }
 
     fn is_following_into_the_receiving_folder(
@@ -207,6 +196,19 @@ impl State {
         };
         self.ingest.record_of_arrival.insert(key, index);
         self.fill_record(index, record, None);
+    }
+}
+
+impl Photos {
+    fn withdraw_companion_listed_alone(&mut self, index: usize, record: &ImageRecord) {
+        let Some(companion) = &record.companion else {
+            return;
+        };
+        if let Some(alone) = self.index_of_path(companion)
+            && alone != index
+        {
+            self.withdraw(alone);
+        }
     }
 }
 

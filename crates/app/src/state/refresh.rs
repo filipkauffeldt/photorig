@@ -96,6 +96,19 @@ impl Refresh {
         self.paths_listed_when_started.clear();
     }
 
+    pub(crate) fn is_refreshing_folder(&self) -> bool {
+        self.running.is_some()
+    }
+
+    pub(crate) fn refresh_turns(&self) -> u32 {
+        self.turns
+    }
+
+    pub(crate) fn refresh_turn_is_playing(&self) -> bool {
+        self.turned_at
+            .is_some_and(|turned_at| turned_at.elapsed().as_secs_f32() < size::REFRESH_TURN_SECONDS)
+    }
+
     fn finish(&mut self, token: u64) -> bool {
         let is_the_running_one = self.running == Some(token);
         if is_the_running_one {
@@ -105,43 +118,20 @@ impl Refresh {
     }
 }
 
-pub(crate) fn is_refreshing_folder(refresh: &Refresh) -> bool {
-    refresh.running.is_some()
-}
-
-pub(crate) fn refresh_turns(refresh: &Refresh) -> u32 {
-    refresh.turns
-}
-
-pub(crate) fn refresh_turn_is_playing(refresh: &Refresh) -> bool {
-    refresh
-        .turned_at
-        .is_some_and(|turned_at| turned_at.elapsed().as_secs_f32() < size::REFRESH_TURN_SECONDS)
-}
-
 impl State {
-    pub(crate) fn is_refreshing_folder(&self) -> bool {
-        is_refreshing_folder(&self.refresh)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn refresh_turns(&self) -> u32 {
-        refresh_turns(&self.refresh)
-    }
-
     pub(crate) fn refresh_folder(&mut self) {
-        if self.folder.members.is_empty() || self.is_refreshing_folder() {
+        if self.folder.members.is_empty() || self.refresh.is_refreshing_folder() {
             return;
         }
         self.commit_open_field();
-        match self.photos_are_held() {
+        match self.holds.photos_are_held() {
             true => self.holds.postpone_the_refresh(),
             false => self.rescan_in_background(),
         }
     }
 
     pub(super) fn rescan_in_background(&mut self) {
-        if self.folder.members.is_empty() || self.is_refreshing_folder() {
+        if self.folder.members.is_empty() || self.refresh.is_refreshing_folder() {
             return;
         }
         let folders = self.folder.members.clone();

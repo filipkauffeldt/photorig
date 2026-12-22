@@ -2,19 +2,10 @@ use photorig_core::CardId;
 
 use super::State;
 use crate::error::describe;
-use crate::ingest::{CardOrigin, EjectError, IngestMessage, eject_card};
+use crate::ingest::{CardOrigin, EjectError, IngestMessage, IngestState, eject_card};
 use crate::problem::Problem;
 
 impl State {
-    pub(crate) fn can_eject_card(&self, card: CardId) -> bool {
-        let is_mounted_volume = self
-            .ingest
-            .available
-            .find(card)
-            .is_some_and(|known| known.origin == CardOrigin::MountedVolume);
-        is_mounted_volume && !self.ingest.is_copying(card) && !self.ingest.ejecting.contains(&card)
-    }
-
     pub(crate) fn toggle_eject_when_done(&mut self) {
         self.settings.ingest.eject_when_done = !self.settings.ingest.eject_when_done;
         self.save_settings();
@@ -31,7 +22,7 @@ impl State {
     }
 
     pub(crate) fn eject_card_in_background(&mut self, card: CardId) {
-        if !self.can_eject_card(card) {
+        if !self.ingest.can_eject_card(card) {
             return;
         }
         let Some(known) = self.ingest.available.find(card) else {
@@ -76,5 +67,15 @@ impl State {
                     .show_failure(Problem::new(summary, describe(&error)));
             }
         }
+    }
+}
+
+impl IngestState {
+    pub(crate) fn can_eject_card(&self, card: CardId) -> bool {
+        let is_mounted_volume = self
+            .available
+            .find(card)
+            .is_some_and(|known| known.origin == CardOrigin::MountedVolume);
+        is_mounted_volume && !self.is_copying(card) && !self.ejecting.contains(&card)
     }
 }

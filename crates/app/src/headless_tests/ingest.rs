@@ -694,7 +694,7 @@ fn ingesting_a_card_again_adds_nothing() {
     start_ingest(&mut app);
     wait_until_idle(&mut app);
     app.runtime
-        .update(|state, _| state.dismiss_ingest_summary());
+        .update(|state, _| state.ingest.dismiss_ingest_summary());
     app.settle();
 
     start_ingest(&mut app);
@@ -945,7 +945,7 @@ fn the_sheet_fields_are_free_again_once_every_card_is_done() {
 
     app.command_key('g');
 
-    assert!(!app.state().ingest_settings_are_locked());
+    assert!(!app.state().ingest.ingest_settings_are_locked());
     app.click("destination-browse");
     assert!(
         app.runtime
@@ -1397,7 +1397,7 @@ fn a_card_cannot_be_ejected_while_it_is_copying() {
     start_ingest(&mut app);
     app.wait_until("the copy to start", |state| state.ingest.is_copying(card));
 
-    assert!(!app.state().can_eject_card(card));
+    assert!(!app.state().ingest.can_eject_card(card));
     app.runtime
         .update(|state, _| state.eject_card_in_background(card));
 

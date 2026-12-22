@@ -6,8 +6,8 @@ use rune::{TextEdit, Tx};
 
 use super::{DialogPlace, Overlay, State, ViewMode, canonical, titled};
 use crate::ingest::{
-    AmountToCopy, CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, Media, OrderError,
-    amount_to_copy, measure_free_space_in_background, media_mounted_at,
+    AmountToCopy, CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, IngestState, Media,
+    OrderError, amount_to_copy, measure_free_space_in_background, media_mounted_at,
 };
 use crate::problem::Problem;
 use crate::settings::{IngestFileTypes, IngestLocks};
@@ -104,7 +104,7 @@ impl State {
     }
 
     pub(crate) fn set_ingest_file_types(&mut self, file_types: IngestFileTypes) {
-        if self.ingest_settings_are_locked() {
+        if self.ingest.ingest_settings_are_locked() {
             return;
         }
         self.settings.ingest.file_types = file_types;
@@ -112,7 +112,7 @@ impl State {
     }
 
     pub(crate) fn set_ingest_locks(&mut self, locks: IngestLocks) {
-        if self.ingest_settings_are_locked() {
+        if self.ingest.ingest_settings_are_locked() {
             return;
         }
         self.settings.ingest.locks = locks;
@@ -174,33 +174,11 @@ impl State {
 
     pub(crate) fn refresh_cards(&mut self) {
         self.survey_cards_on_the_sheet();
-        self.detect_cards_in_background();
-    }
-
-    fn detect_cards_in_background(&mut self) {
-        let post = self.ingest.inbox.post();
-        let detect_cards = std::thread::Builder::new()
-            .name("card-detect".into())
-            .spawn(move || match photorig_ingest::detect_cards() {
-                Ok(cards) => {
-                    for card in cards {
-                        post.send(IngestMessage::VolumeAppeared {
-                            media: media_mounted_at(card.root()),
-                            card,
-                        });
-                    }
-                }
-                Err(error) => {
-                    eprintln!("card detection: {}", crate::error::describe(&error));
-                }
-            });
-        if let Err(error) = detect_cards {
-            eprintln!("card detection: {error}");
-        }
+        self.ingest.detect_cards_in_background();
     }
 
     fn survey_cards_on_the_sheet(&mut self) {
-        for card in self.cards_free_to_survey() {
+        for card in self.ingest.cards_free_to_survey() {
             self.survey_card_in_background(&card);
         }
     }
@@ -209,24 +187,10 @@ impl State {
         if !matches!(self.overlay.top, Overlay::Ingest) {
             return;
         }
-        let finished = self.cards_free_to_survey();
+        let finished = self.ingest.cards_free_to_survey();
         if let Some(finished) = finished.iter().find(|known| known.id() == card) {
             self.survey_card_in_background(finished);
         }
-    }
-
-    fn cards_free_to_survey(&self) -> Vec<Card> {
-        self.ingest
-            .available
-            .all()
-            .iter()
-            .map(|known| known.card.clone())
-            .filter(|card| {
-                !self.ingest.is_copying(card.id())
-                    && !self.ingest.ejecting.contains(&card.id())
-                    && self.ingest.watched_folder(card.id()).is_none()
-            })
-            .collect()
     }
 
     fn survey_card_in_background(&mut self, card: &Card) {
@@ -281,22 +245,11 @@ impl State {
         amount_to_copy(self.ingest.sources_to_copy(), &filters)
     }
 
-    pub(crate) fn cards_to_ingest(&self) -> Vec<Card> {
-        self.ingest
-            .sources_to_copy()
-            .map(|known| known.card.clone())
-            .collect()
-    }
-
     pub(crate) fn order_for_new_cards(&self) -> Result<IngestOrder, OrderError> {
         match self.ingest.running_order() {
             Some(running) => Ok(running.clone()),
             None => IngestOrder::from_settings(&self.settings),
         }
-    }
-
-    pub(crate) fn ingest_settings_are_locked(&self) -> bool {
-        self.ingest.running_order().is_some()
     }
 
     pub(crate) fn ingest_sheet_problem(&self) -> Option<Problem> {
@@ -326,12 +279,13 @@ impl State {
 
     pub(crate) fn can_start_ingest(&self) -> bool {
         self.order_for_new_cards().is_ok()
-            && !(self.cards_to_ingest().is_empty() && self.card_folders_to_watch().is_empty())
+            && !(self.ingest.cards_to_ingest().is_empty()
+                && self.ingest.card_folders_to_watch().is_empty())
     }
 
     pub(crate) fn start_ingest(&mut self, transaction: &mut Tx) {
-        let cards = self.cards_to_ingest();
-        let folders = self.card_folders_to_watch();
+        let cards = self.ingest.cards_to_ingest();
+        let folders = self.ingest.card_folders_to_watch();
         if cards.is_empty() && folders.is_empty() {
             return;
         }
@@ -347,15 +301,15 @@ impl State {
         transaction: &mut Tx,
     ) -> Result<(), OrderError> {
         let order = self.order_for_new_cards()?;
-        self.refuse_overlapping_watches(&order, &folders)?;
+        self.ingest.refuse_overlapping_watches(&order, &folders)?;
         let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
         self.ingest.engine()?;
-        self.start_watching(&order, folders)?;
+        self.ingest.start_watching(&order, folders)?;
         self.ingest.remember_session_order(order.clone());
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
-        self.begin_card_runs(&order, &cards);
+        self.ingest.begin_card_runs(&order, &cards);
         if !cards.is_empty() {
             self.ingest.engine()?.ingest(order, cards);
         }
@@ -372,20 +326,61 @@ impl State {
         }
         self.browsing.follow_arrivals();
     }
+}
+
+impl IngestState {
+    fn detect_cards_in_background(&mut self) {
+        let post = self.inbox.post();
+        let detect_cards = std::thread::Builder::new()
+            .name("card-detect".into())
+            .spawn(move || match photorig_ingest::detect_cards() {
+                Ok(cards) => {
+                    for card in cards {
+                        post.send(IngestMessage::VolumeAppeared {
+                            media: media_mounted_at(card.root()),
+                            card,
+                        });
+                    }
+                }
+                Err(error) => {
+                    eprintln!("card detection: {}", crate::error::describe(&error));
+                }
+            });
+        if let Err(error) = detect_cards {
+            eprintln!("card detection: {error}");
+        }
+    }
+
+    fn cards_free_to_survey(&self) -> Vec<Card> {
+        self.available
+            .all()
+            .iter()
+            .map(|known| known.card.clone())
+            .filter(|card| {
+                !self.is_copying(card.id())
+                    && !self.ejecting.contains(&card.id())
+                    && self.watched_folder(card.id()).is_none()
+            })
+            .collect()
+    }
+
+    pub(crate) fn cards_to_ingest(&self) -> Vec<Card> {
+        self.sources_to_copy()
+            .map(|known| known.card.clone())
+            .collect()
+    }
+
+    pub(crate) fn ingest_settings_are_locked(&self) -> bool {
+        self.running_order().is_some()
+    }
 
     fn begin_card_runs(&mut self, order: &IngestOrder, cards: &[Card]) {
-        self.ingest.runs.retain(CardRun::is_copying);
+        self.runs.retain(CardRun::is_copying);
         for card in cards {
-            let media = self
-                .ingest
-                .available
-                .media_of(card.id())
-                .unwrap_or(Media::Card);
-            self.ingest
-                .runs
+            let media = self.available.media_of(card.id()).unwrap_or(Media::Card);
+            self.runs
                 .push(CardRun::starting(card.id(), card.label(), media));
-            self.ingest
-                .destination_of_card
+            self.destination_of_card
                 .insert(card.id(), order.destination.clone());
         }
     }

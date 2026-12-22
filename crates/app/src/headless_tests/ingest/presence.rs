@@ -56,7 +56,7 @@ fn a_card_whose_template_could_not_be_applied_is_not_ejected() {
 fn ingest_again(app: &mut Harness) {
     wait_until_idle(app);
     app.runtime
-        .update(|state, _| state.dismiss_ingest_summary());
+        .update(|state, _| state.ingest.dismiss_ingest_summary());
     app.settle();
     start_ingest(app);
     wait_until_idle(app);
