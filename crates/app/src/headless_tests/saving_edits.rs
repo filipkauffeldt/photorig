@@ -52,8 +52,14 @@ fn an_edit_after_a_rename_goes_to_the_new_names_of_both_files() {
 
     app.press(Key::Text("3".into()));
 
-    assert_eq!(rating_on_disk(&mut app, &folder, "final.NEF"), Rating(3));
-    assert_eq!(rating_on_disk(&mut app, &folder, "final.jpg"), Rating(3));
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "final.NEF"),
+        Rating::new(3).unwrap()
+    );
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "final.jpg"),
+        Rating::new(3).unwrap()
+    );
     assert_eq!(files_in(&folder), ["final.NEF", "final.jpg", "final.xmp"]);
 }
 
@@ -68,8 +74,14 @@ fn an_edit_after_an_undone_rename_goes_to_the_old_names_again() {
 
     app.press(Key::Text("3".into()));
 
-    assert_eq!(rating_on_disk(&mut app, &folder, "a.NEF"), Rating(3));
-    assert_eq!(rating_on_disk(&mut app, &folder, "a.jpg"), Rating(3));
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "a.NEF"),
+        Rating::new(3).unwrap()
+    );
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "a.jpg"),
+        Rating::new(3).unwrap()
+    );
     assert_eq!(files_in(&folder), ["a.NEF", "a.jpg", "a.xmp"]);
 }
 
@@ -81,22 +93,28 @@ fn tagging_a_photo_keeps_a_rating_another_program_wrote_since_the_grid_showed_it
     ]);
     let jpeg = folder.path().join("b.jpg");
     let rated = |stars| PhotoMetadata {
-        rating: Rating(stars),
+        rating: Rating::new(stars).unwrap(),
         ..PhotoMetadata::default()
     };
     write_photo_metadata(&jpeg, &rated(2)).unwrap();
     let mut app = open(&folder);
     app.wait_until("the marks to be read", |state| {
-        state.photos.records()[1].rating == Rating(2)
+        state.photos.records()[1].rating == Rating::new(2).unwrap()
     });
     write_photo_metadata(&jpeg, &rated(5)).unwrap();
     app.press(Key::Right);
 
     app.press(Key::Text("t".into()));
 
-    assert_eq!(rating_on_disk(&mut app, &folder, "b.jpg"), Rating(5));
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "b.jpg"),
+        Rating::new(5).unwrap()
+    );
     assert!(read_photo_metadata(&jpeg).unwrap().tagged);
-    assert_eq!(app.state().photos.records()[1].rating, Rating(5));
+    assert_eq!(
+        app.state().photos.records()[1].rating,
+        Rating::new(5).unwrap()
+    );
 }
 
 #[test]
@@ -106,11 +124,17 @@ fn the_in_camera_rating_survives_a_time_shift_and_the_tag_given_after_it() {
     std::fs::write(&raw, nef_rated_in_camera("NIKON Z 6", CAPTURED_AT, 3)).unwrap();
     let mut app = open(&folder);
     shift_capture_time_by_an_hour(&mut app);
-    assert_eq!(rating_on_disk(&mut app, &folder, "a.NEF"), Rating(3));
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "a.NEF"),
+        Rating::new(3).unwrap()
+    );
 
     app.press(Key::Text("t".into()));
 
-    assert_eq!(rating_on_disk(&mut app, &folder, "a.NEF"), Rating(3));
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "a.NEF"),
+        Rating::new(3).unwrap()
+    );
     undo(&mut app);
     undo(&mut app);
     app.runtime.state.metadata.wait_for_saves();
@@ -137,7 +161,10 @@ fn undoing_a_rename_waits_for_the_edit_still_being_saved_under_the_new_name() {
     app.wait_for_the_file_operation();
     disk_catches_up.join().unwrap();
 
-    assert_eq!(rating_on_disk(&mut app, &folder, "a.jpg"), Rating(3));
+    assert_eq!(
+        rating_on_disk(&mut app, &folder, "a.jpg"),
+        Rating::new(3).unwrap()
+    );
     assert_eq!(files_in(&folder), ["a.NEF", "a.jpg", "a.xmp"]);
 }
 

@@ -1,3 +1,4 @@
+use photorig_core::Rating;
 use rune::Key;
 
 use super::*;
@@ -56,11 +57,12 @@ fn show_tagged_only_matches_unchecking_untagged_and_toggles_back() {
 }
 
 #[test]
-fn show_rated_only_matches_unchecking_zero_stars_and_toggles_back() {
+fn show_rated_only_matches_unchecking_rejected_and_zero_stars_and_toggles_back() {
     let mut by_key = marked_app();
     let mut by_pill = marked_app();
 
     show_rated_only(&mut by_key);
+    by_pill.click("filter-rejected");
     by_pill.click("filter-star-0");
     assert_eq!(
         by_key.state().browsing.filter(),
@@ -68,6 +70,7 @@ fn show_rated_only_matches_unchecking_zero_stars_and_toggles_back() {
     );
     assert_eq!(by_key.state().browsing.order().visible(), [1, 4]);
     show_rated_only(&mut by_key);
+    by_pill.click("filter-rejected");
     by_pill.click("filter-star-0");
 
     assert_eq!(
@@ -109,7 +112,7 @@ fn filters_off_matches_switching_every_group_off_and_keeps_the_boxes() {
     assert_eq!(by_key.state().browsing.order().len(), 40);
     let marks = &by_key.state().browsing.filter().marks;
     assert!(!marks.tags.enabled && !marks.stars.enabled && !marks.labels.enabled);
-    assert!(!marks.tags.is_checked(1) && !marks.stars.is_checked(0));
+    assert!(!marks.tags.is_checked(1) && !marks.is_rating_checked(Rating::default()));
 }
 
 #[test]
@@ -131,6 +134,7 @@ fn a_hidden_cursor_photo_hands_over_as_the_pills_do() {
     by_pill.click("c2");
 
     show_rated_only(&mut by_key);
+    by_pill.click("filter-rejected");
     by_pill.click("filter-star-0");
 
     assert_eq!(shown_and_cursor(&by_key), shown_and_cursor(&by_pill));

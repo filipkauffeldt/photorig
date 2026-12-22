@@ -13,7 +13,7 @@ pub(crate) fn read_photo_metadata_showing_the_in_camera_rating(
     path: &Path,
 ) -> photorig_meta::Result<PhotoMetadata> {
     let mut metadata = read_photo_metadata(path)?;
-    if metadata.rating.0 == 0
+    if metadata.rating == Rating::default()
         && let Some(rating) = in_camera_rating_for_a_new_sidecar(path)
     {
         metadata.rating = rating;

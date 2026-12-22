@@ -1,9 +1,11 @@
 use std::path::Path;
 
 use photorig_core::{Action, ColorLabel, Rating};
-use rune::{El, Tx, el, row, text};
+use rune::{Color, El, Tx, el, row, text};
 use rune_kit::{Menu, MenuItem, Placement};
 
+use super::marks::{MOST_STARS, rejected_mark};
+use crate::action_names::action_name;
 use crate::settings::SortOrder;
 use crate::state::{
     AutoAdvance, Browsing, EditorStep, FolderMenuTarget, Mark, Photos, State,
@@ -363,35 +365,57 @@ fn rating_swatches(shared: Option<Rating>) -> El {
         .key("menu-rating-swatches")
         .gap(space::XS)
         .center_y()
-        .children((0..=5u8).map(|rating| rating_swatch(shared, rating)))
+        .children(
+            (0..=MOST_STARS)
+                .filter_map(Rating::new)
+                .map(|rating| rating_swatch(shared, rating)),
+        )
+        .child(reject_swatch(shared))
 }
 
-fn rating_swatch(shared: Option<Rating>, rating: u8) -> El {
-    let shown = match rating {
+fn rating_swatch(shared: Option<Rating>, rating: Rating) -> El {
+    let shown = match rating.stars() {
         0 => "×".to_owned(),
-        other => other.to_string(),
+        stars => stars.to_string(),
     };
-    let ink = match shared == Some(Rating(rating)) {
+    let content = text(shown)
+        .font(type_::MONO)
+        .color(swatch_ink(shared, rating));
+    let key = format!("menu-rating-{}", rating.stars());
+    mark_swatch(key, Mark::Rate(rating), content).label(stars_in_words(rating.stars()))
+}
+
+fn reject_swatch(shared: Option<Rating>) -> El {
+    let ink = swatch_ink(shared, Rating::REJECTED);
+    let content = rejected_mark(size::REJECTED_MARK, ink);
+    mark_swatch(
+        "menu-rating-rejected".to_owned(),
+        Mark::ToggleReject,
+        content,
+    )
+    .label(action_name(Action::ToggleReject))
+}
+
+fn swatch_ink(shared: Option<Rating>, rating: Rating) -> Color {
+    match shared == Some(rating) {
         true => colors().text,
         false => colors().muted,
-    };
-    el().key(format!("menu-rating-{rating}"))
+    }
+}
+
+fn mark_swatch(key: String, mark: Mark, content: El) -> El {
+    el().key(key)
         .size(size::MENU_SWATCH, size::MENU_SWATCH)
         .radius(size::MENU_SWATCH_RADIUS)
         .center()
         .hover_fill(colors().hover)
         .hit()
-        .label(stars_in_words(rating))
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.menus.close_photo_menu();
-            state.mark(
-                Mark::Rate(Rating(rating)),
-                AutoAdvance::FollowsSetting,
-                transaction,
-            );
+            state.mark(mark, AutoAdvance::FollowsSetting, transaction);
         })
-        .child(text(shown).font(type_::MONO).color(ink))
+        .child(content)
 }
 
 fn label_swatches(shared: Option<ColorLabel>) -> El {

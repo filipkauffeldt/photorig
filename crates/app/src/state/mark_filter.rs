@@ -1,10 +1,22 @@
-use photorig_core::{ColorLabel, ImageRecord};
+use photorig_core::{ColorLabel, ImageRecord, Rating};
 
 pub(crate) const MOST_STARS: usize = 5;
-pub(crate) const STAR_OPTIONS: usize = MOST_STARS + 1;
+pub(crate) const STAR_OPTIONS: usize = MOST_STARS + 2;
 pub(crate) const LABEL_OPTIONS: usize = 6;
 pub(crate) const TAG_OPTIONS: usize = 2;
-const UNRATED: usize = 0;
+const REJECTED: usize = 0;
+const UNRATED: usize = 1;
+
+pub(crate) fn filterable_ratings() -> impl Iterator<Item = Rating> {
+    std::iter::once(Rating::REJECTED).chain((0..=MOST_STARS as u8).filter_map(Rating::new))
+}
+
+pub(crate) fn rating_position(rating: Rating) -> usize {
+    match rating.is_rejected() {
+        true => REJECTED,
+        false => UNRATED + usize::from(rating.stars()),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LabelOption {
@@ -124,6 +136,18 @@ impl<const OPTIONS: usize> CheckGroup<OPTIONS> {
     }
 }
 
+impl CheckGroup<STAR_OPTIONS> {
+    // Six boxes were saved before photos could be rejected, when a rejected one counted as unrated.
+    pub(crate) fn restored_stars(enabled: bool, checked: &[bool]) -> Self {
+        match checked.first() {
+            Some(&unrated) if checked.len() == STAR_OPTIONS - 1 => {
+                Self::restored(enabled, &[&[unrated], checked].concat())
+            }
+            _ => Self::restored(enabled, checked),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct MarkFilter {
     pub(crate) tags: CheckGroup<TAG_OPTIONS>,
@@ -133,9 +157,8 @@ pub(crate) struct MarkFilter {
 
 impl MarkFilter {
     pub(crate) fn shows(&self, record: &ImageRecord) -> bool {
-        let stars = usize::from(record.rating.0).min(MOST_STARS);
         self.tags.shows(TagOption::of(record.tagged).position())
-            && self.stars.shows(stars)
+            && self.stars.shows(rating_position(record.rating))
             && self.labels.shows(LabelOption::of(record.label).position())
     }
 
@@ -175,13 +198,18 @@ impl MarkFilter {
     }
 
     pub(crate) fn toggle_rated_only(&mut self) {
-        match self.stars.hides(UNRATED) {
-            true => self.stars.set_checked(UNRATED, true),
-            false => {
-                self.stars.enabled = true;
-                self.stars.set_checked(UNRATED, false);
-            }
-        }
+        let shows_rated_only = self.stars.hides(UNRATED) && self.stars.hides(REJECTED);
+        self.stars.enabled |= !shows_rated_only;
+        self.stars.set_checked(UNRATED, shows_rated_only);
+        self.stars.set_checked(REJECTED, shows_rated_only);
+    }
+
+    pub(crate) fn toggle_rating(&mut self, rating: Rating) {
+        self.stars.toggle(rating_position(rating));
+    }
+
+    pub(crate) fn is_rating_checked(&self, rating: Rating) -> bool {
+        self.stars.is_checked(rating_position(rating))
     }
 
     pub(crate) fn switch_every_group_off(&mut self) {
@@ -214,7 +242,7 @@ mod tests {
 
     fn photo(rating: u8, label: Option<ColorLabel>, tagged: bool) -> ImageRecord {
         let mut record = record_named("a.NEF");
-        record.rating = Rating(rating);
+        record.rating = Rating::new(rating).unwrap();
         record.label = label;
         record.tagged = tagged;
         record
@@ -251,12 +279,15 @@ mod tests {
     }
 
     #[test]
-    fn unchecking_zero_stars_shows_only_rated_photos() {
+    fn unchecking_zero_stars_hides_unrated_photos_but_not_rejected_ones() {
         let mut filter = MarkFilter::default();
+        let mut rejected = photo(0, None, false);
+        rejected.rating = Rating::REJECTED;
 
-        filter.stars.toggle(0);
+        filter.toggle_rating(Rating::default());
 
         assert!(!filter.shows(&photo(0, None, false)));
+        assert!(filter.shows(&rejected));
         assert!((1..=5).all(|stars| filter.shows(&photo(stars, None, false))));
     }
 
@@ -273,7 +304,7 @@ mod tests {
     #[test]
     fn groups_combine_with_and() {
         let mut filter = MarkFilter::default();
-        filter.stars.toggle(0);
+        filter.toggle_rating(Rating::default());
         filter.toggle_label(LabelOption::Label(ColorLabel::Red));
 
         assert!(filter.shows(&photo(2, Some(ColorLabel::Blue), false)));
@@ -284,7 +315,7 @@ mod tests {
     #[test]
     fn a_group_switched_off_shows_everything_and_remembers_its_boxes() {
         let mut filter = MarkFilter::default();
-        filter.stars.toggle(0);
+        filter.toggle_rating(Rating::default());
 
         filter.stars.toggle_group();
 
@@ -293,7 +324,8 @@ mod tests {
         filter.stars.toggle_group();
         assert!(filter.hides_something());
         assert!(!filter.shows(&photo(0, None, false)));
-        assert!(!filter.stars.is_checked(0) && filter.stars.is_checked(1));
+        assert!(!filter.is_rating_checked(Rating::default()));
+        assert!(filter.is_rating_checked(Rating::REJECTED));
     }
 
     #[test]
@@ -314,7 +346,7 @@ mod tests {
     #[test]
     fn rated_only_leaves_the_other_star_boxes_as_they_were() {
         let mut filter = MarkFilter::default();
-        filter.stars.toggle(3);
+        filter.toggle_rating(Rating::new(3).unwrap());
 
         filter.toggle_rated_only();
 
@@ -330,7 +362,7 @@ mod tests {
     fn switching_every_group_off_shows_everything_and_keeps_the_boxes() {
         let mut filter = MarkFilter::default();
         filter.toggle_tag(TagOption::Untagged);
-        filter.stars.toggle(0);
+        filter.toggle_rating(Rating::default());
         filter.toggle_label(LabelOption::NoLabel);
 
         filter.switch_every_group_off();
@@ -338,14 +370,14 @@ mod tests {
         assert!(!filter.hides_something());
         assert!(filter.shows(&photo(0, None, false)));
         assert!(!filter.is_tag_checked(TagOption::Untagged));
-        assert!(!filter.stars.is_checked(0));
+        assert!(!filter.is_rating_checked(Rating::default()));
         assert!(!filter.is_label_checked(LabelOption::NoLabel));
     }
 
     #[test]
     fn nothing_checked_in_a_group_shows_nothing() {
         let mut filter = MarkFilter::default();
-        (0..=MOST_STARS).for_each(|stars| filter.stars.toggle(stars));
+        filterable_ratings().for_each(|rating| filter.toggle_rating(rating));
 
         assert!((0..=5).all(|stars| !filter.shows(&photo(stars, None, false))));
     }

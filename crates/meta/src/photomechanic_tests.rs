@@ -275,6 +275,17 @@ fn a_colour_class_name_cull_does_not_know_is_left_in_place() {
 }
 
 #[test]
+fn saving_a_template_without_stars_over_a_rejection_keeps_it() {
+    let original = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:RDF><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="-1"/></rdf:RDF></x:xmpmeta>"#;
+
+    let packet =
+        photomechanic_template_packet(&MetadataTemplate::default(), Some(original)).unwrap();
+
+    assert!(packet.contains("xmp:Rating=\"-1\""), "{packet}");
+    assert_eq!(imported(&packet).rating, None);
+}
+
+#[test]
 fn saving_twice_over_the_same_file_adds_nothing_the_second_time() {
     let template = MetadataTemplate {
         entries: vec![entry(FieldName::City, FieldMode::Replace, text(""))],

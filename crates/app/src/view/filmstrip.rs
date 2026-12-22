@@ -6,7 +6,7 @@ use rune_kit::ScrollBar;
 
 use super::crop::crop_outline;
 use super::grid::selection_outline;
-use super::marks::{cover, speaker_mark, upload_mark_of};
+use super::marks::{cover, picture_opacity, rejected_mark, speaker_mark, upload_mark_of};
 use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
 use super::unreadable;
@@ -131,7 +131,7 @@ fn frame_width(metrics: &StripMetrics, pictures: PictureSources, index: usize) -
 
 fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> FittedMarks {
     let wanted = MarksWanted {
-        rating: record.rating.0,
+        rating: record.rating,
         label: record.label.is_some(),
         upload: parts.uploads.mark_of(&record.path).is_some(),
         memo: record.voice_memo.is_some(),
@@ -209,6 +209,7 @@ fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
         (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),
         _ => turned_picture(&texture, turns, width, frame_height),
     };
+    let picture = picture.opacity(picture_opacity(parts.pictures.photos, index));
     let outline = crop_outline(
         parts.show_crop,
         parts.pictures,
@@ -270,7 +271,10 @@ fn filmstrip_marks(
 
 fn stars_mark(stars: StarsShown, metrics: &StripMetrics) -> Option<El> {
     let style = type_::strip_stars(metrics.stars_font);
-    stars_text(stars).map(|content| text(content).font(style).color(colors().text))
+    match stars {
+        StarsShown::Rejected => Some(rejected_mark(metrics.rejected, colors().text)),
+        _ => stars_text(stars).map(|content| text(content).font(style).color(colors().text)),
+    }
 }
 
 fn label_dot(index: usize, label: photorig_core::ColorLabel, metrics: &StripMetrics) -> El {

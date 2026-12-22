@@ -35,7 +35,7 @@ fn photo_name(number: usize) -> String {
 
 fn rate_on_disk(folder: &Path, number: usize, stars: u8) {
     let rated = photorig_meta::PhotoMetadata {
-        rating: Rating(stars),
+        rating: Rating::new(stars).unwrap(),
         ..photorig_meta::PhotoMetadata::default()
     };
     photorig_meta::write_photo_metadata(&folder.join(photo_name(number)), &rated).unwrap();
@@ -147,7 +147,7 @@ fn returning_to_a_folder_sorted_by_rating_shows_its_settled_order_from_the_first
             .photos
             .records()
             .iter()
-            .any(|record| record.rating.0 > 0)
+            .any(|record| record.rating.stars() > 0)
     });
     app.scroll_the_grid_and_pick_a_photo_in_view();
     app.type_text("4");

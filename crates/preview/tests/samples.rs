@@ -96,7 +96,7 @@ fn a_sample_patched_to_carry_three_stars_reads_as_rated() {
 
         assert_eq!(
             from_bytes.in_camera_rating,
-            Some(Rating(3)),
+            Some(Rating::new(3).unwrap()),
             "{}",
             path.display()
         );

@@ -42,8 +42,8 @@ pub(crate) fn metadata_after_template(
         fields: applied.fields,
         ..existing
     };
-    if let Some(rating) = applied.rating {
-        metadata.set_rating(Rating(rating));
+    if let Some(rating) = applied.rating.and_then(Rating::new) {
+        metadata.set_rating(rating);
     }
     if let Some(label) = applied.label {
         metadata.set_label(label.color());

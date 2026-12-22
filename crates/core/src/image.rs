@@ -53,8 +53,51 @@ pub struct SourceInfo {
     pub original_path: PathBuf,
 }
 
+/// A photo is rejected or has 0 to 5 stars. A rejected photo orders below an unrated one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
-pub struct Rating(pub u8);
+#[serde(try_from = "i8", into = "i8")]
+pub struct Rating(i8);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{0} is not a rating")]
+pub struct NotARating(pub i8);
+
+impl Rating {
+    // Lightroom, Bridge and Capture One write a rejected photo as `xmp:Rating="-1"`.
+    pub const REJECTED: Self = Self(-1);
+
+    pub fn new(stars: u8) -> Option<Self> {
+        i8::try_from(stars)
+            .ok()
+            .and_then(|stars| Self::try_from(stars).ok())
+    }
+
+    /// A rejected photo has no stars.
+    pub fn stars(self) -> u8 {
+        u8::try_from(self.0).unwrap_or(0)
+    }
+
+    pub fn is_rejected(self) -> bool {
+        self == Self::REJECTED
+    }
+}
+
+impl TryFrom<i8> for Rating {
+    type Error = NotARating;
+
+    fn try_from(value: i8) -> Result<Self, Self::Error> {
+        match value {
+            -1..=5 => Ok(Self(value)),
+            _ => Err(NotARating(value)),
+        }
+    }
+}
+
+impl From<Rating> for i8 {
+    fn from(rating: Rating) -> i8 {
+        rating.0
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColorLabel {

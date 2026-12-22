@@ -786,13 +786,18 @@ mod tests {
         let mut shift = shift_capture_time(&raw_path, at("2026-12-01 17:42:08"), 60)
             .unwrap()
             .unwrap();
-        shift.rate_the_new_sidecar(&raw_path, Rating(3)).unwrap();
+        shift
+            .rate_the_new_sidecar(&raw_path, Rating::new(3).unwrap())
+            .unwrap();
 
         undo_capture_time_shift(&raw_path, &shift).unwrap();
         assert!(!sidecar.exists());
 
         redo_capture_time_shift(&raw_path, &shift).unwrap();
-        assert_eq!(read_photo_metadata(&raw_path).unwrap().rating, Rating(3));
+        assert_eq!(
+            read_photo_metadata(&raw_path).unwrap().rating,
+            Rating::new(3).unwrap()
+        );
         undo_capture_time_shift(&raw_path, &shift).unwrap();
         assert!(!sidecar.exists());
     }

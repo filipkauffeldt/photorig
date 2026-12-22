@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use photorig_core::{ImageId, ImageRecord, Orientation};
+use photorig_core::{ImageId, ImageRecord, Orientation, Rating};
 use photorig_meta::Crop;
 
 use super::Photos;
@@ -110,7 +110,8 @@ impl Photos {
                 .entry(photo.0 as usize)
                 .or_insert(orientation);
         }
-        let unmarked = !record.tagged && record.label.is_none() && record.rating.0 == 0;
+        let unmarked =
+            !record.tagged && record.label.is_none() && record.rating == Rating::default();
         if unmarked {
             record.rating = marks.rating;
             record.label = marks.label;

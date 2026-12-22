@@ -30,6 +30,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::Rate3, "3 stars"),
     (Action::Rate4, "4 stars"),
     (Action::Rate5, "5 stars"),
+    (Action::ToggleReject, "Reject"),
     (Action::LabelRed, "Red label"),
     (Action::LabelYellow, "Yellow label"),
     (Action::LabelGreen, "Green label"),

@@ -305,7 +305,7 @@ mod tests {
         let record = &state.photos.records()[1];
         assert_eq!(
             (record.tagged, record.rating, record.label),
-            (true, Rating(4), Some(ColorLabel::Red))
+            (true, Rating::new(4).unwrap(), Some(ColorLabel::Red))
         );
         assert!(!state.photos.records()[0].tagged);
     }
@@ -328,7 +328,7 @@ mod tests {
         apply(&mut state, Action::SelectNone);
         apply(&mut state, Action::Rate2);
 
-        assert_eq!(state.photos.records()[1].rating, Rating(2));
+        assert_eq!(state.photos.records()[1].rating, Rating::new(2).unwrap());
         assert_eq!(state.browsing.selection().len(), 0);
     }
 

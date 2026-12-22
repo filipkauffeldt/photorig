@@ -1,11 +1,11 @@
 use std::path::Path;
 
-use photorig_core::ColorLabel;
-use rune::{El, Icon, TextStyle, Tx, el, icon, row, text};
+use photorig_core::{ColorLabel, Rating};
+use rune::{Color, El, Icon, TextStyle, Tx, el, icon, row, text};
 use rune_kit::Loader;
 use rune_theme_opencode::icons;
 
-use crate::state::{State, UploadMark, Uploads};
+use crate::state::{Photos, State, UploadMark, Uploads};
 use crate::theme::{self, colors, kit, size, type_};
 use crate::upload::marks_file::{KeptMark, SendAttempt};
 pub(super) use crate::view_text::grouped_thousands;
@@ -135,21 +135,44 @@ pub(super) fn upload_mark_of(
     ))
 }
 
-pub(super) fn rating_stars(rating: u8) -> El {
+pub(super) fn picture_opacity(photos: &Photos, index: usize) -> f32 {
+    let rejected = photos
+        .record(index)
+        .is_some_and(|record| record.rating.is_rejected());
+    match rejected {
+        true => size::REJECTED_DIMMED,
+        false => 1.0,
+    }
+}
+
+pub(super) fn rejected_mark(side: f32, ink: Color) -> El {
+    el().child(icon(&icons::CIRCLE_BAN_SIGN, side).color(ink))
+}
+
+pub(super) fn rating_stars(rating: Rating) -> Option<El> {
     let stars = |count: u8, ink| {
         text("★".repeat(usize::from(count)))
             .font(type_::STARS)
             .color(ink)
     };
-    row().child(stars(rating, colors().muted)).child(stars(
-        MOST_STARS.saturating_sub(rating),
-        colors().line_strong,
-    ))
+    if rating.is_rejected() {
+        return Some(rejected_mark(size::REJECTED_MARK, colors().muted));
+    }
+    let earned = rating.stars();
+    (earned > 0).then(|| {
+        row().child(stars(earned, colors().muted)).child(stars(
+            MOST_STARS.saturating_sub(earned),
+            colors().line_strong,
+        ))
+    })
 }
 
-pub(super) fn earned_stars(rating: u8, style: TextStyle) -> Option<El> {
-    (rating > 0).then(|| {
-        text("★".repeat(usize::from(rating)))
+pub(super) fn earned_stars(rating: Rating, style: TextStyle) -> Option<El> {
+    if rating.is_rejected() {
+        return Some(rejected_mark(size::REJECTED_MARK, colors().text));
+    }
+    (rating.stars() > 0).then(|| {
+        text("★".repeat(usize::from(rating.stars())))
             .font(style)
             .color(colors().text)
     })

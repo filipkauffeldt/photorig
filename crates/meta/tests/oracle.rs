@@ -70,7 +70,7 @@ fn sample_metadata() -> PhotoMetadata {
             event: Some("La Liga".to_owned()),
             persons_shown: vec!["Lewandowski".to_owned()],
         },
-        rating: Rating(4),
+        rating: Rating::new(4).unwrap(),
         label: Some(ColorLabel::Green),
         tagged: true,
         orientation: None,

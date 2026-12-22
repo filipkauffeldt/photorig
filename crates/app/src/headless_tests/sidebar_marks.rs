@@ -45,7 +45,10 @@ fn clicking_a_star_rates_the_photo() {
 
     app.click("mark-star-3");
 
-    assert_eq!(app.state().photos.records()[0].rating, Rating(3));
+    assert_eq!(
+        app.state().photos.records()[0].rating,
+        Rating::new(3).unwrap()
+    );
 }
 
 #[test]
@@ -55,7 +58,7 @@ fn clicking_the_lit_star_again_clears_the_rating() {
     app.click("mark-star-3");
     app.click("mark-star-3");
 
-    assert_eq!(app.state().photos.records()[0].rating, Rating(0));
+    assert_eq!(app.state().photos.records()[0].rating, Rating::default());
 }
 
 #[test]
@@ -120,10 +123,10 @@ fn a_click_marks_every_selected_photo() {
     for index in 1..=3 {
         assert_eq!(
             record_marks(&app, index),
-            (Rating(4), Some(ColorLabel::Yellow), true)
+            (Rating::new(4).unwrap(), Some(ColorLabel::Yellow), true)
         );
     }
-    assert_eq!(record_marks(&app, 4), (Rating(0), None, false));
+    assert_eq!(record_marks(&app, 4), (Rating::default(), None, false));
 }
 
 #[test]
@@ -173,7 +176,7 @@ fn clicks_do_not_auto_advance() {
     assert_eq!(app.state().browsing.cursor(), 0);
     assert_eq!(
         record_marks(&app, 0),
-        (Rating(3), Some(ColorLabel::Red), true)
+        (Rating::new(3).unwrap(), Some(ColorLabel::Red), true)
     );
 }
 

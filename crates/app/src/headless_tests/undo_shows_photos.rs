@@ -79,10 +79,10 @@ fn undoing_a_rating_that_advanced_the_cursor_returns_to_the_rated_photo() {
     undo(&mut app);
 
     assert_eq!(cursor_and_selection(&app), (2, vec![2]));
-    assert_eq!(marks_shown(&app, 2).0, Rating(0));
+    assert_eq!(marks_shown(&app, 2).0, Rating::default());
     redo(&mut app);
     assert_eq!(cursor_and_selection(&app), (2, vec![2]));
-    assert_eq!(marks_shown(&app, 2).0, Rating(3));
+    assert_eq!(marks_shown(&app, 2).0, Rating::new(3).unwrap());
 }
 
 #[test]

@@ -106,7 +106,10 @@ fn the_next_edit_of_a_file_saves_what_failed_before_it() {
     app.settle();
 
     let saved = read_photo_metadata(&jpeg).unwrap();
-    assert_eq!((saved.rating, saved.tagged), (Rating(3), true));
+    assert_eq!(
+        (saved.rating, saved.tagged),
+        (Rating::new(3).unwrap(), true)
+    );
     assert!(!app.shows_text(NOT_SAVED));
 }
 
@@ -121,7 +124,10 @@ fn coming_back_to_a_folder_shows_the_edit_that_is_not_saved_yet() {
     assert!(app.shows_text(NOT_SAVED));
     view(&mut app, folder.path());
 
-    assert_eq!(app.state().photos.records()[0].rating, Rating(3));
+    assert_eq!(
+        app.state().photos.records()[0].rating,
+        Rating::new(3).unwrap()
+    );
 }
 
 #[test]
@@ -157,7 +163,7 @@ fn retry_saves_the_edit_and_takes_the_notice_away() {
 
     press_retry_and_wait_for_the_save(&mut app);
 
-    assert_eq!(rating_on_disk(&jpeg), Rating(3));
+    assert_eq!(rating_on_disk(&jpeg), Rating::new(3).unwrap());
     assert!(!app.shows_text(NOT_SAVED));
 }
 
@@ -192,8 +198,8 @@ fn undoing_an_unsaved_edit_leaves_the_file_as_it_was() {
 
     press_retry_and_wait_for_the_save(&mut app);
 
-    assert_eq!(rating_on_disk(&jpeg), Rating(0));
-    assert_eq!(app.state().photos.records()[0].rating, Rating(0));
+    assert_eq!(rating_on_disk(&jpeg), Rating::default());
+    assert_eq!(app.state().photos.records()[0].rating, Rating::default());
 }
 
 #[test]
@@ -209,7 +215,7 @@ fn retry_on_quitting_keeps_asking_until_the_edit_is_saved() {
     press_button(&mut app, "Retry");
 
     assert!(matches!(app.state().overlay, Overlay::None));
-    assert_eq!(rating_on_disk(&jpeg), Rating(3));
+    assert_eq!(rating_on_disk(&jpeg), Rating::new(3).unwrap());
     assert_eq!(close_response(&mut app), CloseResponse::Close);
 }
 
@@ -239,7 +245,7 @@ fn an_unsaved_edit_follows_its_photo_when_it_is_renamed() {
 
     press_retry_and_wait_for_the_save(&mut app);
 
-    assert_eq!(rating_on_disk(&renamed), Rating(3));
+    assert_eq!(rating_on_disk(&renamed), Rating::new(3).unwrap());
 }
 
 #[test]
@@ -267,7 +273,7 @@ fn shifting_the_capture_time_first_saves_what_failed() {
     app.wait_until("the shift", |state| state.batch_jobs.is_idle());
 
     assert!(app.state().metadata.unsaved().is_empty());
-    assert_eq!(rating_on_disk(&jpeg), Rating(3));
+    assert_eq!(rating_on_disk(&jpeg), Rating::new(3).unwrap());
 }
 
 #[test]

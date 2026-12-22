@@ -14,7 +14,7 @@ const EXTENSION_APP1_SIGNATURE: &[u8] = b"http://ns.adobe.com/xmp/extension/\x00
 
 fn rated(stars: u8) -> PhotoMetadata {
     PhotoMetadata {
-        rating: Rating(stars),
+        rating: Rating::new(stars).unwrap(),
         ..PhotoMetadata::default()
     }
 }
@@ -61,7 +61,10 @@ fn rating_a_camera_jpeg_keeps_jfif_and_exif_first_and_adds_xmp_and_iptc_after_th
     assert_eq!(segments.segments[0].payload, support::JFIF_APP0_PAYLOAD);
     assert_eq!(segments.segments[1].payload, support::EXIF_APP1_PAYLOAD);
     assert!(segments.segments[2].payload.starts_with(XMP_APP1_SIGNATURE));
-    assert_eq!(read_photo_metadata(&path).unwrap().rating, Rating(4));
+    assert_eq!(
+        read_photo_metadata(&path).unwrap().rating,
+        Rating::new(4).unwrap()
+    );
 }
 
 #[test]
@@ -124,7 +127,10 @@ fn a_jpeg_with_a_huge_photoshop_resource_keeps_every_resource_after_a_rating() {
             .filter(|segment| segment.marker == 0xed)
             .all(|segment| segment.payload.len() <= 65_533)
     );
-    assert_eq!(read_photo_metadata(&path).unwrap().rating, Rating(5));
+    assert_eq!(
+        read_photo_metadata(&path).unwrap().rating,
+        Rating::new(5).unwrap()
+    );
 }
 
 #[test]
@@ -208,7 +214,10 @@ fn a_rewritten_jpeg_keeps_the_unix_mode_it_had() {
 
     let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
     assert_eq!(mode, 0o640);
-    assert_eq!(read_photo_metadata(&path).unwrap().rating, Rating(4));
+    assert_eq!(
+        read_photo_metadata(&path).unwrap().rating,
+        Rating::new(4).unwrap()
+    );
 }
 
 #[test]
@@ -222,7 +231,10 @@ fn a_rewritten_jpeg_stays_read_only_when_it_was_read_only() {
     write_photo_metadata(&path, &rated(4)).unwrap();
 
     assert!(fs::metadata(&path).unwrap().permissions().readonly());
-    assert_eq!(read_photo_metadata(&path).unwrap().rating, Rating(4));
+    assert_eq!(
+        read_photo_metadata(&path).unwrap().rating,
+        Rating::new(4).unwrap()
+    );
 }
 
 #[test]

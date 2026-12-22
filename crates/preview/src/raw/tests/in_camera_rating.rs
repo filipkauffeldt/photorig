@@ -11,7 +11,7 @@ fn reads_three_stars_from_wherever_each_container_keeps_them() {
         (
             "the XMP tag of a TIFF-based raw",
             tiff_raw_holding(TagValue::Undefined(packet.clone().into_bytes())),
-            Some(Rating(3)),
+            Some(Rating::new(3).unwrap()),
         ),
         (
             "an XMP tag that points past the end",
@@ -25,18 +25,18 @@ fn reads_three_stars_from_wherever_each_container_keeps_them() {
         (
             "the XMP box of a CR3",
             with_xmp_box(cr3.clone(), &packet),
-            Some(Rating(3)),
+            Some(Rating::new(3).unwrap()),
         ),
         ("a CR3 without that box", cr3, None),
         (
             "the XMP segment in the JPEG of a RAF",
             raf_with_xmp_segment(&packet),
-            Some(Rating(3)),
+            Some(Rating::new(3).unwrap()),
         ),
         (
             "the Fujifilm maker note of an older RAF",
             raf_with_maker_note_rating(3),
-            Some(Rating(3)),
+            Some(Rating::new(3).unwrap()),
         ),
         ("an unrated older RAF", raf_with_maker_note_rating(0), None),
     ] {
@@ -63,17 +63,17 @@ fn tells_no_stars_from_no_rating_and_from_a_file_it_cannot_read() {
         (
             "a rated JPEG",
             xmp_jpeg("element:4"),
-            Some(CameraRating::Stars(Rating(4))),
+            Some(CameraRating::Marked(Rating::new(4).unwrap())),
         ),
         (
             "an unrated JPEG",
             xmp_jpeg("element:0"),
-            Some(CameraRating::NoStars),
+            Some(CameraRating::Unrated),
         ),
         (
             "a rejected JPEG",
             xmp_jpeg("attribute:-1"),
-            Some(CameraRating::NoStars),
+            Some(CameraRating::Marked(Rating::REJECTED)),
         ),
         (
             "a JPEG with a junk rating",
@@ -83,7 +83,7 @@ fn tells_no_stars_from_no_rating_and_from_a_file_it_cannot_read() {
         (
             "a JPEG whose packet names no rating",
             xmp_jpeg(""),
-            Some(CameraRating::NoStars),
+            Some(CameraRating::Unrated),
         ),
         (
             "a JPEG whose packet is cut short",
@@ -98,7 +98,7 @@ fn tells_no_stars_from_no_rating_and_from_a_file_it_cannot_read() {
         (
             "an unrated older RAF",
             raf_with_maker_note_rating(0),
-            Some(CameraRating::NoStars),
+            Some(CameraRating::Unrated),
         ),
         ("a cut off header", b"II*\0\x08\0\0\0".to_vec(), None),
         ("something else", b"not a photo".to_vec(), None),
@@ -159,11 +159,11 @@ fn reads_the_rating_the_camera_wrote_into_the_embedded_xmp_packet() {
 
             assert_eq!(
                 in_camera_rating_of(Some(as_element), byte_order),
-                Some(Rating(stars))
+                Some(Rating::new(stars).unwrap())
             );
             assert_eq!(
                 in_camera_rating_of(Some(as_attribute), byte_order),
-                Some(Rating(stars))
+                Some(Rating::new(stars).unwrap())
             );
         }
     }
@@ -177,12 +177,22 @@ fn the_zero_every_nikon_writes_by_default_is_no_rating() {
 }
 
 #[test]
-fn rejected_and_out_of_range_ratings_are_no_rating() {
-    for text in ["-1", "6", "99", "five", ""] {
+fn out_of_range_ratings_are_no_rating() {
+    for text in ["-2", "6", "99", "five", ""] {
         let packet = camera_xmp_packet(&format!("element:{text}"));
 
         assert_eq!(in_camera_rating_of(Some(packet), Little), None, "{text:?}");
     }
+}
+
+#[test]
+fn a_camera_rating_of_minus_one_is_a_rejection() {
+    let packet = camera_xmp_packet("element:-1");
+
+    assert_eq!(
+        in_camera_rating_of(Some(packet), Little),
+        Some(Rating::REJECTED)
+    );
 }
 
 #[test]
@@ -197,7 +207,7 @@ fn a_packet_without_a_rating_or_a_file_without_a_packet_has_no_rating() {
 #[test]
 fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
     let rated = RawInfo {
-        in_camera_rating: Some(Rating(4)),
+        in_camera_rating: Some(Rating::new(4).unwrap()),
         ..RawInfo::default()
     };
     let mut record = ImageRecord {
@@ -211,13 +221,13 @@ fn the_in_camera_rating_lands_on_the_record_and_no_rating_leaves_it_alone() {
         orientation: Orientation::Normal,
         file_size: 5,
         tagged: false,
-        rating: Rating(0),
+        rating: Rating::default(),
         label: None,
         shooting: Default::default(),
     };
 
     RawInfo::default().apply_to(&mut record);
-    assert_eq!(record.rating, Rating(0));
+    assert_eq!(record.rating, Rating::default());
     rated.apply_to(&mut record);
-    assert_eq!(record.rating, Rating(4));
+    assert_eq!(record.rating, Rating::new(4).unwrap());
 }

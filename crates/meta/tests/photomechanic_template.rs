@@ -270,7 +270,7 @@ fn template_marks_reach_the_sidecar_through_an_explicit_set() {
 
     let mut updated = read_photo_metadata(&raw_path).unwrap();
     if let Some(rating) = template.rating {
-        updated.set_rating(Rating(rating));
+        updated.set_rating(Rating::new(rating).unwrap());
     }
     if let Some(label) = template.label {
         updated.set_label(label.color());
@@ -281,7 +281,7 @@ fn template_marks_reach_the_sidecar_through_an_explicit_set() {
     write_photo_metadata_with_preserved_xmp(&raw_path, &updated, None).unwrap();
 
     let read_back = read_photo_metadata(&raw_path).unwrap();
-    assert_eq!(read_back.rating, Rating(4));
+    assert_eq!(read_back.rating, Rating::new(4).unwrap());
     assert_eq!(read_back.label, Some(ColorLabel::Red));
     assert!(read_back.tagged);
 }

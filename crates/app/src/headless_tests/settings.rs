@@ -99,7 +99,7 @@ fn a_taken_chord_warns_and_can_be_replaced() {
     app.click("replace-binding");
     app.click("close-settings");
     app.type_text("t");
-    assert_eq!(app.state().photos.records()[0].rating.0, 5);
+    assert_eq!(app.state().photos.records()[0].rating.stars(), 5);
     assert!(!app.state().photos.records()[0].tagged);
 }
 
@@ -200,7 +200,7 @@ show_shortcuts = []
     let mut reopened = synthetic_with_config(5, config);
     reopened.type_text("q");
     reopened.type_text("j");
-    assert_eq!(reopened.state().photos.records()[0].rating.0, 5);
+    assert_eq!(reopened.state().photos.records()[0].rating.stars(), 5);
     assert!(reopened.state().photos.records()[0].tagged);
 }
 

@@ -6,14 +6,14 @@ use photorig_core::ImageRecord;
 use super::{Photos, Placeholders};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SavedFilter;
-use crate::state::mark_filter::{LabelOption, MOST_STARS};
+use crate::state::mark_filter::{LabelOption, STAR_OPTIONS, rating_position};
 use crate::state::{Filter, PreparedFilter, Uploads};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LibraryCounts {
     pub(crate) in_scope: usize,
     pub(crate) tagged_in_scope: usize,
-    pub(crate) by_stars: [usize; MOST_STARS + 1],
+    pub(crate) by_stars: [usize; STAR_OPTIONS],
     pub(crate) by_label: [usize; LabelOption::ALL.len()],
     pub(crate) tagged: usize,
     pub(crate) by_camera: BTreeMap<String, usize>,
@@ -53,7 +53,7 @@ impl LibraryCounts {
                 if filter.is_in_scope(record, metadata, uploads) {
                     counts.in_scope += 1;
                     counts.tagged_in_scope += usize::from(record.tagged);
-                    counts.by_stars[usize::from(record.rating.0).min(MOST_STARS)] += 1;
+                    counts.by_stars[rating_position(record.rating)] += 1;
                     counts.by_label[LabelOption::of(record.label).position()] += 1;
                 }
             }
@@ -161,9 +161,12 @@ mod tests {
         tagged_d5.tagged = true;
         tagged_d5.camera.model = Some("NIKON D5".into());
         let mut rated_z6 = record_named("b.NEF");
-        rated_z6.rating = Rating(4);
+        rated_z6.rating = Rating::new(4).unwrap();
         rated_z6.camera.model = Some("NIKON Z 6".into());
-        let records = [tagged_d5, rated_z6, record_named("c.NEF")];
+        let mut rejected_d5 = record_named("d.NEF");
+        rejected_d5.rating = Rating::REJECTED;
+        rejected_d5.camera.model = Some("NIKON D5".into());
+        let records = [tagged_d5, rated_z6, record_named("c.NEF"), rejected_d5];
         let only_d5 = Filter {
             camera: Some("NIKON D5".into()),
             ..Filter::default()
@@ -179,14 +182,14 @@ mod tests {
             &saved,
         );
 
-        assert_eq!((counts.in_scope, counts.tagged_in_scope), (1, 1));
-        assert_eq!(counts.untagged_in_scope(), 0);
-        assert_eq!(counts.by_stars, [1, 0, 0, 0, 0, 0]);
-        assert_eq!(counts.by_label[LabelOption::NoLabel.position()], 1);
+        assert_eq!((counts.in_scope, counts.tagged_in_scope), (2, 1));
+        assert_eq!(counts.untagged_in_scope(), 1);
+        assert_eq!(counts.by_stars, [1, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(counts.by_label[LabelOption::NoLabel.position()], 2);
         assert_eq!(counts.tagged, 1);
-        assert_eq!(counts.by_camera["NIKON D5"], 1);
+        assert_eq!(counts.by_camera["NIKON D5"], 2);
         assert_eq!(counts.by_camera["NIKON Z 6"], 1);
-        assert_eq!(counts.by_saved_filter, [1]);
+        assert_eq!(counts.by_saved_filter, [2]);
     }
 
     #[test]

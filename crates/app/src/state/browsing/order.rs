@@ -489,11 +489,11 @@ mod tests {
     #[test]
     fn sorts_by_rating_highest_first_and_ties_by_capture_time() {
         let records = [
-            marked("a", 5, |record| record.rating = Rating(2)),
-            marked("b", 4, |record| record.rating = Rating(5)),
-            marked("c", 3, |record| record.rating = Rating(2)),
+            marked("a", 5, |record| record.rating = Rating::new(2).unwrap()),
+            marked("b", 4, |record| record.rating = Rating::new(5).unwrap()),
+            marked("c", 3, |record| record.rating = Rating::new(2).unwrap()),
             marked("d", 2, |_| {}),
-            marked("e", 1, |record| record.rating = Rating(5)),
+            marked("e", 1, |record| record.rating = Rating::new(5).unwrap()),
         ];
 
         assert_eq!(
@@ -550,6 +550,22 @@ mod tests {
     }
 
     #[test]
+    fn rejected_photos_sort_after_the_unrated_ones_and_before_them_when_reversed() {
+        let records = [
+            marked("a", 1, |record| record.rating = Rating::REJECTED),
+            marked("b", 2, |_| {}),
+            marked("c", 3, |record| record.rating = Rating::new(1).unwrap()),
+        ];
+        let reversed = Sorting {
+            order: SortOrder::Rating,
+            reversed: true,
+        };
+
+        assert_eq!(visible_in(&records, forward(SortOrder::Rating)), [2, 1, 0]);
+        assert_eq!(visible_in(&records, reversed), [0, 1, 2]);
+    }
+
+    #[test]
     fn reversed_orders_reverse_each_sort_order_with_untimed_photos_last_and_ties_reversed() {
         let mut records = [
             taken_at("a.NEF", Some(9)),
@@ -558,16 +574,16 @@ mod tests {
             taken_at("d.NEF", None),
             taken_at("e.NEF", None),
         ];
-        records[0].rating = Rating(2);
+        records[0].rating = Rating::new(2).unwrap();
         records[0].label = Some(ColorLabel::Red);
         records[0].tagged = true;
-        records[1].rating = Rating(5);
-        records[2].rating = Rating(2);
+        records[1].rating = Rating::new(5).unwrap();
+        records[2].rating = Rating::new(2).unwrap();
         records[2].label = Some(ColorLabel::Green);
         records[2].tagged = true;
-        records[3].rating = Rating(2);
+        records[3].rating = Rating::new(2).unwrap();
         records[3].label = Some(ColorLabel::Blue);
-        records[4].rating = Rating(5);
+        records[4].rating = Rating::new(5).unwrap();
         records[4].label = Some(ColorLabel::Red);
         let expected = [
             (SortOrder::CaptureTime, [2, 0, 1, 4, 3]),

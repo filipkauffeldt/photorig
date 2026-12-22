@@ -185,7 +185,7 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
         filter: Filter {
             marks: MarkFilter {
                 tags: restored_checks_of(&saved.tags),
-                stars: restored_checks_of(&saved.stars),
+                stars: CheckGroup::restored_stars(saved.stars.enabled, &saved.stars.checked),
                 labels: restored_checks_of(&saved.labels),
             },
             sent: saved.sent,

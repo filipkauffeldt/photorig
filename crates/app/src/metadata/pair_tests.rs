@@ -119,7 +119,7 @@ fn rating_label_and_tag_reach_the_jpeg() {
     let mut pair = a_pair_open_for_editing();
 
     for mark in [
-        MarkEdit::Rating(Rating(4)),
+        MarkEdit::Rating(Rating::new(4).unwrap()),
         MarkEdit::Label(Some(ColorLabel::Red)),
         MarkEdit::Tagged(true),
     ] {
@@ -128,7 +128,7 @@ fn rating_label_and_tag_reach_the_jpeg() {
     pair.settle();
 
     let companion = read_photo_metadata(&pair.jpeg()).unwrap();
-    assert_eq!(companion.rating, Rating(4));
+    assert_eq!(companion.rating, Rating::new(4).unwrap());
     assert_eq!(companion.label, Some(ColorLabel::Red));
     assert!(companion.tagged);
 }
@@ -156,7 +156,7 @@ fn a_template_application_reaches_the_jpeg_with_its_marks() {
         photo: PHOTO,
         fields: in_city("Kiel"),
         marks: Marks {
-            rating: Rating(2),
+            rating: Rating::new(2).unwrap(),
             ..Marks::default()
         },
         contact_info: None,
@@ -164,7 +164,10 @@ fn a_template_application_reaches_the_jpeg_with_its_marks() {
 
     assert_eq!(pair.companion_fields().city.as_deref(), Some("Kiel"));
     assert_eq!(pair.companion_iptc().city.as_deref(), Some("Kiel"));
-    assert_eq!(read_photo_metadata(&pair.jpeg()).unwrap().rating, Rating(2));
+    assert_eq!(
+        read_photo_metadata(&pair.jpeg()).unwrap().rating,
+        Rating::new(2).unwrap()
+    );
 }
 
 #[test]

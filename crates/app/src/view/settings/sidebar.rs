@@ -7,10 +7,12 @@ use rune_theme_opencode::icons;
 
 use super::display::section;
 use crate::saved_filters::{SavedFilter, SentFilter};
-use crate::state::{LabelOption, MOST_STARS, MarkFilter, SettingsWindow, State, TagOption};
+use crate::state::{LabelOption, MarkFilter, SettingsWindow, State, TagOption, filterable_ratings};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::glyphs;
-use crate::view::mark_filters::{label_key_and_name, label_mark};
+use crate::view::mark_filters::{
+    label_key_and_name, label_mark, rating_key_and_name, rating_option_mark,
+};
 use crate::view::marks::{grouped_thousands, tag_square};
 use crate::view::stops::{ringed, segment_stops, switch_stop, typing_stop};
 
@@ -391,20 +393,21 @@ fn draft_tag_options(window: &SettingsWindow) -> El {
 
 fn draft_star_options(window: &SettingsWindow) -> El {
     let group = &window.saved_filter_editor.draft.marks.stars;
-    let options = (0..=MOST_STARS).map(|stars| {
-        let content = text(stars.to_string())
-            .font(type_::MONO)
-            .color(colors().text);
-        let name = format!("{stars} stars");
+    let options = filterable_ratings().map(|rating| {
+        let (key, name) = rating_key_and_name(rating);
         draft_option_cell(
-            &format!("saved-filter-star-{stars}"),
-            content,
-            group.is_checked(stars),
+            &format!("saved-{key}"),
+            rating_option_mark(rating),
+            window
+                .saved_filter_editor
+                .draft
+                .marks
+                .is_rating_checked(rating),
             &name,
         )
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.change_saved_filter_draft_marks(|marks| marks.stars.toggle(stars));
+            state.change_saved_filter_draft_marks(|marks| marks.toggle_rating(rating));
         })
     });
     draft_mark_group(

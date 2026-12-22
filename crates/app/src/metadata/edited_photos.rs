@@ -839,7 +839,7 @@ mod tests {
     }
 
     fn rated(rating: u8) -> MarkEdit {
-        MarkEdit::Rating(Rating(rating))
+        MarkEdit::Rating(Rating::new(rating).unwrap())
     }
 
     #[test]
@@ -851,10 +851,13 @@ mod tests {
         photos.undo_latest();
 
         let ratings = [FIRST, SECOND].map(|photo| photos.marks(photo).unwrap().rating);
-        assert_eq!(ratings, [Rating(0), Rating(0)]);
+        assert_eq!(ratings, [Rating::default(), Rating::default()]);
         assert_eq!(city_of(&photos, FIRST), Some("Bonn"));
         photos.redo_latest();
-        assert_eq!(photos.marks(SECOND).unwrap().rating, Rating(3));
+        assert_eq!(
+            photos.marks(SECOND).unwrap().rating,
+            Rating::new(3).unwrap()
+        );
     }
 
     #[test]
@@ -866,7 +869,7 @@ mod tests {
         photos.undo_step(rated_first);
 
         let marks = photos.marks(FIRST).unwrap();
-        assert_eq!((marks.rating, marks.tagged), (Rating(0), true));
+        assert_eq!((marks.rating, marks.tagged), (Rating::default(), true));
     }
 
     #[test]
@@ -1010,7 +1013,7 @@ mod tests {
         photos.undo_latest();
 
         let ratings = [FIRST, SECOND].map(|photo| photos.marks(photo).unwrap().rating);
-        assert_eq!(ratings, [Rating(0), Rating(0)]);
+        assert_eq!(ratings, [Rating::default(), Rating::default()]);
     }
 
     #[test]

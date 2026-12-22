@@ -430,7 +430,7 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
     }
     // A JPEG's facts come from its Exif block alone, which leaves out its XMP.
     if primary.kind == FileKind::Jpeg
-        && let Ok(CameraRating::Stars(rating)) =
+        && let Ok(CameraRating::Marked(rating)) =
             read_camera_rating(&mut Cursor::new(&shot.bytes_per_file[0]))
     {
         record.rating = rating;

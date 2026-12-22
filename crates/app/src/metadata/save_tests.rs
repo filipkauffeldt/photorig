@@ -57,7 +57,7 @@ impl Shoot {
     }
 
     fn rate(&mut self, stars: u8) {
-        let rated = MarkEdit::Rating(Rating(stars));
+        let rated = MarkEdit::Rating(Rating::new(stars).unwrap());
         self.photos.save_marks(vec![(PHOTO, rated)]);
     }
 
@@ -136,7 +136,7 @@ fn rating_a_pair_keeps_what_only_the_jpeg_holds() {
     shoot.rate(4);
 
     let companion = shoot.jpeg_on_disk();
-    assert_eq!(companion.rating, Rating(4));
+    assert_eq!(companion.rating, Rating::new(4).unwrap());
     assert_eq!(companion.fields, captioned_by_the_agency().fields);
     assert_eq!(
         embedded_iptc_of(&shoot.jpeg()),
@@ -184,9 +184,9 @@ fn clearing_a_field_clears_it_from_the_sidecar_and_both_places_in_the_jpeg() {
 fn undo_and_redo_give_each_file_of_a_pair_back_its_own_values() {
     let mut shoot = Shoot::new();
     let mut of_the_raw = caption("Raw caption");
-    of_the_raw.rating = Rating(1);
+    of_the_raw.rating = Rating::new(1).unwrap();
     let mut of_the_jpeg = caption("Jpeg caption");
-    of_the_jpeg.rating = Rating(5);
+    of_the_jpeg.rating = Rating::new(5).unwrap();
     write_photo_metadata(&shoot.raw(), &of_the_raw).unwrap();
     write_photo_metadata(&shoot.jpeg(), &of_the_jpeg).unwrap();
     shoot.open_pair();
@@ -198,13 +198,13 @@ fn undo_and_redo_give_each_file_of_a_pair_back_its_own_values() {
 
     let raw = shoot.raw_on_disk();
     assert_eq!(raw.fields.description.as_deref(), Some("Raw caption"));
-    assert_eq!(raw.rating, Rating(1));
+    assert_eq!(raw.rating, Rating::new(1).unwrap());
     let companion = shoot.jpeg_on_disk();
     assert_eq!(
         companion.fields.description.as_deref(),
         Some("Jpeg caption")
     );
-    assert_eq!(companion.rating, Rating(5));
+    assert_eq!(companion.rating, Rating::new(5).unwrap());
     assert_eq!(
         embedded_iptc_of(&shoot.jpeg()).description.as_deref(),
         Some("Jpeg caption")
@@ -214,7 +214,7 @@ fn undo_and_redo_give_each_file_of_a_pair_back_its_own_values() {
     shoot.photos.redo_latest();
     for metadata in [shoot.raw_on_disk(), shoot.jpeg_on_disk()] {
         assert_eq!(metadata.fields.description.as_deref(), Some("Shared"));
-        assert_eq!(metadata.rating, Rating(3));
+        assert_eq!(metadata.rating, Rating::new(3).unwrap());
     }
 }
 
@@ -222,20 +222,16 @@ fn undo_and_redo_give_each_file_of_a_pair_back_its_own_values() {
 fn undoing_a_rating_of_a_rejected_photo_gives_back_the_rejection() {
     let mut shoot = Shoot::new();
     let rejected = PhotoMetadata {
-        raw_rating: Some(-1),
-        rating: Rating(1),
+        rating: Rating::REJECTED,
         ..PhotoMetadata::default()
     };
     write_photo_metadata(&shoot.raw(), &rejected).unwrap();
-    let sidecar = shoot.folder.path().join("a.xmp");
-    let written = std::fs::read_to_string(&sidecar).unwrap();
-    std::fs::write(&sidecar, written.replace(">1<", ">-1<")).unwrap();
     shoot.open_pair();
     shoot.rate(3);
 
     shoot.photos.undo_latest();
 
-    assert_eq!(shoot.raw_on_disk().raw_rating, Some(-1));
+    assert_eq!(shoot.raw_on_disk().rating, Rating::REJECTED);
 }
 
 #[test]
@@ -248,7 +244,7 @@ fn a_first_sidecar_keeps_the_in_camera_rating_through_a_caption_edit() {
     shoot.edit_fields(|fields| fields.description = Some("Late winner".into()));
 
     let reread = shoot.raw_on_disk();
-    assert_eq!(reread.rating, Rating(3));
+    assert_eq!(reread.rating, Rating::new(3).unwrap());
     assert_eq!(reread.fields.description.as_deref(), Some("Late winner"));
 }
 
@@ -262,7 +258,7 @@ fn a_rating_of_zero_given_over_an_in_camera_rating_stays_zero() {
     shoot.rate(0);
     shoot.edit_fields(|fields| fields.description = Some("Late winner".into()));
 
-    assert_eq!(shoot.raw_on_disk().rating, Rating(0));
+    assert_eq!(shoot.raw_on_disk().rating, Rating::default());
 }
 
 #[test]
@@ -275,8 +271,8 @@ fn undo_reaches_a_photo_forgotten_before_its_files_were_renamed() {
 
     shoot.photos.undo_latest();
 
-    assert_eq!(shoot.on_disk(&renamed_raw).rating, Rating(0));
-    assert_eq!(shoot.on_disk(&renamed_jpeg).rating, Rating(0));
+    assert_eq!(shoot.on_disk(&renamed_raw).rating, Rating::default());
+    assert_eq!(shoot.on_disk(&renamed_jpeg).rating, Rating::default());
 }
 
 #[test]
@@ -301,9 +297,9 @@ fn an_edit_reaches_the_new_names_when_its_background_open_crossed_a_rename() {
     }
     shoot.rate(2);
 
-    assert_eq!(shoot.on_disk(&renamed_raw).rating, Rating(2));
+    assert_eq!(shoot.on_disk(&renamed_raw).rating, Rating::new(2).unwrap());
     let companion = shoot.on_disk(&renamed_jpeg);
-    assert_eq!(companion.rating, Rating(2));
+    assert_eq!(companion.rating, Rating::new(2).unwrap());
     assert_eq!(companion.fields, captioned_by_the_agency().fields);
     assert!(!shoot.folder.path().join("a.xmp").exists());
 }
@@ -321,7 +317,7 @@ fn a_mark_given_while_typing_saves_the_mark_and_leaves_the_typing_to_its_commit(
 
     let raw = shoot.raw_on_disk();
     assert_eq!(raw.fields.city, None);
-    assert_eq!(raw.rating, Rating(2));
+    assert_eq!(raw.rating, Rating::new(2).unwrap());
 }
 
 #[test]

@@ -12,6 +12,7 @@ pub(crate) enum Mark {
     ToggleTag,
     Tag,
     Rate(Rating),
+    ToggleReject,
     ToggleLabel(ColorLabel),
     Label(ColorLabel),
     ClearLabel,
@@ -26,7 +27,7 @@ pub(crate) enum AutoAdvance {
 impl Mark {
     fn moves_photos_in(self, sort: SortOrder) -> bool {
         match sort {
-            SortOrder::Rating => matches!(self, Self::Rate(_)),
+            SortOrder::Rating => matches!(self, Self::Rate(_) | Self::ToggleReject),
             SortOrder::Label => self.changes_the_label(),
             SortOrder::Tagged => matches!(self, Self::ToggleTag | Self::Tag),
             SortOrder::CaptureTime | SortOrder::Filename => false,
@@ -43,7 +44,7 @@ impl Mark {
     fn edit_of(self, shown: Marks) -> MarkEdit {
         match self {
             Self::ToggleTag | Self::Tag => MarkEdit::Tagged(shown.tagged),
-            Self::Rate(_) => MarkEdit::Rating(shown.rating),
+            Self::Rate(_) | Self::ToggleReject => MarkEdit::Rating(shown.rating),
             Self::ToggleLabel(_) | Self::Label(_) | Self::ClearLabel => {
                 MarkEdit::Label(shown.label)
             }
@@ -53,12 +54,13 @@ impl Mark {
     pub(super) fn from_action(action: Action) -> Option<Self> {
         let mark = match action {
             Action::ToggleTag => Self::ToggleTag,
-            Action::Rate0 => Self::Rate(Rating(0)),
-            Action::Rate1 => Self::Rate(Rating(1)),
-            Action::Rate2 => Self::Rate(Rating(2)),
-            Action::Rate3 => Self::Rate(Rating(3)),
-            Action::Rate4 => Self::Rate(Rating(4)),
-            Action::Rate5 => Self::Rate(Rating(5)),
+            Action::Rate0 => Self::Rate(Rating::new(0)?),
+            Action::Rate1 => Self::Rate(Rating::new(1)?),
+            Action::Rate2 => Self::Rate(Rating::new(2)?),
+            Action::Rate3 => Self::Rate(Rating::new(3)?),
+            Action::Rate4 => Self::Rate(Rating::new(4)?),
+            Action::Rate5 => Self::Rate(Rating::new(5)?),
+            Action::ToggleReject => Self::ToggleReject,
             Action::LabelRed => Self::ToggleLabel(ColorLabel::Red),
             Action::LabelYellow => Self::ToggleLabel(ColorLabel::Yellow),
             Action::LabelGreen => Self::ToggleLabel(ColorLabel::Green),
@@ -79,6 +81,9 @@ impl Mark {
 
 pub(super) fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark: Mark) {
     let all_tagged = targets.iter().all(|&index| records[index].tagged);
+    let all_rejected = targets
+        .iter()
+        .all(|&index| records[index].rating.is_rejected());
     let all_share_label = |label| {
         targets
             .iter()
@@ -95,6 +100,8 @@ pub(super) fn apply_to_each(records: &mut [ImageRecord], targets: &[usize], mark
             Mark::ToggleTag => record.tagged = !all_tagged,
             Mark::Tag => record.tagged = true,
             Mark::Rate(rating) => record.rating = rating,
+            Mark::ToggleReject if all_rejected => record.rating = Rating::default(),
+            Mark::ToggleReject => record.rating = Rating::REJECTED,
             Mark::ToggleLabel(_) | Mark::Label(_) | Mark::ClearLabel => record.label = label,
         }
     }

@@ -193,7 +193,7 @@ pub(super) fn unculled_record(index: usize, item: &Item) -> ImageRecord {
         orientation: Orientation::Normal,
         file_size: 0,
         tagged: false,
-        rating: Rating(0),
+        rating: Rating::default(),
         label: None,
         shooting: Default::default(),
     };

@@ -531,7 +531,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let source = rotated_landscape_source(folder.path());
         let metadata = PhotoMetadata {
-            rating: photorig_core::Rating(4),
+            rating: photorig_core::Rating::new(4).unwrap(),
             ..rotated_metadata()
         };
 

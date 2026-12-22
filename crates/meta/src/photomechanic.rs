@@ -117,9 +117,9 @@ fn read_marks(
         cleared.iter().any(|stored| stored == key) && has_property(document, property)
     };
     if is_applied(document, RATING_FLAG) {
-        let rating = metadata.rating.0;
-        let clears = metadata.raw_rating.is_none() && is_cleared(RATING_KEY, RATING_PROPERTY);
-        template.rating = (rating > 0 || clears).then_some(rating);
+        let stars = metadata.rating.stars();
+        let clears = !is_beyond_a_template(metadata) && is_cleared(RATING_KEY, RATING_PROPERTY);
+        template.rating = (stars > 0 || clears).then_some(stars);
     }
     if is_applied(document, LABEL_FLAG) {
         let clears = metadata.raw_label.is_none() && is_cleared(LABEL_KEY, LABEL_PROPERTY);
@@ -132,6 +132,11 @@ fn read_marks(
         let clears = is_cleared(TAGGED_KEY, TAGGED_PROPERTY);
         template.tagged = (metadata.tagged || clears).then_some(metadata.tagged);
     }
+}
+
+// A template states stars only, so a rejection or an unknown value stays unless it states some.
+fn is_beyond_a_template(metadata: &PhotoMetadata) -> bool {
+    metadata.rating.is_rejected() || metadata.raw_rating.is_some()
 }
 
 fn is_applied(document: &XmlElement, flag: PropertySpec) -> bool {
@@ -208,7 +213,7 @@ fn write_marks(document: &mut XmlElement, template: &MetadataTemplate) {
         true => "True".to_owned(),
         false => "False".to_owned(),
     });
-    if rating.is_some() || held.raw_rating.is_none() {
+    if rating.is_some() || !is_beyond_a_template(&held) {
         write_mark(document, RATING_PROPERTY, RATING_FLAG, rating);
     }
     if label.is_some() || held.raw_label.is_none() {

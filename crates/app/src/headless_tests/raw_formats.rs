@@ -134,7 +134,10 @@ fn rating_an_arw_writes_a_sidecar_and_leaves_the_raw_untouched() {
     let raw_after = std::fs::read(folder.path().join("DSC00001.ARW")).unwrap();
     assert_eq!(raw_after, raw_before);
     let reopened = restart(app);
-    assert_eq!(reopened.state().photos.records()[0].rating, Rating(4));
+    assert_eq!(
+        reopened.state().photos.records()[0].rating,
+        Rating::new(4).unwrap()
+    );
 }
 
 #[test]
@@ -185,7 +188,10 @@ fn rating_a_cr3_writes_a_sidecar_and_leaves_the_raw_untouched() {
     let raw_after = std::fs::read(folder.path().join("IMG_0001.CR3")).unwrap();
     assert_eq!(raw_after, raw_before);
     let reopened = restart(app);
-    assert_eq!(reopened.state().photos.records()[0].rating, Rating(5));
+    assert_eq!(
+        reopened.state().photos.records()[0].rating,
+        Rating::new(5).unwrap()
+    );
 }
 
 #[test]

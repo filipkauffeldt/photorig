@@ -324,7 +324,15 @@ fn auto_advance_walks_the_photos_as_ordered_when_the_key_was_pressed_while_sorte
     let ratings: Vec<_> = ["e.jpg", "d.jpg", "c.jpg", "b.jpg"]
         .map(|name| app.state().photos.records()[index_of(&app, name)].rating)
         .into();
-    assert_eq!(ratings, [Rating(1), Rating(5), Rating(3), Rating(2)]);
+    assert_eq!(
+        ratings,
+        [
+            Rating::new(1).unwrap(),
+            Rating::new(5).unwrap(),
+            Rating::new(3).unwrap(),
+            Rating::new(2).unwrap()
+        ]
+    );
     assert_eq!(
         app.visible_names(),
         ["d.jpg", "c.jpg", "b.jpg", "e.jpg", "a.jpg"]
@@ -374,7 +382,7 @@ fn auto_advance_does_not_repeat_or_skip_when_ratings_are_lowered_down_the_list()
 fn marks_found_on_disk_while_sorted_by_rating_move_the_photos() {
     let folder = five_photos_taken_in_reverse_name_order();
     let rated_on_disk = photorig_meta::PhotoMetadata {
-        rating: Rating(4),
+        rating: Rating::new(4).unwrap(),
         ..photorig_meta::PhotoMetadata::default()
     };
     photorig_meta::write_photo_metadata(&folder.path().join("a.jpg"), &rated_on_disk).unwrap();

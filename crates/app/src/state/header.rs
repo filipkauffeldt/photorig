@@ -5,7 +5,7 @@ use crate::theme::{size, space};
 const FILTER_GROUPS: usize = 3;
 const FILTER_BOXES: usize = FILTER_GROUPS + TAG_OPTIONS + STAR_OPTIONS + LABEL_OPTIONS;
 const WRITTEN_OUT_FILTERS: f32 = FILTER_BOXES as f32 * size::FILTER_CELL
-    + FILTER_GROUPS as f32 * (space::S + space::XL)
+    + FILTER_GROUPS as f32 * (space::S + space::L)
     + size::FILTER_CLEAR;
 const TITLE_ROOM: f32 = size::BREADCRUMB_MIN + 2.0 * space::M + size::CAMERA_CHIP_MIN;
 

@@ -34,7 +34,7 @@ pub(crate) fn write_in_camera_rating_to_file(
     file: FileForMetadata,
 ) -> Result<MetadataOutput, MetaError> {
     let in_camera_rating = file.record.rating;
-    if is_jpeg_path(file.destination) || in_camera_rating.0 == 0 {
+    if is_jpeg_path(file.destination) || in_camera_rating == Rating::default() {
         return Ok(MetadataOutput::Unchanged);
     }
     let mut document = document_of_card_sidecar(file.card_sidecar)?;
@@ -106,11 +106,15 @@ impl Application<'_> {
             Some(self.codes),
         );
         let rating = rating_after_precedence(&existing, applied.rating, self.file.record.rating);
-        let applied = TemplateApplication {
-            rating: rating.map(|rating| rating.0),
+        let unrated = TemplateApplication {
+            rating: None,
             ..applied
         };
-        metadata_after_template(existing, applied)
+        let mut metadata = metadata_after_template(existing, unrated);
+        if let Some(rating) = rating {
+            metadata.set_rating(rating);
+        }
+        metadata
     }
 }
 
@@ -119,11 +123,12 @@ fn rating_after_precedence(
     template_rating: Option<u8>,
     in_camera_rating: Rating,
 ) -> Option<Rating> {
-    let sidecar_states_a_rating = existing.rating.0 > 0 || existing.raw_rating.is_some();
+    let sidecar_states_a_rating =
+        existing.rating != Rating::default() || existing.raw_rating.is_some();
     match (sidecar_states_a_rating, template_rating) {
         (true, _) => None,
-        (false, Some(template_rating)) => Some(Rating(template_rating)),
-        (false, None) => Some(in_camera_rating).filter(|rating| rating.0 > 0),
+        (false, Some(template_rating)) => Rating::new(template_rating),
+        (false, None) => Some(in_camera_rating).filter(|&rating| rating != Rating::default()),
     }
 }
 
@@ -209,7 +214,13 @@ mod tests {
         bytes: &[u8],
         card_sidecar: Option<&[u8]>,
     ) -> MetadataOutput {
-        written_for_camera_rating(template, destination, bytes, card_sidecar, Rating(0))
+        written_for_camera_rating(
+            template,
+            destination,
+            bytes,
+            card_sidecar,
+            Rating::default(),
+        )
     }
 
     fn written_for_camera_rating(
@@ -390,10 +401,10 @@ mod tests {
         let marked = read_sidecar(&written_with(&allowed, "/photos/a.NEF", b"raw", None));
         let unmarked = read_sidecar(&written_with(&withheld, "/photos/a.NEF", b"raw", None));
 
-        assert_eq!(marked.rating, Rating(4));
+        assert_eq!(marked.rating, Rating::new(4).unwrap());
         assert_eq!(marked.label, Some(photorig_core::ColorLabel::Red));
         assert!(marked.tagged);
-        assert_eq!(unmarked.rating, Rating(0));
+        assert_eq!(unmarked.rating, Rating::default());
         assert_eq!(unmarked.label, None);
         assert!(!unmarked.tagged);
     }
@@ -420,7 +431,7 @@ mod tests {
     #[test]
     fn marks_from_the_card_stay_when_the_template_sets_none() {
         let from_card = photorig_meta::packet_for(&PhotoMetadata {
-            rating: Rating(3),
+            rating: Rating::new(3).unwrap(),
             tagged: true,
             ..PhotoMetadata::default()
         });
@@ -433,7 +444,7 @@ mod tests {
         );
 
         let metadata = read_sidecar(&output);
-        assert_eq!(metadata.rating, Rating(3));
+        assert_eq!(metadata.rating, Rating::new(3).unwrap());
         assert!(metadata.tagged);
     }
 
@@ -443,7 +454,7 @@ mod tests {
 
     fn sidecar_rated(stars: u8) -> String {
         photorig_meta::packet_for(&PhotoMetadata {
-            rating: Rating(stars),
+            rating: Rating::new(stars).unwrap(),
             ..PhotoMetadata::default()
         })
     }
@@ -455,10 +466,10 @@ mod tests {
             "/photos/a.NEF",
             b"raw",
             None,
-            Rating(3),
+            Rating::new(3).unwrap(),
         );
 
-        assert_eq!(read_sidecar(&output).rating, Rating(3));
+        assert_eq!(read_sidecar(&output).rating, Rating::new(3).unwrap());
     }
 
     #[test]
@@ -468,13 +479,13 @@ mod tests {
             "/photos/a.NEF",
             b"raw",
             None,
-            Rating(0),
+            Rating::default(),
         );
 
         let MetadataOutput::Sidecar(packet) = &output else {
             panic!("a raw gets a sidecar");
         };
-        assert_eq!(read_sidecar(&output).rating, Rating(0));
+        assert_eq!(read_sidecar(&output).rating, Rating::default());
         assert!(!String::from_utf8_lossy(packet).contains("xmp:Rating"));
     }
 
@@ -488,10 +499,10 @@ mod tests {
                 "/photos/a.NEF",
                 b"raw",
                 Some(from_card.as_bytes()),
-                Rating(5),
+                Rating::new(5).unwrap(),
             );
 
-            assert_eq!(read_sidecar(&output).rating, Rating(2));
+            assert_eq!(read_sidecar(&output).rating, Rating::new(2).unwrap());
         }
     }
 
@@ -504,10 +515,23 @@ mod tests {
             "/photos/a.NEF",
             b"raw",
             Some(from_card.as_bytes()),
-            Rating(5),
+            Rating::new(5).unwrap(),
         );
 
-        assert_eq!(read_sidecar(&output).raw_rating, Some(-1));
+        assert_eq!(read_sidecar(&output).rating, Rating::REJECTED);
+    }
+
+    #[test]
+    fn a_photo_rejected_in_the_camera_stays_rejected_through_the_ingest_template() {
+        let output = written_for_camera_rating(
+            &unrated_template(),
+            "/photos/a.NEF",
+            b"raw",
+            None,
+            Rating::REJECTED,
+        );
+
+        assert_eq!(read_sidecar(&output).rating, Rating::REJECTED);
     }
 
     #[test]
@@ -517,10 +541,10 @@ mod tests {
             "/photos/a.NEF",
             b"raw",
             None,
-            Rating(2),
+            Rating::new(2).unwrap(),
         );
 
-        assert_eq!(read_sidecar(&output).rating, Rating(4));
+        assert_eq!(read_sidecar(&output).rating, Rating::new(4).unwrap());
     }
 
     #[test]
@@ -536,11 +560,11 @@ mod tests {
             "/photos/a.NEF",
             b"raw",
             Some(from_card.as_bytes()),
-            Rating(3),
+            Rating::new(3).unwrap(),
         );
 
         let metadata = read_sidecar(&output);
-        assert_eq!(metadata.rating, Rating(3));
+        assert_eq!(metadata.rating, Rating::new(3).unwrap());
         assert_eq!(metadata.label, Some(photorig_core::ColorLabel::Blue));
         assert!(metadata.tagged);
     }
@@ -552,7 +576,7 @@ mod tests {
             "/photos/a.NEF",
             b"raw",
             None,
-            Rating(3),
+            Rating::new(3).unwrap(),
         );
         let MetadataOutput::Sidecar(first_packet) = &first else {
             panic!("a raw gets a sidecar");
@@ -563,14 +587,14 @@ mod tests {
             "/photos/a.NEF",
             b"raw",
             None,
-            Rating(3),
+            Rating::new(3).unwrap(),
         );
         let again_over_its_own_sidecar = written_for_camera_rating(
             &photo_mechanic_template(false),
             "/photos/a.NEF",
             b"raw",
             Some(first_packet),
-            Rating(3),
+            Rating::new(3).unwrap(),
         );
 
         assert_eq!(first, again_from_scratch);
@@ -610,8 +634,8 @@ mod tests {
         let kept = written_with(&photo_mechanic_template(true), "/photos/a.jpg", &jpeg, None);
         let rewritten_again = written_with(&unrated_template(), "/photos/a.jpg", &jpeg, None);
 
-        assert_eq!(rating_inside(&kept), Rating(2));
-        assert_eq!(rating_inside(&rewritten_again), Rating(2));
+        assert_eq!(rating_inside(&kept), Rating::new(2).unwrap());
+        assert_eq!(rating_inside(&rewritten_again), Rating::new(2).unwrap());
     }
 
     fn written_without_a_template(
@@ -634,12 +658,13 @@ mod tests {
 
     #[test]
     fn without_a_template_the_camera_rating_still_gets_a_sidecar() {
-        let output = written_without_a_template("/photos/a.NEF", b"raw", None, Rating(3));
+        let output =
+            written_without_a_template("/photos/a.NEF", b"raw", None, Rating::new(3).unwrap());
 
-        assert_eq!(read_sidecar(&output).rating, Rating(3));
+        assert_eq!(read_sidecar(&output).rating, Rating::new(3).unwrap());
         assert_eq!(
             output,
-            written_without_a_template("/photos/a.NEF", b"raw", None, Rating(3))
+            written_without_a_template("/photos/a.NEF", b"raw", None, Rating::new(3).unwrap())
         );
     }
 
@@ -648,13 +673,14 @@ mod tests {
         let jpeg = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
         let from_card = sidecar_rated(2);
 
-        let unrated = written_without_a_template("/photos/a.NEF", b"raw", None, Rating(0));
-        let jpeg_output = written_without_a_template("/photos/a.jpg", &jpeg, None, Rating(3));
+        let unrated = written_without_a_template("/photos/a.NEF", b"raw", None, Rating::default());
+        let jpeg_output =
+            written_without_a_template("/photos/a.jpg", &jpeg, None, Rating::new(3).unwrap());
         let rated_on_the_card = written_without_a_template(
             "/photos/a.NEF",
             b"raw",
             Some(from_card.as_bytes()),
-            Rating(3),
+            Rating::new(3).unwrap(),
         );
 
         assert_eq!(unrated, MetadataOutput::Unchanged);

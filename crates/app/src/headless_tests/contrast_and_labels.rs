@@ -66,7 +66,7 @@ fn mark_a_photo_for_screen_readers(app: &mut Harness, index: usize) {
     app.runtime.update(|state, _| {
         state
             .photos
-            .stage_marks(index, Rating(4), Some(ColorLabel::Red), true);
+            .stage_marks(index, Rating::new(4).unwrap(), Some(ColorLabel::Red), true);
         state.uploads.set_mark(path, UploadMark::Sent);
     });
     app.settle();

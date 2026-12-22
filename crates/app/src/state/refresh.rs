@@ -492,7 +492,7 @@ mod tests {
 
         state.show_rescan(rescan_of_every_photo_read_before(3), &mut Tx::default());
 
-        assert_eq!(state.photos.records()[0].rating, Rating(3));
+        assert_eq!(state.photos.records()[0].rating, Rating::new(3).unwrap());
     }
 
     #[test]
