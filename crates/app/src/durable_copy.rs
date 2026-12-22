@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8,6 +8,7 @@ use photorig_transfer::numbered_file_name;
 
 const PART_SUFFIX: &str = ".part";
 const MOST_NAME_ATTEMPTS: u32 = 10_000;
+const MOST_COPIES_OF_A_CHANGING_FILE: u32 = 5;
 
 static NEXT_PART_NUMBER: AtomicU64 = AtomicU64::new(0);
 
@@ -39,9 +40,29 @@ pub(crate) fn copy_to_free_name(
     wanted_name: &str,
 ) -> Result<PathBuf, NamedCopyError> {
     publish_to_free_name(folder, wanted_name, |part| {
-        let mut source = File::open(from)?;
-        stage_part(part, |part_file| io::copy(&mut source, part_file).map(drop))
+        stage_part(part, |part_file| {
+            copy_a_file_that_holds_still(from, part_file).map(drop)
+        })
     })
+}
+
+// why: a DNG's metadata is written into it in place, and a copy taken meanwhile could mix the
+// file before and after
+pub(crate) fn copy_a_file_that_holds_still(from: &Path, to: &mut File) -> io::Result<fs::Metadata> {
+    for _ in 0..MOST_COPIES_OF_A_CHANGING_FILE {
+        let mut source = File::open(from)?;
+        let before = source.metadata()?;
+        to.rewind()?;
+        to.set_len(0)?;
+        io::copy(&mut source, to)?;
+        #[cfg(test)]
+        after_copying_the_contents();
+        let after = source.metadata()?;
+        if (before.len(), before.modified().ok()) == (after.len(), after.modified().ok()) {
+            return Ok(after);
+        }
+    }
+    Err(io::Error::other("it kept changing while it was copied"))
 }
 
 pub(crate) fn write_to_free_name(
@@ -204,10 +225,8 @@ fn no_free_name(folder: &Path, wanted_name: &str) -> NamedCopyError {
 }
 
 fn write_part_file(from: &Path, part: &Path) -> io::Result<()> {
-    let mut source = File::open(from)?;
-    let source_metadata = source.metadata()?;
     stage_part(part, |part_file| {
-        io::copy(&mut source, part_file)?;
+        let source_metadata = copy_a_file_that_holds_still(from, part_file)?;
         part_file.set_modified(source_metadata.modified()?)?;
         part_file.set_permissions(source_metadata.permissions())
     })
@@ -275,6 +294,20 @@ fn unique_part_path_beside(final_path: &Path) -> PathBuf {
     let mut part_name = file_name.to_os_string();
     part_name.push(format!(".{process_id}-{part_number}{PART_SUFFIX}"));
     final_path.with_file_name(part_name)
+}
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_COPYING_CONTENTS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+fn after_copying_the_contents() {
+    let action = AFTER_COPYING_CONTENTS.with(|slot| slot.borrow_mut().take());
+    if let Some(action) = action {
+        action();
+    }
 }
 
 #[cfg(test)]
@@ -610,5 +643,24 @@ mod tests {
             NamedCopyError::Unwritable { path, .. } if path == folder.path().join("a.jpg")
         ));
         assert!(names_in(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn takes_a_copy_again_when_the_file_changes_while_it_is_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("L1000093.DNG");
+        fs::write(&source, b"before").unwrap();
+        let written_meanwhile = source.clone();
+        AFTER_COPYING_CONTENTS.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                fs::write(written_meanwhile, b"after the save").unwrap();
+            }));
+        });
+        let target = folder.path().join("copy.DNG");
+        let mut copy = File::create(&target).unwrap();
+
+        copy_a_file_that_holds_still(&source, &mut copy).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"after the save");
     }
 }

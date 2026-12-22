@@ -35,6 +35,7 @@ enum SavedContent {
     TemplatedSidecar {
         template: SavedTemplate,
     },
+    SidecarOfDng,
     Rendered {
         spec: SavedRenderSpec,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +133,7 @@ fn save_content(content: &Content) -> SavedContent {
         Content::TemplatedSidecar(template) => SavedContent::TemplatedSidecar {
             template: save_template(template),
         },
+        Content::SidecarOfDng => SavedContent::SidecarOfDng,
         Content::Rendered { spec, template } => SavedContent::Rendered {
             spec: save_render_spec(spec),
             template: template.as_ref().map(save_template),
@@ -148,6 +150,7 @@ fn restore_content(saved: SavedContent, codes: &Arc<CodeReplacementSet>) -> Cont
         SavedContent::TemplatedSidecar { template } => {
             Content::TemplatedSidecar(restore_template(template, codes))
         }
+        SavedContent::SidecarOfDng => Content::SidecarOfDng,
         SavedContent::Rendered { spec, template } => Content::Rendered {
             spec: restore_render_spec(spec),
             template: template.map(|template| restore_template(template, codes)),

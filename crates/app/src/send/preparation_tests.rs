@@ -12,6 +12,7 @@ use super::metadata::TemplateUse;
 use super::plan::{Content, PlannedFile};
 use super::prepare::{discard_prepared_file, prepare_file};
 use super::render::RenderSpec;
+use crate::facts::tests::dng_stating_only_its_orientation;
 
 fn template_setting_the_creator(folder: &Path) -> TemplateUse {
     template_setting(folder, FieldMode::Replace)
@@ -298,5 +299,51 @@ fn a_jpeg_without_a_raw_keeps_sending_the_metadata_embedded_in_it() {
         creator_of(&prepared.local_path).as_deref(),
         Some("Embedded Creator")
     );
+    discard_prepared_file(&prepared);
+}
+
+#[test]
+fn the_template_goes_into_a_copy_of_a_dng_turned_as_its_sidecar_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let original = folder.path().join("a.DNG");
+    let dng = dng_stating_only_its_orientation(1);
+    std::fs::write(&original, &dng).unwrap();
+    std::fs::write(
+        folder.path().join("a.xmp"),
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:tiff="http://ns.adobe.com/tiff/1.0/"><tiff:Orientation>6</tiff:Orientation></x:xmpmeta>"#,
+    )
+    .unwrap();
+    let mut read_only = std::fs::metadata(&original).unwrap().permissions();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&original, read_only).unwrap();
+    let template = template_setting_the_creator(folder.path());
+
+    let prepared = prepare_file(&planned(
+        original.clone(),
+        Content::TemplatedCopy(template),
+        "a.DNG",
+    ))
+    .unwrap();
+
+    let sent = read_photo_metadata(&prepared.local_path).unwrap();
+    assert_eq!(sent.fields.creator.as_deref(), Some("Jane Doe"));
+    assert_eq!(sent.orientation, Some(Orientation::Rotate90));
+    assert_eq!(std::fs::read(&original).unwrap(), dng);
+    discard_prepared_file(&prepared);
+}
+
+#[test]
+fn the_sidecar_sent_along_with_a_heif_says_what_its_dng_holds() {
+    let folder = tempfile::tempdir().unwrap();
+    let dng = folder.path().join("a.DNG");
+    std::fs::write(&dng, dng_stating_only_its_orientation(1)).unwrap();
+    let mut captioned = PhotoMetadata::default();
+    captioned.fields.headline = Some("Final whistle".into());
+    write_photo_metadata(&dng, &captioned).unwrap();
+
+    let prepared = prepare_file(&planned(dng, Content::SidecarOfDng, "a.xmp")).unwrap();
+
+    let sent = read_photo_metadata(&prepared.local_path).unwrap();
+    assert_eq!(sent.fields.headline.as_deref(), Some("Final whistle"));
     discard_prepared_file(&prepared);
 }
