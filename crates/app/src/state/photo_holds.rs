@@ -13,6 +13,7 @@ pub(super) enum HoldingWork {
     FileOperation,
     Delete,
     CaptureTimeShift,
+    Discard,
 }
 
 impl HoldingWork {
@@ -21,6 +22,7 @@ impl HoldingWork {
             Self::FileOperation => "Wait for the copy, move or rename in progress to finish",
             Self::Delete => "Wait for the delete in progress to finish",
             Self::CaptureTimeShift => SHIFT_RUNNING_NOTICE,
+            Self::Discard => "Wait for the discard in progress to finish",
         }
     }
 }

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use photorig_core::ImageId;
 use rune::Tx;
 
-use super::{BatchJobHandle, BatchJobId, JobProgress, State};
+use super::{BatchJobHandle, BatchJobId, HoldingWork, JobProgress, State};
 use crate::library;
 use crate::metadata::{OpenWanted, OpeningSeveral};
 
@@ -41,6 +41,10 @@ impl State {
             return;
         }
         let unopened = self.unopened_among(&targets);
+        if self.would_lose_opens_to_a_discard(&unopened) {
+            self.refuse_while_photos_are_held();
+            return;
+        }
         let total = unopened.len();
         let waiting = self.photo_ids_of(&unopened);
         let Some(opening) = self.open_without_blocking_beyond_a_few(&unopened) else {
@@ -115,7 +119,14 @@ impl State {
         self.background_opens = BackgroundOpens::default();
     }
 
-    fn refuse_while_a_batch_waits_for_opens(&mut self) -> bool {
+    // Reading the discarded photos again drops the opens on their way, and a batch counting on
+    // them would wait for ever.
+    fn would_lose_opens_to_a_discard(&self, unopened: &[usize]) -> bool {
+        self.holds.work() == Some(HoldingWork::Discard)
+            && unopened.len() > MOST_OPENED_ON_THE_UI_THREAD
+    }
+
+    pub(super) fn refuse_while_a_batch_waits_for_opens(&mut self) -> bool {
         let refused = self.background_opens.batch.is_some();
         if refused {
             self.notices.show_notice(BATCH_RUNNING_NOTICE.into());

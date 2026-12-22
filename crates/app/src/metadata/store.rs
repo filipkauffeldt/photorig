@@ -79,6 +79,7 @@ pub(crate) trait MetadataStore {
         UnsavedChanges::default()
     }
     fn retry_unsaved(&mut self) {}
+    fn discard_unsaved(&mut self, _asked: Vec<(PathBuf, MetadataChange)>) {}
     fn hold(&mut self, _files: Vec<PathBuf>) {}
     fn release(&mut self, _moves: Vec<(PathBuf, PathBuf)>, _deleted: Vec<PathBuf>) {}
     fn wake_through(&mut self, _waker: Waker) {}
@@ -143,6 +144,7 @@ impl MetadataStore for MemoryStore {
 enum Work {
     Save(PathBuf, Box<MetadataChange>),
     RetryUnsaved,
+    DiscardUnsaved(Vec<(PathBuf, MetadataChange)>),
     Hold(Vec<PathBuf>),
     Release {
         moves: Vec<(PathBuf, PathBuf)>,
@@ -239,6 +241,10 @@ impl MetadataStore for SidecarStore {
         self.queue(Work::RetryUnsaved);
     }
 
+    fn discard_unsaved(&mut self, asked: Vec<(PathBuf, MetadataChange)>) {
+        self.queue(Work::DiscardUnsaved(asked));
+    }
+
     fn hold(&mut self, files: Vec<PathBuf>) {
         self.queue(Work::Hold(files));
     }
@@ -318,6 +324,7 @@ fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts) {
                 write_unless_held(file, MetadataChange::default(), unsaved);
             }
         }
+        Work::DiscardUnsaved(asked) => unsaved.discard(&asked),
         Work::Hold(files) => unsaved.hold(files),
         Work::Release { moves, deleted } => write_what_was_held_back(&moves, &deleted, unsaved),
     }

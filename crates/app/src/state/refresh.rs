@@ -47,6 +47,10 @@ impl MarksAfterReread {
 }
 
 impl RescannedPhoto {
+    pub(super) fn path(&self) -> PathBuf {
+        self.item.path()
+    }
+
     pub(super) fn was_read_again(&self) -> bool {
         self.reread.is_some()
     }

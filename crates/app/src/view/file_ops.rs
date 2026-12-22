@@ -19,6 +19,7 @@ pub(super) fn delete_dialog(state: &State) -> El {
         confirm_label: "Delete",
         confirm_key: "confirm-delete",
         confirm: |state, transaction| state.confirm_delete(transaction),
+        cancel_is_default: false,
     })
 }
 
@@ -31,6 +32,7 @@ pub(super) struct Confirmation {
     pub(super) confirm_label: &'static str,
     pub(super) confirm_key: &'static str,
     pub(super) confirm: fn(&mut State, &mut Tx),
+    pub(super) cancel_is_default: bool,
 }
 
 pub(super) fn confirmation_sheet(confirmation: Confirmation) -> El {
@@ -53,8 +55,12 @@ pub(super) fn confirmation_sheet(confirmation: Confirmation) -> El {
 }
 
 fn confirmation_footer(confirmation: &Confirmation) -> El {
+    let (cancel_variant, confirm_variant) = match confirmation.cancel_is_default {
+        true => (ButtonVariant::Contrast, ButtonVariant::Neutral),
+        false => (ButtonVariant::Neutral, ButtonVariant::Contrast),
+    };
     let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Neutral)
+        .variant(cancel_variant)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.close_overlay();
@@ -63,7 +69,7 @@ fn confirmation_footer(confirmation: &Confirmation) -> El {
         .key(confirmation.cancel_key);
     let run_confirmation = confirmation.confirm;
     let confirm = Button::new(confirmation.confirm_label)
-        .variant(ButtonVariant::Contrast)
+        .variant(confirm_variant)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             run_confirmation(state, transaction);

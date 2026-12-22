@@ -17,5 +17,6 @@ pub(super) fn close_all_dialog(state: &State) -> El {
         confirm_label: "Close all",
         confirm_key: "confirm-close-all",
         confirm: |state, transaction| state.close_all_folders(transaction),
+        cancel_is_default: false,
     })
 }

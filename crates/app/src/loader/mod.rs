@@ -7,7 +7,7 @@ mod thumbnails;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use photorig_core::Orientation;
@@ -216,6 +216,14 @@ impl Loader {
 
     pub(crate) fn video_length(&self, index: usize) -> Option<Duration> {
         lock(&self.shared.video_lengths).get(&index).copied()
+    }
+
+    pub(crate) fn items(&self) -> Arc<[Item]> {
+        let items = self.shared.items.read();
+        items
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_slice()
+            .into()
     }
 
     pub(crate) fn replace(&self, index: usize, replacement: Item) {

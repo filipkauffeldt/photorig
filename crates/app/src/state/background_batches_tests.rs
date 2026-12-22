@@ -9,7 +9,7 @@ use rune::{Mods, Tx};
 
 use super::marking::{AutoAdvance, Mark};
 use super::reading_without_blocking_tests::state_over;
-use super::{JobProgress, State};
+use super::{JobProgress, Overlay, State};
 use crate::shooting_info::tests::jpeg_with_exposure;
 
 const PHOTO_COUNT: usize = 12;
@@ -528,4 +528,56 @@ fn switching_folders_drops_the_waiting_replacement() {
     assert!(state.batch_jobs.is_idle());
     assert!(state.metadata.next_to_undo().is_none());
     assert!(!every_photo_says(&state, "Shot "));
+}
+
+fn state_with_an_unsaved_rating(folder: &Path) -> State {
+    let mut state = state_over(folder, false);
+    state.metadata.hold_background_opens();
+    state.open_fields_of(0);
+    std::fs::write(jpeg_number(folder, 0), b"no jpeg any more").unwrap();
+    state.select_several(vec![0]);
+    rate_the_selection(&mut state, 3);
+    state.metadata.wait_for_saves();
+    assert!(!state.metadata.unsaved().is_empty());
+    state
+}
+
+#[test]
+fn nothing_is_asked_about_discarding_while_a_batch_waits_for_opens() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_an_unsaved_rating(folder.path());
+    state.select_several((0..PHOTO_COUNT).collect());
+    rate_the_selection(&mut state, 4);
+
+    state.ask_to_discard_unsaved_metadata();
+
+    assert!(matches!(state.overlay, Overlay::None));
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+}
+
+#[test]
+fn no_batch_starts_waiting_for_opens_while_the_discarded_photos_are_read() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_an_unsaved_rating(folder.path());
+    state.away_check.hold_the_worker();
+    state.ask_to_discard_unsaved_metadata();
+    state.discard_unsaved_metadata();
+    state.select_several((0..PHOTO_COUNT).collect());
+
+    rate_the_selection(&mut state, 4);
+
+    let waiting = state.batch_jobs.active();
+    assert_eq!(
+        waiting.filter(|job| job.label == "Marking photos").count(),
+        0
+    );
+    state.away_check.release_the_worker();
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while !state.batch_jobs.is_idle() && Instant::now() < give_up {
+        state.apply_changes_found_while_away(&mut Tx::default());
+        state.apply_batch_job_events();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(state.batch_jobs.is_idle());
 }

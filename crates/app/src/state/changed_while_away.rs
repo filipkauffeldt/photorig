@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -7,7 +8,7 @@ use rune::{Tx, Waker};
 use super::folder_list::KnownReadings;
 use super::refresh::MarksAfterReread;
 use super::refresh::{RescannedPhoto, inspect};
-use super::{Photos, State};
+use super::{BatchJobHandle, Photos, State};
 use crate::error::AppError;
 use crate::inbox::Inbox;
 use crate::library::Item;
@@ -16,26 +17,32 @@ use crate::work_gate::WorkGate;
 
 struct PhotoToCheck {
     index: usize,
-    known_size: u64,
+    known_size: Option<u64>,
     marks_shown: Marks,
 }
 
-struct ChangedPhoto {
-    index: usize,
-    marks_shown_when_checked: Marks,
-    rescanned: RescannedPhoto,
+pub(super) struct ChangedPhoto {
+    pub(super) index: usize,
+    pub(super) marks_shown_when_checked: Marks,
+    pub(super) rescanned: RescannedPhoto,
 }
 
 struct PhotosToCheck {
     items: Arc<[Item]>,
     photos: Vec<PhotoToCheck>,
     read_at: SystemTime,
-    checked_since: SystemTime,
+}
+
+enum ReadFor {
+    ReturnToFolder {
+        check: u64,
+        checked_since: SystemTime,
+    },
+    Discard(BatchJobHandle),
 }
 
 struct ChangesFound {
-    check: u64,
-    checked_since: SystemTime,
+    read_for: ReadFor,
     changed: Vec<ChangedPhoto>,
 }
 
@@ -67,6 +74,11 @@ impl AwayCheck {
         self.gate.release();
     }
 
+    #[cfg(test)]
+    pub(crate) fn release_the_worker_into_a_panic(&self) {
+        self.gate.release_into_a_panic();
+    }
+
     fn is_latest(&self, check: u64) -> bool {
         self.latest.load(Ordering::Relaxed) == check
     }
@@ -74,6 +86,7 @@ impl AwayCheck {
     fn start(
         &mut self,
         photos: PhotosToCheck,
+        checked_since: SystemTime,
         saves_flushed: SaveFence,
         unsaved: UnsavedChanges,
     ) -> std::io::Result<()> {
@@ -88,13 +101,45 @@ impl AwayCheck {
                 gate.wait_while_held();
                 let is_superseded = || latest.load(Ordering::Relaxed) != check;
                 let found = photorig_meta::listing_each_folder_once(|| {
-                    find_changes(photos, &unsaved, check, is_superseded)
+                    find_changes(photos, &unsaved, is_superseded)
                 });
-                if let Some(found) = found {
-                    post.send(found);
+                if let Some(changed) = found {
+                    let read_for = ReadFor::ReturnToFolder {
+                        check,
+                        checked_since,
+                    };
+                    post.send(ChangesFound { read_for, changed });
                 }
             })?;
         self.is_unanswered = true;
+        Ok(())
+    }
+
+    fn start_after_discard(
+        &self,
+        photos: PhotosToCheck,
+        saves_flushed: SaveFence,
+        unsaved: UnsavedChanges,
+        job: BatchJobHandle,
+    ) -> std::io::Result<()> {
+        let post = self.inbox.post();
+        let gate = self.gate.clone();
+        std::thread::Builder::new()
+            .name("discard-reread".into())
+            .spawn(move || {
+                saves_flushed.wait();
+                // Whatever happens, the answer releases the photos.
+                let changed = catch_unwind(AssertUnwindSafe(|| {
+                    gate.wait_while_held();
+                    photorig_meta::listing_each_folder_once(|| {
+                        find_changes(photos, &unsaved, || false)
+                    })
+                }));
+                post.send(ChangesFound {
+                    read_for: ReadFor::Discard(job),
+                    changed: changed.ok().flatten().unwrap_or_default(),
+                });
+            })?;
         Ok(())
     }
 }
@@ -120,10 +165,10 @@ impl State {
             items: items.clone(),
             photos: photos_to_check(&self.photos, &known),
             read_at: known.read_at,
-            checked_since,
         };
         let unsaved = self.metadata.unsaved();
-        if let Err(source) = self.away_check.start(photos, saves_flushed, unsaved) {
+        let started = (self.away_check).start(photos, checked_since, saves_flushed, unsaved);
+        if let Err(source) = started {
             self.notices.report_problem(
                 "Cannot check folder for changes",
                 &AppError::SpawnWorkerThread { source },
@@ -131,25 +176,73 @@ impl State {
         }
     }
 
+    pub(super) fn read_again_after_discard(
+        &self,
+        indices: &[usize],
+        saves_flushed: SaveFence,
+        job: BatchJobHandle,
+    ) -> std::io::Result<()> {
+        let photos = PhotosToCheck {
+            items: self.loader.items(),
+            photos: (indices.iter())
+                .filter_map(|&index| {
+                    Some(PhotoToCheck {
+                        index,
+                        known_size: None,
+                        marks_shown: self.photos.marks_shown_of(index)?,
+                    })
+                })
+                .collect(),
+            read_at: self.folder.read_at,
+        };
+        let unsaved = self.metadata.unsaved();
+        (self.away_check).start_after_discard(photos, saves_flushed, unsaved, job)
+    }
+
     pub(crate) fn apply_changes_found_while_away(&mut self, transaction: &mut Tx) -> bool {
         let mut view_changed = false;
         for found in self.away_check.inbox.take() {
-            if self.away_check.is_latest(found.check) {
-                self.away_check.is_unanswered = false;
-                self.show_changes_found_while_away(found, transaction);
-                view_changed = true;
+            match found.read_for {
+                ReadFor::ReturnToFolder {
+                    check,
+                    checked_since,
+                } => {
+                    if self.away_check.is_latest(check) {
+                        self.away_check.is_unanswered = false;
+                        self.show_changes_found_while_away(
+                            found.changed,
+                            checked_since,
+                            transaction,
+                        );
+                        view_changed = true;
+                    }
+                }
+                ReadFor::Discard(job) => {
+                    self.show_photos_read_after_discard(found.changed, transaction);
+                    job.finish();
+                    self.resume_what_waited_for_the_photos(transaction);
+                    view_changed = true;
+                }
             }
         }
         view_changed
     }
 
-    fn show_changes_found_while_away(&mut self, found: ChangesFound, transaction: &mut Tx) {
-        self.folder.read_at = found.checked_since;
-        if found.changed.is_empty() {
-            return;
+    fn show_changes_found_while_away(
+        &mut self,
+        changed: Vec<ChangedPhoto>,
+        checked_since: SystemTime,
+        transaction: &mut Tx,
+    ) {
+        self.folder.read_at = checked_since;
+        if !changed.is_empty() {
+            self.show_changed_photos(changed, transaction);
         }
+    }
+
+    pub(super) fn show_changed_photos(&mut self, changed: Vec<ChangedPhoto>, transaction: &mut Tx) {
         let place = self.place_to_keep_while_refreshing();
-        for changed in found.changed {
+        for changed in changed {
             let marks = MarksAfterReread::keeping_edits(
                 self.photos.marks_shown_of(changed.index),
                 changed.marks_shown_when_checked,
@@ -167,9 +260,8 @@ impl State {
 fn find_changes(
     photos: PhotosToCheck,
     unsaved: &UnsavedChanges,
-    check: u64,
     is_superseded: impl Fn() -> bool,
-) -> Option<ChangesFound> {
+) -> Option<Vec<ChangedPhoto>> {
     let mut changed = Vec::new();
     for photo in photos.photos {
         if is_superseded() {
@@ -178,12 +270,7 @@ fn find_changes(
         let Some(item) = photos.items.get(photo.index) else {
             continue;
         };
-        let rescanned = inspect(
-            item.clone(),
-            Some(photo.known_size),
-            photos.read_at,
-            unsaved,
-        );
+        let rescanned = inspect(item.clone(), photo.known_size, photos.read_at, unsaved);
         if rescanned.was_read_again() {
             changed.push(ChangedPhoto {
                 index: photo.index,
@@ -192,11 +279,7 @@ fn find_changes(
             });
         }
     }
-    Some(ChangesFound {
-        check,
-        checked_since: photos.checked_since,
-        changed,
-    })
+    Some(changed)
 }
 
 fn photos_to_check(photos: &Photos, known: &KnownReadings) -> Vec<PhotoToCheck> {
@@ -204,7 +287,7 @@ fn photos_to_check(photos: &Photos, known: &KnownReadings) -> Vec<PhotoToCheck> 
         .filter_map(|(index, reading)| {
             Some(PhotoToCheck {
                 index,
-                known_size: reading.file_size,
+                known_size: Some(reading.file_size),
                 marks_shown: photos.marks_shown_of(index)?,
             })
         })
@@ -218,21 +301,17 @@ mod tests {
     use super::*;
     use crate::state::tests::five_column_state;
 
-    fn changes_found_for_the_first_photo_read_before(marks_shown: Marks) -> ChangesFound {
-        ChangesFound {
-            check: 1,
-            checked_since: SystemTime::UNIX_EPOCH,
-            changed: vec![ChangedPhoto {
-                index: 0,
-                marks_shown_when_checked: marks_shown,
-                rescanned: inspect(
-                    Item::Synthetic(0),
-                    None,
-                    SystemTime::UNIX_EPOCH,
-                    &UnsavedChanges::default(),
-                ),
-            }],
-        }
+    fn changes_found_for_the_first_photo_read_before(marks_shown: Marks) -> Vec<ChangedPhoto> {
+        vec![ChangedPhoto {
+            index: 0,
+            marks_shown_when_checked: marks_shown,
+            rescanned: inspect(
+                Item::Synthetic(0),
+                None,
+                SystemTime::UNIX_EPOCH,
+                &UnsavedChanges::default(),
+            ),
+        }]
     }
 
     #[test]
@@ -245,6 +324,7 @@ mod tests {
 
         state.show_changes_found_while_away(
             changes_found_for_the_first_photo_read_before(marks_when_checked),
+            SystemTime::UNIX_EPOCH,
             &mut Tx::default(),
         );
 

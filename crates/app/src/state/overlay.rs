@@ -11,7 +11,7 @@ use super::find_replace::FindReplace;
 use super::resize_choice::ResizeChoice;
 use super::send_options_draft::SendOptionsDraft;
 use super::settings_keys::SettingsKeys;
-use super::{SavedFilterEditor, State, SwitcherCard};
+use super::{DiscardQuestion, SavedFilterEditor, State, SwitcherCard};
 use crate::chords::chord_from_event;
 use crate::problem::Problem;
 use crate::send::SendOptions;
@@ -29,6 +29,7 @@ pub(crate) enum Overlay {
     QuitConfirmation,
     ConfirmDelete,
     ConfirmCloseAll,
+    ConfirmDiscard(DiscardQuestion),
     Rename(Box<RenameWindow>),
     ShiftTime(Box<ShiftWindow>),
     FindReplace(Box<FindReplace>),
@@ -618,7 +619,10 @@ impl State {
     }
 
     pub(crate) fn close_overlay(&mut self) {
-        if matches!(self.overlay, Overlay::ReleaseNotes) {
+        if matches!(
+            self.overlay,
+            Overlay::ReleaseNotes | Overlay::ConfirmDiscard(_)
+        ) {
             self.close_the_top_dialog();
             return;
         }

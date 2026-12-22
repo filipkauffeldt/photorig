@@ -29,6 +29,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
         Overlay::TemplateEditor(_) => dispatch_to_template_editor(state, event, transaction),
         Overlay::ConfirmDelete => dispatch_to_delete_confirmation(state, event, transaction),
         Overlay::ConfirmCloseAll => dispatch_to_close_all_confirmation(state, event, transaction),
+        Overlay::ConfirmDiscard(_) => dispatch_to_discard_confirmation(state, event),
         Overlay::Rename(_) => dispatch_to_rename(state, event, transaction),
         Overlay::ShiftTime(_) => dispatch_to_shift_time(state, event, transaction),
         Overlay::FindReplace(_) => dispatch_to_find_replace(state, event, transaction),
@@ -252,6 +253,15 @@ fn dispatch_to_close_all_confirmation(
         _ => return false,
     }
     true
+}
+
+fn dispatch_to_discard_confirmation(state: &mut State, event: &KeyEvent) -> bool {
+    let cancels =
+        event.key == Key::Escape || (event.key == Key::Enter && event.mods == Mods::default());
+    if cancels {
+        state.close_overlay();
+    }
+    cancels
 }
 
 fn dispatch_to_rename(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {

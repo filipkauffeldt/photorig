@@ -156,6 +156,27 @@ impl UnsavedChanges {
         }
     }
 
+    pub(crate) fn failed_changes(&self) -> Vec<(PathBuf, MetadataChange)> {
+        (self.lock().failures.iter())
+            .map(|(file, failed)| (file.clone(), failed.change.clone()))
+            .collect()
+    }
+
+    // Only what had failed when it was asked about goes: what a later edit added stays unsaved.
+    pub(super) fn discard(&self, asked: &[(PathBuf, MetadataChange)]) {
+        let mut unsaved = self.lock();
+        for (file, discarded) in asked {
+            let Some(failed) = unsaved.failures.get_mut(file) else {
+                continue;
+            };
+            failed.change = made_later(std::mem::take(&mut failed.change), discarded);
+            if failed.change.is_empty() {
+                unsaved.failures.remove(file);
+            }
+            unsaved.revision += 1;
+        }
+    }
+
     pub(super) fn files(&self) -> Vec<PathBuf> {
         self.lock().failures.keys().cloned().collect()
     }
@@ -165,17 +186,7 @@ impl UnsavedChanges {
     }
 
     pub(crate) fn one_file_per_photo(&self) -> Vec<PathBuf> {
-        let files = self.files();
-        let other_than_jpeg: HashSet<(Option<&Path>, String)> = files
-            .iter()
-            .filter(|file| !is_jpeg(file))
-            .map(|file| folder_and_stem(file))
-            .collect();
-        files
-            .iter()
-            .filter(|file| !is_jpeg(file) || !other_than_jpeg.contains(&folder_and_stem(file)))
-            .cloned()
-            .collect()
+        one_file_per_photo(&self.files())
     }
 
     fn file_of_photo(&self, photo: &Path) -> Option<PathBuf> {
@@ -237,6 +248,32 @@ impl SaveCheck {
             None => Ok(()),
         }
     }
+}
+
+pub(crate) fn one_file_per_photo(files: &[PathBuf]) -> Vec<PathBuf> {
+    let other_than_jpeg: HashSet<(Option<&Path>, String)> = files
+        .iter()
+        .filter(|file| !is_jpeg(file))
+        .map(|file| folder_and_stem(file))
+        .collect();
+    files
+        .iter()
+        .filter(|file| !is_jpeg(file) || !other_than_jpeg.contains(&folder_and_stem(file)))
+        .cloned()
+        .collect()
+}
+
+fn made_later(failed: MetadataChange, discarded: &MetadataChange) -> MetadataChange {
+    let values_of = |change: &MetadataChange| {
+        let mut values = PhotoMetadata::default();
+        change.apply_to(&mut values);
+        values
+    };
+    let changed_since = MetadataChange::between(&values_of(discarded), &values_of(&failed));
+    discarded
+        .parts()
+        .filter(|&part| !changed_since.changes(part))
+        .fold(failed, MetadataChange::without)
 }
 
 fn is_of_the_photo(file: &Path, photo: &Path) -> bool {

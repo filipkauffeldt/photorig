@@ -27,6 +27,8 @@ The **Caption** group (Caption, Keywords, Headline, and Object name) stays open.
 
 If an edit cannot be written, for example because a drive is full or unplugged, PhotoRig keeps it and shows that it is not saved. **Retry** writes it again, and so does the next edit of the same photo. Copying, sending and exporting try to write it first. If it still is not saved, the copy or send fails that photo and the export stops there. Quitting with unsaved edits asks first.
 
+If a file can never be written, for example on a read-only card, **Discard** gives up its unsaved edits after asking. PhotoRig then shows what the file holds, and those photos drop out of the metadata undo history.
+
 ## Captioning a sequence
 
 You can caption a run of photos without touching the mouse:

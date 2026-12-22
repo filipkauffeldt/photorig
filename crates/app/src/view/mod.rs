@@ -142,6 +142,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::QuitConfirmation => quit::quit_dialog(state),
         Overlay::ConfirmDelete => file_ops::delete_dialog(state),
         Overlay::ConfirmCloseAll => close_all::close_all_dialog(state),
+        Overlay::ConfirmDiscard(question) => unsaved_notice::discard_dialog(question),
         Overlay::Rename(window) => file_ops::rename_dialog(state, window),
         Overlay::ShiftTime(window) => file_ops::shift_time_dialog(state, window),
         Overlay::CodeViewer(viewer) => code_viewer::code_viewer_dialog(state, viewer),
