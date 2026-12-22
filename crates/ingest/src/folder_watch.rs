@@ -54,12 +54,12 @@ pub struct FileBatch {
 impl FileBatch {
     /// Takes in the files of a later batch, which replace what this one holds under their names.
     pub fn absorb(&mut self, later: FileBatch) {
-        let mut by_path: BTreeMap<PathBuf, SourceFile> = std::mem::take(&mut self.files)
+        let by_path: BTreeMap<PathBuf, SourceFile> = std::mem::take(&mut self.files)
             .into_iter()
             .chain(later.files)
             .map(|file| (file.relative_path.clone(), file))
             .collect();
-        self.files = std::mem::take(&mut by_path).into_values().collect();
+        self.files = by_path.into_values().collect();
     }
 
     pub fn file_names(&self) -> impl Iterator<Item = String> + '_ {
