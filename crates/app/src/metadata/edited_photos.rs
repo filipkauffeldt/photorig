@@ -3,16 +3,16 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
-use photorig_meta::{MetaError, PhotoMetadata};
+use photorig_meta::{MetaError, MetadataChange, MetadataPart, PhotoMetadata};
 use rune::Waker;
 
 use super::background_open::{
     OpenRead, OpenRequest, OpenWanted, OpeningSeveral, open_each_in_background, open_worker,
 };
 use super::background_read::{BackgroundRead, FieldsRead, read_fields_in_background};
-use super::field::{changed_fields, search_text_of};
+use super::field::search_text_of;
 use super::history::{
-    History, NextStep, OutsideStep, PhotoChange, SideChange, Step, StepId, replace_where_unchanged,
+    Direction, FileChange, History, NextStep, OutsideStep, PhotoChange, Step, StepId,
 };
 use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave};
 use crate::inbox::Inbox;
@@ -42,24 +42,38 @@ pub(crate) struct Marks {
     pub(crate) orientation: Option<Orientation>,
 }
 
-pub(super) struct Companion {
-    pub(super) path: PathBuf,
-    pub(super) orientation: Option<Orientation>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarkEdit {
+    Rating(Rating),
+    Label(Option<ColorLabel>),
+    Tagged(bool),
+    Orientation(Option<Orientation>),
 }
 
-impl Companion {
-    fn mirror_of(&self, metadata: &PhotoMetadata) -> PhotoMetadata {
-        PhotoMetadata {
-            orientation: self.orientation,
-            ..metadata.clone()
+impl MarkEdit {
+    // A rating or label that is shown as none may hold a value we cannot model; setting none
+    // again keeps it.
+    fn apply_to(self, metadata: &mut PhotoMetadata) {
+        match self {
+            MarkEdit::Rating(rating) if rating != metadata.rating => metadata.set_rating(rating),
+            MarkEdit::Label(label) if label != metadata.label => metadata.set_label(label),
+            MarkEdit::Rating(_) | MarkEdit::Label(_) => {}
+            MarkEdit::Tagged(tagged) => metadata.tagged = tagged,
+            MarkEdit::Orientation(orientation) => metadata.orientation = orientation,
         }
     }
+}
+
+pub(super) struct Companion {
+    pub(super) path: PathBuf,
+    pub(super) metadata: PhotoMetadata,
 }
 
 struct OpenPhoto {
     path: PathBuf,
     companion: Option<Companion>,
     metadata: PhotoMetadata,
+    fields_before_typing: Option<MetadataFields>,
     search_text: OnceLock<String>,
 }
 
@@ -73,14 +87,28 @@ impl OpenPhoto {
         self.search_text = OnceLock::new();
         &mut self.metadata.fields
     }
+
+    fn apply(&mut self, change: &MetadataChange) -> FileChange {
+        if let Some(before_typing) = &mut self.fields_before_typing {
+            let mut held = PhotoMetadata {
+                fields: std::mem::take(before_typing),
+                ..PhotoMetadata::default()
+            };
+            change.apply_to(&mut held);
+            *before_typing = held.fields;
+        }
+        self.search_text = OnceLock::new();
+        FileChange::applying(change, &mut self.metadata)
+    }
 }
 
-struct ForgottenPhoto {
+#[derive(Clone)]
+struct PhotoPaths {
     path: PathBuf,
     companion: Option<PathBuf>,
 }
 
-impl ForgottenPhoto {
+impl PhotoPaths {
     fn of(open: OpenPhoto) -> Self {
         Self {
             path: open.path,
@@ -97,7 +125,8 @@ struct ScannedText {
 pub(crate) struct EditedPhotos {
     store: Box<dyn MetadataStore>,
     open: HashMap<ImageId, OpenPhoto>,
-    forgotten: HashMap<ImageId, ForgottenPhoto>,
+    forgotten: HashMap<ImageId, PhotoPaths>,
+    renamed: HashMap<ImageId, PhotoPaths>,
     scanned: HashMap<ImageId, ScannedText>,
     reading_in_background: HashSet<ImageId>,
     background_read: Option<BackgroundRead>,
@@ -132,6 +161,7 @@ impl EditedPhotos {
             store,
             open: HashMap::new(),
             forgotten: HashMap::new(),
+            renamed: HashMap::new(),
             scanned: HashMap::new(),
             reading_in_background: HashSet::new(),
             background_read: None,
@@ -232,6 +262,13 @@ impl EditedPhotos {
             if self.open.contains_key(&read.photo) {
                 continue;
             }
+            if let Some(now) = self.renamed_since(read.photo, &read.path) {
+                match self.open(read.photo, &now.path, now.companion.as_deref()) {
+                    Ok(()) => opened.push(read.photo),
+                    Err(error) => failures.push(error),
+                }
+                continue;
+            }
             match read.metadata {
                 Ok(metadata) => {
                     self.adopt(read.photo, read.path, read.companion, metadata);
@@ -250,6 +287,33 @@ impl EditedPhotos {
         }
     }
 
+    fn renamed_since(&self, photo: ImageId, path_read: &Path) -> Option<PhotoPaths> {
+        self.renamed
+            .get(&photo)
+            .filter(|now| now.path != path_read)
+            .cloned()
+    }
+
+    pub(crate) fn follow_rename(&mut self, photo: ImageId, path: &Path, companion: Option<&Path>) {
+        let renamed = PhotoPaths {
+            path: path.to_owned(),
+            companion: companion.map(Path::to_owned),
+        };
+        if let Some(open) = self.open.get_mut(&photo) {
+            open.path.clone_from(&renamed.path);
+            if let (Some(held), Some(now)) = (&mut open.companion, &renamed.companion) {
+                held.path.clone_from(now);
+            }
+        }
+        if let Some(forgotten) = self.forgotten.get_mut(&photo) {
+            forgotten.path.clone_from(&renamed.path);
+            if forgotten.companion.is_some() {
+                forgotten.companion.clone_from(&renamed.companion);
+            }
+        }
+        self.renamed.insert(photo, renamed);
+    }
+
     fn adopt(
         &mut self,
         photo: ImageId,
@@ -265,6 +329,7 @@ impl EditedPhotos {
                 path,
                 companion,
                 metadata,
+                fields_before_typing: None,
                 search_text: OnceLock::new(),
             },
         );
@@ -272,7 +337,7 @@ impl EditedPhotos {
 
     pub(crate) fn forget_what_was_read_of(&mut self, photo: ImageId) {
         if let Some(open) = self.open.remove(&photo) {
-            self.forgotten.insert(photo, ForgottenPhoto::of(open));
+            self.forgotten.insert(photo, PhotoPaths::of(open));
         }
         self.open_generation += 1;
         self.fields_version += 1;
@@ -389,59 +454,66 @@ impl EditedPhotos {
         })
     }
 
-    pub(crate) fn save_marks(&mut self, marked: Vec<(ImageId, Marks)>) -> Option<StepId> {
+    pub(crate) fn save_marks(&mut self, marked: Vec<(ImageId, MarkEdit)>) -> Option<StepId> {
         let changes: Vec<PhotoChange> = marked
             .into_iter()
-            .filter_map(|(photo, marks)| self.apply_marks(photo, marks))
+            .filter_map(|(photo, mark)| {
+                self.edit_and_save(photo, |metadata| mark.apply_to(metadata))
+            })
             .collect();
-        if changes.is_empty() {
-            return None;
-        }
-        for change in &changes {
-            self.save(change.photo);
-        }
-        Some(self.history.record(changes))
+        (!changes.is_empty()).then(|| self.history.record(changes))
     }
 
-    pub(crate) fn adopt_date_created(&mut self, photo: ImageId, date_created: Option<String>) {
-        if let Some(fields) = self.unsaved_fields_mut(photo) {
-            fields.date_created = date_created;
+    pub(crate) fn adopt_date_created(
+        &mut self,
+        photo: ImageId,
+        of_primary: Option<String>,
+        of_companion: Option<Option<String>>,
+    ) {
+        let Some(open) = self.open.get_mut(&photo) else {
+            return;
+        };
+        self.fields_version += 1;
+        if let Some(before_typing) = &mut open.fields_before_typing {
+            before_typing.date_created.clone_from(&of_primary);
+        }
+        open.fields_mut().date_created = of_primary;
+        if let (Some(companion), Some(date_created)) = (&mut open.companion, of_companion) {
+            companion.metadata.fields.date_created = date_created;
         }
     }
 
     pub(crate) fn unsaved_fields_mut(&mut self, photo: ImageId) -> Option<&mut MetadataFields> {
         let open = self.open.get_mut(&photo)?;
         self.fields_version += 1;
+        open.fields_before_typing
+            .get_or_insert_with(|| open.metadata.fields.clone());
         Some(open.fields_mut())
     }
 
-    pub(crate) fn commit_edits_since(&mut self, photo: ImageId, before: MetadataFields) -> bool {
-        let Some(after) = self.fields(photo).filter(|after| **after != before) else {
+    pub(crate) fn commit_unsaved_fields(&mut self, photo: ImageId) -> bool {
+        let Some(open) = self.open.get_mut(&photo) else {
             return false;
         };
-        let after = after.clone();
-        self.history
-            .record(vec![PhotoChange::of_fields(photo, before, after)]);
-        self.save(photo);
+        let Some(before_typing) = open.fields_before_typing.take() else {
+            return false;
+        };
+        let typed = std::mem::replace(open.fields_mut(), before_typing);
+        let Some(change) = self.edit_and_save(photo, |metadata| metadata.fields = typed) else {
+            return false;
+        };
+        self.history.record(vec![change]);
         true
     }
 
     pub(crate) fn write(&mut self, writes: Vec<(ImageId, MetadataFields)>) -> Option<Written> {
-        let changes = self.apply_writes(writes);
-        if changes.is_empty() {
-            return None;
-        }
-        let photos: Vec<ImageId> = changes.iter().map(|change| change.photo).collect();
-        let field_count = count_changed_fields(&changes);
-        let step = self.history.record(changes);
-        for &photo in &photos {
-            self.save(photo);
-        }
-        Some(Written {
-            step,
-            field_count,
-            photo_count: photos.len(),
-        })
+        let changes: Vec<PhotoChange> = writes
+            .into_iter()
+            .filter_map(|(photo, fields)| {
+                self.edit_and_save(photo, |metadata| metadata.fields = fields)
+            })
+            .collect();
+        self.record_written(changes)
     }
 
     pub(crate) fn contact_info(&self, photo: ImageId) -> Option<Option<String>> {
@@ -452,25 +524,29 @@ impl EditedPhotos {
     pub(crate) fn write_templated(&mut self, writes: Vec<TemplatedWrite>) -> Option<Written> {
         let changes: Vec<PhotoChange> = writes
             .into_iter()
-            .filter_map(|write| self.apply_templated(write))
+            .filter_map(|write| {
+                self.edit_and_save(write.photo, |metadata| {
+                    metadata.fields = write.fields;
+                    MarkEdit::Rating(write.marks.rating).apply_to(metadata);
+                    MarkEdit::Label(write.marks.label).apply_to(metadata);
+                    metadata.tagged = write.marks.tagged;
+                    metadata.creator_contact_info = write.contact_info;
+                })
+            })
             .collect();
+        self.record_written(changes)
+    }
+
+    fn record_written(&mut self, changes: Vec<PhotoChange>) -> Option<Written> {
         if changes.is_empty() {
             return None;
         }
-        let photos: Vec<ImageId> = changes.iter().map(|change| change.photo).collect();
-        let side_values: usize = changes
-            .iter()
-            .map(|change| change.side.changed_values())
-            .sum();
-        let field_count = count_changed_fields(&changes) + side_values;
-        let step = self.history.record(changes);
-        for &photo in &photos {
-            self.save(photo);
-        }
+        let field_count = count_changed_fields(&changes);
+        let photo_count = changes.len();
         Some(Written {
-            step,
+            step: self.history.record(changes),
             field_count,
-            photo_count: photos.len(),
+            photo_count,
         })
     }
 
@@ -552,158 +628,70 @@ impl EditedPhotos {
     fn replay(&mut self, step: &Step, direction: Direction) {
         for change in &step.changes {
             self.reopen_if_forgotten(change.photo);
-            self.restore_side(change, direction);
-            if let Some((before, after)) = &change.fields {
-                let (expected, replacement) = direction.pick(after, before);
-                if let Some(current) = self.unsaved_fields_mut(change.photo) {
-                    replace_where_unchanged(current, expected, replacement);
-                }
+            let Some(open) = self.open.get_mut(&change.photo) else {
+                continue;
+            };
+            let primary = change.primary.replay(direction, &open.metadata);
+            self.fields_version += u64::from(primary.changes_fields());
+            open.apply(&primary);
+            save_if_changed(self.store.as_mut(), &open.path, primary);
+            if let (Some(file), Some(companion)) = (&change.companion, &mut open.companion) {
+                let restored = file.replay(direction, &companion.metadata);
+                restored.apply_to(&mut companion.metadata);
+                save_if_changed(self.store.as_mut(), &companion.path, restored);
             }
-            self.save(change.photo);
         }
     }
 
     fn reopen_if_forgotten(&mut self, photo: ImageId) {
-        let Some(forgotten) = self.forgotten.get(&photo) else {
+        let Some(forgotten) = self.forgotten.get(&photo).cloned() else {
             return;
         };
-        let (path, companion) = (forgotten.path.clone(), forgotten.companion.clone());
-        if let Err(error) = self.open(photo, &path, companion.as_deref()) {
+        self.store.wait_for_saves();
+        if let Err(error) = self.open(photo, &forgotten.path, forgotten.companion.as_deref()) {
             eprintln!("metadata: {error}; the history step cannot reach it");
         }
     }
 
-    fn restore_side(&mut self, change: &PhotoChange, direction: Direction) {
-        let Some(open) = self.open.get_mut(&change.photo) else {
-            return;
-        };
-        if let Some((before, after)) = &change.side.marks {
-            let (expected, replacement) = direction.pick(after, before);
-            let mut marks = marks_of(&open.metadata);
-            replace_marks_where_unchanged(&mut marks, expected, replacement);
-            set_marks(&mut open.metadata, &marks);
-        }
-        if let Some((before, after)) = &change.side.contact_info {
-            let (expected, replacement) = direction.pick(after, before);
-            if open.metadata.creator_contact_info == *expected {
-                open.metadata.creator_contact_info.clone_from(replacement);
-            }
-        }
-    }
-
-    fn apply_templated(&mut self, write: TemplatedWrite) -> Option<PhotoChange> {
-        let open = self.open.get_mut(&write.photo)?;
-        self.fields_version += 1;
-        let marks_before = marks_of(&open.metadata);
-        let contact_before = open.metadata.creator_contact_info.clone();
-        let fields_before = std::mem::replace(open.fields_mut(), write.fields.clone());
-        let marks_after = Marks {
-            orientation: marks_before.orientation,
-            ..write.marks
-        };
-        set_marks(&mut open.metadata, &marks_after);
-        open.metadata.creator_contact_info = write.contact_info.clone();
-        let side = SideChange {
-            marks: (marks_before != marks_after).then_some((marks_before, marks_after)),
-            contact_info: (contact_before != write.contact_info)
-                .then_some((contact_before, write.contact_info)),
-        };
-        let unchanged = fields_before == write.fields && side.changed_values() == 0;
-        (!unchanged).then_some(PhotoChange {
-            photo: write.photo,
-            fields: Some((fields_before, write.fields)),
-            side,
-        })
-    }
-
-    fn apply_marks(&mut self, photo: ImageId, marks: Marks) -> Option<PhotoChange> {
+    fn edit_and_save(
+        &mut self,
+        photo: ImageId,
+        edit: impl FnOnce(&mut PhotoMetadata),
+    ) -> Option<PhotoChange> {
         let open = self.open.get_mut(&photo)?;
-        let before = marks_of(&open.metadata);
-        if before == marks {
+        let mut edited = open.metadata.clone();
+        edit(&mut edited);
+        let change = MetadataChange::between(&open.metadata, &edited);
+        if change.is_empty() {
             return None;
         }
-        set_marks(&mut open.metadata, &marks);
-        Some(PhotoChange::of_marks(photo, before, marks))
-    }
-
-    fn apply_writes(&mut self, writes: Vec<(ImageId, MetadataFields)>) -> Vec<PhotoChange> {
-        let mut changes = Vec::new();
-        for (photo, after) in writes {
-            let Some(current) = self.unsaved_fields_mut(photo) else {
-                continue;
-            };
-            if *current == after {
-                continue;
-            }
-            let before = std::mem::replace(current, after.clone());
-            changes.push(PhotoChange::of_fields(photo, before, after));
-        }
-        changes
+        self.fields_version += u64::from(change.changes_fields());
+        let primary = open.apply(&change);
+        let for_companion = change.clone().without(MetadataPart::Orientation);
+        save_if_changed(self.store.as_mut(), &open.path, change);
+        let companion = open.companion.as_mut().map(|companion| {
+            let file = FileChange::applying(&for_companion, &mut companion.metadata);
+            save_if_changed(self.store.as_mut(), &companion.path, for_companion);
+            file
+        });
+        Some(PhotoChange {
+            photo,
+            primary,
+            companion,
+        })
     }
 
     fn read_companion(&self, jpeg: &Path) -> Option<Companion> {
-        let metadata = self.store.load(jpeg).ok()?;
         Some(Companion {
             path: jpeg.to_owned(),
-            orientation: metadata.orientation,
+            metadata: self.store.load(jpeg).ok()?,
         })
     }
-
-    fn save(&mut self, photo: ImageId) {
-        let Some(open) = self.open.get(&photo) else {
-            return;
-        };
-        self.store.save(&open.path, open.metadata.clone());
-        if let Some(companion) = &open.companion {
-            self.store
-                .save(&companion.path, companion.mirror_of(&open.metadata));
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Direction {
-    Forward,
-    Backward,
-}
-
-impl Direction {
-    fn pick<'a, Value>(self, after: &'a Value, before: &'a Value) -> (&'a Value, &'a Value) {
-        match self {
-            Direction::Forward => (before, after),
-            Direction::Backward => (after, before),
-        }
-    }
-}
-
-fn marks_of(metadata: &PhotoMetadata) -> Marks {
-    Marks {
-        rating: metadata.rating,
-        label: metadata.label,
-        tagged: metadata.tagged,
-        orientation: metadata.orientation,
-    }
-}
-
-fn set_marks(metadata: &mut PhotoMetadata, marks: &Marks) {
-    metadata.rating = marks.rating;
-    metadata.label = marks.label;
-    metadata.tagged = marks.tagged;
-    metadata.orientation = marks.orientation;
-}
-
-fn replace_marks_where_unchanged(current: &mut Marks, expected: &Marks, replacement: &Marks) {
-    if current.rating == expected.rating {
-        current.rating = replacement.rating;
-    }
-    if current.label == expected.label {
-        current.label = replacement.label;
-    }
-    if current.tagged == expected.tagged {
-        current.tagged = replacement.tagged;
-    }
-    if current.orientation == expected.orientation {
-        current.orientation = replacement.orientation;
+fn save_if_changed(store: &mut dyn MetadataStore, path: &Path, change: MetadataChange) {
+    if !change.is_empty() {
+        store.save(path, change);
     }
 }
 
@@ -715,12 +703,25 @@ pub(crate) struct TemplatedWrite {
 }
 
 fn count_changed_fields(changes: &[PhotoChange]) -> usize {
-    changes
+    let fields: BTreeSet<MetadataPart> = changes
         .iter()
-        .filter_map(|change| change.fields.as_ref())
-        .flat_map(|(before, after)| changed_fields(before, after))
-        .collect::<BTreeSet<_>>()
-        .len()
+        .flat_map(|change| change.primary.parts())
+        .filter(|part| matches!(part, MetadataPart::Field(_)))
+        .collect();
+    let values_beside_the_fields = changes
+        .iter()
+        .flat_map(|change| change.primary.parts())
+        .filter(|part| {
+            matches!(
+                part,
+                MetadataPart::Rating
+                    | MetadataPart::Label
+                    | MetadataPart::Tagged
+                    | MetadataPart::CreatorContactInfo
+            )
+        })
+        .count();
+    fields.len() + values_beside_the_fields
 }
 
 #[cfg(test)]
@@ -794,11 +795,8 @@ mod tests {
         assert_eq!(city_of(&photos, FIRST), None);
     }
 
-    fn rated(rating: u8) -> Marks {
-        Marks {
-            rating: Rating(rating),
-            ..Marks::default()
-        }
+    fn rated(rating: u8) -> MarkEdit {
+        MarkEdit::Rating(Rating(rating))
     }
 
     #[test]
@@ -820,11 +818,7 @@ mod tests {
     fn undoing_older_marks_leaves_marks_set_since_alone() {
         let mut photos = three_photos();
         let rated_first = photos.save_marks(vec![(FIRST, rated(3))]).unwrap();
-        let tagged = Marks {
-            tagged: true,
-            ..rated(3)
-        };
-        photos.save_marks(vec![(FIRST, tagged)]);
+        photos.save_marks(vec![(FIRST, MarkEdit::Tagged(true))]);
 
         photos.undo_step(rated_first);
 
@@ -836,7 +830,7 @@ mod tests {
     fn marks_already_set_are_no_undo_step() {
         let mut photos = three_photos();
 
-        let step = photos.save_marks(vec![(FIRST, Marks::default())]);
+        let step = photos.save_marks(vec![(FIRST, rated(0))]);
 
         assert_eq!(step, None);
         assert!(photos.next_to_undo().is_none());
@@ -995,7 +989,7 @@ mod tests {
             Err(MetaError::XmpParse("corrupt sidecar".into()))
         }
 
-        fn save(&mut self, _: &Path, _: PhotoMetadata) {
+        fn save(&mut self, _: &Path, _: MetadataChange) {
             panic!("an unreadable photo must never be overwritten")
         }
 
@@ -1010,13 +1004,7 @@ mod tests {
 
         let opened = photos.open(FIRST, Path::new("a.NEF"), None);
         let written = photos.write(vec![(FIRST, in_city("Bonn"))]);
-        photos.save_marks(vec![(
-            FIRST,
-            Marks {
-                tagged: true,
-                ..Marks::default()
-            },
-        )]);
+        photos.save_marks(vec![(FIRST, MarkEdit::Tagged(true))]);
 
         assert!(matches!(opened, Err(MetadataError::Load { .. })));
         assert_eq!(written, None);
@@ -1031,7 +1019,7 @@ mod tests {
             Ok(PhotoMetadata::default())
         }
 
-        fn save(&mut self, _: &Path, _: PhotoMetadata) {}
+        fn save(&mut self, _: &Path, _: MetadataChange) {}
 
         fn background_reader(&self) -> ReadMetadata {
             let read_paths = self.read_in_background.clone();
@@ -1083,7 +1071,7 @@ mod tests {
             Ok(PhotoMetadata::default())
         }
 
-        fn save(&mut self, _: &Path, _: PhotoMetadata) {}
+        fn save(&mut self, _: &Path, _: MetadataChange) {}
 
         fn background_reader(&self) -> ReadMetadata {
             let read_paths = self.read_paths.clone();
@@ -1195,7 +1183,7 @@ mod tests {
         assert!(changed_since_last_look(&photos), "undo");
         photos.redo_latest();
         assert!(changed_since_last_look(&photos), "redo");
-        photos.adopt_date_created(FIRST, Some("2026-12-01".into()));
+        photos.adopt_date_created(FIRST, Some("2026-12-01".into()), None);
         assert!(changed_since_last_look(&photos), "date created");
         photos.note_scanned_fields(SECOND, in_city("Bonn"));
         assert!(changed_since_last_look(&photos), "scan");
@@ -1213,13 +1201,7 @@ mod tests {
         photos.fields(FIRST);
         photos.search_text(FIRST);
         photos.searchable_fields(SECOND);
-        photos.save_marks(vec![(
-            FIRST,
-            Marks {
-                tagged: true,
-                ..Marks::default()
-            },
-        )]);
+        photos.save_marks(vec![(FIRST, MarkEdit::Tagged(true))]);
 
         assert_eq!(photos.fields_version(), before);
     }

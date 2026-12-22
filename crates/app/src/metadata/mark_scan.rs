@@ -168,7 +168,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use photorig_core::Rating;
-    use photorig_meta::{PhotoMetadata, write_photo_metadata};
+    use photorig_meta::{MetadataChange, PhotoMetadata, write_photo_metadata};
 
     use super::*;
     use crate::facts::tests::jpeg_taken_with;
@@ -230,7 +230,7 @@ mod tests {
         let slow_disk = WorkGate::default();
         slow_disk.hold();
         let mut store = SidecarStore::with_write_gate(slow_disk.clone());
-        store.save(&photo, PhotoMetadata::default());
+        store.save(&photo, MetadataChange::of_rating(Rating(3)));
         let sidecar = folder.path().join("a.xmp");
         let (scanned, sidecars_seen) = mpsc::channel();
         let _scan = MarkScan::scanning_with(

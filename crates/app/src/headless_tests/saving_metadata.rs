@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use photorig_core::Rating;
-use photorig_meta::{PhotoMetadata, read_photo_metadata};
+use photorig_meta::{MetadataChange, PhotoMetadata, read_photo_metadata};
 use rune::CloseResponse;
 
 use super::*;
@@ -32,7 +32,7 @@ impl MetadataStore for ScriptedStore {
         Box::new(|_| Ok(PhotoMetadata::default()))
     }
 
-    fn save(&mut self, _: &Path, _: PhotoMetadata) {}
+    fn save(&mut self, _: &Path, _: MetadataChange) {}
 
     fn save_wave(&mut self) -> Option<SaveWave> {
         *self.wave.lock().unwrap()

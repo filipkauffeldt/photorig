@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use photorig_core::MetadataFields;
-use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
+use photorig_meta::{MetadataChange, PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::Key;
 use tempfile::TempDir;
 
@@ -568,7 +568,7 @@ impl MetadataStore for GatedStore {
         })
     }
 
-    fn save(&mut self, _: &Path, _: PhotoMetadata) {}
+    fn save(&mut self, _: &Path, _: MetadataChange) {}
 
     fn background_reader(&self) -> ReadMetadata {
         let gate = self.background_gate.clone();

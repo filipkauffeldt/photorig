@@ -77,15 +77,6 @@ fn searchable_lines(value: FieldValue) -> Vec<String> {
     }
 }
 
-pub(super) fn changed_fields<'metadata>(
-    before: &'metadata MetadataFields,
-    after: &'metadata MetadataFields,
-) -> impl Iterator<Item = Field> + 'metadata {
-    Field::ALL
-        .into_iter()
-        .filter(|&field| fields::value(before, field) != fields::value(after, field))
-}
-
 pub(crate) fn comma_separated(typed: &str) -> Vec<String> {
     typed
         .split(',')

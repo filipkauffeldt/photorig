@@ -1,8 +1,5 @@
-use photorig_core::{ImageId, MetadataFields};
-use photorig_meta::fields;
-
-use super::edited_photos::Marks;
-use super::field::changed_fields;
+use photorig_core::ImageId;
+use photorig_meta::{MetadataChange, MetadataPart, PhotoMetadata};
 
 pub(crate) const KEPT_UNDO_STEPS: usize = 128;
 
@@ -21,49 +18,46 @@ pub(crate) enum NextStep {
     Outside(OutsideStep),
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct SideChange {
-    pub(crate) marks: Option<(Marks, Marks)>,
-    pub(crate) contact_info: Option<(Option<String>, Option<String>)>,
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Direction {
+    Forward,
+    Backward,
 }
 
-impl SideChange {
-    pub(crate) fn changed_values(&self) -> usize {
-        let marks = self.marks.as_ref().map_or(0, |(before, after)| {
-            usize::from(before.rating != after.rating)
-                + usize::from(before.label != after.label)
-                + usize::from(before.tagged != after.tagged)
-        });
-        marks + usize::from(self.contact_info.is_some())
+#[derive(Debug, Clone)]
+pub(crate) struct FileChange {
+    done: MetadataChange,
+    undone: MetadataChange,
+}
+
+impl FileChange {
+    pub(crate) fn applying(change: &MetadataChange, metadata: &mut PhotoMetadata) -> Self {
+        let before = metadata.clone();
+        change.apply_to(metadata);
+        Self {
+            done: MetadataChange::between(&before, metadata),
+            undone: MetadataChange::between(metadata, &before),
+        }
+    }
+
+    pub(crate) fn replay(&self, direction: Direction, held: &PhotoMetadata) -> MetadataChange {
+        let (expected, replacement) = match direction {
+            Direction::Forward => (&self.undone, &self.done),
+            Direction::Backward => (&self.done, &self.undone),
+        };
+        replacement.where_still_holding(held, expected)
+    }
+
+    pub(crate) fn parts(&self) -> impl Iterator<Item = MetadataPart> + '_ {
+        self.done.parts()
     }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct PhotoChange {
     pub(crate) photo: ImageId,
-    pub(crate) fields: Option<(MetadataFields, MetadataFields)>,
-    pub(crate) side: SideChange,
-}
-
-impl PhotoChange {
-    pub(crate) fn of_fields(photo: ImageId, before: MetadataFields, after: MetadataFields) -> Self {
-        Self {
-            photo,
-            fields: Some((before, after)),
-            side: SideChange::default(),
-        }
-    }
-
-    pub(crate) fn of_marks(photo: ImageId, before: Marks, after: Marks) -> Self {
-        Self {
-            photo,
-            fields: None,
-            side: SideChange {
-                marks: Some((before, after)),
-                contact_info: None,
-            },
-        }
-    }
+    pub(crate) primary: FileChange,
+    pub(crate) companion: Option<FileChange>,
 }
 
 #[derive(Debug, Clone)]
@@ -76,12 +70,23 @@ impl Step {
     pub(crate) fn changes_marks(&self) -> bool {
         self.changes
             .iter()
-            .any(|change| change.side.marks.is_some())
+            .flat_map(|change| change.primary.parts())
+            .any(is_a_mark)
     }
 
     pub(crate) fn photos(&self) -> impl Iterator<Item = ImageId> + '_ {
         self.changes.iter().map(|change| change.photo)
     }
+}
+
+pub(crate) fn is_a_mark(part: MetadataPart) -> bool {
+    matches!(
+        part,
+        MetadataPart::Rating
+            | MetadataPart::Label
+            | MetadataPart::Tagged
+            | MetadataPart::Orientation
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -205,21 +210,5 @@ fn metadata_step(entry: Entry) -> Option<Step> {
     match entry {
         Entry::Metadata(step) => Some(step),
         Entry::Outside(_) => None,
-    }
-}
-
-pub(crate) fn replace_where_unchanged(
-    current: &mut MetadataFields,
-    expected: &MetadataFields,
-    replacement: &MetadataFields,
-) {
-    if current == expected {
-        current.clone_from(replacement);
-        return;
-    }
-    for field in changed_fields(expected, replacement) {
-        if fields::value(current, field) == fields::value(expected, field) {
-            fields::set(current, field, fields::value(replacement, field));
-        }
     }
 }

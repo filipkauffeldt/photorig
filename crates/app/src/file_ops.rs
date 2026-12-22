@@ -356,7 +356,7 @@ pub(crate) fn undo_photos(
 
 fn undo_one_photo(placed: &PlacedPhoto) -> Result<PlacedPhoto, FileOpError> {
     let mut put_back = Vec::new();
-    for one in placed.files.iter().rev() {
+    for one in files_to_put_back(placed).iter().rev() {
         if let Err(failure) = move_file(&one.to, &one.from) {
             let _ = rename_back(&put_back);
             return Err(failure);
@@ -367,6 +367,21 @@ fn undo_one_photo(placed: &PlacedPhoto) -> Result<PlacedPhoto, FileOpError> {
         });
     }
     Ok(placed.clone())
+}
+
+fn files_to_put_back(placed: &PlacedPhoto) -> Vec<MovedFile> {
+    let mut moves = placed.files.clone();
+    for moved in &placed.files {
+        let sidecar = photorig_meta::sidecar_path_for(&moved.to);
+        let written_since = !moves.iter().any(|one| one.to == sidecar) && sidecar.exists();
+        if let (true, Some(extension)) = (written_since, sidecar.extension()) {
+            moves.push(MovedFile {
+                from: moved.from.with_extension(extension),
+                to: sidecar,
+            });
+        }
+    }
+    moves
 }
 
 pub(crate) fn rename_back(moves: &[MovedFile]) -> Result<(), FileOpError> {

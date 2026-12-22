@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use photorig_core::MetadataFields;
-use photorig_meta::{MetaError, PhotoMetadata, write_photo_metadata};
+use photorig_meta::{MetaError, MetadataChange, PhotoMetadata};
 use rune::Waker;
 
 use super::background_read::ReadMetadata;
-use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
+use super::in_camera_rating::{
+    read_photo_metadata_showing_the_in_camera_rating, write_change_keeping_the_in_camera_rating,
+};
 use crate::work_gate::WorkGate;
 
 pub(crate) struct SaveFailure {
@@ -74,7 +76,7 @@ impl SaveCounts {
 pub(crate) trait MetadataStore {
     fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata>;
     fn background_reader(&self) -> ReadMetadata;
-    fn save(&mut self, photo: &Path, metadata: PhotoMetadata);
+    fn save(&mut self, photo: &Path, change: MetadataChange);
     fn take_save_failures(&mut self) -> Vec<SaveFailure> {
         Vec::new()
     }
@@ -104,15 +106,19 @@ impl MemoryStore {
             saved: HashMap::new(),
         }
     }
+
+    fn unsaved_photo(&self) -> PhotoMetadata {
+        PhotoMetadata {
+            fields: self.fields_of_unsaved_photos.clone(),
+            ..PhotoMetadata::default()
+        }
+    }
 }
 
 impl MetadataStore for MemoryStore {
     fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata> {
-        let unsaved = || PhotoMetadata {
-            fields: self.fields_of_unsaved_photos.clone(),
-            ..PhotoMetadata::default()
-        };
-        Ok(self.saved.get(photo).cloned().unwrap_or_else(unsaved))
+        let saved = self.saved.get(photo).cloned();
+        Ok(saved.unwrap_or_else(|| self.unsaved_photo()))
     }
 
     fn background_reader(&self) -> ReadMetadata {
@@ -123,13 +129,18 @@ impl MetadataStore for MemoryStore {
         Box::new(move |photo| snapshot.load(photo))
     }
 
-    fn save(&mut self, photo: &Path, metadata: PhotoMetadata) {
+    fn save(&mut self, photo: &Path, change: MetadataChange) {
+        let mut metadata = self
+            .saved
+            .remove(photo)
+            .unwrap_or_else(|| self.unsaved_photo());
+        change.apply_to(&mut metadata);
         self.saved.insert(photo.to_owned(), metadata);
     }
 }
 
 enum Job {
-    Write(PathBuf, Box<PhotoMetadata>),
+    Write(PathBuf, Box<MetadataChange>),
     Report(Sender<()>),
     WakeThrough(Waker),
 }
@@ -198,11 +209,11 @@ impl MetadataStore for SidecarStore {
         })
     }
 
-    fn save(&mut self, photo: &Path, metadata: PhotoMetadata) {
+    fn save(&mut self, photo: &Path, change: MetadataChange) {
         self.counts.note_queued();
-        let job = Job::Write(photo.to_owned(), Box::new(metadata));
-        if let Err(Job::Write(photo, metadata)) = self.send(job) {
-            write_or_report(photo, &metadata, &self.failure_sender);
+        let job = Job::Write(photo.to_owned(), Box::new(change));
+        if let Err(Job::Write(photo, change)) = self.send(job) {
+            write_or_report(photo, &change, &self.failure_sender);
             self.counts.note_written();
         }
     }
@@ -261,9 +272,9 @@ fn write_each(
     let mut waker: Option<Waker> = None;
     for job in jobs {
         match job {
-            Job::Write(photo, metadata) => {
+            Job::Write(photo, change) => {
                 gate.wait_while_held();
-                write_or_report(photo, &metadata, &failures);
+                write_or_report(photo, &change, &failures);
                 counts.note_written();
                 if let Some(wake) = &waker {
                     wake();
@@ -277,8 +288,8 @@ fn write_each(
     }
 }
 
-fn write_or_report(photo: PathBuf, metadata: &PhotoMetadata, failures: &Sender<SaveFailure>) {
-    if let Err(source) = write_photo_metadata(&photo, metadata) {
+fn write_or_report(photo: PathBuf, change: &MetadataChange, failures: &Sender<SaveFailure>) {
+    if let Err(source) = write_change_keeping_the_in_camera_rating(&photo, change) {
         failures.send(SaveFailure { photo, source }).ok();
     }
 }
@@ -287,13 +298,19 @@ fn write_or_report(photo: PathBuf, metadata: &PhotoMetadata, failures: &Sender<S
 mod tests {
     use std::time::Duration;
 
+    use photorig_core::Rating;
+
     use super::*;
+
+    fn a_rating() -> MetadataChange {
+        MetadataChange::of_rating(Rating(3))
+    }
 
     fn save_photos(store: &mut SidecarStore, folder: &Path, names: &[&str]) {
         for name in names {
             let photo = folder.join(name);
             std::fs::write(&photo, b"raw bytes").unwrap();
-            store.save(&photo, PhotoMetadata::default());
+            store.save(&photo, a_rating());
         }
     }
 
@@ -358,10 +375,7 @@ mod tests {
     fn a_failed_write_still_counts_as_finished() {
         let folder = tempfile::tempdir().unwrap();
         let mut store = SidecarStore::new();
-        store.save(
-            &folder.path().join("missing-folder/a.NEF"),
-            PhotoMetadata::default(),
-        );
+        store.save(&folder.path().join("missing-folder/a.NEF"), a_rating());
 
         store.wait_for_saves();
 
@@ -408,7 +422,7 @@ mod tests {
     #[test]
     fn the_memory_store_has_no_save_wave_and_its_fence_has_already_passed() {
         let mut store = MemoryStore::default();
-        store.save(Path::new("a.NEF"), PhotoMetadata::default());
+        store.save(Path::new("a.NEF"), a_rating());
 
         assert_eq!(store.save_wave(), None);
         store.fence_saves().wait();

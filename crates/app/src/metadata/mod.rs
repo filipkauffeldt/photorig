@@ -18,6 +18,8 @@ mod keywords;
 mod mark_scan;
 #[cfg(test)]
 mod pair_tests;
+#[cfg(test)]
+mod save_tests;
 mod store;
 mod summary;
 
@@ -28,7 +30,9 @@ pub(crate) use caption_start::{CaptionPreview, CaptionStartRule, CaptionStartRul
 pub(crate) use code_sheet::{CodeLine, CodeRow, CodeSection, ShownCodes};
 pub(crate) use code_tables::{CodeFile, CodeTables};
 pub(crate) use context::{expansion_context, metadata_after_template};
-pub(crate) use edited_photos::{EditedPhotos, Marks, MetadataError, TemplatedWrite, Written};
+pub(crate) use edited_photos::{
+    EditedPhotos, MarkEdit, Marks, MetadataError, TemplatedWrite, Written,
+};
 pub(crate) use editor::FieldEditor;
 pub(crate) use field::comma_separated;
 pub(crate) use field::{
@@ -40,6 +44,7 @@ pub(crate) use find_text::{
 };
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
 pub(crate) use history::{KEPT_UNDO_STEPS, NextStep, OutsideStep, Step, StepId};
+pub(crate) use in_camera_rating::in_camera_rating_for_a_new_sidecar;
 pub(crate) use keywords::add_keyword;
 pub(crate) use mark_scan::{MarkScan, ScannedPhoto, scan_sidecar};
 #[cfg(test)]

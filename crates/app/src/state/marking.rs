@@ -2,6 +2,7 @@ use photorig_core::{Action, ColorLabel, ImageRecord, Rating};
 use rune::Tx;
 
 use super::{State, ViewMode};
+use crate::metadata::{MarkEdit, Marks};
 use crate::settings::SortOrder;
 
 const MARKING_JOB_LABEL: &str = "Marking photos";
@@ -37,6 +38,16 @@ impl Mark {
             self,
             Self::ToggleLabel(_) | Self::Label(_) | Self::ClearLabel
         )
+    }
+
+    fn edit_of(self, shown: Marks) -> MarkEdit {
+        match self {
+            Self::ToggleTag | Self::Tag => MarkEdit::Tagged(shown.tagged),
+            Self::Rate(_) => MarkEdit::Rating(shown.rating),
+            Self::ToggleLabel(_) | Self::Label(_) | Self::ClearLabel => {
+                MarkEdit::Label(shown.label)
+            }
+        }
     }
 
     pub(super) fn from_action(action: Action) -> Option<Self> {
@@ -118,7 +129,7 @@ impl State {
                 .iter()
                 .any(|&index| !self.photos.records()[index].tagged);
         self.photos.mark(targets, mark);
-        self.save_marks_of(targets);
+        self.save_marks_of(targets, |shown| mark.edit_of(shown));
         self.refresh_counts();
         if tags_photos {
             self.auto_send_newly_tagged(targets);
