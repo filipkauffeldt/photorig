@@ -20,6 +20,18 @@ impl UploadsUi {
         self.presets.upsert(preset);
     }
 
+    // False for a destination that is not saved yet.
+    pub(in crate::state) fn names_another_host(&self, preset: &DestinationPreset) -> bool {
+        let host_of = |preset: &DestinationPreset| {
+            let resolved = preset.resolve().ok()?;
+            Some(resolved.host.to_ascii_lowercase())
+        };
+        let saved = self.presets.presets.iter();
+        saved
+            .filter(|saved| saved.keychain_account() == preset.id)
+            .any(|saved| host_of(saved) != host_of(preset))
+    }
+
     pub(in crate::state) fn remove_preset_at(
         &mut self,
         position: usize,

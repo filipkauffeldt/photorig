@@ -562,7 +562,9 @@ impl FtpTransport {
         };
         let password = match &destination.credential {
             Credential::Password(password) => password.expose().to_owned(),
-            Credential::Keychain { account } => keychain::password(account)?,
+            Credential::Keychain { account } => {
+                keychain::password_for_host(account, &destination.host)?
+            }
             Credential::KeyFile { .. } | Credential::Agent { .. } => {
                 return Err(TransferError::SshSignInUnsupported {
                     protocol: "an FTP destination",

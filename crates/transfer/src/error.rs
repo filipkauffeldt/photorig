@@ -26,6 +26,8 @@ pub enum TransferError {
     ServerNotAvailable { message: String },
     #[error("no password saved for this destination")]
     KeychainPasswordMissing { account: String },
+    #[error("the saved password is for another server")]
+    PasswordForAnotherHost,
     #[error("the OS keychain is unavailable: {message}")]
     KeychainUnavailable { message: String },
     #[error("cannot get the destination's password: {message}")]

@@ -7,19 +7,57 @@ use crate::{Result, Secret, TransferError};
 const SERVICE: &str = "photorig";
 // A service of its own, so that a destination keeps both secrets under its one account.
 const PASSPHRASE_SERVICE: &str = "photorig-passphrase";
+// A stored password starts with this and then names the one host it is for, on a line of its own.
+// Passwords stored before that have neither, and go to any host.
+const HOST_MARK: &str = "\u{1}photorig-host\u{1}";
 
 static NATIVE_STORE_INSTALLATION: LazyLock<std::result::Result<(), String>> =
     LazyLock::new(install_native_store);
 
+pub fn store_password_for_host(account: &str, host: &str, password: &str) -> Result<()> {
+    store_secret(account, &format!("{HOST_MARK}{host}\n{password}"))
+}
+
+/// A password that names no host, as versions before hosts were named stored it.
+#[cfg(any(test, feature = "in-memory-keychain"))]
 pub fn store_password(account: &str, password: &str) -> Result<()> {
+    store_secret(account, password)
+}
+
+/// The password to sign in to `host` with.
+pub fn password_for_host(account: &str, host: &str) -> Result<String> {
+    let secret = stored_secret(account)?;
+    match split_off_host(&secret) {
+        (Some(named), _) if !named.eq_ignore_ascii_case(host) => {
+            Err(TransferError::PasswordForAnotherHost)
+        }
+        (_, password) => Ok(password.to_owned()),
+    }
+}
+
+/// The password whatever host it is for. Only for moving it to a host the user has just named.
+pub fn password(account: &str) -> Result<String> {
+    let secret = stored_secret(account)?;
+    Ok(split_off_host(&secret).1.to_owned())
+}
+
+fn split_off_host(secret: &str) -> (Option<&str>, &str) {
+    let marked = secret.strip_prefix(HOST_MARK);
+    match marked.and_then(|marked| marked.split_once('\n')) {
+        Some((host, password)) => (Some(host), password),
+        None => (None, secret),
+    }
+}
+
+fn store_secret(account: &str, secret: &str) -> Result<()> {
     entry_of(SERVICE, account)?
-        .set_password(password)
+        .set_password(secret)
         .map_err(unavailable)
 }
 
-pub fn password(account: &str) -> Result<String> {
+fn stored_secret(account: &str) -> Result<String> {
     match entry_of(SERVICE, account)?.get_password() {
-        Ok(password) => Ok(password),
+        Ok(secret) => Ok(secret),
         Err(keyring_core::Error::NoEntry) => Err(TransferError::KeychainPasswordMissing {
             account: account.into(),
         }),
@@ -54,9 +92,9 @@ pub fn move_password(from_account: &str, to_account: &str) -> Result<()> {
     if from_account == to_account {
         return Ok(());
     }
-    match password(from_account) {
+    match stored_secret(from_account) {
         Ok(moved) => {
-            store_password(to_account, &moved)?;
+            store_secret(to_account, &moved)?;
             delete_password(from_account)
         }
         Err(TransferError::KeychainPasswordMissing { .. }) => Ok(()),

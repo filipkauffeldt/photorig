@@ -5,7 +5,7 @@ use chrono::Local;
 use photorig_core::ImageRecord;
 use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, JobId, KeyPassphrase, Protocol, ResolvedDestination,
-    UploadEvent, UploadJob,
+    TransferError, UploadEvent, UploadJob,
 };
 use rune::Tx;
 use rune_kit::NumberFieldState;
@@ -578,10 +578,15 @@ impl State {
                 .show_failure(Problem::new("Preset not saved", error.to_string()));
             return;
         }
+        let moves_the_saved_password =
+            draft.password.text.is_empty() && self.uploads_ui.names_another_host(&preset);
         self.uploads_ui.save_preset(preset.clone());
         self.uploads
             .follow_the_destinations(&self.uploads_ui.presets().presets);
         store_draft_secret(&preset, &draft, &mut self.notices);
+        if moves_the_saved_password {
+            move_saved_password_to_the_new_host(&preset, &mut self.notices);
+        }
         self.store_draft_options(&preset.name, &draft);
         if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
             self.notices
@@ -636,8 +641,13 @@ impl State {
         };
         let preset = preset_from_draft(draft);
         let name = preset.name.clone();
-        let destination =
-            destination_to_test(&preset, &draft.password.text, &draft.passphrase.text);
+        let host_is_new = self.uploads_ui.names_another_host(&preset);
+        let destination = destination_to_test(
+            &preset,
+            host_is_new,
+            &draft.password.text,
+            &draft.passphrase.text,
+        );
         let destination = match destination {
             Ok(destination) => destination,
             Err(error) => {
@@ -795,25 +805,37 @@ fn store_draft_secret(
     draft: &super::PresetDraft,
     notices: &mut Notices,
 ) {
-    let (typed, store, failure): (_, fn(&str, &str) -> photorig_transfer::Result<()>, _) =
-        match preset.auth {
-            AuthMethod::Password => (
-                &draft.password.text,
-                photorig_transfer::keychain::store_password,
-                "Password not saved",
-            ),
-            AuthMethod::KeyFile { .. } => (
-                &draft.passphrase.text,
-                photorig_transfer::keychain::store_passphrase,
-                "Passphrase not saved",
-            ),
-            AuthMethod::SshAgent => return,
-        };
-    if typed.is_empty() {
-        return;
-    }
-    if let Err(error) = store(&preset.id, typed) {
+    let (stored, failure) = match preset.auth {
+        AuthMethod::Password if !draft.password.text.is_empty() => (
+            store_password_for_the_presets_host(preset, &draft.password.text),
+            "Password not saved",
+        ),
+        AuthMethod::KeyFile { .. } if !draft.passphrase.text.is_empty() => (
+            photorig_transfer::keychain::store_passphrase(&preset.id, &draft.passphrase.text),
+            "Passphrase not saved",
+        ),
+        _ => return,
+    };
+    if let Err(error) = stored {
         notices.report_problem(failure, &error);
+    }
+}
+
+fn store_password_for_the_presets_host(
+    preset: &DestinationPreset,
+    password: &str,
+) -> photorig_transfer::Result<()> {
+    let host = preset.resolve()?.host;
+    photorig_transfer::keychain::store_password_for_host(&preset.id, &host, password)
+}
+
+// The user kept the password field empty and named another host: the saved one goes there.
+fn move_saved_password_to_the_new_host(preset: &DestinationPreset, notices: &mut Notices) {
+    let moved = photorig_transfer::keychain::password(&preset.id)
+        .and_then(|password| store_password_for_the_presets_host(preset, &password));
+    match moved {
+        Ok(()) | Err(TransferError::KeychainPasswordMissing { .. }) => {}
+        Err(error) => notices.report_problem("Password not saved", &error),
     }
 }
 
@@ -852,6 +874,7 @@ fn preset_from_draft(draft: &super::PresetDraft) -> DestinationPreset {
 
 fn destination_to_test(
     preset: &DestinationPreset,
+    host_is_new: bool,
     typed_password: &str,
     typed_passphrase: &str,
 ) -> photorig_transfer::Result<ResolvedDestination> {
@@ -860,6 +883,9 @@ fn destination_to_test(
     let credential = match &destination.credential {
         Credential::Keychain { .. } if !typed_password.is_empty() => {
             Credential::Password(typed_password.into())
+        }
+        Credential::Keychain { account } if host_is_new => {
+            Credential::Password(photorig_transfer::keychain::password(account)?.into())
         }
         Credential::KeyFile { path, .. } if !typed_passphrase.is_empty() => Credential::KeyFile {
             path: path.clone(),

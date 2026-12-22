@@ -416,7 +416,7 @@ fn add_preset(name: &str, preset: DestinationPreset) -> Result<()> {
     };
     if matches!(preset.auth, AuthMethod::Password) {
         let password = prompt_preset_password(name)?;
-        keychain::store_password(&preset.id, &password)
+        keychain::store_password_for_host(&preset.id, &preset.resolve()?.host, &password)
             .context("storing the password in the OS keychain")?;
     }
     file.upsert(preset);
