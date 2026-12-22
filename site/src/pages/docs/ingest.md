@@ -51,6 +51,8 @@ For example, setting **Subfolder** to `{date:%Y}/{date}/{camera}` and **Rename**
 2026/2026-12-01/NIKON Z 6/20261201_0001__DSC0001.NEF
 ```
 
+Both also take [Hot Codes](/docs/templates-and-codes#hot-codes) such as `[editor]`, and a [slice](/docs/variables#part-of-a-value) such as `{filename:0,3}`.
+
 Characters that are invalid in filenames (such as `/` or `:`) are replaced with `_`, and subfolder templates cannot escape outside the chosen destination folder. For the full set of tokens supported in metadata templates, captions, batch rename, and export, see [Variables](/docs/variables).
 
 ## Incremental ingest

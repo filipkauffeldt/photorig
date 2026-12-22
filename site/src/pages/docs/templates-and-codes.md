@@ -78,7 +78,7 @@ Code replacements let you type short codes (such as player jersey numbers or tea
 PhotoRig reads standard tab-delimited text files (`.txt`, `.tsv`, or any plain text file using tab separators), matching Photo Mechanic's format:
 
 - Each line contains a code followed by a tab character (`\t`) and one or more replacement columns.
-- Lines starting with `//` are treated as comments and ignored. A trailing column starting with `//` is also ignored as a comment.
+- Lines starting with `//` are treated as comments and ignored, except the [Hot Codes](#hot-codes) lines. A trailing column starting with `//` is also ignored as a comment.
 - UTF-8, UTF-16 (LE and BE), and Windows-1252 encodings are decoded automatically.
 
 ```
@@ -105,3 +105,38 @@ In the **Caption** field, known codes expand as soon as you type the closing `=`
 In any metadata field, press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> or leave the field to expand codes and [variables](/docs/variables). Codes expand before variables, so a replacement can contain `{variable}` tokens. PhotoRig leaves unresolved codes or variables in place and lists them below the field.
 
 Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> to open the code replacements viewer and inspect loaded entries.
+
+## Hot Codes
+
+A code file can also say which of a photo's variables to look up. `[name]` in a template, a caption or a file name then becomes that photo's own value, so one template captions and sorts the pictures of every photographer. The lines are Photo Mechanic's, with a tab between the parts.
+
+```
+// Look up the camera's serial number, then the first three characters of the file name
+//==	{serial}
+//==	{fbas:0,3}
+// A name for each replacement column, in order
+//##	full	last	title	editor
+// Used when no lookup finds a row
+//??	Unknown	Other		E
+6012345	Alex Example	Example	Photographer	A
+JDX	Jane Doe	Doe	Photographer	B
+```
+
+A photo from camera `6012345` gets `Alex Example` for `[full]`. A file named `JDX_0001.NEF` from another camera gets `Jane Doe`. Any other photo gets `Unknown` for `[full]` and nothing for `[title]`.
+
+| Line | Meaning |
+| --- | --- |
+| `//==` | One lookup, written with [variables](/docs/variables). What it expands to is used as a code. Lookups are tried in file order and the first that has a row wins; one that expands to nothing, or holds an unknown variable, is skipped. |
+| `//##` | The names of the first, second, third replacement column and so on. |
+| `//??` | Defaults, in the same order, for when no lookup finds a row. A default may be blank, may hold variables, and may offer alternatives: `{byline}\|Unknown` takes the first that is not empty. |
+| `//$$` | Starts a namespace. Names declared after `//$$` and `second` are written `[second.full]` and use only that namespace's lookups and defaults. Rows are shared by all. |
+
+- A row that lacks a name's column, or leaves it empty, gives nothing rather than the default.
+- Names ignore case. Brackets around anything no file declares, such as `[sic]`, stay as typed.
+- With several code files, a name declared again in the same namespace takes its column and default from the later file, and the namespace's lookups are tried in file order.
+- Hot codes expand first, then codes, then variables: `=backup[last]=` looks up the code `backupExample`, and a replacement may hold variables. Text read from a photo is never expanded again.
+- They work in templates, metadata fields, ingest **Subfolder** and **Rename**, batch rename, export and upload names. Only a `/` typed in **Subfolder** starts a folder, as in `[editor]/{date}`. A `/` or `\` inside a value becomes `_`, except in batch rename, which leaves such a photo under its old name and says so.
+- During ingest, `{folder}` and `{fbas}` inside a `//==` lookup mean the folder and file name on the card, while written in a template they mean the destination.
+- In ingest **Subfolder** and **Rename**, a lookup can use what the camera wrote in the file's header, such as the serial number, but not caption fields.
+
+The code replacements viewer lists every declared name with the current photo's value. Choosing one pastes `[name]`.
