@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::maker_note::{MakerNote, VendorNote};
 use super::previews::{jpeg_preview_spanning, sort_smallest_first_without_duplicates};
 use super::{Directories, ExifDirectory, Preview, PreviewKind, RawInfo, describe};
 use crate::Result;
@@ -21,6 +22,7 @@ const CANON_PREVIEW_UUID: [u8; 16] = [
 const PREVIEW_UUID_HEADER_LENGTH: u64 = 8;
 const CAMERA_TIFF_BOX: &str = "CMT1";
 const EXIF_TIFF_BOX: &str = "CMT2";
+const MAKER_NOTE_TIFF_BOX: &str = "CMT3";
 const THUMBNAIL_BOX: &str = "THMB";
 const PREVIEW_BOX: &str = "PRVW";
 const THUMBNAIL_JPEG_LENGTH_POSITION: u64 = 8;
@@ -44,6 +46,7 @@ const FIRST_CHUNK_OFFSET_POSITION: u64 = 8;
 struct CanonBoxes {
     camera_tiff: IsoBox,
     exif_tiff: Option<IsoBox>,
+    maker_note_tiff: Option<IsoBox>,
     thumbnail: Option<IsoBox>,
     preview: Option<IsoBox>,
     first_track_sample: Option<Range<u64>>,
@@ -74,6 +77,7 @@ fn locate_canon_boxes(source: &mut impl Source) -> Result<CanonBoxes> {
     Ok(CanonBoxes {
         camera_tiff: require(&metadata, CAMERA_TIFF_BOX)?.clone(),
         exif_tiff: find(&metadata, EXIF_TIFF_BOX).cloned(),
+        maker_note_tiff: find(&metadata, MAKER_NOTE_TIFF_BOX).cloned(),
         thumbnail: find(&metadata, THUMBNAIL_BOX).cloned(),
         preview: none_if_damaged(locate_preview(source, &top_level))?.flatten(),
         first_track_sample: none_if_damaged(locate_first_track_sample(source, &movie))?.flatten(),
@@ -157,22 +161,31 @@ fn read_metadata_directories(
     let main_ifd = camera_header
         .tiff
         .read_ifd(source, camera_header.first_ifd_offset)?;
-    let exif = match &canon_boxes.exif_tiff {
-        Some(exif_box) => none_if_damaged(read_exif_box(source, exif_box))?,
-        None => None,
-    };
+    let exif = read_tiff_box(source, canon_boxes.exif_tiff.as_ref())?;
+    let maker_note = read_tiff_box(source, canon_boxes.maker_note_tiff.as_ref())?;
     Ok(Directories {
         tiff: camera_header.tiff,
         magic: camera_header.magic,
         main_ifd_offset: camera_header.first_ifd_offset,
         main_ifd,
         exif,
-        vendor_note: None,
+        vendor_note: maker_note
+            .map(|ExifDirectory { tiff, ifd }| VendorNote::Canon(MakerNote { tiff, ifd })),
     })
 }
 
-fn read_exif_box(source: &mut impl Source, exif_box: &IsoBox) -> Result<ExifDirectory> {
-    let header = Tiff::open(source, exif_box.body.start)?;
+fn read_tiff_box(
+    source: &mut impl Source,
+    tiff_box: Option<&IsoBox>,
+) -> Result<Option<ExifDirectory>> {
+    let Some(tiff_box) = tiff_box else {
+        return Ok(None);
+    };
+    none_if_damaged(read_first_directory(source, tiff_box))
+}
+
+fn read_first_directory(source: &mut impl Source, tiff_box: &IsoBox) -> Result<ExifDirectory> {
+    let header = Tiff::open(source, tiff_box.body.start)?;
     let ifd = header.tiff.read_ifd(source, header.first_ifd_offset)?;
     Ok(ExifDirectory {
         tiff: header.tiff,

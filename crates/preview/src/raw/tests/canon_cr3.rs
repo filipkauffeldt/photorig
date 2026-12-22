@@ -62,10 +62,19 @@ fn exif_tiff() -> Vec<u8> {
     writer.finish(ifd)
 }
 
+// One point of 60 by 40 in the middle of 600 by 400, in focus.
+fn maker_note_tiff() -> Vec<u8> {
+    let mut writer = TiffWriter::new(Little);
+    let af_info = vec![0, 2, 1, 1, 600, 400, 600, 400, 60, 40, 0, 0, 1];
+    let ifd = writer.append_ifd(vec![(0x0026, TagValue::Short(af_info))], 0);
+    writer.finish(ifd)
+}
+
 struct SyntheticCr3 {
     orientation: u16,
     with_camera_box: bool,
     with_exif_box: bool,
+    maker_note_box: Option<Vec<u8>>,
 }
 
 impl Default for SyntheticCr3 {
@@ -74,6 +83,7 @@ impl Default for SyntheticCr3 {
             orientation: 1,
             with_camera_box: true,
             with_exif_box: true,
+            maker_note_box: None,
         }
     }
 }
@@ -108,6 +118,9 @@ impl SyntheticCr3 {
         }
         if self.with_exif_box {
             children.extend(iso_box(b"CMT2", &exif_tiff()));
+        }
+        if let Some(maker_note) = &self.maker_note_box {
+            children.extend(iso_box(b"CMT3", maker_note));
         }
         children.extend(thumbnail_box());
         uuid_box(CANON_METADATA_UUID, &children)
@@ -339,7 +352,11 @@ fn reads_only_a_small_part_of_a_large_cr3() {
 
 #[test]
 fn never_panics_on_a_truncated_or_corrupted_cr3() {
-    let intact = SyntheticCr3::default().build();
+    let intact = SyntheticCr3 {
+        maker_note_box: Some(maker_note_tiff()),
+        ..Default::default()
+    }
+    .build();
     for truncated_length in (0..intact.len()).step_by(37) {
         parse_and_render_ignoring_errors(&intact[..truncated_length]);
     }
@@ -351,5 +368,21 @@ fn never_panics_on_a_truncated_or_corrupted_cr3() {
             corrupted[position] = xorshift_below(&mut random_state, 256) as u8;
         }
         parse_and_render_ignoring_errors(&corrupted);
+    }
+}
+
+#[test]
+fn reads_focus_from_cmt3_and_opens_the_file_when_that_box_is_damaged() {
+    for (maker_note_box, has_focus) in [(maker_note_tiff(), true), (vec![0; 16], false)] {
+        let file_bytes = SyntheticCr3 {
+            maker_note_box: Some(maker_note_box),
+            ..Default::default()
+        }
+        .build();
+
+        let info = RawInfo::from_bytes(&file_bytes).unwrap();
+
+        assert_eq!(info.focus.is_known(), has_focus);
+        assert_eq!(info.previews.len(), 3);
     }
 }

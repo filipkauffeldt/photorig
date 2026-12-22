@@ -15,22 +15,25 @@ use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 use canon_cr3::{is_canon_cr3, read_canon_cr3};
 use capture_time::{read_capture_offset, read_capture_time};
 use color_space::read_color_space;
+use focus::read_focus_points;
 use fujifilm::{is_fujifilm_raf, read_fujifilm_raf};
 use gps::read_gps_fix;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
 use mpf::find_covering_preview;
-use nikon::{read_focus_points, read_in_camera_rating};
+use nikon::read_in_camera_rating;
 use pixel_size::{largest_jpeg_size, read_pixel_size};
 use previews::read_previews;
 use shooting::read_shooting_data;
 
 pub use color_space::CameraColorSpace;
-pub use nikon::{FocusArea, FocusPoints};
+pub use focus::{FocusArea, FocusPoints};
 
+mod canon;
 mod canon_cr3;
 mod capture_time;
 mod color_space;
+mod focus;
 mod fujifilm;
 mod gps;
 mod jpeg_markers;
@@ -43,6 +46,7 @@ mod pentax;
 mod pixel_size;
 mod previews;
 mod shooting;
+mod sony;
 
 const MAX_PREALLOCATED_PREVIEW_LENGTH: u64 = 32 << 20;
 const RGB_CHANNELS: usize = 3;
@@ -432,7 +436,8 @@ fn describe(
         shooting: read_shooting_data(source, directories, lens.clone())?,
         focus: read_focus_points(
             source,
-            directories.nikon_note(),
+            directories.vendor_note.as_ref(),
+            camera.model.as_deref(),
             largest_jpeg_size(&previews),
         )?,
         in_camera_rating: read_nikon_in_camera_rating(source, directories, camera_make.as_deref())?,
@@ -452,7 +457,8 @@ fn read_directories(source: &mut impl Source, header: TiffHeader) -> Result<Dire
     } = header;
     let main_ifd = tiff.read_ifd(source, first_ifd_offset)?;
     let exif = read_exif_ifd(source, tiff, &main_ifd)?;
-    let vendor_note = read_vendor_note(source, exif.as_ref())?;
+    let camera_make = tiff.read_text(source, &main_ifd, tag::MAKE)?;
+    let vendor_note = read_vendor_note(source, exif.as_ref(), camera_make.as_deref())?;
     Ok(Directories {
         tiff,
         magic,
@@ -539,7 +545,13 @@ fn read_lens(
     match &directories.vendor_note {
         Some(VendorNote::Nikon(note)) => nikon::read_lens(source, note, camera_model),
         Some(VendorNote::Panasonic(note)) => panasonic::read_lens(source, note),
-        Some(VendorNote::Olympus(_) | VendorNote::Pentax(_)) | None => Ok(None),
+        Some(
+            VendorNote::Canon(_)
+            | VendorNote::Sony(_)
+            | VendorNote::Olympus(_)
+            | VendorNote::Pentax(_),
+        )
+        | None => Ok(None),
     }
 }
 

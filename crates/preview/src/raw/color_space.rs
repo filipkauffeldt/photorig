@@ -89,7 +89,13 @@ fn read_maker_note_color_space(
     match &directories.vendor_note {
         Some(VendorNote::Nikon(note)) => read_nikon_color_space(source, note),
         Some(VendorNote::Olympus(note)) => read_olympus_color_space(source, note),
-        Some(VendorNote::Pentax(_) | VendorNote::Panasonic(_)) | None => Ok(None),
+        Some(
+            VendorNote::Pentax(_)
+            | VendorNote::Panasonic(_)
+            | VendorNote::Canon(_)
+            | VendorNote::Sony(_),
+        )
+        | None => Ok(None),
     }
 }
 

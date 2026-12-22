@@ -289,3 +289,54 @@ fn a_file_without_af_info_has_no_focus_point() {
 
     assert!(!focus.is_known());
 }
+
+fn raw_with_maker_note(
+    make: &'static str,
+    note_header: &[u8],
+    note_tag: u16,
+    words: &[u16],
+) -> Vec<u8> {
+    let mut writer = TiffWriter::new(Little);
+    let value_bytes: Vec<u8> = words.iter().flat_map(|&word| word.to_le_bytes()).collect();
+    let value_offset = writer.append(&value_bytes);
+    let note_offset = writer.append(note_header);
+    let value = TagValue::Stored {
+        value_type: 3,
+        count: words.len() as u32,
+        offset: value_offset,
+    };
+    writer.append_ifd(vec![(note_tag, value)], 0);
+    let maker_note = TagValue::Stored {
+        value_type: 7,
+        count: 64,
+        offset: note_offset,
+    };
+    let exif_ifd = writer.append_ifd(vec![(tag::MAKER_NOTE, maker_note)], 0);
+    let main_ifd = writer.append_ifd(
+        vec![
+            (tag::MAKE, TagValue::Ascii(make)),
+            (tag::EXIF_IFD, TagValue::Long(vec![exif_ifd])),
+        ],
+        0,
+    );
+    writer.finish(main_ifd)
+}
+
+#[test]
+fn reads_focus_from_canon_and_sony_maker_notes_with_and_without_a_header() {
+    // One point of 60 by 40 in the middle of 600 by 400, in focus.
+    let canon_af_info = [0, 2, 1, 1, 600, 400, 600, 400, 60, 40, 0, 0, 1];
+    let sony_focus_location = [600, 400, 150, 100];
+    for (make, note_header, note_tag, words) in [
+        ("Canon", &b""[..], 0x0026, &canon_af_info[..]),
+        ("Canon", b"", 0x003C, &canon_af_info),
+        ("SONY", b"", 0x2027, &sony_focus_location),
+        ("SONY", b"SONY DSC \0\0\0", 0x2027, &sony_focus_location),
+    ] {
+        let file_bytes = raw_with_maker_note(make, note_header, note_tag, words);
+
+        let focus = RawInfo::from_bytes(&file_bytes).unwrap().focus;
+
+        assert!(focus.is_known(), "{make} {note_tag:#06x} {note_header:?}");
+    }
+}
