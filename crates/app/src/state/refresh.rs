@@ -244,10 +244,20 @@ impl State {
             return;
         }
         self.loader.replace(index, photo.item);
-        if let Some(reread) = photo.reread {
-            self.forget_what_was_shown_of(index);
-            self.show_reread(index, reread, marks);
+        match photo.reread {
+            Some(reread) => {
+                self.forget_what_was_shown_of(index);
+                self.show_reread(index, reread, marks);
+            }
+            None if self.loader.is_unreadable(index) => self.retry_thumbnail(index),
+            None => {}
         }
+    }
+
+    fn retry_thumbnail(&mut self, index: usize) {
+        self.thumbnails.forget(index);
+        self.loader.forget_unreadable(index);
+        self.loupe.images.remove(&index);
     }
 
     pub(super) fn forget_what_was_shown_of(&mut self, index: usize) {
@@ -255,6 +265,7 @@ impl State {
             return;
         };
         self.thumbnails.forget(index);
+        self.loader.forget_unreadable(index);
         self.loupe.images.remove(&index);
         self.loader.forget_offered_preview(index);
         self.histograms.remove(&photo);

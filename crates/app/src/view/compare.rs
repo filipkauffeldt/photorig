@@ -5,6 +5,7 @@ use super::marks::{label_dot, rating_stars, tag_square};
 use super::name_cut::cut_to;
 use super::picture::{fitted_size, shown_aspect};
 use super::single::{detail_layer, layered_picture, pan_cursor, photo_layers};
+use super::unreadable;
 use crate::loader::ThumbnailCache;
 use crate::settings::{NameKind, NameTruncation};
 use crate::state::{PictureSources, QuarterTurns, State, ZoomedPicture};
@@ -125,7 +126,17 @@ fn fitted_pane_picture(
 ) -> El {
     let (photo_width, photo_height) = fitted_size(shown_aspect(pictures, index), width, height);
     let area = el().size(photo_width, photo_height);
-    photo_layers(pictures, index, area, photo_width, photo_height)
+    let picture = match pictures.has_nothing_to_show_of(index) {
+        true => area.child(unreadable::placeholder(
+            pictures,
+            index,
+            photo_width,
+            photo_height,
+            format!("pane-unreadable{index}"),
+        )),
+        false => photo_layers(pictures, index, area, photo_width, photo_height),
+    };
+    picture
         .radius(size::IMAGE_RADIUS)
         .outline(size::OUTLINE, size::OUTLINE_OFFSET, outline)
 }

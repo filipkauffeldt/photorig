@@ -410,6 +410,9 @@ impl State {
                     eprintln!("loupe {}: {reason}", self.photos.image_name(index));
                     a_photo_could_not_be_read = true;
                 }
+                LoaderEvent::UnreadableChanged => {
+                    view_changed = true;
+                }
                 LoaderEvent::FactsRead(facts) => {
                     self.record_capture_facts(facts, transaction);
                     view_changed = true;
