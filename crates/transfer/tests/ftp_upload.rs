@@ -814,39 +814,163 @@ fn drops_count_only_while_the_server_gets_no_further_into_the_file() {
 #[test]
 fn a_waiting_job_tries_at_once_on_retry_and_ends_at_once_on_cancel() {
     let temp = tempfile::tempdir().unwrap();
-    let nobody_listens = TcpListener::bind("127.0.0.1:0")
+    let (queue, job, events) = waiting_job(temp.path());
+
+    queue.retry(job);
+    let tried_again = next_event(&events);
+    queue.cancel(job);
+
+    assert!(
+        matches!(&tried_again, UploadEvent::Waiting { reason, .. }
+            if reason == "host unreachable: 127.0.0.1"),
+        "{tried_again:?}"
+    );
+    assert!(matches!(next_event(&events), UploadEvent::Canceled { .. }));
+    queue.shutdown();
+}
+
+fn address_nobody_listens_on() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
-        .unwrap();
-    let source = source_of_length(temp.path(), 5);
+        .unwrap()
+}
 
+fn next_event(events: &std::sync::mpsc::Receiver<UploadEvent>) -> UploadEvent {
+    events
+        .recv_timeout(Duration::from_secs(10))
+        .expect("an event well before the next attempt is due")
+}
+
+// The next attempt is far off, so only what a test does can end the wait.
+fn waiting_job(temp: &Path) -> (UploadQueue, JobId, std::sync::mpsc::Receiver<UploadEvent>) {
+    let source = source_of_length(temp, 5);
     let (events, event_receiver) = std::sync::mpsc::channel();
     let options = QueueOptions {
         first_retry_delay: Duration::from_secs(30),
         ..quick_options()
     };
     let queue = UploadQueue::start_with(events, options);
-    let job = queue.enqueue(upload_job(
-        &source,
-        ftp_destination(nobody_listens, "/incoming"),
+    let destination = ftp_destination(address_nobody_listens_on(), "/incoming");
+    let job = queue.enqueue(upload_job(&source, destination));
+    assert!(matches!(
+        next_event(&event_receiver),
+        UploadEvent::Queued { .. }
     ));
-    let next = || {
-        event_receiver
-            .recv_timeout(Duration::from_secs(10))
-            .expect("an event well before the next attempt is due")
-    };
-    let waiting = |event: UploadEvent| match event {
-        UploadEvent::Waiting { reason, .. } => reason,
-        other => panic!("expected to wait, got {other:?}"),
-    };
+    assert!(matches!(
+        next_event(&event_receiver),
+        UploadEvent::Started { .. }
+    ));
+    assert!(matches!(
+        next_event(&event_receiver),
+        UploadEvent::Waiting { .. }
+    ));
+    (queue, job, event_receiver)
+}
 
-    assert!(matches!(next(), UploadEvent::Queued { .. }));
-    assert!(matches!(next(), UploadEvent::Started { .. }));
-    assert_eq!(waiting(next()), "host unreachable: 127.0.0.1");
-    queue.retry(job);
-    waiting(next());
+#[test]
+fn a_job_handed_in_while_its_worker_waits_takes_over_without_a_word_from_the_old_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    // Another attempt by the old worker would get through and send the older file.
+    let behavior = ServerBehavior {
+        hang_up_on_logins: 1,
+        ..ServerBehavior::default()
+    };
+    let (address, _) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let destination = ftp_destination(address, "/incoming");
+    let older = source_of_length(temp.path(), 5);
+    let newer = write_generated_file(temp.path(), "newer.jpg", 9);
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let options = QueueOptions {
+        first_retry_delay: Duration::from_secs(30),
+        ..quick_options()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    let job = queue.enqueue(upload_job(&older, destination.clone()));
+    while !matches!(next_event(&event_receiver), UploadEvent::Waiting { .. }) {}
+    let events = event_receiver;
+
+    queue.enqueue_with_id(job, upload_job(&newer, destination));
+
+    let collected = collect_events_until_settled(&events, 1);
+    queue.shutdown();
+    assert!(
+        matches!(collected[0], UploadEvent::Queued { .. }),
+        "{collected:?}"
+    );
+    assert_succeeded(&collected, job);
+    assert!(!server_root.join("incoming/a.jpg").exists());
+    assert_eq!(
+        std::fs::read(server_root.join("incoming/newer.jpg")).unwrap(),
+        std::fs::read(&newer).unwrap()
+    );
+}
+
+#[test]
+fn a_job_handed_in_while_the_file_is_going_out_follows_it_and_cancel_ends_both() {
+    for canceled in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let server_root = temp.path().join("remote");
+        std::fs::create_dir(&server_root).unwrap();
+        let behavior = ServerBehavior {
+            read_delay: Duration::from_millis(1),
+            ..ServerBehavior::default()
+        };
+        let (address, _) = ScriptedFtpServer::spawn(&server_root, behavior);
+        let older = write_generated_file(temp.path(), "a.jpg", 4 * 1024 * 1024);
+        let newer = write_generated_file(temp.path(), "newer.jpg", 9);
+        let destination = ftp_destination(address, "/incoming");
+        let (events, event_receiver) = std::sync::mpsc::channel();
+        let queue = UploadQueue::start_with(events, quick_options());
+        let job = queue.enqueue(upload_job(&older, destination.clone()));
+        while !matches!(next_event(&event_receiver), UploadEvent::Progress { .. }) {}
+
+        queue.enqueue_with_id(job, upload_job(&newer, destination));
+        if canceled {
+            queue.cancel(job);
+        }
+
+        let first = collect_events_until_settled(&event_receiver, 1);
+        if canceled {
+            assert!(matches!(first.last(), Some(UploadEvent::Canceled { .. })));
+            queue.shutdown();
+            assert!(event_receiver.try_recv().is_err());
+        } else {
+            assert_succeeded(&first, job);
+            assert_succeeded(&collect_events_until_settled(&event_receiver, 1), job);
+            queue.shutdown();
+            assert!(server_root.join("incoming/newer.jpg").is_file());
+        }
+    }
+}
+
+#[test]
+fn a_retry_of_a_job_that_is_canceled_but_still_running_is_kept() {
+    let temp = tempfile::tempdir().unwrap();
+    let (queue, job, events) = waiting_job(temp.path());
+
     queue.cancel(job);
-    assert!(matches!(next(), UploadEvent::Canceled { .. }));
+    queue.retry(job);
+
+    assert!(matches!(next_event(&events), UploadEvent::Canceled { .. }));
+    assert!(matches!(next_event(&events), UploadEvent::Queued { .. }));
+    assert!(matches!(next_event(&events), UploadEvent::Started { .. }));
+    queue.shutdown();
+}
+
+#[test]
+fn a_waiting_job_handed_back_as_failed_stops_waiting() {
+    let temp = tempfile::tempdir().unwrap();
+    let (queue, job, events) = waiting_job(temp.path());
+    let destination = ftp_destination(address_nobody_listens_on(), "/incoming");
+
+    queue.restore_failed(job, upload_job(&temp.path().join("a.jpg"), destination));
+    queue.retry(job);
+
+    // It is not queued again before the worker that was waiting has ended.
+    while !matches!(next_event(&events), UploadEvent::Queued { .. }) {}
     queue.shutdown();
 }
 
@@ -2005,6 +2129,42 @@ fn a_rename_whose_reply_was_lost_is_not_uploaded_a_second_time() {
         assert_eq!(replacement.files(), only_the_new_file(), "{if_exists:?}");
         assert_eq!(replacement.uploads(), 1);
     }
+}
+
+#[test]
+fn a_worker_that_moved_an_old_file_aside_settles_it_before_the_next_job_starts() {
+    let temp = tempfile::tempdir().unwrap();
+    let incoming = temp.path().join("incoming");
+    std::fs::create_dir(&incoming).unwrap();
+    std::fs::write(incoming.join("a.jpg"), b"delivered").unwrap();
+    let source = temp.path().join("a.jpg");
+    std::fs::write(&source, b"newer edit").unwrap();
+    let behavior = ServerBehavior {
+        lose_reply_to_rename: Some(1),
+        ..ServerBehavior::default()
+    };
+    let (address, _) = ScriptedFtpServer::spawn(temp.path(), behavior);
+    let destination = ftp_destination(address, "/incoming");
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let options = QueueOptions {
+        first_retry_delay: Duration::from_secs(30),
+        ..quick_options()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    let job = queue.enqueue(upload_job(&source, destination.clone()));
+    while !matches!(next_event(&event_receiver), UploadEvent::Retrying { .. }) {}
+
+    std::fs::write(&source, b"the latest edit").unwrap();
+    queue.enqueue_with_id(job, upload_job(&source, destination));
+
+    assert_succeeded(&collect_events_until_settled(&event_receiver, 1), job);
+    assert_succeeded(&collect_events_until_settled(&event_receiver, 1), job);
+    queue.shutdown();
+    let names: Vec<_> = std::fs::read_dir(&incoming)
+        .unwrap()
+        .map(|file| file.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["a.jpg"]);
 }
 
 struct CanceledSwap {

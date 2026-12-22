@@ -28,6 +28,7 @@ pub(crate) struct ServerWait {
     cancel_grace: Duration,
     cancel_noticed: OnceLock<Instant>,
     logged_in: Arc<AtomicBool>,
+    superseded: Arc<AtomicBool>,
 }
 
 impl ServerWait {
@@ -39,6 +40,7 @@ impl ServerWait {
             cancel_grace: Duration::ZERO,
             cancel_noticed: OnceLock::new(),
             logged_in: Arc::default(),
+            superseded: Arc::default(),
         }
     }
 
@@ -49,6 +51,12 @@ impl ServerWait {
             completion: every_step,
         };
         Self::new(host, timeouts, Arc::default())
+    }
+
+    // A connection still being set up is worth nothing to the job that replaces this one.
+    pub(crate) fn ending_before_login_once(mut self, superseded: Arc<AtomicBool>) -> Self {
+        self.superseded = superseded;
+        self
     }
 
     pub(crate) fn login_flag(&self) -> Arc<AtomicBool> {
@@ -72,8 +80,11 @@ impl ServerWait {
     }
 
     fn cancel_is_due(&self) -> bool {
-        self.cancel_flag.load(Ordering::Relaxed)
-            && self.cancel_noticed.get_or_init(Instant::now).elapsed() >= self.cancel_grace
+        let superseded_before_login =
+            self.superseded.load(Ordering::Relaxed) && !self.logged_in.load(Ordering::Relaxed);
+        superseded_before_login
+            || self.cancel_flag.load(Ordering::Relaxed)
+                && self.cancel_noticed.get_or_init(Instant::now).elapsed() >= self.cancel_grace
     }
 
     pub(crate) fn connection<T>(

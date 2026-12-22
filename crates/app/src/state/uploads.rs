@@ -211,6 +211,7 @@ pub(crate) struct Uploads {
     placeholders: HashMap<JobId, PathBuf>,
     unplanned: HashMap<JobId, PhotoToPlan>,
     temporary_files: HashMap<JobId, PathBuf>,
+    handed_to_the_queue: HashSet<JobId>,
     pending_copies: HashMap<JobId, PendingCopy>,
     marks: HashMap<PathBuf, PhotoUploads>,
     waiting_photos: HashSet<PathBuf>,
@@ -242,6 +243,7 @@ impl Uploads {
             placeholders: HashMap::new(),
             unplanned: HashMap::new(),
             temporary_files: HashMap::new(),
+            handed_to_the_queue: HashSet::new(),
             pending_copies: HashMap::new(),
             marks: HashMap::new(),
             waiting_photos: HashSet::new(),
@@ -295,6 +297,11 @@ impl Uploads {
     fn enqueue_as(&mut self, job_id: JobId, upload: QueuedUpload) {
         let job = upload.job.clone();
         self.register(job_id, upload, UploadPhase::Queued, None, 0);
+        self.hand_to_the_queue(job_id, job);
+    }
+
+    fn hand_to_the_queue(&mut self, job_id: JobId, job: UploadJob) {
+        self.handed_to_the_queue.insert(job_id);
         self.queue.enqueue_with_id(job_id, job);
     }
 
@@ -488,7 +495,7 @@ impl Uploads {
         };
         let attempts = self.attempts_of(job_id);
         self.register(job_id, upload.clone(), UploadPhase::Queued, None, attempts);
-        self.queue.enqueue_with_id(job_id, upload.job);
+        self.hand_to_the_queue(job_id, upload.job);
         Some(job_id)
     }
 
@@ -826,6 +833,9 @@ impl Uploads {
     }
 
     pub(crate) fn save_the_copy_of_a_sent_file(&mut self, job: JobId) {
+        if self.handed_to_the_queue.contains(&job) {
+            return;
+        }
         let Some(copy) = self.pending_copies.remove(&job) else {
             self.forget_temporary_file(job);
             return;
@@ -835,6 +845,9 @@ impl Uploads {
     }
 
     pub(crate) fn forget_the_copy_of_a_skipped_file(&mut self, job: JobId) {
+        if self.handed_to_the_queue.contains(&job) {
+            return;
+        }
         self.pending_copies.remove(&job);
         self.forget_temporary_file(job);
     }
@@ -851,6 +864,9 @@ impl Uploads {
 
     pub(crate) fn apply(&mut self, event: &UploadEvent) -> bool {
         let job = event_job(event);
+        if matches!(event, UploadEvent::Queued { .. }) {
+            self.handed_to_the_queue.remove(&job);
+        }
         let Some(view) = self.jobs.iter_mut().find(|view| view.job == job) else {
             return false;
         };
@@ -1039,9 +1055,8 @@ impl Uploads {
         match upload.needs_preparing() {
             false => {
                 self.register(job_id, upload, UploadPhase::Queued, None, attempts);
-                let recipe = &self.recipes[&job_id];
-                self.queue
-                    .enqueue_with_id(job_id, recipe.upload.job.clone());
+                let job = self.recipes[&job_id].upload.job.clone();
+                self.hand_to_the_queue(job_id, job);
             }
             true => {
                 self.register(job_id, upload, UploadPhase::Preparing, None, attempts);
@@ -1219,6 +1234,30 @@ mod tests {
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Queued);
         assert!(!uploads.is_preparing());
         assert_eq!(uploads.staged_file_count(), 1);
+    }
+
+    #[test]
+    fn a_send_that_ends_before_its_replacement_is_queued_leaves_the_new_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let new_copy = folder.path().join("new.jpg");
+        std::fs::write(&new_copy, b"jpeg").unwrap();
+        let mut uploads = Uploads::new();
+        let job = uploads.enqueue(queued_render_of("/photos/1.NEF", "agency"));
+        let queued = UploadEvent::Queued {
+            job,
+            file_name: "1.NEF".into(),
+        };
+        uploads.apply(&queued);
+        let mut replacement = queued_render_of("/photos/1.NEF", "agency");
+        replacement.temporary_file = Some(new_copy.clone());
+        uploads.enqueue_as(job, replacement);
+
+        uploads.save_the_copy_of_a_sent_file(job);
+
+        assert!(new_copy.exists());
+        uploads.apply(&queued);
+        uploads.save_the_copy_of_a_sent_file(job);
+        assert!(!new_copy.exists());
     }
 
     #[test]

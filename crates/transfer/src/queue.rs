@@ -4,7 +4,7 @@ use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -78,6 +78,8 @@ enum UploadOutcome {
     Skipped,
     Failed,
     Canceled,
+    // Ended without a word, to make way for the job handed in for the same id.
+    Superseded,
 }
 
 enum Delivery {
@@ -123,6 +125,8 @@ impl UploadQueue {
         JobId(self.next_job_id.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// A job still running under this id is followed by this one. If it is only waiting, it ends
+    /// at once without an event.
     pub fn enqueue_with_id(&self, job_id: JobId, job: UploadJob) {
         let _ = self.commands.send(Command::Enqueue(job_id, job));
     }
@@ -176,7 +180,7 @@ struct Dispatcher {
     pending: VecDeque<JobId>,
     running_counts: HashMap<String, usize>,
     running_remote_targets: HashSet<String>,
-    running_jobs: HashMap<JobId, JobSignals>,
+    running_jobs: HashMap<JobId, RunningJob>,
     worker_threads: Vec<JoinHandle<()>>,
     events: Sender<UploadEvent>,
     completions: Sender<Completion>,
@@ -186,6 +190,54 @@ struct Dispatcher {
 struct JobSignals {
     cancel: Arc<AtomicBool>,
     try_now: Arc<AtomicBool>,
+    superseded: Arc<AtomicBool>,
+    // Held while a worker reports its end, so that a successor's events only come after.
+    ending: Arc<Mutex<()>>,
+}
+
+struct RunningJob {
+    signals: JobSignals,
+    successor: Option<Successor>,
+}
+
+// Handed in while the worker for the same id was still running.
+enum Successor {
+    Send(UploadJob),
+    KeepAsFailed(UploadJob),
+    KeepAsCanceled(UploadJob),
+}
+
+impl Successor {
+    fn into_job(self) -> UploadJob {
+        match self {
+            Self::Send(job) | Self::KeepAsFailed(job) | Self::KeepAsCanceled(job) => job,
+        }
+    }
+}
+
+impl RunningJob {
+    fn make_way_for(&mut self, successor: Successor) {
+        self.signals.superseded.store(true, Ordering::Relaxed);
+        self.signals.try_now.store(true, Ordering::Relaxed);
+        self.successor = Some(successor);
+    }
+
+    fn cancel(&mut self) {
+        self.signals.cancel.store(true, Ordering::Relaxed);
+        self.successor = self
+            .successor
+            .take()
+            .map(|successor| Successor::KeepAsCanceled(successor.into_job()));
+    }
+
+    fn retry(&mut self, running_job: &UploadJob) {
+        let canceled = self.signals.cancel.load(Ordering::Relaxed);
+        match self.successor.take() {
+            Some(successor) => self.make_way_for(Successor::Send(successor.into_job())),
+            None if canceled => self.make_way_for(Successor::Send(running_job.clone())),
+            None => self.signals.try_now.store(true, Ordering::Relaxed),
+        }
+    }
 }
 
 fn dispatch_commands(
@@ -227,9 +279,15 @@ fn dispatch_commands(
 
 impl Dispatcher {
     fn enqueue(&mut self, job_id: JobId, job: UploadJob) {
-        if self.is_running(job_id) {
+        if let Some(running) = self.running_jobs.get_mut(&job_id) {
+            running.make_way_for(Successor::Send(job));
             return;
         }
+        self.list_as_pending(job_id, job);
+        self.pending.push_back(job_id);
+    }
+
+    fn list_as_pending(&mut self, job_id: JobId, job: UploadJob) {
         let entry = entry_for(job, JobState::Pending);
         let _ = self.events.send(UploadEvent::Queued {
             job: job_id,
@@ -237,11 +295,11 @@ impl Dispatcher {
         });
         self.pending.retain(|pending| *pending != job_id);
         self.entries.insert(job_id, entry);
-        self.pending.push_back(job_id);
     }
 
     fn restore_failed(&mut self, job_id: JobId, job: UploadJob) {
-        if self.is_running(job_id) {
+        if let Some(running) = self.running_jobs.get_mut(&job_id) {
+            running.make_way_for(Successor::KeepAsFailed(job));
             return;
         }
         self.pending.retain(|pending| *pending != job_id);
@@ -249,13 +307,9 @@ impl Dispatcher {
             .insert(job_id, entry_for(job, JobState::Failed));
     }
 
-    fn is_running(&self, job_id: JobId) -> bool {
-        self.running_jobs.contains_key(&job_id)
-    }
-
     fn cancel(&mut self, job_id: JobId) {
-        if let Some(signals) = self.running_jobs.get(&job_id) {
-            signals.cancel.store(true, Ordering::Relaxed);
+        if let Some(running) = self.running_jobs.get_mut(&job_id) {
+            running.cancel();
             return;
         }
         let pending_position = match self.pending.iter().position(|pending| *pending == job_id) {
@@ -275,8 +329,10 @@ impl Dispatcher {
     }
 
     fn retry(&mut self, job_id: JobId) {
-        if let Some(signals) = self.running_jobs.get(&job_id) {
-            signals.try_now.store(true, Ordering::Relaxed);
+        if let Some(running) = self.running_jobs.get_mut(&job_id) {
+            if let Some(entry) = self.entries.get(&job_id) {
+                running.retry(&entry.job);
+            }
             return;
         }
         let entry = match self.entries.get_mut(&job_id) {
@@ -297,7 +353,7 @@ impl Dispatcher {
     }
 
     fn worker_finished(&mut self, job_id: JobId, outcome: UploadOutcome) {
-        self.running_jobs.remove(&job_id);
+        let running = self.running_jobs.remove(&job_id);
         let entry = match self.entries.get_mut(&job_id) {
             Some(entry) => entry,
             None => return,
@@ -306,12 +362,39 @@ impl Dispatcher {
             UploadOutcome::Succeeded => JobState::Succeeded,
             UploadOutcome::Skipped => JobState::Skipped,
             UploadOutcome::Failed => JobState::Failed,
-            UploadOutcome::Canceled => JobState::Canceled,
+            UploadOutcome::Canceled | UploadOutcome::Superseded => JobState::Canceled,
         };
         if let Some(running) = self.running_counts.get_mut(&entry.destination_key) {
             *running = running.saturating_sub(1);
         }
         self.running_remote_targets.remove(&entry.remote_target_key);
+        if let Some(running) = running {
+            self.follow_up(job_id, outcome, running);
+        }
+    }
+
+    fn follow_up(&mut self, job_id: JobId, outcome: UploadOutcome, running: RunningJob) {
+        drop(running.signals.ending.lock());
+        let canceled_after_it_had_made_way = matches!(outcome, UploadOutcome::Superseded)
+            && running.signals.cancel.load(Ordering::Relaxed);
+        if canceled_after_it_had_made_way && let Some(entry) = self.entries.get(&job_id) {
+            let _ = self.events.send(UploadEvent::Canceled {
+                job: job_id,
+                file_name: entry.file_name.clone(),
+            });
+        }
+        match running.successor {
+            Some(Successor::Send(job)) => {
+                self.list_as_pending(job_id, job);
+                self.pending.push_front(job_id);
+            }
+            Some(Successor::KeepAsFailed(job)) => self.restore_failed(job_id, job),
+            Some(Successor::KeepAsCanceled(job)) => {
+                self.entries
+                    .insert(job_id, entry_for(job, JobState::Canceled));
+            }
+            None => {}
+        }
     }
 
     fn start_ready_jobs(&mut self) {
@@ -355,7 +438,11 @@ impl Dispatcher {
         let destination_key = entry.destination_key.clone();
         let remote_target_key = entry.remote_target_key.clone();
         let signals = JobSignals::default();
-        self.running_jobs.insert(job_id, signals.clone());
+        let running = RunningJob {
+            signals: signals.clone(),
+            successor: None,
+        };
+        self.running_jobs.insert(job_id, running);
         *self.running_counts.entry(destination_key).or_insert(0) += 1;
         self.running_remote_targets.insert(remote_target_key);
         let events = self.events.clone();
@@ -385,8 +472,8 @@ impl Dispatcher {
                 entry.state = JobState::Canceled;
             }
         }
-        for signals in self.running_jobs.values() {
-            signals.cancel.store(true, Ordering::Relaxed);
+        for running in self.running_jobs.values() {
+            running.signals.cancel.store(true, Ordering::Relaxed);
         }
         for worker_thread in self.worker_threads.drain(..) {
             let _ = worker_thread.join();
@@ -434,40 +521,56 @@ fn run_upload(
         job: job_id,
         file_name: file_name.clone(),
     });
-    let (outcome, terminal_event) =
-        match upload_with_retries(job_id, &job, &file_name, &options, &events, &signals) {
-            Ok(Delivery::Sent { remote_file_name }) => (
-                UploadOutcome::Succeeded,
-                UploadEvent::Succeeded {
-                    job: job_id,
-                    file_name,
-                    remote_file_name,
-                },
-            ),
-            Ok(Delivery::Skipped) => (
-                UploadOutcome::Skipped,
-                UploadEvent::Skipped {
-                    job: job_id,
-                    file_name,
-                },
-            ),
-            Err(TransferError::Canceled) => (
-                UploadOutcome::Canceled,
-                UploadEvent::Canceled {
-                    job: job_id,
-                    file_name,
-                },
-            ),
-            Err(failure) => (
-                UploadOutcome::Failed,
-                UploadEvent::Failed {
-                    job: job_id,
-                    file_name,
-                    reason: failure.to_string(),
-                    trust_problem: failure.trust_problem(),
-                },
-            ),
-        };
+    let delivery = upload_with_retries(job_id, &job, &file_name, &options, &events, &signals);
+    let names_a_file_left_on_the_server = matches!(
+        delivery,
+        Err(TransferError::OldFileLeftBehind { .. } | TransferError::OldFileNotRemoved { .. })
+    );
+    let (outcome, terminal_event) = match delivery {
+        Ok(Delivery::Sent { remote_file_name }) => (
+            UploadOutcome::Succeeded,
+            UploadEvent::Succeeded {
+                job: job_id,
+                file_name,
+                remote_file_name,
+            },
+        ),
+        Ok(Delivery::Skipped) => (
+            UploadOutcome::Skipped,
+            UploadEvent::Skipped {
+                job: job_id,
+                file_name,
+            },
+        ),
+        Err(TransferError::Canceled) => (
+            UploadOutcome::Canceled,
+            UploadEvent::Canceled {
+                job: job_id,
+                file_name,
+            },
+        ),
+        Err(failure) => (
+            UploadOutcome::Failed,
+            UploadEvent::Failed {
+                job: job_id,
+                file_name,
+                reason: failure.to_string(),
+                trust_problem: failure.trust_problem(),
+            },
+        ),
+    };
+    let _ending = signals
+        .ending
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let makes_way = signals.superseded.load(Ordering::Relaxed)
+        && !signals.cancel.load(Ordering::Relaxed)
+        && !names_a_file_left_on_the_server
+        && matches!(outcome, UploadOutcome::Failed | UploadOutcome::Canceled);
+    if makes_way {
+        let _ = completions.send(Completion(job_id, UploadOutcome::Superseded));
+        return;
+    }
     // The dispatcher must know the job is over before anyone can answer the event with a retry.
     let _ = completions.send(Completion(job_id, outcome));
     let _ = events.send(terminal_event);
@@ -509,6 +612,7 @@ fn upload_with_retries(
         source_fingerprint: &source_fingerprint,
         total_bytes,
         cancel_flag: &signals.cancel,
+        superseded: &signals.superseded,
         options,
     };
     let mut unsettled = Unsettled::default();
@@ -531,6 +635,9 @@ fn upload_with_retries(
             Ok(delivery) => break Ok(delivery),
             Err(failure) => failure,
         };
+        if must_make_way(signals, &unsettled) {
+            break Err(TransferError::Canceled);
+        }
         let logged_in = trace.logged_in.load(Ordering::Relaxed);
         if logged_in {
             unreached_in_a_row = 0;
@@ -567,7 +674,7 @@ fn upload_with_retries(
                 delay
             }
         };
-        if let Err(canceled) = wait_before_next_attempt(delay, signals) {
+        if let Err(canceled) = wait_before_next_attempt(delay, signals, &unsettled) {
             break Err(canceled);
         }
     };
@@ -580,6 +687,7 @@ struct AttemptInput<'a> {
     source_fingerprint: &'a SourceFingerprint,
     total_bytes: u64,
     cancel_flag: &'a Arc<AtomicBool>,
+    superseded: &'a Arc<AtomicBool>,
     options: &'a QueueOptions,
 }
 
@@ -664,7 +772,10 @@ fn attempt_upload(
     drops: &mut DropRecord,
 ) -> Result<Delivery> {
     let destination = &input.job.destination;
-    let server_wait = input.server_wait();
+    let mut server_wait = input.server_wait();
+    if !unsettled.holds_an_old_file() {
+        server_wait = server_wait.ending_before_login_once(input.superseded.clone());
+    }
     trace.logged_in = server_wait.login_flag();
     let mut transport = connect_transport(
         destination,
@@ -769,16 +880,29 @@ fn retry_delay(first_retry_delay: Duration, attempt: u32) -> Duration {
         .min(MAX_RETRY_DELAY)
 }
 
-fn wait_before_next_attempt(delay: Duration, signals: &JobSignals) -> Result<()> {
+// Only this worker knows of an old file it has renamed aside on the server, so it stays until that is
+// settled.
+fn must_make_way(signals: &JobSignals, unsettled: &Unsettled) -> bool {
+    signals.superseded.load(Ordering::Relaxed) && !unsettled.holds_an_old_file()
+}
+
+fn wait_before_next_attempt(
+    delay: Duration,
+    signals: &JobSignals,
+    unsettled: &Unsettled,
+) -> Result<()> {
     let wake_at = Instant::now() + delay;
-    while Instant::now() < wake_at && !signals.try_now.swap(false, Ordering::Relaxed) {
-        if signals.cancel.load(Ordering::Relaxed) {
+    loop {
+        // A hand-in also asks to try now, so whether to make way is decided first.
+        if signals.cancel.load(Ordering::Relaxed) || must_make_way(signals, unsettled) {
             return Err(TransferError::Canceled);
         }
         let remaining = wake_at.saturating_duration_since(Instant::now());
+        if signals.try_now.swap(false, Ordering::Relaxed) || remaining.is_zero() {
+            return Ok(());
+        }
         std::thread::sleep(remaining.min(CANCEL_POLL_INTERVAL));
     }
-    Ok(())
 }
 
 struct ProgressReporter {

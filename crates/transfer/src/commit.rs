@@ -15,6 +15,10 @@ struct OldFile {
 }
 
 impl Unsettled {
+    pub(crate) fn holds_an_old_file(&self) -> bool {
+        self.old_file.is_some()
+    }
+
     pub(crate) fn explain(self, cause: TransferError) -> TransferError {
         let Some(old_file) = self.old_file else {
             return cause;
