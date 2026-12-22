@@ -150,10 +150,7 @@ pub(crate) mod windows {
             let failure = open_to_read_data(&path).unwrap_err();
 
             assert_eq!(failure.nt_status, Some(STATUS_DELETE_PENDING));
-            assert_eq!(
-                classify_failure(failure.nt_status),
-                FailureClass::DeletePending
-            );
+            assert_eq!(classify_failure(&failure), FailureClass::DeletePending);
             drop(held);
             assert!(open_to_read_data(&path).unwrap_err().is_not_found());
         }
@@ -165,7 +162,7 @@ pub(crate) mod windows {
             let failure = open_to_read_data(&folder.path().join("shot.NEF")).unwrap_err();
 
             assert!(failure.is_not_found());
-            assert_eq!(classify_failure(failure.nt_status), FailureClass::Real);
+            assert_eq!(classify_failure(&failure), FailureClass::Real);
         }
 
         #[test]

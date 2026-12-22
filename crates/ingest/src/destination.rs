@@ -720,7 +720,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_unreadable_destination_file_is_reported_as_the_real_access_error_at_once() {
+    fn an_unreadable_destination_file_is_reported_as_the_real_access_error() {
         use std::os::unix::fs::PermissionsExt;
 
         let root = tempfile::tempdir().unwrap();
