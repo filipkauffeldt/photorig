@@ -9,6 +9,8 @@ const CROP_TOP_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "Cro
 const CROP_RIGHT_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropRight");
 const CROP_BOTTOM_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropBottom");
 const CROP_ANGLE_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropAngle");
+const ALREADY_APPLIED_PROPERTY: PropertySpec =
+    simple(CAMERA_RAW_NAMESPACE, "crs", "AlreadyApplied");
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Crop {
@@ -36,7 +38,7 @@ impl Crop {
 }
 
 pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
-    if crop_is_switched_off(document) {
+    if crop_is_switched_off(document) || is_already_in_the_pixels(document) {
         return None;
     }
     let crop = Crop {
@@ -53,6 +55,13 @@ fn crop_is_switched_off(document: &XmlElement) -> bool {
     property_texts(document, HAS_CROP_PROPERTY)
         .first()
         .is_some_and(|text| matches!(text.trim().to_lowercase().as_str(), "false" | "0"))
+}
+
+// Lightroom marks a picture it exported: the crop beside the mark is cut into the pixels.
+fn is_already_in_the_pixels(document: &XmlElement) -> bool {
+    property_texts(document, ALREADY_APPLIED_PROPERTY)
+        .first()
+        .is_some_and(|text| text.trim().eq_ignore_ascii_case("true"))
 }
 
 fn edge_of(document: &XmlElement, property: PropertySpec) -> Option<f32> {
@@ -97,6 +106,16 @@ mod tests {
                 angle_degrees: 0.0
             }
         );
+    }
+
+    // As Lightroom marks a file it exported.
+    #[test]
+    fn a_crop_already_cut_into_the_pixels_is_not_read_as_a_crop() {
+        let document = sidecar(
+            r#"crs:AlreadyApplied="True" crs:HasCrop="True" crs:CropLeft="0.1" crs:CropTop="0.2" crs:CropRight="0.9" crs:CropBottom="0.8""#,
+        );
+
+        assert_eq!(crop_of(&document), None);
     }
 
     #[test]
