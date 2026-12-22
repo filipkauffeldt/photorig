@@ -62,6 +62,8 @@ Press <kbd data-windows="C" data-mac="C">C</kbd> to crop the current photo, or c
 
 The crop is written as Lightroom's crop settings (`crs:`), to the sidecar of a RAW file and inside a JPEG, and the picture's pixels are not changed. A photo with a crop made here or in Lightroom is shown cropped and straightened in the grid, the filmstrip, Single and Compare; turn **Settings → General → Show crop** off to see whole pictures. Zooming in shows the whole picture, unstraightened: a double-click keeps the point you clicked under the pointer, and <kbd data-windows="Z" data-mac="Z">Z</kbd> opens on the focus point or else the middle of the crop. The histogram is of the whole picture. A photo exported from Lightroom with its crop already applied is shown as it is.
 
+A crop that a DNG holds inside it, or in a sidecar, is shown too. One inside a DNG whose previews Adobe software rendered is taken to be in those previews already.
+
 DNG files cannot be cropped yet, and neither can a RAW + JPEG pair whose two pictures have different shapes. A video cannot be cropped.
 
 ## Tagging, ratings, and color labels

@@ -7,17 +7,19 @@ use photorig_core::MetadataFields;
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
 use crate::crop::write_crop;
+use crate::dng::{DngBlocks, read_dng_blocks};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
 use crate::jpeg::{JpegMetadataEmbed, JpegSegments, embed_metadata, read_jpeg_metadata_segments};
 use crate::paths::{
-    MetadataTarget, existing_sidecar_of, is_jpeg_path, is_xmp_path, metadata_target,
+    MetadataTarget, existing_sidecar_of, is_dng_path, is_jpeg_path, is_xmp_path, metadata_target,
     sidecar_path_for,
 };
 use crate::xml::XmlElement;
 use crate::xmp::{
-    PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,
+    PhotoMetadata, merge_metadata, new_document, overlay_sidecar, parse_xmp, read_metadata,
+    serialize_packet,
 };
 
 const JPEG_READ_BUFFER_BYTES: usize = 64 * 1024;
@@ -28,6 +30,9 @@ pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
     }
     if is_xmp_path(path) {
         return read_xmp_file_metadata(path);
+    }
+    if is_dng_path(path) {
+        return read_dng_metadata(path, &sidecar_path_for(path));
     }
     match existing_sidecar_of(path) {
         Some(sidecar) => read_xmp_file_metadata(&sidecar),
@@ -57,6 +62,23 @@ pub fn write_metadata_change(path: &Path, change: &MetadataChange) -> Result<()>
 
 pub fn sidecar_of(path: &Path) -> PathBuf {
     sidecar_path_for(path)
+}
+
+fn read_dng_metadata(dng: &Path, sidecar: &Path) -> Result<PhotoMetadata> {
+    let mut metadata = metadata_inside(&read_dng_blocks(dng)?);
+    overlay_sidecar(&mut metadata, &read_xmp_file_document(sidecar)?);
+    Ok(metadata)
+}
+
+fn metadata_inside(blocks: &DngBlocks) -> PhotoMetadata {
+    let mut metadata = blocks
+        .xmp_document()
+        .map(|document| read_metadata(&document))
+        .unwrap_or_default();
+    if let Some(iim_fields) = blocks.iim_fields() {
+        fill_fields_missing_in_xmp(&mut metadata.fields, &iim_fields);
+    }
+    metadata
 }
 
 fn read_xmp_file_metadata(path: &Path) -> Result<PhotoMetadata> {

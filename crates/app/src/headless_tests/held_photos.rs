@@ -2,9 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use photorig_core::{Action, Rating};
-use photorig_meta::{
-    PhotoMetadata, read_photo_metadata, sidecar_capture_time, write_photo_metadata,
-};
+use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata, xmp_capture_time};
 use rune::{Key, Shell, TextEdit, Tx};
 
 use super::background_file_operations::{
@@ -200,7 +198,7 @@ fn a_rating_given_during_a_time_shift_is_written_once_the_shift_is_done() {
     let raw = folder.path().join("a.NEF");
     assert!(!written_while_the_shift_held_it);
     assert_eq!(rating_of_file(&raw), Rating::new(3).unwrap());
-    let shifted = sidecar_capture_time(&raw).unwrap().to_string();
+    let shifted = xmp_capture_time(&raw).unwrap().to_string();
     assert_eq!(shifted, "2026-12-01 11:00:00");
 }
 

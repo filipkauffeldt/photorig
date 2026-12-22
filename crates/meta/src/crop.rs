@@ -93,6 +93,19 @@ fn rounded(value: f32, decimals: usize) -> f32 {
     number_text(value, decimals).parse().unwrap_or(value)
 }
 
+pub(crate) fn states_a_crop(document: &XmlElement) -> bool {
+    [
+        HAS_CROP_PROPERTY,
+        CROP_LEFT_PROPERTY,
+        CROP_TOP_PROPERTY,
+        CROP_RIGHT_PROPERTY,
+        CROP_BOTTOM_PROPERTY,
+        CROP_ANGLE_PROPERTY,
+    ]
+    .into_iter()
+    .any(|property| described_text(document, property).is_some())
+}
+
 pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
     if says_false(document, HAS_CROP_PROPERTY) || is_already_in_the_pixels(document) {
         return None;

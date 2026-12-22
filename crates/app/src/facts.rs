@@ -56,7 +56,7 @@ pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
     }
     .unwrap_or_default();
     if !is_jpeg(path)
-        && let Some(shifted) = photorig_meta::sidecar_capture_time(path)
+        && let Some(shifted) = photorig_meta::xmp_capture_time(path)
     {
         facts.capture_time = Some(shifted);
     }

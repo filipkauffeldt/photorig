@@ -495,6 +495,10 @@ pub fn parse_datasets(block: &[u8]) -> Result<Vec<(u8, u8, Vec<u8>)>> {
     let mut cursor = 0;
     while cursor < block.len() {
         if block[cursor] != DATASET_MARKER {
+            // A TIFF tag of type LONG pads the block with zeros to a multiple of four bytes.
+            if cursor > 0 && block[cursor..].iter().all(|&byte| byte == 0) {
+                break;
+            }
             return Err(MetaError::iim_corrupt(format!(
                 "expected a dataset marker at byte {cursor}"
             )));

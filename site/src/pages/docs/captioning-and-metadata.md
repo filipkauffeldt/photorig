@@ -4,7 +4,7 @@ title: Captioning and metadata
 description: Caption photo sequences from the keyboard, copy and paste IPTC fields, and run find and replace across photos.
 ---
 
-The metadata sidebar on the right shows camera info, a histogram, and editable IPTC fields for the active photo. PhotoRig saves edits to `<basename>.xmp` sidecars for RAW files without touching the RAW file, and embeds XMP and IPTC-IIM metadata inside JPEGs, including the companion JPEG of a RAW + JPEG pair.
+The metadata sidebar on the right shows camera info, a histogram, and editable IPTC fields for the active photo. PhotoRig saves edits to `<basename>.xmp` sidecars for RAW files without touching the RAW file, and embeds XMP and IPTC-IIM metadata inside JPEGs, including the companion JPEG of a RAW + JPEG pair. DNG files are also read from the XMP and IPTC-IIM inside them; whatever a sidecar beside a DNG states takes precedence.
 
 ## Metadata panel
 

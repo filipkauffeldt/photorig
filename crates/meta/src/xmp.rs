@@ -2,7 +2,7 @@ use photorig_core::{ColorLabel, MetadataFields, Orientation, Rating};
 use serde::{Deserialize, Serialize};
 
 use crate::contact::{self, contact_members, member_texts, serialize_unshown};
-use crate::crop::{Crop, crop_of};
+use crate::crop::{Crop, crop_of, states_a_crop};
 use crate::fields::{self, FieldName, FieldValue};
 use crate::namespaces::{declare_namespaces_of, repair_undeclared_prefixes};
 use crate::xml::{XmlAttribute, XmlContent, XmlElement, parse_document, serialize_document};
@@ -351,6 +351,38 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         crop: crop_of(document),
         raw_rating,
         raw_label,
+    }
+}
+
+// A sidecar's property wins even when empty, which is how it clears the file's value. Crop edges
+// only mean something together, so they are replaced together.
+pub(crate) fn overlay_sidecar(metadata: &mut PhotoMetadata, sidecar: &XmlElement) {
+    let stated = read_metadata(sidecar);
+    for property in FIELD_PROPERTIES {
+        if has_property(sidecar, property.spec) {
+            let value = fields::value(&stated.fields, property.field);
+            fields::set(&mut metadata.fields, property.field, value);
+        }
+    }
+    if has_property(sidecar, RATING_PROPERTY) {
+        metadata.rating = stated.rating;
+        metadata.raw_rating = stated.raw_rating;
+    }
+    if has_property(sidecar, LABEL_PROPERTY) {
+        metadata.label = stated.label;
+        metadata.raw_label = stated.raw_label;
+    }
+    if has_property(sidecar, TAGGED_PROPERTY) {
+        metadata.tagged = stated.tagged;
+    }
+    if has_property(sidecar, ORIENTATION_PROPERTY) {
+        metadata.orientation = stated.orientation;
+    }
+    if stated.unshown_contact_info.is_some() {
+        metadata.unshown_contact_info = stated.unshown_contact_info;
+    }
+    if states_a_crop(sidecar) {
+        metadata.crop = stated.crop;
     }
 }
 

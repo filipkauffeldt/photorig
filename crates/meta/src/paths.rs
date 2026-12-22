@@ -25,6 +25,10 @@ pub fn is_jpeg_path(path: &Path) -> bool {
     EMBEDDED_EXTENSIONS.contains(&extension_of(path).as_str())
 }
 
+pub(crate) fn is_dng_path(path: &Path) -> bool {
+    extension_of(path) == "dng"
+}
+
 pub fn is_xmp_path(path: &Path) -> bool {
     extension_of(path) == "xmp"
 }

@@ -6,6 +6,7 @@ use photorig_core::Rating;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
+use crate::dng::read_dng_blocks;
 use crate::error::Result;
 use crate::jpeg::{
     self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
@@ -17,9 +18,9 @@ use crate::paths::{
 use crate::photo::{read_photo_metadata, write_metadata_change};
 use crate::xml::XmlElement;
 use crate::xmp::{
-    EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, carries_no_properties, merge_metadata,
-    new_document, parse_xmp, remove_simple_date, serialize_packet, set_simple_date,
-    simple_date_text,
+    EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, carries_no_properties, has_property,
+    merge_metadata, new_document, parse_xmp, remove_simple_date, serialize_packet, set_simple_date,
+    simple, simple_date_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -106,10 +107,18 @@ const ENTRY_VALUE_OFFSET: usize = 8;
 const SOI_BYTES: usize = 2;
 const MARKER_BYTES: usize = 2;
 
-pub fn sidecar_capture_time(path: &Path) -> Option<NaiveDateTime> {
+/// The capture time XMP states, which stands over the camera's own.
+pub fn xmp_capture_time(path: &Path) -> Option<NaiveDateTime> {
+    let date = match read_sidecar_stating_a_capture_date(path) {
+        Some(sidecar) => first_capture_date(&sidecar),
+        None => first_capture_date(&read_dng_blocks(path).ok()?.xmp_document()?),
+    };
+    date?.parse::<NaiveDateTime>().ok()
+}
+
+fn read_sidecar_stating_a_capture_date(path: &Path) -> Option<XmlElement> {
     let packet = fs::read_to_string(existing_sidecar_of(path)?).ok()?;
-    let document = parse_xmp(&packet).ok()?;
-    first_capture_date(&document)?.parse::<NaiveDateTime>().ok()
+    parse_xmp(&packet).ok().filter(states_a_capture_date)
 }
 
 pub fn shift_capture_time(
@@ -291,10 +300,22 @@ fn write_date(
     }
 }
 
+const CAPTURE_DATE_PROPERTIES: [(&str, &str); 3] = [
+    (EXIF_NAMESPACE, "DateTimeOriginal"),
+    (PHOTOSHOP_NAMESPACE, "DateCreated"),
+    (XMP_NAMESPACE, "CreateDate"),
+];
+
+fn states_a_capture_date(document: &XmlElement) -> bool {
+    CAPTURE_DATE_PROPERTIES
+        .iter()
+        .any(|&(namespace, local)| has_property(document, simple(namespace, "", local)))
+}
+
 fn first_capture_date(document: &XmlElement) -> Option<String> {
-    simple_date_text(document, EXIF_NAMESPACE, "DateTimeOriginal")
-        .or_else(|| simple_date_text(document, PHOTOSHOP_NAMESPACE, "DateCreated"))
-        .or_else(|| simple_date_text(document, XMP_NAMESPACE, "CreateDate"))
+    CAPTURE_DATE_PROPERTIES
+        .iter()
+        .find_map(|&(namespace, local)| simple_date_text(document, namespace, local))
 }
 
 fn xmp_date(time: NaiveDateTime) -> String {
@@ -310,13 +331,13 @@ fn exif_date(time: NaiveDateTime) -> String {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Endian {
+pub(crate) enum Endian {
     Little,
     Big,
 }
 
 impl Endian {
-    fn of(block: &[u8]) -> Option<Self> {
+    pub(crate) fn of(block: &[u8]) -> Option<Self> {
         match block.get(0..2)? {
             b"II" => Some(Self::Little),
             b"MM" => Some(Self::Big),
@@ -413,11 +434,11 @@ fn patch_ascii_entry(block: &mut [u8], endian: Endian, ifd: usize, tag: u16, val
     false
 }
 
-fn read_u16(block: &[u8], endian: Endian, at: usize) -> Option<u16> {
+pub(crate) fn read_u16(block: &[u8], endian: Endian, at: usize) -> Option<u16> {
     Some(endian.u16(block.get(at..at + 2)?))
 }
 
-fn read_u32(block: &[u8], endian: Endian, at: usize) -> Option<u32> {
+pub(crate) fn read_u32(block: &[u8], endian: Endian, at: usize) -> Option<u32> {
     Some(endian.u32(block.get(at..at + 4)?))
 }
 
@@ -573,7 +594,7 @@ mod tests {
             sidecar.contains("<photoshop:DateCreated>2026-12-01T17:40:38</photoshop:DateCreated>")
         );
         assert_eq!(
-            sidecar_capture_time(&raw_path).map(|time| time.to_string()),
+            xmp_capture_time(&raw_path).map(|time| time.to_string()),
             Some("2026-12-01 17:40:38".to_owned())
         );
         assert_eq!(
@@ -678,10 +699,7 @@ mod tests {
             }
         );
         redo_capture_time_shift(&raw_path, &shift).unwrap();
-        assert_eq!(
-            sidecar_capture_time(&raw_path),
-            Some(at("2026-12-01 19:42:08"))
-        );
+        assert_eq!(xmp_capture_time(&raw_path), Some(at("2026-12-01 19:42:08")));
     }
 
     #[test]
@@ -701,7 +719,7 @@ mod tests {
         let restored = read_photo_metadata(&raw_path).unwrap();
         assert_eq!(restored.fields.city.as_deref(), Some("Bonn"));
         assert_eq!(restored.fields.date_created, None);
-        assert_eq!(sidecar_capture_time(&raw_path), None);
+        assert_eq!(xmp_capture_time(&raw_path), None);
     }
 
     #[test]
@@ -715,7 +733,7 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        assert_eq!(sidecar_capture_time(&raw_path), Some(shift.after));
+        assert_eq!(xmp_capture_time(&raw_path), Some(shift.after));
         assert_eq!(
             read_photo_metadata(&raw_path)
                 .unwrap()

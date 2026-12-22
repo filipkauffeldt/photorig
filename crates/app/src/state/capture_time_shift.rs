@@ -630,7 +630,7 @@ mod tests {
 
     use chrono::NaiveDateTime;
     use photorig_core::Action;
-    use photorig_meta::{read_photo_metadata, sidecar_capture_time};
+    use photorig_meta::{read_photo_metadata, xmp_capture_time};
     use photorig_preview::{RgbaImage, encode_jpeg};
     use rune::{Mods, Tx};
 
@@ -713,7 +713,7 @@ mod tests {
         state.metadata.fence_saves().wait();
 
         let raw = folder.path().join("a.NEF");
-        assert_eq!(sidecar_capture_time(&raw), Some(at("2026-12-01 17:42:18")));
+        assert_eq!(xmp_capture_time(&raw), Some(at("2026-12-01 17:42:18")));
         assert_eq!(read_photo_metadata(&raw).unwrap().rating.stars(), 3);
         assert!(!folder.path().join("a.HIF.xmp").exists());
     }
@@ -820,7 +820,7 @@ mod tests {
 
         assert_eq!(capture_times(&state), shifted_times);
         assert_eq!(
-            sidecar_capture_time(&folder.path().join("c.NEF")),
+            xmp_capture_time(&folder.path().join("c.NEF")),
             Some(shifted_times[2])
         );
     }
@@ -854,7 +854,7 @@ mod tests {
 
         let shifted = at("2026-12-01 17:42:53");
         assert_eq!(
-            sidecar_capture_time(&folder.path().join("a.NEF")),
+            xmp_capture_time(&folder.path().join("a.NEF")),
             Some(shifted)
         );
         assert_eq!(
@@ -895,7 +895,7 @@ mod tests {
             sidecar.contains("<photoshop:DateCreated>2026-12-01T17:42:28</photoshop:DateCreated>")
         );
         assert_eq!(
-            sidecar_capture_time(&folder.path().join("a.NEF")),
+            xmp_capture_time(&folder.path().join("a.NEF")),
             Some(at("2026-12-01 17:42:28"))
         );
     }

@@ -5,6 +5,7 @@ mod codes;
 mod contact;
 mod crop;
 mod digital_source;
+mod dng;
 mod error;
 mod exif;
 #[cfg(test)]
@@ -35,7 +36,7 @@ mod xmp;
 
 pub use capture_time::{
     CaptureTimeShift, StoredCaptureDates, redo_capture_time_shift, shift_capture_time,
-    sidecar_capture_time, undo_capture_time_shift,
+    undo_capture_time_shift, xmp_capture_time,
 };
 
 pub use change::{MetadataChange, MetadataPart};
