@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rune::Tx;
@@ -27,6 +28,7 @@ impl HoldingWork {
 struct PhotoHold {
     work: HoldingWork,
     job: BatchJobId,
+    files: Vec<PathBuf>,
 }
 
 // One operation at a time may write to the listed photos. Until it releases them, the saves of the
@@ -66,9 +68,9 @@ impl State {
             !self.photos_are_held(),
             "only one operation holds the photos at a time"
         );
-        self.holds.held = Some(PhotoHold { work, job });
         self.postpone_reading_the_folder_again();
-        self.metadata.hold_saves(files);
+        self.metadata.hold_saves(files.clone());
+        self.holds.held = Some(PhotoHold { work, job, files });
     }
 
     fn postpone_reading_the_folder_again(&mut self) {
@@ -82,19 +84,23 @@ impl State {
     }
 
     pub(super) fn release_photos(&mut self, moves: &[MovedFile], deleted: Vec<PathBuf>) {
-        self.holds.held = None;
+        let held_files = (self.holds.held.take()).map_or_else(Vec::new, |hold| hold.files);
         let renamed = moves.iter().map(|one| (one.from.clone(), one.to.clone()));
         self.metadata.release_saves(renamed.collect(), deleted);
         self.uploads.carry_marks_along(moves);
-        self.adopt_moved_paths(moves);
+        self.adopt_moved_paths(&held_files, moves);
     }
 
-    fn adopt_moved_paths(&mut self, moves: &[MovedFile]) {
+    fn adopt_moved_paths(&mut self, held_files: &[PathBuf], moves: &[MovedFile]) {
         if moves.is_empty() {
             return;
         }
         let renames = renames_by_origin(moves);
-        for index in 0..self.photos.image_count() {
+        let moved_or_held: BTreeSet<usize> = (renames.keys().copied())
+            .chain(held_files.iter().map(PathBuf::as_path))
+            .filter_map(|file| self.photos.index_of_path(file))
+            .collect();
+        for index in moved_or_held {
             self.adopt_renamed_paths(index, &renames);
         }
     }

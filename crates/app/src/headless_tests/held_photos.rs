@@ -596,11 +596,17 @@ fn a_refresh_that_arrives_while_a_field_is_typed_in_keeps_the_typing() {
 }
 
 #[test]
-fn a_move_that_left_a_file_behind_lists_the_photo_where_its_files_are() {
-    let folder = raw_folder(&["a.NEF"]);
+fn a_rename_that_left_a_companion_behind_lists_the_photo_where_its_files_are() {
+    let folder = photo_folder(&[("a.JPG", "NIKON Z 6", CAPTURED_AT)]);
+    let raw = exif_tiff("NIKON Z 6", CAPTURED_AT, 1);
+    std::fs::write(folder.path().join("a.NEF"), raw).unwrap();
     let mut app = open_at_its_first_photo(&folder);
-    let before = canonical(folder.path()).join("a.NEF");
-    let after = canonical(folder.path()).join("final.NEF");
+    let primary = canonical(folder.path()).join("a.NEF");
+    let before = canonical(folder.path()).join("a.JPG");
+    let after = canonical(folder.path()).join("final.JPG");
+    hold_the_file_operation(&mut app);
+    app.runtime
+        .update(|state, transaction| rename_selection(state, transaction, "final"));
     std::fs::rename(&before, &after).unwrap();
     let stranded = vec![MovedFile {
         from: before.clone(),
@@ -624,9 +630,14 @@ fn a_move_that_left_a_file_behind_lists_the_photo_where_its_files_are() {
                 },
             });
     });
-    wait_for_the_jobs(&mut app);
+    app.settle();
 
-    assert_eq!(app.state().photos.records()[0].path, after);
+    let listed = &app.state().photos.records()[0];
+    assert_eq!(listed.path, primary);
+    assert_eq!(listed.companion, Some(after));
     let shown = app.state().notices.toast().unwrap().detail.clone().unwrap();
-    assert!(shown.contains("final.NEF"), "{shown}");
+    assert!(shown.contains("final.JPG"), "{shown}");
+    app.click("batch-progress-cancel");
+    release_the_file_operation(&mut app);
+    wait_for_the_jobs(&mut app);
 }
