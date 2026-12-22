@@ -18,6 +18,7 @@ use rune::Waker;
 use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::durable_copy;
 use crate::facts::is_jpeg;
+pub(crate) use crate::library::file_name as file_name_of;
 use crate::metadata::{SaveCheck, expansion_context};
 use crate::send::{
     PlannedFile, PreparedFile, SendOptions, SendRequest, convert_to_srgb, copy_folder_for,
@@ -605,13 +606,6 @@ fn metadata_of(source: &Path) -> Result<PhotoMetadata, String> {
 
 fn fields_of(source: &Path) -> Result<MetadataFields, String> {
     metadata_of(source).map(|metadata| metadata.fields)
-}
-
-pub(crate) fn file_name_of(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
 }
 
 fn resized_jpeg_with_metadata(entry: &ExportEntry, long_edge: u32) -> Result<Vec<u8>, String> {
