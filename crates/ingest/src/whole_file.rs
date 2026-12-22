@@ -93,28 +93,45 @@ pub(crate) fn is_whole(file: &mut (impl Read + Seek), extension: &str) -> io::Re
 
 /// Looks into a file that has stopped changing.
 ///
-/// Where the format states no end of its own, a file ending in zeros is taken for one whose
-/// full size was set aside before it was written.
-fn completeness_of(file: &mut (impl Read + Seek), extension: &str) -> io::Result<Completeness> {
+/// A file ending in zeros may be one whose full size was set aside before it was written, so
+/// unless the padding its boxes end with explains them it has to prove its end.
+pub(crate) fn completeness_of(
+    file: &mut (impl Read + Seek),
+    extension: &str,
+) -> io::Result<Completeness> {
     let length = file.seek(SeekFrom::End(0))?;
     if length == 0 {
         return Ok(Completeness::CutShort);
     }
-    match End::of(extension) {
+    let found = match End::of(extension) {
         End::OfItsBoxes {
             required,
             with_unexplained_zeros,
-        } => holds_whole_boxes(file, length, required, with_unexplained_zeros),
-        End::OfItsMxfFooter => mxf::completeness(file, length),
-        End::OfItsRedEndBlock => r3d::completeness(file, length),
-        End::OfItsTransportPackets => transport_stream::completeness(file, length),
-        _ if ends_in_zeros(file, length)? => Ok(Completeness::CutShort),
-        End::OfItsPictures => holds_its_pictures(file, length).map(Completeness::whole_if),
-        End::OfItsRiffChunk => holds_its_riff_chunk(file, length).map(Completeness::whole_if),
-        End::OfItsRafParts => holds_its_raf_parts(file, length).map(Completeness::whole_if),
-        End::NotAskedFor => Ok(Completeness::Whole),
-        End::Unsaid => Ok(Completeness::Unproven),
+        } => return holds_whole_boxes(file, length, required, with_unexplained_zeros),
+        End::OfItsMxfFooter => mxf::completeness(file, length)?,
+        End::OfItsRedEndBlock => r3d::completeness(file, length)?,
+        End::OfItsTransportPackets => transport_stream::completeness(file, length)?,
+        _ if ends_in_zeros(file, length)? => Completeness::CutShort,
+        End::OfItsPictures => Completeness::whole_if(holds_its_pictures(file, length)?),
+        End::OfItsRiffChunk => Completeness::whole_if(holds_its_riff_chunk(file, length)?),
+        End::OfItsRafParts => Completeness::whole_if(holds_its_raf_parts(file, length)?),
+        End::NotAskedFor => Completeness::Whole,
+        End::Unsaid => Completeness::Unproven,
+    };
+    match found {
+        Completeness::Unproven => unproven_unless_it_ends_in_zeros(file, length),
+        proven => Ok(proven),
     }
+}
+
+fn unproven_unless_it_ends_in_zeros(
+    file: &mut (impl Read + Seek),
+    length: u64,
+) -> io::Result<Completeness> {
+    Ok(match ends_in_zeros(file, length)? {
+        true => Completeness::CutShort,
+        false => Completeness::Unproven,
+    })
 }
 
 fn ends_in_zeros(file: &mut (impl Read + Seek), length: u64) -> io::Result<bool> {
@@ -144,7 +161,7 @@ fn holds_whole_boxes(
     let mut boxes_left = MOST_BOXES;
     while position < length {
         if boxes_left == 0 {
-            return Ok(Completeness::Unproven);
+            return unproven_unless_it_ends_in_zeros(file, length);
         }
         boxes_left -= 1;
         let Some((kind, size)) = read_box_header(file, position, length)? else {
@@ -435,9 +452,12 @@ mod tests {
         let footer = partition(0x04, open.footer_offset as u64, 0);
         let indexed = open.ending_with(&[footer.clone(), random_index_pack()]);
 
+        let zero_tail = [&open.header_and_body[..], &[0; 5000]].concat();
+
         assert_found(
             "MXF",
             &[
+                ("ending in zeros", &zero_tail, CutShort),
                 ("with an index pack", &indexed, Whole),
                 ("without one", &open.ending_with(&[footer]), Unproven),
                 ("cut in the data", &indexed[..indexed.len() / 2], Unproven),
@@ -465,6 +485,7 @@ mod tests {
                 ("not yet written", &set_aside, CutShort),
                 ("an unknown header", &block(b"RED3", 6000), Unproven),
                 ("too short for a header", &first[..5], Unproven),
+                ("all zeros", &[0; 6000], CutShort),
             ],
         );
 
@@ -491,7 +512,7 @@ mod tests {
                 (
                     "ending in zeros",
                     &[&first[..], &[0; 9000]].concat(),
-                    Unproven,
+                    CutShort,
                 ),
                 ("a damaged size", &damaged_size, Unproven),
             ],
@@ -519,6 +540,7 @@ mod tests {
                     ("cut in the first packet", &stream[..100], CutShort),
                     ("not yet written", &set_aside, CutShort),
                     ("no sync at the start", &stream[1..], Unproven),
+                    ("all zeros", &[0; 6000], CutShort),
                 ],
             );
         }
