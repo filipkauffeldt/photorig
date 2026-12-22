@@ -259,7 +259,7 @@ fn first_photos_in_sort_order(
     is_cancelled: impl Fn() -> bool,
 ) -> Result<Vec<Item>, AppError> {
     let mut photos = Vec::new();
-    for photo in library::items_in_folder(folder)? {
+    for photo in library::items_in_folder(folder)?.items {
         if is_cancelled() {
             return Ok(Vec::new());
         }

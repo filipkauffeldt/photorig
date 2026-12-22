@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
@@ -12,9 +12,57 @@ use crate::error::AppError;
 use crate::facts::{is_jpeg, jpeg_exif};
 use crate::jpeg_thumbnail::decode_jpeg_thumbnail;
 use crate::synthetic;
+use crate::view_text::grouped_thousands;
 
 const PREVIEW_EDGE: u32 = 1600;
 const FIRST_SYNTHETIC_NUMBER: u32 = 8330;
+const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
+const IMAGE_AND_VIDEO_TYPES: [&str; 34] = [
+    "HEIC", "HEIF", "HIF", "AVIF", "TIF", "TIFF", "PNG", "PSD", "WEBP", "GIF", "BMP", "NRW", "ORF",
+    "RW2", "PEF", "SRW", "3FR", "FFF", "IIQ", "X3F", "CRW", "GPR", "RWL", "MOV", "MP4", "M4V",
+    "AVI", "MTS", "M2TS", "MXF", "CRM", "NEV", "R3D", "BRAW",
+];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FilesNotShown {
+    counts_by_type: BTreeMap<&'static str, usize>,
+}
+
+impl FilesNotShown {
+    pub(crate) fn total(&self) -> usize {
+        self.counts_by_type.values().sum()
+    }
+
+    pub(crate) fn type_summary(&self) -> String {
+        let mut types: Vec<(&'static str, usize)> = (self.counts_by_type.iter())
+            .map(|(&file_type, &count)| (file_type, count))
+            .collect();
+        types.sort_by(|(first_type, first_count), (second_type, second_count)| {
+            second_count
+                .cmp(first_count)
+                .then_with(|| first_type.cmp(second_type))
+        });
+        (types.into_iter())
+            .map(|(file_type, count)| format!("{} {file_type}", grouped_thousands(count)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn record(&mut self, file_type: &'static str) {
+        *self.counts_by_type.entry(file_type).or_insert(0) += 1;
+    }
+
+    fn merge(&mut self, other: Self) {
+        for (file_type, count) in other.counts_by_type {
+            *self.counts_by_type.entry(file_type).or_insert(0) += count;
+        }
+    }
+}
+
+pub(crate) struct Listing {
+    pub(crate) items: Vec<Item>,
+    pub(crate) files_not_shown: FilesNotShown,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -106,12 +154,12 @@ fn synthetic_photo(index: u32, (long_edge, short_edge): (u32, u32)) -> RgbaImage
     synthetic::landscape(index, long_edge, short_edge)
 }
 
-pub(crate) fn items_in_folder(folder: &Path) -> Result<Vec<Item>, AppError> {
-    let (image_files, voice_memos) = list_images_and_voice_memos(folder)?;
-    Ok(attach_voice_memos(
-        pair_jpegs_with_raws(image_files),
-        voice_memos,
-    ))
+pub(crate) fn items_in_folder(folder: &Path) -> Result<Listing, AppError> {
+    let (image_files, voice_memos, files_not_shown) = list_files(folder)?;
+    Ok(Listing {
+        items: attach_voice_memos(pair_jpegs_with_raws(image_files), voice_memos),
+        files_not_shown,
+    })
 }
 
 pub(crate) fn check_folder_can_be_listed(folder: &Path) -> Result<(), AppError> {
@@ -137,12 +185,18 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
     Ok(raw_count + jpeg_stems.difference(&raw_stems).count())
 }
 
-pub(crate) fn items_in_folders(folders: &[PathBuf]) -> Result<Vec<Item>, AppError> {
+pub(crate) fn items_in_folders(folders: &[PathBuf]) -> Result<Listing, AppError> {
     let mut items = Vec::new();
+    let mut files_not_shown = FilesNotShown::default();
     for folder in folders {
-        items.extend(items_in_folder(folder)?);
+        let listed = items_in_folder(folder)?;
+        items.extend(listed.items);
+        files_not_shown.merge(listed.files_not_shown);
     }
-    Ok(items)
+    Ok(Listing {
+        items,
+        files_not_shown,
+    })
 }
 
 pub(crate) fn lists(folder: &Path, file: &Path) -> bool {
@@ -156,13 +210,55 @@ pub(crate) fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn list_images_and_voice_memos(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
-    let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = (read_folder(folder)?.flatten())
+fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShown), AppError> {
+    let paths: Vec<PathBuf> = (read_folder(folder)?.flatten())
         .filter(is_not_a_folder)
         .map(|entry| entry.path())
-        .partition(|path| is_jpeg(path) || is_readable_raw(path));
-    let voice_memos = others.into_iter().filter(|path| is_wav(path)).collect();
-    Ok((images, voice_memos))
+        .collect();
+    let shown_stems: HashSet<String> = (paths.iter())
+        .filter(|path| is_shown_photo(path))
+        .map(|path| lowercase_stem(path))
+        .collect();
+    let mut image_files = Vec::new();
+    let mut voice_memos = Vec::new();
+    let mut files_not_shown = FilesNotShown::default();
+    for path in paths {
+        if is_shown_photo(&path) {
+            image_files.push(path);
+            continue;
+        }
+        if is_wav(&path) {
+            voice_memos.push(path.clone());
+        }
+        if is_hidden_file(&path) || is_heif_with_a_shown_photo(&path, &shown_stems) {
+            continue;
+        }
+        if let Some(file_type) = not_shown_type(&path) {
+            files_not_shown.record(file_type);
+        }
+    }
+    Ok((image_files, voice_memos, files_not_shown))
+}
+
+fn is_shown_photo(path: &Path) -> bool {
+    is_jpeg(path) || is_readable_raw(path)
+}
+
+fn is_hidden_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
+fn is_heif_with_a_shown_photo(path: &Path, shown_stems: &HashSet<String>) -> bool {
+    let is_heif = path.extension().is_some_and(|extension| {
+        (HEIF_EXTENSIONS.into_iter()).any(|heif| extension.eq_ignore_ascii_case(heif))
+    });
+    is_heif && shown_stems.contains(&lowercase_stem(path))
+}
+
+fn not_shown_type(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?;
+    (IMAGE_AND_VIDEO_TYPES.into_iter()).find(|file_type| extension.eq_ignore_ascii_case(file_type))
 }
 
 fn read_folder(folder: &Path) -> Result<ReadDir, AppError> {
@@ -298,7 +394,7 @@ mod tests {
             std::fs::write(folder.path().join(name), b"").unwrap();
         }
 
-        let items = items_in_folder(folder.path()).unwrap();
+        let items = items_in_folder(folder.path()).unwrap().items;
 
         let names: Vec<String> = items.iter().map(Item::name).collect();
         assert_eq!(names, ["a.JPG", "b.NEF"]);
@@ -310,7 +406,123 @@ mod tests {
     fn touch(folder: &Path, relative: &str) {
         let path = folder.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"").unwrap();
+        match relative.ends_with('/') {
+            true => std::fs::create_dir_all(&path).unwrap(),
+            false => std::fs::write(path, b"").unwrap(),
+        }
+    }
+
+    fn files_not_shown_of(folders: &[&[&str]]) -> FilesNotShown {
+        let directories: Vec<tempfile::TempDir> = (folders.iter())
+            .map(|names| {
+                let folder = tempfile::tempdir().unwrap();
+                for name in *names {
+                    touch(folder.path(), name);
+                }
+                folder
+            })
+            .collect();
+        let paths: Vec<PathBuf> = (directories.iter())
+            .map(|folder| folder.path().to_owned())
+            .collect();
+        items_in_folders(&paths).unwrap().files_not_shown
+    }
+
+    #[test]
+    fn counts_only_image_and_video_files_that_are_not_shown() {
+        let cases: &[(&[&[&str]], usize, &str)] = &[
+            (&[&["a.NEF", "b.JPG", "c.jpeg"]], 0, ""),
+            (
+                &[&[
+                    "a.nrw", "b.orf", "c.RW2", "d.pef", "e.srw", "f.arw", "g.cr2",
+                ]],
+                0,
+                "",
+            ),
+            (
+                &[&[
+                    "a.mov", "b.MOV", "c.MOV", "d.HEIC", "e.heic", "f.TIF", "g.TIFF",
+                ]],
+                7,
+                "3 MOV, 2 HEIC, 1 TIF, 1 TIFF",
+            ),
+            (
+                &[&[
+                    "a.3fr", "b.FFF", "c.iiq", "d.X3F", "e.crw", "f.gpr", "g.RWL",
+                ]],
+                7,
+                "1 3FR, 1 CRW, 1 FFF, 1 GPR, 1 IIQ, 1 RWL, 1 X3F",
+            ),
+            (
+                &[&[
+                    "a.png", "b.psd", "c.WEBP", "d.gif", "e.bmp", "f.avif", "g.heif", "h.HIF",
+                ]],
+                8,
+                "1 AVIF, 1 BMP, 1 GIF, 1 HEIF, 1 HIF, 1 PNG, 1 PSD, 1 WEBP",
+            ),
+            (
+                &[&[
+                    "a.mp4", "b.M4V", "c.avi", "d.mts", "e.M2TS", "f.mxf", "g.crm", "h.nev",
+                    "i.R3D", "j.braw",
+                ]],
+                10,
+                "1 AVI, 1 BRAW, 1 CRM, 1 M2TS, 1 M4V, 1 MP4, 1 MTS, 1 MXF, 1 NEV, 1 R3D",
+            ),
+            (
+                &[&["._DSC_1.MOV", ".hidden.HEIC", ".a.png", "shown.MOV"]],
+                1,
+                "1 MOV",
+            ),
+            (
+                &[&[
+                    "a.NEF",
+                    "a.HEIC",
+                    "b.jpg",
+                    "B.heif",
+                    "c.dng",
+                    "c.HIF",
+                    "c.png",
+                    "DSC_1.NEF",
+                    "dsc_1.Heic",
+                ]],
+                1,
+                "1 PNG",
+            ),
+            (
+                &[&["solo.HEIC", "other.NEF", "solo.PNG"]],
+                2,
+                "1 HEIC, 1 PNG",
+            ),
+            (&[&["a.x3f", "a.HEIC"]], 2, "1 HEIC, 1 X3F"),
+            (
+                &[&["a.NEF", "a.TIF", "a.MOV", "a.PNG"]],
+                3,
+                "1 MOV, 1 PNG, 1 TIF",
+            ),
+            (
+                &[&[
+                    "a.xmp",
+                    "b.WAV",
+                    "c.txt",
+                    "README",
+                    "unknown.xyz",
+                    "folder.MOV/",
+                ]],
+                0,
+                "",
+            ),
+            (
+                &[&["a.NEF", "a.HEIC", "clip.MOV"], &["a.HEIC", "b.mp4"]],
+                3,
+                "1 HEIC, 1 MOV, 1 MP4",
+            ),
+        ];
+
+        for &(folders, total, summary) in cases {
+            let files_not_shown = files_not_shown_of(folders);
+            assert_eq!(files_not_shown.total(), total, "{folders:?}");
+            assert_eq!(files_not_shown.type_summary(), summary, "{folders:?}");
+        }
     }
 
     #[test]
@@ -326,7 +538,7 @@ mod tests {
             touch(folder.path(), name);
         }
 
-        let items = items_in_folder(folder.path()).unwrap();
+        let items = items_in_folder(folder.path()).unwrap().items;
 
         let names: Vec<String> = items.iter().map(Item::name).collect();
         assert_eq!(names, ["top.jpg"]);
@@ -347,7 +559,7 @@ mod tests {
             touch(folder.path(), raw);
             touch(folder.path(), jpeg);
 
-            let items = items_in_folder(folder.path()).unwrap();
+            let items = items_in_folder(folder.path()).unwrap().items;
 
             assert_eq!(items.len(), 1, "{raw} + {jpeg}");
             assert_eq!(items[0].name(), raw);
@@ -361,7 +573,7 @@ mod tests {
         touch(folder.path(), "ND5_0829.NEF");
         touch(folder.path(), "Export/ND5_0829.jpg");
 
-        let items = items_in_folder(folder.path()).unwrap();
+        let items = items_in_folder(folder.path()).unwrap().items;
 
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].companion(), None);
@@ -373,7 +585,7 @@ mod tests {
         touch(folder.path(), "ND5_0829.NEF");
         touch(folder.path(), "nd5_0829.WAV");
 
-        let items = items_in_folder(folder.path()).unwrap();
+        let items = items_in_folder(folder.path()).unwrap().items;
 
         assert_eq!(
             items[0].voice_memo(),
@@ -430,7 +642,7 @@ mod tests {
         }
         std::fs::create_dir(folder.path().join("g.jpg")).unwrap();
 
-        let listed = items_in_folder(folder.path()).unwrap().len();
+        let listed = items_in_folder(folder.path()).unwrap().items.len();
 
         assert_eq!(photo_count_in_folder(folder.path()).unwrap(), listed);
     }

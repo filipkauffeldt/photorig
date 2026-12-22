@@ -8,7 +8,7 @@ use super::{Photos, State, ViewMode, unculled_record};
 use crate::error::AppError;
 use crate::facts::{CaptureFacts, read_capture_facts};
 use crate::inbox::{Inbox, Post};
-use crate::library::{self, Item};
+use crate::library::{self, FilesNotShown, Item};
 use crate::metadata::{Marks, ScannedPhoto, UnsavedChanges, scan_sidecar};
 use crate::theme::size;
 
@@ -17,6 +17,7 @@ const COARSEST_FILE_TIME: Duration = Duration::from_secs(2);
 struct Rescan {
     listed_at: SystemTime,
     photos: Vec<RescannedPhoto>,
+    files_not_shown: FilesNotShown,
 }
 
 pub(super) struct RescannedPhoto {
@@ -180,6 +181,7 @@ impl State {
             self.photos.withdraw(index);
         }
         self.folder.read_at = rescan.listed_at;
+        self.files_not_shown = rescan.files_not_shown;
         self.reorder(transaction);
         if let Some(place) = place {
             self.keep_place_in_grid(place, transaction);
@@ -299,14 +301,20 @@ fn rescan_folders(
     unsaved: &UnsavedChanges,
 ) -> Result<Rescan, AppError> {
     let listed_at = SystemTime::now();
-    let photos = library::items_in_folders(folders)?
+    let listing = library::items_in_folders(folders)?;
+    let photos = listing
+        .items
         .into_iter()
         .map(|item| {
             let known_size = known_sizes.get(&item.path()).copied();
             inspect(item, known_size, read_at, unsaved)
         })
         .collect();
-    Ok(Rescan { listed_at, photos })
+    Ok(Rescan {
+        listed_at,
+        photos,
+        files_not_shown: listing.files_not_shown,
+    })
 }
 
 pub(super) fn inspect(
@@ -479,6 +487,7 @@ mod tests {
                     )
                 })
                 .collect(),
+            files_not_shown: FilesNotShown::default(),
         }
     }
 

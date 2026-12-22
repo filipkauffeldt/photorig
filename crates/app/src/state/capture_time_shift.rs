@@ -578,7 +578,7 @@ mod tests {
     }
 
     fn state_over(folder: &Path) -> State {
-        let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().into();
+        let items: Arc<[Item]> = library::items_in_folder(folder).unwrap().items.into();
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
         state.browsing.stage_grid_width(868.0);
@@ -932,7 +932,7 @@ mod tests {
         state.open_shift_time();
         state.shift_seconds_mut().unwrap().text = "30".into();
         state.apply_shift_capture_time(&mut transaction);
-        let items: Arc<[Item]> = library::items_in_folder(other.path()).unwrap().into();
+        let items: Arc<[Item]> = library::items_in_folder(other.path()).unwrap().items.into();
         state.photos.relist(&items);
         state.photos.stage_capture_time(0, at(FIRST_FRAME));
         state.capture_time_shifts.release_the_worker();
@@ -999,7 +999,7 @@ mod tests {
         events.send(ShiftEvent::Shifted(first.unwrap()));
         state.apply_capture_time_shift_events(&mut transaction);
 
-        let items: Arc<[Item]> = library::items_in_folder(other.path()).unwrap().into();
+        let items: Arc<[Item]> = library::items_in_folder(other.path()).unwrap().items.into();
         state.photos.relist(&items);
         for index in 0..state.photos.image_count() {
             state.photos.stage_capture_time(index, at(FIRST_FRAME));

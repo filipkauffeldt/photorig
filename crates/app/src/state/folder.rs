@@ -15,7 +15,7 @@ use super::folder_listing::ListingTarget;
 use super::{Overlay, Photos, State};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
-use crate::library::{self, Item};
+use crate::library::{self, FilesNotShown, Item};
 use crate::loader::{Loader, indices_of_files};
 use crate::settings::MultipleFolders;
 
@@ -393,7 +393,12 @@ impl State {
 
     pub(super) fn show_empty_library(&mut self, transaction: &mut Tx) {
         let no_photos: Arc<[Item]> = Vec::new().into();
-        self.show_photos(&no_photos, Folder::default(), transaction);
+        self.show_photos(
+            &no_photos,
+            Folder::default(),
+            FilesNotShown::default(),
+            transaction,
+        );
     }
 
     pub(super) fn try_open_folder(
@@ -421,6 +426,7 @@ impl State {
         &mut self,
         items: &Arc<[Item]>,
         folder: Folder,
+        files_not_shown: FilesNotShown,
         transaction: &mut Tx,
     ) {
         self.folder_listing.stop_awaiting();
@@ -432,6 +438,7 @@ impl State {
             .folder_list
             .take_what_was_read_of(&folder.members, items);
         self.folder = folder;
+        self.files_not_shown = files_not_shown;
         self.replace_photos(items, &mut known);
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();
         self.note_the_open_folders_are_readable();

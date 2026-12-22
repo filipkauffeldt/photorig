@@ -9,6 +9,7 @@ mod copy_fields;
 mod crop;
 mod export;
 mod file_ops;
+mod files_not_shown;
 mod filmstrip;
 mod find_replace;
 mod focus;

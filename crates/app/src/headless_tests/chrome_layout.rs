@@ -1,5 +1,10 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::zoom::single_view_of_a_decoded_photo_over_four_times_the_stage;
 use super::*;
+use crate::facts::tests::jpeg_taken_with;
+use crate::state::JobProgress;
 
 fn rects(app: &Harness, keys: &[&str]) -> Vec<(String, [f32; 4])> {
     keys.iter()
@@ -172,4 +177,72 @@ fn the_footer_controls_stay_put_while_the_counts_grow() {
 
     assert!(rect_of(&app, "counts")[2] > counts_width);
     assert_eq!(footer_anchors(&app), one_selected);
+}
+
+#[test]
+fn the_footer_fits_the_short_window_with_a_hidden_count_and_a_running_job() {
+    let folder = tempfile::tempdir().unwrap();
+    for index in 0..12 {
+        let taken = format!("2026:12:01 10:00:{index:02}");
+        std::fs::write(
+            folder.path().join(format!("photo{index}.jpg")),
+            jpeg_taken_with("NIKON Z 6", &taken, 1),
+        )
+        .unwrap();
+    }
+    for name in [
+        "a.MOV", "b.MOV", "c.MOV", "d.HEIC", "e.HEIC", "f.TIF", "g.TIF", "h.PNG", "i.AVI", "j.MP4",
+        "k.WEBP", "l.BMP",
+    ] {
+        std::fs::write(folder.path().join(name), b"").unwrap();
+    }
+    let options = Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), SHORT_WINDOW);
+    let started = Rc::new(RefCell::new(None));
+    let slot = started.clone();
+    app.runtime.update(move |state, _| {
+        *slot.borrow_mut() = Some(state.batch_jobs.start(
+            "Exporting to a folder with a remarkably long name that keeps going and going",
+            JobProgress::Determinate {
+                done: 42,
+                total: 240,
+            },
+            true,
+        ));
+    });
+    app.settle();
+    let _job = started.take().expect("the job started");
+
+    let [footer_left, _, footer_width, _] = rect_of(&app, "footer");
+    assert_inside_window("footer", rect_of(&app, "footer"));
+    let footer_right = footer_left + footer_width;
+    let anchors = [
+        "batch-progress-slot",
+        "counts",
+        "files-not-shown",
+        "auto-advance",
+        "view-control",
+    ]
+    .map(|key| (key, rect_of(&app, key)));
+    for (key, [left, _, width, _]) in anchors {
+        assert!(
+            left >= footer_left && left + width <= footer_right && width > 0.0,
+            "{key} at {left} + {width} leaves the footer at {footer_left} + {footer_right}"
+        );
+    }
+    let mut by_left = anchors;
+    by_left.sort_by(|(_, first), (_, second)| first[0].total_cmp(&second[0]));
+    for pair in by_left.windows(2) {
+        let [(first_key, first), (second_key, second)] = pair else {
+            continue;
+        };
+        assert!(
+            first[0] + first[2] <= second[0] + 0.5,
+            "{first_key} overlaps {second_key}"
+        );
+    }
+    assert!(app.shows_text("12 not shown"));
 }
