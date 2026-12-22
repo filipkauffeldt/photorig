@@ -255,6 +255,17 @@ pub(crate) fn field_kit() -> &'static Kit {
     &KIT
 }
 
+pub(crate) fn field_select_kit() -> &'static Kit {
+    static KIT: LazyLock<Kit> = LazyLock::new(|| {
+        let mut select = kit().clone();
+        select.c.bg_base = colors().raised;
+        select.ty.ui_compact = type_::SECONDARY;
+        select.elevation = select.elevation.with_input(Vec::new());
+        select
+    });
+    &KIT
+}
+
 pub(crate) fn quiet_kit() -> &'static Kit {
     static KIT: LazyLock<Kit> = LazyLock::new(|| {
         let mut quiet = kit().clone();
@@ -405,7 +416,7 @@ pub(crate) mod size {
     pub(crate) const TEMPLATE_DIALOG: f32 = 440.0;
     pub(crate) const TEMPLATE_EDITOR: (f32, f32) = (780.0, 560.0);
     pub(crate) const TEMPLATE_CHECKBOX: f32 = 16.0;
-    pub(crate) const TEMPLATE_LABEL: f32 = 104.0;
+    pub(crate) const TEMPLATE_LABEL: f32 = 144.0;
     pub(crate) const TEMPLATE_MODE: f32 = 88.0;
     pub(crate) const COPY_FIELDS_POPOVER: f32 = 230.0;
     pub(crate) const BATCH_JOBS_POPOVER: f32 = 320.0;

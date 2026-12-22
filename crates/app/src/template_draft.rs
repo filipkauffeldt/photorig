@@ -22,23 +22,17 @@ pub(crate) enum EditorTab {
     Credits,
     Location,
     EventAndJob,
-    Categories,
     Rights,
-    Contact,
-    Accessibility,
     Marks,
 }
 
 impl EditorTab {
-    pub(crate) const ALL: [EditorTab; 9] = [
+    pub(crate) const ALL: [EditorTab; 6] = [
         EditorTab::Description,
         EditorTab::Credits,
         EditorTab::Location,
         EditorTab::EventAndJob,
-        EditorTab::Categories,
         EditorTab::Rights,
-        EditorTab::Contact,
-        EditorTab::Accessibility,
         EditorTab::Marks,
     ];
 
@@ -48,33 +42,27 @@ impl EditorTab {
             EditorTab::Credits => FoldedGroup::Credits.title(),
             EditorTab::Location => FoldedGroup::Location.title(),
             EditorTab::EventAndJob => FoldedGroup::EventAndJob.title(),
-            EditorTab::Categories => FoldedGroup::Categories.title(),
             EditorTab::Rights => FoldedGroup::Rights.title(),
-            EditorTab::Contact => FoldedGroup::Contact.title(),
-            EditorTab::Accessibility => FoldedGroup::Accessibility.title(),
             EditorTab::Marks => "Marks",
         }
     }
 
-    pub(crate) fn fields(self) -> &'static [Field] {
-        match self {
-            EditorTab::Description => &DESCRIPTION_FIELDS,
-            EditorTab::Credits => FoldedGroup::Credits.fields(),
-            EditorTab::Location => FoldedGroup::Location.fields(),
-            EditorTab::EventAndJob => FoldedGroup::EventAndJob.fields(),
-            EditorTab::Categories => FoldedGroup::Categories.fields(),
-            EditorTab::Rights => FoldedGroup::Rights.fields(),
-            EditorTab::Contact => FoldedGroup::Contact.fields(),
-            EditorTab::Accessibility => FoldedGroup::Accessibility.fields(),
-            EditorTab::Marks => &[],
-        }
+    pub(crate) fn fields(self) -> Vec<Field> {
+        let (own_fields, groups): (&[Field], &[FoldedGroup]) = match self {
+            EditorTab::Description => (&DESCRIPTION_FIELDS, &[FoldedGroup::Accessibility]),
+            EditorTab::Credits => (&[], &[FoldedGroup::Credits, FoldedGroup::Contact]),
+            EditorTab::Location => (&[], &[FoldedGroup::Location]),
+            EditorTab::EventAndJob => (&[], &[FoldedGroup::EventAndJob, FoldedGroup::Categories]),
+            EditorTab::Rights => (&[], &[FoldedGroup::Rights]),
+            EditorTab::Marks => (&[], &[]),
+        };
+        let grouped_fields = groups.iter().flat_map(|group| group.fields());
+        own_fields.iter().chain(grouped_fields).copied().collect()
     }
 }
 
 fn editable_fields() -> impl Iterator<Item = Field> {
-    EditorTab::ALL
-        .into_iter()
-        .flat_map(|tab| tab.fields().iter().copied())
+    EditorTab::ALL.into_iter().flat_map(EditorTab::fields)
 }
 
 #[derive(Clone)]

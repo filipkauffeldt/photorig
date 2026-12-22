@@ -1,9 +1,9 @@
 use photorig_meta::{DIGITAL_SOURCE_TYPES, digital_source_type_name};
 use rune::{El, Tx};
-use rune_kit::Select;
+use rune_kit::{Select, SelectAppearance};
 
 use crate::state::State;
-use crate::theme::quiet_kit;
+use crate::theme::{field_select_kit, size, space};
 
 const NO_SOURCE_TYPE: &str = "—";
 
@@ -29,6 +29,7 @@ pub(super) fn source_type_select(
     Select::new(key, &names)
         .current(Some(current))
         .label(label.to_owned())
+        .appearance(SelectAppearance::Field)
         .fill()
         .open(open)
         .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
@@ -44,7 +45,10 @@ pub(super) fn source_type_select(
             on_toggle(state, false);
             on_choose(state, &source_type_uri(chosen, &kept));
         })
-        .build(quiet_kit(), popups)
+        .build(field_select_kit(), popups)
+        .h(size::FIELD)
+        .radius(size::FIELD_RADIUS)
+        .pl(space::M)
 }
 
 fn source_type_uri(chosen: &str, stored: &str) -> String {

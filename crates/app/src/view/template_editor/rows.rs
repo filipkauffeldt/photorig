@@ -4,7 +4,7 @@ use rune_kit::{Checkbox, Select, TextArea, TextInput};
 
 use super::editor_row;
 use super::tokens::token_underlines;
-use crate::metadata::{Field, field_label, field_slug, is_multiline};
+use crate::metadata::{Field, field_label, field_slug, full_field_label, is_multiline};
 use crate::state::{State, TemplateEditor};
 use crate::template_draft::DraftRow;
 use crate::theme::{colors, field_kit, kit, quiet_kit, size, space, type_};
@@ -59,7 +59,7 @@ fn field_row(
 fn row_label(field: Field) -> &'static str {
     match field {
         Field::Title => "Title",
-        other => field_label(other),
+        other => full_field_label(other),
     }
 }
 
