@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use photorig_core::CardId;
@@ -9,7 +10,9 @@ use photorig_ingest::{
 use photorig_meta::{CodeReplacementSet, MetadataTemplate};
 
 use super::inbox::{IngestMessage, Post};
-use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_file};
+use super::metadata_writer::{
+    apply_template_to_file, hot_code_in_a_name, write_in_camera_rating_to_file,
+};
 use super::order::{IngestOrder, OrderError, load_codes};
 use crate::error::{AppError, describe};
 use crate::problem::Problem;
@@ -157,7 +160,12 @@ impl Driver {
 
     fn start_session(&self, order: &IngestOrder) -> Result<IngestSession, StartError> {
         let mut plan = order.plan(&self.ledger)?;
-        plan.metadata = Some((self.wrap_writer)(self.metadata_writer(order)?));
+        let template = order.load_metadata_template()?;
+        let codes = codes_of(order);
+        plan.metadata = Some((self.wrap_writer)(writer_applying(template, codes.clone())));
+        plan.name_codes = Some(Box::new(move |name, file| {
+            hot_code_in_a_name(&codes, name, file)
+        }));
         let (events, received) = mpsc::sync_channel(EVENT_QUEUE_LENGTH);
         let post = self.post.clone();
         std::thread::Builder::new()
@@ -168,15 +176,6 @@ impl Driver {
                 }
             })?;
         Ok(IngestSession::start(plan, events)?)
-    }
-
-    fn metadata_writer(&self, order: &IngestOrder) -> Result<MetadataWriter, OrderError> {
-        let template = order.load_metadata_template()?;
-        let (codes, unreadable) = load_codes(&order.code_replacement_files);
-        for error in unreadable {
-            eprintln!("code replacements: {}", describe(&error));
-        }
-        Ok(writer_applying(template, codes))
     }
 
     fn cancel_card(&self, card: CardId) {
@@ -202,9 +201,17 @@ fn rejection_problem(reason: &IngestError) -> Problem {
     Problem::new(summary, describe(reason))
 }
 
+fn codes_of(order: &IngestOrder) -> Arc<CodeReplacementSet> {
+    let (codes, unreadable) = load_codes(&order.code_replacement_files);
+    for error in unreadable {
+        eprintln!("code replacements: {}", describe(&error));
+    }
+    Arc::new(codes)
+}
+
 fn writer_applying(
     template: Option<MetadataTemplate>,
-    codes: CodeReplacementSet,
+    codes: Arc<CodeReplacementSet>,
 ) -> MetadataWriter {
     Box::new(move |file: FileForMetadata| {
         let written = match &template {

@@ -22,6 +22,7 @@ pub(crate) enum IngestPath {
 impl State {
     pub(crate) fn open_ingest_sheet(&mut self) {
         self.commit_open_field();
+        self.reload_code_tables();
         self.reset_ingest_form();
         self.ingest.problem = None;
         self.ingest.watch_volumes_once();

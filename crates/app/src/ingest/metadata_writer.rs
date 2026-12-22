@@ -3,13 +3,13 @@ use std::path::Path;
 use crate::metadata::metadata_after_template;
 use chrono::NaiveDateTime;
 use photorig_core::{ImageRecord, Rating};
-use photorig_ingest::{FileForMetadata, MetadataOutput};
+use photorig_ingest::{FileForMetadata, MetadataOutput, NamedFile};
 use photorig_meta::fields::{self, FieldName};
 use photorig_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
     MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template, decode_iim,
-    embed_metadata, encode_iim_merged, iptc_resources, is_jpeg_path, merge_metadata, new_document,
-    parse_xmp, read_jpeg_segments, read_metadata, serialize_packet,
+    embed_metadata, encode_iim_merged, expand_codes_then_variables, iptc_resources, is_jpeg_path,
+    merge_metadata, new_document, parse_xmp, read_jpeg_segments, read_metadata, serialize_packet,
 };
 
 pub(crate) fn apply_template_to_file(
@@ -115,6 +115,33 @@ impl Application<'_> {
             metadata.set_rating(rating);
         }
         metadata
+    }
+}
+
+pub(crate) fn hot_code_in_a_name(
+    codes: &CodeReplacementSet,
+    name: &str,
+    file: &NamedFile,
+) -> Option<String> {
+    codes.declares_hot_code(name).then(|| {
+        let context = expansion_context_while_naming(file);
+        expand_codes_then_variables(&format!("[{name}]"), &context, Some(codes)).text
+    })
+}
+
+fn expansion_context_while_naming(file: &NamedFile) -> ExpansionContext {
+    ExpansionContext {
+        file_path: Some(file.path_on_card.display().to_string()),
+        photo_folder: (file.path_on_card.parent())
+            .and_then(Path::file_name)
+            .map(|folder| folder.to_string_lossy().into_owned()),
+        capture_time: Some(file.captured.format("%Y-%m-%dT%H:%M:%S%.f").to_string()),
+        now: Some(file.captured),
+        camera_model: file.camera.and_then(|camera| camera.model.clone()),
+        camera_serial: file.camera.and_then(|camera| camera.serial.clone()),
+        shooting: file.shooting.cloned().unwrap_or_default(),
+        sequence: Some(u64::from(file.sequence_number)),
+        ..ExpansionContext::default()
     }
 }
 

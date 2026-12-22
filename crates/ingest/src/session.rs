@@ -16,6 +16,7 @@ use crate::filters::IngestFilters;
 use crate::folder_watch::FileBatch;
 use crate::ledger::{FileKey, Ledger, ShotToEnlist};
 use crate::listing::{Shot, group_into_shots, list_shots_in_filename_order};
+use crate::naming::NameCodes;
 use crate::overlap::folders_overlap;
 use crate::presence::{CopyCheck, FileWork, ShotCheck};
 use crate::read_back::Verification;
@@ -27,6 +28,7 @@ pub struct IngestPlan {
     pub destination: PathBuf,
     pub backup: Option<PathBuf>,
     pub layout: Layout,
+    pub name_codes: Option<Box<NameCodes<'static>>>,
     pub verify: bool,
     pub ledger_path: PathBuf,
     pub first_sequence_number: Option<u32>,
@@ -42,6 +44,7 @@ impl IngestPlan {
             destination,
             backup: None,
             layout: Layout::default(),
+            name_codes: None,
             verify: false,
             ledger_path,
             first_sequence_number: None,
@@ -90,6 +93,7 @@ impl IngestSession {
         let settings = CopySettings {
             roots,
             layout: plan.layout,
+            name_codes: plan.name_codes,
             verification,
             metadata: plan.metadata,
             preview_long_edge: plan.preview_long_edge,

@@ -46,7 +46,7 @@ pub use folder_watch::{
 pub use free_space::available_space_for;
 pub use ledger::default_ledger_path;
 pub use metadata::{FileForMetadata, MetadataOutput, MetadataWriter};
-pub use naming::{Layout, TemplateError};
+pub use naming::{Layout, NameCodes, NamedFile, TemplateError};
 pub use no_replace_rename::rename_without_replacing;
 pub use overlap::folders_overlap;
 pub use presence::Standing;

@@ -1,8 +1,9 @@
 use std::fmt::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use chrono::format::{Item, StrftimeItems};
+use photorig_core::{CameraInfo, ShootingData};
 
 const DEFAULT_FOLDER_DATE_FORMAT: &str = "%Y-%m-%d";
 const DEFAULT_SEQUENCE_WIDTH: usize = 4;
@@ -27,6 +28,18 @@ pub enum TemplateError {
     EmptyFileName,
 }
 
+/// What `[name]` in a folder or file name pattern stands for. `None` leaves it as typed.
+pub type NameCodes<'codes> = dyn Fn(&str, &NamedFile) -> Option<String> + Send + Sync + 'codes;
+
+/// What is known about a file on a card while it is being named.
+pub struct NamedFile<'a> {
+    pub path_on_card: &'a Path,
+    pub captured: NaiveDateTime,
+    pub camera: Option<&'a CameraInfo>,
+    pub shooting: Option<&'a ShootingData>,
+    pub sequence_number: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Segment {
     Text(String),
@@ -35,31 +48,76 @@ enum Segment {
     Card,
     Sequence(usize),
     FileName,
+    HotCode(String),
+    Slice(Box<Segment>, usize, usize),
+}
+
+impl Segment {
+    fn append_to(&self, expanded: &mut String, values: &NameValues) {
+        match self {
+            Segment::Text(text) => expanded.push_str(text),
+            Segment::CaptureDate(format) => {
+                write!(expanded, "{}", values.captured.format(format))
+                    .expect("date formats are validated when the template is parsed");
+            }
+            Segment::Camera => {
+                expanded.push_str(&as_name_part(values.camera.unwrap_or(UNKNOWN_VALUE)))
+            }
+            Segment::Card => expanded.push_str(&as_name_part(values.card)),
+            Segment::Sequence(width) => {
+                expanded.push_str(&format!("{:0width$}", values.sequence_number));
+            }
+            Segment::FileName => expanded.push_str(&as_name_part(values.original_stem)),
+            Segment::HotCode(name) => match (values.hot_code)(name) {
+                Some(value) => expanded.push_str(&as_name_part(&value)),
+                None => {
+                    expanded.push('[');
+                    expanded.push_str(name);
+                    expanded.push(']');
+                }
+            },
+            Segment::Slice(whole, start, length) => {
+                let mut value = String::new();
+                whole.append_to(&mut value, values);
+                expanded.extend(value.chars().skip(*start).take(*length));
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NameTemplate(Vec<Segment>);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct NameValues<'a> {
     pub(crate) captured: NaiveDateTime,
     pub(crate) camera: Option<&'a str>,
     pub(crate) card: &'a str,
     pub(crate) sequence_number: u32,
     pub(crate) original_stem: &'a str,
+    pub(crate) hot_code: &'a dyn Fn(&str) -> Option<String>,
 }
 
 impl NameTemplate {
     fn parse(template: &str) -> Result<Self, TemplateError> {
         let mut segments = Vec::new();
         let mut rest = template;
-        while let Some((text, after_brace)) = rest.split_once('{') {
-            let Some((variable, after_variable)) = after_brace.split_once('}') else {
-                return Err(TemplateError::Unclosed(template.to_owned()));
-            };
+        while let Some(opening) = rest.find(['{', '[']) {
+            let (text, from_opening) = rest.split_at(opening);
             segments.push(Segment::Text(text.to_owned()));
-            segments.push(parse_variable(variable)?);
-            rest = after_variable;
+            if let Some(after_brace) = from_opening.strip_prefix('{') {
+                let Some((variable, after_variable)) = after_brace.split_once('}') else {
+                    return Err(TemplateError::Unclosed(template.to_owned()));
+                };
+                segments.push(parse_variable(variable)?);
+                rest = after_variable;
+            } else if let Some((name, after_name)) = bracketed_name(&from_opening[1..]) {
+                segments.push(Segment::HotCode(name.to_owned()));
+                rest = after_name;
+            } else {
+                segments.push(Segment::Text("[".to_owned()));
+                rest = &from_opening[1..];
+            }
         }
         segments.push(Segment::Text(rest.to_owned()));
         segments.retain(|segment| *segment != Segment::Text(String::new()));
@@ -69,21 +127,7 @@ impl NameTemplate {
     fn expand(&self, values: &NameValues) -> String {
         let mut expanded = String::new();
         for segment in &self.0 {
-            match segment {
-                Segment::Text(text) => expanded.push_str(text),
-                Segment::CaptureDate(format) => {
-                    write!(expanded, "{}", values.captured.format(format))
-                        .expect("date formats are validated when the template is parsed");
-                }
-                Segment::Camera => {
-                    expanded.push_str(&as_name_part(values.camera.unwrap_or(UNKNOWN_VALUE)))
-                }
-                Segment::Card => expanded.push_str(&as_name_part(values.card)),
-                Segment::Sequence(width) => {
-                    expanded.push_str(&format!("{:0width$}", values.sequence_number));
-                }
-                Segment::FileName => expanded.push_str(&as_name_part(values.original_stem)),
-            }
+            segment.append_to(&mut expanded, values);
         }
         expanded
     }
@@ -171,7 +215,29 @@ impl Layout {
     }
 }
 
+// Brackets around a separator or a variable stay text.
+fn bracketed_name(after_bracket: &str) -> Option<(&str, &str)> {
+    let (name, after_name) = after_bracket.split_once(']')?;
+    (!name.contains(['[', '{', '/', '\\'])).then_some((name, after_name))
+}
+
+// `{variable:start,length}`. A date's argument is its format, commas and all.
+fn character_slice(variable: &str) -> Option<(&str, usize, usize)> {
+    let (name, slice) = variable.split_once(':')?;
+    let (start, length) = slice.split_once(',')?;
+    (name != "date").then_some(())?;
+    Some((
+        name,
+        start.trim().parse().ok()?,
+        length.trim().parse().ok()?,
+    ))
+}
+
 fn parse_variable(variable: &str) -> Result<Segment, TemplateError> {
+    if let Some((name, start, length)) = character_slice(variable) {
+        let whole = parse_variable(name)?;
+        return Ok(Segment::Slice(Box::new(whole), start, length));
+    }
     let (name, argument) = match variable.split_once(':') {
         Some((name, argument)) => (name, Some(argument)),
         None => (variable, None),
@@ -241,6 +307,11 @@ mod tests {
             card: "XQD/1",
             sequence_number: 7,
             original_stem: "_DSC0001",
+            hot_code: &|name| match name {
+                "who" => Some("AC/DC".to_owned()),
+                "up" => Some("..".to_owned()),
+                _ => None,
+            },
         }
     }
 
@@ -309,6 +380,25 @@ mod tests {
             NameTemplate::parse("{date:%z}"),
             Err(TemplateError::InvalidDateFormat(_))
         ));
+    }
+
+    #[test]
+    fn only_a_typed_separator_makes_a_folder_of_a_hot_codes_value() {
+        let layout = Layout::new("[who]/[up]/[sic]/{date}", "[up]").unwrap();
+
+        assert_eq!(
+            layout.relative_folder(&values()),
+            PathBuf::from("AC_DC/[sic]/2026-12-01")
+        );
+        assert_eq!(layout.file_stem(&values(), "_DSC0001"), UNKNOWN_VALUE);
+    }
+
+    #[test]
+    fn a_slice_counts_the_characters_of_a_variable() {
+        let layout = Layout::new("{camera:0,5}", "{filename:1,100}_{seq:9,1}").unwrap();
+
+        assert_eq!(layout.relative_folder(&values()), PathBuf::from("NIKON"));
+        assert_eq!(layout.file_stem(&values(), "_DSC0001"), "DSC0001_");
     }
 
     #[test]

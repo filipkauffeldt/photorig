@@ -1655,3 +1655,78 @@ fn the_ingest_sheet_stays_inside_a_short_window() {
         assert_inside_window(key, rect_of(&app, key));
     }
 }
+
+// A TIFF whose Exif directory carries the body serial number (tag 0xA431, ASCII).
+fn nef_from_camera(serial: &str) -> Vec<u8> {
+    const EXIF_DIRECTORY_AT: u32 = 8 + 2 + 12 + 4;
+    const SERIAL_AT: u32 = EXIF_DIRECTORY_AT + 2 + 12 + 4;
+    let serial = format!("{serial:\0<8}");
+    let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+        let mut entry = tag.to_le_bytes().to_vec();
+        entry.extend(kind.to_le_bytes());
+        entry.extend(count.to_le_bytes());
+        entry.extend(value.to_le_bytes());
+        entry
+    };
+    [
+        b"II*\0\x08\0\0\0\x01\0".to_vec(),
+        entry(0x8769, 4, 1, EXIF_DIRECTORY_AT),
+        vec![0; 4],
+        vec![1, 0],
+        entry(0xA431, 2, serial.len() as u32, SERIAL_AT),
+        vec![0; 4],
+        serial.into_bytes(),
+    ]
+    .concat()
+}
+
+#[test]
+fn hot_codes_sort_and_caption_two_cameras_by_serial_and_by_the_name_on_the_card() {
+    let shoot = Shoot::new();
+    let card_of = |card: &str, name: &str, serial: &str| {
+        let root = shoot.root.path().join(card);
+        let folder = root.join("DCIM/100NCZ_6");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(name), nef_from_camera(serial)).unwrap();
+        root
+    };
+    let by_serial = card_of("A", "DSC_0001.NEF", "6012345");
+    let by_name = card_of("B", "JDX_0001.NEF", "999");
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&by_serial, &by_name], &gate);
+    let codes = shoot.root.path().join("codes.txt");
+    std::fs::write(
+        &codes,
+        "//==\t{serial}\n//==\t{fbas:0,3}\n//##\tfull\tlast\n\
+         6012345\tAlex Example\tExample\nJDX\tJane Doe\tDoe\n",
+    )
+    .unwrap();
+    let template = shoot.template(
+        "[[entry]]\nfield = \"description\"\nmode = \"replace\"\nvalue = \"[full], {fbas}\"\n",
+    );
+    app.runtime.update(|state, _| {
+        state.settings.code_replacement_files = vec![codes];
+        state.apply_metadata_settings();
+        state.set_metadata_template(Some(template));
+        state.settings.ingest.folder_template = "[last]/selects".into();
+        state.settings.ingest.rename = true;
+        state.settings.ingest.file_name_template = "shot_{seq}".into();
+    });
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    for (folder, full_name) in [("Example", "Alex Example"), ("Doe", "Jane Doe")] {
+        let landed = shoot.destination().join(folder).join("selects");
+        let photo = std::fs::read_dir(&landed)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|kind| kind == "NEF"))
+            .unwrap();
+        let stem = photo.file_stem().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            read_photo_metadata(&photo).unwrap().fields.description,
+            Some(format!("{full_name}, {stem}"))
+        );
+    }
+}
