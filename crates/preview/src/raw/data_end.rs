@@ -24,6 +24,9 @@ const DATA_TAGS: [(u16, u16); 3] = [
     (tag::TILE_OFFSETS, tag::TILE_BYTE_COUNTS),
     (tag::JPEG_OFFSET, tag::JPEG_LENGTH),
 ];
+// Panasonic's strip offset when the raw data is where its own RawDataOffset tag says.
+const OFFSET_IS_ELSEWHERE: u32 = u32::MAX;
+const PANASONIC_RAW_DATA_OFFSET: u16 = 0x0118;
 const ENDS_EARLY: Error = Error::Corrupt("the file ends before its picture does");
 
 /// How long a JPEG or TIFF based file has to be to hold all the pictures it points at.
@@ -136,15 +139,22 @@ fn tiff_data_end(reader: &mut (impl Read + Seek)) -> Result<u64> {
 
 fn end_of_data_in(source: &mut impl Source, tiff: Tiff, ifd: &Ifd) -> Result<u64> {
     let mut end = 0;
+    let elsewhere = values_of(source, tiff, ifd, PANASONIC_RAW_DATA_OFFSET)?;
     for (offsets_tag, lengths_tag) in DATA_TAGS {
         let offsets = values_of(source, tiff, ifd, offsets_tag)?;
         let lengths = values_of(source, tiff, ifd, lengths_tag)?;
         let ends = offsets
             .iter()
             .zip(&lengths)
-            // Panasonic states a strip with no bytes at an offset that means nothing.
+            // Panasonic states no bytes where it does not say how long the raw data is.
             .filter(|&(_, &length)| length > 0)
-            .map(|(&offset, &length)| tiff.base + u64::from(offset) + u64::from(length));
+            .filter_map(|(&offset, &length)| {
+                let offset = match offset {
+                    OFFSET_IS_ELSEWHERE => *elsewhere.first()?,
+                    stated => stated,
+                };
+                Some(tiff.base + u64::from(offset) + u64::from(length))
+            });
         end = ends.fold(end, u64::max);
     }
     Ok(end)
@@ -239,5 +249,18 @@ mod tests {
 
         assert_eq!(end_of(&file), Some(2020));
         assert_eq!(end_of(&file[..40]), None);
+    }
+
+    #[test]
+    fn a_panasonic_strip_starts_where_its_raw_data_offset_says() {
+        let mut file = b"II\x55\0\x08\0\0\0\x03\0".to_vec();
+        for (tag, value) in [(0x111_u16, u32::MAX), (0x117, 300), (0x118, 2000)] {
+            file.extend(tag.to_le_bytes());
+            file.extend([4, 0, 1, 0, 0, 0]);
+            file.extend(value.to_le_bytes());
+        }
+        file.extend([0; 4]);
+
+        assert_eq!(end_of(&file), Some(2300));
     }
 }
