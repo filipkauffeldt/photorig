@@ -10,7 +10,10 @@ use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
 use crate::jpeg::{JpegMetadataEmbed, JpegSegments, embed_metadata, read_jpeg_metadata_segments};
-use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
+use crate::paths::{
+    MetadataTarget, existing_sidecar_of, is_jpeg_path, is_xmp_path, metadata_target,
+    sidecar_path_for,
+};
 use crate::xml::XmlElement;
 use crate::xmp::{
     PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,
@@ -19,10 +22,15 @@ use crate::xmp::{
 const JPEG_READ_BUFFER_BYTES: usize = 64 * 1024;
 
 pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
-    match metadata_target(path) {
-        MetadataTarget::Embedded if is_jpeg_path(path) => read_jpeg_metadata(path),
-        MetadataTarget::Embedded => read_xmp_file_metadata(path),
-        MetadataTarget::Sidecar(sidecar) => read_sidecar_metadata(&sidecar),
+    if is_jpeg_path(path) {
+        return read_jpeg_metadata(path);
+    }
+    if is_xmp_path(path) {
+        return read_xmp_file_metadata(path);
+    }
+    match existing_sidecar_of(path) {
+        Some(sidecar) => read_xmp_file_metadata(&sidecar),
+        None => Ok(PhotoMetadata::default()),
     }
 }
 
@@ -48,13 +56,6 @@ pub fn write_metadata_change(path: &Path, change: &MetadataChange) -> Result<()>
 
 pub fn sidecar_of(path: &Path) -> PathBuf {
     sidecar_path_for(path)
-}
-
-fn read_sidecar_metadata(sidecar: &Path) -> Result<PhotoMetadata> {
-    if !sidecar.exists() {
-        return Ok(PhotoMetadata::default());
-    }
-    read_xmp_file_metadata(sidecar)
 }
 
 fn read_xmp_file_metadata(path: &Path) -> Result<PhotoMetadata> {

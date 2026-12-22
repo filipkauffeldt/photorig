@@ -12,6 +12,8 @@ use rune::TrashError;
 
 use crate::durable_copy::{self, DurableCopyError};
 
+const VOICE_MEMO_EXTENSION: &str = "wav";
+
 type MoveFile = fn(&Path, &Path) -> Result<(), FileOpError>;
 
 #[derive(Debug, thiserror::Error)]
@@ -157,10 +159,11 @@ pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
     paths.extend(record.companion.clone());
     paths.extend(record.voice_memo.clone());
     let mut sidecars = Vec::new();
-    for path in &paths {
-        let sidecar = photorig_meta::sidecar_path_for(path);
-        if !sidecars.contains(&sidecar) && sidecar.exists() {
-            sidecars.push(sidecar);
+    // Not the voice memo: beside a video, the `a.xmp` that `a.wav` points at is another file's.
+    for photo in std::iter::once(&record.path).chain(&record.companion) {
+        match photorig_meta::existing_sidecar_of(photo) {
+            Some(sidecar) if !sidecars.contains(&sidecar) => sidecars.push(sidecar),
+            _ => {}
         }
     }
     paths.extend(sidecars);
@@ -168,19 +171,32 @@ pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
 }
 
 pub(crate) fn base_name_of(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    split_base_name(path).0
 }
 
 pub(crate) fn with_base(path: &Path, base: &str) -> PathBuf {
-    let extension = path
-        .extension()
-        .map(|extension| extension.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    match extension.is_empty() {
+    let extensions = split_base_name(path).1;
+    match extensions.is_empty() {
         true => path.with_file_name(base),
-        false => path.with_file_name(format!("{base}.{extension}")),
+        false => path.with_file_name(format!("{base}.{extensions}")),
+    }
+}
+
+// A video's own sidecar, `name.mov.xmp`, is named `name` with the extensions `mov.xmp`.
+fn split_base_name(path: &Path) -> (String, String) {
+    let text_of = |part: Option<&std::ffi::OsStr>| {
+        part.map(|part| part.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let base = text_of(path.file_stem());
+    let extension = text_of(path.extension());
+    let video = Path::new(&base);
+    match photorig_meta::is_xmp_path(path) && photorig_core::is_video_path(video) {
+        true => (
+            text_of(video.file_stem()),
+            format!("{}.{extension}", text_of(video.extension())),
+        ),
+        false => (base, extension),
     }
 }
 
@@ -264,9 +280,45 @@ pub(crate) fn rename_photos(
     before_each_photo: impl FnMut(usize, &Path) -> ControlFlow<()>,
 ) -> BatchOutcome {
     let mut taken_by_folder = HashMap::new();
+    let shared_names = files_of_photos_sharing_a_name(plans);
     place_each_photo(plans, path_of_plan, before_each_photo, |plan| {
-        rename_one_photo(plan, &mut taken_by_folder)
+        let group = NameGroup::of(&plan.record.path, &plan.new_base);
+        let leaving = shared_names.get(&group).map_or(&[][..], Vec::as_slice);
+        rename_one_photo(plan, leaving, &mut taken_by_folder)
     })
+}
+
+// A video and the photo beside it are two records, and are given one name all the same.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct NameGroup {
+    folder: PathBuf,
+    lowercase_stem: String,
+    wanted_base: String,
+}
+
+impl NameGroup {
+    fn of(photo: &Path, wanted_base: &str) -> Self {
+        Self {
+            folder: folder_of(photo),
+            lowercase_stem: lowercase_stem_of(photo),
+            wanted_base: wanted_base.to_owned(),
+        }
+    }
+}
+
+fn files_of_photos_sharing_a_name(plans: &[RenamePlan]) -> HashMap<NameGroup, Vec<PathBuf>> {
+    let mut plans_by_group: HashMap<NameGroup, Vec<&RenamePlan>> = HashMap::new();
+    for plan in plans {
+        let group = NameGroup::of(&plan.record.path, &plan.new_base);
+        plans_by_group.entry(group).or_default().push(plan);
+    }
+    (plans_by_group.into_iter())
+        .filter(|(_, plans)| plans.len() > 1)
+        .map(|(group, plans)| {
+            let files = plans.iter().flat_map(|plan| file_set_of(&plan.record));
+            (group, files.collect())
+        })
+        .collect()
 }
 
 fn path_of_record(record: &ImageRecord) -> &Path {
@@ -305,6 +357,7 @@ fn place_each_photo<Item>(
 
 fn rename_one_photo(
     plan: &RenamePlan,
+    leaving_with_it: &[PathBuf],
     taken_by_folder: &mut HashMap<PathBuf, TakenStems>,
 ) -> Result<PlacedPhoto, FileOpError> {
     reject_unsafe_base(&plan.record, &plan.new_base)?;
@@ -312,10 +365,12 @@ fn rename_one_photo(
     let folder = folder_of(&plan.record.path);
     let taken = taken_stems_in(taken_by_folder, &folder)?;
     let released: Vec<&PathBuf> = files.iter().filter(|file| taken.release(file)).collect();
-    let base = taken.first_free_base(&plan.new_base);
+    let group = NameGroup::of(&plan.record.path, &plan.new_base);
+    let base = taken.base_for(&group, &files, leaving_with_it);
     match move_files_to_base(&files, &folder, &base, move_file) {
         Ok(moves) => {
             taken.take_all(moves.iter().map(|moved| &moved.to));
+            taken.remember_name(group, base, &moves);
             Ok(placed(&plan.record, moves))
         }
         Err(failure) => {
@@ -333,10 +388,12 @@ fn move_one_photo(
     move_one: MoveFile,
 ) -> Result<PlacedPhoto, FileOpError> {
     let files = file_set_of(record);
-    let base = taken.first_free_base(&base_name_of(&record.path));
+    let group = NameGroup::of(&record.path, &base_name_of(&record.path));
+    let base = taken.base_for(&group, &files, &[]);
     let moves = move_files_to_base(&files, destination, &base, move_one)
         .inspect_err(|failure| taken.take_all(failure.stranded().iter().map(|file| &file.to)))?;
     taken.take_all(moves.iter().map(|moved| &moved.to));
+    taken.remember_name(group, base, &moves);
     Ok(placed(record, moves))
 }
 
@@ -346,9 +403,11 @@ fn copy_one_photo(
     taken: &mut TakenStems,
 ) -> Result<PlacedPhoto, FileOpError> {
     let files = file_set_of(record);
-    let base = taken.first_free_base(&base_name_of(&record.path));
+    let group = NameGroup::of(&record.path, &base_name_of(&record.path));
+    let base = taken.base_for(&group, &files, &[]);
     let copies = copy_files_to_base(&files, destination, &base)?;
     taken.take_all(copies.iter().map(|copied| &copied.to));
+    taken.remember_name(group, base, &copies);
     Ok(placed(record, copies))
 }
 
@@ -424,17 +483,32 @@ fn undo_one_photo(placed: &PlacedPhoto) -> Result<PlacedPhoto, FileOpError> {
 
 fn files_to_put_back(placed: &PlacedPhoto) -> Vec<MovedFile> {
     let mut moves = placed.files.clone();
-    for moved in &placed.files {
-        let sidecar = photorig_meta::sidecar_path_for(&moved.to);
-        let written_since = !moves.iter().any(|one| one.to == sidecar) && sidecar.exists();
-        if let (true, Some(extension)) = (written_since, sidecar.extension()) {
+    let photos = (placed.files.iter())
+        .filter(|moved| photorig_meta::extension_of(&moved.from) != VOICE_MEMO_EXTENSION);
+    for moved in photos {
+        let Some(sidecar) = photorig_meta::existing_sidecar_of(&moved.to) else {
+            continue;
+        };
+        if !moves.iter().any(|one| one.to == sidecar) {
             moves.push(MovedFile {
-                from: moved.from.with_extension(extension),
+                from: where_a_sidecar_goes_back(&sidecar, &moved.from),
                 to: sidecar,
             });
         }
     }
     moves
+}
+
+fn where_a_sidecar_goes_back(sidecar: &Path, photo_before: &Path) -> PathBuf {
+    let is_shared_name = split_base_name(sidecar).1.eq_ignore_ascii_case("xmp");
+    match is_shared_name && photorig_core::is_video_path(photo_before) {
+        // A still picture of the same name may have stayed behind, and `name.xmp` is its own.
+        true => photorig_meta::sidecar_path_for(photo_before),
+        false => {
+            let renamed = with_base(sidecar, &base_name_of(photo_before));
+            photo_before.with_file_name(file_name_of(&renamed))
+        }
+    }
 }
 
 fn move_files_to_base(
@@ -474,6 +548,24 @@ fn after_rolling_back(cause: FileOpError, moved: &[MovedFile], move_one: MoveFil
 #[derive(Debug, Default)]
 struct TakenStems {
     files_per_lowercase_stem: HashMap<String, usize>,
+    given_names: HashMap<NameGroup, GivenName>,
+}
+
+#[derive(Debug)]
+struct GivenName {
+    base: String,
+    lowercase_extensions: HashSet<String>,
+}
+
+impl GivenName {
+    // Two files of one extension under one name would be one file.
+    fn has_room_for(&self, files: &[PathBuf]) -> bool {
+        (files.iter()).all(|file| {
+            !self
+                .lowercase_extensions
+                .contains(&lowercase_extensions_of(file))
+        })
+    }
 }
 
 impl TakenStems {
@@ -490,6 +582,36 @@ impl TakenStems {
             }
         }
         Ok(taken)
+    }
+
+    fn base_for(
+        &mut self,
+        group: &NameGroup,
+        files: &[PathBuf],
+        leaving_too: &[PathBuf],
+    ) -> String {
+        if let Some(given) = self.given_names.get(group)
+            && given.has_room_for(files)
+        {
+            return given.base.clone();
+        }
+        let released: Vec<&PathBuf> = (leaving_too.iter())
+            .filter(|file| !files.contains(file) && self.release(file))
+            .collect();
+        let base = self.first_free_base(&group.wanted_base);
+        self.take_all(released);
+        base
+    }
+
+    fn remember_name(&mut self, group: NameGroup, base: String, placed: &[MovedFile]) {
+        let given = self.given_names.entry(group).or_insert_with(|| GivenName {
+            base,
+            lowercase_extensions: HashSet::new(),
+        });
+        let extensions = placed
+            .iter()
+            .map(|moved| lowercase_extensions_of(&moved.to));
+        given.lowercase_extensions.extend(extensions);
     }
 
     fn first_free_base(&self, wanted_base: &str) -> String {
@@ -535,6 +657,10 @@ impl TakenStems {
 
 fn lowercase_stem_of(file: &Path) -> String {
     base_name_of(file).to_lowercase()
+}
+
+fn lowercase_extensions_of(file: &Path) -> String {
+    split_base_name(file).1.to_lowercase()
 }
 
 fn folder_of(path: &Path) -> PathBuf {
@@ -631,7 +757,7 @@ mod tests {
             new_base: new_base.to_owned(),
         };
         let mut taken_by_folder = HashMap::new();
-        rename_one_photo(&plan, &mut taken_by_folder).map(|placed| placed.files)
+        rename_one_photo(&plan, &[], &mut taken_by_folder).map(|placed| placed.files)
     }
 
     fn rename_back(moves: &[MovedFile]) -> Result<(), FileOpError> {
@@ -1254,6 +1380,184 @@ mod tests {
             sorted_names(destination.path()),
             ["DSC_0001.JPG", "DSC_0001_1.NEF", "DSC_0001_1.xmp"]
         );
+    }
+
+    const RAW_SIDECAR: &[u8] = b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>";
+
+    fn video_beside_a_raw(folder: &Path) -> ImageRecord {
+        std::fs::write(folder.join("a.NEF"), b"raw").unwrap();
+        std::fs::write(folder.join("a.xmp"), RAW_SIDECAR).unwrap();
+        std::fs::write(folder.join("a.MOV"), b"video").unwrap();
+        photo_in(folder, "a.MOV")
+    }
+
+    fn raw_sidecar(folder: &Path) -> Vec<u8> {
+        std::fs::read(folder.join("a.xmp")).unwrap()
+    }
+
+    fn rate(video: &Path) {
+        let three_stars =
+            photorig_meta::MetadataChange::of_rating(photorig_core::Rating::new(3).unwrap());
+        photorig_meta::write_metadata_change(video, &three_stars).unwrap();
+    }
+
+    #[test]
+    fn a_video_never_takes_the_sidecar_of_the_raw_beside_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let video = video_beside_a_raw(folder.path());
+
+        rate(&video.path);
+        assert_eq!(raw_sidecar(folder.path()), RAW_SIDECAR);
+
+        let renames = rename_photo(&video, "clip").unwrap();
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["a.NEF", "a.xmp", "clip.MOV", "clip.MOV.xmp"]
+        );
+        assert_eq!(raw_sidecar(folder.path()), RAW_SIDECAR);
+        rename_back(&renames).unwrap();
+
+        let moved = move_photos(
+            std::slice::from_ref(&video),
+            destination.path(),
+            never_cancelled,
+        );
+        assert_eq!(sorted_names(destination.path()), ["a.MOV", "a.MOV.xmp"]);
+        assert_eq!(raw_sidecar(folder.path()), RAW_SIDECAR);
+        undo_photos(&moved.placed, never_cancelled);
+
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp"]
+        );
+        assert_eq!(raw_sidecar(folder.path()), RAW_SIDECAR);
+        assert_eq!(
+            photo_files_of(&video).files,
+            ["a.MOV", "a.MOV.xmp"].map(|name| folder.path().join(name))
+        );
+    }
+
+    #[test]
+    fn undoing_a_move_keeps_a_sidecar_written_since_off_the_raw_left_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let video = video_beside_a_raw(folder.path());
+        let moved = move_photos(
+            std::slice::from_ref(&video),
+            destination.path(),
+            never_cancelled,
+        );
+        rate(&destination.path().join("a.MOV"));
+
+        undo_photos(&moved.placed, never_cancelled);
+
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp"]
+        );
+        assert_eq!(raw_sidecar(folder.path()), RAW_SIDECAR);
+    }
+
+    #[test]
+    fn a_video_and_the_photo_of_its_name_are_still_named_alike_after_a_batch() {
+        let folder = tempfile::tempdir().unwrap();
+        write_files(folder.path(), &["a.NEF", "a.xmp", "a.MOV", "a.MOV.xmp"]);
+        let records = ["a.NEF", "a.MOV"].map(|name| photo_in(folder.path(), name));
+        let rename_both = |records: &[ImageRecord], base: &str| {
+            let plans: Vec<RenamePlan> = (records.iter())
+                .map(|record| rename_plan(record, base))
+                .collect();
+            rename_photos(&plans, never_cancelled)
+        };
+
+        for base in ["a", "A"] {
+            let outcome = rename_both(&records, base);
+            assert_eq!(
+                sorted_names(folder.path()),
+                ["MOV", "MOV.xmp", "NEF", "xmp"].map(|extensions| format!("{base}.{extensions}"))
+            );
+            undo_photos(&outcome.placed, never_cancelled);
+        }
+        let destination = tempfile::tempdir().unwrap();
+        write_files(destination.path(), &["a.JPG"]);
+        move_photos(&records, destination.path(), never_cancelled);
+
+        assert_eq!(
+            sorted_names(destination.path()),
+            ["a.JPG", "a_1.MOV", "a_1.MOV.xmp", "a_1.NEF", "a_1.xmp"]
+        );
+    }
+
+    fn contents(folder: &Path, name: &str) -> String {
+        std::fs::read_to_string(folder.join(name)).unwrap()
+    }
+
+    #[test]
+    fn a_batch_that_cannot_rename_a_video_of_a_pair_overwrites_nothing_and_undo_restores_names() {
+        let folder = tempfile::tempdir().unwrap();
+        let names = ["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp"];
+        write_files(folder.path(), &names);
+        // A folder in the way of the video's sidecar, which the free names do not count.
+        std::fs::create_dir(folder.path().join("x.MOV.xmp")).unwrap();
+        let plans = ["a.NEF", "a.MOV"].map(|name| rename_plan(&photo_in(folder.path(), name), "x"));
+
+        let outcome = rename_photos(&plans, never_cancelled);
+
+        assert_eq!(outcome.failures.len(), 1);
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["a.MOV", "a.MOV.xmp", "x.MOV.xmp", "x.NEF", "x.xmp"]
+        );
+        undo_photos(&outcome.placed, never_cancelled);
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp", "x.MOV.xmp"]
+        );
+        assert_eq!(names.map(|name| contents(folder.path(), name)), names);
+    }
+
+    fn move_only_a_video_leaving_its_sidecar(from: &Path, to: &Path) -> Result<(), FileOpError> {
+        let is_leaving = from.with_file_name("a.MOV.xmp").exists()
+            && from.extension().is_some_and(|extension| extension == "MOV");
+        match is_leaving {
+            true => move_file(from, to),
+            false => Err(move_failure(
+                from,
+                to,
+                std::io::Error::other("the drive was unplugged"),
+            )),
+        }
+    }
+
+    #[test]
+    fn a_stranded_video_is_reported_and_its_still_can_still_be_moved_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        write_files(folder.path(), &["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp"]);
+        let [raw, video] = ["a.NEF", "a.MOV"].map(|name| photo_in(folder.path(), name));
+        let mut taken = TakenStems::in_folder(destination.path()).unwrap();
+        let moved_raw = move_one_photo(&raw, destination.path(), &mut taken, move_file).unwrap();
+
+        let failure = move_one_photo(
+            &video,
+            destination.path(),
+            &mut taken,
+            move_only_a_video_leaving_its_sidecar,
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            failure.stranded(),
+            [MovedFile {
+                from: video.path.clone(),
+                to: destination.path().join("a.MOV"),
+            }]
+        );
+        undo_photos(&[moved_raw], never_cancelled);
+        assert_eq!(sorted_names(folder.path()), ["a.MOV.xmp", "a.NEF", "a.xmp"]);
+        assert_eq!(sorted_names(destination.path()), ["a.MOV"]);
+        assert_eq!(contents(destination.path(), "a.MOV"), "a.MOV");
     }
 
     fn set_modified_long_ago(path: &Path) {

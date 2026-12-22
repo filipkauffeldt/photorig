@@ -11,7 +11,9 @@ use crate::jpeg::{
     self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
     SOS_MARKER,
 };
-use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
+use crate::paths::{
+    MetadataTarget, existing_sidecar_of, is_jpeg_path, metadata_target, sidecar_path_for,
+};
 use crate::photo::{read_photo_metadata, write_metadata_change};
 use crate::xml::XmlElement;
 use crate::xmp::{
@@ -105,7 +107,7 @@ const SOI_BYTES: usize = 2;
 const MARKER_BYTES: usize = 2;
 
 pub fn sidecar_capture_time(path: &Path) -> Option<NaiveDateTime> {
-    let packet = fs::read_to_string(sidecar_path_for(path)).ok()?;
+    let packet = fs::read_to_string(existing_sidecar_of(path)?).ok()?;
     let document = parse_xmp(&packet).ok()?;
     first_capture_date(&document)?.parse::<NaiveDateTime>().ok()
 }

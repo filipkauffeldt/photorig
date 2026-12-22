@@ -87,7 +87,10 @@ impl AwayCheck {
                 saves_flushed.wait();
                 gate.wait_while_held();
                 let is_superseded = || latest.load(Ordering::Relaxed) != check;
-                if let Some(found) = find_changes(photos, &unsaved, check, is_superseded) {
+                let found = photorig_meta::listing_each_folder_once(|| {
+                    find_changes(photos, &unsaved, check, is_superseded)
+                });
+                if let Some(found) = found {
                     post.send(found);
                 }
             })?;

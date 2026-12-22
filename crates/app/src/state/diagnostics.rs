@@ -67,6 +67,7 @@ impl State {
         (!shown.is_empty()).then(|| OpenFolder {
             path: shown,
             photos: self.photos.photo_count(),
+            noun: self.photos.counts().noun(),
         })
     }
 

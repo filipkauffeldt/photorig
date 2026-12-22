@@ -8,6 +8,8 @@ const TAIL_BYTES: u64 = 4096;
 const BOX_HEADER_BYTES: u64 = 8;
 const LONG_BOX_HEADER_BYTES: u64 = 16;
 const SIZE_FOLLOWS: u64 = 1;
+// ISO/IEC 14496-12 §8.1.2: what these hold is padding; Nikon bodies end a clip with zeros in one.
+const PADDING_BOXES: [&[u8; 4]; 2] = [b"free", b"skip"];
 // Microsoft RIFF: "RIFF", then the number of bytes that follow those eight.
 const RIFF_HEADER_BYTES: u64 = 8;
 // The RAF header: a magic, then at 84 the offsets and lengths of its JPEG, CFA header and CFA.
@@ -31,7 +33,7 @@ impl End {
         match extension.to_ascii_lowercase().as_str() {
             "jpg" | "jpeg" | "tif" | "tiff" | "arw" | "cr2" | "dng" | "nef" | "nrw" | "orf"
             | "pef" | "rw2" | "srw" => Self::OfItsPictures,
-            "cr3" | "mov" | "mp4" => Self::OfItsBoxes(&[b"moov", b"mdat"]),
+            "cr3" | "crm" | "m4v" | "mov" | "mp4" => Self::OfItsBoxes(&[b"moov", b"mdat"]),
             "heic" | "heif" | "hif" => Self::OfItsBoxes(&[b"meta", b"mdat"]),
             "wav" | "avi" => Self::OfItsRiffChunk,
             "raf" => Self::OfItsRafParts,
@@ -42,15 +44,17 @@ impl End {
 
 /// Whether a file that has stopped changing holds everything its format says it should.
 ///
-/// A file ending in zeros is taken for one whose full size was set aside before it was written.
+/// A file ending in zeros is taken for one whose full size was set aside before it was written,
+/// unless they are the padding its boxes end with.
 pub(crate) fn is_whole(file: &mut (impl Read + Seek), extension: &str) -> io::Result<bool> {
     let length = file.seek(SeekFrom::End(0))?;
-    if length == 0 || ends_in_zeros(file, length)? {
+    if length == 0 {
         return Ok(false);
     }
     match End::of(extension) {
-        End::OfItsPictures => holds_its_pictures(file, length),
         End::OfItsBoxes(required) => holds_whole_boxes(file, length, required),
+        _ if ends_in_zeros(file, length)? => Ok(false),
+        End::OfItsPictures => holds_its_pictures(file, length),
         End::OfItsRiffChunk => holds_its_riff_chunk(file, length),
         End::OfItsRafParts => holds_its_raf_parts(file, length),
         End::Unsaid => Ok(true),
@@ -79,14 +83,17 @@ fn holds_whole_boxes(
 ) -> io::Result<bool> {
     let mut missing = required.to_vec();
     let mut position = 0;
+    let mut ends_in_padding = false;
     while position < length {
         let Some((kind, size)) = read_box_header(file, position, length)? else {
             return Ok(false);
         };
         missing.retain(|wanted| **wanted != kind);
+        ends_in_padding = PADDING_BOXES.contains(&&kind);
         position = position.saturating_add(size);
     }
-    Ok(position == length && missing.is_empty())
+    let holds_its_boxes = position == length && missing.is_empty();
+    Ok(holds_its_boxes && (ends_in_padding || !ends_in_zeros(file, length)?))
 }
 
 fn read_box_header(
@@ -198,6 +205,21 @@ mod tests {
             assert!(whole(&bytes, extension), "{extension}");
             assert!(!whole(&bytes[..bytes.len() - 1], extension), "{extension}");
             assert!(!whole(&bytes[..bytes.len() / 2], extension), "{extension}");
+        }
+    }
+
+    #[test]
+    fn zeros_in_a_padding_box_at_the_end_are_no_sign_of_an_unwritten_file() {
+        let padding = [&5008_u32.to_be_bytes()[..], b"free", &[0; 5000]].concat();
+        let movie = [boxed(b"mdat", 6000), boxed(b"moov", 100), padding].concat();
+        let unwritten_data = [boxed(b"moov", 100), boxed(b"mdat", 0)].concat();
+        let set_aside = [&unwritten_data[..108], &5008_u32.to_be_bytes(), b"mdat"].concat();
+        let set_aside = [set_aside, vec![0; 5000]].concat();
+
+        for extension in ["mov", "m4v", "crm"] {
+            assert!(whole(&movie, extension), "{extension}");
+            assert!(!whole(&movie[..movie.len() - 1], extension), "{extension}");
+            assert!(!whole(&set_aside, extension), "{extension}");
         }
     }
 

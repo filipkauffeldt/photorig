@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
-use photorig_core::Orientation;
+use photorig_core::{Orientation, is_video_path};
 use photorig_preview::{
     Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient,
 };
@@ -18,10 +18,9 @@ use crate::view_text::grouped_thousands;
 const PREVIEW_EDGE: u32 = 1600;
 const FIRST_SYNTHETIC_NUMBER: u32 = 8330;
 const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
-const IMAGE_AND_VIDEO_TYPES: [&str; 34] = [
+const IMAGE_TYPES_NOT_SHOWN: [&str; 23] = [
     "HEIC", "HEIF", "HIF", "AVIF", "TIF", "TIFF", "PNG", "PSD", "WEBP", "GIF", "BMP", "NRW", "ORF",
-    "RW2", "PEF", "SRW", "3FR", "FFF", "IIQ", "X3F", "CRW", "GPR", "RWL", "MOV", "MP4", "M4V",
-    "AVI", "MTS", "M2TS", "MXF", "CRM", "NEV", "R3D", "BRAW",
+    "RW2", "PEF", "SRW", "3FR", "FFF", "IIQ", "X3F", "CRW", "GPR", "RWL",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -76,6 +75,10 @@ pub(crate) enum Item {
 }
 
 impl Item {
+    pub(crate) fn is_video(&self) -> bool {
+        matches!(self, Item::File { path, .. } if is_video_path(path))
+    }
+
     pub(crate) fn name(&self) -> String {
         match self {
             Item::Synthetic(index) => format!("_DSC{:04}.NEF", FIRST_SYNTHETIC_NUMBER + index),
@@ -176,6 +179,7 @@ pub(crate) fn check_folder_can_be_listed(folder: &Path) -> Result<(), AppError> 
 
 pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
     let mut raw_count = 0;
+    let mut video_count = 0;
     let mut raw_stems = HashSet::new();
     let mut jpeg_stems = HashSet::new();
     let file_names = (read_folder(folder)?.flatten())
@@ -189,9 +193,11 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
             raw_stems.insert(lowercase_stem(file));
         } else if is_jpeg(file) {
             jpeg_stems.insert(lowercase_stem(file));
+        } else if is_video_path(file) {
+            video_count += 1;
         }
     }
-    Ok(raw_count + jpeg_stems.difference(&raw_stems).count())
+    Ok(raw_count + jpeg_stems.difference(&raw_stems).count() + video_count)
 }
 
 pub(crate) fn items_in_folders(folders: &[PathBuf]) -> Result<Listing, AppError> {
@@ -226,14 +232,14 @@ fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShow
         .map(|entry| entry.path())
         .collect();
     let shown_stems: HashSet<String> = (paths.iter())
-        .filter(|path| is_shown_photo(path))
+        .filter(|path| is_still_photo(path))
         .map(|path| lowercase_stem(path))
         .collect();
     let mut image_files = Vec::new();
     let mut voice_memos = Vec::new();
     let mut files_not_shown = FilesNotShown::default();
     for path in paths {
-        if is_shown_photo(&path) {
+        if is_still_photo(&path) || is_video_path(&path) {
             image_files.push(path);
             continue;
         }
@@ -250,7 +256,7 @@ fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShow
     Ok((image_files, voice_memos, files_not_shown))
 }
 
-fn is_shown_photo(path: &Path) -> bool {
+fn is_still_photo(path: &Path) -> bool {
     is_jpeg(path) || is_readable_raw(path)
 }
 
@@ -267,7 +273,7 @@ fn is_heif_with_a_shown_photo(path: &Path, shown_stems: &HashSet<String>) -> boo
 
 fn not_shown_type(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?;
-    (IMAGE_AND_VIDEO_TYPES.into_iter()).find(|file_type| extension.eq_ignore_ascii_case(file_type))
+    (IMAGE_TYPES_NOT_SHOWN.into_iter()).find(|file_type| extension.eq_ignore_ascii_case(file_type))
 }
 
 fn read_folder(folder: &Path) -> Result<ReadDir, AppError> {
@@ -291,19 +297,22 @@ fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> 
         .into_iter()
         .map(|memo| (pairing_key(&memo), memo))
         .collect();
+    let mut items = items;
+    // A still photo of the name gets its memo before a video does.
+    for giving_to_videos in [false, true] {
+        for item in &mut items {
+            let Item::File {
+                path, voice_memo, ..
+            } = item
+            else {
+                continue;
+            };
+            if is_video_path(path) == giving_to_videos {
+                *voice_memo = memo_by_basename.remove(&pairing_key(path));
+            }
+        }
+    }
     items
-        .into_iter()
-        .map(|item| match item {
-            Item::File {
-                path, companion, ..
-            } => Item::File {
-                voice_memo: memo_by_basename.remove(&pairing_key(&path)),
-                path,
-                companion,
-            },
-            synthetic => synthetic,
-        })
-        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -326,8 +335,10 @@ fn lowercase_stem(path: &Path) -> String {
 }
 
 fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
+    let (videos, stills): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|path| is_video_path(path));
     let (jpegs, raws): (Vec<PathBuf>, Vec<PathBuf>) =
-        paths.into_iter().partition(|path| is_jpeg(path));
+        stills.into_iter().partition(|path| is_jpeg(path));
     let mut jpeg_by_basename: HashMap<PairingKey, PathBuf> = jpegs
         .into_iter()
         .map(|jpeg| (pairing_key(&jpeg), jpeg))
@@ -340,8 +351,9 @@ fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
             voice_memo: None,
         })
         .collect();
-    items.extend(jpeg_by_basename.into_values().map(|jpeg| Item::File {
-        path: jpeg,
+    let on_their_own = jpeg_by_basename.into_values().chain(videos);
+    items.extend(on_their_own.map(|path| Item::File {
+        path,
         companion: None,
         voice_memo: None,
     }));
@@ -459,11 +471,9 @@ mod tests {
                 "",
             ),
             (
-                &[&[
-                    "a.mov", "b.MOV", "c.MOV", "d.HEIC", "e.heic", "f.TIF", "g.TIFF",
-                ]],
-                7,
-                "3 MOV, 2 HEIC, 1 TIF, 1 TIFF",
+                &[&["d.HEIC", "e.heic", "f.TIF", "g.TIFF"]],
+                4,
+                "2 HEIC, 1 TIF, 1 TIFF",
             ),
             (
                 &[&[
@@ -484,13 +494,13 @@ mod tests {
                     "a.mp4", "b.M4V", "c.avi", "d.mts", "e.M2TS", "f.mxf", "g.crm", "h.nev",
                     "i.R3D", "j.braw",
                 ]],
-                10,
-                "1 AVI, 1 BRAW, 1 CRM, 1 M2TS, 1 M4V, 1 MP4, 1 MTS, 1 MXF, 1 NEV, 1 R3D",
+                0,
+                "",
             ),
             (
-                &[&["._DSC_1.MOV", ".hidden.HEIC", ".a.png", "shown.MOV"]],
+                &[&["._DSC_1.PNG", ".hidden.HEIC", ".a.psd", "shown.PNG"]],
                 1,
-                "1 MOV",
+                "1 PNG",
             ),
             (
                 &[&[
@@ -513,11 +523,7 @@ mod tests {
                 "1 HEIC, 1 PNG",
             ),
             (&[&["a.x3f", "a.HEIC"]], 2, "1 HEIC, 1 X3F"),
-            (
-                &[&["a.NEF", "a.TIF", "a.MOV", "a.PNG"]],
-                3,
-                "1 MOV, 1 PNG, 1 TIF",
-            ),
+            (&[&["a.NEF", "a.TIF", "a.MOV", "a.PNG"]], 2, "1 PNG, 1 TIF"),
             (
                 &[&[
                     "a.xmp",
@@ -525,15 +531,18 @@ mod tests {
                     "c.txt",
                     "README",
                     "unknown.xyz",
-                    "folder.MOV/",
+                    "folder.PNG/",
                 ]],
                 0,
                 "",
             ),
             (
-                &[&["a.NEF", "a.HEIC", "clip.MOV"], &["a.HEIC", "b.mp4"]],
+                &[
+                    &["a.NEF", "a.HEIC", "clip.HEIC", "clip.MOV"],
+                    &["a.HEIC", "b.png"],
+                ],
                 3,
-                "1 HEIC, 1 MOV, 1 MP4",
+                "2 HEIC, 1 PNG",
             ),
         ];
 
@@ -542,6 +551,47 @@ mod tests {
             assert_eq!(files_not_shown.total(), total, "{folders:?}");
             assert_eq!(files_not_shown.type_summary(), summary, "{folders:?}");
         }
+    }
+
+    #[test]
+    fn lists_videos_on_their_own_and_gives_a_voice_memo_to_the_photo_before_them() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "a.MOV", "a.NEF", "a.jpg", "a.WAV", "b.mp4", "b.WAV", "c.JPG", "c.MP4",
+        ] {
+            touch(folder.path(), name);
+        }
+
+        let items = items_in_folder(folder.path()).unwrap().items;
+
+        let listed: Vec<_> = (items.iter())
+            .map(|item| {
+                let belongs = |file: Option<PathBuf>| file.map(|path| file_name(&path));
+                (
+                    item.name(),
+                    belongs(item.companion()),
+                    belongs(item.voice_memo()),
+                )
+            })
+            .collect();
+        let item = |name: &str, companion: Option<&str>, memo: Option<&str>| {
+            (
+                name.to_owned(),
+                companion.map(str::to_owned),
+                memo.map(str::to_owned),
+            )
+        };
+        assert_eq!(
+            listed,
+            [
+                item("a.MOV", None, None),
+                item("a.NEF", Some("a.jpg"), Some("a.WAV")),
+                item("b.mp4", None, Some("b.WAV")),
+                item("c.JPG", None, None),
+                item("c.MP4", None, None),
+            ]
+        );
+        assert_eq!(photo_count_in_folder(folder.path()).unwrap(), items.len());
     }
 
     #[test]

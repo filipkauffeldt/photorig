@@ -14,9 +14,9 @@ use super::marks::{
     cover, earned_stars, label_dot, picture_opacity, speaker_mark, tag_square, upload_mark_of,
 };
 use super::name_cut::cut_to;
+use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
-use super::unreadable;
 use crate::loader::{Loader, ThumbnailCache};
 use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
 use crate::state::{
@@ -314,10 +314,8 @@ fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
         .map(placeholder_label)
         .filter(|label| !label.is_empty())
         .or_else(|| {
-            parts
-                .loader
-                .is_unreadable(index)
-                .then_some(unreadable::LABEL)
+            (parts.pictures().has_no_thumbnail_of(index))
+                .then(|| no_picture::spoken_state(parts.pictures(), index))
         });
     let cell = col()
         .w(parts.layout.cell_width)
@@ -365,17 +363,15 @@ fn picture_frame(parts: &CellParts, index: usize) -> El {
             .key(format!("placeholder{index}"))
             .fill(colors().raised)
             .radius(size::PLACEHOLDER_RADIUS),
-        false if parts.loader.is_unreadable(index) => {
-            frame
-                .radius(size::IMAGE_RADIUS)
-                .child(unreadable::placeholder(
-                    parts.pictures(),
-                    index,
-                    layout.cell_width,
-                    layout.frame_height,
-                    format!("unreadable{index}"),
-                ))
-        }
+        false if parts.pictures().has_no_thumbnail_of(index) => frame
+            .radius(size::IMAGE_RADIUS)
+            .child(no_picture::placeholder(
+                parts.pictures(),
+                index,
+                layout.cell_width,
+                layout.frame_height,
+                format!("unreadable{index}"),
+            )),
         false => {
             let texture = parts
                 .thumbnails

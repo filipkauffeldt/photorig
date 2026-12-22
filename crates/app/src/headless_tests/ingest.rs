@@ -11,6 +11,7 @@ use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::{CloseResponse, Key};
 
 use super::problem_details::shown_details;
+use super::videos::{label_of, movie_of};
 use super::*;
 use crate::facts::tests::{exif_tiff, nef_rated_in_camera};
 use crate::ingest::{CardOrigin, IngestMessage, Media, WriterWrapper};
@@ -1115,6 +1116,71 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
     }
     assert!(saved("a1.NEF").tagged);
     assert!(!saved("a3.NEF").tagged);
+}
+
+#[test]
+fn a_video_on_the_card_lands_as_a_tile_with_the_template_in_its_own_sidecar() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    std::fs::write(card.join("DCIM/100NCZ_6/a2.MOV"), movie_of(75)).unwrap();
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    let template = shoot.template(LEIPZIG_TEMPLATE);
+    app.runtime.update(|state, _| {
+        state.set_metadata_template(Some(template));
+    });
+    start_ingest(&mut app);
+    app.wait_until("placeholders", |state| {
+        names_still_copying(state) == ["a1.NEF", "a2.MOV"]
+    });
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+    wait_for_photos(&mut app, 2);
+    let video = index_of(app.state(), "a2.MOV");
+    app.wait_until("the length of the video", |state| {
+        state.loader.video_length(video).is_some()
+    });
+    app.settle();
+
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.MOV"]);
+    assert_eq!(
+        label_of(&app, &format!("unreadable{video}")).as_deref(),
+        Some("MOV · 1:15")
+    );
+    assert!(app.shows_text("1 card · 2 copied"));
+    let path = app.state().photos.records()[video].path.clone();
+    assert!(path.with_extension("MOV.xmp").is_file());
+    let written = read_photo_metadata(&path).unwrap();
+    assert_eq!(written.fields.city.as_deref(), Some("Leipzig"));
+}
+
+#[test]
+fn a_video_whose_sidecar_cannot_be_written_still_lands_and_is_reported() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    std::fs::write(card.join("DCIM/100NCZ_6/a2.MOV"), movie_of(75)).unwrap();
+    std::fs::create_dir_all(shoot.destination()).unwrap();
+    let in_the_way = shoot.destination().join("a2.MOV.xmp");
+    std::fs::write(&in_the_way, "another file's").unwrap();
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    let template = shoot.template(LEIPZIG_TEMPLATE);
+    app.runtime.update(|state, _| {
+        state.set_metadata_template(Some(template));
+    });
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    wait_for_photos(&mut app, 2);
+
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.MOV"]);
+    assert!(app.shows_text("Metadata not applied: a2.MOV"));
+    assert_eq!(
+        std::fs::read_to_string(in_the_way).unwrap(),
+        "another file's"
+    );
 }
 
 fn rating_on_disk(app: &Harness, name: &str) -> Rating {

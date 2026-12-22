@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use photorig_core::{ImageRecord, MetadataFields, Orientation};
+use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
 use photorig_meta::{
     CodeReplacementSet, Crop, PhotoMetadata, expand_variables, read_photo_metadata,
 };
@@ -26,6 +26,7 @@ use crate::send::{
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 use crate::upload::queue_file::QueueFileError;
+use crate::view_text::counted_noun;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
 const WORKERS_STOPPED: &str = "the preparation workers stopped";
@@ -93,9 +94,11 @@ pub(crate) enum WorkNotice {
     },
     Exported {
         file_count: usize,
+        noun: &'static str,
     },
     ExportCancelled {
         file_count: usize,
+        noun: &'static str,
     },
     ExportFailed {
         reason: String,
@@ -404,12 +407,17 @@ pub(crate) fn run_export(request: ExportRequest, sink: NoticeSink, job: BatchJob
     let outcome = export_each_entry(&request, |position, entry| {
         announce_entry_unless_cancelled(&job, position, entry)
     });
+    let holds_a_video = request
+        .entries
+        .iter()
+        .any(|entry| is_video_path(&entry.source));
+    let noun = counted_noun(holds_a_video);
     match outcome {
         Ok(ExportOutcome::Completed { file_count }) => {
-            sink.deliver(WorkNotice::Exported { file_count })
+            sink.deliver(WorkNotice::Exported { file_count, noun })
         }
         Ok(ExportOutcome::Cancelled { file_count }) => {
-            sink.deliver(WorkNotice::ExportCancelled { file_count })
+            sink.deliver(WorkNotice::ExportCancelled { file_count, noun })
         }
         Err(reason) => sink.deliver(WorkNotice::ExportFailed { reason }),
     }
@@ -451,7 +459,7 @@ fn export_each_entry(
 
 fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     let wanted_name = exported_name(entry)?;
-    match entry.resize {
+    match long_edge_to_resize_to(entry) {
         Some(long_edge) => {
             let jpeg = resized_jpeg_with_metadata(entry, long_edge)?;
             durable_copy::write_to_free_name(folder, &wanted_name, |file| file.write_all(&jpeg))
@@ -466,6 +474,11 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
                 .map_err(|failure| failure.to_string())
         }
     }
+}
+
+// A video has no picture to resize, and is copied as it is.
+fn long_edge_to_resize_to(entry: &ExportEntry) -> Option<u32> {
+    entry.resize.filter(|_| !is_video_path(&entry.source))
 }
 
 fn exported_name(entry: &ExportEntry) -> Result<String, String> {
@@ -484,7 +497,7 @@ fn exported_name(entry: &ExportEntry) -> Result<String, String> {
         }
         None => file_name_of(&entry.source),
     };
-    Ok(match entry.resize {
+    Ok(match long_edge_to_resize_to(entry) {
         Some(_) => as_jpeg_name(&base),
         None => with_extension(&base, &source_extension(&entry.source)),
     })
@@ -1183,6 +1196,28 @@ mod tests {
         .unwrap();
 
         assert_eq!(reported, [0, 1]);
+    }
+
+    #[test]
+    fn a_resized_export_copies_a_video_as_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.MOV");
+        std::fs::write(&source, b"video").unwrap();
+        let request = ExportRequest {
+            folder: folder.path().join("out"),
+            entries: vec![ExportEntry {
+                resize: Some(24),
+                ..copy_entry(&source)
+            }],
+            check: SaveCheck::not_needed(),
+        };
+
+        export_everything(&request);
+
+        assert_eq!(
+            std::fs::read(request.folder.join("a.MOV")).unwrap(),
+            b"video"
+        );
     }
 
     #[test]

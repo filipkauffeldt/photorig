@@ -9,7 +9,8 @@ use photorig_core::{CardId, FileCounts, FileTiming, IngestEvent};
 use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;
 use crate::copy::{CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_shot, file_name_of};
-use crate::stream::copy_streamed_file;
+use crate::stream::{StreamedCopy, copy_streamed_file};
+use crate::video::record_copied_video;
 use crate::{Card, IngestError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +58,7 @@ impl CardJob {
 }
 
 enum ShotOutcome {
-    CopiedPhoto(Box<CopiedShot>),
+    CopiedWithRecord(Box<CopiedShot>),
     CopiedFile,
     Skipped,
     Failed(IngestError),
@@ -131,9 +132,7 @@ fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> FinishedShot<'
         ),
         StagedShot::Streaming(pending, chunks) => {
             match copy_streamed_file(&job.context, &job.card, pending, chunks) {
-                Ok(measures) => {
-                    FinishedShot::without_voice_memo(pending, ShotOutcome::CopiedFile, measures)
-                }
+                Ok(streamed) => finish_streamed_shot(job, pending, streamed),
                 Err(failure) => FinishedShot::without_voice_memo(
                     pending,
                     ShotOutcome::Failed(failure),
@@ -142,6 +141,21 @@ fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> FinishedShot<'
             }
         }
     }
+}
+
+fn finish_streamed_shot<'a>(
+    job: &CardJob,
+    pending: &'a PendingShot,
+    streamed: StreamedCopy,
+) -> FinishedShot<'a> {
+    let measures = streamed.measures;
+    if !pending.shot.lands_as_a_record() {
+        return FinishedShot::without_voice_memo(pending, ShotOutcome::CopiedFile, measures);
+    }
+    let copied = record_copied_video(&job.context, &job.card, pending, streamed);
+    let measures = copied.measures;
+    let outcome = ShotOutcome::CopiedWithRecord(Box::new(copied));
+    FinishedShot::without_voice_memo(pending, outcome, measures)
 }
 
 fn copy_photo<'a>(job: &CardJob, pending: &'a PendingShot, read: PhotoBytes) -> FinishedShot<'a> {
@@ -153,7 +167,7 @@ fn copy_photo<'a>(job: &CardJob, pending: &'a PendingShot, read: PhotoBytes) -> 
         match copy_shot(&job.context, &job.card, readable, read.read, &read.per_file) {
             Ok(copied) => {
                 let measures = copied.measures;
-                (ShotOutcome::CopiedPhoto(Box::new(copied)), measures)
+                (ShotOutcome::CopiedWithRecord(Box::new(copied)), measures)
             }
             Err(failure) => (ShotOutcome::Failed(failure), CopyMeasures::default()),
         };
@@ -188,7 +202,7 @@ fn outcome_without_copying(pending: &PendingShot) -> ShotOutcome {
 }
 
 fn report_skipped_metadata(job: &CardJob, outcome: &ShotOutcome, tally: &mut Tally) {
-    let ShotOutcome::CopiedPhoto(copied) = outcome else {
+    let ShotOutcome::CopiedWithRecord(copied) = outcome else {
         return;
     };
     for skipped in &copied.skipped_metadata {
@@ -213,7 +227,7 @@ fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestE
 fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Option<IngestEvent> {
     let id = pending.id;
     match outcome {
-        ShotOutcome::CopiedPhoto(copied) => match copied.record {
+        ShotOutcome::CopiedWithRecord(copied) => match copied.record {
             Some(record) => Some(IngestEvent::FileCopied {
                 card,
                 record,
@@ -224,7 +238,7 @@ fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Opti
         ShotOutcome::CopiedFile => None,
         ShotOutcome::Skipped => pending
             .shot
-            .is_photo()
+            .lands_as_a_record()
             .then(|| skipped_event(card, pending)),
         ShotOutcome::Failed(failure) => Some(IngestEvent::FileFailed {
             card,
@@ -255,7 +269,7 @@ fn timing_event(
 ) -> Option<IngestEvent> {
     let copied = matches!(
         outcome,
-        ShotOutcome::CopiedPhoto(_) | ShotOutcome::CopiedFile
+        ShotOutcome::CopiedWithRecord(_) | ShotOutcome::CopiedFile
     );
     (copied && job.context.settings.record_timings).then(|| IngestEvent::FileTimed {
         card: job.card.id(),
@@ -268,7 +282,7 @@ fn emit_card_listed(job: &CardJob) {
     let files = job
         .shots
         .iter()
-        .filter(|pending| pending.shot.is_photo())
+        .filter(|pending| pending.shot.lands_as_a_record())
         .map(|pending| (pending.id, pending.shot.primary.path.clone()))
         .collect();
     job.emit(IngestEvent::CardListed {

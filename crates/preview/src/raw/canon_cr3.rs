@@ -6,9 +6,7 @@ use super::{Directories, ExifDirectory, Preview, PreviewKind, RawInfo, describe}
 use crate::Result;
 use crate::tiff::{Source, Tiff, none_if_damaged};
 
-use iso_boxes::{IsoBox, find, find_uuid, read_children, require, require_uuid};
-
-mod iso_boxes;
+use super::iso_boxes::{IsoBox, find, find_uuid, read_children, require, require_uuid};
 
 // Canon EOS R5 CR3 fixture.
 const FILE_TYPE_POSITION: u64 = 4;
@@ -47,10 +45,14 @@ const UNIFORM_SAMPLE_LENGTH_POSITION: u64 = 4;
 const FIRST_SAMPLE_LENGTH_POSITION: u64 = 12;
 const FIRST_CHUNK_OFFSET_POSITION: u64 = 8;
 
-struct CanonBoxes {
+struct TiffBoxes {
     camera_tiff: IsoBox,
     exif_tiff: Option<IsoBox>,
     maker_note_tiff: Option<IsoBox>,
+}
+
+struct CanonBoxes {
+    tiffs: TiffBoxes,
     thumbnail: Option<IsoBox>,
     preview: Option<IsoBox>,
     first_track_sample: Option<Range<u64>>,
@@ -67,9 +69,21 @@ pub(super) fn is_canon_cr3(source: &mut impl Source) -> Result<bool> {
 
 pub(super) fn read_canon_cr3(source: &mut impl Source) -> Result<RawInfo> {
     let canon_boxes = locate_canon_boxes(source)?;
-    let directories = read_metadata_directories(source, &canon_boxes)?;
+    let directories = read_metadata_directories(source, &canon_boxes.tiffs)?;
     let previews = read_embedded_jpegs(source, &canon_boxes)?;
     describe(source, &directories, previews)
+}
+
+pub(super) fn read_canon_movie(
+    source: &mut impl Source,
+    movie: &[IsoBox],
+) -> Result<Option<RawInfo>> {
+    let Some(metadata_box) = find_uuid(source, movie, CANON_METADATA_UUID)? else {
+        return Ok(None);
+    };
+    let metadata = read_children(source, metadata_box.body)?;
+    let directories = read_metadata_directories(source, &tiff_boxes_in(&metadata)?)?;
+    describe(source, &directories, Vec::new()).map(Some)
 }
 
 pub(super) fn locate_xmp_box(source: &mut impl Source) -> Result<Option<Range<u64>>> {
@@ -84,12 +98,18 @@ fn locate_canon_boxes(source: &mut impl Source) -> Result<CanonBoxes> {
     let metadata_box = require_uuid(source, &movie, CANON_METADATA_UUID, "Canon metadata")?;
     let metadata = read_children(source, metadata_box.body)?;
     Ok(CanonBoxes {
-        camera_tiff: require(&metadata, CAMERA_TIFF_BOX)?.clone(),
-        exif_tiff: find(&metadata, EXIF_TIFF_BOX).cloned(),
-        maker_note_tiff: find(&metadata, MAKER_NOTE_TIFF_BOX).cloned(),
+        tiffs: tiff_boxes_in(&metadata)?,
         thumbnail: find(&metadata, THUMBNAIL_BOX).cloned(),
         preview: none_if_damaged(locate_preview(source, &top_level))?.flatten(),
         first_track_sample: none_if_damaged(locate_first_track_sample(source, &movie))?.flatten(),
+    })
+}
+
+fn tiff_boxes_in(metadata: &[IsoBox]) -> Result<TiffBoxes> {
+    Ok(TiffBoxes {
+        camera_tiff: require(metadata, CAMERA_TIFF_BOX)?.clone(),
+        exif_tiff: find(metadata, EXIF_TIFF_BOX).cloned(),
+        maker_note_tiff: find(metadata, MAKER_NOTE_TIFF_BOX).cloned(),
     })
 }
 
@@ -164,14 +184,14 @@ fn read_first_chunk_offset(
 
 fn read_metadata_directories(
     source: &mut impl Source,
-    canon_boxes: &CanonBoxes,
+    tiff_boxes: &TiffBoxes,
 ) -> Result<Directories> {
-    let camera_header = Tiff::open(source, canon_boxes.camera_tiff.body.start)?;
+    let camera_header = Tiff::open(source, tiff_boxes.camera_tiff.body.start)?;
     let main_ifd = camera_header
         .tiff
         .read_ifd(source, camera_header.first_ifd_offset)?;
-    let exif = read_tiff_box(source, canon_boxes.exif_tiff.as_ref())?;
-    let maker_note = read_tiff_box(source, canon_boxes.maker_note_tiff.as_ref())?;
+    let exif = read_tiff_box(source, tiff_boxes.exif_tiff.as_ref())?;
+    let maker_note = read_tiff_box(source, tiff_boxes.maker_note_tiff.as_ref())?;
     Ok(Directories {
         tiff: camera_header.tiff,
         magic: camera_header.magic,

@@ -1,6 +1,6 @@
 use super::*;
 
-const CANON_METADATA_UUID: [u8; 16] = [
+pub(super) const CANON_METADATA_UUID: [u8; 16] = [
     0x85, 0xC0, 0xB6, 0x87, 0x82, 0x0F, 0x11, 0xE0, 0x81, 0x11, 0xF4, 0xCE, 0x46, 0x2B, 0x6A, 0x48,
 ];
 const CANON_PREVIEW_UUID: [u8; 16] = [
@@ -14,12 +14,12 @@ const PREVIEW_SIZE: (u32, u32) = (480, 320);
 const TRACK_SIZE: (u32, u32) = (1200, 800);
 const PIXEL_SIZE: (u32, u32) = (6000, 4000);
 
-fn iso_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+pub(super) fn iso_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let box_length = u32::try_from(body.len() + 8).unwrap();
     [&box_length.to_be_bytes()[..], kind, body].concat()
 }
 
-fn uuid_box(uuid: [u8; 16], body: &[u8]) -> Vec<u8> {
+pub(super) fn uuid_box(uuid: [u8; 16], body: &[u8]) -> Vec<u8> {
     iso_box(b"uuid", &[&uuid[..], body].concat())
 }
 
@@ -28,7 +28,7 @@ fn jpeg_box_body(header_before_length: &[u8], jpeg: &[u8]) -> Vec<u8> {
     [header_before_length, &jpeg_length.to_be_bytes(), jpeg].concat()
 }
 
-fn camera_tiff(orientation: u16) -> Vec<u8> {
+pub(super) fn camera_tiff(orientation: u16) -> Vec<u8> {
     let mut writer = TiffWriter::new(Little);
     let mut tags = camera_tags_of("Canon", "Canon EOS R6");
     tags.push((tag::ORIENTATION, TagValue::Short(vec![orientation])));
@@ -43,7 +43,7 @@ fn camera_tags_of(make: &'static str, model: &'static str) -> Vec<(u16, TagValue
     ]
 }
 
-fn exif_tiff() -> Vec<u8> {
+pub(super) fn exif_tiff() -> Vec<u8> {
     let mut writer = TiffWriter::new(Little);
     let ifd = writer.append_ifd(
         vec![

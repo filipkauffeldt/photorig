@@ -4,10 +4,10 @@ use super::crop::crop_outline;
 use super::filmstrip::filmstrip;
 use super::focus::focus_frames;
 use super::marks::cover;
+use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
-use super::unreadable;
 use crate::loader::ThumbnailCache;
 use crate::settings::PanelEdge;
 use crate::state::{PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture};
@@ -41,9 +41,9 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
                 !zoomed,
             )
         });
-    let unreadable = pictures
+    let without_picture = pictures
         .has_nothing_to_show_of(cursor)
-        .then_some(unreadable::LABEL);
+        .then(|| no_picture::spoken_state(pictures, cursor));
     let stage = el()
         .key("stage")
         .w_full()
@@ -59,7 +59,11 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
         })
         .child(picture);
     let stage = match state.photos.record(cursor) {
-        Some(record) => stage.label(photo_accessible_name(record, &state.uploads, unreadable)),
+        Some(record) => stage.label(photo_accessible_name(
+            record,
+            &state.uploads,
+            without_picture,
+        )),
         None => stage,
     };
     match zoomed {
@@ -132,7 +136,7 @@ fn fitted_picture(
         "stage-crop".to_owned(),
     );
     let picture = match pictures.has_nothing_to_show_of(index) {
-        true => area.child(unreadable::placeholder(
+        true => area.child(no_picture::placeholder(
             pictures,
             index,
             width,

@@ -4,6 +4,7 @@ use rune::Tx;
 
 use super::State;
 use crate::metadata::Written;
+use crate::view_text::counted;
 
 const PASTING_JOB_LABEL: &str = "Pasting metadata";
 
@@ -113,23 +114,17 @@ impl State {
         let written = self.metadata.write(writes);
         self.refresh_inspector();
         if let Some(written) = written {
+            let noun = self.photos.counts().noun();
             self.notices
-                .show_undo_toast(pasted_message(written), written.step);
+                .show_undo_toast(pasted_message(written, noun), written.step);
         }
     }
 }
 
-fn pasted_message(written: Written) -> String {
+fn pasted_message(written: Written, noun: &str) -> String {
     format!(
         "Pasted {} to {}",
         counted(written.field_count, "field"),
-        counted(written.photo_count, "photo")
+        counted(written.photo_count, noun)
     )
-}
-
-pub(super) fn counted(count: usize, noun: &str) -> String {
-    match count {
-        1 => format!("1 {noun}"),
-        _ => format!("{count} {noun}s"),
-    }
 }

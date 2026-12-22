@@ -81,6 +81,9 @@ pub(super) fn work(shared: &Shared) {
 
 pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
     let index = request.index;
+    if shared.item(index).is_some_and(|item| item.is_video()) {
+        return;
+    }
     let shown_with_stored_values = request
         .shown
         .as_ref()

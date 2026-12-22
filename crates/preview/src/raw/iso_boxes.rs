@@ -13,6 +13,9 @@ const UUID_LENGTH: u64 = UUID_BYTES as u64;
 const LENGTH_IN_LARGE_HEADER: u32 = 1;
 const LENGTH_TO_THE_END: u32 = 0;
 const UUID_KIND: &[u8; FOURCC_BYTES] = b"uuid";
+// Camera files hold a few dozen boxes at any one level; a file of nothing but empty boxes holds
+// millions.
+const MOST_BOXES_IN_ONE_PARENT: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub(super) struct IsoBox {
@@ -63,7 +66,7 @@ pub(super) fn read_children(
 ) -> Result<Vec<IsoBox>> {
     let mut children = Vec::new();
     let mut position = parent_body.start;
-    while fits_a_header(position, parent_body.end) {
+    while children.len() < MOST_BOXES_IN_ONE_PARENT && fits_a_header(position, parent_body.end) {
         let child = read_box_at(source, position, parent_body.end)?;
         position = child.body.end;
         let is_cut_short = child.is_cut_short;

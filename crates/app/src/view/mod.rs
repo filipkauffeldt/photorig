@@ -25,6 +25,7 @@ mod mark_filters;
 mod marks;
 mod metadata;
 mod name_cut;
+mod no_picture;
 mod overlay_scroll;
 mod photo_name;
 mod picture;
@@ -43,7 +44,6 @@ pub(crate) mod stops;
 mod template_editor;
 mod template_picker;
 mod toast;
-mod unreadable;
 mod unsaved_notice;
 mod update_notice;
 mod update_question;
@@ -146,7 +146,12 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::ShiftTime(window) => file_ops::shift_time_dialog(state, window),
         Overlay::CodeViewer(viewer) => code_viewer::code_viewer_dialog(state, viewer),
         Overlay::UploadDialog(dialog) => upload_dialog::upload_dialog(state, dialog, popups),
-        Overlay::Export(dialog) => export::export_dialog(dialog),
+        Overlay::Export(dialog) => {
+            let selects_a_video = state
+                .photos
+                .holds_a_video_among(state.browsing.action_targets());
+            export::export_dialog(dialog, selects_a_video)
+        }
         Overlay::TemplatePicker => template_picker::template_dialog(state),
         Overlay::TemplateEditor(editor) => template_editor::editor_dialog(state, editor, popups),
         Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),

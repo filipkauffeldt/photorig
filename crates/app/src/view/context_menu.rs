@@ -21,6 +21,8 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         return Vec::new();
     };
     let can_paste_metadata = state.metadata_tools.copied_metadata().is_some();
+    let can_rotate =
+        (state.browsing.action_targets().into_iter()).any(|index| !state.photos.is_video(index));
     let mut layer = Vec::new();
     let trigger = Menu::new("photo-menu")
         .label("Photo")
@@ -55,16 +57,14 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
             Action::ApplyTemplate,
         ))
         .separator_keyed("menu-metadata-sep")
-        .item(action_item(
-            "menu-rotate-left",
-            "Rotate left",
-            Action::RotateLeft,
-        ))
-        .item(action_item(
-            "menu-rotate-right",
-            "Rotate right",
-            Action::RotateRight,
-        ))
+        .item(
+            action_item("menu-rotate-left", "Rotate left", Action::RotateLeft)
+                .disabled(!can_rotate),
+        )
+        .item(
+            action_item("menu-rotate-right", "Rotate right", Action::RotateRight)
+                .disabled(!can_rotate),
+        )
         .separator_keyed("menu-rotate-sep")
         .item(action_item(
             "menu-open-in-editor",

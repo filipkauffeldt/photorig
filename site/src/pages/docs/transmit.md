@@ -45,7 +45,7 @@ With **SSH agent**, PhotoRig uses the agent named by `SSH_AUTH_SOCK` on Linux an
 Each preset also stores default sending options, which you can override per batch in the Upload dialog:
 
 - **If it exists**: Choose whether to **Replace**, **Skip**, or **Rename** when a file with the same name already exists on the server.
-- **Send as**: Send the **Original** file or convert to **JPEG** with configurable **Quality** and optional **Size limit**.
+- **Send as**: Send the **Original** file or convert to **JPEG** with configurable **Quality** and optional **Size limit**. Videos are always sent as they are.
 - **RAW + JPEG**: For paired files, send **Both**, **RAW**, or **JPEG** only.
 - **Voice memos**: Optionally include attached camera voice memos.
 - **Operations**: When sending as JPEG, you can apply the photo's **Crop**, **Resize**, **Convert to sRGB**, and add a **Watermark**. For all transfers, you can apply a **Template**, **Rename** files on upload, **Save copy** locally, and write an **Upload log**.

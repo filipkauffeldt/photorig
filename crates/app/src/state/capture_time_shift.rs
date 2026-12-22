@@ -11,12 +11,12 @@ use photorig_meta::{
 };
 use rune::{TextEdit, Tx, Waker};
 
-use super::metadata_commands::counted;
 use super::{BatchJobHandle, HoldingWork, JobProgress, Overlay, Photos, State};
 use crate::inbox::{Inbox, Post};
 use crate::library;
 use crate::metadata::{OutsideStep, SaveFence, in_camera_rating_for_a_new_sidecar};
 use crate::problem::Problem;
+use crate::view_text::counted;
 use crate::work_gate::WorkGate;
 
 pub(super) const SHIFT_RUNNING_NOTICE: &str = "A capture time shift is still running";
@@ -300,11 +300,12 @@ impl State {
     }
 
     fn show_shift_summary(&mut self, shifted_count: usize, stopped_early: bool, has_undo: bool) {
+        let noun = self.photos.counts().noun();
         let message = match (shifted_count, stopped_early) {
             (0, true) => SHIFT_CANCELLED_NOTICE.to_owned(),
             (0, false) => return,
-            (count, true) => format!("Time shift stopped after {}", counted(count, "photo")),
-            (count, false) => format!("Shifted {}", counted(count, "photo")),
+            (count, true) => format!("Time shift stopped after {}", counted(count, noun)),
+            (count, false) => format!("Shifted {}", counted(count, noun)),
         };
         match has_undo {
             true => self.notices.show_capture_time_undo_toast(message),

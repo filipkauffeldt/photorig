@@ -3,10 +3,10 @@ use rune::{Color, El, Tx, col, el, row, spacer, text};
 
 use super::marks::{label_dot, rating_stars, tag_square};
 use super::name_cut::cut_to;
+use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::{fitted_size, shown_aspect};
 use super::single::{detail_layer, layered_picture, pan_cursor, photo_layers};
-use super::unreadable;
 use crate::loader::ThumbnailCache;
 use crate::settings::{NameKind, NameTruncation};
 use crate::state::{PictureSources, QuarterTurns, Selection, State, Uploads, ZoomedPicture};
@@ -69,8 +69,8 @@ fn pane(
         Color::TRANSPARENT
     };
     let is_zoomed = zoomed.is_some();
-    let state =
-        (!is_zoomed && parts.pictures.has_nothing_to_show_of(index)).then_some(unreadable::LABEL);
+    let state = (!is_zoomed && parts.pictures.has_nothing_to_show_of(index))
+        .then(|| no_picture::spoken_state(parts.pictures, index));
     let stage = el()
         .key(format!("pane-stage{index}"))
         .size(width, height)
@@ -136,7 +136,7 @@ fn fitted_pane_picture(
     let (photo_width, photo_height) = fitted_size(shown_aspect(pictures, index), width, height);
     let area = el().size(photo_width, photo_height);
     let picture = match pictures.has_nothing_to_show_of(index) {
-        true => area.child(unreadable::placeholder(
+        true => area.child(no_picture::placeholder(
             pictures,
             index,
             photo_width,

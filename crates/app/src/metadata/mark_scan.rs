@@ -83,13 +83,15 @@ impl MarkScan {
             .name("mark-scan".into())
             .spawn(move || {
                 saves_flushed.wait();
-                send_scanned_photos_in_batches(
-                    photos,
-                    &scan,
-                    &sender,
-                    &scan_signals,
-                    most_time_per_batch,
-                );
+                photorig_meta::listing_each_folder_once(|| {
+                    send_scanned_photos_in_batches(
+                        photos,
+                        &scan,
+                        &sender,
+                        &scan_signals,
+                        most_time_per_batch,
+                    );
+                });
                 scan_signals.finished.store(true, Ordering::Release);
                 scan_signals.wake();
             })?;

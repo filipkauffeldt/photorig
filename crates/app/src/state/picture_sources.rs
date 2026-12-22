@@ -10,8 +10,12 @@ pub(crate) struct PictureSources<'a> {
 }
 
 impl PictureSources<'_> {
+    pub(crate) fn has_no_thumbnail_of(&self, index: usize) -> bool {
+        self.photos.is_video(index) || self.loader.is_unreadable(index)
+    }
+
     pub(crate) fn has_nothing_to_show_of(&self, index: usize) -> bool {
-        self.loader.is_unreadable(index)
+        self.has_no_thumbnail_of(index)
             && !self
                 .loupe
                 .images

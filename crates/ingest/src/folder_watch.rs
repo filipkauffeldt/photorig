@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::listing::{FileKind, SourceFile, Vanished, list_files, pairing_key};
+use crate::listing::{FileKind, SourceFile, Vanished, key_of_files_taken_together, list_files};
 use crate::whole_file::is_whole;
 use crate::{Card, IngestError};
 
@@ -305,7 +305,10 @@ impl WatchedFiles {
         }
         let mut shots: BTreeMap<PathBuf, Vec<SourceFile>> = BTreeMap::new();
         for file in listing {
-            shots.entry(pairing_key(&file)).or_default().push(file);
+            shots
+                .entry(key_of_files_taken_together(&file))
+                .or_default()
+                .push(file);
         }
         let mut taken = Vec::new();
         for files in shots.into_values() {

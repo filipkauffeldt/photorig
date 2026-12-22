@@ -74,8 +74,8 @@ The summary after an ingest counts files: copied, already there, missing, failed
 
 When a camera sends photos by FTP, or tethering software saves them into a folder, PhotoRig can ingest them as they arrive. Add the folder in the Ingest dialog, tick **Watch** on its row and press **Ingest**. PhotoRig ingests what is already there and keeps watching until you stop it, with the options you had when you started. You can close the dialog: the sidebar shows each watched folder, how many files it has ingested and a button that stops it.
 
-- **Only finished files are taken.** A file has to keep its size and modification time for a few seconds. For JPEG, TIFF-based RAW, CR3, RAF, HEIF, MP4, MOV, WAV and AVI files it also has to be as long as the format says. A file that stays unfinished for a minute is listed as incomplete; an ordinary ingest of the folder copies it anyway.
-- **Pairs can arrive apart.** A RAW, its JPEG and its voice memo get the same name and number, whichever comes first.
+- **Only finished files are taken.** A file has to keep its size and modification time for a few seconds. For JPEG, TIFF-based RAW, CR3, CRM, RAF, HEIF, MP4, M4V, MOV, WAV and AVI files it also has to be as long as the format says. A file that stays unfinished for a minute is listed as incomplete; an ordinary ingest of the folder copies it anyway.
+- **Pairs can arrive apart.** A RAW, its JPEG and its voice memo get the same name and number, whichever comes first. A video is taken on its own, so one that is still arriving holds nothing back.
 - **Nothing is ingested twice.** **Skip ingested** is always on. **Copy missing files** applies to what is in the folder when watching starts, so a photo you delete while culling does not come back.
 - **The watched folder is only read.** The destination and backup cannot be inside it, or it inside them.
 - **Interruptions.** If the folder becomes unavailable, PhotoRig waits and carries on when it is back. A file that failed to copy is tried again when it changes, or when you start watching again.
@@ -84,4 +84,4 @@ Only photos, videos, voice memos and camera sidecars are taken, so temporary upl
 
 ## Metadata on ingest
 
-When a template is selected, PhotoRig writes an XMP sidecar (`<basename>.xmp`) next to each RAW file without modifying the RAW file itself. For JPEGs, XMP and IPTC-IIM metadata are embedded directly into the file as it is written.
+When a template is selected, PhotoRig writes an XMP sidecar (`<basename>.xmp`) next to each RAW file without modifying the RAW file itself. For JPEGs, XMP and IPTC-IIM metadata are embedded directly into the file as it is written. A video gets its own sidecar named after the whole file, such as `DSC_0002.MOV.xmp`.

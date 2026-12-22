@@ -8,7 +8,7 @@ use rune::{TextEdit, TrashError, Tx};
 
 use super::background_file_operations::FileOperationReport;
 use super::file_history::FileUndoStep;
-use super::file_operation::{FileOperation, counted};
+use super::file_operation::FileOperation;
 use super::{
     BatchJobHandle, DialogPlace, HoldingWork, JobProgress, Overlay, Photos, RenameWindow, State,
     ViewMode,
@@ -20,6 +20,7 @@ use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::metadata::{OutsideStep, expansion_context};
 use crate::state::Selection;
+use crate::view_text::counted;
 
 const PREVIEWED_RENAMES: usize = 6;
 
@@ -49,7 +50,10 @@ impl State {
             .flat_map(|photo| photo.files.iter().cloned())
             .collect();
         let folders_when_asked = self.folder.members.clone();
-        let job = self.start_delete_job(photos.len());
+        let noun = self
+            .photos
+            .noun_for(photos.iter().map(|photo| photo.photo.as_path()));
+        let job = self.start_delete_job(photos.len(), noun);
         self.hold_photos(HoldingWork::Delete, job.id(), files.clone());
         let queued = transaction.trash_paths(
             files,
@@ -65,8 +69,8 @@ impl State {
         }
     }
 
-    fn start_delete_job(&mut self, photo_count: usize) -> BatchJobHandle {
-        let label = format!("Deleting {}", counted(photo_count));
+    fn start_delete_job(&mut self, photo_count: usize, noun: &str) -> BatchJobHandle {
+        let label = format!("Deleting {}", counted(photo_count, noun));
         self.batch_jobs
             .start(label, JobProgress::Indeterminate, false)
     }
@@ -82,12 +86,15 @@ impl State {
         self.release_photos(&[], gone_files.into_iter().map(Path::to_owned).collect());
         let failures = file_ops::failed_deletions(photos, outcome);
         let deleted = photos.len() - failures.len();
+        let noun = self
+            .photos
+            .noun_for(photos.iter().map(|photo| photo.photo.as_path()));
         if file_ops::any_file_trashed(outcome) && self.folder.members == folders_when_asked {
             self.withdraw_trashed_photos(photos, outcome, transaction);
         }
         if deleted > 0 {
             self.notices
-                .show_notice(format!("Deleted {}", counted(deleted)));
+                .show_notice(format!("Deleted {}", counted(deleted, noun)));
         }
         for failure in failures {
             self.notices.report_problem("Cannot delete", &failure);
@@ -169,7 +176,10 @@ impl State {
             return;
         }
         let folders_when_asked = self.folder.members.clone();
-        let label = format!("Renaming {}", counted(plans.len()));
+        let noun = self
+            .photos
+            .noun_for(plans.iter().map(|plan| plan.record.path.as_path()));
+        let label = format!("Renaming {}", counted(plans.len(), noun));
         let moved_files = plans
             .iter()
             .map(|plan| files_holding_metadata(&plan.record));
@@ -391,7 +401,10 @@ impl State {
         if photos == 0 && !outcome.cancelled {
             return;
         }
-        let message = operation.result_message(photos, outcome.cancelled);
+        let noun = self
+            .photos
+            .noun_for(outcome.placed.iter().map(|placed| placed.photo.as_path()));
+        let message = operation.result_message(photos, noun, outcome.cancelled);
         match operation.can_be_undone() && photos > 0 {
             true => self.notices.show_file_undo_toast(message),
             false => self.notices.show_notice(message),
@@ -421,7 +434,10 @@ impl State {
         self.notices.dismiss_undo_toast();
         self.save_open_field_and_wait_for_metadata();
         let folders_when_asked = self.folder.members.clone();
-        let label = format!("Undoing {}", counted(step.photos.len()));
+        let noun = self
+            .photos
+            .noun_for(step.photos.iter().map(|photo| photo.photo.as_path()));
+        let label = format!("Undoing {}", counted(step.photos.len(), noun));
         let photo_count = step.photos.len();
         let kept_in_case_the_worker_cannot_start = step.clone();
         let moved_files = (step.photos.iter().rev())

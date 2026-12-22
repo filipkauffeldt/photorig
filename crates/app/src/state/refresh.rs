@@ -314,14 +314,16 @@ fn rescan_folders(
 ) -> Result<Rescan, AppError> {
     let listed_at = SystemTime::now();
     let listing = library::items_in_folders(folders)?;
-    let photos = listing
-        .items
-        .into_iter()
-        .map(|item| {
-            let known_size = known_sizes.get(&item.path()).copied();
-            inspect(item, known_size, read_at, unsaved)
-        })
-        .collect();
+    let photos = photorig_meta::listing_each_folder_once(|| {
+        listing
+            .items
+            .into_iter()
+            .map(|item| {
+                let known_size = known_sizes.get(&item.path()).copied();
+                inspect(item, known_size, read_at, unsaved)
+            })
+            .collect()
+    });
     Ok(Rescan {
         listed_at,
         photos,

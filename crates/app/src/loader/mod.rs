@@ -5,7 +5,7 @@ mod loupe;
 mod previews;
 mod thumbnails;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
@@ -40,6 +40,7 @@ pub(crate) enum LoaderEvent {
         reason: String,
     },
     UnreadableChanged,
+    VideoLengthRead,
     FactsRead(Vec<ReadFacts>),
     PictureShapeChanged,
     HistogramComputed {
@@ -66,6 +67,7 @@ struct Shared {
     items: RwLock<Vec<Item>>,
     previews: Mutex<previews::Previews>,
     unreadable: Mutex<HashSet<usize>>,
+    video_lengths: Mutex<HashMap<usize, Duration>>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
     histograms: histograms::Queue,
@@ -175,6 +177,7 @@ impl Loader {
             items: RwLock::new(items.to_vec()),
             previews: Mutex::default(),
             unreadable: Mutex::default(),
+            video_lengths: Mutex::default(),
             thumbnails: thumbnails::Queue::default(),
             loupe: loupe::Queue::default(),
             histograms: histograms::Queue::default(),
@@ -211,6 +214,10 @@ impl Loader {
         self.shared.clear_unreadable(index);
     }
 
+    pub(crate) fn video_length(&self, index: usize) -> Option<Duration> {
+        lock(&self.shared.video_lengths).get(&index).copied()
+    }
+
     pub(crate) fn replace(&self, index: usize, replacement: Item) {
         self.shared.change_items(|items| {
             if let Some(item) = items.get_mut(index) {
@@ -218,6 +225,7 @@ impl Loader {
             }
         });
         self.shared.loupe.forget_decoded_full(index);
+        lock(&self.shared.video_lengths).remove(&index);
     }
 
     pub(crate) fn offer_preview(&self, index: usize, jpeg: Vec<u8>, orientation: Orientation) {
