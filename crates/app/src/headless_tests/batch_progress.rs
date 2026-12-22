@@ -7,6 +7,7 @@ use rune::{CloseResponse, Key};
 use super::*;
 use crate::facts::tests::jpeg_taken_with;
 use crate::ingest::{CardRun, Media};
+use crate::metadata::SaveCheck;
 use crate::state::{BatchJobHandle, JobProgress, Overlay};
 use crate::upload::work::{ExportEntry, ExportRequest, run_export};
 
@@ -411,6 +412,7 @@ fn an_export_reports_what_it_copied_and_clears_its_job() {
     let request = ExportRequest {
         folder: target.path().join("Finals"),
         entries,
+        check: SaveCheck::not_needed(),
     };
 
     run_export(request, sink, job);
@@ -436,6 +438,7 @@ fn a_cancelled_export_stops_reports_it_and_clears_its_job() {
     let request = ExportRequest {
         folder: target.path().join("Finals"),
         entries,
+        check: SaveCheck::not_needed(),
     };
 
     run_export(request, sink, job);

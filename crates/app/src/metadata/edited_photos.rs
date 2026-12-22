@@ -15,6 +15,7 @@ use super::history::{
     Direction, FileChange, History, NextStep, OutsideStep, PhotoChange, Step, StepId,
 };
 use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave};
+use super::unsaved::{SaveCheck, UnsavedChanges};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::work_gate::WorkGate;
@@ -23,8 +24,6 @@ use crate::work_gate::WorkGate;
 pub(crate) enum MetadataError {
     #[error("could not read the metadata of {path}")]
     Load { path: PathBuf, source: MetaError },
-    #[error("could not save the metadata of {path}")]
-    Save { path: PathBuf, source: MetaError },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +66,21 @@ impl MarkEdit {
 pub(super) struct Companion {
     pub(super) path: PathBuf,
     pub(super) metadata: PhotoMetadata,
+}
+
+impl Companion {
+    // An unreadable JPEG is taken to hold what its raw holds, so an edit still tries to reach it.
+    pub(super) fn read(
+        jpeg: PathBuf,
+        raw: &PhotoMetadata,
+        read: impl FnOnce(&Path) -> photorig_meta::Result<PhotoMetadata>,
+    ) -> Self {
+        let metadata = read(&jpeg).unwrap_or_else(|_| raw.clone());
+        Self {
+            path: jpeg,
+            metadata,
+        }
+    }
 }
 
 struct OpenPhoto {
@@ -136,6 +150,7 @@ pub(crate) struct EditedPhotos {
     open_generation: u64,
     open_gate: WorkGate,
     fields_version: u64,
+    unsaved_revision_seen: u64,
     history: History,
 }
 
@@ -171,6 +186,7 @@ impl EditedPhotos {
             open_generation: 0,
             open_gate: WorkGate::default(),
             fields_version: 0,
+            unsaved_revision_seen: 0,
             history: History::default(),
         }
     }
@@ -191,7 +207,8 @@ impl EditedPhotos {
                 path: path.to_owned(),
                 source,
             })?;
-        let companion = companion.and_then(|jpeg| self.read_companion(jpeg));
+        let companion = companion
+            .map(|jpeg| Companion::read(jpeg.to_owned(), &metadata, |jpeg| self.store.load(jpeg)));
         self.adopt(photo, path.to_owned(), companion, metadata);
         Ok(())
     }
@@ -596,15 +613,48 @@ impl EditedPhotos {
         self.history = std::mem::take(&mut previous.history).without_metadata_steps();
     }
 
-    pub(crate) fn take_save_failures(&mut self) -> Vec<MetadataError> {
-        self.store
-            .take_save_failures()
-            .into_iter()
-            .map(|failure| MetadataError::Save {
-                path: failure.photo,
-                source: failure.source,
-            })
-            .collect()
+    pub(crate) fn unsaved(&self) -> UnsavedChanges {
+        self.store.unsaved()
+    }
+
+    pub(crate) fn retry_unsaved_then_check(&mut self) -> SaveCheck {
+        self.store.retry_unsaved();
+        SaveCheck::after(self.store.fence_saves(), self.store.unsaved())
+    }
+
+    pub(crate) fn retry_unsaved(&mut self) {
+        self.store.retry_unsaved();
+    }
+
+    pub(crate) fn follow_moved_files(&mut self, moves: Vec<(PathBuf, PathBuf)>) {
+        self.store.follow_moves(moves);
+    }
+
+    pub(crate) fn forget_deleted_files(&mut self, files: Vec<PathBuf>) {
+        self.stop_writing_to(&files);
+        self.store.forget_deleted(files);
+    }
+
+    fn stop_writing_to(&mut self, files: &[PathBuf]) {
+        let gone: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+        self.open
+            .retain(|_, open| !gone.contains(open.path.as_path()));
+        self.forgotten
+            .retain(|_, forgotten| !gone.contains(forgotten.path.as_path()));
+        for open in self.open.values_mut() {
+            open.companion
+                .take_if(|companion| gone.contains(companion.path.as_path()));
+        }
+        for forgotten in self.forgotten.values_mut() {
+            forgotten
+                .companion
+                .take_if(|companion| gone.contains(companion.as_path()));
+        }
+    }
+
+    pub(crate) fn take_unsaved_news(&mut self) -> bool {
+        let revision = self.store.unsaved().revision();
+        std::mem::replace(&mut self.unsaved_revision_seen, revision) != revision
     }
 
     pub(crate) fn wake_through(&mut self, waker: Waker) {
@@ -678,13 +728,6 @@ impl EditedPhotos {
             photo,
             primary,
             companion,
-        })
-    }
-
-    fn read_companion(&self, jpeg: &Path) -> Option<Companion> {
-        Some(Companion {
-            path: jpeg.to_owned(),
-            metadata: self.store.load(jpeg).ok()?,
         })
     }
 }

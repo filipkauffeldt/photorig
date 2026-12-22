@@ -12,6 +12,8 @@ At the top of the panel, info rows show File, Size, Taken, Camera, Lens, Exposur
 
 The **Caption** group (Caption, Keywords, Headline, and Object name) stays open. **Credits**, **Location**, and **Event / job** fold closed on click and display any populated values on their collapsed header line. When several photos are selected, fields show their shared value or **Differs**.
 
+If an edit cannot be written, for example because a drive is full or unplugged, PhotoRig keeps it and shows that it is not saved. **Retry** writes it again, and so does the next edit of the same photo. Sending and exporting try to write it first. If it still is not saved, the send fails that photo and the export stops there. Quitting with unsaved edits asks first.
+
 ## Captioning a sequence
 
 You can caption a run of photos without touching the mouse:

@@ -438,8 +438,12 @@ fn wait_for_rating_shown_for(app: &mut Harness, name: &str, stars: u8) {
 
 fn rating_on_disk(folder: &TempDir, name: &str) -> photorig_core::Rating {
     let path = folder.path().join(name);
-    crate::metadata::scan_sidecar(photorig_core::ImageId(0), &path)
-        .map_or(photorig_core::Rating(0), |scanned| scanned.marks.rating)
+    crate::metadata::scan_sidecar(
+        photorig_core::ImageId(0),
+        &path,
+        &crate::metadata::UnsavedChanges::default(),
+    )
+    .map_or(photorig_core::Rating(0), |scanned| scanned.marks.rating)
 }
 
 fn sidecars_in(folder: &TempDir) -> Vec<String> {

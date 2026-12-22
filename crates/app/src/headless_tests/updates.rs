@@ -582,6 +582,76 @@ fn restarting_saves_an_open_caption_before_the_new_version_starts() {
 }
 
 #[test]
+fn restart_waits_for_unsaved_metadata_until_a_retry_saves_it() {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let (mut app, _source) =
+        launch_with_a_startup_offer_in(CountingUpdates::offering("0.2.0"), &folder);
+    download_from_the_notice(&mut app);
+    app.wait_for_the_current_fields();
+    let photo = folder.path().join("a.jpg");
+    let readable = std::fs::read(&photo).unwrap();
+    std::fs::write(&photo, b"no jpeg any more").unwrap();
+
+    app.press(Key::Text("3".into()));
+    app.wait_until("the failed save", |state| {
+        !state.metadata.unsaved().is_empty()
+    });
+
+    assert!(app.is_disabled("notice-update-restart"));
+    assert!(notice_says(
+        &app,
+        "PhotoRig 0.2.0 is ready to install once metadata is saved."
+    ));
+
+    std::fs::write(&photo, &readable).unwrap();
+    app.click_at(app.labelled("button", "Retry"));
+    app.wait_until("the retry", |state| state.metadata.unsaved().is_empty());
+
+    assert!(!app.is_disabled("notice-update-restart"));
+    assert!(notice_says(&app, "PhotoRig 0.2.0 is ready to install."));
+}
+
+#[test]
+fn a_caption_that_fails_to_save_at_restart_keeps_the_app_open_until_a_retry_saves_it() {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let (mut app, source) =
+        launch_with_a_startup_offer_in(CountingUpdates::offering("0.2.0"), &folder);
+    download_from_the_notice(&mut app);
+    app.command_key('i');
+    app.type_text("saved before restart");
+    let photo = folder.path().join("a.jpg");
+    let readable = std::fs::read(&photo).unwrap();
+    std::fs::write(&photo, b"no jpeg any more").unwrap();
+
+    app.runtime.update(|state, _| state.restart_to_update());
+    app.wait_until("the install to return", |_| {
+        source.installs_returned.load(Ordering::SeqCst) == 1
+    });
+    let_any_stray_work_finish(&mut app);
+
+    assert_eq!(source.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(app.runtime.shell_request, None);
+    assert!(app.shows_text("Metadata not saved: a.jpg"));
+    assert!(notice_says(
+        &app,
+        "PhotoRig 0.2.0 starts once metadata is saved."
+    ));
+
+    std::fs::write(&photo, &readable).unwrap();
+    app.click_at(app.labelled("button", "Retry"));
+    app.wait_until("the new version to start", |_| {
+        source.starts.load(Ordering::SeqCst) == 1
+    });
+
+    assert_eq!(app.runtime.shell_request, Some(Shell::Close));
+    let saved = photorig_meta::read_photo_metadata(&photo).unwrap();
+    assert_eq!(
+        saved.fields.description.as_deref(),
+        Some("saved before restart")
+    );
+}
+
+#[test]
 fn whats_new_opens_the_notes_in_a_sheet_that_escape_closes() {
     let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
 

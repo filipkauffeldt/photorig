@@ -7,6 +7,7 @@ mod info_sample;
 mod keywords;
 mod marks_row;
 
+pub(super) use actions::ACTION_ROWS;
 pub(super) use info::info_preview;
 
 use photorig_core::{ImageId, MetadataFields};

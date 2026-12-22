@@ -6,19 +6,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use photorig_core::MetadataFields;
-use photorig_meta::{MetaError, MetadataChange, PhotoMetadata};
+use photorig_core::path::display_path;
+use photorig_meta::{MetadataChange, PhotoMetadata};
 use rune::Waker;
 
 use super::background_read::ReadMetadata;
 use super::in_camera_rating::{
     read_photo_metadata_showing_the_in_camera_rating, write_change_keeping_the_in_camera_rating,
 };
+use super::unsaved::{SaveFailure, UnsavedChanges};
+use crate::error::describe;
 use crate::work_gate::WorkGate;
-
-pub(crate) struct SaveFailure {
-    pub(crate) photo: PathBuf,
-    pub(crate) source: MetaError,
-}
 
 #[derive(Clone)]
 pub(crate) struct SaveFence(Arc<Mutex<Option<Receiver<()>>>>);
@@ -77,9 +75,12 @@ pub(crate) trait MetadataStore {
     fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata>;
     fn background_reader(&self) -> ReadMetadata;
     fn save(&mut self, photo: &Path, change: MetadataChange);
-    fn take_save_failures(&mut self) -> Vec<SaveFailure> {
-        Vec::new()
+    fn unsaved(&self) -> UnsavedChanges {
+        UnsavedChanges::default()
     }
+    fn retry_unsaved(&mut self) {}
+    fn follow_moves(&mut self, _moves: Vec<(PathBuf, PathBuf)>) {}
+    fn forget_deleted(&mut self, _files: Vec<PathBuf>) {}
     fn wake_through(&mut self, _waker: Waker) {}
     fn wait_for_saves(&mut self) {}
     fn fence_saves(&mut self) -> SaveFence {
@@ -139,16 +140,22 @@ impl MetadataStore for MemoryStore {
     }
 }
 
+enum Work {
+    Save(PathBuf, Box<MetadataChange>),
+    RetryUnsaved,
+    FollowMoves(Vec<(PathBuf, PathBuf)>),
+    ForgetDeleted(Vec<PathBuf>),
+}
+
 enum Job {
-    Write(PathBuf, Box<MetadataChange>),
+    Do(Work),
     Report(Sender<()>),
     WakeThrough(Waker),
 }
 
 pub(crate) struct SidecarStore {
     jobs: Option<Sender<Job>>,
-    failures: Receiver<SaveFailure>,
-    failure_sender: Sender<SaveFailure>,
+    unsaved: UnsavedChanges,
     writer: Option<JoinHandle<()>>,
     counts: Arc<SaveCounts>,
     reads_wait_for: SaveFence,
@@ -167,23 +174,28 @@ impl SidecarStore {
 
     pub(crate) fn with_write_gate(gate: WorkGate) -> Self {
         let (job_sender, jobs) = mpsc::channel();
-        let (failure_sender, failures) = mpsc::channel();
-        let reports = failure_sender.clone();
+        let unsaved = UnsavedChanges::default();
+        let kept_by_writer = unsaved.clone();
         let counts = Arc::new(SaveCounts::default());
         let written = counts.clone();
         let writer = std::thread::Builder::new()
             .name("metadata-writer".into())
-            .spawn(move || write_each(jobs, reports, &written, &gate));
+            .spawn(move || do_each(jobs, &kept_by_writer, &written, &gate));
         if let Err(error) = &writer {
             eprintln!("metadata: {error}; saving on the UI thread");
         }
         Self {
             jobs: writer.is_ok().then_some(job_sender),
-            failures,
-            failure_sender,
+            unsaved,
             writer: writer.ok(),
             counts,
             reads_wait_for: SaveFence::already_passed(),
+        }
+    }
+
+    fn queue(&mut self, work: Work) {
+        if let Err(Job::Do(work)) = self.send(Job::Do(work)) {
+            perform(work, &self.unsaved, &self.counts);
         }
     }
 
@@ -198,28 +210,38 @@ impl SidecarStore {
 impl MetadataStore for SidecarStore {
     fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata> {
         self.reads_wait_for.wait();
-        read_photo_metadata_showing_the_in_camera_rating(photo)
+        self.unsaved
+            .applied_to(photo, read_photo_metadata_showing_the_in_camera_rating)
     }
 
     fn background_reader(&self) -> ReadMetadata {
         let saves_flushed = self.reads_wait_for.clone();
+        let unsaved = self.unsaved.clone();
         Box::new(move |photo| {
             saves_flushed.wait();
-            read_photo_metadata_showing_the_in_camera_rating(photo)
+            unsaved.applied_to(photo, read_photo_metadata_showing_the_in_camera_rating)
         })
     }
 
     fn save(&mut self, photo: &Path, change: MetadataChange) {
         self.counts.note_queued();
-        let job = Job::Write(photo.to_owned(), Box::new(change));
-        if let Err(Job::Write(photo, change)) = self.send(job) {
-            write_or_report(photo, &change, &self.failure_sender);
-            self.counts.note_written();
-        }
+        self.queue(Work::Save(photo.to_owned(), Box::new(change)));
     }
 
-    fn take_save_failures(&mut self) -> Vec<SaveFailure> {
-        self.failures.try_iter().collect()
+    fn unsaved(&self) -> UnsavedChanges {
+        self.unsaved.clone()
+    }
+
+    fn retry_unsaved(&mut self) {
+        self.queue(Work::RetryUnsaved);
+    }
+
+    fn follow_moves(&mut self, moves: Vec<(PathBuf, PathBuf)>) {
+        self.queue(Work::FollowMoves(moves));
+    }
+
+    fn forget_deleted(&mut self, files: Vec<PathBuf>) {
+        self.queue(Work::ForgetDeleted(files));
     }
 
     fn wake_through(&mut self, waker: Waker) {
@@ -263,19 +285,13 @@ impl Drop for SidecarStore {
     }
 }
 
-fn write_each(
-    jobs: Receiver<Job>,
-    failures: Sender<SaveFailure>,
-    counts: &SaveCounts,
-    gate: &WorkGate,
-) {
+fn do_each(jobs: Receiver<Job>, unsaved: &UnsavedChanges, counts: &SaveCounts, gate: &WorkGate) {
     let mut waker: Option<Waker> = None;
     for job in jobs {
         match job {
-            Job::Write(photo, change) => {
+            Job::Do(work) => {
                 gate.wait_while_held();
-                write_or_report(photo, &change, &failures);
-                counts.note_written();
+                perform(work, unsaved, counts);
                 if let Some(wake) = &waker {
                     wake();
                 }
@@ -288,9 +304,34 @@ fn write_each(
     }
 }
 
-fn write_or_report(photo: PathBuf, change: &MetadataChange, failures: &Sender<SaveFailure>) {
-    if let Err(source) = write_change_keeping_the_in_camera_rating(&photo, change) {
-        failures.send(SaveFailure { photo, source }).ok();
+fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts) {
+    match work {
+        Work::Save(photo, change) => {
+            write_after_what_is_unsaved(photo, *change, unsaved);
+            counts.note_written();
+        }
+        Work::RetryUnsaved => {
+            for file in unsaved.files() {
+                write_after_what_is_unsaved(file, MetadataChange::default(), unsaved);
+            }
+        }
+        Work::FollowMoves(moves) => unsaved.follow_moves(&moves),
+        Work::ForgetDeleted(files) => unsaved.forget(&files),
+    }
+}
+
+// One write holds both, so a later save can neither drop nor overtake what failed before it.
+fn write_after_what_is_unsaved(photo: PathBuf, change: MetadataChange, unsaved: &UnsavedChanges) {
+    let change = match unsaved.change_of(&photo) {
+        Some(failed_before) => failed_before.followed_by(&change),
+        None => change,
+    };
+    match write_change_keeping_the_in_camera_rating(&photo, &change) {
+        Ok(()) => unsaved.note_saved(&photo),
+        Err(source) => {
+            let reason = format!("{}: {}", display_path(&photo), describe(&source));
+            unsaved.keep(photo, SaveFailure { change, reason });
+        }
     }
 }
 
@@ -380,7 +421,7 @@ mod tests {
         store.wait_for_saves();
 
         assert_eq!(store.save_wave(), None);
-        assert_eq!(store.take_save_failures().len(), 1);
+        assert_eq!(store.unsaved().files().len(), 1);
     }
 
     #[test]

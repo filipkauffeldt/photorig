@@ -77,6 +77,9 @@ impl State {
         outcome: &Result<(), TrashError>,
         transaction: &mut Tx,
     ) {
+        let gone_files = file_ops::trashed_files(photos, outcome);
+        self.metadata
+            .forget_deleted_files(gone_files.into_iter().map(Path::to_owned).collect());
         let failures = file_ops::failed_deletions(photos, outcome);
         let deleted = photos.len() - failures.len();
         if file_ops::any_file_trashed(outcome) && self.folder.members == folders_when_asked {
@@ -207,8 +210,7 @@ impl State {
         transaction: &mut Tx,
     ) {
         if !outcome.placed.is_empty() {
-            let moves = outcome.moves();
-            self.uploads.carry_marks_along(&moves);
+            self.carry_along(&outcome.moves());
             self.remember_file_undo(FileUndoStep {
                 photos: outcome.placed.clone(),
                 left_the_folder: false,
@@ -356,8 +358,7 @@ impl State {
         transaction: &mut Tx,
     ) {
         if !outcome.placed.is_empty() {
-            let moves = outcome.moves();
-            self.uploads.carry_marks_along(&moves);
+            self.carry_along(&outcome.moves());
             self.remember_file_undo(FileUndoStep {
                 photos: outcome.placed.clone(),
                 left_the_folder: true,
@@ -452,8 +453,7 @@ impl State {
         transaction: &mut Tx,
     ) {
         if !outcome.placed.is_empty() {
-            self.uploads
-                .carry_marks_along(&reversed_moves(&outcome.moves()));
+            self.carry_along(&reversed_moves(&outcome.moves()));
             self.show_undone_photos(&step, folders_when_asked, &outcome, transaction);
         }
         let still_to_undo = step.without_photos_undone_in(&outcome.placed);
@@ -497,6 +497,12 @@ impl State {
                 self.withdraw_photos_at(&leaving, transaction);
             }
         }
+    }
+
+    fn carry_along(&mut self, moves: &[MovedFile]) {
+        self.uploads.carry_marks_along(moves);
+        let renamed = moves.iter().map(|one| (one.from.clone(), one.to.clone()));
+        self.metadata.follow_moved_files(renamed.collect());
     }
 
     fn remember_file_undo(&mut self, step: FileUndoStep) {

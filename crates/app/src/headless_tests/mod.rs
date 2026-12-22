@@ -16,6 +16,7 @@ mod dialog_places;
 mod drag_out;
 mod durable_uploads;
 mod empty_library;
+mod failed_saves;
 mod filmstrip;
 mod filmstrip_scrollbar;
 mod filmstrip_scrolling;

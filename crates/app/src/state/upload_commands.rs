@@ -14,6 +14,7 @@ use super::uploads::FailedUpload;
 use super::{DialogPlace, State};
 use crate::error::describe;
 use crate::library;
+use crate::metadata::SaveCheck;
 use crate::problem::Problem;
 use crate::send::{
     LogLine, PlannedFile, SendOptions, append_to_upload_log, format_log_line, result_of,
@@ -85,6 +86,19 @@ impl State {
                     self.uploads.mark_sending(photo);
                 }
             }
+            WorkNotice::PlanFailed {
+                placeholder,
+                photo,
+                reason,
+            } => {
+                if !self.uploads.is_waiting_to_be_prepared(placeholder) {
+                    return;
+                }
+                let path = photo.record.path.clone();
+                let target = photo.target.clone();
+                self.uploads.keep_unplanned(placeholder, *photo, &reason);
+                self.report_unprepared(path.clone(), &file_name_of(&path), &target, &reason);
+            }
             WorkNotice::PrepareFailed {
                 photo,
                 file_name,
@@ -96,14 +110,7 @@ impl State {
                     return;
                 }
                 self.uploads.fail_while_waiting(job, &reason);
-                (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
-                self.report_upload_failure(&file_name, &reason);
-                self.write_upload_log_line(
-                    target.log_folder.as_deref(),
-                    &target.destination_name,
-                    &file_name,
-                    &format!("failed: {reason}"),
-                );
+                self.report_unprepared(photo, &file_name, &target, &reason);
             }
             WorkNotice::ConnectionTested { preset, outcome } => {
                 self.record_connection_test(preset, outcome);
@@ -302,6 +309,7 @@ impl State {
         let codes = Arc::new(self.metadata_tools.codes().set().clone());
         let photos = self.browsing.action_targets();
         let options = Arc::new(options);
+        let check = self.metadata.retry_unsaved_then_check();
         for (position, &photo) in photos.iter().enumerate() {
             let sequence = options.next_sequence.saturating_add(position as u32);
             let photo_send = PhotoSend {
@@ -311,6 +319,7 @@ impl State {
                 target: &target,
                 include_sidecar,
                 codes: &codes,
+                check: &check,
             };
             self.send_photo(&photo_send);
         }
@@ -334,7 +343,7 @@ impl State {
             codes: send.codes.clone(),
             target: send.target.clone(),
         };
-        match self.uploads.plan_photo(to_plan) {
+        match self.uploads.plan_photo(to_plan, send.check.clone()) {
             Ok(()) => self.uploads.mark_sending(photo),
             Err(reason) => {
                 let destination = &send.target.destination_name;
@@ -342,6 +351,23 @@ impl State {
                 (self.notices).show_failure(upload_failure(&file_name_of(&photo), &reason));
             }
         }
+    }
+
+    fn report_unprepared(
+        &mut self,
+        photo: PathBuf,
+        file_name: &str,
+        target: &UploadTarget,
+        reason: &str,
+    ) {
+        (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
+        self.report_upload_failure(file_name, reason);
+        self.write_upload_log_line(
+            target.log_folder.as_deref(),
+            &target.destination_name,
+            file_name,
+            &format!("failed: {reason}"),
+        );
     }
 
     fn start_planned_photo(&mut self, planned: PlannedPhoto) {
@@ -415,7 +441,12 @@ impl State {
         if entries.is_empty() {
             return;
         }
-        let request = ExportRequest { folder, entries };
+        let check = self.metadata.retry_unsaved_then_check();
+        let request = ExportRequest {
+            folder,
+            entries,
+            check,
+        };
         let job = self.start_export_job(&request);
         let sink = self.uploads.sink();
         match std::thread::Builder::new()
@@ -661,7 +692,8 @@ impl State {
     }
 
     pub(crate) fn retry_upload_job(&mut self, job: JobId) {
-        if let Err(reason) = self.uploads.retry(job) {
+        let check = self.metadata.retry_unsaved_then_check();
+        if let Err(reason) = self.uploads.retry(job, check) {
             let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
             self.notices
                 .show_failure(upload_failure(&name.unwrap_or_default(), &reason));
@@ -801,4 +833,5 @@ struct PhotoSend<'a> {
     target: &'a UploadTarget,
     include_sidecar: bool,
     codes: &'a Arc<photorig_meta::CodeReplacementSet>,
+    check: &'a SaveCheck,
 }

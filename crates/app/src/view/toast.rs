@@ -2,18 +2,23 @@ use rune::{Align, El, Side, Tx};
 use rune_kit::{Toast, ToastRegion};
 use rune_theme_opencode::icons;
 
-use super::DIALOG_CORNER;
 use super::batch_jobs::beside_the_popover as beside_the_batch_jobs_popover;
 use super::copy_fields::COPY_FIELDS_CORNER;
 use super::folded_filters::FILTER_POPOVER_CORNER;
+use super::metadata::ACTION_ROWS;
 use super::problem::details_button;
+use super::unsaved_notice::unsaved_notice;
 use super::update_notice::update_notice;
+use super::{DIALOG_CORNER, shows_the_metadata_panel};
 use crate::state::{Overlay, ProblemSource, State};
 use crate::theme::{kit, space};
 
 pub(super) fn toast(state: &State) -> Option<El> {
+    let unsaved = unsaved_notice(state);
+    let stands_beside_the_action_rows = unsaved.is_some() && shows_the_metadata_panel(state);
     let notices: Vec<El> = update_notice(state)
         .into_iter()
+        .chain(unsaved)
         .chain(state.notices.toast().map(passing_toast))
         .collect();
     if notices.is_empty() {
@@ -23,9 +28,12 @@ pub(super) fn toast(state: &State) -> Option<El> {
         .fold(ToastRegion::new(), ToastRegion::toast)
         .build(kit());
     let placed = match &state.overlay {
+        Overlay::None | Overlay::FindReplace(_) if stands_beside_the_action_rows => {
+            pressable_left_of(region, ACTION_ROWS)
+        }
         Overlay::None | Overlay::FindReplace(_) => region,
-        Overlay::CopyFields => pressable_beside_the_popover(region, COPY_FIELDS_CORNER),
-        Overlay::Filters => pressable_beside_the_popover(region, FILTER_POPOVER_CORNER),
+        Overlay::CopyFields => pressable_left_of(region, COPY_FIELDS_CORNER),
+        Overlay::Filters => pressable_left_of(region, FILTER_POPOVER_CORNER),
         Overlay::BatchJobs => beside_the_batch_jobs_popover(region),
         _ => pressable_beside_the_dialog(region),
     };
@@ -52,7 +60,7 @@ fn pressable_beside_the_dialog(region: El) -> El {
     region.anchored(DIALOG_CORNER, Side::Bottom, Align::End, space::M)
 }
 
-fn pressable_beside_the_popover(region: El, corner: &'static str) -> El {
+fn pressable_left_of(region: El, corner: &'static str) -> El {
     region.anchored(corner, Side::Left, Align::End, space::M)
 }
 

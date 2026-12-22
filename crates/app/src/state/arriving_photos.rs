@@ -118,7 +118,7 @@ impl State {
         let Some((photo, path)) = self.photos.fill_placeholder(index, landed) else {
             return;
         };
-        if let Some(found) = scan_sidecar(photo, &path) {
+        if let Some(found) = scan_sidecar(photo, &path, &self.metadata.unsaved()) {
             self.show_scanned_photo(found);
         }
     }

@@ -168,6 +168,7 @@ impl State {
         if offset == 0 || targets.is_empty() {
             return false;
         }
+        self.metadata.retry_unsaved();
         let saves_flushed = self.metadata.fence_saves();
         self.close_overlay();
         self.start_shifting_in_background(ShiftRequest {
@@ -286,6 +287,7 @@ impl State {
         let Some(step) = self.file_history.take_latest_capture_time_shift() else {
             return false;
         };
+        self.metadata.retry_unsaved();
         self.metadata.wait_for_saves();
         let failures = rewrite_files_of(&self.photos, &step, Direction::Backward);
         self.adopt_capture_times(&step, Direction::Backward, transaction);
@@ -304,6 +306,7 @@ impl State {
         let Some(step) = self.file_history.take_redone_capture_time_shift() else {
             return false;
         };
+        self.metadata.retry_unsaved();
         self.metadata.wait_for_saves();
         let failures = rewrite_files_of(&self.photos, &step, Direction::Forward);
         self.adopt_capture_times(&step, Direction::Forward, transaction);

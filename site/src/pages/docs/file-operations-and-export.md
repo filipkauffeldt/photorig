@@ -46,7 +46,7 @@ Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shif
 | Rename | Optional filename template using [variables](/docs/variables). Defaults to `{filenamebase}`. |
 | Resize | Off by default. When off, PhotoRig copies the original file with its existing extension. When on, PhotoRig writes a resized `.jpg` with embedded metadata up to the target long edge in pixels (maximum 10,000 px). |
 
-Export never overwrites existing files in the destination folder.
+Export never overwrites existing files in the destination folder. An export that needs the metadata of a photo, to rename or resize it, stops with an error when that metadata cannot be read.
 
 ## Drag and drop
 

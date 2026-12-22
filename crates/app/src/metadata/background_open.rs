@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -99,9 +99,9 @@ fn read_for_opening(request: OpenRequest) -> OpenRead {
 
 fn read_photo_for_opening(generation: u64, wanted: OpenWanted, read: &ReadMetadata) -> OpenRead {
     let metadata = read(&wanted.path);
-    let companion = wanted
-        .companion
-        .and_then(|jpeg| read_companion(&jpeg, read));
+    let companion = (metadata.as_ref().ok())
+        .zip(wanted.companion)
+        .map(|(raw, jpeg)| Companion::read(jpeg, raw, read));
     OpenRead {
         generation,
         photo: wanted.photo,
@@ -109,11 +109,4 @@ fn read_photo_for_opening(generation: u64, wanted: OpenWanted, read: &ReadMetada
         metadata,
         companion,
     }
-}
-
-fn read_companion(jpeg: &Path, read: &ReadMetadata) -> Option<Companion> {
-    Some(Companion {
-        path: jpeg.to_owned(),
-        metadata: read(jpeg).ok()?,
-    })
 }

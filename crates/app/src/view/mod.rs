@@ -41,6 +41,7 @@ mod template_editor;
 mod template_picker;
 mod toast;
 mod unreadable;
+mod unsaved_notice;
 mod update_notice;
 mod update_question;
 pub(crate) mod update_status;
@@ -204,11 +205,15 @@ fn sheet_body(state: &State, display_scale: f32) -> El {
         ViewMode::Compare { .. } => compare::compare_view(state, display_scale),
     };
     let body = row().w_full().grow(1.0).min_h(0.0).child(photos);
-    if !state.settings.panels.metadata || state.browsing.focused_index().is_none() {
+    if !shows_the_metadata_panel(state) {
         return body;
     }
     body.child(resize_handle(PanelEdge::Metadata))
         .child(metadata::metadata_sidebar(state))
+}
+
+fn shows_the_metadata_panel(state: &State) -> bool {
+    state.settings.panels.metadata && state.browsing.focused_index().is_some()
 }
 
 pub(super) fn dialog_header(title: &'static str, close_key: &'static str) -> El {

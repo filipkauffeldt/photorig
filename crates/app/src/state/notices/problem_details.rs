@@ -12,6 +12,7 @@ pub(crate) enum ProblemSource {
     ConnectionTest,
     CaptionStartRule(usize),
     Toast,
+    UnsavedMetadata,
 }
 
 impl ProblemSource {
@@ -24,6 +25,7 @@ impl ProblemSource {
             Self::ConnectionTest => "preset-test-details".to_owned(),
             Self::CaptionStartRule(position) => format!("caption-rule{position}-details"),
             Self::Toast => "toast-details".to_owned(),
+            Self::UnsavedMetadata => "unsaved-details".to_owned(),
         }
     }
 }

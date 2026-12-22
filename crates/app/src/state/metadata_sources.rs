@@ -36,10 +36,11 @@ impl State {
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
         self.stop_the_batch_waiting_for_opens_of_the_old_listing();
-        if let Err(error) = self
-            .photos
-            .start_reading_marks(photos_to_scan, saves_flushed.clone())
-        {
+        if let Err(error) = self.photos.start_reading_marks(
+            photos_to_scan,
+            saves_flushed.clone(),
+            self.metadata.unsaved(),
+        ) {
             eprintln!("metadata: {error}; marks show as photos are visited");
         }
         saves_flushed
@@ -80,20 +81,21 @@ impl State {
     }
 
     pub(crate) fn apply_metadata_events(&mut self, transaction: &mut Tx) -> bool {
-        let failures = self.metadata.take_save_failures();
+        self.log_newly_unsaved_metadata();
+        let unsaved_changed = self.metadata.take_unsaved_news();
         let scan_had_finished = self.photos.has_scanned_every_sidecar();
         let scanned = self.photos.take_scanned_marks();
         let fields_read = self.metadata.take_background_reads();
         let shooting_info_read = self.photos.take_shooting_info_reads();
         let opens = self.metadata.take_background_opens();
         let photos_opened = !opens.opened.is_empty();
-        let mut changed = !failures.is_empty()
+        let mut changed = unsaved_changed
             || !scanned.is_empty()
             || fields_read
             || shooting_info_read
             || photos_opened
             || !opens.failures.is_empty();
-        for failure in failures.into_iter().chain(opens.failures) {
+        for failure in opens.failures {
             self.notices.report::<()>(Err(failure));
         }
         for photo in opens.opened {

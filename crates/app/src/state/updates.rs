@@ -118,6 +118,9 @@ impl State {
     }
 
     pub(crate) fn restart_wait(&self) -> RestartWait {
+        if !self.metadata.unsaved().is_empty() {
+            return RestartWait::UnsavedMetadata;
+        }
         let waits_for_ingest = !self.ingest.is_idle();
         let waits_for_uploads = self.uploads.unfinished_count() > 0 || self.uploads.is_preparing();
         let waits_for_work = !self.batch_jobs.is_idle();
@@ -158,7 +161,7 @@ impl State {
         if self.restart_wait() == RestartWait::Nothing
             && let Some(relaunch) = self.updates.ready_to_start.take()
         {
-            self.start_the_installed_version(transaction, &relaunch);
+            self.start_the_installed_version(transaction, relaunch);
             changed = true;
         }
         changed
@@ -226,7 +229,7 @@ impl State {
         }
     }
 
-    fn start_the_installed_version(&mut self, transaction: &mut Tx, relaunch: &Relaunch) {
+    fn start_the_installed_version(&mut self, transaction: &mut Tx, relaunch: Relaunch) {
         let Some(offer) = self.updates.status.offer().cloned() else {
             return;
         };
@@ -234,7 +237,11 @@ impl State {
             return;
         };
         self.save_before_closing();
-        match source.start_new_version(relaunch) {
+        if self.restart_wait() != RestartWait::Nothing {
+            self.updates.ready_to_start = Some(relaunch);
+            return;
+        }
+        match source.start_new_version(&relaunch) {
             Ok(()) => {
                 self.close_overlay();
                 transaction.close_window();

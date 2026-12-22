@@ -8,6 +8,7 @@ use photorig_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
 use crate::file_ops::MovedFile;
+use crate::metadata::SaveCheck;
 use crate::send::{PlannedFile, restore_planned_file, save_planned_file};
 use crate::upload::marks_file::{
     DestinationNames, KeptMark, MarkChange, MarksJournal, ReplayedMarks, SendAttempt, SendDetails,
@@ -174,6 +175,11 @@ impl Recipe {
         PrepareUpload {
             photo: self.upload.photo.clone(),
             planned: self.upload.planned.clone(),
+            already_prepared: self
+                .upload
+                .temporary_file
+                .clone()
+                .filter(|file| file.exists()),
             copy_folder: self.upload.copy_folder.clone(),
             target: UploadTarget {
                 destination: self.upload.job.destination.clone(),
@@ -197,6 +203,7 @@ pub(crate) struct Uploads {
     recipes: HashMap<JobId, Recipe>,
     preparing: HashMap<JobId, CancelFlag>,
     placeholders: HashMap<JobId, PathBuf>,
+    unplanned: HashMap<JobId, PhotoToPlan>,
     temporary_files: HashMap<JobId, PathBuf>,
     pending_copies: HashMap<JobId, PendingCopy>,
     marks: HashMap<PathBuf, PhotoUploads>,
@@ -226,6 +233,7 @@ impl Uploads {
             recipes: HashMap::new(),
             preparing: HashMap::new(),
             placeholders: HashMap::new(),
+            unplanned: HashMap::new(),
             temporary_files: HashMap::new(),
             pending_copies: HashMap::new(),
             marks: HashMap::new(),
@@ -350,7 +358,11 @@ impl Uploads {
         }
     }
 
-    pub(crate) fn plan_photo(&mut self, photo: PhotoToPlan) -> Result<(), String> {
+    pub(crate) fn plan_photo(
+        &mut self,
+        photo: PhotoToPlan,
+        check: SaveCheck,
+    ) -> Result<(), String> {
         let placeholder = self.queue.reserve_job_id();
         self.jobs.push(UploadJobView {
             job: placeholder,
@@ -362,19 +374,37 @@ impl Uploads {
             failure: None,
         });
         self.jobs_revision += 1;
-        self.placeholders
-            .insert(placeholder, photo.record.path.clone());
+        self.start_planning(placeholder, photo, check)
+            .inspect_err(|_| {
+                self.jobs.retain(|view| view.job != placeholder);
+                self.jobs_revision += 1;
+            })
+    }
+
+    fn start_planning(
+        &mut self,
+        placeholder: JobId,
+        photo: PhotoToPlan,
+        check: SaveCheck,
+    ) -> Result<(), String> {
+        let path = photo.record.path.clone();
         let cancel = CancelFlag::default();
         let work = PrepareWork::PlanPhoto(Box::new(PlanPhoto {
             photo,
             placeholder,
             cancel: cancel.clone(),
+            check,
         }));
-        self.submit(placeholder, work, cancel).inspect_err(|_| {
-            self.placeholders.remove(&placeholder);
-            self.jobs.retain(|view| view.job != placeholder);
-            self.jobs_revision += 1;
-        })
+        self.submit(placeholder, work, cancel)?;
+        self.placeholders.insert(placeholder, path);
+        Ok(())
+    }
+
+    pub(crate) fn keep_unplanned(&mut self, placeholder: JobId, photo: PhotoToPlan, reason: &str) {
+        self.preparing.remove(&placeholder);
+        self.placeholders.remove(&placeholder);
+        self.unplanned.insert(placeholder, photo);
+        self.show_job_as_failed(placeholder, reason);
     }
 
     pub(crate) fn start_planned_files(
@@ -418,7 +448,7 @@ impl Uploads {
         let job_id = self.queue.reserve_job_id();
         self.register(job_id, upload, UploadPhase::Preparing, None, 0);
         let request = self.recipes[&job_id].prepare_request(job_id);
-        match self.prepare(request) {
+        match self.prepare(request, SaveCheck::not_needed()) {
             Ok(()) => Ok(job_id),
             Err(reason) => {
                 self.fail_while_waiting(job_id, &reason);
@@ -458,12 +488,13 @@ impl Uploads {
         self.recipes.get(&job).map_or(0, |recipe| recipe.attempts)
     }
 
-    fn prepare(&mut self, request: PrepareUpload) -> Result<(), String> {
+    fn prepare(&mut self, request: PrepareUpload, check: SaveCheck) -> Result<(), String> {
         let cancel = CancelFlag::default();
         let job = request.job;
         let work = PrepareWork::PrepareFile(Box::new(PrepareFile {
             request,
             cancel: cancel.clone(),
+            check,
         }));
         self.submit(job, work, cancel)
     }
@@ -502,17 +533,18 @@ impl Uploads {
         !self.preparing.is_empty()
     }
 
-    pub(crate) fn retry(&mut self, job: JobId) -> Result<(), String> {
-        let request = self
-            .recipes
-            .get(&job)
-            .filter(|recipe| recipe.upload.needs_preparing())
-            .map(|recipe| recipe.prepare_request(job));
-        let Some(request) = request else {
-            self.queue.retry(job);
-            return Ok(());
-        };
-        self.prepare(request)?;
+    pub(crate) fn retry(&mut self, job: JobId, check: SaveCheck) -> Result<(), String> {
+        match (self.unplanned.get(&job).cloned(), self.recipes.get(&job)) {
+            (Some(photo), _) => {
+                self.start_planning(job, photo, check)?;
+                self.unplanned.remove(&job);
+            }
+            (None, Some(recipe)) => {
+                let request = recipe.prepare_request(job);
+                self.prepare(request, check)?;
+            }
+            (None, None) => return Ok(()),
+        }
         self.show_job_as_preparing(job);
         Ok(())
     }
@@ -596,6 +628,7 @@ impl Uploads {
         self.recipes
             .get(&job)
             .map(|recipe| recipe.upload.photo.clone())
+            .or_else(|| self.placeholders.get(&job).cloned())
     }
 
     #[cfg(test)]
@@ -965,7 +998,7 @@ impl Uploads {
 
     fn prepare_again(&mut self, job_id: JobId) {
         let request = self.recipes[&job_id].prepare_request(job_id);
-        if let Err(reason) = self.prepare(request) {
+        if let Err(reason) = self.prepare(request, SaveCheck::not_needed()) {
             self.fail_while_waiting(job_id, &reason);
         }
     }
@@ -976,11 +1009,15 @@ impl Uploads {
             return;
         };
         self.queue.restore_failed(job_id, recipe.upload.job.clone());
-        if let Some(view) = self.jobs.iter_mut().find(|view| view.job == job_id) {
+        self.show_job_as_failed(job_id, reason);
+        self.unsaved_changes = true;
+    }
+
+    fn show_job_as_failed(&mut self, job: JobId, reason: &str) {
+        if let Some(view) = self.jobs.iter_mut().find(|view| view.job == job) {
             view.phase = UploadPhase::Failed;
             view.failure = Some(reason.to_owned());
         }
-        self.unsaved_changes = true;
     }
 }
 
@@ -1164,7 +1201,7 @@ mod tests {
             .unwrap();
         uploads.cancel_preparing(job);
 
-        uploads.retry(job).unwrap();
+        uploads.retry(job, SaveCheck::not_needed()).unwrap();
 
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Preparing);
         let works = uploads.take_held_back_work();

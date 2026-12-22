@@ -63,6 +63,7 @@ pub(crate) enum RestartWait {
     Ingest,
     Uploads,
     RunningWork,
+    UnsavedMetadata,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +177,7 @@ fn finish_phrase(restart_wait: RestartWait) -> Option<&'static str> {
         RestartWait::Ingest => Some("once ingest finishes"),
         RestartWait::Uploads => Some("once uploads finish"),
         RestartWait::RunningWork => Some("once running work finishes"),
+        RestartWait::UnsavedMetadata => Some("once metadata is saved"),
     }
 }
 

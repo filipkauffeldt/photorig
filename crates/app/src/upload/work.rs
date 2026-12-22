@@ -8,16 +8,18 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation};
-use photorig_meta::{CodeReplacementSet, Crop, expand_variables, read_photo_metadata};
+use photorig_meta::{
+    CodeReplacementSet, Crop, PhotoMetadata, expand_variables, read_photo_metadata,
+};
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
 use crate::durable_copy;
 use crate::facts::is_jpeg;
-use crate::metadata::expansion_context;
+use crate::metadata::{SaveCheck, expansion_context};
 use crate::send::{
-    PlannedFile, SendOptions, SendRequest, copy_folder_for, discard_prepared_file,
+    PlannedFile, PreparedFile, SendOptions, SendRequest, copy_folder_for, discard_prepared_file,
     embed_in_upright_jpeg, plan_files, prepare_file, read_source_facts, save_copy,
 };
 use crate::state::BatchJobHandle;
@@ -68,6 +70,11 @@ pub(crate) enum WorkNotice {
     Queue(UploadEvent),
     Planned(Box<PlannedPhoto>),
     Prepared(Box<PreparedUpload>),
+    PlanFailed {
+        placeholder: JobId,
+        photo: Box<PhotoToPlan>,
+        reason: String,
+    },
     PrepareFailed {
         photo: PathBuf,
         file_name: String,
@@ -124,11 +131,13 @@ impl PreparedUpload {
 pub(crate) struct PrepareUpload {
     pub(crate) photo: PathBuf,
     pub(crate) planned: PlannedFile,
+    pub(crate) already_prepared: Option<PathBuf>,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) target: UploadTarget,
     pub(crate) job: JobId,
 }
 
+#[derive(Clone)]
 pub(crate) struct PhotoToPlan {
     pub(crate) record: ImageRecord,
     pub(crate) fields_in_memory: Option<MetadataFields>,
@@ -153,11 +162,13 @@ pub(crate) struct PlanPhoto {
     pub(crate) photo: PhotoToPlan,
     pub(crate) placeholder: JobId,
     pub(crate) cancel: CancelFlag,
+    pub(crate) check: SaveCheck,
 }
 
 pub(crate) struct PrepareFile {
     pub(crate) request: PrepareUpload,
     pub(crate) cancel: CancelFlag,
+    pub(crate) check: SaveCheck,
 }
 
 pub(crate) enum PrepareWork {
@@ -185,6 +196,7 @@ pub(crate) struct ExportEntry {
 pub(crate) struct ExportRequest {
     pub(crate) folder: PathBuf,
     pub(crate) entries: Vec<ExportEntry>,
+    pub(crate) check: SaveCheck,
 }
 
 pub(crate) fn relay_queue_events(events: Receiver<UploadEvent>, sink: NoticeSink) {
@@ -294,19 +306,31 @@ pub(crate) fn run_prepare_work(work: PrepareWork) -> Option<WorkNotice> {
 
 fn plan_photo(plan: PlanPhoto) -> WorkNotice {
     let PlanPhoto {
-        photo, placeholder, ..
+        photo,
+        placeholder,
+        check,
+        ..
     } = plan;
-    let fields_on_disk;
-    let fields = match &photo.fields_in_memory {
-        Some(fields) => fields,
-        None => {
-            fields_on_disk = fields_of(&photo.record.path);
-            &fields_on_disk
+    let read =
+        check
+            .refuse_unsaved(&photo.record.path)
+            .and_then(|()| match &photo.fields_in_memory {
+                Some(fields) => Ok(fields.clone()),
+                None => fields_of(&photo.record.path),
+            });
+    let fields = match read {
+        Ok(fields) => fields,
+        Err(reason) => {
+            return WorkNotice::PlanFailed {
+                placeholder,
+                photo: Box::new(photo),
+                reason,
+            };
         }
     };
     let request = SendRequest {
         record: &photo.record,
-        fields,
+        fields: &fields,
         orientation: photo.orientation,
         crop: photo.crop,
         options: &photo.options,
@@ -326,8 +350,15 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
 }
 
 fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
-    let PrepareFile { request, cancel } = file;
-    match prepare_file(&request.planned) {
+    let PrepareFile {
+        request,
+        cancel,
+        check,
+    } = file;
+    match check
+        .refuse_unsaved(&request.photo)
+        .and_then(|()| prepared_file_of(&request))
+    {
         Ok(prepared) if cancel.is_cancelled() => {
             discard_prepared_file(&prepared);
             None
@@ -344,10 +375,20 @@ fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
         Err(failure) => Some(WorkNotice::PrepareFailed {
             photo: request.photo,
             file_name: request.planned.remote_file_name,
-            reason: failure.to_string(),
+            reason: failure,
             target: request.target,
             job: request.job,
         }),
+    }
+}
+
+fn prepared_file_of(request: &PrepareUpload) -> Result<PreparedFile, String> {
+    match &request.already_prepared {
+        Some(temporary_file) => Ok(PreparedFile {
+            local_path: temporary_file.clone(),
+            is_temporary: true,
+        }),
+        None => prepare_file(&request.planned).map_err(|failure| failure.to_string()),
     }
 }
 
@@ -397,6 +438,7 @@ fn export_each_entry(
         if position == 0 {
             std::fs::create_dir_all(&request.folder).map_err(export_failure(&request.folder))?;
         }
+        request.check.refuse_unsaved(&entry.record.path)?;
         export_entry(entry, &request.folder)?;
     }
     Ok(ExportOutcome::Completed {
@@ -405,7 +447,7 @@ fn export_each_entry(
 }
 
 fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
-    let wanted_name = exported_name(entry);
+    let wanted_name = exported_name(entry)?;
     match entry.resize {
         Some(long_edge) => {
             let jpeg = resized_jpeg_with_metadata(&entry.source, entry.orientation, long_edge)?;
@@ -423,7 +465,7 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     }
 }
 
-fn exported_name(entry: &ExportEntry) -> String {
+fn exported_name(entry: &ExportEntry) -> Result<String, String> {
     let template = entry
         .rename
         .as_deref()
@@ -431,7 +473,7 @@ fn exported_name(entry: &ExportEntry) -> String {
         .filter(|t| !t.is_empty());
     let base = match template {
         Some(template) => {
-            let fields = fields_of(&entry.source);
+            let fields = fields_of(&entry.source)?;
             let expanded =
                 expand_variables(template, &expansion_context(&entry.record, &fields)).text;
             usable_file_name(&with_only_file_name_characters(&expanded))
@@ -439,10 +481,10 @@ fn exported_name(entry: &ExportEntry) -> String {
         }
         None => file_name_of(&entry.source),
     };
-    match entry.resize {
+    Ok(match entry.resize {
         Some(_) => as_jpeg_name(&base),
         None => with_extension(&base, &source_extension(&entry.source)),
-    }
+    })
 }
 
 const CHARACTERS_NO_FILE_NAME_MAY_HOLD: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
@@ -472,10 +514,17 @@ pub(crate) fn source_extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn fields_of(source: &Path) -> MetadataFields {
-    read_photo_metadata(source)
-        .map(|metadata| metadata.fields)
-        .unwrap_or_default()
+fn metadata_of(source: &Path) -> Result<PhotoMetadata, String> {
+    read_photo_metadata(source).map_err(|failure| {
+        format!(
+            "cannot read the metadata of {}: {failure}",
+            photorig_core::path::display_path(source)
+        )
+    })
+}
+
+fn fields_of(source: &Path) -> Result<MetadataFields, String> {
+    metadata_of(source).map(|metadata| metadata.fields)
 }
 
 pub(crate) fn with_extension(name: &str, extension: &str) -> String {
@@ -504,6 +553,7 @@ fn resized_jpeg_with_metadata(
     orientation: Orientation,
     long_edge: u32,
 ) -> Result<Vec<u8>, String> {
+    let metadata = metadata_of(source)?;
     let pixels = upright_pixels(source, orientation, long_edge)?;
     let encoded =
         photorig_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
@@ -512,7 +562,6 @@ fn resized_jpeg_with_metadata(
                 photorig_core::path::display_path(source)
             )
         })?;
-    let metadata = read_photo_metadata(source).unwrap_or_default();
     let source_facts = read_source_facts(source).map_err(|failure| failure.to_string())?;
     embed_in_upright_jpeg(&encoded, &metadata, &source_facts)
         .map_err(|failure| format!("cannot embed metadata: {failure}"))
@@ -667,6 +716,7 @@ mod tests {
             },
             placeholder: JobId(1),
             cancel: cancel.clone(),
+            check: SaveCheck::not_needed(),
         }))
     }
 
@@ -711,6 +761,58 @@ mod tests {
         assert_eq!(planned_names_of(run_prepare_work(work)), ["OnDisk.jpg"]);
     }
 
+    fn jpeg_whose_metadata_cannot_be_read(folder: &Path) -> PathBuf {
+        const START_OF_IMAGE_BYTES: usize = 2;
+        const XMP_SIGNATURE: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+        let source = jpeg_source(folder, "a.jpg");
+        let mut bytes = std::fs::read(&source).unwrap();
+        let payload = [XMP_SIGNATURE, b"<unclosed"].concat();
+        let length = (payload.len() + 2) as u16;
+        let app1 = [&[0xff, 0xe1][..], &length.to_be_bytes(), &payload].concat();
+        bytes.splice(START_OF_IMAGE_BYTES..START_OF_IMAGE_BYTES, app1);
+        std::fs::write(&source, bytes).unwrap();
+        source
+    }
+
+    #[test]
+    fn a_photo_whose_metadata_cannot_be_read_is_not_planned_for_sending() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_whose_metadata_cannot_be_read(folder.path());
+        let work = plan_work_renamed_by_headline(&source, None, &CancelFlag::default());
+
+        let notice = run_prepare_work(work);
+
+        assert!(matches!(
+            notice,
+            Some(WorkNotice::PlanFailed { reason, .. })
+                if reason.contains("cannot read the metadata")
+        ));
+    }
+
+    #[test]
+    fn a_photo_whose_metadata_cannot_be_read_fails_the_export() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_whose_metadata_cannot_be_read(folder.path());
+        for (rename, resize) in [(Some("{headline}"), None), (None, Some(100))] {
+            let request = ExportRequest {
+                folder: folder.path().join("out"),
+                entries: vec![ExportEntry {
+                    rename: rename.map(str::to_owned),
+                    resize,
+                    ..copy_entry(&source)
+                }],
+                check: SaveCheck::not_needed(),
+            };
+
+            let outcome = export_each_entry(&request, |_, _| ControlFlow::Continue(()));
+
+            assert!(matches!(
+                outcome,
+                Err(reason) if reason.contains("cannot read the metadata")
+            ));
+        }
+    }
+
     #[test]
     fn work_that_was_canceled_before_it_started_does_nothing() {
         let folder = tempfile::tempdir().unwrap();
@@ -743,11 +845,13 @@ mod tests {
                     content,
                     remote_file_name: file_name_of(source),
                 },
+                already_prepared: None,
                 copy_folder: None,
                 target: a_target(),
                 job: JobId(job),
             },
             cancel: CancelFlag::default(),
+            check: SaveCheck::not_needed(),
         }))
     }
 
@@ -873,6 +977,7 @@ mod tests {
                     resize: Some(24),
                 },
             ],
+            check: SaveCheck::not_needed(),
         };
 
         let exported = export_everything(&request);
@@ -909,6 +1014,7 @@ mod tests {
                 resize: Some(48),
                 ..copy_entry(&source)
             }],
+            check: SaveCheck::not_needed(),
         };
 
         export_everything(&request);
@@ -954,6 +1060,7 @@ mod tests {
         let request = ExportRequest {
             folder: out.clone(),
             entries: vec![copy_entry(&source), copy_entry(&source)],
+            check: SaveCheck::not_needed(),
         };
 
         let exported = export_everything(&request);
@@ -991,6 +1098,7 @@ mod tests {
                 copy_entry(&source),
                 copy_entry(&source),
             ],
+            check: SaveCheck::not_needed(),
         };
 
         let outcome = export_until_the_first_entries_are_done(&request, 2);
@@ -1010,6 +1118,7 @@ mod tests {
         let request = ExportRequest {
             folder: out.clone(),
             entries: vec![copy_entry(&source)],
+            check: SaveCheck::not_needed(),
         };
 
         let outcome = export_until_the_first_entries_are_done(&request, 0);
@@ -1028,6 +1137,7 @@ mod tests {
         let request = ExportRequest {
             folder: folder.path().join("out"),
             entries: vec![copy_entry(&source), copy_entry(&source)],
+            check: SaveCheck::not_needed(),
         };
         let mut reported = Vec::new();
 
@@ -1051,6 +1161,7 @@ mod tests {
         let request = ExportRequest {
             folder: folder.path().join("out"),
             entries: vec![resized],
+            check: SaveCheck::not_needed(),
         };
 
         export_everything(&request);
@@ -1072,6 +1183,7 @@ mod tests {
         let request = ExportRequest {
             folder: folder.path().join("out"),
             entries: vec![entry],
+            check: SaveCheck::not_needed(),
         };
         export_everything(&request);
         std::fs::read(request.folder.join("a.jpg")).unwrap()
@@ -1112,7 +1224,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let source = jpeg_source(folder.path(), "a.jpg");
 
-        let name = exported_name(&entry_renamed(&source, "{date:%Y/%m/%d}-{filenamebase}"));
+        let name =
+            exported_name(&entry_renamed(&source, "{date:%Y/%m/%d}-{filenamebase}")).unwrap();
 
         assert!(!name.contains(['/', '\\']));
         assert!(name.ends_with("-a.jpg"));
@@ -1136,6 +1249,7 @@ mod tests {
         let request = ExportRequest {
             folder: out.clone(),
             entries: vec![entry],
+            check: SaveCheck::not_needed(),
         };
 
         export_everything(&request);
@@ -1150,11 +1264,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let source = jpeg_source(folder.path(), "a.jpg");
 
-        assert_eq!(
-            exported_name(&entry_renamed(&source, "{photofolder}")),
-            "a.jpg"
-        );
-        assert_eq!(exported_name(&entry_renamed(&source, "..")), "a.jpg");
-        assert_eq!(exported_name(&entry_renamed(&source, ".")), "a.jpg");
+        for expanding_to_no_name in ["{photofolder}", "..", "."] {
+            let entry = entry_renamed(&source, expanding_to_no_name);
+            assert_eq!(exported_name(&entry).unwrap(), "a.jpg");
+        }
     }
 }

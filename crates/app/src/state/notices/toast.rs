@@ -154,9 +154,6 @@ impl Notices {
 }
 
 fn failure_message(error: &MetadataError) -> String {
-    let (what, path) = match error {
-        MetadataError::Load { path, .. } => ("Unreadable metadata", path),
-        MetadataError::Save { path, .. } => ("Metadata not saved", path),
-    };
-    format!("{what}: {}", crate::library::file_name(path))
+    let MetadataError::Load { path, .. } = error;
+    format!("Unreadable metadata: {}", crate::library::file_name(path))
 }

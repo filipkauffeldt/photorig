@@ -28,6 +28,7 @@ impl State {
             ProblemSource::ConnectionTest => self.connection_test_detail(),
             ProblemSource::CaptionStartRule(position) => self.caption_start_rule_detail(position),
             ProblemSource::Toast => self.notices.toast()?.detail.clone(),
+            ProblemSource::UnsavedMetadata => self.unsaved_metadata_detail(),
         }
     }
 

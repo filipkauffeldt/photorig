@@ -7,7 +7,8 @@ impl State {
         if self.ask_about_unsaved_template_before_closing() {
             return CloseResponse::Defer;
         }
-        match self.no_work_is_running() {
+        self.commit_open_field();
+        match self.nothing_would_be_lost_by_closing() {
             true => CloseResponse::Close,
             false => {
                 self.show_quit_confirmation();
@@ -28,16 +29,32 @@ impl State {
         transaction.close_window();
     }
 
+    pub(crate) fn retry_unsaved_metadata_then_quit(&mut self, transaction: &mut Tx) {
+        self.metadata.retry_unsaved();
+        if self.nothing_would_be_lost_by_closing() {
+            self.quit_despite_running_work(transaction);
+        }
+    }
+
     fn show_quit_confirmation(&mut self) {
-        self.commit_open_field();
         self.close_every_dialog();
         self.overlay = Overlay::QuitConfirmation;
     }
 
     pub(super) fn drop_quit_confirmation_once_work_ends(&mut self) {
-        if matches!(self.overlay, Overlay::QuitConfirmation) && self.no_work_is_running() {
+        let nothing_left_to_ask = self.no_work_is_running() && self.metadata.unsaved().is_empty();
+        if matches!(self.overlay, Overlay::QuitConfirmation) && nothing_left_to_ask {
             self.close_overlay();
         }
+    }
+
+    // Waiting for saves while work runs would freeze the window behind a slow disk.
+    fn nothing_would_be_lost_by_closing(&mut self) -> bool {
+        if !self.no_work_is_running() {
+            return false;
+        }
+        self.metadata.wait_for_saves();
+        self.metadata.unsaved().is_empty()
     }
 
     fn no_work_is_running(&self) -> bool {
