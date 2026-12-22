@@ -23,7 +23,7 @@ pub(crate) fn sign_in<H: Handler>(
             sign_in_with_password(session, destination, password, server_wait)
         }
         Credential::Keychain { account } => {
-            let password = Secret::from(keychain::password(account)?);
+            let password = Secret::from(keychain::password_for_host(account, &destination.host)?);
             sign_in_with_password(session, destination, &password, server_wait)
         }
         Credential::KeyFile { path, passphrase } => {

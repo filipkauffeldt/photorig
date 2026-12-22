@@ -34,6 +34,7 @@ pub(super) fn upload_settings(state: &State, window: &SettingsWindow) -> El {
                 stick_bottom: false,
             })
             .gap(space::M)
+            .pr(space::M)
             .child(setting_row("Destinations", add_preset_button()))
             .children(
                 state

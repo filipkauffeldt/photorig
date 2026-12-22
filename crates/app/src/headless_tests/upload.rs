@@ -1891,7 +1891,13 @@ fn a_photo_whose_metadata_cannot_be_read_fails_and_is_sent_by_a_retry_once_it_re
         state.uploads.mark_of(&never_opened) == Some(UploadMark::Failed)
     });
 
-    assert!(app.shows_text("Upload failed"));
+    let diagnostics = app.state().diagnostics_text();
+    assert!(
+        diagnostics.contains("- Upload failed: b.jpg: "),
+        "{diagnostics}"
+    );
+    app.click("nav-uploads");
+    assert!(app.shows_text("failed"));
     let failed = app.state().uploads.jobs()[0].clone();
     assert_eq!(failed.phase, UploadPhase::Failed);
     assert!(failed.failure.unwrap().contains("cannot read the metadata"));

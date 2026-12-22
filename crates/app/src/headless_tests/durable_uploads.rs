@@ -549,3 +549,28 @@ fn closing_after_a_failed_save_saves_the_queue_again() {
     let saved = queue_file::load(&queue_path).unwrap().unwrap();
     assert_eq!(saved.jobs.len(), 1);
 }
+
+#[test]
+fn a_queued_job_is_refused_a_password_saved_for_another_server() {
+    let account = "a-password-for-another-server";
+    keychain::store_password_for_host(account, "elsewhere.example", PASSWORD).unwrap();
+    let folder = photos();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = server_that_wants_the_password(server_root.path(), "127.0.0.1:0".parse().unwrap());
+    let mut app = open(&folder);
+
+    enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (server.address, account));
+
+    app.wait_until("the job fails", |state| {
+        state
+            .uploads
+            .jobs()
+            .iter()
+            .any(|job| job.phase == UploadPhase::Failed)
+    });
+    assert_eq!(
+        job_named(&app, "a.jpg").failure.as_deref(),
+        Some("the saved password is for another server")
+    );
+    assert!(!server_root.path().join("incoming/a.jpg").exists());
+}

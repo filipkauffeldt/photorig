@@ -84,6 +84,25 @@ fn wait_for_the_test_to_finish(app: &mut Harness) {
 }
 
 #[test]
+fn a_destination_field_ends_inside_the_area_that_clips_it() {
+    let mut app = synthetic(5);
+    app.command_key(',');
+    app.click("tab-upload");
+    app.click("preset-add");
+
+    let right_edge = |key: &str| {
+        let elements = app.runtime.elements();
+        let [left, _, width, _] = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap()
+            .rect;
+        left + width
+    };
+    assert!(right_edge("preset-host") < right_edge("upload-settings"));
+}
+
+#[test]
 fn testing_before_saving_uses_the_typed_password_not_the_keychain() {
     let (_remote, server) = server_that_wants_the_password();
     let mut app = synthetic(5);
@@ -171,6 +190,34 @@ fn saving_keeps_the_password_in_the_keychain_under_the_preset_id_through_a_renam
     app.click("preset-test");
     wait_for_the_test_to_finish(&mut app);
     assert_eq!(test_result(&app), ConnectionTest::Connected(None));
+}
+
+#[test]
+fn a_saved_password_follows_a_new_host_the_user_names_without_retyping_it() {
+    let (_remote, server) = server_that_wants_the_password();
+    let mut app = synthetic(5);
+    fill_destination_form(&mut app, server.address.port(), PASSWORD);
+    app.click("preset-save");
+    let id = app.state().uploads_ui.presets().presets[0].id.clone();
+    app.click("preset-edit0");
+    app.click("preset-host");
+    app.command_key('a');
+    app.type_text("localhost");
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+
+    app.click("preset-test");
+    wait_for_the_test_to_finish(&mut app);
+    assert_eq!(test_result(&app), ConnectionTest::Connected(None));
+    app.click("preset-save");
+
+    assert_eq!(
+        keychain::password_for_host(&id, "localhost").unwrap(),
+        PASSWORD
+    );
+    assert!(matches!(
+        keychain::password_for_host(&id, "127.0.0.1"),
+        Err(TransferError::PasswordForAnotherHost)
+    ));
 }
 
 #[test]
