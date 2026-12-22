@@ -151,7 +151,7 @@ pub(crate) fn cropped_to_shape(picture: RgbaImage, shape: Option<(u32, u32)>) ->
     }
 }
 
-fn centred_bounds_of_shape(
+pub(crate) fn centred_bounds_of_shape(
     (width, height): (u32, u32),
     (shape_width, shape_height): (u32, u32),
 ) -> PixelBounds {

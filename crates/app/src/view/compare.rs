@@ -4,6 +4,7 @@ use rune::{Color, El, Tx, col, el, row, spacer, text};
 use super::marks::{label_dot, rating_stars, tag_square};
 use super::name_cut::cut_to;
 use super::no_picture;
+use super::peaking::peaking_overlay;
 use super::photo_name::photo_accessible_name;
 use super::picture::{fitted_size, shown_aspect};
 use super::single::{detail_layer, layered_picture, pan_cursor, photo_layers};
@@ -173,6 +174,7 @@ fn zoomed_pane_picture(
         width,
         height,
     )
+    .children(peaking_overlay(zoomed.marks, index, turns, width, height))
     .children(detail)
 }
 

@@ -21,6 +21,40 @@ impl std::fmt::Debug for RgbaImage {
     }
 }
 
+/// Brightness alone, one byte per pixel.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LumaImage {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl std::fmt::Debug for LumaImage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "LumaImage({}x{})", self.width, self.height)
+    }
+}
+
+impl LumaImage {
+    pub fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> LumaImage {
+        debug_assert_eq!(rgba.len(), width as usize * height as usize * 4);
+        let (pixels, _) = rgba.as_chunks::<4>();
+        LumaImage {
+            width,
+            height,
+            // The luma weights of JPEG (JFIF), in 256ths.
+            pixels: pixels
+                .iter()
+                .map(|&[red, green, blue, _]| {
+                    let weighted =
+                        77 * u16::from(red) + 150 * u16::from(green) + 29 * u16::from(blue);
+                    (weighted >> 8) as u8
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Zune,
@@ -64,6 +98,21 @@ pub fn decode_jpeg_with(backend: Backend, jpeg: &[u8], max_edge: Option<u32>) ->
         Backend::Turbo => return Err(Error::BackendUnavailable("turbojpeg")),
     };
     resize_to_optional_edge(decoded_image, max_edge)
+}
+
+/// Decodes the brightness alone at full size, skipping colour.
+pub fn decode_jpeg_luma(jpeg: &[u8]) -> Result<LumaImage> {
+    decode_jpeg_luma_with(Backend::preferred(), jpeg)
+}
+
+fn decode_jpeg_luma_with(backend: Backend, jpeg: &[u8]) -> Result<LumaImage> {
+    match backend {
+        Backend::Zune => decode_luma_with_zune(jpeg),
+        #[cfg(feature = "turbojpeg")]
+        Backend::Turbo => decode_luma_with_turbojpeg(jpeg),
+        #[cfg(not(feature = "turbojpeg"))]
+        Backend::Turbo => Err(Error::BackendUnavailable("turbojpeg")),
+    }
 }
 
 pub(crate) fn resize_to_optional_edge(
@@ -110,8 +159,26 @@ fn reject_oversized_image(width: usize, height: usize) -> Result<()> {
 }
 
 fn decode_with_zune(jpeg: &[u8]) -> Result<RgbaImage> {
+    let (width, height, pixels) = zune_pixels(jpeg, ColorSpace::RGBA)?;
+    Ok(RgbaImage {
+        width,
+        height,
+        pixels,
+    })
+}
+
+fn decode_luma_with_zune(jpeg: &[u8]) -> Result<LumaImage> {
+    let (width, height, pixels) = zune_pixels(jpeg, ColorSpace::Luma)?;
+    Ok(LumaImage {
+        width,
+        height,
+        pixels,
+    })
+}
+
+fn zune_pixels(jpeg: &[u8], colors: ColorSpace) -> Result<(u32, u32, Vec<u8>)> {
     let options = DecoderOptions::default()
-        .jpeg_set_out_colorspace(ColorSpace::RGBA)
+        .jpeg_set_out_colorspace(colors)
         .set_max_width(usize::from(u16::MAX))
         .set_max_height(usize::from(u16::MAX));
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
@@ -121,14 +188,10 @@ fn decode_with_zune(jpeg: &[u8]) -> Result<RgbaImage> {
     };
     reject_oversized_image(width, height)?;
     let pixels = decoder.decode().map_err(decode_failure)?;
-    if pixels.len() != width * height * 4 {
+    if pixels.len() != width * height * colors.num_components() {
         return Err(decode_failure("unsupported colour format"));
     }
-    Ok(RgbaImage {
-        width: width as u32,
-        height: height as u32,
-        pixels,
-    })
+    Ok((width as u32, height as u32, pixels))
 }
 
 #[cfg(feature = "turbojpeg")]
@@ -138,6 +201,29 @@ fn decode_with_turbojpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage
     let output_size = apply_smallest_covering_scale(&mut decompressor, full_size, max_edge)?;
     reject_oversized_image(output_size.width, output_size.height)?;
     decompress_to_rgba(&mut decompressor, jpeg, output_size)
+}
+
+#[cfg(feature = "turbojpeg")]
+fn decode_luma_with_turbojpeg(jpeg: &[u8]) -> Result<LumaImage> {
+    let mut decompressor = turbojpeg::Decompressor::new().map_err(decode_failure)?;
+    let size = decompressor.read_header(jpeg).map_err(decode_failure)?;
+    reject_oversized_image(size.width, size.height)?;
+    let mut pixels = vec![0; size.width * size.height];
+    let output = turbojpeg::Image {
+        pixels: &mut pixels[..],
+        width: size.width,
+        pitch: size.width,
+        height: size.height,
+        format: turbojpeg::PixelFormat::GRAY,
+    };
+    decompressor
+        .decompress(jpeg, output)
+        .map_err(decode_failure)?;
+    Ok(LumaImage {
+        width: size.width as u32,
+        height: size.height as u32,
+        pixels,
+    })
 }
 
 #[cfg(feature = "turbojpeg")]
@@ -308,6 +394,22 @@ mod tests {
             } else if crate::is_readable_raw(&path) {
                 found.push(path);
             }
+        }
+    }
+
+    #[test]
+    fn decodes_the_brightness_alone_on_every_backend() {
+        let colour_picture = gradient(640, 424);
+        let jpeg = encode_jpeg(&colour_picture, 95).unwrap();
+        let expected = LumaImage::from_rgba(640, 424, &colour_picture.pixels);
+        for &backend in Backend::available() {
+            let luma = decode_jpeg_luma_with(backend, &jpeg).unwrap();
+
+            assert_eq!((luma.width, luma.height), (640, 424));
+            let furthest_off = (luma.pixels.iter().zip(&expected.pixels))
+                .map(|(actual, wanted)| actual.abs_diff(*wanted))
+                .max();
+            assert!(furthest_off <= Some(6), "{backend:?}: {furthest_off:?}");
         }
     }
 

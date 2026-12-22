@@ -40,6 +40,8 @@ Press <kbd data-windows="Z" data-mac="Z">Z</kbd> in Single or Compare view (or d
 
 On Nikon NEF, Canon CR2 and CR3, and Sony ARW files with AF point data, pressing <kbd data-windows="Z" data-mac="Z">Z</kbd> centers 100% zoom on the active focus point. Turn on the focus point overlay in **Settings → General → Show focus point**.
 
+To find the sharpest frame of a burst without zooming, turn on **Settings → General → Show focus peaking**: it marks the sharp edges of the photo in Single and Compare view. The marks are read from the full-size picture, so they appear a moment after the photo.
+
 When an XMP sidecar contains Lightroom or Camera Raw crop settings (`crs:`), PhotoRig previews the crop by default. Toggle this in **Settings → General → Show crop**.
 
 Photos with a matching camera `.wav` voice memo display a speaker icon. Press <kbd data-windows="P" data-mac="P">P</kbd> or click the play button in the **Memo** row of the metadata sidebar to listen while continuing to cull.

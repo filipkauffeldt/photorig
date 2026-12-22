@@ -435,7 +435,9 @@ impl State {
                     eprintln!("loupe {}: {reason}", self.photos.image_name(index));
                     a_photo_could_not_be_read = true;
                 }
-                LoaderEvent::UnreadableChanged | LoaderEvent::VideoLengthRead => {
+                LoaderEvent::UnreadableChanged
+                | LoaderEvent::VideoLengthRead
+                | LoaderEvent::MarksMade => {
                     view_changed = true;
                 }
                 LoaderEvent::FactsRead(facts) => {

@@ -52,6 +52,7 @@ pub(super) fn zoomed_detail_of(
     Some(ZoomedDetail {
         shown: image.detail?.shown(quarters),
         texture: image.textures.full.clone(),
+        marks: image.textures.detail_marks.over(&image.textures.full),
     })
 }
 

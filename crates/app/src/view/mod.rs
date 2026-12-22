@@ -27,6 +27,7 @@ mod metadata;
 mod name_cut;
 mod no_picture;
 mod overlay_scroll;
+mod peaking;
 mod photo_name;
 mod picture;
 mod problem;

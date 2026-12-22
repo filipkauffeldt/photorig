@@ -5,6 +5,7 @@ use super::filmstrip::filmstrip;
 use super::focus::focus_frames;
 use super::marks::cover;
 use super::no_picture;
+use super::peaking::peaking_overlay;
 use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
@@ -105,6 +106,7 @@ fn zoomed_picture(
         width,
         height,
     )
+    .children(peaking_overlay(picture.marks, index, turns, width, height))
     .children(detail)
     .children(focus_frames(
         show_focus_point,
@@ -169,15 +171,20 @@ pub(super) fn photo_layers(
 ) -> El {
     let turns = pictures.photos.turns_of(index);
     match pictures.loupe.images.get(&index) {
-        Some(image) => layered_picture(
-            pictures.thumbnails,
-            turns,
-            index,
-            &image.textures.screen,
-            area,
-            width,
-            height,
-        ),
+        Some(image) => {
+            let textures = &image.textures;
+            let marks = textures.screen_marks.over(&textures.screen);
+            layered_picture(
+                pictures.thumbnails,
+                turns,
+                index,
+                &textures.screen,
+                area,
+                width,
+                height,
+            )
+            .children(peaking_overlay(marks, index, turns, width, height))
+        }
         None => area.children(thumbnail_underlay(
             pictures.thumbnails,
             turns,
@@ -218,6 +225,13 @@ pub(super) fn detail_layer(
         .size(detail_width, detail_height)
         .child(turned_picture(
             &detail.texture,
+            turns,
+            detail_width,
+            detail_height,
+        ))
+        .children(peaking_overlay(
+            detail.marks.clone(),
+            index,
             turns,
             detail_width,
             detail_height,

@@ -4,7 +4,7 @@ use rune::Pixels;
 
 use super::{State, Travel};
 use crate::detail_region::{PixelBounds, Region};
-use crate::loader::{LoupeRequest, LoupeResolution, LoupeTextures};
+use crate::loader::{LoupeRequest, LoupeResolution, LoupeTextures, MarksPriority};
 
 const FILMSTRIP_RETAINED_THUMBNAILS: usize = 200;
 
@@ -37,6 +37,7 @@ impl LoupeImage {
     fn change_resolution(&mut self, wanted: LoupeResolution) {
         if must_release_full_pixels(self.resolution, wanted) {
             self.textures.full = Pixels::default();
+            self.textures.detail_marks.release();
             self.detail = None;
         }
         self.resolution = wanted;
@@ -157,7 +158,20 @@ impl State {
             .is_some_and(LoupeImage::holds_what_it_asked_for)
     }
 
+    fn marks_priority_of(&self, index: usize) -> Option<MarksPriority> {
+        if !self.settings.general.show_focus_peaking {
+            return None;
+        }
+        let priority = match (index == self.browsing.cursor(), self.browsing.is_compare()) {
+            (true, _) => MarksPriority::UnderCursor,
+            (false, true) => MarksPriority::OnScreen,
+            (false, false) => MarksPriority::Prefetched,
+        };
+        Some(priority)
+    }
+
     fn request_loupe_image(&mut self, index: usize, wanted: LoupeResolution) -> LoupeRequest {
+        let marks = self.marks_priority_of(index);
         let is_missing = !self.loupe.images.contains_key(&index);
         let image = self
             .loupe
@@ -180,6 +194,7 @@ impl State {
             textures: image.textures.clone(),
             resolution: image.resolution,
             is_new: is_missing || needs_decoding,
+            marks,
         }
     }
 
@@ -364,6 +379,7 @@ mod tests {
                 textures: LoupeTextures::default(),
                 resolution: LoupeResolution::Stage,
                 is_new: true,
+                marks: None,
             })
             .into();
         state.loader.want_loupe(&others);
