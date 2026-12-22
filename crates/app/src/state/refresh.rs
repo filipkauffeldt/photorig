@@ -195,7 +195,7 @@ impl State {
             self.photos.withdraw(index);
         }
         self.folder.read_at = rescan.listed_at;
-        self.files_not_shown = rescan.files_not_shown;
+        self.folder.files_not_shown = rescan.files_not_shown;
         self.reorder(transaction);
         if let Some(place) = place {
             self.keep_place_in_grid(place, transaction);

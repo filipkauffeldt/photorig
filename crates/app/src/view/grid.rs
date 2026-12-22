@@ -135,7 +135,7 @@ fn empty_library() -> El {
 
 fn empty_grid(state: &State) -> El {
     let files_not_shown = (!state.photos.has_photos())
-        .then(|| empty_grid_details(&state.files_not_shown))
+        .then(|| empty_grid_details(&state.folder.files_not_shown))
         .flatten();
     col()
         .key("empty-grid")

@@ -558,7 +558,7 @@ impl State {
             }
         };
         let items: Arc<[Item]> = listing.items.into();
-        self.files_not_shown = listing.files_not_shown;
+        self.folder.files_not_shown = listing.files_not_shown;
         let loader = Loader::new(items.clone(), self.loader.decodes_inline());
         if let Some(waker) = &self.waker {
             loader.set_waker(waker.clone());

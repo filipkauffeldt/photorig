@@ -8,7 +8,7 @@ use crate::error::{AppError, describe};
 use crate::folder_identity::{ViewedFolders, same_folder};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
-use crate::library::{self, FilesNotShown, Item};
+use crate::library::{self, Item};
 use crate::settings::Settings;
 
 #[derive(Clone)]
@@ -53,7 +53,6 @@ impl RecencyToKeep {
 struct ListedFolder {
     items: Arc<[Item]>,
     folder: Folder,
-    files_not_shown: FilesNotShown,
 }
 
 struct ListingRequest {
@@ -158,15 +157,15 @@ impl FolderListing {
 }
 
 fn list_the_target(target: ListingTarget) -> Result<ListedFolder, AppError> {
-    let folder = match target {
+    let mut folder = match target {
         ListingTarget::Folder { path, missing } => Folder::at(&path).missing_from_it(missing),
         ListingTarget::Several(folder) => folder,
     };
     let listing = library::items_in_folders(&folder.members)?;
+    folder.files_not_shown = listing.files_not_shown;
     Ok(ListedFolder {
         items: listing.items.into(),
         folder,
-        files_not_shown: listing.files_not_shown,
     })
 }
 
@@ -256,12 +255,8 @@ impl State {
         recency: Option<RecencyToKeep>,
         transaction: &mut Tx,
     ) {
-        let ListedFolder {
-            items,
-            folder,
-            files_not_shown,
-        } = listed;
-        self.show_photos(&items, folder, files_not_shown, transaction);
+        let ListedFolder { items, folder } = listed;
+        self.show_photos(&items, folder, transaction);
         if let Some(recency) = recency {
             recency.restore(&mut self.settings);
             self.save_settings();
@@ -340,7 +335,7 @@ mod tests {
 
         assert_eq!(shown_folder(&state), Some(canonical_of(wanted.path())));
         assert_eq!(names_shown(&state), ["wanted.jpg"]);
-        assert_eq!(state.files_not_shown.total(), 1);
+        assert_eq!(state.folder.files_not_shown.total(), 1);
         assert!(!state.settings.lists_folder(skipped.path()));
     }
 
@@ -366,12 +361,12 @@ mod tests {
         state.view_only(slow.path(), &mut Tx::default());
 
         state.show_empty_library(&mut Tx::default());
-        assert_eq!(state.files_not_shown.total(), 0);
+        assert_eq!(state.folder.files_not_shown.total(), 0);
         state.finish_listing_folders(&mut Tx::default());
 
         assert_eq!(shown_folder(&state), None);
         assert!(names_shown(&state).is_empty());
-        assert_eq!(state.files_not_shown.total(), 0);
+        assert_eq!(state.folder.files_not_shown.total(), 0);
     }
 
     #[test]
@@ -406,6 +401,6 @@ mod tests {
         assert_eq!(toast.message, "Cannot open folder");
         assert_eq!(shown_folder(&state), Some(canonical_of(first.path())));
         assert_eq!(names_shown(&state), ["a.jpg"]);
-        assert_eq!(state.files_not_shown.total(), 1);
+        assert_eq!(state.folder.files_not_shown.total(), 1);
     }
 }
