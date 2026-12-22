@@ -2,7 +2,7 @@ use photorig_core::ImageRecord;
 use rune::Tx;
 
 use super::detail_filters::PreparedDetails;
-use super::{DetailFilters, MarkFilter, RangeBound, State, Uploads};
+use super::{DetailFilters, MarkFilter, RangeBound, State, UploadMarks};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SentFilter;
 
@@ -26,26 +26,23 @@ impl PreparedFilter<'_> {
         &self,
         record: &ImageRecord,
         metadata: &EditedPhotos,
-        uploads: &Uploads,
+        upload_marks: &UploadMarks,
     ) -> bool {
-        self.is_in_scope(record, metadata, uploads) && self.filter.marks.shows(record)
+        self.is_in_scope(record, metadata, upload_marks) && self.filter.marks.shows(record)
     }
 
     pub(crate) fn is_in_scope(
         &self,
         record: &ImageRecord,
         metadata: &EditedPhotos,
-        uploads: &Uploads,
+        upload_marks: &UploadMarks,
     ) -> bool {
         self.filter.is_from_chosen_camera(record)
             && self
                 .details
                 .includes(record, || metadata.is_captionless(record.id))
             && self.matches_search(record, metadata)
-            && self
-                .filter
-                .sent
-                .matches(uploads.marks.mark_of(&record.path))
+            && self.filter.sent.matches(upload_marks.mark_of(&record.path))
     }
 
     fn matches_search(&self, record: &ImageRecord, metadata: &EditedPhotos) -> bool {
@@ -218,24 +215,24 @@ mod tests {
         };
 
         let metadata = EditedPhotos::new(MemoryStore::default());
-        let uploads = Uploads::new();
+        let upload_marks = UploadMarks::default();
 
         assert!(
             filter
                 .prepared()
-                .matches(&record_named("DSC_1234.NEF"), &metadata, &uploads)
+                .matches(&record_named("DSC_1234.NEF"), &metadata, &upload_marks)
         );
-        assert!(
-            !filter
-                .prepared()
-                .matches(&record_named("DSC_2234.NEF"), &metadata, &uploads)
-        );
+        assert!(!filter.prepared().matches(
+            &record_named("DSC_2234.NEF"),
+            &metadata,
+            &upload_marks
+        ));
     }
 
     #[test]
     fn searches_the_caption_and_keywords_of_open_and_scanned_photos() {
         let mut metadata = EditedPhotos::new(MemoryStore::default());
-        let uploads = Uploads::new();
+        let upload_marks = UploadMarks::default();
         let mut captioned = record_named("a.NEF");
         captioned.id = ImageId(1);
         metadata.open(captioned.id, &captioned.path, None).unwrap();
@@ -262,22 +259,22 @@ mod tests {
         assert!(
             by_caption
                 .prepared()
-                .matches(&captioned, &metadata, &uploads)
+                .matches(&captioned, &metadata, &upload_marks)
         );
         assert!(
             !by_caption
                 .prepared()
-                .matches(&keyworded, &metadata, &uploads)
+                .matches(&keyworded, &metadata, &upload_marks)
         );
         assert!(
             by_keyword
                 .prepared()
-                .matches(&keyworded, &metadata, &uploads)
+                .matches(&keyworded, &metadata, &upload_marks)
         );
         assert!(
             !by_keyword
                 .prepared()
-                .matches(&captioned, &metadata, &uploads)
+                .matches(&captioned, &metadata, &upload_marks)
         );
     }
 
@@ -288,29 +285,29 @@ mod tests {
             ..Filter::default()
         };
         let metadata = EditedPhotos::new(MemoryStore::default());
-        let uploads = Uploads::new();
+        let upload_marks = UploadMarks::default();
 
         assert!(
             filter
                 .prepared()
-                .matches(&record_named("ärger_01.NEF"), &metadata, &uploads)
+                .matches(&record_named("ärger_01.NEF"), &metadata, &upload_marks)
         );
         assert!(
             filter
                 .prepared()
-                .matches(&record_named("ÄRGER_02.NEF"), &metadata, &uploads)
+                .matches(&record_named("ÄRGER_02.NEF"), &metadata, &upload_marks)
         );
-        assert!(
-            !filter
-                .prepared()
-                .matches(&record_named("arger_03.NEF"), &metadata, &uploads)
-        );
+        assert!(!filter.prepared().matches(
+            &record_named("arger_03.NEF"),
+            &metadata,
+            &upload_marks
+        ));
     }
 
     #[test]
     fn follows_the_caption_of_an_open_photo_as_it_is_edited() {
         let mut metadata = EditedPhotos::new(MemoryStore::default());
-        let uploads = Uploads::new();
+        let upload_marks = UploadMarks::default();
         let record = record_named("a.NEF");
         metadata.open(record.id, &record.path, None).unwrap();
         let caption = |text: &str| photorig_core::MetadataFields {
@@ -328,27 +325,33 @@ mod tests {
 
         metadata.write(vec![(record.id, caption("Derby day"))]);
         let found_derby_after_first_edit =
-            by_derby.prepared().matches(&record, &metadata, &uploads);
+            by_derby
+                .prepared()
+                .matches(&record, &metadata, &upload_marks);
         metadata.write(vec![(record.id, caption("Cup Final"))]);
 
         assert!(found_derby_after_first_edit);
-        assert!(!by_derby.prepared().matches(&record, &metadata, &uploads));
-        assert!(by_final.prepared().matches(&record, &metadata, &uploads));
+        assert!(
+            !by_derby
+                .prepared()
+                .matches(&record, &metadata, &upload_marks)
+        );
+        assert!(
+            by_final
+                .prepared()
+                .matches(&record, &metadata, &upload_marks)
+        );
     }
 
     #[test]
     fn filters_photos_by_sent_status() {
         let metadata = EditedPhotos::new(MemoryStore::default());
-        let mut uploads = Uploads::new();
+        let mut upload_marks = UploadMarks::default();
         let sent_photo = record_named("sent.NEF");
         let failed_photo = record_named("failed.NEF");
         let unsent_photo = record_named("unsent.NEF");
-        uploads
-            .marks
-            .set_mark(sent_photo.path.clone(), UploadMark::Sent);
-        uploads
-            .marks
-            .set_mark(failed_photo.path.clone(), UploadMark::Failed);
+        upload_marks.set_mark(sent_photo.path.clone(), UploadMark::Sent);
+        upload_marks.set_mark(failed_photo.path.clone(), UploadMark::Failed);
 
         let sent_only = Filter {
             sent: SentFilter::Sent,
@@ -366,37 +369,37 @@ mod tests {
         assert!(
             sent_only
                 .prepared()
-                .matches(&sent_photo, &metadata, &uploads)
+                .matches(&sent_photo, &metadata, &upload_marks)
         );
         assert!(
             !sent_only
                 .prepared()
-                .matches(&unsent_photo, &metadata, &uploads)
+                .matches(&unsent_photo, &metadata, &upload_marks)
         );
         assert!(
             unsent_only
                 .prepared()
-                .matches(&unsent_photo, &metadata, &uploads)
+                .matches(&unsent_photo, &metadata, &upload_marks)
         );
         assert!(
             unsent_only
                 .prepared()
-                .matches(&failed_photo, &metadata, &uploads)
+                .matches(&failed_photo, &metadata, &upload_marks)
         );
         assert!(
             !unsent_only
                 .prepared()
-                .matches(&sent_photo, &metadata, &uploads)
+                .matches(&sent_photo, &metadata, &upload_marks)
         );
         assert!(
             failed_only
                 .prepared()
-                .matches(&failed_photo, &metadata, &uploads)
+                .matches(&failed_photo, &metadata, &upload_marks)
         );
         assert!(
             !failed_only
                 .prepared()
-                .matches(&sent_photo, &metadata, &uploads)
+                .matches(&sent_photo, &metadata, &upload_marks)
         );
     }
 }

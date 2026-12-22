@@ -12,7 +12,7 @@ use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
 use crate::loader::Loader;
 use crate::settings::{PanelEdge, Settings};
-use crate::state::{Browsing, FILMSTRIP, PictureSources, State, Uploads, filmstrip_frame_key};
+use crate::state::{Browsing, FILMSTRIP, PictureSources, State, UploadMarks, filmstrip_frame_key};
 use crate::strip_geometry::{
     FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
 };
@@ -25,7 +25,7 @@ const FRAMES_KEPT_BESIDE_THE_REVEALED_ONE: f32 = 2.0;
 struct StripParts<'a> {
     metrics: StripMetrics,
     pictures: PictureSources<'a>,
-    uploads: &'a Uploads,
+    upload_marks: &'a UploadMarks,
     loader: &'a Loader,
     browsing: &'a Browsing,
     show_crop: bool,
@@ -36,7 +36,7 @@ impl<'a> StripParts<'a> {
         Self {
             metrics: state.settings.filmstrip_metrics(),
             pictures: state.picture_sources(),
-            uploads: &state.uploads,
+            upload_marks: &state.uploads.marks,
             loader: &state.loader,
             browsing: &state.browsing,
             show_crop: state.settings.general.show_crop,
@@ -133,7 +133,7 @@ fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> 
     let wanted = MarksWanted {
         rating: record.rating,
         label: record.label.is_some(),
-        upload: parts.uploads.marks.mark_of(&record.path).is_some(),
+        upload: parts.upload_marks.mark_of(&record.path).is_some(),
         memo: record.voice_memo.is_some(),
     };
     marks_that_fit(
@@ -162,7 +162,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         .child(row().w_full().justify_center().child(picture))
         .child(filmstrip_marks(
             metrics,
-            parts.uploads,
+            parts.upload_marks,
             index,
             record,
             fitted,
@@ -178,7 +178,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         })
         .label(photo_accessible_name(
             record,
-            parts.uploads,
+            parts.upload_marks,
             (parts.pictures.has_no_thumbnail_of(index))
                 .then(|| no_picture::spoken_state(parts.pictures, index)),
         ))
@@ -221,7 +221,7 @@ fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
 
 fn filmstrip_marks(
     metrics: &StripMetrics,
-    uploads: &Uploads,
+    upload_marks: &UploadMarks,
     index: usize,
     record: &ImageRecord,
     fitted: FittedMarks,
@@ -231,7 +231,7 @@ fn filmstrip_marks(
         mark_spacing,
         ..
     } = fitted;
-    let upload = upload_mark_of(uploads, &record.path, metrics.upload, "strip-", index)
+    let upload = upload_mark_of(upload_marks, &record.path, metrics.upload, "strip-", index)
         .filter(|_| shown.upload);
     let stars =
         stars_mark(shown.stars, metrics).map(|stars| stars.key(format!("strip-stars{index}")));

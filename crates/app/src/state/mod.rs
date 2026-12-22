@@ -195,7 +195,7 @@ pub(crate) use update_status::{
 };
 pub(crate) use updates::Updates;
 pub(crate) use uploads::{
-    CanceledPreparation, QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads,
+    CanceledPreparation, QueuedUpload, UploadJobView, UploadMark, UploadMarks, UploadPhase, Uploads,
 };
 pub(crate) use voice_memo::voice_memo_of_focused_photo;
 
@@ -479,7 +479,7 @@ impl State {
         self.photos.recount(
             self.browsing.filter(),
             &self.metadata,
-            &self.uploads,
+            &self.uploads.marks,
             &self.settings.saved_filters,
             self.folder.is_several(),
         );
@@ -491,7 +491,7 @@ impl State {
             self.photos.placeholders(),
             self.browsing.filter(),
             &self.metadata,
-            &self.uploads,
+            &self.uploads.marks,
             self.settings.general.sorting(),
             &self.folder_ranks(),
         )

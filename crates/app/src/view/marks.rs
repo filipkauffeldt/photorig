@@ -6,7 +6,7 @@ use rune_kit::Loader;
 use rune_kit::glyphs;
 use rune_theme_opencode::icons;
 
-use crate::state::{Photos, State, UploadMark, Uploads};
+use crate::state::{Photos, State, UploadMark, UploadMarks};
 use crate::theme::{self, colors, kit, size, type_};
 use crate::upload::marks_file::{KeptMark, SendAttempt};
 pub(super) use crate::view_text::grouped_thousands;
@@ -120,14 +120,14 @@ fn upload_glyph(
 }
 
 pub(super) fn upload_mark_of(
-    uploads: &Uploads,
+    upload_marks: &UploadMarks,
     photo: &Path,
     side: f32,
     key_prefix: &str,
     index: usize,
 ) -> Option<El> {
-    let mark = uploads.marks.mark_of(photo)?;
-    let sends_newest_first = uploads.marks.sends_newest_first(photo);
+    let mark = upload_marks.mark_of(photo)?;
+    let sends_newest_first = upload_marks.sends_newest_first(photo);
     Some(upload_mark(
         mark,
         sends_newest_first,

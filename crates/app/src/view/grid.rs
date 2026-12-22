@@ -21,7 +21,7 @@ use crate::loader::{Loader, ThumbnailCache};
 use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
 use crate::state::{
     Browsing, Folder, GridLayout, Loupe, Order, Photos, PictureSources, Placeholder,
-    PointerPosition, Selection, State, Uploads, cell_key,
+    PointerPosition, Selection, State, UploadMarks, cell_key,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -257,7 +257,7 @@ struct CellParts<'a> {
     loupe: &'a Loupe,
     thumbnails: &'a ThumbnailCache,
     loader: &'a Loader,
-    uploads: &'a Uploads,
+    upload_marks: &'a UploadMarks,
     photos_in_grid_order: &'a [usize],
     cursor: usize,
     selection: &'a Selection,
@@ -274,7 +274,7 @@ impl<'a> CellParts<'a> {
             loupe: &state.loupe,
             thumbnails: &state.thumbnails,
             loader: &state.loader,
-            uploads: &state.uploads,
+            upload_marks: &state.uploads.marks,
             photos_in_grid_order: state.browsing.order().grid(),
             cursor: state.browsing.cursor(),
             selection: state.browsing.selection(),
@@ -323,7 +323,7 @@ fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
         .gap(size::CAPTION_GAP)
         .child(picture_frame(parts, index))
         .child(caption(parts, index, record))
-        .label(photo_accessible_name(record, parts.uploads, state));
+        .label(photo_accessible_name(record, parts.upload_marks, state));
     if parts.photos.placeholders().contains(index) {
         return cell;
     }
@@ -448,7 +448,7 @@ fn caption(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
                 .key(format!("marks{index}"))
                 .gap(size::MARKS_GAP)
                 .center_y()
-                .children(culling_marks(parts.uploads, index, record)),
+                .children(culling_marks(parts.upload_marks, index, record)),
         ),
     }
 }
@@ -462,7 +462,7 @@ fn placeholder_label(placeholder: Placeholder) -> &'static str {
 }
 
 fn culling_marks(
-    uploads: &Uploads,
+    upload_marks: &UploadMarks,
     index: usize,
     record: &ImageRecord,
 ) -> impl Iterator<Item = El> {
@@ -473,7 +473,7 @@ fn culling_marks(
     let stars = earned_stars(record.rating, type_::CELL_STARS)
         .map(|stars| stars.key(format!("cell-rating{index}")));
     let dot = record.label.map(label_dot);
-    let upload = upload_mark_of(uploads, &record.path, size::UPLOAD_MARK, "", index);
+    let upload = upload_mark_of(upload_marks, &record.path, size::UPLOAD_MARK, "", index);
     [memo, stars, dot, upload, Some(tag_square(record.tagged))]
         .into_iter()
         .flatten()
