@@ -54,6 +54,8 @@ pub enum MetaError {
     DngBlockUnreadable { block: &'static str },
     #[error("the file changed while it was being saved")]
     DngChanged,
+    #[error("the file kept changing while it was read")]
+    DngKeptChanging,
     #[error("the DNG did not read back as written")]
     DngWriteUnverified,
     #[error("unknown metadata field {name}")]

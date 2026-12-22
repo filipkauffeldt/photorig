@@ -301,6 +301,78 @@ fn refuses_what_it_cannot_change_safely_and_leaves_the_file_alone() {
     }
 }
 
+struct ChangedWhileRead<F> {
+    file: Cursor<Vec<u8>>,
+    before_seeking_to: F,
+}
+
+impl<F> Read for ChangedWhileRead<F> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buffer)
+    }
+}
+
+impl<F: FnMut(u64, &mut Vec<u8>)> Seek for ChangedWhileRead<F> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        if let SeekFrom::Start(position) = to {
+            (self.before_seeking_to)(position, self.file.get_mut());
+        }
+        self.file.seek(to)
+    }
+}
+
+#[test]
+fn a_reader_overtaken_by_a_save_reads_again_and_gives_up_if_it_keeps_happening() {
+    let original = a_dng(Endian::Little);
+    let saved = rewritten_dng(&original, |_| Ok(turned_and_relabelled()))
+        .unwrap()
+        .unwrap();
+    let old_packet = blocks_of(&mut Cursor::new(&original))
+        .unwrap()
+        .xmp_packet
+        .unwrap();
+    let old_packet_start = original
+        .windows(old_packet.len())
+        .position(|window| window == old_packet)
+        .unwrap() as u64;
+
+    let overtaken_once = blocks_of(&mut ChangedWhileRead {
+        file: Cursor::new(original.clone()),
+        before_seeking_to: |position, bytes: &mut Vec<u8>| {
+            if position == old_packet_start {
+                bytes.clone_from(&saved);
+            }
+        },
+    });
+
+    assert_eq!(
+        overtaken_once.unwrap(),
+        blocks_of(&mut Cursor::new(&saved)).unwrap()
+    );
+
+    let header_offset = 4..8;
+    let [old, new] = [&original, &saved].map(|file| file[header_offset.clone()].to_vec());
+    let directories = [&old, &new]
+        .map(|offset| u64::from(u32::from_le_bytes(offset.as_slice().try_into().unwrap())));
+    let overtaken_every_time = blocks_of(&mut ChangedWhileRead {
+        file: Cursor::new(saved.clone()),
+        before_seeking_to: |position, bytes: &mut Vec<u8>| {
+            if directories.contains(&position) {
+                let other = match bytes[header_offset.clone()] == old[..] {
+                    true => &new,
+                    false => &old,
+                };
+                bytes[header_offset.clone()].copy_from_slice(other);
+            }
+        },
+    });
+
+    assert!(matches!(
+        overtaken_every_time,
+        Err(MetaError::DngKeptChanging)
+    ));
+}
+
 #[test]
 fn refuses_a_packet_whose_length_its_entry_type_cannot_count() {
     let eight_byte_values = 5;

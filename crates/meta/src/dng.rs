@@ -28,6 +28,8 @@ pub(crate) const ENTRY_VALUE_COUNT_POSITION: usize = 4;
 pub(crate) const ENTRY_VALUE_POSITION: usize = 8;
 pub(crate) const INLINE_VALUE_BYTES: u64 = 4;
 pub(crate) const BYTE_TYPE: u16 = 1;
+// A read takes a fraction of a save, so losing three in a row means the file is not settling.
+const READ_ATTEMPTS: usize = 3;
 pub(crate) const SHORT_TYPE: u16 = 3;
 // Adobe DNG Specification, "XMP Metadata" and "IPTC Metadata": both are tags of the first IFD.
 pub(crate) const XMP_TAG: u16 = 0x02BC;
@@ -120,19 +122,36 @@ impl DngBlocks {
     }
 }
 
-pub(crate) fn read_dng_blocks(path: &Path) -> io::Result<DngBlocks> {
+pub(crate) fn read_dng_blocks(path: &Path) -> Result<DngBlocks> {
     if !is_dng_path(path) {
         return Ok(DngBlocks::default());
     }
     match File::open(path) {
         Ok(mut file) => blocks_of(&mut file),
         Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(DngBlocks::default()),
-        Err(failure) => Err(failure),
+        Err(failure) => Err(failure.into()),
     }
 }
 
-pub(crate) fn blocks_of(dng: &mut (impl Read + Seek)) -> io::Result<DngBlocks> {
-    let Some(header) = read_header(dng)? else {
+// why: a save can repoint the header and zero the old blocks mid-read, and reading takes no lock
+pub(crate) fn blocks_of(dng: &mut (impl Read + Seek)) -> Result<DngBlocks> {
+    for _ in 0..READ_ATTEMPTS {
+        let header = read_header(dng)?;
+        let blocks = blocks_under(dng, header.as_ref())?;
+        let header_now = read_header(dng)?;
+        if first_ifd_offset_of(header_now) == first_ifd_offset_of(header) {
+            return Ok(blocks);
+        }
+    }
+    Err(MetaError::DngKeptChanging)
+}
+
+fn first_ifd_offset_of(header: Option<Header>) -> Option<u64> {
+    header.map(|header| header.first_ifd_offset)
+}
+
+fn blocks_under(dng: &mut (impl Read + Seek), header: Option<&Header>) -> io::Result<DngBlocks> {
+    let Some(header) = header else {
         return Ok(DngBlocks::default());
     };
     if header.magic != TIFF_MAGIC {
