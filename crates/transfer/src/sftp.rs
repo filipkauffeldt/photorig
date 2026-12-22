@@ -23,6 +23,8 @@ const CHUNK_SIZE: usize = 64 * 1024;
 const LIBRARY_REQUEST_TIMEOUT_SECONDS: u64 = u32::MAX as u64;
 // Saying goodbye only queues a message, which blocks only when the connection is already stuck.
 const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(200);
+// What ENOSPC, EDQUOT and their Windows counterpart read like in servers that pass the reason on.
+const FULL_DISK_WORDS: [&str; 4] = ["no space", "not enough space", "disk full", "quota"];
 
 enum HostKeyCheck {
     Pending,
@@ -298,7 +300,7 @@ impl Transport for SftpTransport {
                 let written = self
                     .server_wait
                     .reply(AWAITED, remote_file.write(unsent))?
-                    .map_err(|_| dropped())?;
+                    .map_err(|failure| self.write_failure(failure, remote_path))?;
                 unsent = &unsent[written..];
                 bytes_sent += written as u64;
                 on_chunk(bytes_sent)?;
@@ -306,7 +308,7 @@ impl Transport for SftpTransport {
         }
         self.server_wait
             .confirmation("the upload to be confirmed", remote_file.shutdown())?
-            .map_err(|_| dropped())
+            .map_err(|failure| self.write_failure(failure, remote_path))
     }
 
     fn defer_cancel(&mut self) -> Result<()> {
@@ -337,6 +339,39 @@ impl Transport for SftpTransport {
     }
 }
 
+impl SftpTransport {
+    // russh-sftp keeps a refusal's words but not its status code. Only its own failures, such as
+    // a lost connection, carry an `SftpError`.
+    fn write_failure(&self, failure: std::io::Error, remote_path: &str) -> TransferError {
+        if failure
+            .get_ref()
+            .is_some_and(|cause| cause.is::<SftpError>())
+        {
+            return TransferError::ConnectionDropped {
+                host: self.host.clone(),
+            };
+        }
+        let message = failure.to_string();
+        if names_a_full_disk(&message) {
+            return TransferError::RemoteDiskFull;
+        }
+        match self.has_no_room_for_a_chunk(remote_path) {
+            Ok(true) => TransferError::RemoteDiskFull,
+            Ok(false) => TransferError::ServerRejected { message },
+            Err(failure) => failure,
+        }
+    }
+
+    // OpenSSH answers a full disk with a bare "Failure", so ask how much room is left.
+    fn has_no_room_for_a_chunk(&self, remote_path: &str) -> Result<bool> {
+        let space = self
+            .server_wait
+            .reply("the free space", self.sftp.fs_info(remote_path))?;
+        Ok(matches!(space, Ok(Some(space))
+            if space.blocks_avail.saturating_mul(space.fragment_size) < CHUNK_SIZE as u64))
+    }
+}
+
 impl Drop for SftpTransport {
     fn drop(&mut self) {
         let session_disconnect =
@@ -345,6 +380,11 @@ impl Drop for SftpTransport {
         let _ = ServerWait::not_cancelable(&self.host, DISCONNECT_TIMEOUT)
             .reply("the disconnect", session_disconnect);
     }
+}
+
+fn names_a_full_disk(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    FULL_DISK_WORDS.iter().any(|words| message.contains(words))
 }
 
 fn is_no_such_file(failure: &SftpError) -> bool {

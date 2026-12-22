@@ -9,8 +9,8 @@ use russh::keys::Algorithm;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId};
 use russh_sftp::protocol::{
-    Attrs, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, SftpString, Status,
-    StatusCode, Version,
+    Attrs, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle,
+    SftpString, Status, StatusCode, Version,
 };
 
 use photorig_transfer::{
@@ -32,6 +32,8 @@ struct TestState {
     posix_rename: bool,
     refuse_remove: bool,
     write_delay: Duration,
+    refuse_writes_saying: Option<&'static str>,
+    free_blocks: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -141,7 +143,7 @@ impl russh::server::Handler for TestSshSession {
             state: self.state.clone(),
             handles: HashMap::new(),
             next_handle_id: 0,
-            connection_dead: false,
+            session: session.handle(),
         };
         russh_sftp::server::run(channel.into_stream(), handler).await;
         Ok(())
@@ -152,7 +154,7 @@ struct TestSftpHandler {
     state: Arc<TestState>,
     handles: HashMap<SftpHandle, PathBuf>,
     next_handle_id: u64,
-    connection_dead: bool,
+    session: russh::server::Handle,
 }
 
 impl TestSftpHandler {
@@ -212,6 +214,14 @@ impl russh_sftp::server::Handler for TestSftpHandler {
     ) -> Result<Status, Self::Error> {
         self.state.go_silent_at(SilentAt::Write).await;
         tokio::time::sleep(self.state.write_delay).await;
+        if let Some(words) = self.state.refuse_writes_saying {
+            return Ok(Status {
+                id,
+                status_code: StatusCode::Failure,
+                error_message: words.into(),
+                language_tag: "en-US".into(),
+            });
+        }
         let path = match self.handles.get(&handle) {
             Some(path) => path.clone(),
             None => return Err(StatusCode::Failure),
@@ -222,16 +232,13 @@ impl russh_sftp::server::Handler for TestSftpHandler {
                 .bytes_written
                 .fetch_add(data.len() as u64, Ordering::SeqCst)
                 + data.len() as u64;
-            if !self.connection_dead
-                && total >= drop_after_bytes
-                && !self.state.dropped.swap(true, Ordering::SeqCst)
-            {
-                self.connection_dead = true;
-                return Err(StatusCode::ConnectionLost);
+            if total >= drop_after_bytes && !self.state.dropped.swap(true, Ordering::SeqCst) {
+                let hang_up =
+                    self.session
+                        .disconnect(russh::Disconnect::ByApplication, "".into(), "".into());
+                let _ = hang_up.await;
+                std::future::pending::<()>().await;
             }
-        }
-        if self.connection_dead {
-            return Err(StatusCode::ConnectionLost);
         }
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -302,6 +309,11 @@ impl russh_sftp::server::Handler for TestSftpHandler {
                 .extensions
                 .insert("posix-rename@openssh.com".into(), "1".into());
         }
+        if self.state.free_blocks.is_some() {
+            version
+                .extensions
+                .insert("statvfs@openssh.com".into(), "2".into());
+        }
         Ok(version)
     }
 
@@ -311,6 +323,11 @@ impl russh_sftp::server::Handler for TestSftpHandler {
         request: String,
         data: Vec<u8>,
     ) -> Result<Packet, Self::Error> {
+        if request == "statvfs@openssh.com"
+            && let Some(free_blocks) = self.state.free_blocks
+        {
+            return Ok(statvfs_reply(id, free_blocks));
+        }
         if request != "posix-rename@openssh.com" || !self.state.posix_rename {
             return Err(StatusCode::OpUnsupported);
         }
@@ -330,6 +347,29 @@ impl russh_sftp::server::Handler for TestSftpHandler {
 }
 
 // An SSH string is a big-endian `u32` length followed by that many bytes (RFC 4251 section 5).
+fn statvfs_reply(id: u32, free_blocks: u64) -> Packet {
+    let (block_size, blocks) = (4096, 1 << 20);
+    // bsize, frsize, blocks, bfree, bavail, then six fields about inodes, the id and the flags.
+    let fields = [
+        block_size,
+        block_size,
+        blocks,
+        free_blocks,
+        free_blocks,
+        0,
+        0,
+        0,
+        0,
+        0,
+        255,
+    ];
+    let data = fields
+        .iter()
+        .flat_map(|field: &u64| field.to_be_bytes())
+        .collect();
+    Packet::ExtendedReply(ExtendedReply { id, data })
+}
+
 fn leading_ssh_string(data: &[u8]) -> (&str, &[u8]) {
     let (length, rest) = data.split_at(4);
     let length = u32::from_be_bytes(length.try_into().unwrap()) as usize;
@@ -667,6 +707,33 @@ fn resumes_a_dropped_connection_mid_file() {
         .join("incoming")
         .join(source.file_name().unwrap());
     assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
+}
+
+#[test]
+fn a_refused_write_is_a_full_disk_when_the_server_says_so_or_has_no_room() {
+    let rejected = "the server rejected the request: Failure";
+    let cases = [
+        ("No space left on device", None, "the remote disk is full"),
+        // OpenSSH's sftp-server says only "Failure".
+        ("Failure", Some(0), "the remote disk is full"),
+        ("Failure", Some(1 << 18), rejected),
+        ("Failure", None, rejected),
+    ];
+    for (words, free_blocks, reason) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let port = spawn_test_sftp_server(Arc::new(TestState {
+            refuse_writes_saying: Some(words),
+            free_blocks,
+            ..password_state(temp.path())
+        }));
+        let store = store_trusting_server(port, temp.path());
+        let source = upload_source_file(temp.path());
+
+        let (events, job) = run_one_upload(port, &source, &store);
+
+        assert_failed_with(&events, job, reason);
+        assert_eq!(count_retrying_events(&events), 0, "{words} {free_blocks:?}");
+    }
 }
 
 #[test]
