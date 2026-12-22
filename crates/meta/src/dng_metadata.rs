@@ -1,0 +1,271 @@
+//! A DNG's metadata: read from inside it with its sidecar standing over that, and written into
+//! it, after which the sidecar gives up what was written.
+
+use std::fs;
+use std::io::Cursor;
+use std::path::Path;
+
+use photorig_core::Rating;
+
+use crate::atomic_replace::replace_file_with_bytes;
+use crate::capture_time::{StoredCaptureDates, states_a_capture_date};
+use crate::change::{MetadataChange, MetadataPart};
+use crate::dng::{DngBlocks, blocks_of, read_dng_blocks};
+use crate::dng_rewrite::{NewBlocks, rewrite_dng_file, rewritten_dng};
+use crate::error::{MetaError, Result};
+use crate::paths::another_raw_shares_the_sidecar;
+use crate::photo::{
+    changed_iim_block, fill_fields_missing_in_xmp, merge_change, read_xmp_file_document,
+    reject_a_new_unparseable_date,
+};
+use crate::xml::XmlElement;
+use crate::xmp::{
+    PhotoMetadata, RATING_PROPERTY, has_property, new_document, overlay_sidecar, parse_xmp,
+    read_metadata, remove_part, replace_property, serialize_packet, states_part,
+};
+
+/// What a copy of a card's DNG and of its sidecar should hold; `None` keeps the card's bytes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DngCopy {
+    pub file: Option<Vec<u8>>,
+    pub card_sidecar: Option<Vec<u8>>,
+}
+
+#[derive(Default)]
+struct DngEdit<'a> {
+    change: MetadataChange,
+    capture_dates: Option<&'a StoredCaptureDates>,
+}
+
+impl DngEdit<'_> {
+    // why: no crop goes into a DNG or its sidecar, whoever asks, until the crop tool offers DNG
+    fn of(change: MetadataChange) -> Self {
+        Self {
+            change: change.without(MetadataPart::Crop),
+            capture_dates: None,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.change.is_empty() && self.capture_dates.is_none()
+    }
+}
+
+/// Puts the metadata `desired` makes of what the DNG shows into a copy of it held in memory.
+pub fn dng_copy_with_metadata(
+    dng: &[u8],
+    card_sidecar: Option<&[u8]>,
+    desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
+) -> Result<DngCopy> {
+    let sidecar = card_sidecar
+        .map(|packet| parse_xmp(&String::from_utf8_lossy(packet)))
+        .transpose()?;
+    let mut shown = metadata_inside(&blocks_of(&mut Cursor::new(dng))?);
+    if let Some(sidecar) = &sidecar {
+        overlay_sidecar(&mut shown, sidecar);
+    }
+    let edit = DngEdit::of(MetadataChange::between(&shown.clone(), &desired(shown)));
+    if edit.is_empty() {
+        return Ok(DngCopy::default());
+    }
+    let file = rewritten_dng(dng, |existing| composed_blocks(existing, &edit))?;
+    let card_sidecar = sidecar.and_then(|held| {
+        let mut document = held.clone();
+        drop_what_the_dng_now_holds(&mut document, &edit);
+        (document != held).then(|| serialize_packet(&document).into_bytes())
+    });
+    Ok(DngCopy { file, card_sidecar })
+}
+
+/// Whether the XMP inside a DNG rates it, if only to say it has no rating.
+pub fn dng_states_a_rating(path: &Path) -> bool {
+    read_dng_blocks(path)
+        .ok()
+        .and_then(|blocks| blocks.xmp_document())
+        .is_some_and(|document| has_property(&document, RATING_PROPERTY))
+}
+
+pub(crate) fn read_dng_metadata(dng: &Path, sidecar: &Path) -> Result<PhotoMetadata> {
+    let mut metadata = metadata_inside(&read_dng_blocks(dng)?);
+    overlay_sidecar(&mut metadata, &read_xmp_file_document(sidecar)?);
+    Ok(metadata)
+}
+
+pub(crate) fn change_dng_metadata(
+    dng: &Path,
+    sidecar: &Path,
+    change: &MetadataChange,
+) -> Result<()> {
+    let edit = DngEdit::of(change.clone());
+    save_into_dng(dng, sidecar, &edit)
+}
+
+pub(crate) fn write_dng_metadata(
+    dng: &Path,
+    sidecar: &Path,
+    metadata: &PhotoMetadata,
+) -> Result<()> {
+    let change = MetadataChange::between(&read_dng_metadata(dng, sidecar)?, metadata);
+    let edit = DngEdit::of(change);
+    save_into_dng(dng, sidecar, &edit)
+}
+
+/// The dates the DNG itself states, which an undone capture time shift puts back.
+pub(crate) fn dng_capture_dates(dng: &Path) -> Result<StoredCaptureDates> {
+    let blocks = read_dng_blocks(dng)?;
+    let mut dates = blocks
+        .xmp_document()
+        .map(|document| StoredCaptureDates::read_from(&document))
+        .unwrap_or_default();
+    dates.photoshop_date_created = dates
+        .photoshop_date_created
+        .or_else(|| metadata_inside(&blocks).fields.date_created);
+    Ok(dates)
+}
+
+pub(crate) fn write_dng_capture_dates(
+    dng: &Path,
+    sidecar: &Path,
+    dates: &StoredCaptureDates,
+) -> Result<()> {
+    let shown = read_dng_metadata(dng, sidecar)?;
+    let mut dated = shown.clone();
+    dated.fields.date_created = dates.photoshop_date_created.clone();
+    let edit = DngEdit {
+        capture_dates: Some(dates),
+        ..DngEdit::of(MetadataChange::between(&shown, &dated))
+    };
+    save_into_dng(dng, sidecar, &edit)
+}
+
+fn metadata_inside(blocks: &DngBlocks) -> PhotoMetadata {
+    let mut metadata = blocks
+        .xmp_document()
+        .map(|document| read_metadata(&document))
+        .unwrap_or_default();
+    if let Some(iim_fields) = blocks.iim_fields() {
+        fill_fields_missing_in_xmp(&mut metadata.fields, &iim_fields);
+    }
+    if metadata.orientation.is_none() {
+        // So that turning a photo back writes the orientation it started with.
+        metadata.orientation = blocks
+            .orientation
+            .map(photorig_core::Orientation::from_exif);
+    }
+    if blocks.previews_are_already_cropped() {
+        metadata.crop = None;
+    }
+    metadata
+}
+
+// The sidecar is read first, so that a damaged one stops the save before the DNG changes, and
+// written last, so that it keeps winning until the DNG holds the values.
+fn save_into_dng(dng: &Path, sidecar: &Path, edit: &DngEdit) -> Result<()> {
+    if edit.is_empty() {
+        return Ok(());
+    }
+    let sidecar_after = sidecar_after_the_save(dng, sidecar, edit)?;
+    rewrite_dng_file(dng, |existing| composed_blocks(existing, edit))?;
+    if let Some(document) = sidecar_after {
+        replace_file_with_bytes(sidecar, serialize_packet(&document).as_bytes())?;
+    }
+    Ok(())
+}
+
+fn sidecar_after_the_save(
+    dng: &Path,
+    sidecar: &Path,
+    edit: &DngEdit,
+) -> Result<Option<XmlElement>> {
+    if !sidecar.exists() {
+        return Ok(None);
+    }
+    let held = parse_xmp(&fs::read_to_string(sidecar)?)?;
+    let mut document = held.clone();
+    match another_raw_shares_the_sidecar(dng) {
+        // why: the other raw reads only the sidecar, so what it states is kept current instead
+        true => update_what_the_sidecar_states(&mut document, edit),
+        false => drop_what_the_dng_now_holds(&mut document, edit),
+    }
+    Ok((document != held).then_some(document))
+}
+
+fn drop_what_the_dng_now_holds(sidecar: &mut XmlElement, edit: &DngEdit) {
+    for part in edit.change.parts() {
+        remove_part(sidecar, part);
+    }
+    if edit.capture_dates.is_some() {
+        StoredCaptureDates::default().write_to(sidecar);
+    }
+}
+
+fn update_what_the_sidecar_states(sidecar: &mut XmlElement, edit: &DngEdit) {
+    let stated = edit.change.only(|part| states_part(sidecar, part));
+    let dates = edit
+        .capture_dates
+        .filter(|_| states_a_capture_date(sidecar));
+    merge_change(sidecar, &stated);
+    if let Some(dates) = dates {
+        dates.write_to(sidecar);
+    }
+}
+
+fn composed_blocks(existing: &DngBlocks, edit: &DngEdit) -> Result<NewBlocks> {
+    let held = existing.whole_xmp_document()?.unwrap_or_else(new_document);
+    let held_iim = existing.whole_iim_block()?;
+    let before = metadata_inside(existing);
+    let mut after = before.clone();
+    edit.change.apply_to(&mut after);
+    reject_a_new_unparseable_date(&after.fields, before.fields.date_created.as_deref())?;
+    let document = edited_document(held.clone(), edit);
+    let iim_block = match held_iim {
+        Some(block) if edit.change.changes_fields() && after.fields != before.fields => {
+            let is_blank = block.iter().all(|&byte| byte == 0);
+            let block = if is_blank { &[] } else { block };
+            Some(changed_iim_block(
+                &edit.change,
+                &read_metadata(&document),
+                block.to_vec(),
+            )?)
+        }
+        _ => None,
+    };
+    let orientation = after
+        .orientation
+        .filter(|_| edit.change.changes(MetadataPart::Orientation))
+        .map(|orientation| orientation as u16)
+        .filter(|&turned| existing.orientation.is_some_and(|held| held != turned));
+    Ok(NewBlocks {
+        xmp_packet: (document != held)
+            .then(|| packet_that_reads_back(&document))
+            .transpose()?,
+        iim_block,
+        orientation,
+    })
+}
+
+fn edited_document(mut document: XmlElement, edit: &DngEdit) -> XmlElement {
+    merge_change(&mut document, &edit.change);
+    // why: a stated 0 keeps a camera's own rating from showing again after it was cleared
+    if edit.change.changes(MetadataPart::Rating) && !has_property(&document, RATING_PROPERTY) {
+        let no_stars = Rating::default().stars().to_string();
+        replace_property(&mut document, RATING_PROPERTY, Some(vec![no_stars]));
+    }
+    if let Some(dates) = edit.capture_dates {
+        dates.write_to(&mut document);
+    }
+    document
+}
+
+fn packet_that_reads_back(document: &XmlElement) -> Result<Vec<u8>> {
+    let packet = serialize_packet(document);
+    let read_back = parse_xmp(&packet).map_err(|_| MetaError::DngWriteUnverified)?;
+    match read_metadata(&read_back) == read_metadata(document) {
+        true => Ok(packet.into_bytes()),
+        false => Err(MetaError::DngWriteUnverified),
+    }
+}
+
+#[cfg(test)]
+#[path = "dng_metadata_tests.rs"]
+mod tests;

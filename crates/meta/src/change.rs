@@ -131,6 +131,13 @@ impl MetadataChange {
         self
     }
 
+    pub(crate) fn only(&self, keep: impl Fn(MetadataPart) -> bool) -> Self {
+        Self {
+            parts: self.parts().filter(|&part| keep(part)).collect(),
+            values: self.values.clone(),
+        }
+    }
+
     pub fn without(mut self, part: MetadataPart) -> Self {
         self.parts.remove(&part);
         self

@@ -1,6 +1,7 @@
 use photorig_core::{ColorLabel, MetadataFields, Orientation, Rating};
 use serde::{Deserialize, Serialize};
 
+use crate::change::MetadataPart;
 use crate::contact::{self, contact_members, member_texts, serialize_unshown};
 use crate::crop::{Crop, crop_of, states_a_crop};
 use crate::fields::{self, FieldName, FieldValue};
@@ -384,6 +385,38 @@ pub(crate) fn overlay_sidecar(metadata: &mut PhotoMetadata, sidecar: &XmlElement
     if states_a_crop(sidecar) {
         metadata.crop = stated.crop;
     }
+}
+
+pub(crate) fn states_part(document: &XmlElement, part: MetadataPart) -> bool {
+    match spec_of(part) {
+        Some(spec) => has_property(document, spec),
+        None => {
+            part == MetadataPart::CreatorContactInfo
+                && contact::unshown_contact_members(document).is_some()
+        }
+    }
+}
+
+pub(crate) fn remove_part(document: &mut XmlElement, part: MetadataPart) {
+    match spec_of(part) {
+        Some(spec) => remove_property(document, spec),
+        // why: replacing with nothing rewrites the structure, even where there is nothing to drop
+        None if states_part(document, part) => contact::replace_unshown_members(document, None),
+        None => {}
+    }
+}
+
+// None for what is not one property: the contact members that are no field, and a crop.
+fn spec_of(part: MetadataPart) -> Option<PropertySpec> {
+    let spec = match part {
+        MetadataPart::Field(field) => property_of(field),
+        MetadataPart::Rating => RATING_PROPERTY,
+        MetadataPart::Label => LABEL_PROPERTY,
+        MetadataPart::Tagged => TAGGED_PROPERTY,
+        MetadataPart::Orientation => ORIENTATION_PROPERTY,
+        MetadataPart::CreatorContactInfo | MetadataPart::Crop => return None,
+    };
+    Some(spec)
 }
 
 pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {

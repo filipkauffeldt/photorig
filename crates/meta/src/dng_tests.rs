@@ -6,17 +6,18 @@ use photorig_core::Rating;
 
 use super::*;
 use crate::capture_time::xmp_capture_time;
+use crate::dng_rewrite::{NewBlocks, rewritten_dng};
 use crate::iim::encode_iim;
 use crate::photo::read_photo_metadata;
 use crate::xmp::PhotoMetadata;
 
-fn packet(properties: &str) -> String {
+pub(crate) fn packet(properties: &str) -> String {
     format!(
         r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">{properties}</rdf:Description></rdf:RDF></x:xmpmeta>"#
     )
 }
 
-fn iim_block() -> Vec<u8> {
+pub(crate) fn iim_block() -> Vec<u8> {
     encode_iim(&MetadataFields {
         headline: Some("From IIM".into()),
         city: Some("IIM city".into()),
@@ -24,14 +25,14 @@ fn iim_block() -> Vec<u8> {
     })
 }
 
-fn short(byte_order: Endian, value: u16) -> Vec<u8> {
+pub(crate) fn short(byte_order: Endian, value: u16) -> Vec<u8> {
     match byte_order {
         Endian::Little => value.to_le_bytes().to_vec(),
         Endian::Big => value.to_be_bytes().to_vec(),
     }
 }
 
-fn long(byte_order: Endian, value: u32) -> Vec<u8> {
+pub(crate) fn long(byte_order: Endian, value: u32) -> Vec<u8> {
     match byte_order {
         Endian::Little => value.to_le_bytes().to_vec(),
         Endian::Big => value.to_be_bytes().to_vec(),
@@ -39,7 +40,7 @@ fn long(byte_order: Endian, value: u32) -> Vec<u8> {
 }
 
 // A header and one IFD of (tag, type, value bytes); values past four bytes follow it.
-fn tiff_holding(byte_order: Endian, entries: &[(u16, u16, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn tiff_holding(byte_order: Endian, entries: &[(u16, u16, Vec<u8>)]) -> Vec<u8> {
     let values_start = 8 + 2 + entries.len() * 12 + 4;
     let mut file = match byte_order {
         Endian::Little => b"II".to_vec(),
@@ -72,7 +73,7 @@ fn tiff_holding(byte_order: Endian, entries: &[(u16, u16, Vec<u8>)]) -> Vec<u8> 
 }
 
 // A width, the packet as BYTE and the IIM block as LONG.
-fn dng(byte_order: Endian, xmp: &str, iim: &[u8]) -> Vec<u8> {
+pub(crate) fn dng(byte_order: Endian, xmp: &str, iim: &[u8]) -> Vec<u8> {
     let mut padded_iim = iim.to_vec();
     padded_iim.resize(iim.len().next_multiple_of(4), 0);
     tiff_holding(
@@ -85,7 +86,7 @@ fn dng(byte_order: Endian, xmp: &str, iim: &[u8]) -> Vec<u8> {
     )
 }
 
-fn dng_beside(file: &[u8], sidecar: Option<&str>) -> (tempfile::TempDir, PathBuf) {
+pub(crate) fn dng_beside(file: &[u8], sidecar: Option<&str>) -> (tempfile::TempDir, PathBuf) {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("L1000093.DNG");
     fs::write(&path, file).unwrap();
@@ -219,13 +220,25 @@ fn only_a_sidecar_crops_a_dng_whose_previews_adobe_rendered() {
     }
 }
 
+fn rewrite_ignoring_damage(file: &[u8]) {
+    let _ = rewritten_dng(file, |existing| {
+        existing.whole_xmp_document()?;
+        existing.whole_iim_block()?;
+        Ok(NewBlocks {
+            xmp_packet: Some(packet("").into_bytes()),
+            iim_block: Some(iim_block()),
+            orientation: Some(6),
+        })
+    });
+}
+
 fn read_ignoring_damage(file: &[u8]) {
     let blocks = blocks_of(&mut Cursor::new(file)).unwrap();
     let _ = blocks.xmp_document();
     let _ = blocks.iim_fields();
 }
 
-fn xorshift_below(state: &mut u64, limit: usize) -> usize {
+pub(crate) fn xorshift_below(state: &mut u64, limit: usize) -> usize {
     *state ^= *state << 13;
     *state ^= *state >> 7;
     *state ^= *state << 17;
@@ -239,6 +252,7 @@ fn never_panics_on_a_truncated_or_corrupted_dng() {
         let intact = dng(byte_order, &inside_packet(), &iim_block());
         for truncated_length in 0..intact.len() {
             read_ignoring_damage(&intact[..truncated_length]);
+            rewrite_ignoring_damage(&intact[..truncated_length]);
         }
         for _ in 0..2000 {
             let mut corrupted = intact.clone();
@@ -247,6 +261,7 @@ fn never_panics_on_a_truncated_or_corrupted_dng() {
                 corrupted[position] = xorshift_below(&mut random_state, 256) as u8;
             }
             read_ignoring_damage(&corrupted);
+            rewrite_ignoring_damage(&corrupted);
         }
     }
 }
@@ -258,7 +273,7 @@ fn reads_the_metadata_inside_a_converted_sample_dng() {
         .and_then(|entries| {
             entries.flatten().map(|entry| entry.path()).find(|path| {
                 path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("Adobe DNG"))
+                    .is_some_and(|name| name.to_string_lossy().starts_with("Adobe_Converter"))
             })
         });
     let Some(converted) = converted else {

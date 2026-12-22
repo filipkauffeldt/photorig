@@ -148,10 +148,27 @@ fn reusable_datasets(existing_block: &[u8]) -> Option<Vec<(u8, u8, Vec<u8>)>> {
         return None;
     }
     let datasets = parse_datasets(existing_block).ok()?;
-    let is_utf8 = datasets.iter().any(|(record, dataset, data)| {
+    is_utf8(&datasets).then_some(datasets)
+}
+
+// ASCII reads the same with or without the marker.
+fn is_utf8(datasets: &[(u8, u8, Vec<u8>)]) -> bool {
+    let is_marked = datasets.iter().any(|(record, dataset, data)| {
         (*record, *dataset) == UTF8_CODED_CHARACTER_SET && data == UTF8_MARKER
     });
-    is_utf8.then_some(datasets)
+    is_marked || datasets.iter().all(|(_, _, data)| data.is_ascii())
+}
+
+/// Whether a block holds nothing that rewriting it would lose or garble. A blank one holds
+/// nothing at all.
+pub(crate) fn can_be_rewritten_losslessly(block: &[u8]) -> bool {
+    block.iter().all(|&byte| byte == 0)
+        || parse_datasets(block).is_ok_and(|datasets| {
+            is_utf8(&datasets)
+                && datasets
+                    .iter()
+                    .all(|(_, _, data)| std::str::from_utf8(data).is_ok())
+        })
 }
 
 fn header_datasets() -> Vec<(u8, u8, Vec<u8>)> {

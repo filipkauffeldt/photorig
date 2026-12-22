@@ -1,40 +1,76 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::Path;
 
 use photorig_core::MetadataFields;
 
 use crate::capture_time::{Endian, read_u16, read_u32};
-use crate::iim::decode_iim;
+use crate::error::{MetaError, Result};
+use crate::iim::{can_be_rewritten_losslessly, decode_iim};
 use crate::paths::is_dng_path;
-use crate::xml::XmlElement;
+use crate::xml::{XmlElement, parse_document_keeping_everything};
 use crate::xmp::parse_xmp;
 
-// TIFF 6.0 §2: byte order, 42 and the first IFD's offset; an IFD is a count and 12-byte entries of
-// tag, type, value count and a value or, past four bytes, its offset.
-const HEADER_BYTES: u64 = 8;
-const TIFF_MAGIC: u16 = 42;
+// TIFF 6.0 §2: byte order, 42 and the first IFD's offset; an IFD is a count, 12-byte entries of
+// tag, type, value count and a value or, past four bytes, its offset, and the next IFD's offset.
+pub(crate) const HEADER_BYTES: u64 = 8;
+pub(crate) const TIFF_MAGIC: u16 = 42;
+// BigTIFF, whose offsets are eight bytes long
+const BIG_TIFF_MAGIC: u16 = 43;
 const MAGIC_POSITION: usize = 2;
-const FIRST_IFD_OFFSET_POSITION: usize = 4;
-const ENTRY_COUNT_BYTES: u64 = 2;
-const ENTRY_BYTES: usize = 12;
-const ENTRY_TYPE_POSITION: usize = 2;
-const ENTRY_VALUE_COUNT_POSITION: usize = 4;
-const ENTRY_VALUE_POSITION: usize = 8;
-const INLINE_VALUE_BYTES: u64 = 4;
+pub(crate) const FIRST_IFD_OFFSET_POSITION: usize = 4;
+pub(crate) const ENTRY_COUNT_BYTES: u64 = 2;
+pub(crate) const ENTRY_BYTES: usize = 12;
+pub(crate) const NEXT_IFD_OFFSET_BYTES: u64 = 4;
+pub(crate) const ENTRY_TYPE_POSITION: usize = 2;
+pub(crate) const ENTRY_VALUE_COUNT_POSITION: usize = 4;
+pub(crate) const ENTRY_VALUE_POSITION: usize = 8;
+pub(crate) const INLINE_VALUE_BYTES: u64 = 4;
+pub(crate) const BYTE_TYPE: u16 = 1;
+pub(crate) const SHORT_TYPE: u16 = 3;
 // Adobe DNG Specification, "XMP Metadata" and "IPTC Metadata": both are tags of the first IFD.
-const XMP_TAG: u16 = 0x02BC;
-const IPTC_TAG: u16 = 0x83BB;
+pub(crate) const XMP_TAG: u16 = 0x02BC;
+pub(crate) const IPTC_TAG: u16 = 0x83BB;
+// TIFF 6.0, "Orientation": values 1 to 8.
+pub(crate) const ORIENTATION_TAG: u16 = 0x0112;
+const ORIENTATIONS: std::ops::RangeInclusive<u16> = 1..=8;
 // Adobe DNG Specification, "PreviewApplicationName": who rendered the previews.
 const PREVIEW_APPLICATION_NAME_TAG: u16 = 0xC716;
 const ADOBE_APPLICATION_PREFIX: &[u8] = b"Adobe";
 // Camera Raw packets with masks run to a few megabytes; this bounds what one file makes us hold.
-const LARGEST_BLOCK_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const LARGEST_BLOCK_BYTES: u64 = 16 * 1024 * 1024;
 
-#[derive(Debug, Default)]
+pub(crate) type Entry = [u8; ENTRY_BYTES];
+
+#[derive(Debug, Clone)]
+pub(crate) struct FirstDirectory {
+    pub(crate) byte_order: Endian,
+    pub(crate) offset: u64,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) next_offset: [u8; NEXT_IFD_OFFSET_BYTES as usize],
+}
+
+impl FirstDirectory {
+    pub(crate) fn entry(&self, tag: u16) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .find(|entry| tag_of(self.byte_order, entry) == Some(tag))
+    }
+
+    pub(crate) fn bytes(&self) -> Range<u64> {
+        let length = ENTRY_COUNT_BYTES
+            + self.entries.len() as u64 * ENTRY_BYTES as u64
+            + NEXT_IFD_OFFSET_BYTES;
+        self.offset..self.offset + length
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct DngBlocks {
-    xmp_packet: Option<Vec<u8>>,
-    iim_block: Option<Vec<u8>>,
+    pub(crate) xmp_packet: Option<Vec<u8>>,
+    pub(crate) iim_block: Option<Vec<u8>>,
+    pub(crate) orientation: Option<u16>,
     preview_application: Option<Vec<u8>>,
 }
 
@@ -54,6 +90,34 @@ impl DngBlocks {
     pub(crate) fn iim_fields(&self) -> Option<MetadataFields> {
         decode_iim(self.iim_block.as_deref()?).ok()
     }
+
+    /// The packet as a rewrite needs it: an error rather than anything a rewrite would lose.
+    pub(crate) fn whole_xmp_document(&self) -> Result<Option<XmlElement>> {
+        let unreadable = || MetaError::DngBlockUnreadable { block: "XMP" };
+        let Some(packet) = self.xmp_packet.as_deref() else {
+            return Ok(None);
+        };
+        let padding = packet.iter().rev().take_while(|&&byte| byte == 0).count();
+        let text = std::str::from_utf8(&packet[..packet.len() - padding])
+            .ok()
+            .filter(|text| !text.contains('\0'))
+            .ok_or_else(unreadable)?;
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        parse_document_keeping_everything(text)
+            .map(Some)
+            .map_err(|_| unreadable())
+    }
+
+    pub(crate) fn whole_iim_block(&self) -> Result<Option<&[u8]>> {
+        match self.iim_block.as_deref() {
+            Some(block) if !can_be_rewritten_losslessly(block) => {
+                Err(MetaError::DngBlockUnreadable { block: "IPTC" })
+            }
+            block => Ok(block),
+        }
+    }
 }
 
 pub(crate) fn read_dng_blocks(path: &Path) -> io::Result<DngBlocks> {
@@ -67,65 +131,116 @@ pub(crate) fn read_dng_blocks(path: &Path) -> io::Result<DngBlocks> {
     }
 }
 
-fn blocks_of(dng: &mut (impl Read + Seek)) -> io::Result<DngBlocks> {
-    let Some((byte_order, first_ifd_offset)) = read_header(dng)? else {
+pub(crate) fn blocks_of(dng: &mut (impl Read + Seek)) -> io::Result<DngBlocks> {
+    let Some(header) = read_header(dng)? else {
         return Ok(DngBlocks::default());
     };
-    let entries = read_entries(dng, byte_order, first_ifd_offset)?;
-    Ok(DngBlocks {
-        xmp_packet: read_value_of_tag(dng, byte_order, &entries, XMP_TAG)?,
-        iim_block: read_value_of_tag(dng, byte_order, &entries, IPTC_TAG)?,
-        preview_application: read_value_of_tag(
-            dng,
-            byte_order,
-            &entries,
-            PREVIEW_APPLICATION_NAME_TAG,
-        )?,
-    })
+    if header.magic != TIFF_MAGIC {
+        return Ok(DngBlocks::default());
+    }
+    match read_directory(dng, header.byte_order, header.first_ifd_offset)? {
+        Some(directory) => blocks_in(dng, &directory),
+        None => Ok(DngBlocks::default()),
+    }
 }
 
-fn read_header(dng: &mut (impl Read + Seek)) -> io::Result<Option<(Endian, u64)>> {
+pub(crate) struct Header {
+    pub(crate) byte_order: Endian,
+    magic: u16,
+    pub(crate) first_ifd_offset: u64,
+}
+
+pub(crate) fn read_header(dng: &mut (impl Read + Seek)) -> io::Result<Option<Header>> {
     let Some(header) = read_exactly_at(dng, 0, HEADER_BYTES)? else {
         return Ok(None);
     };
     let Some(byte_order) = Endian::of(&header) else {
         return Ok(None);
     };
-    let is_tiff = read_u16(&header, byte_order, MAGIC_POSITION) == Some(TIFF_MAGIC);
+    let magic = read_u16(&header, byte_order, MAGIC_POSITION);
     let first_ifd_offset = read_u32(&header, byte_order, FIRST_IFD_OFFSET_POSITION);
-    Ok(first_ifd_offset
-        .filter(|_| is_tiff)
-        .map(|offset| (byte_order, u64::from(offset))))
+    Ok(magic.zip(first_ifd_offset).map(|(magic, offset)| Header {
+        byte_order,
+        magic,
+        first_ifd_offset: u64::from(offset),
+    }))
 }
 
-fn read_entries(
+/// The first directory of a TIFF we can write to, naming why when we cannot.
+pub(crate) fn writable_first_directory(dng: &mut (impl Read + Seek)) -> Result<FirstDirectory> {
+    let header = read_header(dng)?.ok_or(MetaError::DngDirectoryDamaged)?;
+    match header.magic {
+        TIFF_MAGIC => read_directory(dng, header.byte_order, header.first_ifd_offset)?
+            .filter(|directory| !directory.entries.is_empty())
+            .ok_or(MetaError::DngDirectoryDamaged),
+        BIG_TIFF_MAGIC => Err(MetaError::DngIsBigTiff),
+        _ => Err(MetaError::DngDirectoryDamaged),
+    }
+}
+
+pub(crate) fn read_directory(
     dng: &mut (impl Read + Seek),
     byte_order: Endian,
-    ifd_offset: u64,
-) -> io::Result<Vec<u8>> {
-    let Some(count_bytes) = read_exactly_at(dng, ifd_offset, ENTRY_COUNT_BYTES)? else {
-        return Ok(Vec::new());
+    offset: u64,
+) -> io::Result<Option<FirstDirectory>> {
+    if offset < HEADER_BYTES {
+        return Ok(None);
+    }
+    let Some(count_bytes) = read_exactly_at(dng, offset, ENTRY_COUNT_BYTES)? else {
+        return Ok(None);
     };
     let count = read_u16(&count_bytes, byte_order, 0).unwrap_or_default();
     let table_bytes = u64::from(count) * ENTRY_BYTES as u64;
-    let table = read_exactly_at(dng, ifd_offset + ENTRY_COUNT_BYTES, table_bytes)?;
-    Ok(table.unwrap_or_default())
+    let Some(table) = read_exactly_at(
+        dng,
+        offset + ENTRY_COUNT_BYTES,
+        table_bytes + NEXT_IFD_OFFSET_BYTES,
+    )?
+    else {
+        return Ok(None);
+    };
+    let (entries, rest) = table.as_chunks::<ENTRY_BYTES>();
+    Ok(rest.try_into().ok().map(|next_offset| FirstDirectory {
+        byte_order,
+        offset,
+        entries: entries.to_vec(),
+        next_offset,
+    }))
+}
+
+pub(crate) fn blocks_in(
+    dng: &mut (impl Read + Seek),
+    directory: &FirstDirectory,
+) -> io::Result<DngBlocks> {
+    Ok(DngBlocks {
+        xmp_packet: read_value_of_tag(dng, directory, XMP_TAG)?,
+        iim_block: read_value_of_tag(dng, directory, IPTC_TAG)?,
+        preview_application: read_value_of_tag(dng, directory, PREVIEW_APPLICATION_NAME_TAG)?,
+        orientation: directory
+            .entry(ORIENTATION_TAG)
+            .and_then(|entry| inline_orientation(directory.byte_order, entry)),
+    })
+}
+
+fn inline_orientation(byte_order: Endian, entry: &Entry) -> Option<u16> {
+    let is_one_short = read_u16(entry, byte_order, ENTRY_TYPE_POSITION) == Some(SHORT_TYPE)
+        && read_u32(entry, byte_order, ENTRY_VALUE_COUNT_POSITION) == Some(1);
+    read_u16(entry, byte_order, ENTRY_VALUE_POSITION)
+        .filter(|value| is_one_short && ORIENTATIONS.contains(value))
 }
 
 fn read_value_of_tag(
     dng: &mut (impl Read + Seek),
-    byte_order: Endian,
-    entries: &[u8],
+    directory: &FirstDirectory,
     tag: u16,
 ) -> io::Result<Option<Vec<u8>>> {
-    let (entries, _) = entries.as_chunks::<ENTRY_BYTES>();
-    let Some(entry) = entries
-        .iter()
-        .find(|entry| read_u16(*entry, byte_order, 0) == Some(tag))
-    else {
+    let byte_order = directory.byte_order;
+    let Some(entry) = directory.entry(tag) else {
         return Ok(None);
     };
-    let Some(length) = value_length(byte_order, entry) else {
+    let Some(length) =
+        value_length(byte_order, entry).filter(|&length| length <= LARGEST_BLOCK_BYTES)
+    else {
         return Ok(None);
     };
     if length <= INLINE_VALUE_BYTES {
@@ -138,20 +253,36 @@ fn read_value_of_tag(
     }
 }
 
-fn value_length(byte_order: Endian, entry: &[u8]) -> Option<u64> {
-    // TIFF 6.0 §2 types BYTE, ASCII, SHORT, LONG and UNDEFINED; writers store IPTC as LONG too.
-    let type_bytes = match read_u16(entry, byte_order, ENTRY_TYPE_POSITION)? {
-        1 | 2 | 7 => 1,
-        3 => 2,
-        4 => 4,
-        _ => return None,
-    };
+pub(crate) fn tag_of(byte_order: Endian, entry: &Entry) -> Option<u16> {
+    read_u16(entry, byte_order, 0)
+}
+
+/// Where an entry keeps a value too long to sit in the entry itself.
+pub(crate) fn value_range(byte_order: Endian, entry: &Entry) -> Option<Range<u64>> {
+    let length = value_length(byte_order, entry).filter(|&length| length > INLINE_VALUE_BYTES)?;
+    let offset = u64::from(read_u32(entry, byte_order, ENTRY_VALUE_POSITION)?);
+    Some(offset..offset.checked_add(length)?)
+}
+
+// TIFF 6.0 §2: the bytes one value of each type takes.
+pub(crate) fn type_bytes(type_code: u16) -> Option<u64> {
+    match type_code {
+        1 | 2 | 6 | 7 => Some(1),
+        3 | 8 => Some(2),
+        4 | 9 | 11 | 13 => Some(4),
+        5 | 10 | 12 => Some(8),
+        _ => None,
+    }
+}
+
+fn value_length(byte_order: Endian, entry: &Entry) -> Option<u64> {
+    let bytes_each = type_bytes(read_u16(entry, byte_order, ENTRY_TYPE_POSITION)?)?;
     let count = read_u32(entry, byte_order, ENTRY_VALUE_COUNT_POSITION)?;
-    Some(u64::from(count) * type_bytes).filter(|&length| length <= LARGEST_BLOCK_BYTES)
+    u64::from(count).checked_mul(bytes_each)
 }
 
 // Allocates only for bytes the file has, so a damaged length costs nothing.
-fn read_exactly_at(
+pub(crate) fn read_exactly_at(
     dng: &mut (impl Read + Seek),
     offset: u64,
     length: u64,
@@ -164,4 +295,4 @@ fn read_exactly_at(
 
 #[cfg(test)]
 #[path = "dng_tests.rs"]
-mod tests;
+pub(crate) mod tests;

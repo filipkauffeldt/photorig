@@ -7,13 +7,15 @@ use photorig_core::Rating;
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
 use crate::dng::read_dng_blocks;
+use crate::dng_metadata::{dng_capture_dates, write_dng_capture_dates};
 use crate::error::Result;
 use crate::jpeg::{
     self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
     SOS_MARKER,
 };
 use crate::paths::{
-    MetadataTarget, existing_sidecar_of, is_jpeg_path, metadata_target, sidecar_path_for,
+    MetadataTarget, existing_sidecar_of, is_dng_path, is_jpeg_path, metadata_target,
+    sidecar_path_for,
 };
 use crate::photo::{read_photo_metadata, write_metadata_change};
 use crate::xml::XmlElement;
@@ -40,7 +42,7 @@ impl StoredCaptureDates {
         }
     }
 
-    fn read_from(document: &XmlElement) -> Self {
+    pub(crate) fn read_from(document: &XmlElement) -> Self {
         Self {
             exif_date_time_original: simple_date_text(document, EXIF_NAMESPACE, "DateTimeOriginal"),
             xmp_create_date: simple_date_text(document, XMP_NAMESPACE, "CreateDate"),
@@ -48,7 +50,7 @@ impl StoredCaptureDates {
         }
     }
 
-    fn write_to(&self, document: &mut XmlElement) {
+    pub(crate) fn write_to(&self, document: &mut XmlElement) {
         write_date(
             document,
             (EXIF_NAMESPACE, "exif", "DateTimeOriginal"),
@@ -81,7 +83,8 @@ impl CaptureTimeShift {
     /// Rates a sidecar this shift created, so that undoing the shift still removes it and
     /// redoing the shift rates it again.
     pub fn rate_the_new_sidecar(&mut self, path: &Path, rating: Rating) -> Result<()> {
-        if self.sidecar_before.is_none() {
+        // A DNG is given no sidecar, and what a camera rated it is inside it already.
+        if self.sidecar_before.is_none() && !is_dng_path(path) {
             write_metadata_change(path, &MetadataChange::of_rating(rating))?;
             self.sidecar_after = read_sidecar_text(path);
             self.new_sidecar_rating = Some(rating);
@@ -147,6 +150,10 @@ pub fn shift_capture_time(
 }
 
 pub fn undo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
+    if is_dng_path(path) {
+        write_capture_time(path, shift.before, &shift.previous_dates)?;
+        return put_back_the_sidecar_dates(path, shift.sidecar_before.as_deref());
+    }
     if sidecar_is_as_the_shift_left_it(path, shift) {
         return restore_sidecar_as_it_was(path, shift);
     }
@@ -169,9 +176,10 @@ pub fn redo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<
 }
 
 fn read_previous_dates(path: &Path) -> Result<StoredCaptureDates> {
-    match is_jpeg_path(path) {
-        true => read_embedded_dates(path),
-        false => read_sidecar_dates(&sidecar_of(path)),
+    match (is_jpeg_path(path), is_dng_path(path)) {
+        (true, _) => read_embedded_dates(path),
+        (_, true) => dng_capture_dates(path),
+        _ => read_sidecar_dates(&sidecar_of(path)),
     }
 }
 
@@ -218,9 +226,10 @@ fn write_capture_time(
     clock_time: NaiveDateTime,
     dates: &StoredCaptureDates,
 ) -> Result<()> {
-    match is_jpeg_path(path) {
-        true => write_dates_in_jpeg(path, clock_time, dates),
-        false => write_dates_in_sidecar(path, dates),
+    match (is_jpeg_path(path), is_dng_path(path)) {
+        (true, _) => write_dates_in_jpeg(path, clock_time, dates),
+        (_, true) => write_dates_in_dng(path, dates),
+        _ => write_dates_in_sidecar(path, dates),
     }
 }
 
@@ -239,6 +248,28 @@ fn write_dates_in_sidecar(path: &Path, dates: &StoredCaptureDates) -> Result<()>
     };
     dates.write_to(&mut document);
     replace_file_with_bytes(&sidecar, serialize_packet(&document).as_bytes())
+}
+
+fn write_dates_in_dng(path: &Path, dates: &StoredCaptureDates) -> Result<()> {
+    let modified = fs::metadata(path)?.modified()?;
+    write_dng_capture_dates(path, &sidecar_of(path), dates)?;
+    restore_modified_time(path, modified);
+    Ok(())
+}
+
+// The shift took these from a sidecar beside the DNG, which would otherwise stay without them.
+fn put_back_the_sidecar_dates(path: &Path, sidecar_before: Option<&str>) -> Result<()> {
+    let sidecar = sidecar_of(path);
+    let Some(sidecar_before) = sidecar_before.filter(|_| sidecar.exists()) else {
+        return Ok(());
+    };
+    let held = parse_xmp(&fs::read_to_string(&sidecar)?)?;
+    let mut document = held.clone();
+    StoredCaptureDates::read_from(&parse_xmp(sidecar_before)?).write_to(&mut document);
+    if document != held {
+        replace_file_with_bytes(&sidecar, serialize_packet(&document).as_bytes())?;
+    }
+    Ok(())
 }
 
 fn remove_the_sidecar_if_blank(path: &Path) -> Result<()> {
@@ -306,7 +337,7 @@ const CAPTURE_DATE_PROPERTIES: [(&str, &str); 3] = [
     (XMP_NAMESPACE, "CreateDate"),
 ];
 
-fn states_a_capture_date(document: &XmlElement) -> bool {
+pub(crate) fn states_a_capture_date(document: &XmlElement) -> bool {
     CAPTURE_DATE_PROPERTIES
         .iter()
         .any(|&(namespace, local)| has_property(document, simple(namespace, "", local)))
@@ -342,6 +373,24 @@ impl Endian {
             b"II" => Some(Self::Little),
             b"MM" => Some(Self::Big),
             _ => None,
+        }
+    }
+
+    pub(crate) fn u16_from(self, bytes: [u8; 2]) -> u16 {
+        self.u16(&bytes)
+    }
+
+    pub(crate) fn u16_bytes(self, value: u16) -> [u8; 2] {
+        match self {
+            Self::Little => value.to_le_bytes(),
+            Self::Big => value.to_be_bytes(),
+        }
+    }
+
+    pub(crate) fn u32_bytes(self, value: u32) -> [u8; 4] {
+        match self {
+            Self::Little => value.to_le_bytes(),
+            Self::Big => value.to_be_bytes(),
         }
     }
 

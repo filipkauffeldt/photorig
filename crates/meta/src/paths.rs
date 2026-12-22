@@ -29,6 +29,15 @@ pub(crate) fn is_dng_path(path: &Path) -> bool {
     extension_of(path) == "dng"
 }
 
+// A raw converted to DNG beside its original shares that original's sidecar.
+pub(crate) fn another_raw_shares_the_sidecar(dng: &Path) -> bool {
+    RAW_EXTENSIONS
+        .iter()
+        .filter(|&&extension| extension != "dng")
+        .flat_map(|extension| [extension.to_string(), extension.to_uppercase()])
+        .any(|extension| dng.with_extension(extension).is_file())
+}
+
 pub fn is_xmp_path(path: &Path) -> bool {
     extension_of(path) == "xmp"
 }
