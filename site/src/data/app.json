@@ -45,6 +45,10 @@
       "action": "ZoomToggle"
     },
     {
+      "chord": "f",
+      "action": "ToggleFocusPeaking"
+    },
+    {
       "chord": "mod+=",
       "action": "ZoomIn"
     },

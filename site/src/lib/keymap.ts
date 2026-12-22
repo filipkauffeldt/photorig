@@ -15,7 +15,7 @@ const groupedActions: Record<string, string[]> = {
   View: [
     "GridView", "SingleView", "CompareView", "OpenLoupe", "CloseLoupe",
     "ZoomToggle", "ZoomIn", "ZoomOut", "TogglePanels", "ToggleLeftSidebar",
-    "ToggleMetadataSidebar", "ToggleFullScreen", "ShowShortcuts",
+    "ToggleMetadataSidebar", "ToggleFullScreen", "ToggleFocusPeaking", "ShowShortcuts",
   ],
   Culling: [
     "ToggleTag", "Rate0", "Rate1", "Rate2", "Rate3", "Rate4", "Rate5", "ToggleReject",
