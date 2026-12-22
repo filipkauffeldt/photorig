@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
@@ -151,7 +152,8 @@ pub fn watch_folder(
         .spawn(move || {
             loop {
                 let started = Instant::now();
-                for event in folder.poll(started) {
+                let polled = catch_unwind(AssertUnwindSafe(|| folder.poll(started)));
+                for event in polled.unwrap_or_default() {
                     on_event(event);
                 }
                 let pause = pace
@@ -229,6 +231,18 @@ impl Sighting {
     }
 }
 
+fn look_into(
+    file: &SourceFile,
+    examine: &mut impl FnMut(&SourceFile) -> io::Result<bool>,
+) -> FileState {
+    match catch_unwind(AssertUnwindSafe(|| examine(file))) {
+        Ok(Ok(true)) => FileState::Whole,
+        // A file that panics the look would do so again, so it waits for a change like a short one.
+        Ok(Ok(false)) | Err(_) => FileState::CutShort,
+        Ok(Err(_)) => FileState::Unopenable,
+    }
+}
+
 #[derive(Default)]
 struct WatchedFiles(HashMap<PathBuf, Sighting>);
 
@@ -263,11 +277,7 @@ impl WatchedFiles {
                     state: FileState::Settling,
                 });
             if sighting.is_due_for_a_look(now, pace) {
-                sighting.state = match examine(file) {
-                    Ok(true) => FileState::Whole,
-                    Ok(false) => FileState::CutShort,
-                    Err(_) => FileState::Unopenable,
-                };
+                sighting.state = look_into(file, &mut examine);
             }
             self.0.insert(file.relative_path.clone(), sighting);
         }
@@ -347,6 +357,7 @@ mod tests {
         Whole,
         Short,
         Locked,
+        Crashing,
     }
 
     // One poll: seconds since the first, each file with its size and what looking into it finds,
@@ -384,6 +395,7 @@ mod tests {
                 |file| match files.iter().find(|(name, ..)| file.path == Path::new(name)) {
                     Some((_, _, Looks::Whole)) => Ok(true),
                     Some((_, _, Looks::Short)) => Ok(false),
+                    Some((_, _, Looks::Crashing)) => panic!("looking into the file fails"),
                     _ => Err(io::ErrorKind::PermissionDenied.into()),
                 },
             );
@@ -482,6 +494,30 @@ mod tests {
                     &[("a.NEF", 1, Whole), ("a.JPG", 2, Whole)],
                     &["a.JPG", "a.NEF"],
                     &[],
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_file_that_panics_on_being_looked_into_holds_back_no_other() {
+        use Looks::{Crashing, Whole};
+
+        follow(
+            "one of two files",
+            &[
+                (0, &[("a.NEF", 1, Crashing), ("b.NEF", 1, Whole)], &[], &[]),
+                (
+                    3,
+                    &[("a.NEF", 1, Crashing), ("b.NEF", 1, Whole)],
+                    &["b.NEF"],
+                    &[],
+                ),
+                (
+                    60,
+                    &[("a.NEF", 1, Crashing), ("b.NEF", 1, Whole)],
+                    &[],
+                    &["a.NEF"],
                 ),
             ],
         );
