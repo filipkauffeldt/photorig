@@ -596,6 +596,56 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_caption_in_a_sidecar_keeps_the_other_languages_and_undo_restores_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw_path = directory.path().join("sample.NEF");
+        fs::write(&raw_path, b"a raw file").unwrap();
+        let sidecar = directory.path().join("sample.xmp");
+        let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:description><rdf:Alt><rdf:li xml:lang=\"sv-SE\">Gammal bildtext</rdf:li><rdf:li xml:lang=\"x-default\">Old caption</rdf:li><rdf:li xml:lang=\"de-DE\">Alte Bildunterschrift</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>";
+        fs::write(&sidecar, packet).unwrap();
+        let before = read_photo_metadata(&raw_path).unwrap();
+        assert_eq!(before.fields.description.as_deref(), Some("Old caption"));
+        let mut after = before.clone();
+        after.fields.description = Some("New caption".to_owned());
+        let change = MetadataChange::between(&before, &after);
+
+        write_metadata_change(&raw_path, &change).unwrap();
+
+        let written = fs::read_to_string(&sidecar).unwrap();
+        assert!(written.contains("<rdf:li xml:lang=\"sv-SE\">Gammal bildtext</rdf:li>"));
+        assert!(written.contains("<rdf:li xml:lang=\"x-default\">New caption</rdf:li>"));
+        assert!(written.contains("<rdf:li xml:lang=\"de-DE\">Alte Bildunterschrift</rdf:li>"));
+        assert_eq!(
+            read_photo_metadata(&raw_path)
+                .unwrap()
+                .fields
+                .description
+                .as_deref(),
+            Some("New caption")
+        );
+
+        let undo = MetadataChange::between(&after, &before);
+        write_metadata_change(&raw_path, &undo).unwrap();
+
+        let undone = fs::read_to_string(&sidecar).unwrap();
+        assert_eq!(
+            undone,
+            written.replace(
+                "<rdf:li xml:lang=\"x-default\">New caption</rdf:li>",
+                "<rdf:li xml:lang=\"x-default\">Old caption</rdf:li>",
+            )
+        );
+        assert_eq!(
+            read_photo_metadata(&raw_path)
+                .unwrap()
+                .fields
+                .description
+                .as_deref(),
+            Some("Old caption")
+        );
+    }
+
+    #[test]
     fn editing_one_field_of_a_jpeg_keeps_an_unparseable_existing_date_out_of_iim() {
         for existing_date in ["2026-10-27T12:\u{20ac}", "2026", "2026-10"] {
             let directory = tempfile::tempdir().unwrap();
