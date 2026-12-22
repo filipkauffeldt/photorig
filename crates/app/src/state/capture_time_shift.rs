@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::ops::ControlFlow;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use chrono::NaiveDateTime;
@@ -70,6 +71,8 @@ enum Direction {
 enum ShiftError {
     #[error("could not shift {}", path.display())]
     File { path: PathBuf, source: MetaError },
+    #[error("the work stopped unexpectedly")]
+    StoppedUnexpectedly,
 }
 
 struct ShiftRequest {
@@ -114,6 +117,11 @@ impl CaptureTimeShifts {
     #[cfg(test)]
     pub(crate) fn release_the_worker(&self) {
         self.gate.release();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_the_worker_into_a_panic(&self) {
+        self.gate.release_into_a_panic();
     }
 }
 
@@ -262,6 +270,10 @@ impl State {
     }
 
     fn note_shift_failure(&mut self, failure: ShiftError) {
+        // Files may have been written that were never reported.
+        if matches!(failure, ShiftError::StoppedUnexpectedly) {
+            self.holds.postpone_the_refresh();
+        }
         if let Some(run) = &mut self.capture_time_shifts.run {
             run.failures.push(failure);
         }
@@ -452,12 +464,18 @@ fn run_shift(
         saves_flushed,
     } = request;
     saves_flushed.wait();
-    let stopped_early = shift_each_photo(
-        &targets,
-        offset,
-        |position, record| announce_photo_unless_cancelled(&job, gate, position, record),
-        |event| events.send(event),
-    );
+    let shifting = catch_unwind(AssertUnwindSafe(|| {
+        shift_each_photo(
+            &targets,
+            offset,
+            |position, record| announce_photo_unless_cancelled(&job, gate, position, record),
+            |event| events.send(event),
+        )
+    }));
+    let stopped_early = shifting.unwrap_or_else(|_| {
+        events.send(ShiftEvent::Failed(ShiftError::StoppedUnexpectedly));
+        false
+    });
     events.send(ShiftEvent::Finished { stopped_early, job });
 }
 

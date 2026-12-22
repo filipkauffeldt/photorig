@@ -279,6 +279,57 @@ fn a_rating_given_while_photos_are_trashed_leaves_no_sidecar_behind() {
 }
 
 #[test]
+fn a_rename_that_panics_saves_the_held_edits_and_lets_the_next_operation_start() {
+    let folder = raw_folder(&["a.NEF"]);
+    let mut app = open_at_its_first_photo(&folder);
+    hold_the_file_operation(&mut app);
+    app.runtime
+        .update(|state, transaction| rename_selection(state, transaction, "final"));
+    app.runtime.update(rate_three);
+    let added = exif_tiff("NIKON Z 6", CAPTURED_LATER, 1);
+    std::fs::write(folder.path().join("b.NEF"), added).unwrap();
+
+    app.runtime
+        .update(|state, _| state.file_operations.release_workers_into_a_panic());
+    wait_for_the_jobs(&mut app);
+
+    assert_eq!(
+        rating_of_file(&folder.path().join("a.NEF")),
+        Rating::new(3).unwrap()
+    );
+    app.wait_until("the refresh", |state| {
+        !state.is_refreshing_folder() && state.photos.photo_count() == 2
+    });
+    app.runtime
+        .update(|state, transaction| rename_selection(state, transaction, "final"));
+    wait_for_the_jobs(&mut app);
+    assert!(folder.path().join("final.NEF").exists());
+}
+
+#[test]
+fn a_time_shift_that_panics_saves_the_held_edits_and_lets_the_next_operation_start() {
+    let folder = raw_folder(&["a.NEF"]);
+    let mut app = open_at_its_first_photo(&folder);
+    app.runtime
+        .update(|state, _| state.capture_time_shifts.hold_the_worker());
+    app.runtime.update(shift_by_an_hour);
+    app.runtime.update(rate_three);
+
+    app.runtime
+        .update(|state, _| state.capture_time_shifts.release_the_worker_into_a_panic());
+    wait_for_the_jobs(&mut app);
+
+    assert_eq!(
+        rating_of_file(&folder.path().join("a.NEF")),
+        Rating::new(3).unwrap()
+    );
+    app.runtime
+        .update(|state, transaction| rename_selection(state, transaction, "final"));
+    wait_for_the_jobs(&mut app);
+    assert!(folder.path().join("final.NEF").exists());
+}
+
+#[test]
 fn only_one_operation_at_a_time_works_on_the_photos() {
     let folder = raw_folder(&["a.NEF"]);
     let mut app = open_at_its_first_photo(&folder);

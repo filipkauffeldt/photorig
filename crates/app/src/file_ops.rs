@@ -2,6 +2,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::ops::ControlFlow;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
@@ -44,6 +45,8 @@ pub(crate) enum FileOpError {
     },
     #[error("{0}")]
     MetadataNotSaved(String),
+    #[error("the work stopped unexpectedly")]
+    StoppedUnexpectedly,
     #[error("{path}: {reason}")]
     RejectedName { path: PathBuf, reason: &'static str },
 }
@@ -208,6 +211,10 @@ impl BatchOutcome {
             .collect()
     }
 
+    pub(crate) fn stopped_unexpectedly(&self) -> bool {
+        (self.failures.iter()).any(|failure| matches!(failure, FileOpError::StoppedUnexpectedly))
+    }
+
     // Always from where a file was when the operation started to where it is now.
     pub(crate) fn stranded(&self) -> Vec<MovedFile> {
         (self.failures.iter())
@@ -277,15 +284,21 @@ fn place_each_photo<Item>(
     mut place_photo: impl FnMut(&Item) -> Result<PlacedPhoto, FileOpError>,
 ) -> BatchOutcome {
     let mut outcome = BatchOutcome::default();
-    for (position, item) in items.iter().enumerate() {
-        if before_each_photo(position, photo_of(item)).is_break() {
-            outcome.cancelled = true;
-            break;
+    // The outcome stays outside, so the photos placed before a panic are still reported.
+    let placing = catch_unwind(AssertUnwindSafe(|| {
+        for (position, item) in items.iter().enumerate() {
+            if before_each_photo(position, photo_of(item)).is_break() {
+                outcome.cancelled = true;
+                break;
+            }
+            match place_photo(item) {
+                Ok(placed) => outcome.placed.push(placed),
+                Err(failure) => outcome.failures.push(failure),
+            }
         }
-        match place_photo(item) {
-            Ok(placed) => outcome.placed.push(placed),
-            Err(failure) => outcome.failures.push(failure),
-        }
+    }));
+    if placing.is_err() {
+        outcome.failures.push(FileOpError::StoppedUnexpectedly);
     }
     outcome
 }
@@ -754,6 +767,20 @@ mod tests {
             &unlisted.join("a.NEF"),
             &unlisted.join("A.NEF")
         ));
+    }
+
+    #[test]
+    fn a_batch_that_panics_still_reports_the_photos_placed_before() {
+        let (_folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
+        let destination = tempfile::tempdir().unwrap();
+
+        let outcome = move_photos(&records, destination.path(), |position, _| {
+            assert_eq!(position, 0, "the second photo is made to panic");
+            ControlFlow::Continue(())
+        });
+
+        assert_eq!(outcome.placed.len(), 1);
+        assert!(outcome.stopped_unexpectedly());
     }
 
     #[test]

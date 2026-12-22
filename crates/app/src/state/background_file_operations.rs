@@ -38,6 +38,17 @@ pub(crate) enum FileOperationReport {
     },
 }
 
+impl FileOperationReport {
+    fn outcome(&self) -> &BatchOutcome {
+        match self {
+            Self::Copied { outcome, .. }
+            | Self::Moved { outcome, .. }
+            | Self::Renamed { outcome, .. }
+            | Self::Undone { outcome, .. } => outcome,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct FileOperations {
     inbox: Inbox<FileOperationReport>,
@@ -62,6 +73,11 @@ impl FileOperations {
     pub(crate) fn release_workers(&self) {
         self.gate.release();
     }
+
+    #[cfg(test)]
+    pub(crate) fn release_workers_into_a_panic(&self) {
+        self.gate.release_into_a_panic();
+    }
 }
 
 impl State {
@@ -69,6 +85,10 @@ impl State {
         let reports = self.file_operations.inbox.take();
         let changed = !reports.is_empty();
         for report in reports {
+            // Files may have moved that the report does not list.
+            if report.outcome().stopped_unexpectedly() {
+                self.holds.postpone_the_refresh();
+            }
             match report {
                 FileOperationReport::Copied {
                     destination,
