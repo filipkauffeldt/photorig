@@ -9,6 +9,7 @@ mod marks_row;
 
 pub(super) use actions::ACTION_ROWS;
 pub(super) use info::info_preview;
+pub(super) use keywords::keyword_suggestions;
 
 use photorig_core::{ImageId, MetadataFields};
 use rune::{El, ScrollSpec, col};

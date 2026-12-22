@@ -87,6 +87,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .children(context_menu::folder_menu_layer(state))
         .children(context_menu::template_menu_layer(state))
         .children(context_menu::sort_menu_layer(state))
+        .children(metadata::keyword_suggestions(state))
         .children(popups)
         .children(toast::toast(state))
         .children(problem::problem_details_layer(state))

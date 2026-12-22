@@ -29,6 +29,8 @@ You can caption a run of photos without touching the mouse:
 
 Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="K" data-mac="K">K</kbd> to focus the inline keyword input. Press <kbd data-windows="Enter" data-mac="↵">Enter</kbd> or leave the input to add a keyword chip without duplicates. Press <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> in an empty input to remove the last chip, or click **✕** on any chip.
 
+While you type in **Keywords**, PhotoRig suggests up to eight keywords used by photos in the open folders; press <kbd data-windows="↓" data-mac="↓">↓</kbd>/<kbd data-windows="↑" data-mac="↑">↑</kbd> and <kbd data-windows="Enter" data-mac="↵">Enter</kbd> or click one to add it in its original spelling. <kbd data-windows="Enter" data-mac="↵">Enter</kbd> without choosing adds exactly what you typed.
+
 ## Expanding codes and variables
 
 Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> inside any metadata field to expand codes and `{variables}` immediately. Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Space" data-mac="Space">Space</kbd> to open the code replacements viewer and search loaded entries.

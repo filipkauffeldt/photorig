@@ -46,7 +46,7 @@ pub(crate) use find_text::{
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
 pub(crate) use history::{KEPT_UNDO_STEPS, NextStep, OutsideStep, Step, StepId};
 pub(crate) use in_camera_rating::in_camera_rating_for_a_new_sidecar;
-pub(crate) use keywords::add_keyword;
+pub(crate) use keywords::{add_keyword, count_keywords, suggest_keywords};
 pub(crate) use mark_scan::{MarkScan, ScannedPhoto, scan_sidecar};
 #[cfg(test)]
 pub(crate) use store::MetadataStore;

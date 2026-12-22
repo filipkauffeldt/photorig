@@ -46,6 +46,7 @@ mod ingest_sheet;
 mod inspector;
 mod invariants;
 mod keymap;
+mod keyword_suggestions;
 mod loupe;
 mod mark_filter;
 mod marking;
