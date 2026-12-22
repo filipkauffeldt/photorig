@@ -26,6 +26,24 @@ pub(crate) fn crop_rectangle_in_picture(
     ))
 }
 
+// The way back from the screen: the crop which `crop_rectangle_in_picture` shows as `rectangle`.
+#[cfg_attr(not(test), expect(dead_code, reason = "the crop tool draws with it"))]
+pub(crate) fn crop_from_rectangle_in_picture(
+    rectangle: CropRectangle,
+    orientation: Orientation,
+    picture_width: f32,
+    picture_height: f32,
+) -> Crop {
+    let (sensor_width, sensor_height) = sensor_size(orientation, picture_width, picture_height);
+    let on_sensor = turned_onto_sensor(
+        rectangle,
+        (picture_width, picture_height),
+        (sensor_width, sensor_height),
+        orientation,
+    );
+    crop_of_rectangle_on_sensor(on_sensor, sensor_width, sensor_height)
+}
+
 pub(crate) fn sensor_size(
     orientation: Orientation,
     picture_width: f32,
@@ -65,6 +83,30 @@ fn crop_rectangle_on_sensor(
     (rectangle.width > 0.0 && rectangle.height > 0.0).then_some(rectangle)
 }
 
+fn crop_of_rectangle_on_sensor(
+    rectangle: CropRectangle,
+    sensor_width: f32,
+    sensor_height: f32,
+) -> Crop {
+    let (half_width, half_height) = rotated(
+        rectangle.width / 2.0,
+        rectangle.height / 2.0,
+        rectangle.clockwise_degrees,
+    );
+    Crop {
+        left: (rectangle.center_x - half_width) / sensor_width,
+        top: (rectangle.center_y - half_height) / sensor_height,
+        right: (rectangle.center_x + half_width) / sensor_width,
+        bottom: (rectangle.center_y + half_height) / sensor_height,
+        angle_degrees: rectangle.clockwise_degrees,
+    }
+}
+
+fn rotated(x: f32, y: f32, clockwise_degrees: f32) -> (f32, f32) {
+    let (sin, cos) = clockwise_degrees.to_radians().sin_cos();
+    (x * cos - y * sin, x * sin + y * cos)
+}
+
 fn unrotated(x: f32, y: f32, clockwise_degrees: f32) -> (f32, f32) {
     let (sin, cos) = clockwise_degrees.to_radians().sin_cos();
     (x * cos + y * sin, -x * sin + y * cos)
@@ -100,6 +142,46 @@ fn turned_into_picture(
     }
 }
 
+fn turned_onto_sensor(
+    in_picture: CropRectangle,
+    (picture_width, picture_height): (f32, f32),
+    (sensor_width, sensor_height): (f32, f32),
+    orientation: Orientation,
+) -> CropRectangle {
+    let (center_x, center_y) = picture_point_on_sensor(
+        (
+            in_picture.center_x / picture_width,
+            in_picture.center_y / picture_height,
+        ),
+        orientation,
+    );
+    let (width, height) = match orientation.swaps_dimensions() {
+        true => (in_picture.height, in_picture.width),
+        false => (in_picture.width, in_picture.height),
+    };
+    let clockwise_degrees = match is_mirrored(orientation) {
+        true => -in_picture.clockwise_degrees,
+        false => in_picture.clockwise_degrees,
+    };
+    CropRectangle {
+        center_x: center_x * sensor_width,
+        center_y: center_y * sensor_height,
+        width,
+        height,
+        clockwise_degrees,
+    }
+}
+
+fn picture_point_on_sensor(point: (f32, f32), orientation: Orientation) -> (f32, f32) {
+    // Every other orientation undoes itself.
+    let undoing = match orientation {
+        Orientation::Rotate90 => Orientation::Rotate270,
+        Orientation::Rotate270 => Orientation::Rotate90,
+        own_inverse => own_inverse,
+    };
+    sensor_point_in_picture(point, undoing)
+}
+
 pub(crate) fn sensor_point_in_picture((x, y): (f32, f32), orientation: Orientation) -> (f32, f32) {
     match orientation {
         Orientation::Normal => (x, y),
@@ -126,21 +208,20 @@ mod tests {
 
     const TOLERANCE: f32 = 0.01;
 
-    fn crop_of_rectangle_on_sensor(
+    fn crop_on_sensor(
         (center_x, center_y): (f32, f32),
         (width, height): (f32, f32),
         clockwise_degrees: f32,
         (sensor_width, sensor_height): (f32, f32),
     ) -> Crop {
-        let (sin, cos) = clockwise_degrees.to_radians().sin_cos();
-        let (half_width, half_height) = (width / 2.0, height / 2.0);
-        Crop {
-            left: (center_x - half_width * cos + half_height * sin) / sensor_width,
-            top: (center_y - half_width * sin - half_height * cos) / sensor_height,
-            right: (center_x + half_width * cos - half_height * sin) / sensor_width,
-            bottom: (center_y + half_width * sin + half_height * cos) / sensor_height,
-            angle_degrees: clockwise_degrees,
-        }
+        let rectangle = CropRectangle {
+            center_x,
+            center_y,
+            width,
+            height,
+            clockwise_degrees,
+        };
+        crop_of_rectangle_on_sensor(rectangle, sensor_width, sensor_height)
     }
 
     fn straight_crop(left: f32, top: f32, right: f32, bottom: f32) -> Crop {
@@ -220,7 +301,7 @@ mod tests {
     #[test]
     fn a_straightened_crop_recovers_its_size_and_angle() {
         let sensor = (400.0, 200.0);
-        let crop = crop_of_rectangle_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
+        let crop = crop_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
 
         let rectangle =
             crop_rectangle_in_picture(crop, Orientation::Normal, sensor.0, sensor.1).unwrap();
@@ -231,7 +312,7 @@ mod tests {
     #[test]
     fn a_straightened_crop_in_a_portrait_keeps_its_angle_and_swaps_its_sides() {
         let sensor = (300.0, 200.0);
-        let crop = crop_of_rectangle_on_sensor((150.0, 100.0), (180.0, 90.0), -4.0, sensor);
+        let crop = crop_on_sensor((150.0, 100.0), (180.0, 90.0), -4.0, sensor);
 
         let rectangle =
             crop_rectangle_in_picture(crop, Orientation::Rotate90, sensor.1, sensor.0).unwrap();
@@ -242,7 +323,7 @@ mod tests {
     #[test]
     fn a_mirrored_photo_reverses_the_straightening_angle() {
         let sensor = (400.0, 200.0);
-        let crop = crop_of_rectangle_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
+        let crop = crop_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
 
         let rectangle =
             crop_rectangle_in_picture(crop, Orientation::FlipH, sensor.0, sensor.1).unwrap();
@@ -273,5 +354,69 @@ mod tests {
             crop_rectangle_in_picture(crop, Orientation::Normal, 400.0, 200.0),
             None
         );
+    }
+
+    const EVERY_ORIENTATION: [Orientation; 8] = [
+        Orientation::Normal,
+        Orientation::FlipH,
+        Orientation::Rotate180,
+        Orientation::FlipV,
+        Orientation::Transpose,
+        Orientation::Rotate90,
+        Orientation::Transverse,
+        Orientation::Rotate270,
+    ];
+
+    #[test]
+    fn a_crop_goes_to_the_screen_and_back_in_every_orientation_and_at_any_angle() {
+        let sensor = (600.0, 400.0);
+        for orientation in EVERY_ORIENTATION {
+            let (picture_width, picture_height) = sensor_size(orientation, sensor.0, sensor.1);
+            for angle in [-45.0, -14.7646, -1.0, 0.0, 0.5, 7.0, 45.0] {
+                // Taller than wide, so the steep angles put the left corner right of the right one.
+                let crop = crop_on_sensor((230.0, 190.0), (90.0, 180.0), angle, sensor);
+
+                let rectangle =
+                    crop_rectangle_in_picture(crop, orientation, picture_width, picture_height)
+                        .unwrap();
+                let back = crop_from_rectangle_in_picture(
+                    rectangle,
+                    orientation,
+                    picture_width,
+                    picture_height,
+                );
+
+                let pairs = [
+                    (back.left, crop.left),
+                    (back.top, crop.top),
+                    (back.right, crop.right),
+                    (back.bottom, crop.bottom),
+                    (back.angle_degrees, crop.angle_degrees),
+                ];
+                for (back, original) in pairs {
+                    assert!(
+                        (back - original).abs() < 0.0001,
+                        "{orientation:?} at {angle}: {back} != {original}"
+                    );
+                }
+            }
+        }
+    }
+
+    // The numbers Lightroom Classic 8.0 wrote for a straightened 4 x 5 crop of a 3:2 picture.
+    #[test]
+    fn a_straightened_crop_lightroom_wrote_has_the_shape_chosen_there() {
+        let crop = Crop {
+            left: 0.372586,
+            top: 0.268112,
+            right: 0.835012,
+            bottom: 0.782795,
+            angle_degrees: -14.7646,
+        };
+
+        let rectangle =
+            crop_rectangle_in_picture(crop, Orientation::Normal, 6000.0, 4000.0).unwrap();
+
+        assert!((rectangle.width / rectangle.height - 0.8).abs() < 0.0001);
     }
 }
