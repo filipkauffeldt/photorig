@@ -454,8 +454,9 @@ fn run_upload(
                 },
             ),
         };
-    let _ = events.send(terminal_event);
+    // The dispatcher must know the job is over before anyone can answer the event with a retry.
     let _ = completions.send(Completion(job_id, outcome));
+    let _ = events.send(terminal_event);
 }
 
 fn upload_with_retries(
@@ -689,6 +690,43 @@ impl ProgressReporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Credential, IfExists, Protocol, ResolvedDestination};
+
+    // Often enough that a retry overtaking the worker's completion shows up.
+    const RETRY_ROUNDS: usize = 3_000;
+
+    #[test]
+    fn a_retry_sent_as_soon_as_the_failure_arrives_is_taken() {
+        let (events, received) = mpsc::channel();
+        let queue = UploadQueue::start(events);
+        let job = queue.enqueue(UploadJob {
+            local_path: PathBuf::from("/no/such/file.jpg"),
+            destination: ResolvedDestination {
+                protocol: Protocol::Ftp,
+                host: "127.0.0.1".into(),
+                port: 1,
+                username: "photographer".into(),
+                remote_directory: String::new(),
+                passive_mode: true,
+                credential: Credential::Password("correct horse".into()),
+                pinned_certificate: None,
+            },
+            remote_file_name: None,
+            if_exists: IfExists::default(),
+        });
+
+        for round in 0..RETRY_ROUNDS {
+            loop {
+                match received.recv_timeout(Duration::from_secs(5)) {
+                    Ok(UploadEvent::Failed { .. }) => break,
+                    Ok(_) => {}
+                    Err(_) => panic!("retry {round} was ignored"),
+                }
+            }
+            queue.retry(job);
+        }
+        queue.shutdown();
+    }
 
     #[test]
     fn retry_delays_double_and_cap_at_sixty_seconds() {
