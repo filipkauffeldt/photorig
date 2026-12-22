@@ -125,7 +125,8 @@ fn photo_counts(photos: &Photos, browsing: &Browsing, folder_count: usize) -> El
         _ => String::new(),
     };
     let counts = format!(
-        "{photos_text} photos{folders} · {} tagged · {} selected",
+        "{photos_text} {}s{folders} · {} tagged · {} selected",
+        photos.counts().noun(),
         grouped_thousands(photos.counts().tagged),
         grouped_thousands(browsing.selection().len())
     );

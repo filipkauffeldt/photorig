@@ -22,6 +22,7 @@ pub(crate) struct Diagnostics {
 pub(crate) struct OpenFolder {
     pub(crate) path: String,
     pub(crate) photos: usize,
+    pub(crate) noun: &'static str,
 }
 
 pub(crate) fn render(diagnostics: &Diagnostics, private_words: &[String]) -> String {
@@ -50,7 +51,7 @@ fn system_section(diagnostics: &Diagnostics) -> String {
 
 fn session_section(diagnostics: &Diagnostics) -> String {
     let folder = match &diagnostics.open_folder {
-        Some(folder) => format!("{} ({} photos)", folder.path, folder.photos),
+        Some(folder) => format!("{} ({} {}s)", folder.path, folder.photos, folder.noun),
         None => "none".to_owned(),
     };
     format!(
@@ -104,6 +105,7 @@ mod tests {
             open_folder: Some(OpenFolder {
                 path: "/photos/match".into(),
                 photos: 120,
+                noun: "photo",
             }),
             folders_in_list: 3,
             running_ingests: 1,

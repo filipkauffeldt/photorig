@@ -2,16 +2,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
-use photorig_core::ImageRecord;
+use photorig_core::{ImageRecord, is_video_path};
 
 use super::{Photos, Placeholders};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SavedFilter;
 use crate::state::mark_filter::{LabelOption, STAR_OPTIONS, rating_position};
 use crate::state::{Filter, PreparedFilter, Uploads};
+use crate::view_text::counted_noun;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LibraryCounts {
+    holds_video: bool,
     pub(crate) in_scope: usize,
     pub(crate) tagged_in_scope: usize,
     pub(crate) by_stars: [usize; STAR_OPTIONS],
@@ -45,6 +47,7 @@ impl LibraryCounts {
         };
         for (index, record) in records.iter().enumerate() {
             if !placeholders.is_withdrawn(index) {
+                counts.holds_video |= is_video_path(&record.path);
                 counts.tagged += usize::from(record.tagged);
                 if let Some(model) = &record.camera.model {
                     count_name(&mut counts.by_camera, model);
@@ -73,6 +76,10 @@ impl LibraryCounts {
 }
 
 impl LibraryCounts {
+    pub(crate) fn noun(&self) -> &'static str {
+        counted_noun(self.holds_video)
+    }
+
     pub(crate) fn photos_in_folder(&self, folder: &Path) -> usize {
         self.by_folder.get(folder).copied().unwrap_or_default()
     }

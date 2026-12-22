@@ -29,6 +29,7 @@ use crate::upload::work::{
     ExportEntry, ExportRequest, PhotoToPlan, PlannedPhoto, UploadTarget, WorkNotice, file_name_of,
     run_export,
 };
+use crate::view_text::counted;
 
 const UNREADABLE_PRESETS: &str = "Upload destinations could not be read";
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -122,12 +123,13 @@ impl State {
                     format!("{file_name}: {reason}"),
                 ));
             }
-            WorkNotice::Exported { file_count } => {
-                self.notices.show_message(exported_message(file_count));
-            }
-            WorkNotice::ExportCancelled { file_count } => {
+            WorkNotice::Exported { file_count, noun } => {
                 self.notices
-                    .show_message(export_stopped_message(file_count));
+                    .show_message(exported_message(file_count, noun));
+            }
+            WorkNotice::ExportCancelled { file_count, noun } => {
+                self.notices
+                    .show_message(export_stopped_message(file_count, noun));
             }
             WorkNotice::ExportFailed { reason } => {
                 self.notices
@@ -882,19 +884,15 @@ fn port_after_switching_protocol(port: Option<i64>, from: Protocol, to: Protocol
     }
 }
 
-fn export_stopped_message(count: usize) -> String {
+fn export_stopped_message(count: usize, noun: &str) -> String {
     match count {
         0 => "Export cancelled".to_owned(),
-        1 => "Export stopped after 1 photo".to_owned(),
-        _ => format!("Export stopped after {count} photos"),
+        _ => format!("Export stopped after {}", counted(count, noun)),
     }
 }
 
-fn exported_message(count: usize) -> String {
-    match count {
-        1 => "Exported 1 photo".to_owned(),
-        _ => format!("Exported {count} photos"),
-    }
+fn exported_message(count: usize, noun: &str) -> String {
+    format!("Exported {}", counted(count, noun))
 }
 
 fn template_of(text: &str) -> Option<String> {

@@ -1,5 +1,19 @@
 use chrono::{DateTime, Local, Utc};
 
+pub(crate) fn counted_noun(holds_a_video: bool) -> &'static str {
+    match holds_a_video {
+        true => "file",
+        false => "photo",
+    }
+}
+
+pub(crate) fn counted(count: usize, noun: &str) -> String {
+    match count {
+        1 => format!("1 {noun}"),
+        _ => format!("{count} {noun}s"),
+    }
+}
+
 pub(crate) fn grouped_thousands(number: usize) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();

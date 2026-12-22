@@ -7,12 +7,12 @@ use photorig_core::MetadataFields;
 use rune::{TextEdit, Tx};
 
 use super::browsing::Selection;
-use super::metadata_commands::counted;
 use super::{Overlay, State};
 use crate::metadata::{
     Excerpt, FindIn, Needle, Occurrence, excerpt_around, field_rank, item_text, occurrences_in,
     replacing_every_match, replacing_one,
 };
+use crate::view_text::counted;
 
 const REPLACING_JOB_LABEL: &str = "Replacing text";
 
@@ -300,7 +300,7 @@ impl State {
         let message = format!(
             "Replaced {} in {}",
             report.matches.len(),
-            counted(report.photos_with_matches, "photo")
+            counted(report.photos_with_matches, self.photos.counts().noun())
         );
         self.apply_once_opened(
             records,
@@ -522,8 +522,9 @@ impl State {
     }
 
     fn scope_line(&self, find: &FindReplace, report: &FindReport) -> String {
+        let noun = self.photos.counts().noun();
         let scope = match report.targets {
-            FindTargets::Selected(count) => counted(count, "selected photo"),
+            FindTargets::Selected(count) => counted(count, &format!("selected {noun}")),
             FindTargets::WholeFolder => "Whole folder".to_owned(),
         };
         if find.find.text.is_empty() {
@@ -531,10 +532,10 @@ impl State {
         }
         let found = match report.matches.len() {
             0 => "No matches".to_owned(),
-            1 => "1 match in 1 photo".to_owned(),
+            1 => format!("1 match in 1 {noun}"),
             count => format!(
                 "{count} matches in {}",
-                counted(report.photos_with_matches, "photo")
+                counted(report.photos_with_matches, noun)
             ),
         };
         match self.find_is_reading() {

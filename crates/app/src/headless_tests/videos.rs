@@ -1,5 +1,5 @@
 use photorig_core::Action;
-use rune::Tx;
+use rune::{Key, Tx};
 
 use super::*;
 
@@ -106,4 +106,46 @@ fn the_upload_dialog_says_videos_go_unchanged_when_photos_are_saved_as_jpeg() {
     app.click_view("JPEG");
 
     assert!(app.shows("upload-videos"));
+}
+
+fn text_of(app: &Harness, key: &str) -> String {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .and_then(|element| element.text)
+        .unwrap_or_else(|| panic!("no text at {key}"))
+}
+
+fn toast_message(app: &Harness) -> Option<String> {
+    app.state()
+        .notices
+        .toast()
+        .map(|toast| toast.message.clone())
+}
+
+#[test]
+fn what_is_counted_is_called_files_while_a_video_is_among_it() {
+    let folder = folder_with_a_photo_and_a_video();
+    let mut app = open_listed_folder(&folder, 2);
+    let video = index_of(&app, "clip.MOV");
+    app.settle();
+    assert!(text_of(&app, "counts").starts_with("2 files · "));
+
+    app.click(&format!("c{video}"));
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::DeleteSelection, transaction);
+    });
+    app.settle();
+    assert!(app.shows_text("1 file"));
+    app.press(Key::Enter);
+    let request = app.runtime.take_trash_requests().remove(0);
+    for path in &request.paths {
+        std::fs::remove_file(path).unwrap();
+    }
+    app.runtime.complete_trash(request.id, Ok(()));
+    app.settle();
+
+    assert_eq!(toast_message(&app).as_deref(), Some("Deleted 1 file"));
+    assert!(text_of(&app, "counts").starts_with("1 photo"));
 }

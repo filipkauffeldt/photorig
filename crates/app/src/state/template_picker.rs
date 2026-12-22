@@ -6,10 +6,10 @@ use photorig_meta::{
 };
 use rune::Tx;
 
-use super::metadata_commands::counted;
 use super::overlay::Overlay;
 use super::{DialogPlace, State, TemplateChoice, TemplatePickerPurpose, TemplateSource, titled};
 use crate::metadata::{Marks, TemplatedWrite, expansion_context};
+use crate::view_text::counted;
 
 const TEMPLATE_EXTENSIONS: [&str; 2] = ["toml", "xmp"];
 const TEMPLATE_JOB_LABEL: &str = "Applying template";
@@ -110,7 +110,7 @@ impl State {
                 let message = format!(
                     "Applied {} to {}",
                     counted(written.field_count, "field"),
-                    counted(written.photo_count, "photo")
+                    counted(written.photo_count, self.photos.counts().noun())
                 );
                 self.notices.show_undo_toast(message, written.step);
             }

@@ -26,6 +26,7 @@ use crate::send::{
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 use crate::upload::queue_file::QueueFileError;
+use crate::view_text::counted_noun;
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
 const WORKERS_STOPPED: &str = "the preparation workers stopped";
@@ -93,9 +94,11 @@ pub(crate) enum WorkNotice {
     },
     Exported {
         file_count: usize,
+        noun: &'static str,
     },
     ExportCancelled {
         file_count: usize,
+        noun: &'static str,
     },
     ExportFailed {
         reason: String,
@@ -404,12 +407,17 @@ pub(crate) fn run_export(request: ExportRequest, sink: NoticeSink, job: BatchJob
     let outcome = export_each_entry(&request, |position, entry| {
         announce_entry_unless_cancelled(&job, position, entry)
     });
+    let holds_a_video = request
+        .entries
+        .iter()
+        .any(|entry| is_video_path(&entry.source));
+    let noun = counted_noun(holds_a_video);
     match outcome {
         Ok(ExportOutcome::Completed { file_count }) => {
-            sink.deliver(WorkNotice::Exported { file_count })
+            sink.deliver(WorkNotice::Exported { file_count, noun })
         }
         Ok(ExportOutcome::Cancelled { file_count }) => {
-            sink.deliver(WorkNotice::ExportCancelled { file_count })
+            sink.deliver(WorkNotice::ExportCancelled { file_count, noun })
         }
         Err(reason) => sink.deliver(WorkNotice::ExportFailed { reason }),
     }

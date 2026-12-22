@@ -6,12 +6,10 @@ use super::name_cut::cut_name;
 use crate::settings::NameKind;
 use crate::state::{RenameWindow, ShiftWindow, State};
 use crate::theme::{colors, field_kit, kit, size, space, type_};
+use crate::view_text::counted;
 
 pub(super) fn delete_dialog(state: &State) -> El {
-    let subject = match state.delete_count() {
-        1 => "1 photo".to_owned(),
-        count => format!("{count} photos"),
-    };
+    let subject = counted(state.delete_count(), state.photos.counts().noun());
     confirmation_sheet(Confirmation {
         sheet_key: "delete-sheet",
         title: "Delete",
@@ -282,10 +280,7 @@ fn shift_row(label: &'static str, time: chrono::NaiveDateTime) -> El {
 
 fn shift_footer(state: &State, window: &ShiftWindow) -> El {
     let can_shift = state.shift_target_count() > 0 && window.offset_seconds() != 0;
-    let count = match state.shift_target_count() {
-        1 => "1 photo".to_owned(),
-        count => format!("{count} photos"),
-    };
+    let count = counted(state.shift_target_count(), state.photos.counts().noun());
     let confirm = Button::new(format!("Shift {count}"))
         .variant(ButtonVariant::Contrast)
         .disabled(!can_shift)
