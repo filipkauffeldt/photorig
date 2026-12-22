@@ -33,6 +33,13 @@ struct ServerBehavior {
     lose_reply_to_rename: Option<usize>,
     delay_before_confirmation: Duration,
     delay_before_renaming_part_files: Duration,
+    hold_at: Option<HoldAt>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum HoldAt {
+    Data,
+    Confirmation,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -56,6 +63,31 @@ struct SharedState {
     renames: AtomicUsize,
     logins: AtomicUsize,
     connections: AtomicUsize,
+    holding: AtomicBool,
+    released: AtomicBool,
+}
+
+impl SharedState {
+    fn hold_until_released(&self) {
+        self.holding.store(true, Ordering::SeqCst);
+        wait_until_set(&self.released);
+    }
+
+    fn wait_until_holding(&self) {
+        wait_until_set(&self.holding);
+    }
+
+    fn release(&self) {
+        self.released.store(true, Ordering::SeqCst);
+    }
+}
+
+fn wait_until_set(flag: &AtomicBool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !flag.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the other side never got there");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 enum DataOutcome {
@@ -258,6 +290,9 @@ impl ScriptedFtpServer {
                         stay_silent(&control);
                         return;
                     }
+                    if self.behavior.hold_at == Some(HoldAt::Data) {
+                        self.shared.hold_until_released();
+                    }
                     let outcome = self.receive_file_data(data, argument, rest_offset);
                     if matches!(outcome, DataOutcome::Dropped) {
                         let _ = control.shutdown(Shutdown::Both);
@@ -266,6 +301,9 @@ impl ScriptedFtpServer {
                     if self.behavior.silent_at == Some(SilentAt::AfterData) {
                         stay_silent(&control);
                         return;
+                    }
+                    if self.behavior.hold_at == Some(HoldAt::Confirmation) {
+                        self.shared.hold_until_released();
                     }
                     std::thread::sleep(self.behavior.delay_before_confirmation);
                     rest_offset = 0;
@@ -937,22 +975,24 @@ fn a_job_handed_in_while_the_file_is_going_out_follows_it_and_cancel_ends_both()
         let server_root = temp.path().join("remote");
         std::fs::create_dir(&server_root).unwrap();
         let behavior = ServerBehavior {
-            read_delay: Duration::from_millis(1),
+            hold_at: Some(HoldAt::Data),
             ..ServerBehavior::default()
         };
-        let (address, _) = ScriptedFtpServer::spawn(&server_root, behavior);
-        let older = write_generated_file(temp.path(), "a.jpg", 4 * 1024 * 1024);
+        let (address, server) = ScriptedFtpServer::spawn(&server_root, behavior);
+        let size = LARGER_THAN_SOCKET_BUFFERS as usize;
+        let older = write_generated_file(temp.path(), "a.jpg", size);
         let newer = write_generated_file(temp.path(), "newer.jpg", 9);
         let destination = ftp_destination(address, "/incoming");
         let (events, event_receiver) = std::sync::mpsc::channel();
         let queue = UploadQueue::start_with(events, quick_options());
         let job = queue.enqueue(upload_job(&older, destination.clone()));
-        while !matches!(next_event(&event_receiver), UploadEvent::Progress { .. }) {}
+        server.wait_until_holding();
 
         queue.enqueue_with_id(job, upload_job(&newer, destination));
         if canceled {
             queue.cancel(job);
         }
+        server.release();
 
         let first = collect_events_until_settled(&event_receiver, 1);
         if canceled {
@@ -2243,25 +2283,22 @@ fn a_file_written_to_in_place_while_it_is_sent_goes_out_again() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("a.jpg");
     std::fs::write(&source, b"raw data").unwrap();
-    // Holds the confirmation back, so the file is certain to change before it is moved into place.
     let behavior = ServerBehavior {
-        delay_before_confirmation: Duration::from_millis(300),
+        hold_at: Some(HoldAt::Confirmation),
         ..ServerBehavior::default()
     };
-    let (address, _) = ScriptedFtpServer::spawn(temp.path(), behavior);
+    let (address, server) = ScriptedFtpServer::spawn(temp.path(), behavior);
     let (events, event_receiver) = std::sync::mpsc::channel();
     let queue = UploadQueue::start_with(events, quick_options());
     let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
-    while !matches!(
-        next_event(&event_receiver),
-        UploadEvent::Progress { bytes_sent: 8, .. }
-    ) {}
+    server.wait_until_holding();
 
     std::fs::OpenOptions::new()
         .append(true)
         .open(&source)
         .and_then(|mut file| file.write_all(b", new pointer"))
         .unwrap();
+    server.release();
 
     let collected = collect_events_until_settled(&event_receiver, 1);
     queue.shutdown();
