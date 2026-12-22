@@ -4,7 +4,7 @@ use std::path::Path;
 
 use photorig_core::Rating;
 use photorig_meta::{
-    MetadataChange, MetadataPart, MetadataTarget, PhotoMetadata, is_raw_path, metadata_target,
+    MetadataChange, MetadataPart, PhotoMetadata, existing_sidecar_of, is_raw_path,
     read_photo_metadata, write_metadata_change,
 };
 use photorig_preview::RawInfo;
@@ -43,10 +43,7 @@ pub(crate) fn in_camera_rating_for_a_new_sidecar(path: &Path) -> Option<Rating> 
 }
 
 fn is_raw_without_a_sidecar(path: &Path) -> bool {
-    match metadata_target(path) {
-        MetadataTarget::Sidecar(sidecar) => is_raw_path(path) && !sidecar.exists(),
-        MetadataTarget::Embedded => false,
-    }
+    is_raw_path(path) && existing_sidecar_of(path).is_none()
 }
 
 fn read_in_camera_rating(path: &Path) -> Option<Rating> {
