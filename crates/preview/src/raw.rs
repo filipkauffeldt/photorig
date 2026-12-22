@@ -27,6 +27,7 @@ use previews::read_previews;
 use shooting::read_shooting_data;
 
 pub use color_space::CameraColorSpace;
+pub use data_end::data_end;
 pub use focus::{FocusArea, FocusPoints};
 pub use in_camera_rating::{CameraRating, read_camera_rating};
 
@@ -34,6 +35,7 @@ mod canon;
 mod canon_cr3;
 mod capture_time;
 mod color_space;
+mod data_end;
 mod focus;
 mod fujifilm;
 mod gps;
@@ -71,6 +73,8 @@ mod tag {
     pub(super) const ORIENTATION: u16 = 0x0112;
     pub(super) const SAMPLES_PER_PIXEL: u16 = 0x0115;
     pub(super) const STRIP_BYTE_COUNTS: u16 = 0x0117;
+    pub(super) const TILE_OFFSETS: u16 = 0x0144;
+    pub(super) const TILE_BYTE_COUNTS: u16 = 0x0145;
     pub(super) const SUB_IFDS: u16 = 0x014A;
     pub(super) const XMP_PACKET: u16 = 0x02BC;
     pub(super) const JPEG_OFFSET: u16 = 0x0201;

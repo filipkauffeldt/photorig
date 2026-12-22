@@ -86,7 +86,11 @@ impl State {
             .path
             .parent()
             .is_some_and(|folder| folder != destination);
-        self.browsing.cursor_follows_arrivals() && shows_destination && received_below_it
+        let is_at_the_top = self.browsing.grid().scroll_offset() <= 0.0;
+        self.browsing.cursor_follows_arrivals()
+            && is_at_the_top
+            && shows_destination
+            && received_below_it
     }
 
     fn follow_into_the_receiving_folder(
@@ -153,14 +157,20 @@ impl State {
             Placeholder::Failed => ArrivalState::Failed,
             Placeholder::Copying | Placeholder::Withdrawn => ArrivalState::Withdrawn,
         };
-        if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
+        if let Some(index) = self.placeholder_still_copying(key) {
             self.photos.show_placeholder(index, shown);
         }
     }
 
+    // A photo offered again is still bound to the photo that landed, which must stay.
+    fn placeholder_still_copying(&self, key: ArrivalKey) -> Option<usize> {
+        let index = *self.ingest.record_of_arrival.get(&key)?;
+        (self.photos.placeholders().get(index) == Some(Placeholder::Copying)).then_some(index)
+    }
+
     pub(super) fn withdraw_unfinished(&mut self, card: CardId) {
         for key in self.ingest.arrivals.withdraw_those_still_copying(card) {
-            if let Some(&index) = self.ingest.record_of_arrival.get(&key) {
+            if let Some(index) = self.placeholder_still_copying(key) {
                 self.photos.withdraw(index);
             }
         }

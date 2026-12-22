@@ -3,9 +3,9 @@ use std::ops::Range;
 use crate::tiff::{Source, Tiff, TiffHeader};
 use crate::{Error, Result};
 
-const START_OF_IMAGE: [u8; 2] = [0xFF, 0xD8];
-const MARKER_PREFIX: u8 = 0xFF;
-const END_OF_IMAGE: u8 = 0xD9;
+pub(super) const START_OF_IMAGE: [u8; 2] = [0xFF, 0xD8];
+pub(super) const MARKER_PREFIX: u8 = 0xFF;
+pub(super) const END_OF_IMAGE: u8 = 0xD9;
 const START_OF_SCAN: u8 = 0xDA;
 const APP1: u8 = 0xE1;
 const APP2: u8 = 0xE2;

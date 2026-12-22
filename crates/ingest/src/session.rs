@@ -13,8 +13,10 @@ use crate::card_slots::CardSlots;
 use crate::claim::ReservedStems;
 use crate::copy::{CopyContext, CopySettings, PendingShot};
 use crate::filters::IngestFilters;
-use crate::ledger::{FIRST_SEQUENCE_NUMBER, FileKey, Ledger, ShotToEnlist};
-use crate::listing::{Shot, list_shots_in_filename_order};
+use crate::folder_watch::FileBatch;
+use crate::ledger::{FileKey, Ledger, ShotToEnlist};
+use crate::listing::{Shot, group_into_shots, list_shots_in_filename_order};
+use crate::overlap::folders_overlap;
 use crate::presence::{CopyCheck, FileWork, ShotCheck};
 use crate::read_back::Verification;
 use crate::{Card, IngestError, Layout, MetadataWriter};
@@ -62,7 +64,7 @@ pub struct IngestSession {
     events: SyncSender<IngestEvent>,
     slots: Arc<CardSlots>,
     cancelled: Arc<AtomicBool>,
-    next_sequence_number: u32,
+    requested_sequence_number: Option<u32>,
     workers: Vec<CardWorker>,
 }
 
@@ -85,12 +87,6 @@ impl IngestSession {
     ) -> Result<Self, IngestError> {
         let roots = destination_roots(&plan)?;
         let ledger = Ledger::open(&plan.ledger_path, &roots[0])?;
-        let next_sequence_number = match plan.first_sequence_number {
-            Some(requested) => requested,
-            None => ledger
-                .highest_sequence_number()?
-                .map_or(FIRST_SEQUENCE_NUMBER, |highest| highest + 1),
-        };
         let settings = CopySettings {
             roots,
             layout: plan.layout,
@@ -109,7 +105,7 @@ impl IngestSession {
             events,
             slots: Arc::new(CardSlots::new(MAX_CONCURRENT_CARDS)),
             cancelled: Arc::default(),
-            next_sequence_number,
+            requested_sequence_number: plan.first_sequence_number,
             workers: Vec::new(),
         })
     }
@@ -124,6 +120,17 @@ impl IngestSession {
             }
         }
         rejected
+    }
+
+    /// Ingests files a watched folder has finished, as a run of their own.
+    pub fn add_batch(&mut self, card: Card, batch: FileBatch) -> Option<RejectedCard> {
+        match self.enlist_batch(&card, batch) {
+            Ok(pending_shots) => {
+                self.start_card_worker(card, pending_shots);
+                None
+            }
+            Err(reason) => Some(RejectedCard { card, reason }),
+        }
     }
 
     pub fn cancel(&self) {
@@ -150,8 +157,32 @@ impl IngestSession {
     ) -> Result<Vec<PendingShot>, IngestError> {
         self.reject_running_card(card.id())?;
         reject_destination_on_card(&self.context.settings.roots, card)?;
-        let filters = &self.context.settings.filters;
-        crate::filters::reject_unreadable_locks(card.root(), filters)?;
+        let filters = self.context.settings.filters;
+        crate::filters::reject_unreadable_locks(card.root(), &filters)?;
+        self.enlist_shots(card, kept_shots, &filters)
+    }
+
+    fn enlist_batch(
+        &mut self,
+        card: &Card,
+        batch: FileBatch,
+    ) -> Result<Vec<PendingShot>, IngestError> {
+        self.reject_running_card(card.id())?;
+        reject_overlapping_watch(&self.context.settings.roots, card)?;
+        let mut filters = self.context.settings.filters;
+        // Only what was there when watching began may bring back a file removed since.
+        filters.copy_missing &= batch.restores_missing;
+        crate::filters::reject_unreadable_locks(card.root(), &filters)?;
+        let kept_shots = filters.keep_shots(group_into_shots(batch.files));
+        self.enlist_shots(card, kept_shots, &filters)
+    }
+
+    fn enlist_shots(
+        &mut self,
+        card: &Card,
+        kept_shots: Vec<Shot>,
+        filters: &IngestFilters,
+    ) -> Result<Vec<PendingShot>, IngestError> {
         let shots_to_enlist: Vec<ShotToEnlist> = kept_shots
             .iter()
             .map(|shot| ShotToEnlist {
@@ -162,12 +193,12 @@ impl IngestSession {
         let sequence_numbers = self
             .context
             .ledger
-            .enlist_shots(&shots_to_enlist, &mut self.next_sequence_number)?;
+            .enlist_shots(&shots_to_enlist, &mut self.requested_sequence_number)?;
         let keys: Vec<Vec<FileKey>> = shots_to_enlist
             .into_iter()
             .map(|to_enlist| to_enlist.keys)
             .collect();
-        let checks = self.check_what_is_already_there(&kept_shots, &keys)?;
+        let checks = self.check_what_is_already_there(&kept_shots, &keys, filters)?;
         Ok(pending_shots(
             kept_shots,
             keys,
@@ -181,8 +212,9 @@ impl IngestSession {
         &self,
         shots: &[Shot],
         keys: &[Vec<FileKey>],
+        filters: &IngestFilters,
     ) -> Result<Vec<ShotCheck>, IngestError> {
-        if !self.context.settings.filters.skip_ingested {
+        if !filters.skip_ingested {
             return Ok(keys
                 .iter()
                 .map(|keys| ShotCheck::unchecked(keys.len()))
@@ -286,6 +318,16 @@ fn reject_destination_on_card(roots: &[PathBuf], card: &Card) -> Result<(), Inge
         Some(root) => Err(IngestError::DestinationOnCard {
             destination: root.clone(),
             card: card.root().to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn reject_overlapping_watch(roots: &[PathBuf], card: &Card) -> Result<(), IngestError> {
+    match roots.iter().find(|root| folders_overlap(root, card.root())) {
+        Some(root) => Err(IngestError::WatchOverlaps {
+            destination: root.clone(),
+            watched: card.root().to_owned(),
         }),
         None => Ok(()),
     }

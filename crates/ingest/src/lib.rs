@@ -11,6 +11,7 @@ mod detect;
 mod error;
 mod filters;
 mod first_file;
+mod folder_watch;
 mod free_space;
 mod ledger;
 mod listing;
@@ -18,6 +19,7 @@ mod metadata;
 mod name_probe;
 mod naming;
 mod no_replace_rename;
+mod overlap;
 mod presence;
 mod rating;
 mod read_back;
@@ -27,6 +29,7 @@ mod stream;
 mod survey;
 #[cfg(any(windows, test))]
 mod verbatim_path;
+mod whole_file;
 
 pub use card::Card;
 pub use card_job::{CardOutcome, CardSummary};
@@ -36,11 +39,15 @@ pub use filters::{
     CardFileCount, FileTypes, IngestFilters, LockFilter, ShotKind, count_files_on_card,
 };
 pub use first_file::FirstFile;
+pub use folder_watch::{
+    FileBatch, FolderEvent, FolderPoll, FolderWatcher, WatchPace, watch_folder,
+};
 pub use free_space::available_space_for;
 pub use ledger::default_ledger_path;
 pub use metadata::{FileForMetadata, MetadataOutput, MetadataWriter};
 pub use naming::{Layout, TemplateError};
 pub use no_replace_rename::rename_without_replacing;
+pub use overlap::folders_overlap;
 pub use presence::Standing;
 pub use session::{IngestPlan, IngestSession, MAX_CONCURRENT_CARDS, RejectedCard};
 pub use survey::{

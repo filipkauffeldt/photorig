@@ -3,7 +3,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use photorig_core::CardId;
 use photorig_ingest::{
-    Card, FileForMetadata, IngestError, IngestSession, MetadataOutput, MetadataWriter,
+    Card, FileBatch, FileForMetadata, IngestError, IngestSession, MetadataOutput, MetadataWriter,
+    RejectedCard,
 };
 use photorig_meta::{CodeReplacementSet, MetadataTemplate};
 
@@ -21,6 +22,11 @@ enum Command {
     Start {
         order: IngestOrder,
         cards: Vec<Card>,
+    },
+    StartBatch {
+        order: IngestOrder,
+        card: Card,
+        batch: FileBatch,
     },
     CancelCard(CardId),
     Retire,
@@ -71,6 +77,10 @@ impl Engine {
         self.send(Command::Start { order, cards });
     }
 
+    pub(crate) fn ingest_batch(&self, order: IngestOrder, card: Card, batch: FileBatch) {
+        self.send(Command::StartBatch { order, card, batch });
+    }
+
     pub(crate) fn cancel_card(&self, card: CardId) {
         self.send(Command::CancelCard(card));
     }
@@ -91,6 +101,7 @@ impl Driver {
         for command in commands {
             match command {
                 Command::Start { order, cards } => self.add_cards(order, cards),
+                Command::StartBatch { order, card, batch } => self.add_batch(order, card, batch),
                 Command::CancelCard(card) => self.cancel_card(card),
                 Command::Retire => self.finish_every_session(),
             }
@@ -99,17 +110,31 @@ impl Driver {
 
     fn add_cards(&mut self, order: IngestOrder, cards: Vec<Card>) {
         let ids: Vec<CardId> = cards.iter().map(Card::id).collect();
-        let session = match self.session_for(order) {
-            Ok(session) => session,
-            Err(error) => {
-                self.post.send(IngestMessage::NotStarted {
-                    cards: ids,
-                    problem: Problem::new("Ingest failed", describe(&error)),
-                });
-                return;
-            }
+        let rejected = match self.session_for(order) {
+            Ok(session) => session.add_cards(cards),
+            Err(error) => return self.report_not_started(ids, &error),
         };
-        for rejected in session.add_cards(cards) {
+        self.report_rejected(rejected);
+    }
+
+    fn add_batch(&mut self, order: IngestOrder, card: Card, batch: FileBatch) {
+        let id = card.id();
+        let rejected = match self.session_for(order) {
+            Ok(session) => session.add_batch(card, batch),
+            Err(error) => return self.report_not_started(vec![id], &error),
+        };
+        self.report_rejected(rejected);
+    }
+
+    fn report_not_started(&self, cards: Vec<CardId>, error: &StartError) {
+        self.post.send(IngestMessage::NotStarted {
+            cards,
+            problem: Problem::new("Ingest failed", describe(error)),
+        });
+    }
+
+    fn report_rejected(&self, rejected: impl IntoIterator<Item = RejectedCard>) {
+        for rejected in rejected {
             self.post.send(IngestMessage::CardRejected {
                 card: rejected.card.id(),
                 problem: rejection_problem(&rejected.reason),

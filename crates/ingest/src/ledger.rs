@@ -39,6 +39,10 @@ pub(crate) fn read_next_sequence_number(path: &Path) -> Result<u32, IngestError>
     let Some(connection) = open_existing_ledger(path)? else {
         return Ok(FIRST_SEQUENCE_NUMBER);
     };
+    next_after_the_highest_recorded(&connection)
+}
+
+fn next_after_the_highest_recorded(connection: &Connection) -> Result<u32, IngestError> {
     let highest: Option<u32> =
         connection.query_row("SELECT MAX(sequence_number) FROM files", [], |row| {
             row.get(0)
@@ -155,29 +159,29 @@ impl Ledger {
         }))
     }
 
-    pub(crate) fn highest_sequence_number(&self) -> Result<Option<u32>, IngestError> {
-        let highest =
-            self.connection()
-                .query_row("SELECT MAX(sequence_number) FROM files", [], |row| {
-                    row.get(0)
-                })?;
-        Ok(highest)
-    }
-
+    // With no number asked for, it is read inside the transaction: another session may be
+    // numbering shots too.
     pub(crate) fn enlist_shots(
         &self,
         shots: &[ShotToEnlist],
-        next_sequence_number: &mut u32,
+        requested_next_number: &mut Option<u32>,
     ) -> Result<Vec<u32>, IngestError> {
         let mut connection = self.connection();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut next_number = match *requested_next_number {
+            Some(requested) => requested,
+            None => next_after_the_highest_recorded(&transaction)?,
+        };
         let mut sequence_numbers = Vec::with_capacity(shots.len());
         for shot in shots {
             let sequence_number =
-                enlist_shot(&transaction, &self.destination, shot, next_sequence_number)?;
+                enlist_shot(&transaction, &self.destination, shot, &mut next_number)?;
             sequence_numbers.push(sequence_number);
         }
         transaction.commit()?;
+        if let Some(requested) = requested_next_number {
+            *requested = next_number;
+        }
         Ok(sequence_numbers)
     }
 
@@ -533,7 +537,7 @@ mod tests {
     fn an_unfinished_file_keeps_its_sequence_number_across_runs() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("ledger.sqlite");
-        let mut next = 1;
+        let mut next = Some(1);
         let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
         ledger
             .enlist_shots(&[numbered("a"), numbered("b")], &mut next)
@@ -542,8 +546,13 @@ mod tests {
         drop(ledger);
 
         let reopened = Ledger::open(&path, Path::new("/photos")).unwrap();
-        assert_eq!(reopened.highest_sequence_number().unwrap(), Some(2));
-        let mut next = 3;
+        assert_eq!(
+            reopened
+                .enlist_shots(&[numbered("next")], &mut None)
+                .unwrap(),
+            [3]
+        );
+        let mut next = Some(3);
         let again = reopened
             .enlist_shots(&[numbered("a"), numbered("b"), numbered("c")], &mut next)
             .unwrap();
@@ -558,7 +567,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let ledger =
             Ledger::open(&folder.path().join("ledger.sqlite"), Path::new("/photos")).unwrap();
-        ledger.enlist_shots(&[numbered("a")], &mut 1).unwrap();
+        ledger.enlist_shots(&[numbered("a")], &mut Some(1)).unwrap();
         record(&ledger, "a", "stem");
 
         assert!(
@@ -578,7 +587,9 @@ mod tests {
     }
 
     fn already_ingested(ledger: &Ledger, name: &str) -> (u32, bool) {
-        let sequence_numbers = ledger.enlist_shots(&[numbered(name)], &mut 100).unwrap();
+        let sequence_numbers = ledger
+            .enlist_shots(&[numbered(name)], &mut Some(100))
+            .unwrap();
         (sequence_numbers[0], is_ingested(ledger, name))
     }
 
@@ -587,7 +598,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("ledger.sqlite");
         let first = ledger_for(&path, "/photos/monday");
-        first.enlist_shots(&[numbered("a")], &mut 1).unwrap();
+        first.enlist_shots(&[numbered("a")], &mut Some(1)).unwrap();
         record(&first, "a", "/photos/monday/a");
 
         let second = ledger_for(&path, "/photos/tuesday");
@@ -629,7 +640,12 @@ mod tests {
         let same_destination = ledger_for(&path, "/photos");
         let elsewhere = ledger_for(&path, "/other");
 
-        assert_eq!(same_destination.highest_sequence_number().unwrap(), Some(8));
+        assert_eq!(
+            same_destination
+                .enlist_shots(&[numbered("next")], &mut None)
+                .unwrap(),
+            [9]
+        );
         assert_eq!(already_ingested(&same_destination, "done"), (7, true));
         assert_eq!(already_ingested(&elsewhere, "done"), (100, false));
     }
@@ -654,7 +670,12 @@ mod tests {
 
         let reopened = ledger_for(&path, "/photos");
 
-        assert_eq!(reopened.highest_sequence_number().unwrap(), Some(8));
+        assert_eq!(
+            reopened
+                .enlist_shots(&[numbered("next")], &mut None)
+                .unwrap(),
+            [9]
+        );
     }
 
     #[test]
@@ -663,7 +684,7 @@ mod tests {
         let path = folder.path().join("ledger.sqlite");
         let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
         ledger
-            .enlist_shots(&[numbered("a"), numbered("b")], &mut 1)
+            .enlist_shots(&[numbered("a"), numbered("b")], &mut Some(1))
             .unwrap();
         record(&ledger, "a", "stem-a");
         let mut writing = ledger.connection();

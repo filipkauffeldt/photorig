@@ -33,7 +33,10 @@ impl State {
     }
 
     fn problem_detail_in_the_card_rows(&self, card: CardId) -> Option<String> {
-        if self.ingest.is_idle() {
+        if let Some(folder) = self.ingest.watched_folder(card) {
+            return folder.progress.problem_details();
+        }
+        if self.ingest.cards_are_idle() {
             return None;
         }
         let run = self.ingest.runs.iter().find(|run| run.card == card)?;
@@ -41,7 +44,7 @@ impl State {
     }
 
     fn problem_details_in_the_ingest_summary(&self) -> Option<String> {
-        match self.ingest.is_idle() {
+        match self.ingest.cards_are_idle() {
             true => problem_details_of(&self.ingest.runs),
             false => None,
         }

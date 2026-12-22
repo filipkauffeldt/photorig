@@ -23,10 +23,10 @@ const LARGE_THUMBNAIL_FULL_HD_TYPE: u32 = 0x01_0002;
 // Cameras round the preview size differently; a bigger deviation means a cropped or letterboxed picture.
 const MAX_ASPECT_DEVIATION_DIVISOR: u64 = 50;
 
-struct MpEntry {
+pub(super) struct MpEntry {
     attributes: u32,
-    byte_length: u32,
-    offset_from_mpf_header: u32,
+    pub(super) byte_length: u32,
+    pub(super) offset_from_mpf_header: u32,
 }
 
 impl MpEntry {
@@ -60,8 +60,12 @@ pub(super) fn find_covering_preview(
     };
     let primary_size = read_jpeg_frame_size(source, 0, jpeg_length)?;
     let mut previews = Vec::new();
-    for entry in read_secondary_preview_entries(source, &mpf_header)? {
-        let located = none_if_damaged(locate_preview(source, &mpf_header.tiff, &entry))?;
+    let entries = read_mp_entries(source, &mpf_header)?;
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.is_secondary_jpeg_preview())
+    {
+        let located = none_if_damaged(locate_preview(source, &mpf_header.tiff, entry))?;
         previews.extend(
             located
                 .flatten()
@@ -71,7 +75,7 @@ pub(super) fn find_covering_preview(
     Ok(smallest_covering(previews, min_long_edge))
 }
 
-fn read_secondary_preview_entries(
+pub(super) fn read_mp_entries(
     source: &mut impl Source,
     mpf_header: &TiffHeader,
 ) -> Result<Vec<MpEntry>> {
@@ -89,7 +93,6 @@ fn read_secondary_preview_entries(
         .iter()
         .take(image_count)
         .map(|entry_bytes| MpEntry::parse(entry_bytes, tiff.byte_order))
-        .filter(MpEntry::is_secondary_jpeg_preview)
         .collect())
 }
 

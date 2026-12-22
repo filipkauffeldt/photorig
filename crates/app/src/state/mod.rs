@@ -96,6 +96,7 @@ mod upload_queue;
 pub(crate) mod uploads;
 mod uploads_ui;
 mod voice_memo;
+mod watched_folders;
 mod watermark_choice;
 mod wheel_travel;
 mod window;
