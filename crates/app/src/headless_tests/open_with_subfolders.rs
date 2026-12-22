@@ -485,6 +485,29 @@ fn only_the_folder_being_scanned_shows_progress_even_after_another_is_opened() {
 }
 
 #[test]
+fn a_folder_being_scanned_shows_dots_before_its_count_is_known() {
+    let tree = Tree::shoot();
+    let older = Tree::holding(&["Older/a.jpg"]);
+    let parent = tree.path(PARENT);
+    let gate = Arc::default();
+    let mut app = empty_library();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&older.path("Older")), false);
+    app.scan_behind(&gate);
+    let _held = gate.lock().unwrap();
+    app.runtime
+        .update(|state, _| state.folder_list.hold_folder_counts());
+    app.open_with_subfolders(&parent);
+
+    app.click("folder1");
+
+    assert_eq!(app.state().folder_list.rows()[0].photo_count, None);
+    assert!(app.shows("folder0-scanning"));
+    let [_, _, width, height] = rect_of(&app, "folder0-scanning");
+    assert!(width > 0.0 && height > 0.0, "{width} by {height}");
+}
+
+#[test]
 fn a_scan_that_finds_nothing_brings_the_count_back() {
     let tree = Tree::holding(&["match/a.jpg"]);
     let parent = tree.path("match");
