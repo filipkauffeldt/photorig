@@ -16,6 +16,7 @@ struct ServerBehavior {
     refuse_login: bool,
     reject_stor_with_full_disk: bool,
     drop_after_bytes: Option<u64>,
+    drop_at_first_mkd: bool,
     read_delay: Duration,
     wait_for_two_concurrent_uploads: bool,
     listen_on_ipv6: bool,
@@ -182,6 +183,13 @@ impl ScriptedFtpServer {
                     } else {
                         let _ = self.reply(&mut control, "550 no such directory");
                     }
+                }
+                "MKD"
+                    if self.behavior.drop_at_first_mkd
+                        && !self.shared.dropped.swap(true, Ordering::SeqCst) =>
+                {
+                    let _ = control.shutdown(Shutdown::Both);
+                    return;
                 }
                 "MKD" => match std::fs::create_dir(self.root.join(relative_path(argument))) {
                     Ok(()) => {
@@ -692,6 +700,25 @@ fn resumes_a_dropped_connection_mid_file() {
         .join("incoming")
         .join(source.file_name().unwrap());
     assert_eq!(std::fs::read(&uploaded).unwrap(), source_bytes);
+}
+
+#[test]
+fn a_connection_lost_while_creating_the_remote_directory_is_retried() {
+    let temp = tempfile::tempdir().unwrap();
+    let behavior = ServerBehavior {
+        drop_at_first_mkd: true,
+        ..ServerBehavior::default()
+    };
+    let (address, _shared) = ScriptedFtpServer::spawn(temp.path(), behavior);
+    let source = source_of_length(temp.path(), 5);
+
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+
+    assert_succeeded(&collected, job);
 }
 
 #[test]

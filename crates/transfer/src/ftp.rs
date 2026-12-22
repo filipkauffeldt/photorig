@@ -724,10 +724,14 @@ impl FtpTransport {
     }
 
     fn enter_directory(&mut self, path: &str) -> Result<bool> {
-        let entered = self
+        match self
             .server_wait
-            .reply(DIRECTORY, self.connection.cwd(path))?;
-        Ok(entered.is_ok())
+            .reply(DIRECTORY, self.connection.cwd(path))?
+        {
+            Ok(()) => Ok(true),
+            Err(FtpError::UnexpectedResponse(_)) => Ok(false),
+            Err(failure) => Err(map_ftp_error(failure, &self.host)),
+        }
     }
 }
 
