@@ -1026,6 +1026,7 @@ mod tests {
                 paired_files: PairedFiles::JpegOnly,
                 voice_memos: true,
                 apply_crop: false,
+                convert_to_srgb: true,
                 resize_long_edge: Some(2048),
                 watermark: Some(Watermark {
                     mark: WatermarkMark::Logo {

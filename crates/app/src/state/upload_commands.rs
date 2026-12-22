@@ -422,6 +422,7 @@ impl State {
         };
         let rename = template_of(&dialog.rename.text);
         let resize = dialog.resize.pixels();
+        let convert_to_srgb = dialog.convert_to_srgb;
         let pair_file = PairFile::default();
         let entries: Vec<ExportEntry> = self
             .browsing
@@ -435,6 +436,7 @@ impl State {
                     orientation: self.photos.orientation_of(photo),
                     rename: rename.clone(),
                     resize,
+                    convert_to_srgb,
                 })
             })
             .collect();

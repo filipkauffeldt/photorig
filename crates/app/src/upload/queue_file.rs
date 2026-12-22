@@ -334,6 +334,7 @@ mod tests {
                     size_limit_bytes: options.size_limit_bytes(),
                     crop: None,
                     long_edge: None,
+                    convert_to_srgb: false,
                     watermark: None,
                     orientation: photorig_core::Orientation::default(),
                 },

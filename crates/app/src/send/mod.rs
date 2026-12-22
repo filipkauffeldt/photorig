@@ -27,7 +27,7 @@ pub(crate) use prepare::{PreparedFile, discard_prepared_file, prepare_file};
 pub(crate) use render::RenderSpec;
 pub(crate) use saved_plan::{SavedPlannedFile, restore_planned_file, save_planned_file};
 pub(crate) use scratch::remove_leftovers_from_a_previous_run;
-pub(crate) use source_facts::read_source_facts;
+pub(crate) use source_facts::{convert_to_srgb, read_source_facts};
 pub(crate) use watermark::{
     DEFAULT_OPACITY_PERCENT, DEFAULT_SIZE_PERCENT, GridPosition, Watermark, WatermarkMark,
 };

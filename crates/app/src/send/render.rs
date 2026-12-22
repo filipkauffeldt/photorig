@@ -9,7 +9,8 @@ use super::error::SendError;
 use super::metadata::embed_in_upright_jpeg;
 use super::options::LOWEST_JPEG_QUALITY;
 use super::source_facts::{
-    SourceFacts, facts_in_jpeg, facts_of_raw, is_jpeg_preview, largest_embedded_preview,
+    SourceFacts, convert_to_srgb, facts_in_jpeg, facts_of_raw, is_jpeg_preview,
+    largest_embedded_preview,
 };
 use super::watermark::{Watermark, apply_watermark};
 use crate::crop_geometry::crop_rectangle_in_picture;
@@ -26,6 +27,7 @@ pub(crate) struct RenderSpec {
     pub(crate) size_limit_bytes: Option<u64>,
     pub(crate) crop: Option<Crop>,
     pub(crate) long_edge: Option<u32>,
+    pub(crate) convert_to_srgb: bool,
     pub(crate) watermark: Option<Watermark>,
     pub(crate) orientation: Orientation,
 }
@@ -39,7 +41,8 @@ pub(crate) fn render_jpeg(
     let upright = orient(stored, spec.orientation);
     let cropped = crop_if_asked(upright, spec);
     let sized = shrink_to_long_edge(cropped, spec.long_edge, source)?;
-    let marked = watermark_if_asked(sized, spec, source)?;
+    let (colored, source_facts) = convert_to_srgb_if_asked(sized, source_facts, spec, source)?;
+    let marked = watermark_if_asked(colored, spec, source)?;
     encode_to_fit(source, marked, spec, metadata, &source_facts)
 }
 
@@ -98,6 +101,19 @@ fn shrink_to_long_edge(
             .map_err(|failure| SendError::undecodable(source, failure)),
         None => Ok(image),
     }
+}
+
+fn convert_to_srgb_if_asked(
+    mut image: RgbaImage,
+    source_facts: SourceFacts,
+    spec: &RenderSpec,
+    source: &Path,
+) -> Result<(RgbaImage, SourceFacts), SendError> {
+    if !spec.convert_to_srgb {
+        return Ok((image, source_facts));
+    }
+    let converted_facts = convert_to_srgb(source, source_facts, &mut image.pixels)?;
+    Ok((image, converted_facts))
 }
 
 fn watermark_if_asked(
@@ -199,7 +215,15 @@ fn encode_with_metadata(
 
 #[cfg(test)]
 mod tests {
+    use photorig_meta::{ExifColorSpace, srgb_compatible_profile};
+
     use super::*;
+    use crate::display_color::UnusableProfile;
+    use crate::display_color::tests::{
+        ADOBE_RGB_STORED_SHOWN_IN_SRGB, STORED, assert_color_at, assert_says_srgb, solid_jpeg,
+        with_app_segment,
+    };
+    use crate::send::source_facts::UnknownColors;
 
     fn noisy_picture(width: u32, height: u32) -> RgbaImage {
         let mut pixels = Vec::new();
@@ -236,6 +260,7 @@ mod tests {
             size_limit_bytes: None,
             crop: None,
             long_edge: None,
+            convert_to_srgb: false,
             watermark: None,
             orientation: Orientation::Normal,
         }
@@ -287,16 +312,16 @@ mod tests {
         assert_eq!(decoded_size(&rendered(&source, &spec)), (480, 320));
     }
 
-    fn logo_file(folder: &Path) -> std::path::PathBuf {
+    const WHITE: [u8; 4] = [255; 4];
+
+    fn logo_file(folder: &Path, color: [u8; 4]) -> std::path::PathBuf {
         let file = folder.join("logo.png");
         let writer = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
         let mut encoder = png::Encoder::new(writer, 20, 10);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().unwrap();
-        writer
-            .write_image_data(&[255, 255, 255, 255].repeat(200))
-            .unwrap();
+        writer.write_image_data(&color.repeat(200)).unwrap();
         writer.finish().unwrap();
         file
     }
@@ -319,7 +344,7 @@ mod tests {
     fn a_watermark_is_drawn_after_the_resize_so_its_size_follows_the_sent_picture() {
         let folder = tempfile::tempdir().unwrap();
         let source = source_jpeg(folder.path());
-        let watermark = bottom_right_watermark(logo_file(folder.path()), 50);
+        let watermark = bottom_right_watermark(logo_file(folder.path(), WHITE), 50);
         let spec = RenderSpec {
             long_edge: Some(320),
             watermark: Some(watermark),
@@ -538,5 +563,91 @@ mod tests {
         let jpeg = render_jpeg(&source, &spec(), &metadata).unwrap();
 
         assert_eq!(metadata_written_in(&jpeg).rating, metadata.rating);
+    }
+
+    fn srgb_spec() -> RenderSpec {
+        RenderSpec {
+            convert_to_srgb: true,
+            quality: 100,
+            ..spec()
+        }
+    }
+
+    fn source_file(folder: &Path, jpeg: &[u8]) -> std::path::PathBuf {
+        let source = folder.join("source.jpg");
+        std::fs::write(&source, jpeg).unwrap();
+        source
+    }
+
+    #[test]
+    fn an_adobe_rgb_photo_is_written_as_srgb_in_pixels_profile_and_exif() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_file(folder.path(), &solid_jpeg(ExifColorSpace::AdobeRgb));
+
+        let converted = rendered(&source, &srgb_spec());
+
+        assert_color_at(&converted, 32, 24, ADOBE_RGB_STORED_SHOWN_IN_SRGB);
+        assert_says_srgb(&converted);
+    }
+
+    #[test]
+    fn an_srgb_photo_without_a_profile_keeps_its_values_and_gets_the_srgb_profile() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_file(folder.path(), &solid_jpeg(ExifColorSpace::Srgb));
+
+        let sent = rendered(&source, &srgb_spec());
+
+        assert_color_at(&sent, 32, 24, STORED);
+        assert_says_srgb(&sent);
+    }
+
+    #[test]
+    fn a_watermark_keeps_its_own_colors_on_a_converted_photo() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = source_file(folder.path(), &solid_jpeg(ExifColorSpace::AdobeRgb));
+        let logo_color = [40, 180, 60, 255];
+        let spec = RenderSpec {
+            watermark: Some(bottom_right_watermark(
+                logo_file(folder.path(), logo_color),
+                50,
+            )),
+            ..srgb_spec()
+        };
+
+        let marked = rendered(&source, &spec);
+
+        assert_color_at(&marked, 48, 40, [40, 180, 60]);
+    }
+
+    #[test]
+    fn a_photo_whose_colors_cannot_be_known_fails_instead_of_being_labelled_srgb() {
+        let folder = tempfile::tempdir().unwrap();
+        let untagged = solid_jpeg(ExifColorSpace::Uncalibrated);
+        let with_profile = |profile: &[u8]| {
+            let payload = [b"ICC_PROFILE\0\x01\x01".as_slice(), profile].concat();
+            with_app_segment(&untagged, 0xe2, &payload)
+        };
+        let mut gray = srgb_compatible_profile();
+        gray[16..20].copy_from_slice(b"GRAY");
+        let cases = [
+            (untagged.clone(), UnknownColors::Uncalibrated),
+            (
+                with_profile(b"not a profile"),
+                UnusableProfile::Damaged.into(),
+            ),
+            (with_profile(&gray), UnusableProfile::NotRgb.into()),
+        ];
+
+        for (jpeg, expected) in cases {
+            let source = source_file(folder.path(), &jpeg);
+
+            let failure =
+                render_jpeg(&source, &srgb_spec(), &PhotoMetadata::default()).unwrap_err();
+
+            assert!(
+                matches!(failure, SendError::Unconvertible { reason, .. } if reason == expected),
+                "{failure}, expected {expected}"
+            );
+        }
     }
 }

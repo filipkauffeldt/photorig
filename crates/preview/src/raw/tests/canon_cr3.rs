@@ -393,3 +393,19 @@ fn reads_focus_from_cmt3_and_opens_the_file_when_that_box_is_damaged() {
         assert_eq!(info.previews.len(), 3);
     }
 }
+
+#[test]
+fn reads_the_color_space_a_canon_camera_notes_in_its_maker_note() {
+    for (code, expected) in [(1, CameraColorSpace::Srgb), (2, CameraColorSpace::AdobeRgb)] {
+        let mut note = TiffWriter::new(Little);
+        let ifd = note.append_ifd(vec![(0x00B4, TagValue::Short(vec![code]))], 0);
+        let cr3 = SyntheticCr3 {
+            maker_note_box: Some(note.finish(ifd)),
+            ..SyntheticCr3::default()
+        };
+
+        let info = RawInfo::from_bytes(&cr3.build()).unwrap();
+
+        assert_eq!(info.color_space, Some(expected), "{code}");
+    }
+}

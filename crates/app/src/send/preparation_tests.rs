@@ -203,6 +203,7 @@ fn plain_render() -> Content {
             size_limit_bytes: None,
             crop: None,
             long_edge: None,
+            convert_to_srgb: false,
             watermark: None,
             orientation: Orientation::Normal,
         },

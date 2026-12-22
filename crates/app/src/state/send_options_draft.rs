@@ -34,6 +34,7 @@ pub(crate) struct SendOptionsDraft {
     pub(crate) paired_files: PairedFiles,
     pub(crate) voice_memos: bool,
     pub(crate) apply_crop: bool,
+    pub(crate) convert_to_srgb: bool,
     pub(crate) resize: ResizeChoice,
     pub(crate) watermark: WatermarkChoice,
     pub(crate) metadata_template: Option<PathBuf>,
@@ -59,6 +60,7 @@ impl SendOptionsDraft {
             paired_files: options.paired_files,
             voice_memos: options.voice_memos,
             apply_crop: options.apply_crop,
+            convert_to_srgb: options.convert_to_srgb,
             resize: ResizeChoice::remembered(options.resize_long_edge),
             watermark: WatermarkChoice::remembered(options.watermark.as_ref()),
             metadata_template: options.metadata_template.clone(),
@@ -80,6 +82,7 @@ impl SendOptionsDraft {
             paired_files: self.paired_files,
             voice_memos: self.voice_memos,
             apply_crop: self.apply_crop,
+            convert_to_srgb: self.convert_to_srgb,
             resize_long_edge: self.resize.pixels(),
             watermark: self.watermark.watermark(),
             metadata_template: self.metadata_template.clone(),
@@ -143,6 +146,7 @@ mod tests {
             paired_files: PairedFiles::JpegOnly,
             voice_memos: true,
             apply_crop: false,
+            convert_to_srgb: true,
             resize_long_edge: Some(1600),
             watermark: Some(Watermark {
                 mark: WatermarkMark::Text {

@@ -389,6 +389,7 @@ fn photos_to_export(count: usize) -> (TempDir, Vec<ExportEntry>) {
                 orientation: photorig_core::Orientation::Normal,
                 rename: None,
                 resize: None,
+                convert_to_srgb: false,
             }
         })
         .collect();
