@@ -148,7 +148,7 @@ fn group_of_options(
 ) -> El {
     let ink = match enabled {
         true => colors().text,
-        false => colors().dim,
+        false => colors().line_dim,
     };
     let toggle_icon = el()
         .key(group_icon.key)
@@ -197,7 +197,7 @@ pub(super) fn label_mark(option: LabelOption) -> El {
         LabelOption::NoLabel => el()
             .size(size::DOT, size::DOT)
             .radius(size::DOT / 2.0)
-            .fill(colors().dim),
+            .fill(colors().line_dim),
     }
 }
 

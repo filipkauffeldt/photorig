@@ -311,7 +311,7 @@ fn skip_row(state: &State, locked: bool) -> El {
     let label = text("Copy missing files")
         .font(type_::BODY)
         .color(if disabled {
-            colors().dim
+            colors().line_dim
         } else {
             colors().muted
         });

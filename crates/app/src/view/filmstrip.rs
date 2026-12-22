@@ -7,6 +7,7 @@ use rune_kit::ScrollBar;
 use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, speaker_mark, upload_mark_of};
+use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
 use super::unreadable;
 use crate::loader::Loader;
@@ -175,6 +176,15 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
             state.open_photo_menu(index, press, transaction);
         })
+        .label(photo_accessible_name(
+            record,
+            parts.uploads,
+            parts
+                .loader
+                .is_unreadable(index)
+                .then_some(unreadable::LABEL),
+        ))
+        .a11y_selected(parts.browsing.selection().contains(index))
 }
 
 fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
@@ -277,6 +287,6 @@ fn tag_square(index: usize, record: &ImageRecord, metrics: &StripMetrics) -> El 
         .radius(size::IMAGE_RADIUS);
     match record.tagged {
         true => tag.fill(colors().text),
-        false => tag.border(size::HAIRLINE, colors().dim),
+        false => tag.border(size::HAIRLINE, colors().line_dim),
     }
 }

@@ -24,6 +24,7 @@ mod marks;
 mod metadata;
 mod name_cut;
 mod overlay_scroll;
+mod photo_name;
 mod picture;
 mod problem;
 mod quit;

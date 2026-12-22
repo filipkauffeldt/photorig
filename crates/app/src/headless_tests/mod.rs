@@ -6,6 +6,7 @@ mod caption_start;
 mod capture_time;
 mod chrome_layout;
 mod code_viewer;
+mod contrast_and_labels;
 mod crop;
 mod culling;
 mod deleting;

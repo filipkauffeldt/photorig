@@ -77,7 +77,7 @@ fn value_box(state: &State, field: Field, row: &DraftRow) -> El {
         .radius(size::FIELD_RADIUS)
         .fill(colors().raised);
     let boxed = match row.input.focused {
-        true => boxed.outline(size::HAIRLINE, 0.0, colors().dim),
+        true => boxed.outline(size::HAIRLINE, 0.0, colors().line_dim),
         false => boxed,
     };
     let boxed = match row.included {

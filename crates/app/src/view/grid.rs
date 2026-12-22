@@ -11,6 +11,7 @@ use super::crop::crop_outline;
 use super::marks::grouped_thousands;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::name_cut::cut_to;
+use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
 use super::unreadable;
 use crate::loader::{Loader, ThumbnailCache};
@@ -290,18 +291,29 @@ fn photo_tile_at(state: &State, position: Option<usize>) -> El {
     let Some((index, record)) = photo else {
         return el();
     };
-    col()
-        .w(parts.layout.cell_width)
-        .h(parts.layout.row_height)
-        .child(cell(&parts, index, record))
+    cell(&parts, index, record)
 }
 
 fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
+    let state = parts
+        .photos
+        .placeholders()
+        .get(index)
+        .map(placeholder_label)
+        .filter(|label| !label.is_empty())
+        .or_else(|| {
+            parts
+                .loader
+                .is_unreadable(index)
+                .then_some(unreadable::LABEL)
+        });
     let cell = col()
         .w(parts.layout.cell_width)
+        .h(parts.layout.row_height)
         .gap(size::CAPTION_GAP)
         .child(picture_frame(parts, index))
-        .child(caption(parts, index, record));
+        .child(caption(parts, index, record))
+        .label(photo_accessible_name(record, parts.uploads, state));
     if parts.photos.placeholders().contains(index) {
         return cell;
     }
@@ -319,6 +331,7 @@ fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
         .on_secondary_press(move |state: &mut State, press, transaction: &mut Tx| {
             state.open_photo_menu(index, press, transaction);
         })
+        .a11y_selected(parts.selection.contains(index))
 }
 
 pub(super) fn selection_outline(cursor: usize, selection: &Selection, index: usize) -> Color {

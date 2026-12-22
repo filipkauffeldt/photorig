@@ -5,7 +5,7 @@ use super::picture::{fitted_size, shown_aspect};
 use crate::state::PictureSources;
 use crate::theme::{colors, size, space, type_};
 
-const LABEL: &str = "Unreadable";
+pub(super) const LABEL: &str = "Unreadable";
 
 static UNREADABLE: Icon = Icon {
     name: "unreadable",

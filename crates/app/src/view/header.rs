@@ -432,7 +432,7 @@ fn view_switcher(view_mode: ViewMode) -> El {
 fn metadata_toggle(metadata_panel_is_shown: bool) -> El {
     let ink = match metadata_panel_is_shown {
         true => colors().text,
-        false => colors().dim,
+        false => colors().line_dim,
     };
     el().key("toggle-metadata")
         .size(size::DOT_BUTTON, size::DOT_BUTTON)

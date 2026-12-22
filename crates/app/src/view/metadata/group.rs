@@ -47,7 +47,7 @@ fn header(panel: &Panel, group: FoldedGroup, open: bool) -> El {
         .h(size::FIELD)
         .gap(space::M)
         .center_y()
-        .child(icon(chevron, size::ICON).color(colors().dim))
+        .child(icon(chevron, size::ICON).color(colors().line_dim))
         .child(
             text(group.title())
                 .font(type_::SECONDARY)
