@@ -1,5 +1,9 @@
+use std::net::TcpListener;
+use std::path::Path;
+
 use photorig_transfer::{
-    AuthMethod, DestinationPreset, Protocol, ServerIdentity, TransferError, TrustProblem, keychain,
+    AuthMethod, DestinationPreset, IfExists, JobId, Protocol, ServerIdentity, TransferError,
+    TrustProblem, UploadJob, keychain,
 };
 use rune_kit::NumberFieldState;
 
@@ -966,4 +970,74 @@ fn testing_a_key_file_uses_the_typed_passphrase() {
         summaries,
         ["Passphrase needed", "Wrong passphrase", "Login refused"]
     );
+}
+
+#[test]
+fn a_waiting_upload_never_signs_in_to_the_old_server_once_its_destination_names_another() {
+    let photos = tempfile::tempdir().unwrap();
+    let photo = photos.path().join("a.jpg");
+    std::fs::write(&photo, "a picture").unwrap();
+    let address = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut app = synthetic(5);
+    fill_destination_form(&mut app, address.port(), PASSWORD);
+    app.click("preset-save");
+    let job = enqueue_to_the_saved_preset(&mut app, &photo);
+    app.wait_until("the job waits", move |state| {
+        phase_of(state, job) == Some(UploadPhase::Waiting)
+    });
+
+    app.click("preset-edit0");
+    app.runtime.update(|state, _| {
+        let draft = state.preset_draft_mut().unwrap();
+        draft.host = rune::TextEdit::new("elsewhere.invalid");
+        draft.password = rune::TextEdit::new("the new password");
+        state.save_preset_draft();
+    });
+    let old_root = tempfile::tempdir().unwrap();
+    let old_server =
+        ScriptedFtpServer::spawn_on(address, old_root.path(), ServerBehavior::default());
+    app.wait_until("the job ends", move |state| {
+        matches!(
+            phase_of(state, job),
+            Some(UploadPhase::Failed | UploadPhase::Succeeded)
+        )
+    });
+
+    assert_eq!(
+        *old_server.passwords_offered.lock().unwrap(),
+        Vec::<String>::new()
+    );
+    let view = app.state().uploads.view_of(job).unwrap();
+    assert_eq!(
+        view.failure.as_deref(),
+        Some("agency now points at another server")
+    );
+}
+
+fn enqueue_to_the_saved_preset(app: &mut Harness, photo: &Path) -> JobId {
+    let mut enqueued = None;
+    app.runtime.update(|state, _| {
+        let destination = state.uploads_ui.presets().presets[0].resolve().unwrap();
+        let job = UploadJob {
+            local_path: photo.to_owned(),
+            destination,
+            remote_file_name: Some("a.jpg".into()),
+            if_exists: IfExists::Replace,
+        };
+        enqueued = Some(state.uploads.enqueue(QueuedUpload::an_untouched_file(
+            photo.to_owned(),
+            job,
+            "a.jpg",
+            "agency",
+        )));
+    });
+    app.settle();
+    enqueued.unwrap()
+}
+
+fn phase_of(state: &State, job: JobId) -> Option<UploadPhase> {
+    state.uploads.view_of(job).map(|view| view.phase)
 }

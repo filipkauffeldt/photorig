@@ -10,6 +10,7 @@ use photorig_meta::CodeReplacementSet;
 use photorig_transfer::{DestinationPreset, JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
+use self::saved_destinations::SavedDestinations;
 use self::send_history::SendHistory;
 use crate::file_ops::MovedFile;
 use crate::metadata::SaveCheck;
@@ -224,6 +225,7 @@ pub(crate) struct Uploads {
     retried_while_waiting: HashSet<JobId>,
     temporary_files: HashMap<JobId, PathBuf>,
     handed_to_the_queue: HashSet<JobId>,
+    saved_destinations: SavedDestinations,
     pending_copies: HashMap<JobId, PendingCopy>,
     marks: HashMap<PathBuf, PhotoUploads>,
     waiting_photos: HashSet<PathBuf>,
@@ -257,6 +259,7 @@ impl Uploads {
             retried_while_waiting: HashSet::new(),
             temporary_files: HashMap::new(),
             handed_to_the_queue: HashSet::new(),
+            saved_destinations: SavedDestinations::default(),
             pending_copies: HashMap::new(),
             marks: HashMap::new(),
             waiting_photos: HashSet::new(),
@@ -315,6 +318,9 @@ impl Uploads {
     }
 
     fn hand_to_the_queue(&mut self, job_id: JobId, job: UploadJob) {
+        if let Some(recipe) = self.recipes.get(&job_id) {
+            (self.saved_destinations).tell_where_it_points(&self.queue, job_id, &recipe.upload);
+        }
         self.handed_to_the_queue.insert(job_id);
         self.queue.enqueue_with_id(job_id, job);
     }

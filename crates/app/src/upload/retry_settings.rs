@@ -12,7 +12,13 @@ pub(crate) fn take_the_presets_connection_settings(
     job: JobSettings,
     presets: &[DestinationPreset],
 ) -> Result<(), String> {
-    let Some(preset) = preset_the_job_was_sent_with(&job, presets) else {
+    let sent_with = preset_the_job_was_sent_with(
+        job.preset_id.as_deref(),
+        job.destination_name,
+        &job.destination.credential,
+        presets,
+    );
+    let Some(preset) = sent_with else {
         return Ok(());
     };
     let current = preset.resolve().map_err(|failure| failure.to_string())?;
@@ -32,8 +38,10 @@ pub(crate) fn take_the_presets_connection_settings(
     Ok(())
 }
 
-fn preset_the_job_was_sent_with<'a>(
-    job: &JobSettings,
+pub(crate) fn preset_the_job_was_sent_with<'a>(
+    preset_id: Option<&str>,
+    destination_name: &str,
+    credential: &Credential,
     presets: &'a [DestinationPreset],
 ) -> Option<&'a DestinationPreset> {
     let with_id = |id: &str| {
@@ -42,15 +50,15 @@ fn preset_the_job_was_sent_with<'a>(
             .find(|preset| preset.keychain_account() == id)
     };
     // A queue saved before jobs kept the preset's id has it only as a password's account.
-    let password_account = match &job.destination.credential {
+    let password_account = match credential {
         Credential::Keychain { account } => Some(account.as_str()),
         _ => None,
     };
-    match job.preset_id.as_deref().or(password_account) {
+    match preset_id.or(password_account) {
         Some(id) => with_id(id),
         None => presets
             .iter()
-            .find(|preset| preset.name == *job.destination_name),
+            .find(|preset| preset.name == destination_name),
     }
 }
 

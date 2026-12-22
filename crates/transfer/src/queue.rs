@@ -14,7 +14,9 @@ use crate::commit::{
 use crate::fingerprint::SourceFingerprint;
 use crate::job::{JobId, UploadEvent, UploadJob};
 use crate::placement::{Placement, choose_placement, placement_named};
-use crate::server_wait::{CANCEL_POLL_INTERVAL, ServerWait, Timeouts};
+use crate::server_wait::{
+    CANCEL_POLL_INTERVAL, DestinationWatch, NamedHosts, ServerWait, Timeouts,
+};
 use crate::transport::{Transport, connect_transport};
 use crate::{Result, TransferError};
 
@@ -63,6 +65,7 @@ pub struct UploadQueue {
     commands: Sender<Command>,
     next_job_id: Arc<AtomicU64>,
     dispatcher_thread: Arc<Mutex<Option<JoinHandle<()>>>>,
+    named_hosts: NamedHosts,
 }
 
 enum Command {
@@ -104,6 +107,8 @@ impl UploadQueue {
         let (commands, command_receiver) = mpsc::channel();
         let (completions, completion_receiver) = mpsc::channel::<Completion>();
         let events_for_dispatcher = events.clone();
+        let named_hosts = NamedHosts::default();
+        let hosts_for_dispatcher = named_hosts.clone();
         let dispatcher_thread = std::thread::Builder::new()
             .name("upload-queue".into())
             .spawn(move || {
@@ -113,6 +118,7 @@ impl UploadQueue {
                     completions,
                     events_for_dispatcher,
                     options,
+                    hosts_for_dispatcher,
                 )
             })
             .expect("the upload queue can spawn its dispatcher thread");
@@ -120,6 +126,7 @@ impl UploadQueue {
             commands,
             next_job_id: Arc::new(AtomicU64::new(0)),
             dispatcher_thread: Arc::new(Mutex::new(Some(dispatcher_thread))),
+            named_hosts,
         }
     }
 
@@ -149,6 +156,15 @@ impl UploadQueue {
 
     pub fn retry(&self, job_id: JobId) {
         let _ = self.commands.send(Command::Retry(job_id));
+    }
+
+    /// The destination job `job_id` was made from now names `host`. If the job's server is another
+    /// one, it does not sign in there again and fails; a transfer already signed in may finish.
+    /// Call this before storing a changed password.
+    pub fn destination_names_host(&self, job_id: JobId, destination_name: &str, host: &str) {
+        let named = (destination_name.to_owned(), host.to_owned());
+        let mut named_hosts = (self.named_hosts.lock()).unwrap_or_else(PoisonError::into_inner);
+        named_hosts.insert(job_id, named);
     }
 
     pub fn shutdown(self) {
@@ -192,6 +208,7 @@ struct Dispatcher {
     worker_threads: Vec<JoinHandle<()>>,
     events: Sender<UploadEvent>,
     completions: Sender<Completion>,
+    named_hosts: NamedHosts,
 }
 
 #[derive(Clone, Default)]
@@ -201,6 +218,7 @@ struct JobSignals {
     superseded: Arc<AtomicBool>,
     // Held while a worker reports its end, so that a successor's events only come after.
     ending: Arc<Mutex<()>>,
+    destination: DestinationWatch,
 }
 
 struct RunningJob {
@@ -254,6 +272,7 @@ fn dispatch_commands(
     completion_sender: Sender<Completion>,
     events: Sender<UploadEvent>,
     options: QueueOptions,
+    named_hosts: NamedHosts,
 ) {
     let mut dispatcher = Dispatcher {
         options,
@@ -265,6 +284,7 @@ fn dispatch_commands(
         worker_threads: Vec::new(),
         events,
         completions: completion_sender,
+        named_hosts,
     };
     loop {
         let received = commands.recv_timeout(COMPLETION_POLL_INTERVAL);
@@ -445,7 +465,14 @@ impl Dispatcher {
         let file_name = entry.file_name.clone();
         let destination_key = entry.destination_key.clone();
         let remote_target_key = entry.remote_target_key.clone();
-        let signals = JobSignals::default();
+        let signals = JobSignals {
+            destination: DestinationWatch {
+                named_hosts: self.named_hosts.clone(),
+                job_id: Some(job_id),
+                job_host: job.destination.host.clone(),
+            },
+            ..JobSignals::default()
+        };
         let running = RunningJob {
             signals: signals.clone(),
             successor: None,
@@ -605,6 +632,7 @@ fn upload_with_retries(
         wanted_file_name: &wanted_file_name,
         cancel_flag: &signals.cancel,
         superseded: &signals.superseded,
+        destination: &signals.destination,
         options,
     };
     let mut unsettled = Unsettled::default();
@@ -678,6 +706,7 @@ struct AttemptInput<'a> {
     wanted_file_name: &'a str,
     cancel_flag: &'a Arc<AtomicBool>,
     superseded: &'a Arc<AtomicBool>,
+    destination: &'a DestinationWatch,
     options: &'a QueueOptions,
 }
 
@@ -693,6 +722,7 @@ impl AttemptInput<'_> {
             timeouts,
             self.cancel_flag.clone(),
         )
+        .watching(self.destination.clone())
     }
 }
 
@@ -962,7 +992,8 @@ fn wait_before_next_attempt(
             return Err(TransferError::Canceled);
         }
         let remaining = wake_at.saturating_duration_since(Instant::now());
-        if signals.try_now.swap(false, Ordering::Relaxed) || remaining.is_zero() {
+        let moved = signals.destination.check().is_err();
+        if signals.try_now.swap(false, Ordering::Relaxed) || moved || remaining.is_zero() {
             return Ok(());
         }
         std::thread::sleep(remaining.min(CANCEL_POLL_INTERVAL));

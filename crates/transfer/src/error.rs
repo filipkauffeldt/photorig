@@ -10,6 +10,8 @@ pub enum TransferError {
     LoginRefused { username: String, host: String },
     #[error("host unreachable: {host}")]
     HostUnreachable { host: String },
+    #[error("{destination} now points at another server")]
+    ServerChanged { destination: String },
     #[error("the connection to {host} dropped")]
     ConnectionDropped { host: String },
     #[error("timed out waiting for {awaited} from {host}")]

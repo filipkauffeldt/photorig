@@ -535,7 +535,10 @@ impl State {
 
     pub(crate) fn restore_the_upload_presets(&mut self) {
         match self.config.load_upload_presets() {
-            Ok(presets) => self.uploads_ui.replace_presets(presets),
+            Ok(presets) => {
+                self.uploads.follow_the_destinations(&presets.presets);
+                self.uploads_ui.replace_presets(presets);
+            }
             Err(failure) => self.report_unreadable_upload_presets(&failure),
         }
     }
@@ -569,9 +572,11 @@ impl State {
                 .show_failure(Problem::new("Preset not saved", error.to_string()));
             return;
         }
+        self.uploads_ui.save_preset(preset.clone());
+        self.uploads
+            .follow_the_destinations(&self.uploads_ui.presets().presets);
         store_draft_secret(&preset, &draft, &mut self.notices);
         self.store_draft_options(&preset.name, &draft);
-        self.uploads_ui.save_preset(preset);
         if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
             self.notices
                 .report_problem("Upload presets not saved", &error);

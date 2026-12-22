@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Default)]
@@ -12,6 +13,7 @@ pub(crate) struct ServerBehavior {
 
 pub(crate) struct ScriptedFtpServer {
     pub(crate) address: SocketAddr,
+    pub(crate) passwords_offered: Arc<Mutex<Vec<String>>>,
 }
 
 impl ScriptedFtpServer {
@@ -22,7 +24,11 @@ impl ScriptedFtpServer {
     pub(crate) fn spawn_on(address: SocketAddr, root: &Path, behavior: ServerBehavior) -> Self {
         let listener = TcpListener::bind(address).unwrap();
         let address = listener.local_addr().unwrap();
-        let server = Self { address };
+        let server = Self {
+            address,
+            passwords_offered: Arc::default(),
+        };
+        let passwords_offered = server.passwords_offered.clone();
         let root = root.to_path_buf();
         std::thread::spawn(move || {
             for control in listener.incoming() {
@@ -30,6 +36,7 @@ impl ScriptedFtpServer {
                 let connection = Connection {
                     root: root.clone(),
                     behavior: behavior.clone(),
+                    passwords_offered: passwords_offered.clone(),
                 };
                 std::thread::spawn(move || connection.serve(control));
             }
@@ -41,6 +48,7 @@ impl ScriptedFtpServer {
 struct Connection {
     root: PathBuf,
     behavior: ServerBehavior,
+    passwords_offered: Arc<Mutex<Vec<String>>>,
 }
 
 impl Connection {
@@ -61,6 +69,7 @@ impl Connection {
                     let _ = self.reply(&mut control, "331 password needed");
                 }
                 "PASS" => {
+                    self.passwords_offered.lock().unwrap().push(argument.into());
                     let wrong_password = (self.behavior.expected_password.as_deref())
                         .is_some_and(|expected| expected != argument);
                     if self.behavior.refuse_login || wrong_password {
