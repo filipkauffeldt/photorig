@@ -105,6 +105,18 @@ fn asks_to_zoom(wheel: &WheelEvent) -> bool {
 }
 
 impl State {
+    pub(crate) fn resize_stage(&mut self, [_, _, width, height]: [f32; 4], transaction: &mut Tx) {
+        self.window.resize_stage(width, height);
+        if self.browsing.zoomed_level().is_none() {
+            return;
+        }
+        self.load_loupe_window();
+        // A snapshot is drawn after layout with nothing polled, so inline decodes report here.
+        if self.loader.decodes_inline() {
+            self.apply_loader_events(transaction);
+        }
+    }
+
     pub(super) fn toggle_zoom(&mut self, display_scale: f32) {
         match self.browsing.zoomed_level() {
             Some(_) => self.zoom_to_fit(),

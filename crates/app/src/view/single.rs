@@ -50,7 +50,7 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .on_layout(|state: &mut State, rect| state.window.resize_stage(rect[2], rect[3]))
+        .on_layout_tx(State::resize_stage)
         .on_wheel(State::wheel_over_stage)
         .on_magnify(State::magnify_stage)
         .on_double_press(State::double_click_stage)

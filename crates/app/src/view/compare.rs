@@ -40,7 +40,7 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
         .px(size::SHEET_PAD)
         .py(space::L)
         .gap(size::GAP_X)
-        .on_layout(|state: &mut State, rect| state.window.resize_stage(rect[2], rect[3]))
+        .on_layout_tx(State::resize_stage)
         .on_wheel(State::wheel_over_compare)
         .children(
             state

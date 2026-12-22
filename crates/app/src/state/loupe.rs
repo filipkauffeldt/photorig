@@ -469,6 +469,25 @@ mod tests {
     }
 
     #[test]
+    fn a_crop_decoded_for_a_grown_stage_is_placed_before_anything_is_polled() {
+        let mut state = decoding_inline_on_photo(5);
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+        zoom_past_the_screen_picture(&mut state);
+
+        state.resize_stage([0.0, 0.0, 4000.0, 3000.0], &mut Tx::default());
+
+        let image = &state.loupe.images[&5];
+        let whole_picture = Region {
+            left: 0.0,
+            top: 0.0,
+            right: 1.0,
+            bottom: 1.0,
+        };
+        assert_eq!(image.textures.full.size(), synthetic::FULL_EDGES);
+        assert_eq!(image.detail, Some(whole_picture));
+    }
+
+    #[test]
     fn zooming_back_to_fit_releases_the_crop() {
         let mut state = decoding_inline_on_photo(5);
         state.apply(Action::OpenLoupe, &mut Tx::default());

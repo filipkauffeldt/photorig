@@ -4,8 +4,9 @@ use tempfile::TempDir;
 
 use super::memory::{DecodingTurn, wait_for_a_decoding_turn};
 use super::zoom::{
-    LONG_EDGE, assert_within_a_pixel, double_click, drag_outs_started, fraction_at, grey_jpeg,
-    let_the_double_click_interval_pass, let_the_wheel_run_die_down, moved_by, point_of,
+    LONG_EDGE, assert_sharp_wherever_it_shows, assert_within_a_pixel, double_click,
+    drag_outs_started, fraction_at, grey_jpeg, let_the_double_click_interval_pass,
+    let_the_wheel_run_die_down, moved_by, point_of,
 };
 use super::*;
 use crate::facts::tests::exif_tiff;
@@ -376,4 +377,38 @@ fn a_double_click_on_a_zoomed_pane_opens_single_view_at_fit() {
         app.state().browsing.view_mode(),
         ViewMode::Single { zoomed: false }
     );
+}
+
+#[test]
+fn zoomed_panes_stay_sharp_when_the_window_grows() {
+    let turn = wait_for_a_decoding_turn();
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["left.jpg", "right.jpg"] {
+        std::fs::write(folder.path().join(name), grey_jpeg(4800, 3200)).unwrap();
+    }
+    let options = Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), (1100.0, 700.0));
+    app.wait_until("both photos listed", |state| {
+        state.photos.image_count() == 2
+    });
+    app.key_with(Key::Right, shift());
+    app.type_text("v");
+    zoom_every_pane_to_actual_size(&mut app);
+
+    app.runtime.set_viewport((2400.0, 1600.0), 1.0);
+    app.settle();
+    wait_for_every_pane_detail(&mut app);
+
+    for pane in 0..2 {
+        assert_sharp_wherever_it_shows(
+            &app,
+            &format!("pane-stage{pane}"),
+            &format!("zoomed-pane{pane}"),
+            &format!("detail{pane}"),
+        );
+    }
+    drop(turn);
 }
