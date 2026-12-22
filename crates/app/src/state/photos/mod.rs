@@ -2,6 +2,7 @@ mod counts;
 mod files;
 mod invariants;
 mod marks;
+mod path_index;
 mod placeholders;
 mod readings;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use photorig_meta::Crop;
 
 pub(crate) use counts::LibraryCounts;
 pub(in crate::state) use files::renames_by_origin;
+use path_index::PathIndex;
 pub(crate) use placeholders::{Placeholder, Placeholders};
 
 use crate::facts::synthetic_capture_facts;
@@ -30,6 +32,7 @@ use crate::shooting_info::{
 pub(crate) struct Photos {
     records: Vec<ImageRecord>,
     placeholders: Placeholders,
+    paths: PathIndex,
     counts: LibraryCounts,
     counts_stale: bool,
     orientations: HashMap<usize, Orientation>,
@@ -48,9 +51,10 @@ pub(crate) struct Photos {
 impl Photos {
     pub(super) fn listing(items: &[Item]) -> Self {
         let shooting_info_reads = Inbox::default();
-        Self {
+        let mut photos = Self {
             records: unculled_records(items),
             placeholders: Placeholders::default(),
+            paths: PathIndex::default(),
             counts: LibraryCounts::default(),
             counts_stale: false,
             orientations: HashMap::new(),
@@ -64,7 +68,9 @@ impl Photos {
             mark_scan: None,
             marks_loaded: true,
             shows_sample_content: false,
-        }
+        };
+        photos.index_every_path();
+        photos
     }
 
     pub(crate) fn records(&self) -> &[ImageRecord] {
@@ -114,8 +120,7 @@ impl Photos {
     }
 
     pub(super) fn index_of_path(&self, path: &Path) -> Option<usize> {
-        (0..self.records.len())
-            .find(|&index| !self.placeholders.contains(index) && self.records[index].path == path)
+        self.paths.first_at(path)
     }
 
     pub(super) fn indices_of_listed_photos_by_path(&self) -> HashMap<&Path, usize> {
@@ -152,15 +157,17 @@ impl Photos {
         let index = self.records.len();
         record.id = ImageId(index as u64);
         self.records.push(record);
+        self.index_path(index);
         index
     }
 
     pub(super) fn show_placeholder(&mut self, index: usize, placeholder: Placeholder) {
+        self.unindex_path(index);
         self.placeholders.set(index, placeholder);
     }
 
     pub(super) fn withdraw(&mut self, index: usize) {
-        self.placeholders.set(index, Placeholder::Withdrawn);
+        self.show_placeholder(index, Placeholder::Withdrawn);
     }
 
     pub(super) fn fill_placeholder(
@@ -168,6 +175,7 @@ impl Photos {
         index: usize,
         landed: ImageRecord,
     ) -> Option<(ImageId, PathBuf)> {
+        self.unindex_path(index);
         self.placeholders.remove(index);
         let record = self.records.get_mut(index)?;
         *record = ImageRecord {
@@ -177,7 +185,32 @@ impl Photos {
             label: record.label,
             ..landed
         };
-        Some((record.id, record.path.clone()))
+        let filled = (record.id, record.path.clone());
+        self.index_path(index);
+        Some(filled)
+    }
+
+    fn index_every_path(&mut self) {
+        self.paths = PathIndex::default();
+        for index in 0..self.records.len() {
+            self.index_path(index);
+        }
+    }
+
+    fn index_path(&mut self, index: usize) {
+        if let Some(record) = self.records.get(index)
+            && !self.placeholders.contains(index)
+        {
+            self.paths.insert(&record.path, index);
+        }
+    }
+
+    fn unindex_path(&mut self, index: usize) {
+        if let Some(record) = self.records.get(index)
+            && !self.placeholders.contains(index)
+        {
+            self.paths.remove(&record.path, index);
+        }
     }
 }
 

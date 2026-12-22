@@ -3,6 +3,7 @@ use super::{Photos, Placeholder};
 impl Photos {
     pub(in crate::state) fn check_invariants(&self, saved_filter_count: usize) {
         self.check_placeholders_point_at_listed_photos();
+        self.check_the_path_index_holds_exactly_the_listed_photos();
         self.check_orientations_point_at_listed_photos();
         self.check_awaited_capture_facts_stay_within_the_photos();
         self.check_library_counts_stay_within_the_photo_count(saved_filter_count);
@@ -20,6 +21,23 @@ impl Photos {
         debug_assert!(
             withdrawn == self.placeholders.withdrawn_count(),
             "the withdrawn count matches the withdrawn placeholders"
+        );
+    }
+
+    fn check_the_path_index_holds_exactly_the_listed_photos(&self) {
+        let mut listed = 0;
+        for (index, record) in self.records.iter().enumerate() {
+            if !self.placeholders.contains(index) {
+                listed += 1;
+                debug_assert!(
+                    self.paths.holds(&record.path, index),
+                    "every listed photo is found by its path"
+                );
+            }
+        }
+        debug_assert!(
+            self.paths.entry_count() == listed,
+            "only listed photos are found by a path"
         );
     }
 
@@ -87,6 +105,15 @@ mod tests {
     fn check_invariants_rejects_a_withdrawn_count_without_matching_placeholders() {
         let mut state = five_column_state(3);
         state.photos.placeholders = Placeholders::with_withdrawn_count(2);
+
+        state.check_invariants();
+    }
+
+    #[test]
+    #[should_panic(expected = "every listed photo is found by its path")]
+    fn check_invariants_rejects_a_path_changed_behind_the_path_index() {
+        let mut state = five_column_state(3);
+        state.photos.records[1].path = "elsewhere.NEF".into();
 
         state.check_invariants();
     }

@@ -140,6 +140,13 @@ impl Item {
         }
     }
 
+    pub(crate) fn render_shape(&self, longest_edge: u32) -> Option<(u32, u32)> {
+        match self {
+            Item::File { path, .. } if !is_jpeg(path) => read_render_shape(path, longest_edge).ok(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn full(&self) -> Result<RgbaImage, AppError> {
         match self {
             Item::Synthetic(index) => Ok(synthetic_photo(*index, synthetic::FULL_EDGES)),
@@ -366,6 +373,16 @@ fn read_screen_preview(path: &Path) -> photorig_preview::Result<Option<RgbaImage
         return Ok(None);
     }
     decode_upright(&mut file, &medium).map(Some)
+}
+
+fn read_render_shape(path: &Path, longest_edge: u32) -> photorig_preview::Result<(u32, u32)> {
+    let info = RawFile::open(path)?.info;
+    let rendered_from = preview_of(&info, longest_edge)?;
+    let (width, height) = (rendered_from.width, rendered_from.height);
+    match info.orientation.swaps_dimensions() {
+        true => Ok((height, width)),
+        false => Ok((width, height)),
+    }
 }
 
 fn read_full_preview(path: &Path) -> photorig_preview::Result<RgbaImage> {

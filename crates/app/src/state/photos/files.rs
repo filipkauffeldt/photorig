@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use photorig_core::{ImageId, ImageRecord, Orientation};
 use photorig_meta::Crop;
 
-use super::{Photos, Placeholders, unculled_records};
+use super::{PathIndex, Photos, Placeholders, unculled_records};
 use crate::file_ops::MovedFile;
 use crate::library::Item;
 use crate::loader::indices_of_files;
@@ -45,11 +45,13 @@ impl Photos {
         index: usize,
         renames: &HashMap<&Path, &Path>,
     ) -> Option<&ImageRecord> {
+        self.unindex_path(index);
         let record = self.records.get_mut(index)?;
         let mut renamed = follow_rename(renames, &mut record.path);
         renamed |= follow_rename_of_optional(renames, &mut record.companion);
         renamed |= follow_rename_of_optional(renames, &mut record.voice_memo);
-        renamed.then_some(&*record)
+        self.index_path(index);
+        self.records.get(index).filter(|_| renamed)
     }
 
     pub(in crate::state) fn without_trashed_companions(
@@ -67,6 +69,7 @@ impl Photos {
         &mut self,
     ) -> impl Iterator<Item = (ImageRecord, Option<Orientation>, Option<Crop>)> + '_ {
         let records = std::mem::take(&mut self.records);
+        self.paths = PathIndex::default();
         (records.into_iter().enumerate())
             .filter(|(index, _)| !self.placeholders.contains(*index))
             .map(|(index, record)| {
@@ -79,6 +82,7 @@ impl Photos {
     fn list_afresh(&mut self, items: &[Item], facts_awaited: usize) {
         self.records = unculled_records(items);
         self.placeholders = Placeholders::default();
+        self.index_every_path();
         self.forget_all_shooting_info();
         self.facts_awaited = facts_awaited;
     }
@@ -157,6 +161,8 @@ fn drop_if_trashed(trashed: &HashSet<&Path>, path: &mut Option<PathBuf>) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Placeholder;
+    use crate::state::photos::unculled_record;
 
     fn photo_with_companions(base: &str) -> Item {
         Item::File {
@@ -171,6 +177,47 @@ mod tests {
             from: PathBuf::from(from),
             to: PathBuf::from(to),
         }
+    }
+
+    #[test]
+    fn a_renamed_photo_is_found_by_its_new_path_at_once() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+        let moves = [move_of("/shoot/a.NEF", "/shoot/final.NEF")];
+
+        photos.rename_files(0, &renames_by_origin(&moves));
+
+        assert_eq!(photos.index_of_path(Path::new("/shoot/final.NEF")), Some(0));
+        assert_eq!(photos.index_of_path(Path::new("/shoot/a.NEF")), None);
+    }
+
+    #[test]
+    fn a_filled_placeholder_is_found_by_the_path_that_landed() {
+        let mut photos = Photos::listing(&[photo_with_companions("on-the-card")]);
+        photos.show_placeholder(0, Placeholder::Copying);
+        assert_eq!(
+            photos.index_of_path(Path::new("/shoot/on-the-card.NEF")),
+            None
+        );
+        let landed = unculled_record(0, &photo_with_companions("landed"));
+
+        photos.fill_placeholder(0, landed);
+
+        assert_eq!(
+            photos.index_of_path(Path::new("/shoot/landed.NEF")),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn of_two_photos_listed_at_one_path_the_one_left_is_still_found() {
+        let mut photos = Photos::listing(&[photo_with_companions("a"), photo_with_companions("b")]);
+        let moves = [move_of("/shoot/b.NEF", "/shoot/a.NEF")];
+        photos.rename_files(1, &renames_by_origin(&moves));
+        assert_eq!(photos.index_of_path(Path::new("/shoot/a.NEF")), Some(0));
+
+        photos.withdraw(0);
+
+        assert_eq!(photos.index_of_path(Path::new("/shoot/a.NEF")), Some(1));
     }
 
     #[test]

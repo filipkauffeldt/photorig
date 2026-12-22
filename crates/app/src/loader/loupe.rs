@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use photorig_preview::RgbaImage;
@@ -6,7 +7,7 @@ use rune::Pixels;
 
 use super::{LoaderEvent, Shared, lock};
 use crate::decode;
-use crate::detail_region::{PixelBounds, Region, cropped, pixel_bounds};
+use crate::detail_region::{PixelBounds, Region, cropped, cropped_to_shape, pixel_bounds};
 use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
 use crate::library::Item;
@@ -19,6 +20,23 @@ const MOST_CACHED_FULL_PICTURES: usize = 4;
 pub(crate) struct LoupeTextures {
     pub(crate) screen: Pixels,
     pub(crate) full: Pixels,
+    screen_awaits_the_render: Arc<AtomicBool>,
+}
+
+impl LoupeTextures {
+    pub(crate) fn holds_the_screen_picture(&self) -> bool {
+        self.screen.size().0 > 0 && !self.screen_awaits_the_render.load(Ordering::SeqCst)
+    }
+
+    fn show_screen(&self, colors: &DisplayColors, picture: RgbaImage) {
+        colors.show(&self.screen, picture);
+        self.screen_awaits_the_render.store(false, Ordering::SeqCst);
+    }
+
+    fn show_screen_until_the_render(&self, colors: &DisplayColors, preview: RgbaImage) {
+        self.screen_awaits_the_render.store(true, Ordering::SeqCst);
+        colors.show(&self.screen, preview);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -130,6 +148,16 @@ impl Queue {
         lock(&self.pending).decoded_full.len()
     }
 
+    #[cfg(test)]
+    pub(super) fn not_started_count(&self) -> usize {
+        lock(&self.pending).in_priority_order.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_compare_and_zoom_decodes(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.compare_decoding)
+    }
+
     fn take_first(&self) -> Option<LoupeRequest> {
         let mut pending = lock(&self.pending);
         loop {
@@ -151,6 +179,11 @@ impl Queue {
             .latest_wanted
             .get(&request.index)
             .is_some_and(|latest| *latest != request.resolution)
+    }
+
+    fn still_wants(&self, index: usize) -> bool {
+        let pending = lock(&self.pending);
+        !pending.closed && pending.latest_wanted.contains_key(&index)
     }
 
     pub(super) fn close(&self) {
@@ -181,7 +214,7 @@ pub(super) fn decode_into(shared: &Shared, request: &LoupeRequest) {
             publish_outcome(shared, index, outcome);
         }
         LoupeResolution::Stage => {
-            let outcome = show_stage_size(&item, &request.textures).map(|()| Shown::Preview);
+            let outcome = show_stage_size(shared, request, &item).map(|()| Shown::Preview);
             publish_outcome(shared, index, outcome);
         }
         LoupeResolution::Detail(region) => {
@@ -221,13 +254,41 @@ fn screen_size_picture(item: &Item) -> Result<RgbaImage, AppError> {
     item.thumbnail(SCREEN_EDGE)
 }
 
-fn show_stage_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
+fn show_stage_size(shared: &Shared, request: &LoupeRequest, item: &Item) -> Result<(), AppError> {
+    let colors = DisplayColors::of(item);
     let stage = match item.preview()? {
         Some(preview) if covers_the_screen(&preview) => preview,
-        _ => screen_size_picture(item)?,
+        Some(preview) => {
+            let render_shape = item.render_shape(SCREEN_EDGE);
+            show_ahead_of_the_render(shared, &request.textures, &colors, preview, render_shape);
+            shared.loupe_render_gate.wait_while_held();
+            if !shared.loupe.still_wants(request.index) {
+                return Ok(());
+            }
+            // A render that falls back to the small preview must keep the shape on screen.
+            cropped_to_shape(screen_size_picture(item)?, render_shape)
+        }
+        None => screen_size_picture(item)?,
     };
-    DisplayColors::of(item).show(&textures.screen, stage);
+    request.textures.show_screen(&colors, stage);
     Ok(())
+}
+
+fn show_ahead_of_the_render(
+    shared: &Shared,
+    textures: &LoupeTextures,
+    colors: &DisplayColors,
+    preview: RgbaImage,
+    render_shape: Option<(u32, u32)>,
+) {
+    let (shown_width, shown_height) = textures.screen.size();
+    let holds_a_larger_picture = shown_width.max(shown_height) > preview.width.max(preview.height);
+    if holds_a_larger_picture {
+        return;
+    }
+    let preview = cropped_to_shape(preview, render_shape);
+    textures.show_screen_until_the_render(colors, preview);
+    shared.publish(LoaderEvent::PictureShapeChanged);
 }
 
 fn covers_the_screen(picture: &RgbaImage) -> bool {
@@ -236,7 +297,7 @@ fn covers_the_screen(picture: &RgbaImage) -> bool {
 
 fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
     let screen = screen_picture(item)?;
-    DisplayColors::of(item).show(&textures.screen, screen);
+    textures.show_screen(&DisplayColors::of(item), screen);
     Ok(())
 }
 
@@ -248,9 +309,9 @@ fn show_detail(
     region: &Region,
 ) -> Result<Shown, AppError> {
     let decoded = decoded_full_picture(shared, index, item)?;
-    if textures.screen.size().0 == 0 {
+    if !textures.holds_the_screen_picture() {
         let screen = decode::scaled_copy(&decoded.picture, SCREEN_EDGE)?;
-        decoded.colors.show(&textures.screen, screen);
+        textures.show_screen(&decoded.colors, screen);
     }
     let full_size = (decoded.picture.width, decoded.picture.height);
     let bounds = pixel_bounds(region, full_size);
@@ -294,6 +355,8 @@ mod tests {
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::loader::Loader;
     use crate::loader::tests::wait_until;
+    use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
+    use crate::synthetic;
 
     const DARK_GREY: u8 = 90;
     const LIGHT_GREY: u8 = 200;
@@ -374,7 +437,7 @@ mod tests {
         let mut events = Vec::new();
         wait_until("the loupe decode", || {
             events.extend(loader.take_events());
-            events.iter().any(finishes_a_loupe_decode)
+            textures.holds_the_screen_picture() && events.iter().any(finishes_a_loupe_decode)
         });
         (textures, events)
     }
@@ -457,6 +520,164 @@ mod tests {
 
         assert_eq!(textures.screen.size(), (SCREEN_EDGE, SCREEN_EDGE * 2 / 3));
         assert_eq!(textures.full.size(), (0, 0));
+    }
+
+    const LETTERBOXED_PREVIEW: (u32, u32) = (1616, 1212);
+    const PICTURE_INSIDE_THE_BARS: (u32, u32) = (1616, 1077);
+    const RENDERED_AT_SCREEN_SIZE: (u32, u32) = (SCREEN_EDGE, 1707);
+
+    fn jpeg_with_bars(width: u32, height: u32, picture_height: u32) -> Vec<u8> {
+        let bar = (height - picture_height) / 2;
+        let pixels = (0..height)
+            .flat_map(|row| {
+                let grey = match (bar..bar + picture_height).contains(&row) {
+                    true => LIGHT_GREY,
+                    false => 0,
+                };
+                [grey, grey, grey, 255].repeat(width as usize)
+            })
+            .collect();
+        let picture = RgbaImage {
+            width,
+            height,
+            pixels,
+        };
+        photorig_preview::encode_jpeg(&picture, 90).unwrap()
+    }
+
+    fn raw_with_a_letterboxed_preview_in(folder: &Path) -> Item {
+        let (width, height) = LETTERBOXED_PREVIEW;
+        let preview = jpeg_with_bars(width, height, PICTURE_INSIDE_THE_BARS.1);
+        let full = jpeg_with_bars(3000, 2000, 2000);
+        let path = folder.join("letterboxed.ARW");
+        let raw = raw_with_recorded_size_and_previews(1, (3000, 2000), &[&preview, &full]);
+        std::fs::write(&path, raw).unwrap();
+        Item::File {
+            path,
+            companion: None,
+            voice_memo: None,
+        }
+    }
+
+    fn show_the_preview_and_hold_the_render(photo: Item) -> (Loader, LoupeTextures) {
+        let loader = Loader::new(vec![photo].into(), false);
+        loader.hold_loupe_renders();
+        let (request, textures) = want(0, LoupeResolution::Stage);
+        loader.want_loupe(&[request]);
+        wait_until("the small preview", || textures.screen.size() != (0, 0));
+        (loader, textures)
+    }
+
+    fn finished_loupe_decodes(events: &[LoaderEvent]) -> usize {
+        (events.iter())
+            .filter(|event| finishes_a_loupe_decode(event))
+            .count()
+    }
+
+    fn release_the_render_and_wait_for_the_outcome(loader: &Loader) -> Vec<LoaderEvent> {
+        let mut events = loader.take_events();
+        let before = finished_loupe_decodes(&events);
+        loader.release_loupe_renders();
+        wait_until("the render to be over", || {
+            events.extend(loader.take_events());
+            finished_loupe_decodes(&events) > before
+        });
+        events
+    }
+
+    #[test]
+    fn the_small_preview_is_on_screen_while_the_render_is_still_to_come() {
+        let (loader, textures) = show_the_preview_and_hold_the_render(Item::Synthetic(0));
+
+        assert_eq!(textures.screen.size(), synthetic::PREVIEW_EDGES);
+        release_the_render_and_wait_for_the_outcome(&loader);
+        assert_eq!(textures.screen.size().0, SCREEN_EDGE);
+    }
+
+    #[test]
+    fn a_photo_no_longer_wanted_after_its_preview_is_not_rendered() {
+        let (loader, textures) = show_the_preview_and_hold_the_render(Item::Synthetic(0));
+
+        loader.want_loupe(&[]);
+        release_the_render_and_wait_for_the_outcome(&loader);
+
+        assert_eq!(textures.screen.size(), synthetic::PREVIEW_EDGES);
+    }
+
+    #[test]
+    fn the_preview_takes_the_shape_of_the_render_that_replaces_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (loader, textures) =
+            show_the_preview_and_hold_the_render(raw_with_a_letterboxed_preview_in(folder.path()));
+
+        assert_eq!(textures.screen.size(), PICTURE_INSIDE_THE_BARS);
+        let top_left = textures.screen.with_rgba(|_, _, rgba| rgba[0]).unwrap();
+        assert!(
+            top_left.abs_diff(LIGHT_GREY) <= 8,
+            "a bar is left: {top_left}"
+        );
+        release_the_render_and_wait_for_the_outcome(&loader);
+        assert_eq!(textures.screen.size(), RENDERED_AT_SCREEN_SIZE);
+    }
+
+    #[test]
+    fn a_render_that_fails_leaves_the_preview_on_screen_and_is_reported() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = raw_with_a_letterboxed_preview_in(folder.path());
+        let (loader, textures) = show_the_preview_and_hold_the_render(photo.clone());
+        let preview = textures.screen.size();
+
+        std::fs::remove_file(photo.path()).unwrap();
+        let events = release_the_render_and_wait_for_the_outcome(&loader);
+
+        assert_eq!(textures.screen.size(), preview);
+        assert!((events.iter()).any(|event| matches!(event, LoaderEvent::Failed { index: 0, .. })));
+    }
+
+    fn stage_request_again(textures: &LoupeTextures) -> LoupeRequest {
+        LoupeRequest {
+            textures: textures.clone(),
+            ..want(0, LoupeResolution::Stage).0
+        }
+    }
+
+    #[test]
+    fn a_preview_left_by_compare_is_reshaped_and_not_taken_for_the_render() {
+        let folder = tempfile::tempdir().unwrap();
+        let loader = Loader::new(
+            vec![raw_with_a_letterboxed_preview_in(folder.path())].into(),
+            false,
+        );
+        let (compare_request, textures) = want(0, LoupeResolution::Screen);
+        loader.want_loupe(&[compare_request]);
+        wait_until("the compare picture", || {
+            textures.holds_the_screen_picture()
+        });
+        assert_eq!(textures.screen.size(), LETTERBOXED_PREVIEW);
+        loader.hold_loupe_renders();
+
+        loader.want_loupe(&[stage_request_again(&textures)]);
+
+        wait_until("the reshaped preview", || {
+            textures.screen.size() == PICTURE_INSIDE_THE_BARS
+        });
+        assert!(!textures.holds_the_screen_picture());
+        loader.release_loupe_renders();
+        wait_until("the render", || textures.holds_the_screen_picture());
+        assert_eq!(textures.screen.size(), RENDERED_AT_SCREEN_SIZE);
+    }
+
+    #[test]
+    fn a_picture_already_rendered_is_not_taken_back_to_its_preview() {
+        let loader = Loader::new(vec![Item::Synthetic(0)].into(), true);
+        let (request, textures) = want(0, LoupeResolution::Stage);
+        loader.want_loupe(&[request]);
+        loader.take_events();
+
+        loader.want_loupe(&[stage_request_again(&textures)]);
+
+        assert_eq!(finished_loupe_decodes(&loader.take_events()), 1);
+        assert_eq!(textures.screen.size().0, SCREEN_EDGE);
     }
 
     #[test]
