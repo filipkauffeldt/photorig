@@ -6,7 +6,7 @@ use super::*;
 const SECONDS: u32 = 75;
 
 // ISO/IEC 14496-12: a movie that is only its header, `mvhd`, stating the length.
-fn movie_of(seconds: u32) -> Vec<u8> {
+pub(super) fn movie_of(seconds: u32) -> Vec<u8> {
     let boxed = |kind: &[u8; 4], body: &[u8]| {
         let length = u32::try_from(body.len() + 8).unwrap();
         [&length.to_be_bytes()[..], kind, body].concat()
@@ -21,7 +21,7 @@ fn folder_with_a_photo_and_a_video() -> TempDir {
     folder
 }
 
-fn label_of(app: &Harness, key: &str) -> Option<String> {
+pub(super) fn label_of(app: &Harness, key: &str) -> Option<String> {
     let label = format!("{key}-label");
     app.runtime
         .elements()
