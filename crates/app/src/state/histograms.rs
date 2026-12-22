@@ -52,8 +52,8 @@ impl Histograms {
         self.kept.remove(&photo);
     }
 
-    pub(super) fn forget_those_kept(&mut self) {
-        self.kept.clear();
+    pub(super) fn forget_all(&mut self) {
+        *self = Self::default();
     }
 
     fn would_be_finer(&self, wanted: &AwaitedHistogram) -> bool {

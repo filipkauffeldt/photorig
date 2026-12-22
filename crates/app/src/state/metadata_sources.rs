@@ -259,7 +259,7 @@ impl State {
         self.background_opens = BackgroundOpens::default();
         self.inspector = Default::default();
         self.notices.clear_toast();
-        self.histograms.forget_those_kept();
+        self.histograms.forget_all();
     }
 }
 

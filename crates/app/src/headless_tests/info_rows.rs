@@ -295,6 +295,34 @@ fn hiding_the_histogram_stops_computing_it_until_it_is_shown_again() {
 }
 
 #[test]
+fn a_histogram_that_never_arrived_in_the_folder_left_does_not_stop_the_next_folder_getting_one() {
+    let unreadable = tempfile::tempdir().unwrap();
+    std::fs::write(unreadable.path().join("a.jpg"), b"not a picture").unwrap();
+    let readable = folder_with_an_exposure_jpeg();
+    let mut app = launch_with_config(
+        Options {
+            folder: Some(unreadable.path().to_owned()),
+            ..Options::default()
+        },
+        tempfile::tempdir().unwrap(),
+    );
+    app.wait_until("the unreadable photo", |state| {
+        state.photos.records().len() == 1
+    });
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder(readable.path(), transaction);
+    });
+
+    app.wait_until("the histogram of the readable photo", |state| {
+        state
+            .histograms
+            .of_photo(state.photos.records()[0].id)
+            .is_some()
+    });
+}
+
+#[test]
 fn the_several_photos_summary_follows_the_switches() {
     let mut app = synthetic(3);
     app.command_key('a');
