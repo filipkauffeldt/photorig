@@ -1,6 +1,7 @@
 pub mod keychain;
 pub mod known_hosts;
 
+mod commit;
 mod destination;
 mod error;
 mod fingerprint;
@@ -10,6 +11,7 @@ mod job;
 mod placement;
 mod preset;
 mod queue;
+mod server_wait;
 mod sftp;
 mod transport;
 

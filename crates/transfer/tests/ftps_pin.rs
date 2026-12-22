@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
-use suppaftp::rustls::pki_types::PrivateKeyDer;
-use suppaftp::rustls::server::{ClientHello, ResolvesServerCert};
-use suppaftp::rustls::sign::CertifiedKey;
-use suppaftp::rustls::{ServerConfig, ServerConnection, StreamOwned};
+use suppaftp::tokio_rustls::rustls::pki_types::PrivateKeyDer;
+use suppaftp::tokio_rustls::rustls::server::{ClientHello, ResolvesServerCert};
+use suppaftp::tokio_rustls::rustls::sign::CertifiedKey;
+use suppaftp::tokio_rustls::rustls::{ServerConfig, ServerConnection, StreamOwned};
 
 use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, TrustProblem,
@@ -58,7 +58,7 @@ impl ResolvesServerCert for StolenCertificateWithForeignKey {
 
 fn generate_impostor_presenting(genuine: &rcgen::CertifiedKey<rcgen::KeyPair>) -> TestCertificate {
     let impostor_key = rcgen::KeyPair::generate().expect("generating the impostor's own key");
-    let impostor_signing_key = suppaftp::rustls::crypto::ring::default_provider()
+    let impostor_signing_key = suppaftp::tokio_rustls::rustls::crypto::ring::default_provider()
         .key_provider
         .load_private_key(PrivateKeyDer::Pkcs8(impostor_key.serialize_der().into()))
         .expect("loading the impostor's key");
@@ -330,7 +330,6 @@ fn upload_source_file(directory: &Path) -> PathBuf {
 fn run_one_upload(source: &Path, destination: ResolvedDestination) -> (Vec<UploadEvent>, JobId) {
     let (events, event_receiver) = std::sync::mpsc::channel();
     let options = QueueOptions {
-        known_hosts_path: None,
         ..QueueOptions::default()
     };
     let queue = UploadQueue::start_with(events, options);

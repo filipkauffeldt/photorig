@@ -12,6 +12,8 @@ pub enum TransferError {
     HostUnreachable { host: String },
     #[error("the connection to {host} dropped")]
     ConnectionDropped { host: String },
+    #[error("timed out waiting for {awaited} from {host}")]
+    ServerSilent { host: String, awaited: &'static str },
     #[error("the remote disk is full")]
     RemoteDiskFull,
     #[error("port {port} speaks SSH: choose SFTP")]
@@ -98,6 +100,18 @@ pub enum TransferError {
     LocalFileUnreadable { path: String, message: String },
     #[error("the file name of {path} is not valid UTF-8")]
     LocalFileNameNotUtf8 { path: String },
+    #[error("the remote name {name:?} contains a control character")]
+    RemoteNameHasControlCharacter { name: String },
+    #[error("{cause}; look for the old file at {old_path}")]
+    OldFileLeftBehind {
+        old_path: String,
+        cause: Box<TransferError>,
+    },
+    #[error("the new file is in place, but the old one is still at {old_path}: {cause}")]
+    OldFileNotRemoved {
+        old_path: String,
+        cause: Box<TransferError>,
+    },
     #[error("no free name for {file_name} on the server")]
     NoFreeRemoteName { file_name: String },
     #[error("the upload was canceled")]
@@ -111,6 +125,9 @@ impl TransferError {
             Self::PinnedCertificateMismatch { .. } => Some(TrustProblem::CertificateChanged),
             Self::HostKeyNotTrusted { .. } => Some(TrustProblem::HostKeyNotTrusted),
             Self::HostKeyChanged { .. } => Some(TrustProblem::HostKeyChanged),
+            Self::OldFileLeftBehind { cause, .. } | Self::OldFileNotRemoved { cause, .. } => {
+                cause.trust_problem()
+            }
             _ => None,
         }
     }
@@ -118,7 +135,9 @@ impl TransferError {
     pub(crate) fn is_retryable(&self) -> bool {
         matches!(
             self,
-            Self::HostUnreachable { .. } | Self::ConnectionDropped { .. }
+            Self::HostUnreachable { .. }
+                | Self::ConnectionDropped { .. }
+                | Self::ServerSilent { .. }
         )
     }
 }
