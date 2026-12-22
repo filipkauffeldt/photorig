@@ -4,7 +4,7 @@ use super::State;
 use crate::error::describe;
 use crate::problem::Problem;
 use crate::upload::marks_file::{self, MarksFileError, MarksJournal, ReplayedMarks};
-use crate::upload::queue_file;
+use crate::upload::queue_file::{self, QueueFileError};
 
 const UNREADABLE_QUEUE: &str = "Upload queue could not be read";
 const UNSAVED_QUEUE: &str = "Upload queue not saved";
@@ -53,11 +53,9 @@ impl State {
         }
     }
 
-    pub(crate) fn save_the_upload_queue(&mut self) {
-        if let Err(failure) = self.uploads.save_the_queue_if_changed() {
-            self.notices
-                .show_failure(Problem::new(UNSAVED_QUEUE, describe(&failure)));
-        }
+    pub(super) fn report_the_unsaved_upload_queue(&mut self, failure: &QueueFileError) {
+        self.notices
+            .show_failure(Problem::new(UNSAVED_QUEUE, describe(failure)));
     }
 }
 

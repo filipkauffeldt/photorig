@@ -180,15 +180,18 @@ fn a_failed_jpeg_write_leaves_no_part_file_and_the_original_byte_for_byte() {
     assert!(leftover_part_files(folder.path()).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_refused_jpeg_write_in_a_folder_that_cannot_hold_a_part_file_leaves_the_original() {
+    use std::os::unix::fs::PermissionsExt;
     let folder = tempfile::tempdir().unwrap();
     let path = write_camera_jpeg(folder.path());
     let before = fs::read(&path).unwrap();
-    fs::create_dir(folder.path().join("camera.jpg.part")).unwrap();
+    fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o555)).unwrap();
 
     let failure = write_photo_metadata(&path, &rated(4));
 
+    fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o755)).unwrap();
     assert!(failure.is_err());
     assert_eq!(fs::read(&path).unwrap(), before);
 }

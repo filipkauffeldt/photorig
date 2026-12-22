@@ -1,6 +1,7 @@
 pub(crate) mod connection_test;
 pub(crate) mod marks_file;
 pub(crate) mod queue_file;
+pub(crate) mod queue_writer;
 pub(crate) mod work;
 
 use crate::state::{State, Uploads};

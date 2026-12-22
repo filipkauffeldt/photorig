@@ -46,7 +46,7 @@ impl State {
             self.refresh_after_upload_change(transaction);
             self.drop_quit_confirmation_once_work_ends();
         }
-        self.save_the_upload_queue();
+        self.uploads.save_the_queue_if_changed();
         changed
     }
 
@@ -108,6 +108,9 @@ impl State {
             WorkNotice::ExportFailed { reason } => {
                 self.notices
                     .show_failure(Problem::new("Export failed", reason));
+            }
+            WorkNotice::QueueNotSaved(failure) => {
+                self.report_the_unsaved_upload_queue(&failure);
             }
         }
         transaction.instant();
@@ -289,7 +292,7 @@ impl State {
             self.send_photo(&photo_send);
         }
         self.remember_next_sequence(destination_name, options.next_sequence, photos.len());
-        self.save_the_upload_queue();
+        self.uploads.save_the_queue_if_changed();
     }
 
     fn send_photo(&mut self, send: &PhotoSend) {

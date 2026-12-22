@@ -1,7 +1,7 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use photorig_core::file_replacement::replace_file;
 use russh::keys::ssh_key::known_hosts::{Entry, HostPatterns, KnownHosts as ParsedKnownHosts};
 use russh::keys::ssh_key::{HashAlg, PublicKey};
 
@@ -165,18 +165,7 @@ fn without_entries_for(text: &str, host: &str, port: u16) -> Option<String> {
 }
 
 fn write_store_atomically(store: &Path, text: &str) -> Result<()> {
-    let staged = store.with_added_extension("tmp");
-    let staged_and_renamed = stage_synced(&staged, text).and_then(|()| fs::rename(&staged, store));
-    staged_and_renamed.map_err(|failure| {
-        let _ = fs::remove_file(&staged);
-        unwritable(store, failure)
-    })
-}
-
-fn stage_synced(staged: &Path, text: &str) -> std::io::Result<()> {
-    let mut file = File::create(staged)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
+    replace_file(store, text.as_bytes()).map_err(|failure| unwritable(store, failure))
 }
 
 fn read_store_or_empty(store: &Path) -> Result<String> {
@@ -484,7 +473,22 @@ mod tests {
         replace_host_key(&store, "shoot.example", 22, &test_key(2)).unwrap();
         forget_host(&store, "shoot.example", 22).unwrap();
 
-        assert!(!directory.path().join("known_hosts.tmp").exists());
+        // the store and its lock
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_written_names_the_store_in_the_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("known_hosts");
+        fs::create_dir(&store).unwrap();
+
+        let failure = write_store_atomically(&store, "text").unwrap_err();
+
+        let TransferError::KnownHostsUnwritable { path, .. } = failure else {
+            panic!("expected an unwritable store, got {failure:?}");
+        };
+        assert_eq!(path, store.display().to_string());
     }
 
     #[test]

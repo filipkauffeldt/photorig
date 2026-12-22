@@ -233,6 +233,7 @@ fn ask_before_quitting(state: &mut State, reason: QuitReason, _: &mut Tx) -> Qui
 fn save_before_closing(state: &mut State, transaction: &mut Tx) {
     state.save_before_closing();
     state.apply_upload_events(transaction);
+    state.uploads.save_the_queue_and_wait();
     state.check_invariants();
 }
 

@@ -49,20 +49,24 @@ mod tests {
 
         save(&path, &SidebarLayout::default()).unwrap();
 
-        assert!(!path.with_extension("toml.part").exists());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failed_save_leaves_the_previous_layout_intact() {
+        use std::os::unix::fs::PermissionsExt;
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("sidebar.toml");
         let original = SidebarLayout {
             open_groups: BTreeSet::from([FoldedGroup::Location]),
         };
         save(&path, &original).unwrap();
-        std::fs::create_dir(path.with_extension("toml.part")).unwrap();
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
 
         let failure = save(&path, &SidebarLayout::default());
+
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
 
         assert!(failure.is_err());
         assert_eq!(load_or_default(&path), original);

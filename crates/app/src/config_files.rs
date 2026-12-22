@@ -1,7 +1,7 @@
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use photorig_core::file_replacement;
 use photorig_transfer::PresetFile;
 
 use crate::error::AppError;
@@ -156,20 +156,10 @@ pub(crate) fn default_directory() -> Option<PathBuf> {
 }
 
 pub(crate) fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
-    let path = file_behind_any_symlink(path);
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    let partial = path.with_extension("toml.part");
-    let mut file = std::fs::File::create(&partial)?;
-    file.write_all(contents.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&partial, &path)
-}
-
-// Dotfile managers link config files into a repository; renaming over the link would cut it.
-fn file_behind_any_symlink(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    file_replacement::replace_file(path, contents.as_bytes())
 }
 
 pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
