@@ -16,6 +16,10 @@ pub enum MetadataOutput {
     Unchanged,
     Sidecar(Vec<u8>),
     RewrittenFile(Vec<u8>),
+    RewrittenFileAndCardSidecar {
+        file: Vec<u8>,
+        card_sidecar: Vec<u8>,
+    },
     Skipped(String),
 }
 

@@ -6,10 +6,11 @@ use photorig_core::{ImageRecord, Rating};
 use photorig_ingest::{FileForMetadata, MetadataOutput};
 use photorig_meta::fields::{self, FieldName};
 use photorig_meta::{
-    CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
+    CodeReplacementSet, DngCopy, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
     MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template, decode_iim,
-    embed_metadata, encode_iim_merged, iptc_resources, is_jpeg_path, merge_metadata, new_document,
-    parse_xmp, read_jpeg_segments, read_metadata, serialize_packet,
+    dng_copy_with_metadata, embed_metadata, encode_iim_merged, iptc_resources, is_dng_path,
+    is_jpeg_path, merge_metadata, new_document, parse_xmp, read_jpeg_segments, read_metadata,
+    serialize_packet,
 };
 
 pub(crate) fn apply_template_to_file(
@@ -22,11 +23,15 @@ pub(crate) fn apply_template_to_file(
         template,
         codes,
     };
-    match is_jpeg_path(file.destination) {
-        true => application
+    match (
+        is_jpeg_path(file.destination),
+        is_dng_path(file.destination),
+    ) {
+        (true, _) => application
             .rewrite_jpeg()
             .map(MetadataOutput::RewrittenFile),
-        false => application.write_sidecar().map(MetadataOutput::Sidecar),
+        (_, true) => application.rewrite_dng(),
+        _ => application.write_sidecar().map(MetadataOutput::Sidecar),
     }
 }
 
@@ -36,6 +41,15 @@ pub(crate) fn write_in_camera_rating_to_file(
     let in_camera_rating = file.record.rating;
     if is_jpeg_path(file.destination) || in_camera_rating == Rating::default() {
         return Ok(MetadataOutput::Unchanged);
+    }
+    if is_dng_path(file.destination) {
+        let copy = dng_copy_with_metadata(file.bytes, file.card_sidecar, |mut shown| {
+            if let Some(rating) = rating_after_precedence(&shown, None, in_camera_rating) {
+                shown.set_rating(rating);
+            }
+            shown
+        })?;
+        return Ok(output_of(copy));
     }
     let mut document = document_of_card_sidecar(file.card_sidecar)?;
     let mut metadata = read_metadata(&document);
@@ -47,6 +61,17 @@ pub(crate) fn write_in_camera_rating_to_file(
     Ok(MetadataOutput::Sidecar(
         serialize_packet(&document).into_bytes(),
     ))
+}
+
+fn output_of(copy: DngCopy) -> MetadataOutput {
+    match (copy.file, copy.card_sidecar) {
+        (Some(file), Some(card_sidecar)) => {
+            MetadataOutput::RewrittenFileAndCardSidecar { file, card_sidecar }
+        }
+        (Some(file), None) => MetadataOutput::RewrittenFile(file),
+        (None, Some(card_sidecar)) => MetadataOutput::Sidecar(card_sidecar),
+        (None, None) => MetadataOutput::Unchanged,
+    }
 }
 
 fn document_of_card_sidecar(card_sidecar: Option<&[u8]>) -> Result<XmlElement, MetaError> {
@@ -68,6 +93,13 @@ impl Application<'_> {
         let metadata = self.with_template_applied(read_metadata(&document));
         merge_metadata(&mut document, &metadata);
         Ok(serialize_packet(&document).into_bytes())
+    }
+
+    fn rewrite_dng(&self) -> Result<MetadataOutput, MetaError> {
+        let copy = dng_copy_with_metadata(self.file.bytes, self.file.card_sidecar, |shown| {
+            self.with_template_applied(shown)
+        })?;
+        Ok(output_of(copy))
     }
 
     fn rewrite_jpeg(&self) -> Result<Vec<u8>, MetaError> {
@@ -192,7 +224,7 @@ mod tests {
     use photorig_meta::FieldMode;
 
     use super::*;
-    use crate::facts::tests::jpeg_taken_with;
+    use crate::facts::tests::{dng_stating_only_its_orientation, jpeg_taken_with};
     use crate::state::tests::record_named;
 
     fn captioned_template() -> MetadataTemplate {
@@ -245,6 +277,31 @@ mod tests {
             card_sidecar,
         };
         apply_template_to_file(file, template, &CodeReplacementSet::empty(None)).unwrap()
+    }
+
+    #[test]
+    fn a_dng_takes_the_metadata_inside_and_its_card_sidecar_gives_it_up() {
+        let card_sidecar = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"><photoshop:City>Lund</photoshop:City></x:xmpmeta>"#;
+        let dng = dng_stating_only_its_orientation(1);
+
+        let templated = written("shot.DNG", &dng, Some(card_sidecar));
+        let rated = written_for_camera_rating(
+            &MetadataTemplate::default(),
+            "shot.DNG",
+            &dng,
+            None,
+            Rating::new(3).unwrap(),
+        );
+
+        let MetadataOutput::RewrittenFileAndCardSidecar { file, card_sidecar } = templated else {
+            panic!("expected the file and its sidecar, got {templated:?}");
+        };
+        assert!(String::from_utf8_lossy(&file).contains("Leipzig"));
+        assert!(!String::from_utf8_lossy(&card_sidecar).contains("Lund"));
+        let MetadataOutput::RewrittenFile(rated) = rated else {
+            panic!("expected only the file, got {rated:?}");
+        };
+        assert!(String::from_utf8_lossy(&rated).contains("Rating>3<"));
     }
 
     fn photo_mechanic_template(marks_allowed: bool) -> MetadataTemplate {
