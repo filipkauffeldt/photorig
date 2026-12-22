@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
 use photorig_meta::{
-    CodeReplacementSet, Crop, ExpansionContext, existing_sidecar_of, expand_variables,
-    sidecar_path_for,
+    CodeReplacementSet, Crop, ExpansionContext, existing_sidecar_of,
+    expand_hot_codes_then_variables, sidecar_path_for,
 };
 
 use super::metadata::TemplateUse;
@@ -183,9 +183,11 @@ fn template_use(request: &SendRequest) -> Option<TemplateUse> {
 
 fn remote_name(request: &SendRequest, source: &Path, output_extension: &str) -> String {
     let base = match request.options.rename() {
-        Some(template) => {
-            without_path_separators(&expand_variables(&template, &sequenced_context(request)).text)
-        }
+        Some(template) => without_path_separators(&expand_hot_codes_then_variables(
+            &template,
+            &sequenced_context(request),
+            request.codes,
+        )),
         None => stem_of(source),
     };
     name_with_extension(&base, &extension_of(source), output_extension)

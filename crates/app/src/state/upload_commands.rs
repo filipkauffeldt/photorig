@@ -311,6 +311,7 @@ impl State {
             if_exists: options.if_exists,
             log_folder: options.upload_log_folder.clone(),
         };
+        self.reload_code_tables();
         let codes = Arc::new(self.metadata_tools.codes().set().clone());
         let photos = self.browsing.action_targets();
         let options = Arc::new(options);
@@ -428,6 +429,8 @@ impl State {
         let resize = dialog.resize.pixels();
         let convert_to_srgb = dialog.convert_to_srgb;
         let pair_file = PairFile::default();
+        self.reload_code_tables();
+        let codes = Arc::new(self.metadata_tools.codes().set().clone());
         let entries: Vec<ExportEntry> = self
             .browsing
             .action_targets()
@@ -439,6 +442,7 @@ impl State {
                     record: record.clone(),
                     orientation: self.photos.orientation_of(photo),
                     rename: rename.clone(),
+                    codes: codes.clone(),
                     resize,
                     convert_to_srgb,
                 })

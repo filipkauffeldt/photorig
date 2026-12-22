@@ -30,7 +30,7 @@ fn selected_cell(app: &Harness) -> Option<(usize, usize)> {
         .map(|viewer| (viewer.row, viewer.column))
 }
 
-fn load_code_files(app: &mut Harness, files: &[(&str, &str)]) -> TempDir {
+pub(super) fn load_code_files(app: &mut Harness, files: &[(&str, &str)]) -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let paths = files
         .iter()

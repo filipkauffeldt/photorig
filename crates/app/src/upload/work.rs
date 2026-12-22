@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
 use photorig_meta::{
-    CodeReplacementSet, Crop, PhotoMetadata, expand_variables, read_photo_metadata,
+    CodeReplacementSet, Crop, PhotoMetadata, expand_hot_codes_then_variables, read_photo_metadata,
 };
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
@@ -195,6 +195,7 @@ pub(crate) struct ExportEntry {
     pub(crate) record: ImageRecord,
     pub(crate) orientation: Orientation,
     pub(crate) rename: Option<String>,
+    pub(crate) codes: Arc<CodeReplacementSet>,
     pub(crate) resize: Option<u32>,
     pub(crate) convert_to_srgb: bool,
 }
@@ -490,8 +491,8 @@ fn exported_name(entry: &ExportEntry) -> Result<String, String> {
     let base = match template {
         Some(template) => {
             let fields = fields_of(&entry.source)?;
-            let expanded =
-                expand_variables(template, &expansion_context(&entry.record, &fields)).text;
+            let context = expansion_context(&entry.record, &fields);
+            let expanded = expand_hot_codes_then_variables(template, &context, &entry.codes);
             usable_file_name(&with_only_file_name_characters(&expanded))
                 .unwrap_or_else(|| file_name_of(&entry.source))
         }
@@ -986,6 +987,7 @@ mod tests {
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
                     rename: Some("{filenamebase}-copy".into()),
+                    codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: None,
                     convert_to_srgb: false,
                 },
@@ -994,6 +996,7 @@ mod tests {
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
                     rename: None,
+                    codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: Some(24),
                     convert_to_srgb: false,
                 },
@@ -1093,6 +1096,7 @@ mod tests {
             record: crate::state::tests::record_named("a"),
             orientation: Orientation::Normal,
             rename: None,
+            codes: Arc::new(CodeReplacementSet::empty(None)),
             resize: None,
             convert_to_srgb: false,
         }
@@ -1288,6 +1292,22 @@ mod tests {
         ExportEntry {
             rename: Some(rename.to_owned()),
             ..copy_entry(source)
+        }
+    }
+
+    #[test]
+    fn a_hot_codes_value_in_an_export_name_stays_inside_the_export_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        for (value, expected) in [("AC/DC", "AC_DC.jpg"), ("\\up", "_up.jpg"), ("..", "a.jpg")] {
+            let declared = format!("//##\tband\n//??\t{value}");
+            let table = photorig_meta::parse_code_replacement_file(&declared);
+            let entry = ExportEntry {
+                codes: Arc::new(CodeReplacementSet::merged(&[table], None, None)),
+                ..entry_renamed(&source, "[band]")
+            };
+
+            assert_eq!(exported_name(&entry).unwrap(), expected, "{value}");
         }
     }
 
