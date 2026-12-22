@@ -85,6 +85,19 @@ impl State {
                     self.uploads.mark_sending(photo);
                 }
             }
+            WorkNotice::PlanFailed {
+                placeholder,
+                photo,
+                reason,
+            } => {
+                if !self.uploads.is_waiting_to_be_prepared(placeholder) {
+                    return;
+                }
+                let path = photo.record.path.clone();
+                let target = photo.target.clone();
+                self.uploads.keep_unplanned(placeholder, *photo, &reason);
+                self.report_unprepared(path.clone(), &file_name_of(&path), &target, &reason);
+            }
             WorkNotice::PrepareFailed {
                 photo,
                 file_name,
@@ -96,14 +109,7 @@ impl State {
                     return;
                 }
                 self.uploads.fail_while_waiting(job, &reason);
-                (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
-                self.report_upload_failure(&file_name, &reason);
-                self.write_upload_log_line(
-                    target.log_folder.as_deref(),
-                    &target.destination_name,
-                    &file_name,
-                    &format!("failed: {reason}"),
-                );
+                self.report_unprepared(photo, &file_name, &target, &reason);
             }
             WorkNotice::ConnectionTested { preset, outcome } => {
                 self.record_connection_test(preset, outcome);
@@ -342,6 +348,23 @@ impl State {
                 (self.notices).show_failure(upload_failure(&file_name_of(&photo), &reason));
             }
         }
+    }
+
+    fn report_unprepared(
+        &mut self,
+        photo: PathBuf,
+        file_name: &str,
+        target: &UploadTarget,
+        reason: &str,
+    ) {
+        (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
+        self.report_upload_failure(file_name, reason);
+        self.write_upload_log_line(
+            target.log_folder.as_deref(),
+            &target.destination_name,
+            file_name,
+            &format!("failed: {reason}"),
+        );
     }
 
     fn start_planned_photo(&mut self, planned: PlannedPhoto) {

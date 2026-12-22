@@ -197,6 +197,7 @@ pub(crate) struct Uploads {
     recipes: HashMap<JobId, Recipe>,
     preparing: HashMap<JobId, CancelFlag>,
     placeholders: HashMap<JobId, PathBuf>,
+    unplanned: HashMap<JobId, PhotoToPlan>,
     temporary_files: HashMap<JobId, PathBuf>,
     pending_copies: HashMap<JobId, PendingCopy>,
     marks: HashMap<PathBuf, PhotoUploads>,
@@ -226,6 +227,7 @@ impl Uploads {
             recipes: HashMap::new(),
             preparing: HashMap::new(),
             placeholders: HashMap::new(),
+            unplanned: HashMap::new(),
             temporary_files: HashMap::new(),
             pending_copies: HashMap::new(),
             marks: HashMap::new(),
@@ -362,19 +364,30 @@ impl Uploads {
             failure: None,
         });
         self.jobs_revision += 1;
-        self.placeholders
-            .insert(placeholder, photo.record.path.clone());
+        self.start_planning(placeholder, photo).inspect_err(|_| {
+            self.jobs.retain(|view| view.job != placeholder);
+            self.jobs_revision += 1;
+        })
+    }
+
+    fn start_planning(&mut self, placeholder: JobId, photo: PhotoToPlan) -> Result<(), String> {
+        let path = photo.record.path.clone();
         let cancel = CancelFlag::default();
         let work = PrepareWork::PlanPhoto(Box::new(PlanPhoto {
             photo,
             placeholder,
             cancel: cancel.clone(),
         }));
-        self.submit(placeholder, work, cancel).inspect_err(|_| {
-            self.placeholders.remove(&placeholder);
-            self.jobs.retain(|view| view.job != placeholder);
-            self.jobs_revision += 1;
-        })
+        self.submit(placeholder, work, cancel)?;
+        self.placeholders.insert(placeholder, path);
+        Ok(())
+    }
+
+    pub(crate) fn keep_unplanned(&mut self, placeholder: JobId, photo: PhotoToPlan, reason: &str) {
+        self.preparing.remove(&placeholder);
+        self.placeholders.remove(&placeholder);
+        self.unplanned.insert(placeholder, photo);
+        self.show_job_as_failed(placeholder, reason);
     }
 
     pub(crate) fn start_planned_files(
@@ -503,6 +516,12 @@ impl Uploads {
     }
 
     pub(crate) fn retry(&mut self, job: JobId) -> Result<(), String> {
+        if let Some(photo) = self.unplanned.get(&job).cloned() {
+            self.start_planning(job, photo)?;
+            self.unplanned.remove(&job);
+            self.show_job_as_preparing(job);
+            return Ok(());
+        }
         let request = self
             .recipes
             .get(&job)
@@ -596,6 +615,7 @@ impl Uploads {
         self.recipes
             .get(&job)
             .map(|recipe| recipe.upload.photo.clone())
+            .or_else(|| self.placeholders.get(&job).cloned())
     }
 
     #[cfg(test)]
@@ -976,11 +996,15 @@ impl Uploads {
             return;
         };
         self.queue.restore_failed(job_id, recipe.upload.job.clone());
-        if let Some(view) = self.jobs.iter_mut().find(|view| view.job == job_id) {
+        self.show_job_as_failed(job_id, reason);
+        self.unsaved_changes = true;
+    }
+
+    fn show_job_as_failed(&mut self, job: JobId, reason: &str) {
+        if let Some(view) = self.jobs.iter_mut().find(|view| view.job == job) {
             view.phase = UploadPhase::Failed;
             view.failure = Some(reason.to_owned());
         }
-        self.unsaved_changes = true;
     }
 }
 

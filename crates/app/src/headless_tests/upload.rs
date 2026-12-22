@@ -1768,3 +1768,46 @@ fn a_batch_is_prepared_and_sent_even_when_one_photo_cannot_be_prepared() {
     );
     assert_eq!(app.state().uploads.staged_file_count(), 0);
 }
+
+#[test]
+fn a_photo_whose_metadata_cannot_be_read_fails_and_is_sent_by_a_retry_once_it_reads() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+    let never_opened = app.state().photos.records()[1].path.clone();
+    let readable = std::fs::read(&never_opened).unwrap();
+    std::fs::write(&never_opened, b"no jpeg at all").unwrap();
+
+    app.runtime.update(|state, _| {
+        state.select_several(vec![1]);
+        state.send_selection(
+            password_destination(server.address),
+            "agency",
+            SendOptions::default(),
+            false,
+        );
+    });
+    app.wait_until("the failure", |state| {
+        state.uploads.mark_of(&never_opened) == Some(UploadMark::Failed)
+    });
+
+    assert!(app.shows_text("Upload failed"));
+    let failed = app.state().uploads.jobs()[0].clone();
+    assert_eq!(failed.phase, UploadPhase::Failed);
+    assert!(failed.failure.unwrap().contains("cannot read the metadata"));
+
+    std::fs::write(&never_opened, &readable).unwrap();
+    app.runtime
+        .update(|state, _| state.retry_upload_job(failed.job));
+    app.wait_until("the retried send", |state| {
+        state.uploads.mark_of(&never_opened) == Some(UploadMark::Sent)
+    });
+
+    assert!(server_root.path().join("incoming/b.jpg").exists());
+    assert_eq!(app.state().uploads.jobs().len(), 1);
+}

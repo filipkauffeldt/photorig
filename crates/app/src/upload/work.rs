@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation};
-use photorig_meta::{CodeReplacementSet, Crop, expand_variables, read_photo_metadata};
+use photorig_meta::{
+    CodeReplacementSet, Crop, PhotoMetadata, expand_variables, read_photo_metadata,
+};
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
@@ -68,6 +70,11 @@ pub(crate) enum WorkNotice {
     Queue(UploadEvent),
     Planned(Box<PlannedPhoto>),
     Prepared(Box<PreparedUpload>),
+    PlanFailed {
+        placeholder: JobId,
+        photo: Box<PhotoToPlan>,
+        reason: String,
+    },
     PrepareFailed {
         photo: PathBuf,
         file_name: String,
@@ -129,6 +136,7 @@ pub(crate) struct PrepareUpload {
     pub(crate) job: JobId,
 }
 
+#[derive(Clone)]
 pub(crate) struct PhotoToPlan {
     pub(crate) record: ImageRecord,
     pub(crate) fields_in_memory: Option<MetadataFields>,
@@ -296,17 +304,23 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
     let PlanPhoto {
         photo, placeholder, ..
     } = plan;
-    let fields_on_disk;
-    let fields = match &photo.fields_in_memory {
-        Some(fields) => fields,
-        None => {
-            fields_on_disk = fields_of(&photo.record.path);
-            &fields_on_disk
+    let read = match &photo.fields_in_memory {
+        Some(fields) => Ok(fields.clone()),
+        None => fields_of(&photo.record.path),
+    };
+    let fields = match read {
+        Ok(fields) => fields,
+        Err(reason) => {
+            return WorkNotice::PlanFailed {
+                placeholder,
+                photo: Box::new(photo),
+                reason,
+            };
         }
     };
     let request = SendRequest {
         record: &photo.record,
-        fields,
+        fields: &fields,
         orientation: photo.orientation,
         crop: photo.crop,
         options: &photo.options,
@@ -405,7 +419,7 @@ fn export_each_entry(
 }
 
 fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
-    let wanted_name = exported_name(entry);
+    let wanted_name = exported_name(entry)?;
     match entry.resize {
         Some(long_edge) => {
             let jpeg = resized_jpeg_with_metadata(&entry.source, entry.orientation, long_edge)?;
@@ -423,7 +437,7 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     }
 }
 
-fn exported_name(entry: &ExportEntry) -> String {
+fn exported_name(entry: &ExportEntry) -> Result<String, String> {
     let template = entry
         .rename
         .as_deref()
@@ -431,7 +445,7 @@ fn exported_name(entry: &ExportEntry) -> String {
         .filter(|t| !t.is_empty());
     let base = match template {
         Some(template) => {
-            let fields = fields_of(&entry.source);
+            let fields = fields_of(&entry.source)?;
             let expanded =
                 expand_variables(template, &expansion_context(&entry.record, &fields)).text;
             usable_file_name(&with_only_file_name_characters(&expanded))
@@ -439,10 +453,10 @@ fn exported_name(entry: &ExportEntry) -> String {
         }
         None => file_name_of(&entry.source),
     };
-    match entry.resize {
+    Ok(match entry.resize {
         Some(_) => as_jpeg_name(&base),
         None => with_extension(&base, &source_extension(&entry.source)),
-    }
+    })
 }
 
 const CHARACTERS_NO_FILE_NAME_MAY_HOLD: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
@@ -472,10 +486,17 @@ pub(crate) fn source_extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn fields_of(source: &Path) -> MetadataFields {
-    read_photo_metadata(source)
-        .map(|metadata| metadata.fields)
-        .unwrap_or_default()
+fn metadata_of(source: &Path) -> Result<PhotoMetadata, String> {
+    read_photo_metadata(source).map_err(|failure| {
+        format!(
+            "cannot read the metadata of {}: {failure}",
+            photorig_core::path::display_path(source)
+        )
+    })
+}
+
+fn fields_of(source: &Path) -> Result<MetadataFields, String> {
+    metadata_of(source).map(|metadata| metadata.fields)
 }
 
 pub(crate) fn with_extension(name: &str, extension: &str) -> String {
@@ -504,6 +525,7 @@ fn resized_jpeg_with_metadata(
     orientation: Orientation,
     long_edge: u32,
 ) -> Result<Vec<u8>, String> {
+    let metadata = metadata_of(source)?;
     let pixels = upright_pixels(source, orientation, long_edge)?;
     let encoded =
         photorig_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
@@ -512,7 +534,6 @@ fn resized_jpeg_with_metadata(
                 photorig_core::path::display_path(source)
             )
         })?;
-    let metadata = read_photo_metadata(source).unwrap_or_default();
     let source_facts = read_source_facts(source).map_err(|failure| failure.to_string())?;
     embed_in_upright_jpeg(&encoded, &metadata, &source_facts)
         .map_err(|failure| format!("cannot embed metadata: {failure}"))
@@ -709,6 +730,57 @@ mod tests {
         let work = plan_work_renamed_by_headline(&source, None, &CancelFlag::default());
 
         assert_eq!(planned_names_of(run_prepare_work(work)), ["OnDisk.jpg"]);
+    }
+
+    fn jpeg_whose_metadata_cannot_be_read(folder: &Path) -> PathBuf {
+        const START_OF_IMAGE_BYTES: usize = 2;
+        const XMP_SIGNATURE: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+        let source = jpeg_source(folder, "a.jpg");
+        let mut bytes = std::fs::read(&source).unwrap();
+        let payload = [XMP_SIGNATURE, b"<unclosed"].concat();
+        let length = (payload.len() + 2) as u16;
+        let app1 = [&[0xff, 0xe1][..], &length.to_be_bytes(), &payload].concat();
+        bytes.splice(START_OF_IMAGE_BYTES..START_OF_IMAGE_BYTES, app1);
+        std::fs::write(&source, bytes).unwrap();
+        source
+    }
+
+    #[test]
+    fn a_photo_whose_metadata_cannot_be_read_is_not_planned_for_sending() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_whose_metadata_cannot_be_read(folder.path());
+        let work = plan_work_renamed_by_headline(&source, None, &CancelFlag::default());
+
+        let notice = run_prepare_work(work);
+
+        assert!(matches!(
+            notice,
+            Some(WorkNotice::PlanFailed { reason, .. })
+                if reason.contains("cannot read the metadata")
+        ));
+    }
+
+    #[test]
+    fn a_photo_whose_metadata_cannot_be_read_fails_the_export() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_whose_metadata_cannot_be_read(folder.path());
+        for (rename, resize) in [(Some("{headline}"), None), (None, Some(100))] {
+            let request = ExportRequest {
+                folder: folder.path().join("out"),
+                entries: vec![ExportEntry {
+                    rename: rename.map(str::to_owned),
+                    resize,
+                    ..copy_entry(&source)
+                }],
+            };
+
+            let outcome = export_each_entry(&request, |_, _| ControlFlow::Continue(()));
+
+            assert!(matches!(
+                outcome,
+                Err(reason) if reason.contains("cannot read the metadata")
+            ));
+        }
     }
 
     #[test]
@@ -1112,7 +1184,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let source = jpeg_source(folder.path(), "a.jpg");
 
-        let name = exported_name(&entry_renamed(&source, "{date:%Y/%m/%d}-{filenamebase}"));
+        let name =
+            exported_name(&entry_renamed(&source, "{date:%Y/%m/%d}-{filenamebase}")).unwrap();
 
         assert!(!name.contains(['/', '\\']));
         assert!(name.ends_with("-a.jpg"));
@@ -1150,11 +1223,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let source = jpeg_source(folder.path(), "a.jpg");
 
-        assert_eq!(
-            exported_name(&entry_renamed(&source, "{photofolder}")),
-            "a.jpg"
-        );
-        assert_eq!(exported_name(&entry_renamed(&source, "..")), "a.jpg");
-        assert_eq!(exported_name(&entry_renamed(&source, ".")), "a.jpg");
+        for expanding_to_no_name in ["{photofolder}", "..", "."] {
+            let entry = entry_renamed(&source, expanding_to_no_name);
+            assert_eq!(exported_name(&entry).unwrap(), "a.jpg");
+        }
     }
 }
