@@ -8,30 +8,30 @@ use super::*;
 use crate::facts::tests::exif_tiff;
 use crate::state::Overlay;
 
-const NOT_SAVED: &str = "Metadata not saved: a.jpg";
+pub(super) const NOT_SAVED: &str = "Metadata not saved: a.jpg";
 const WELL_PAST_ANY_TOAST: f64 = 30.0;
 
-fn one_jpeg() -> TempDir {
+pub(super) fn one_jpeg() -> TempDir {
     photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:01")])
 }
 
-fn make_unreadable(path: &Path) -> Vec<u8> {
+pub(super) fn make_unreadable(path: &Path) -> Vec<u8> {
     let original = std::fs::read(path).unwrap();
     std::fs::write(path, b"no jpeg any more").unwrap();
     original
 }
 
-fn repair(path: &Path, original: &[u8]) {
+pub(super) fn repair(path: &Path, original: &[u8]) {
     std::fs::write(path, original).unwrap();
 }
 
-fn rate_three(app: &mut Harness) {
+pub(super) fn rate_three(app: &mut Harness) {
     app.press(Key::Text("3".into()));
     app.runtime.state.metadata.wait_for_saves();
     app.settle();
 }
 
-fn open_with_an_unsaved_rating(folder: &TempDir) -> (Harness, Vec<u8>) {
+pub(super) fn open_with_an_unsaved_rating(folder: &TempDir) -> (Harness, Vec<u8>) {
     let mut app = open(folder);
     app.wait_for_the_current_fields();
     let original = make_unreadable(&folder.path().join("a.jpg"));
@@ -39,7 +39,7 @@ fn open_with_an_unsaved_rating(folder: &TempDir) -> (Harness, Vec<u8>) {
     (app, original)
 }
 
-fn view(app: &mut Harness, folder: &Path) {
+pub(super) fn view(app: &mut Harness, folder: &Path) {
     let folder = folder.to_owned();
     app.runtime
         .update(move |state, transaction| state.view_only(&folder, transaction));
@@ -47,15 +47,15 @@ fn view(app: &mut Harness, folder: &Path) {
     app.wait_for_the_current_fields();
 }
 
-fn rating_on_disk(path: &Path) -> Rating {
+pub(super) fn rating_on_disk(path: &Path) -> Rating {
     read_photo_metadata(path).unwrap().rating
 }
 
-fn press_button(app: &mut Harness, label: &str) {
+pub(super) fn press_button(app: &mut Harness, label: &str) {
     app.click_at(app.labelled("button", label));
 }
 
-fn press_retry_and_wait_for_the_save(app: &mut Harness) {
+pub(super) fn press_retry_and_wait_for_the_save(app: &mut Harness) {
     press_button(app, "Retry");
     app.wait_until("the retry", |state| state.metadata.unsaved().is_empty());
 }
@@ -72,7 +72,7 @@ fn delete_the_photo(app: &mut Harness, folder: &TempDir) {
     app.settle();
 }
 
-fn close_response(app: &mut Harness) -> CloseResponse {
+pub(super) fn close_response(app: &mut Harness) -> CloseResponse {
     let mut answer = CloseResponse::Close;
     app.runtime
         .update(|state, _| answer = state.ask_before_closing());
@@ -341,7 +341,7 @@ fn an_export_fails_a_photo_whose_companion_jpeg_is_not_saved() {
     assert!(!target.path().join("a.NEF").exists());
 }
 
-fn copy_to_a_new_folder(app: &mut Harness) -> TempDir {
+pub(super) fn copy_to_a_new_folder(app: &mut Harness) -> TempDir {
     let destination = tempfile::tempdir().unwrap();
     let chosen = destination.path().to_owned();
     app.runtime

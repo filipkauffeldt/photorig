@@ -190,6 +190,7 @@ pub(crate) use settings_keys::{
 use settings_writer::SettingsWriter;
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
+pub(crate) use unsaved_metadata::DiscardQuestion;
 pub(crate) use update_status::{
     RestartWait, UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
 };

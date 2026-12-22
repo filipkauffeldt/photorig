@@ -136,6 +136,16 @@ impl Photos {
         self.paths.first_at(path)
     }
 
+    pub(super) fn indices_with_any_of_the_files(&self, files: &HashSet<PathBuf>) -> Vec<usize> {
+        (self.records.iter().enumerate())
+            .filter(|(_, record)| {
+                files.contains(&record.path)
+                    || (record.companion.as_ref()).is_some_and(|jpeg| files.contains(jpeg))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
     pub(super) fn indices_of_listed_photos_by_path(&self) -> HashMap<&Path, usize> {
         (self.records.iter().enumerate())
             .filter(|(index, _)| !self.placeholders.contains(*index))

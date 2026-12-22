@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use photorig_core::ImageId;
 use photorig_meta::{MetadataChange, MetadataPart, PhotoMetadata};
 
@@ -129,6 +131,19 @@ impl History {
 
     pub(crate) fn record_outside(&mut self, step: OutsideStep) {
         self.push_done(Entry::Outside(step));
+    }
+
+    pub(crate) fn forget_photos(&mut self, photos: &HashSet<ImageId>) {
+        for entries in [&mut self.done, &mut self.undone] {
+            entries.retain_mut(|entry| {
+                let Entry::Metadata(step) = entry else {
+                    return true;
+                };
+                step.changes
+                    .retain(|change| !photos.contains(&change.photo));
+                !step.changes.is_empty()
+            });
+        }
     }
 
     pub(crate) fn keeping_only_file_operations(self) -> History {

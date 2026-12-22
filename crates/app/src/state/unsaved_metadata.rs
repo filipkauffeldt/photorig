@@ -1,9 +1,42 @@
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-use super::State;
+use photorig_core::ImageId;
+use photorig_meta::MetadataChange;
+use rune::Tx;
+
+use super::changed_while_away::ChangedPhoto;
+use super::{HoldingWork, JobProgress, Overlay, Photos, State};
+use crate::error::AppError;
 use crate::library::file_name;
+use crate::metadata::one_file_per_photo;
 use crate::problem::Problem;
 use crate::view_text::counted;
+
+const DISCARD_JOB_LABEL: &str = "Discarding changes";
+
+#[derive(Default)]
+pub(crate) struct DiscardQuestion {
+    asked: Vec<(PathBuf, MetadataChange)>,
+    subject: String,
+}
+
+impl DiscardQuestion {
+    pub(crate) fn subject(&self) -> &str {
+        &self.subject
+    }
+}
+
+fn name_or_count(asked: &[(PathBuf, MetadataChange)], photos: &Photos) -> String {
+    let files: Vec<PathBuf> = asked.iter().map(|(file, _)| file.clone()).collect();
+    match one_file_per_photo(&files).as_slice() {
+        [only] => file_name(only),
+        several => {
+            let noun = photos.noun_for(several.iter().map(PathBuf::as_path));
+            counted(several.len(), noun)
+        }
+    }
+}
 
 impl State {
     pub(crate) fn unsaved_metadata_notice(&self) -> Option<String> {
@@ -38,8 +71,105 @@ impl State {
                 .log_problem(&Problem::new(not_saved(&file), reason));
         }
     }
+
+    pub(crate) fn ask_to_discard_unsaved_metadata(&mut self) {
+        if self.refuse_while_photos_are_held() || self.refuse_while_a_batch_waits_for_opens() {
+            return;
+        }
+        let asked = self.metadata.unsaved().failed_changes();
+        if !asked.is_empty() {
+            let subject = name_or_count(&asked, &self.photos);
+            let question = DiscardQuestion { asked, subject };
+            self.open_dialog_over(Overlay::ConfirmDiscard(question));
+        }
+    }
+
+    pub(crate) fn discard_unsaved_metadata(&mut self) {
+        let Overlay::ConfirmDiscard(question) = &mut self.overlay else {
+            return;
+        };
+        let mut asked = std::mem::take(question).asked;
+        self.close_the_top_dialog();
+        if self.refuse_while_photos_are_held() {
+            return;
+        }
+        let unsaved = self.metadata.unsaved();
+        asked.retain(|(file, _)| unsaved.reason_of(file).is_some());
+        let files: HashSet<PathBuf> = asked.iter().map(|(file, _)| file.clone()).collect();
+        let photos = self.photos.indices_with_any_of_the_files(&files);
+        self.forget_history_of_photos_at(&photos);
+        self.notices.dismiss_metadata_undo_toast();
+        self.metadata.discard_unsaved(asked);
+        self.forget_readings_of_folders_holding(files.iter().map(PathBuf::as_path));
+        self.read_discarded_photos_again(photos);
+    }
+
+    pub(super) fn show_photos_read_after_discard(
+        &mut self,
+        changed: Vec<ChangedPhoto>,
+        transaction: &mut Tx,
+    ) {
+        let paths: Vec<PathBuf> = changed.iter().map(|one| one.rescanned.path()).collect();
+        let still_listed: Vec<ChangedPhoto> = (changed.into_iter())
+            .filter_map(|one| {
+                let index = self.photos.index_of_path(&one.rescanned.path())?;
+                Some(ChangedPhoto { index, ..one })
+            })
+            .collect();
+        let indices: Vec<usize> = still_listed.iter().map(|one| one.index).collect();
+        self.forget_history_of_photos_at(&indices);
+        // Leaving a folder while its photos were read kept what they showed then.
+        self.forget_readings_of_folders_holding(paths.iter().map(PathBuf::as_path));
+        self.show_changed_photos(still_listed, transaction);
+        self.open_summarized_selection();
+        self.release_photos(&[], Vec::new());
+    }
+
+    fn forget_history_of_photos_at(&mut self, indices: &[usize]) {
+        let photos: HashSet<ImageId> = (indices.iter())
+            .filter_map(|&index| Some(self.photos.record(index)?.id))
+            .collect();
+        self.metadata.forget_history_of(&photos);
+    }
+
+    fn forget_readings_of_folders_holding<'file>(
+        &mut self,
+        files: impl Iterator<Item = &'file Path>,
+    ) {
+        let folders: HashSet<&Path> = files.filter_map(Path::parent).collect();
+        for folder in folders {
+            self.folder_list.forget_the_readings_of(folder);
+        }
+    }
+
+    // The photos are held meanwhile, so no file operation moves them and later edits are not
+    // missed by the read.
+    fn read_discarded_photos_again(&mut self, indices: Vec<usize>) {
+        let listed: Vec<usize> = (indices.into_iter())
+            .filter(|&index| !self.photos.placeholders().contains(index))
+            .collect();
+        if listed.is_empty() {
+            return;
+        }
+        let files = (listed.iter())
+            .filter_map(|&index| self.photos.record(index))
+            .flat_map(|record| [Some(record.path.clone()), record.companion.clone()])
+            .flatten()
+            .collect();
+        let progress = JobProgress::Indeterminate;
+        let job = self.batch_jobs.start(DISCARD_JOB_LABEL, progress, false);
+        self.hold_photos(HoldingWork::Discard, job.id(), files);
+        let saves_flushed = self.metadata.fence_saves();
+        if let Err(source) = self.read_again_after_discard(&listed, saves_flushed, job) {
+            self.release_photos(&[], Vec::new());
+            self.notices.report_problem(
+                "Cannot read the photos again",
+                &AppError::SpawnWorkerThread { source },
+            );
+        }
+    }
 }
 
-fn not_saved(file: &std::path::Path) -> String {
+fn not_saved(file: &Path) -> String {
     format!("Metadata not saved: {}", file_name(file))
 }

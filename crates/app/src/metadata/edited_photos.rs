@@ -724,6 +724,15 @@ impl EditedPhotos {
         self.store.retry_unsaved();
     }
 
+    pub(crate) fn discard_unsaved(&mut self, asked: Vec<(PathBuf, MetadataChange)>) {
+        self.store.discard_unsaved(asked);
+    }
+
+    // A step of a photo whose changes are discarded may hold a value its file never had.
+    pub(crate) fn forget_history_of(&mut self, photos: &HashSet<ImageId>) {
+        self.history.forget_photos(photos);
+    }
+
     pub(crate) fn hold_saves(&mut self, files: Vec<PathBuf>) {
         self.store.hold(files);
     }
