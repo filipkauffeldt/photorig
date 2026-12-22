@@ -216,7 +216,11 @@ fn extension_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn name_with_extension(base: &str, source_extension: &str, output_extension: &str) -> String {
+pub(crate) fn name_with_extension(
+    base: &str,
+    source_extension: &str,
+    output_extension: &str,
+) -> String {
     let ends_with = |extension: &str| {
         let suffix = format!(".{}", extension.to_lowercase());
         !extension.is_empty() && base.to_lowercase().ends_with(&suffix)
