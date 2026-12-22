@@ -36,7 +36,7 @@ pub(crate) fn read_capture_facts(
 
 pub(crate) fn read_header_facts(kind: FileKind, path: &Path) -> CaptureFacts {
     match kind {
-        FileKind::Raw => read_raw_header(path),
+        FileKind::Raw | FileKind::Heif => read_header_of_a_raw_or_heif(path),
         FileKind::Jpeg => std::fs::read(path)
             .map(|bytes| read_capture_facts(kind, &bytes, 0))
             .unwrap_or_default(),
@@ -48,7 +48,7 @@ pub(crate) fn read_header_facts(kind: FileKind, path: &Path) -> CaptureFacts {
     }
 }
 
-fn read_raw_header(path: &Path) -> CaptureFacts {
+fn read_header_of_a_raw_or_heif(path: &Path) -> CaptureFacts {
     let info = File::open(path)
         .ok()
         .and_then(|mut file| RawInfo::from_reader(&mut file).ok());
@@ -60,7 +60,7 @@ fn read_raw_header(path: &Path) -> CaptureFacts {
 
 fn tiff_part_of(kind: FileKind, file_bytes: &[u8]) -> Option<&[u8]> {
     match kind {
-        FileKind::Raw => Some(file_bytes),
+        FileKind::Raw | FileKind::Heif => Some(file_bytes),
         FileKind::Jpeg => exif_block_of_jpeg(file_bytes),
         FileKind::OtherPhoto
         | FileKind::VoiceMemo
@@ -116,13 +116,52 @@ mod tests {
         assert_eq!(exif_block_of_jpeg(&jpeg), Some(&b"II*\0rest"[..]));
     }
 
-    #[test]
-    fn a_jpeg_gets_its_camera_from_its_exif_block() {
+    fn tiff_naming_the_camera() -> Vec<u8> {
         let mut tiff = b"II*\0\x08\0\0\0".to_vec();
         tiff.extend([1, 0]);
         tiff.extend([0x10, 0x01, 2, 0, 9, 0, 0, 0, 26, 0, 0, 0]);
         tiff.extend([0; 4]);
         tiff.extend(b"NIKON D5\0");
+        tiff
+    }
+
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(body.len() + 8).unwrap();
+        [&length.to_be_bytes()[..], kind, body].concat()
+    }
+
+    // ISO/IEC 23008-12: a HEIF of one item, its Exif block.
+    fn heif_with_exif(tiff: &[u8]) -> Vec<u8> {
+        let item = [&[0; 4][..], tiff].concat();
+        let file_type = boxed(b"ftyp", b"heic\0\0\0\0");
+        let meta = |item_position: usize| {
+            let entry = boxed(b"infe", b"\x02\0\0\0\0\x01\0\0Exif\0");
+            let entries = [&[0, 0, 0, 0, 0, 1][..], &entry].concat();
+            let mut locations = vec![0, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 0, 0, 1];
+            locations.extend((item_position as u32).to_be_bytes());
+            locations.extend((item.len() as u32).to_be_bytes());
+            let tables = [boxed(b"iinf", &entries), boxed(b"iloc", &locations)].concat();
+            boxed(b"meta", &[&[0; 4][..], &tables].concat())
+        };
+        let item_position = file_type.len() + meta(0).len() + 8;
+        [file_type, meta(item_position), boxed(b"mdat", &item)].concat()
+    }
+
+    #[test]
+    fn a_heif_gets_its_camera_from_its_exif_item() {
+        let heif = heif_with_exif(&tiff_naming_the_camera());
+
+        let facts = read_capture_facts(FileKind::Heif, &heif, 320);
+
+        assert_eq!(
+            facts.info.unwrap().camera.model.as_deref(),
+            Some("NIKON D5")
+        );
+    }
+
+    #[test]
+    fn a_jpeg_gets_its_camera_from_its_exif_block() {
+        let tiff = tiff_naming_the_camera();
         let jpeg = [
             JPEG_START_OF_IMAGE.to_vec(),
             segment(JPEG_APP1, &[EXIF_SIGNATURE, &tiff].concat()),

@@ -337,7 +337,7 @@ fn prepare_outputs<'a>(
             card_sidecar: card_sidecar.map(|sidecar| sidecar.bytes),
         };
         let metadata_started = Instant::now();
-        match metadata_for(shot, file.source.kind, request)? {
+        match metadata_for(shot, file.source, request)? {
             MetadataOutput::Unchanged => {}
             MetadataOutput::Sidecar(xmp) => {
                 written_sidecar = Some((file.position, sidecar_output(xmp)));
@@ -392,11 +392,12 @@ fn sidecar_to_write<'a>(
 
 fn metadata_for(
     shot: &ShotInMemory,
-    kind: FileKind,
+    source: &SourceFile,
     request: FileForMetadata,
 ) -> Result<MetadataOutput, IngestError> {
     let writer = shot.context.settings.metadata.as_ref();
-    let Some(write_metadata) = writer.filter(|_| kind.is_photo()) else {
+    let takes_metadata = source.kind.is_photo() && !shot.pending.shot.describes_through_raw(source);
+    let Some(write_metadata) = writer.filter(|_| takes_metadata) else {
         return Ok(MetadataOutput::Unchanged);
     };
     write_metadata(request).map_err(IngestError::Metadata)
@@ -489,7 +490,9 @@ fn record_as_in_destination(shot: &ShotInMemory, written: ImageRecord) -> Option
     };
     Some(ImageRecord {
         path: primary?,
-        companion: written.companion.and_then(|_| place_of(FileKind::Jpeg)),
+        companion: written
+            .companion
+            .and_then(|_| place_of(FileKind::Jpeg).or_else(|| place_of(FileKind::Heif))),
         voice_memo: written
             .voice_memo
             .and_then(|_| place_of(FileKind::VoiceMemo)),

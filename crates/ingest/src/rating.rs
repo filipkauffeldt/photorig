@@ -15,7 +15,11 @@ enum PhotoRating {
 pub(crate) fn passes_rated_only(shot: &Shot) -> bool {
     match shot.primary.kind {
         FileKind::Video | FileKind::VoiceMemo | FileKind::CardSidecar => return false,
-        FileKind::Raw | FileKind::Jpeg | FileKind::OtherPhoto | FileKind::Other => {}
+        FileKind::Raw
+        | FileKind::Jpeg
+        | FileKind::Heif
+        | FileKind::OtherPhoto
+        | FileKind::Other => {}
     }
     let mut states_no_stars = false;
     for photo in [Some(&shot.primary), shot.companion.as_ref()]
@@ -36,7 +40,7 @@ pub(crate) fn passes_rated_only(shot: &Shot) -> bool {
 
 fn rating_of(photo: &SourceFile) -> PhotoRating {
     match photo.kind {
-        FileKind::Raw | FileKind::Jpeg => File::open(&photo.path)
+        FileKind::Raw | FileKind::Jpeg | FileKind::Heif => File::open(&photo.path)
             .ok()
             .and_then(|mut file| read_camera_rating(&mut file).ok())
             .map_or(PhotoRating::Unreadable, PhotoRating::Read),

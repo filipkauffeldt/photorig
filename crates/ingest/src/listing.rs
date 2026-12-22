@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use photorig_core::VIDEO_EXTENSIONS;
+use photorig_core::{HEIF_EXTENSIONS, VIDEO_EXTENSIONS};
 
 use crate::IngestError;
 
@@ -12,16 +12,21 @@ pub(crate) const RAW_EXTENSIONS: &[&str] = &[
     "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
 ];
 const JPEG_EXTENSIONS: &[&str] = &["jpg", "jpeg"];
-const OTHER_PHOTO_EXTENSIONS: &[&str] = &["tif", "tiff", "heic", "heif", "hif"];
+const OTHER_PHOTO_EXTENSIONS: &[&str] = &["tif", "tiff"];
 const VOICE_MEMO_EXTENSIONS: &[&str] = &["wav"];
 const CARD_SIDECAR_EXTENSIONS: &[&str] = &["xmp"];
-const PHOTO_KINDS_IN_PRIMARY_ORDER: [FileKind; 3] =
-    [FileKind::Raw, FileKind::Jpeg, FileKind::OtherPhoto];
+const PHOTO_KINDS_IN_PRIMARY_ORDER: [FileKind; 4] = [
+    FileKind::Raw,
+    FileKind::Jpeg,
+    FileKind::Heif,
+    FileKind::OtherPhoto,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FileKind {
     Raw,
     Jpeg,
+    Heif,
     OtherPhoto,
     VoiceMemo,
     CardSidecar,
@@ -94,6 +99,11 @@ impl Shot {
             .chain(&self.companion)
             .chain(&self.voice_memo)
             .chain(&self.sidecar)
+    }
+
+    // A HEIF beside its raw gets no metadata of its own: the two share the raw's sidecar.
+    pub(crate) fn describes_through_raw(&self, file: &SourceFile) -> bool {
+        self.primary.kind == FileKind::Raw && file.kind == FileKind::Heif
     }
 
     pub(crate) fn total_bytes(&self) -> u64 {
@@ -218,6 +228,7 @@ fn kind_of(path: &Path) -> FileKind {
     let kinds = [
         (RAW_EXTENSIONS, FileKind::Raw),
         (JPEG_EXTENSIONS, FileKind::Jpeg),
+        (&HEIF_EXTENSIONS, FileKind::Heif),
         (OTHER_PHOTO_EXTENSIONS, FileKind::OtherPhoto),
         (VOICE_MEMO_EXTENSIONS, FileKind::VoiceMemo),
         (CARD_SIDECAR_EXTENSIONS, FileKind::CardSidecar),
@@ -238,7 +249,9 @@ pub(crate) fn group_into_shots(files: Vec<SourceFile>) -> Vec<Shot> {
                 continue;
             }
             let companion = match photo_kind {
-                FileKind::Raw => attachments.attach(primary, FileKind::Jpeg),
+                FileKind::Raw => attachments
+                    .attach(primary, FileKind::Jpeg)
+                    .or_else(|| attachments.attach(primary, FileKind::Heif)),
                 _ => None,
             };
             shots.push(Shot {
@@ -276,7 +289,7 @@ impl Attachments {
             .filter(|file| {
                 matches!(
                     file.kind,
-                    FileKind::Jpeg | FileKind::VoiceMemo | FileKind::CardSidecar
+                    FileKind::Jpeg | FileKind::Heif | FileKind::VoiceMemo | FileKind::CardSidecar
                 )
             })
             .map(|file| ((pairing_key(file), file.kind), file.clone()))
@@ -408,6 +421,28 @@ mod tests {
                 "DCIM/100PENTX/IMGP0002.PEF + DCIM/100PENTX/IMGP0002.JPG",
                 "DCIM/100SSCAM/SAM_0003.SRW + DCIM/100SSCAM/SAM_0003.JPG",
                 "DCIM/100_PANA/P1000001.RW2 + DCIM/100_PANA/P1000001.JPG",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_heif_travels_with_the_raw_of_its_name_unless_a_jpeg_does() {
+        let shots = listed(&[
+            "DCIM/100NCZ_8/DSC_0001.HIF",
+            "DCIM/100NCZ_8/DSC_0001.NEF",
+            "DCIM/100NCZ_8/DSC_0002.HIF",
+            "DCIM/100NCZ_8/DSC_0002.JPG",
+            "DCIM/100NCZ_8/DSC_0002.NEF",
+            "DCIM/100NCZ_8/DSC_0003.HIF",
+        ]);
+
+        assert_eq!(
+            shots,
+            [
+                "DCIM/100NCZ_8/DSC_0001.NEF + DCIM/100NCZ_8/DSC_0001.HIF",
+                "DCIM/100NCZ_8/DSC_0002.HIF",
+                "DCIM/100NCZ_8/DSC_0002.NEF + DCIM/100NCZ_8/DSC_0002.JPG",
+                "DCIM/100NCZ_8/DSC_0003.HIF",
             ]
         );
     }
