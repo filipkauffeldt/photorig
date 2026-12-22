@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
@@ -80,7 +81,9 @@ pub fn watch_cards(poll_interval: Duration, events: SyncSender<IngestEvent>) -> 
     let poller = thread::spawn(move || {
         let mut known_cards = BTreeMap::new();
         loop {
-            if let Ok(present_cards) = detect_cards().map(cards_by_id) {
+            // A poll that panics is skipped like one that fails.
+            let polled = catch_unwind(|| detect_cards().map(cards_by_id));
+            if let Ok(Ok(present_cards)) = polled {
                 for event in changes_between(&known_cards, &present_cards) {
                     if events.send(event).is_err() {
                         return;
