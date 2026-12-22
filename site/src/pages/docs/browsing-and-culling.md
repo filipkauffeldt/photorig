@@ -28,7 +28,9 @@ While the switcher is open, press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</
 | Single | <kbd data-windows="E" data-mac="E">E</kbd> or <kbd data-windows="Enter" data-mac="↵">Enter</kbd> | Full-stage preview with a filmstrip below. Scroll the mouse wheel or use mouse Back and Forward buttons to move between photos. |
 | Compare | <kbd data-windows="V" data-mac="V">V</kbd> | Shows up to four selected photos side by side, or the current photo paired with its neighbor when only one is selected. Zoom and pan stay synchronized across panes. |
 
-The footer counts files in the open folders that PhotoRig does not show (such as videos or HEIC files), naming their types on hover, and an empty grid repeats the count and file types below "No images".
+The footer counts files in the open folders that PhotoRig does not show (such as HEIC or PSD files), naming their types on hover, and an empty grid repeats the count and file types below "No images".
+
+Videos are listed with the photos and can be rated, captioned, renamed, copied and uploaded like them. PhotoRig does not play them: each shows a tile with its type and, where the file states it, its length.
 
 Press <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> to hide or restore both sidebars. Toggle them individually with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (left) and <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (metadata). Drag the edge of either sidebar or the filmstrip to resize it, and double-click the handle to reset.
 

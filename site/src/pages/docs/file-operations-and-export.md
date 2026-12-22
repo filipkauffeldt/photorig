@@ -8,7 +8,7 @@ Right-click any photo or selection in Grid, Single, or Filmstrip view to manage 
 
 ## Companion files
 
-Rename, copy, move, and delete always act on a photo's complete file set: the primary RAW or JPEG file, its RAW + JPEG companion, its `.xmp` sidecar, and any attached `.wav` voice memo.
+Rename, copy, move, and delete always act on a photo's complete file set: the primary RAW or JPEG file, its RAW + JPEG companion, its `.xmp` sidecar, and any attached `.wav` voice memo. A video's sidecar is `<name>.xmp`, or `<name>.<type>.xmp` (such as `DSC_0001.MOV.xmp`) when a photo of the same name sits beside it.
 
 If a target filename already exists on disk, PhotoRig appends a numeric suffix (`_1`, `_2`, and so on) instead of overwriting.
 
