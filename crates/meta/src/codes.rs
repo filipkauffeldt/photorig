@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
 use crate::error::{MetaError, Result};
+use crate::hot_codes::{Declarations, HotCodes};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodeReplacementTable {
     entries: BTreeMap<String, Vec<String>>,
+    hot_codes: HotCodes,
 }
 
 impl CodeReplacementTable {
@@ -28,6 +30,7 @@ pub struct CodeReplacementSet {
     delimiter: char,
     default_replacement: Option<String>,
     entries: BTreeMap<String, Vec<String>>,
+    hot_codes: HotCodes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +53,9 @@ impl CodeReplacementSet {
         default_replacement: Option<String>,
     ) -> Self {
         let mut entries = BTreeMap::new();
+        let mut hot_codes = HotCodes::default();
         for table in tables {
+            hot_codes.extend(&table.hot_codes);
             for code in table.codes() {
                 if let Some(replacements) = table.lookup(code) {
                     entries.insert(code.to_owned(), replacements.to_vec());
@@ -61,6 +66,7 @@ impl CodeReplacementSet {
             delimiter: delimiter.unwrap_or('='),
             default_replacement,
             entries,
+            hot_codes,
         }
     }
 
@@ -79,12 +85,30 @@ impl CodeReplacementSet {
     pub fn size(&self) -> usize {
         self.entries.len()
     }
+
+    /// The declared names as they go between square brackets, each namespace in column order.
+    pub fn hot_code_names(&self) -> Vec<&str> {
+        self.hot_codes.references()
+    }
+
+    pub fn declares_hot_code(&self, name: &str) -> bool {
+        self.hot_codes.declares(name)
+    }
+
+    pub(crate) fn hot_codes(&self) -> &HotCodes {
+        &self.hot_codes
+    }
 }
 
 pub fn parse_code_replacement_file(text: &str) -> CodeReplacementTable {
     let mut entries = BTreeMap::new();
+    let mut declarations = Declarations::default();
     for line in text.trim_start_matches('\u{feff}').lines() {
-        if line.trim().is_empty() || line.trim_start().starts_with("//") {
+        if line.trim_start().starts_with("//") {
+            declarations.read_comment_line(line);
+            continue;
+        }
+        if line.trim().is_empty() {
             continue;
         }
         let mut columns = line.split('\t');
@@ -106,7 +130,10 @@ pub fn parse_code_replacement_file(text: &str) -> CodeReplacementTable {
         }
         entries.insert(code.to_owned(), replacements);
     }
-    CodeReplacementTable { entries }
+    CodeReplacementTable {
+        entries,
+        hot_codes: declarations.into_hot_codes(),
+    }
 }
 
 pub fn decode_code_replacement_file(bytes: &[u8]) -> String {

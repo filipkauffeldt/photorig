@@ -170,6 +170,8 @@ fn expansion_context_at_ingest(
             .and_then(|folder| text(folder.file_name())),
         file_name: text(destination.file_name()),
         file_name_base: text(destination.file_stem()),
+        path_on_card: (record.source.as_ref())
+            .map(|source| source.original_path.display().to_string()),
         capture_time: record
             .capture_time
             .map(|taken| taken.format("%Y-%m-%dT%H:%M:%S%.f").to_string()),

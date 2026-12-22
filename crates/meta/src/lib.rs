@@ -11,6 +11,7 @@ mod exif;
 mod exif_tests;
 mod expand;
 pub mod fields;
+mod hot_codes;
 mod icc;
 mod icc_profile;
 mod iim;
@@ -48,7 +49,8 @@ pub use digital_source::{DIGITAL_SOURCE_TYPES, digital_source_type_name};
 pub use error::{MetaError, Result};
 pub use exif::{ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff};
 pub use expand::{
-    ExpansionOutcome, expand_codes_then_variables, map_caret_through_expansion, token_ranges,
+    ExpansionOutcome, expand_codes_then_variables, expand_hot_codes_then_variables,
+    map_caret_through_expansion, token_ranges,
 };
 pub use fields::{FieldName, FieldSelection, FieldValue};
 pub use icc_profile::{adobe_rgb_1998_compatible_profile, srgb_compatible_profile};
