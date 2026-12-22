@@ -4,11 +4,11 @@ title: Switching from Photo Mechanic
 description: What carries over from Photo Mechanic, key differences, and what is not yet implemented in PhotoRig.
 ---
 
-PhotoRig is built around the same folder-based ingest, culling, captioning, and wire-delivery workflow as Photo Mechanic. Because RAW files are never modified and XMP metadata follows shared conventions, you can run both applications side by side on the same folders.
+PhotoRig is built around the same folder-based ingest, culling, captioning, and wire-delivery workflow as Photo Mechanic. Because camera RAW files other than DNG are never modified and XMP metadata follows shared conventions, you can run both applications side by side on the same folders.
 
 ## What works right away
 
-- **XMP sidecars and embedded JPEGs:** PhotoRig reads and writes `<basename>.xmp` sidecars next to RAW files and embeds XMP and IPTC-IIM metadata inside JPEGs.
+- **XMP sidecars and embedded JPEGs:** PhotoRig reads and writes `<basename>.xmp` sidecars next to RAW files and embeds XMP and IPTC-IIM metadata inside JPEG and DNG files.
 - **Tags, ratings, and color labels:** Uses `photomechanic:Tagged`, `xmp:Rating`, and `xmp:Label`, so selects made in one application appear in the other.
 - **Crop and straighten:** Crops are made in PhotoRig and written as Lightroom crop settings. See [Crop and straighten](/docs/browsing-and-culling#crop-and-straighten).
 - **IPTC templates (`.xmp`):** Compatible with Photo Mechanic `.xmp` metadata templates, which can be loaded and applied directly during ingest or in the library. See [Templates and code replacements](/docs/templates-and-codes).

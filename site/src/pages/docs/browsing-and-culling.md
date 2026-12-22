@@ -68,7 +68,7 @@ DNG files cannot be cropped yet, and neither can a RAW + JPEG pair whose two pic
 
 ## Tagging, ratings, and color labels
 
-Marks write immediately to XMP sidecars for RAW files and embed in JPEGs using Photo Mechanic conventions. Every mark supports undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
+Marks write immediately to XMP sidecars for RAW files and into JPEG and DNG files, using Photo Mechanic conventions. Every mark supports undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
 
 | Action | Shortcut |
 | --- | --- |

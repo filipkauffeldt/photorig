@@ -10,7 +10,7 @@ Downloads and documentation are on [PhotoRig.app](https://photorig.app). Release
 
 - **Multi-card ingest.** Copy multiple memory cards at once to primary and backup drives with checksum verification, incremental ingest, custom renaming, and eject on completion. Start culling as photos land.
 - **Fast RAW culling.** Browse embedded RAW previews at screen resolution across grid, single, and compare views, with star ratings, color labels, tags, filters, and histograms.
-- **No catalog.** Browse folders directly without importing into a database. Captions, ratings, labels, and tags save to XMP sidecars and inside JPEGs, leaving RAW files untouched.
+- **No catalog.** Browse folders directly without importing into a database. Captions, ratings, labels, and tags save to XMP sidecars and inside JPEG and DNG files; other RAW files are left untouched.
 - **Works alongside Photo Mechanic.** Compatible with Photo Mechanic `.xmp` IPTC templates, `{variables}`, and tab-delimited `=code=` code replacements, using the same XMP conventions for tags, ratings, and color labels.
 - **Fast captioning.** Expand code replacements as you type, copy and paste metadata onto any selection with undo, repeat the previous photo's metadata, and shift capture times in bulk.
 - **Transmit.** Upload to saved FTP, FTPS, and SFTP presets with a single shortcut or auto-send on tag. Convert to JPEG with a file-size limit, crop, resize, watermark, and rename on upload, with passwords saved in your OS keychain.
