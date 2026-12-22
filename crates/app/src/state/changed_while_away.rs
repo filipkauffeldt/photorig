@@ -12,6 +12,7 @@ use crate::error::AppError;
 use crate::inbox::Inbox;
 use crate::library::Item;
 use crate::metadata::{Marks, SaveFence, UnsavedChanges};
+use crate::work_gate::WorkGate;
 
 struct PhotoToCheck {
     index: usize,
@@ -42,6 +43,8 @@ struct ChangesFound {
 pub(crate) struct AwayCheck {
     inbox: Inbox<ChangesFound>,
     latest: Arc<AtomicU64>,
+    is_unanswered: bool,
+    gate: WorkGate,
 }
 
 impl AwayCheck {
@@ -49,8 +52,19 @@ impl AwayCheck {
         self.inbox.wake_through(waker);
     }
 
-    pub(super) fn cancel(&self) {
+    pub(super) fn cancel(&mut self) -> bool {
         self.latest.fetch_add(1, Ordering::Relaxed);
+        std::mem::take(&mut self.is_unanswered)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_the_worker(&self) {
+        self.gate.hold();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_the_worker(&self) {
+        self.gate.release();
     }
 
     fn is_latest(&self, check: u64) -> bool {
@@ -58,7 +72,7 @@ impl AwayCheck {
     }
 
     fn start(
-        &self,
+        &mut self,
         photos: PhotosToCheck,
         saves_flushed: SaveFence,
         unsaved: UnsavedChanges,
@@ -66,15 +80,18 @@ impl AwayCheck {
         let check = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
         let latest = self.latest.clone();
         let post = self.inbox.post();
+        let gate = self.gate.clone();
         std::thread::Builder::new()
             .name("away-check".into())
             .spawn(move || {
                 saves_flushed.wait();
+                gate.wait_while_held();
                 let is_superseded = || latest.load(Ordering::Relaxed) != check;
                 if let Some(found) = find_changes(photos, &unsaved, check, is_superseded) {
                     post.send(found);
                 }
             })?;
+        self.is_unanswered = true;
         Ok(())
     }
 }
@@ -87,6 +104,12 @@ impl State {
         saves_flushed: SaveFence,
     ) {
         if known.knows_nothing() {
+            return;
+        }
+        // Files may be moving; the refresh after the operation reads what changed since then.
+        if self.photos_are_held() {
+            self.folder.read_at = known.read_at;
+            self.holds.postpone_the_refresh();
             return;
         }
         let checked_since = std::mem::replace(&mut self.folder.read_at, known.read_at);
@@ -109,6 +132,7 @@ impl State {
         let mut view_changed = false;
         for found in self.away_check.inbox.take() {
             if self.away_check.is_latest(found.check) {
+                self.away_check.is_unanswered = false;
                 self.show_changes_found_while_away(found, transaction);
                 view_changed = true;
             }

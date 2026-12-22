@@ -667,13 +667,13 @@ impl EditedPhotos {
         self.store.retry_unsaved();
     }
 
-    pub(crate) fn follow_moved_files(&mut self, moves: Vec<(PathBuf, PathBuf)>) {
-        self.store.follow_moves(moves);
+    pub(crate) fn hold_saves(&mut self, files: Vec<PathBuf>) {
+        self.store.hold(files);
     }
 
-    pub(crate) fn forget_deleted_files(&mut self, files: Vec<PathBuf>) {
-        self.stop_writing_to(&files);
-        self.store.forget_deleted(files);
+    pub(crate) fn release_saves(&mut self, moves: Vec<(PathBuf, PathBuf)>, deleted: Vec<PathBuf>) {
+        self.stop_writing_to(&deleted);
+        self.store.release(moves, deleted);
     }
 
     fn stop_writing_to(&mut self, files: &[PathBuf]) {

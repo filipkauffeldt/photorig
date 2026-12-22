@@ -26,13 +26,24 @@ impl State {
 
     pub(crate) fn quit_despite_running_work(&mut self, transaction: &mut Tx) {
         self.close_overlay();
-        transaction.close_window();
+        if !self.close_once_held_edits_are_written() {
+            transaction.close_window();
+        }
     }
 
     pub(crate) fn retry_unsaved_metadata_then_quit(&mut self, transaction: &mut Tx) {
         self.metadata.retry_unsaved();
         if self.nothing_would_be_lost_by_closing() {
             self.quit_despite_running_work(transaction);
+        }
+    }
+
+    pub(super) fn close_unless_metadata_is_unsaved(&mut self, transaction: &mut Tx) {
+        self.commit_open_field();
+        self.metadata.wait_for_saves();
+        match self.metadata.unsaved().is_empty() {
+            true => transaction.close_window(),
+            false => self.show_quit_confirmation(),
         }
     }
 

@@ -25,6 +25,10 @@ If a target filename already exists on disk, PhotoRig appends a numeric suffix (
 
 Rename and move update the library in place and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
 
+Copy, move, rename, delete and capture time shifts run one at a time. You can keep rating and captioning meanwhile: edits to the photos in the operation are written when it ends, wherever their files are by then.
+
+An operation never replaces a file, even one that appears after it has started.
+
 ## Shift capture time
 
 When two camera bodies had out-of-sync clocks or the wrong time zone, you can shift capture timestamps in bulk:

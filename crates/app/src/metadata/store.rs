@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -79,8 +79,8 @@ pub(crate) trait MetadataStore {
         UnsavedChanges::default()
     }
     fn retry_unsaved(&mut self) {}
-    fn follow_moves(&mut self, _moves: Vec<(PathBuf, PathBuf)>) {}
-    fn forget_deleted(&mut self, _files: Vec<PathBuf>) {}
+    fn hold(&mut self, _files: Vec<PathBuf>) {}
+    fn release(&mut self, _moves: Vec<(PathBuf, PathBuf)>, _deleted: Vec<PathBuf>) {}
     fn wake_through(&mut self, _waker: Waker) {}
     fn wait_for_saves(&mut self) {}
     fn fence_saves(&mut self) -> SaveFence {
@@ -143,8 +143,11 @@ impl MetadataStore for MemoryStore {
 enum Work {
     Save(PathBuf, Box<MetadataChange>),
     RetryUnsaved,
-    FollowMoves(Vec<(PathBuf, PathBuf)>),
-    ForgetDeleted(Vec<PathBuf>),
+    Hold(Vec<PathBuf>),
+    Release {
+        moves: Vec<(PathBuf, PathBuf)>,
+        deleted: Vec<PathBuf>,
+    },
 }
 
 enum Job {
@@ -236,12 +239,12 @@ impl MetadataStore for SidecarStore {
         self.queue(Work::RetryUnsaved);
     }
 
-    fn follow_moves(&mut self, moves: Vec<(PathBuf, PathBuf)>) {
-        self.queue(Work::FollowMoves(moves));
+    fn hold(&mut self, files: Vec<PathBuf>) {
+        self.queue(Work::Hold(files));
     }
 
-    fn forget_deleted(&mut self, files: Vec<PathBuf>) {
-        self.queue(Work::ForgetDeleted(files));
+    fn release(&mut self, moves: Vec<(PathBuf, PathBuf)>, deleted: Vec<PathBuf>) {
+        self.queue(Work::Release { moves, deleted });
     }
 
     fn wake_through(&mut self, waker: Waker) {
@@ -307,17 +310,42 @@ fn do_each(jobs: Receiver<Job>, unsaved: &UnsavedChanges, counts: &SaveCounts, g
 fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts) {
     match work {
         Work::Save(photo, change) => {
-            write_after_what_is_unsaved(photo, *change, unsaved);
+            write_unless_held(photo, *change, unsaved);
             counts.note_written();
         }
         Work::RetryUnsaved => {
             for file in unsaved.files() {
-                write_after_what_is_unsaved(file, MetadataChange::default(), unsaved);
+                write_unless_held(file, MetadataChange::default(), unsaved);
             }
         }
-        Work::FollowMoves(moves) => unsaved.follow_moves(&moves),
-        Work::ForgetDeleted(files) => unsaved.forget(&files),
+        Work::Hold(files) => unsaved.hold(files),
+        Work::Release { moves, deleted } => write_what_was_held_back(&moves, &deleted, unsaved),
     }
+}
+
+fn write_unless_held(photo: PathBuf, change: MetadataChange, unsaved: &UnsavedChanges) {
+    if !unsaved.holds_back(&photo, &change) {
+        write_after_what_is_unsaved(photo, change, unsaved);
+    }
+}
+
+// Released only once everything is written, so that whoever waits for that reads it.
+fn write_what_was_held_back(
+    moves: &[(PathBuf, PathBuf)],
+    deleted: &[PathBuf],
+    unsaved: &UnsavedChanges,
+) {
+    unsaved.follow_moves(moves);
+    unsaved.forget(deleted);
+    let now_at: HashMap<&PathBuf, &PathBuf> = moves.iter().map(|(from, to)| (from, to)).collect();
+    let deleted: HashSet<&PathBuf> = deleted.iter().collect();
+    for (file, change) in unsaved.held_changes() {
+        if !deleted.contains(&file) {
+            let target = now_at.get(&file).map_or(&file, |&to| to).clone();
+            write_after_what_is_unsaved(target, change, unsaved);
+        }
+    }
+    unsaved.release();
 }
 
 // One write holds both, so a later save can neither drop nor overtake what failed before it.
@@ -342,6 +370,7 @@ mod tests {
     use photorig_core::Rating;
 
     use super::*;
+    use crate::metadata::SaveCheck;
 
     fn a_rating() -> MetadataChange {
         MetadataChange::of_rating(Rating::new(3).unwrap())
@@ -458,6 +487,24 @@ mod tests {
         gate.release();
 
         assert!(reads.recv_timeout(Duration::from_secs(30)).unwrap());
+    }
+
+    #[test]
+    fn a_send_waits_for_the_saves_that_are_held_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = SidecarStore::new();
+        let photo = folder.path().join("a.NEF");
+        store.hold(vec![photo.clone()]);
+        save_photos(&mut store, folder.path(), &["a.NEF"]);
+        let check = SaveCheck::after(store.fence_saves(), store.unsaved());
+        let (finished, answers) = mpsc::channel();
+        std::thread::spawn(move || finished.send(check.refuse_unsaved(&photo)));
+
+        assert!(answers.recv_timeout(Duration::from_millis(100)).is_err());
+        store.release(Vec::new(), Vec::new());
+
+        assert_eq!(answers.recv_timeout(Duration::from_secs(30)), Ok(Ok(())));
+        assert!(folder.path().join("a.xmp").exists());
     }
 
     #[test]

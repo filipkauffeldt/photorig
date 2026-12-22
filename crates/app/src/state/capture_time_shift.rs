@@ -10,14 +10,14 @@ use photorig_meta::{
 use rune::{TextEdit, Tx, Waker};
 
 use super::metadata_commands::counted;
-use super::{BatchJobHandle, BatchJobId, JobProgress, Overlay, Photos, State};
+use super::{BatchJobHandle, HoldingWork, JobProgress, Overlay, Photos, State};
 use crate::inbox::{Inbox, Post};
 use crate::library;
 use crate::metadata::{OutsideStep, SaveFence, in_camera_rating_for_a_new_sidecar};
 use crate::problem::Problem;
 use crate::work_gate::WorkGate;
 
-const SHIFT_RUNNING_NOTICE: &str = "A capture time shift is still running";
+pub(super) const SHIFT_RUNNING_NOTICE: &str = "A capture time shift is still running";
 const SHIFT_JOB_LABEL: &str = "Shifting capture time";
 const SHIFT_CANCELLED_NOTICE: &str = "Time shift cancelled";
 
@@ -68,8 +68,8 @@ enum ShiftEvent {
     },
 }
 
+#[derive(Default)]
 struct ShiftRun {
-    job: BatchJobId,
     shifted_count: usize,
     still_listed: Vec<ShiftedPhoto>,
     failures: Vec<ShiftError>,
@@ -165,26 +165,31 @@ impl State {
         };
         let offset = window.offset_seconds();
         let targets = self.shiftable_selection();
-        if offset == 0 || targets.is_empty() {
+        if offset == 0 || targets.is_empty() || self.refuse_while_photos_are_held() {
             return false;
         }
         self.metadata.retry_unsaved();
-        let saves_flushed = self.metadata.fence_saves();
         self.close_overlay();
-        self.start_shifting_in_background(ShiftRequest {
-            targets,
-            offset,
-            saves_flushed,
-        })
+        self.start_shifting_in_background(targets, offset)
     }
 
-    fn start_shifting_in_background(&mut self, request: ShiftRequest) -> bool {
+    fn start_shifting_in_background(&mut self, targets: Vec<ImageRecord>, offset: i64) -> bool {
         let progress = JobProgress::Determinate {
             done: 0,
-            total: request.targets.len(),
+            total: targets.len(),
         };
         let job = self.batch_jobs.start(SHIFT_JOB_LABEL, progress, true);
-        self.capture_time_shifts.run = Some(ShiftRun::starting(job.id()));
+        self.capture_time_shifts.run = Some(ShiftRun::default());
+        let shifted_files = (targets.iter())
+            .flat_map(|record| [Some(record.path.clone()), record.companion.clone()])
+            .flatten()
+            .collect();
+        self.hold_photos(HoldingWork::CaptureTimeShift, job.id(), shifted_files);
+        let request = ShiftRequest {
+            targets,
+            offset,
+            saves_flushed: self.metadata.fence_saves(),
+        };
         let events = self.capture_time_shifts.events.post();
         let gate = self.capture_time_shifts.gate.clone();
         let spawned = std::thread::Builder::new()
@@ -192,6 +197,7 @@ impl State {
             .spawn(move || run_shift(request, &events, job, &gate));
         if let Err(failure) = spawned {
             self.capture_time_shifts.run = None;
+            self.release_photos(&[], Vec::new());
             self.notices.show_failure(Problem::new(
                 "Cannot shift capture time",
                 format!("cannot start the shift: {failure}"),
@@ -211,6 +217,7 @@ impl State {
                 ShiftEvent::Finished { stopped_early, job } => {
                     self.finish_shift(stopped_early, transaction);
                     job.finish();
+                    self.resume_what_waited_for_the_photos(transaction);
                 }
             }
         }
@@ -218,10 +225,7 @@ impl State {
     }
 
     fn is_shifting_capture_times(&self) -> bool {
-        let Some(run) = &self.capture_time_shifts.run else {
-            return false;
-        };
-        self.batch_jobs.active().any(|job| job.id == run.job)
+        self.holds.work() == Some(HoldingWork::CaptureTimeShift)
     }
 
     fn adopt_shifted_photo(&mut self, photo: ShiftedPhoto) {
@@ -245,6 +249,7 @@ impl State {
     }
 
     fn finish_shift(&mut self, stopped_early: bool, transaction: &mut Tx) {
+        self.release_photos(&[], Vec::new());
         let Some(mut run) = self.capture_time_shifts.run.take() else {
             return;
         };
@@ -281,7 +286,7 @@ impl State {
     }
 
     pub(crate) fn undo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
-        if self.refuse_while_shifting_capture_times() {
+        if self.refuse_while_photos_are_held() {
             return false;
         }
         let Some(step) = self.file_history.take_latest_capture_time_shift() else {
@@ -300,7 +305,7 @@ impl State {
     }
 
     pub(super) fn redo_capture_time_shift(&mut self, transaction: &mut Tx) -> bool {
-        if self.refuse_while_shifting_capture_times() {
+        if self.refuse_while_photos_are_held() {
             return false;
         }
         let Some(step) = self.file_history.take_redone_capture_time_shift() else {
@@ -315,14 +320,6 @@ impl State {
             .note_outside_redone(OutsideStep::CaptureTimeShift);
         self.report_shift_failures(failures);
         true
-    }
-
-    fn refuse_while_shifting_capture_times(&mut self) -> bool {
-        let refused = self.is_shifting_capture_times();
-        if refused {
-            self.notices.show_notice(SHIFT_RUNNING_NOTICE.into());
-        }
-        refused
     }
 
     fn shiftable_selection(&self) -> Vec<ImageRecord> {
@@ -371,17 +368,6 @@ impl State {
         for failure in failures {
             self.notices
                 .report_problem("Cannot shift capture time", &failure);
-        }
-    }
-}
-
-impl ShiftRun {
-    fn starting(job: BatchJobId) -> Self {
-        Self {
-            job,
-            shifted_count: 0,
-            still_listed: Vec::new(),
-            failures: Vec::new(),
         }
     }
 }
@@ -626,7 +612,7 @@ mod tests {
             total: targets.len(),
         };
         let job = state.batch_jobs.start(SHIFT_JOB_LABEL, progress, true);
-        state.capture_time_shifts.run = Some(ShiftRun::starting(job.id()));
+        state.capture_time_shifts.run = Some(ShiftRun::default());
         let events = state.capture_time_shifts.events.post();
         let stopped_early = shift_each_photo(
             &targets,
@@ -993,7 +979,7 @@ mod tests {
             total: targets.len(),
         };
         let job = state.batch_jobs.start(SHIFT_JOB_LABEL, progress, true);
-        state.capture_time_shifts.run = Some(ShiftRun::starting(job.id()));
+        state.capture_time_shifts.run = Some(ShiftRun::default());
         let events = state.capture_time_shifts.events.post();
         let (first, _) = shift_files_of(&targets[0], 30);
         events.send(ShiftEvent::Shifted(first.unwrap()));

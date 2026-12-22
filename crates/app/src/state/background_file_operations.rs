@@ -5,7 +5,7 @@ use rune::{Tx, Waker};
 
 use super::file_history::FileUndoStep;
 use super::file_operation::FileOperation;
-use super::{BatchJobHandle, BatchJobId, JobProgress, State};
+use super::{BatchJobHandle, HoldingWork, JobProgress, State};
 use crate::file_ops::BatchOutcome;
 use crate::inbox::{Inbox, Post};
 use crate::library;
@@ -41,7 +41,6 @@ pub(crate) enum FileOperationReport {
 #[derive(Default)]
 pub(crate) struct FileOperations {
     inbox: Inbox<FileOperationReport>,
-    job: Option<BatchJobId>,
     gate: WorkGate,
 }
 
@@ -91,42 +90,54 @@ impl State {
                 } => self.report_undone(step, &folders_when_asked, outcome, transaction),
             }
         }
+        if changed {
+            self.resume_what_waited_for_the_photos(transaction);
+        }
         changed
     }
 
-    pub(super) fn refuse_while_a_file_operation_runs(&mut self) -> bool {
-        let running = (self.file_operations.job).is_some_and(|job| self.batch_jobs.is_running(job));
-        if running {
-            self.notices
-                .show_notice("Wait for the copy, move or rename in progress to finish".into());
-        }
-        running
-    }
-
+    // `moved_files` holds, for each photo in the order the operation takes them, the files it
+    // moves; a copy moves none.
     pub(super) fn start_file_operation(
         &mut self,
         operation: FileOperation,
         label: String,
         photo_count: usize,
-        work: impl FnOnce(&BatchJobHandle, &WorkGate) -> FileOperationReport + Send + 'static,
+        moved_files: Vec<Vec<PathBuf>>,
+        work: impl FnOnce(&mut BeforeEachPhoto<'_>) -> FileOperationReport + Send + 'static,
     ) -> bool {
         let progress = JobProgress::Determinate {
             done: 0,
             total: photo_count,
         };
         let job = self.batch_jobs.start(label, progress, true);
-        self.file_operations.job = Some(job.id());
+        let held = moved_files.iter().flatten().cloned().collect();
+        self.hold_photos(HoldingWork::FileOperation, job.id(), held);
+        let saves_flushed = self.metadata.fence_saves();
+        let unsaved = self.metadata.unsaved();
         let post = self.file_operations.post();
         let gate = self.file_operations.gate.clone();
         let spawned = std::thread::Builder::new()
             .name("file-operation".into())
             .spawn(move || {
-                post.send(work(&job, &gate));
+                saves_flushed.wait();
+                let report = {
+                    let mut announce = announce_each_photo_unless_cancelled(&job, &gate);
+                    work(&mut |position, photo| {
+                        announce(position, photo)?;
+                        for file in moved_files.get(position).into_iter().flatten() {
+                            unsaved.remember_before_the_operation(file);
+                        }
+                        ControlFlow::Continue(())
+                    })
+                };
+                post.send(report);
                 job.finish();
             });
         let Err(failure) = spawned else {
             return true;
         };
+        self.release_photos(&[], Vec::new());
         self.notices.show_failure(Problem::new(
             operation.failure_summary(),
             format!("cannot start a worker thread: {failure}"),
@@ -150,7 +161,9 @@ impl State {
     }
 }
 
-pub(super) fn announce_each_photo_unless_cancelled<'job>(
+pub(super) type BeforeEachPhoto<'work> = dyn FnMut(usize, &Path) -> ControlFlow<()> + 'work;
+
+fn announce_each_photo_unless_cancelled<'job>(
     job: &'job BatchJobHandle,
     gate: &'job WorkGate,
 ) -> impl FnMut(usize, &Path) -> ControlFlow<()> + 'job {
