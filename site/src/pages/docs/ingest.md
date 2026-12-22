@@ -20,10 +20,11 @@ Default ingest settings are remembered between sessions and can also be edited i
 | Rename | Enable to rename files on ingest instead of keeping camera filenames. |
 | Types | Copy **RAW**, **JPEG**, or **All** image files. |
 | Lock | Filter by camera-protected status: **Locked**, **Unlocked**, or **All**. |
-| Skip ingested | Enables incremental ingest so files copied in earlier sessions are skipped when you re-insert a card. |
+| Skip ingested | Enables incremental ingest so files copied in earlier sessions are skipped when you re-insert a card. See [Incremental ingest](#incremental-ingest). |
+| Copy missing files | Copies an ingested file again when it is no longer where it was put in the destination. On by default; unavailable when **Skip ingested** is off. |
 | Template | Optional [IPTC metadata template](/docs/templates-and-codes) applied automatically during ingest. |
-| Verify | Checks copied files with checksum verification. |
-| Eject when done | Ejects each card automatically after its files finish copying. |
+| Verify | Reads every written file back and compares checksums. On by default. |
+| Eject when done | Ejects each card automatically once all its selected files are in the destination and the backup. |
 
 ## Subfolder and filename variables
 
@@ -54,6 +55,19 @@ Characters that are invalid in filenames (such as `/` or `:`) are replaced with 
 ## Incremental ingest
 
 When **Skip ingested** is enabled, PhotoRig records each ingested file in its local ingest ledger (`ingest-ledger.sqlite` in your configuration folder). If you pull a card mid-assignment, copy the first batch, put the card back in the camera, and ingest it again later, only the new shots are copied.
+
+The ledger alone never causes a file to be skipped. PhotoRig also checks that the file is still there:
+
+- **Backup.** A file that the backup does not have is copied to it, including when you add a backup after the first ingest. The copy in the destination is left as it is.
+- **Destination.** A file you have since deleted, moved, or renamed is copied again. If you cull after ingest and want those files to stay gone, turn **Copy missing files** off. They are then reported as missing.
+- **Edited files.** Sidecars, and images that carry their metadata inside (JPEG, TIFF, HEIC, DNG), can be edited in the destination without being copied again or overwritten.
+- **Unreadable folders.** If the destination or backup cannot be read, the files fail with an error instead of being skipped.
+
+## Summary and ejecting
+
+The summary after an ingest counts files: copied, already there, missing, failed, without metadata (the template could not be applied), and verified from cache (the system would not read the file back past its memory cache, so the check did not reach the drive). Only counts above zero are shown, and a file can be in more than one.
+
+**Eject when done** leaves a card in place if any file failed, is missing, or was copied without its metadata, or if the ingest was cancelled. You can still eject it yourself.
 
 ## Metadata on ingest
 
