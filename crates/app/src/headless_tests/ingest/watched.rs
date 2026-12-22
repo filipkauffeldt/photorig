@@ -115,6 +115,45 @@ fn a_batch_rejected_while_the_ledger_is_away_is_ingested_after_the_next_one() {
 }
 
 #[test]
+fn every_photo_arrives_once_when_the_watched_folder_goes_in_the_middle_of_a_copy() {
+    let shoot = Shoot::new();
+    // The reader is one photo ahead of the writer, so only the fourth is still to be read.
+    let names = ["a1.NEF", "a2.NEF", "a3.NEF", "a4.NEF"];
+    let card = shoot.card(
+        "Incoming",
+        &taken_one_second_apart(&names.map(String::from), 1),
+    );
+    let gate = Gate::default();
+    let mut app = app_with_a_watched_folder(card.clone(), shoot.destination());
+    let wrapper = gate.holding_each_photo();
+    app.runtime
+        .update(|state, _| state.ingest.writer_wrapper_for_tests = Some(wrapper));
+    app.click("start-ingest");
+    gate.release(&["a1.NEF"]);
+    app.wait_until("the first photo to land", |state| {
+        names_still_copying(state) == names[1..]
+    });
+
+    let unplugged = card.with_file_name("unplugged");
+    std::fs::rename(&card, &unplugged).unwrap();
+    gate.release_everything();
+    app.wait_until("the folder to be missed", |state| {
+        let watched = &state.ingest.watched[0].progress;
+        state.ingest.is_idle() && watched.is_waiting
+    });
+    std::fs::rename(&unplugged, &card).unwrap();
+    wait_for_the_row(&mut app, "4 ingested", None);
+
+    let mut copies: Vec<_> = std::fs::read_dir(shoot.destination())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    copies.sort();
+    assert_eq!(copies, names);
+    assert_eq!(app.visible_names(), names);
+}
+
+#[test]
 fn a_destination_inside_the_watched_folder_is_refused_before_it_is_made() {
     let shoot = Shoot::new();
     let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
