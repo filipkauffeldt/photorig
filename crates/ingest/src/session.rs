@@ -13,7 +13,7 @@ use crate::card_slots::CardSlots;
 use crate::claim::ReservedStems;
 use crate::copy::{CopyContext, CopySettings, PendingShot};
 use crate::filters::IngestFilters;
-use crate::ledger::{FIRST_SEQUENCE_NUMBER, FileKey, Ledger, ShotToEnlist};
+use crate::ledger::{FileKey, Ledger, ShotToEnlist};
 use crate::listing::{Shot, list_shots_in_filename_order};
 use crate::presence::{CopyCheck, FileWork, ShotCheck};
 use crate::read_back::Verification;
@@ -62,7 +62,7 @@ pub struct IngestSession {
     events: SyncSender<IngestEvent>,
     slots: Arc<CardSlots>,
     cancelled: Arc<AtomicBool>,
-    next_sequence_number: u32,
+    requested_sequence_number: Option<u32>,
     workers: Vec<CardWorker>,
 }
 
@@ -85,12 +85,6 @@ impl IngestSession {
     ) -> Result<Self, IngestError> {
         let roots = destination_roots(&plan)?;
         let ledger = Ledger::open(&plan.ledger_path, &roots[0])?;
-        let next_sequence_number = match plan.first_sequence_number {
-            Some(requested) => requested,
-            None => ledger
-                .highest_sequence_number()?
-                .map_or(FIRST_SEQUENCE_NUMBER, |highest| highest + 1),
-        };
         let settings = CopySettings {
             roots,
             layout: plan.layout,
@@ -109,7 +103,7 @@ impl IngestSession {
             events,
             slots: Arc::new(CardSlots::new(MAX_CONCURRENT_CARDS)),
             cancelled: Arc::default(),
-            next_sequence_number,
+            requested_sequence_number: plan.first_sequence_number,
             workers: Vec::new(),
         })
     }
@@ -162,7 +156,7 @@ impl IngestSession {
         let sequence_numbers = self
             .context
             .ledger
-            .enlist_shots(&shots_to_enlist, &mut self.next_sequence_number)?;
+            .enlist_shots(&shots_to_enlist, &mut self.requested_sequence_number)?;
         let keys: Vec<Vec<FileKey>> = shots_to_enlist
             .into_iter()
             .map(|to_enlist| to_enlist.keys)

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -12,30 +13,65 @@ const MAX_NAME_ATTEMPTS: u32 = 10_000;
 const MAX_NAME_TAKEN_RETRIES: u32 = 100;
 const LONGEST_PAUSE_BEFORE_RETRY_MILLIS: u64 = 10;
 
-#[derive(Debug, Default)]
-pub(crate) struct ReservedStems(Mutex<HashMap<String, Vec<FileKey>>>);
+// Shared by the sessions of the process: two of them may claim in one destination at once.
+static RESERVED_STEMS: LazyLock<Mutex<HashMap<String, Reservation>>> =
+    LazyLock::new(Mutex::default);
+static NEXT_SESSION_NUMBER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+struct Reservation {
+    session_number: u64,
+    holders: Vec<FileKey>,
+}
+
+// One session's reservations, which last as long as it does.
+#[derive(Debug)]
+pub(crate) struct ReservedStems {
+    session_number: u64,
+}
+
+impl Default for ReservedStems {
+    fn default() -> Self {
+        Self {
+            session_number: NEXT_SESSION_NUMBER.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
 
 impl ReservedStems {
     fn try_reserve(&self, stem_key: &str, own_files: &[FileKey]) -> bool {
-        let mut stems = self.stems();
-        let is_reserved_by_others = stems
-            .get(stem_key)
-            .is_some_and(|holders| !holders.iter().any(|holder| own_files.contains(holder)));
+        let mut stems = reserved_stems();
+        let is_reserved_by_others = stems.get(stem_key).is_some_and(|reservation| {
+            !reservation
+                .holders
+                .iter()
+                .any(|holder| own_files.contains(holder))
+        });
         if !is_reserved_by_others {
-            stems.insert(stem_key.to_owned(), own_files.to_vec());
+            let reservation = Reservation {
+                session_number: self.session_number,
+                holders: own_files.to_vec(),
+            };
+            stems.insert(stem_key.to_owned(), reservation);
         }
         !is_reserved_by_others
     }
 
     pub(crate) fn release(&self, stem_key: &str) {
-        self.stems().remove(stem_key);
+        reserved_stems().remove(stem_key);
     }
+}
 
-    fn stems(&self) -> MutexGuard<'_, HashMap<String, Vec<FileKey>>> {
-        self.0
-            .lock()
-            .expect("no thread panics while holding the reserved stems")
+impl Drop for ReservedStems {
+    fn drop(&mut self) {
+        reserved_stems().retain(|_, reservation| reservation.session_number != self.session_number);
     }
+}
+
+fn reserved_stems() -> MutexGuard<'static, HashMap<String, Reservation>> {
+    RESERVED_STEMS
+        .lock()
+        .expect("no thread panics while holding the reserved stems")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

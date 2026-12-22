@@ -688,6 +688,99 @@ fn sequence_numbers_continue_across_cards_in_the_order_they_were_added() {
 }
 
 #[test]
+fn two_sessions_at_once_never_give_two_shots_one_sequence_number() {
+    let root = TempDir::new().unwrap();
+    let cards = ["A", "B"].map(|name| make_card(root.path(), name, "_DSC", 2, 100));
+    let (sender, events) = mpsc::sync_channel(64);
+    let mut sessions = cards
+        .each_ref()
+        .map(|_| IngestSession::start(numbered_plan_in(root.path()), sender.clone()).unwrap());
+
+    for (session, card) in sessions.iter_mut().zip(&cards) {
+        assert!(session.add_cards(vec![open(card)]).is_empty());
+    }
+    for session in sessions {
+        session.finish();
+    }
+    drop((sender, events));
+
+    let names: Vec<String> = files_below(&root.path().join("destination"))
+        .into_keys()
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "0001__DSC0001.NEF",
+            "0002__DSC0002.NEF",
+            "0003__DSC0001.NEF",
+            "0004__DSC0002.NEF",
+        ]
+    );
+}
+
+// The metadata writer runs while a name is claimed and before anything is written under it.
+fn copy_in_two_sessions_that_claim_at_once(root: &Path, files: [&str; 2]) -> Vec<CardSummary> {
+    let barrier = Arc::new(Barrier::new(files.len()));
+    let (sender, events) = mpsc::sync_channel(64);
+    let sessions: Vec<IngestSession> = files
+        .iter()
+        .enumerate()
+        .map(|(position, file)| {
+            let card = root.join(format!("card{position}"));
+            write_file(&card.join(file), &content_of(file, position as u32, 1_000));
+            let barrier = Arc::clone(&barrier);
+            let claims = AtomicUsize::new(0);
+            let plan = IngestPlan {
+                metadata: Some(Box::new(move |_| {
+                    if claims.fetch_add(1, Ordering::SeqCst) == 0 {
+                        barrier.wait();
+                    }
+                    Ok(MetadataOutput::Unchanged)
+                })),
+                ..plan_in(root)
+            };
+            let mut session = IngestSession::start(plan, sender.clone()).unwrap();
+            assert!(session.add_cards(vec![open(&card)]).is_empty());
+            session
+        })
+        .collect();
+    let summaries = sessions
+        .into_iter()
+        .flat_map(IngestSession::finish)
+        .collect();
+    drop((sender, events));
+    summaries
+}
+
+#[test]
+fn two_sessions_claiming_one_name_at_once_keep_both_photos_apart() {
+    for files in [["IMG.NEF", "IMG.NEF"], ["IMG.NEF", "IMG.JPG"]] {
+        let root = TempDir::new().unwrap();
+
+        let summaries = copy_in_two_sessions_that_claim_at_once(root.path(), files);
+
+        let copied: Vec<(u32, u32)> = summaries
+            .iter()
+            .map(|summary| (summary.counts.copied, summary.counts.failed))
+            .collect();
+        assert_eq!(copied, [(1, 0), (1, 0)], "{files:?}");
+        for folder in ["destination", "backup"] {
+            let written = files_below(&root.path().join(folder));
+            let stems: BTreeSet<&str> = written
+                .keys()
+                .map(|name| name.split_once('.').unwrap().0)
+                .collect();
+            assert_eq!(stems, BTreeSet::from(["IMG", "IMG_1"]), "{files:?}");
+            let mut sources: Vec<Vec<u8>> = (0..2)
+                .map(|position| content_of(files[position], position as u32, 1_000))
+                .collect();
+            sources.sort();
+            assert_eq!(sorted_contents(&written), sources, "{files:?}");
+        }
+    }
+}
+
+#[test]
 fn a_raw_jpeg_and_voice_memo_are_one_record_with_a_shared_name_and_a_sidecar() {
     let root = TempDir::new().unwrap();
     let card = root.path().join("card");
