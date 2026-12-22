@@ -8,7 +8,7 @@ use rune::{
 use rune_kit::{Button, ButtonVariant, ScrollBar};
 
 use super::crop::crop_outline;
-use super::files_not_shown::empty_grid_line;
+use super::files_not_shown::empty_grid_details;
 use super::marks::grouped_thousands;
 use super::marks::{
     cover, earned_stars, label_dot, picture_opacity, speaker_mark, tag_square, upload_mark_of,
@@ -135,11 +135,14 @@ fn empty_library() -> El {
 
 fn empty_grid(state: &State) -> El {
     let files_not_shown = (!state.photos.has_photos())
-        .then(|| empty_grid_line(&state.files_not_shown))
+        .then(|| empty_grid_details(&state.files_not_shown))
         .flatten();
     col()
+        .key("empty-grid")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
+        .px(size::SHEET_PAD)
         .center()
         .gap(space::S)
         .child(text("No images").font(type_::CRUMB).color(colors().muted))

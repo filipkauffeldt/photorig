@@ -1,7 +1,7 @@
-use rune::{El, text};
+use rune::{Align, El, col, text};
 
 use crate::library::FilesNotShown;
-use crate::theme::{colors, type_};
+use crate::theme::{colors, space, type_};
 use crate::view_text::grouped_thousands;
 
 pub(super) fn footer_notice(files_not_shown: &FilesNotShown) -> Option<El> {
@@ -24,20 +24,31 @@ pub(super) fn footer_notice(files_not_shown: &FilesNotShown) -> Option<El> {
     )
 }
 
-pub(super) fn empty_grid_line(files_not_shown: &FilesNotShown) -> Option<El> {
+pub(super) fn empty_grid_details(files_not_shown: &FilesNotShown) -> Option<El> {
     let total = files_not_shown.total();
     if total == 0 {
         return None;
     }
-    let types = files_not_shown.type_summary();
-    let line = files_not_shown_phrase(total);
+    let types = text(files_not_shown.type_summary())
+        .key("empty-files-not-shown-types")
+        .font(type_::SECONDARY)
+        .color(colors().dim)
+        .w_full()
+        .align(Align::Center)
+        .wrap();
     Some(
-        text(line.clone())
-            .key("empty-files-not-shown")
-            .font(type_::SECONDARY)
-            .color(colors().dim)
-            .help(types.clone())
-            .label(format!("{line}: {types}")),
+        col()
+            .w_full()
+            .min_w(0.0)
+            .items_center()
+            .gap(space::XXS)
+            .child(
+                text(files_not_shown_phrase(total))
+                    .key("empty-files-not-shown")
+                    .font(type_::SECONDARY)
+                    .color(colors().dim),
+            )
+            .child(types),
     )
 }
 
