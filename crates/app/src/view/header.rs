@@ -14,9 +14,9 @@ use super::sidebar::sidebar_toggle;
 use super::{giving_way_first, greyed_out_without_photos};
 use crate::settings::{NameTruncation, Sorting};
 use crate::state::{
-    Browsing, Crumb, Filter, Folder, FolderList, Overlay, Photos, Refresh, State, ViewMode,
-    folders_above_the_open_folder, header_folds_its_filters, is_refreshing_folder,
-    library_is_empty, refresh_turn_is_playing, refresh_turns,
+    Browsing, Crumb, Filter, Folder, FolderList, Photos, Refresh, State, ViewMode,
+    folders_above_the_open_folder, header_folds_its_filters, header_shortens_its_sort,
+    is_refreshing_folder, library_is_empty, refresh_turn_is_playing, refresh_turns,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -49,14 +49,15 @@ const VIEW_SEGMENTS: [ViewSegment; 3] = [
 pub(super) fn sheet_header(state: &State) -> El {
     let general = &state.settings.general;
     let panels = &state.settings.panels;
-    let [filters, sort] = filters_and_sort(
-        header_folds_its_filters(state.window.header_width(), panels.sidebar),
-        &state.photos,
-        state.browsing.filter(),
-        &state.overlay,
-        general.sorting(),
-        state.menus.sort_menu_is_open(),
-    );
+    let header_width = state.window.header_width();
+    let filters = match header_folds_its_filters(header_width, panels.sidebar) {
+        true => filter_button(state.browsing.filter(), &state.overlay),
+        false => mark_filters(&state.photos, state.browsing.filter()),
+    };
+    let sort = match header_shortens_its_sort(header_width, panels.sidebar) {
+        true => sort_icon_button(general.sorting()),
+        false => sort_button(general.sorting(), state.menus.sort_menu_is_open()),
+    };
     let controls = [
         filters,
         sort,
@@ -91,23 +92,6 @@ fn sidebar_toggle_slot() -> El {
         .w(size::HEADER_SIDEBAR_TOGGLE)
         .justify_center()
         .child(sidebar_toggle())
-}
-
-fn filters_and_sort(
-    folds_filters: bool,
-    photos: &Photos,
-    filter: &Filter,
-    overlay: &Overlay,
-    sorting: Sorting,
-    sort_menu_is_open: bool,
-) -> [El; 2] {
-    match folds_filters {
-        true => [filter_button(filter, overlay), sort_icon_button(sorting)],
-        false => [
-            mark_filters(photos, filter),
-            sort_button(sorting, sort_menu_is_open),
-        ],
-    }
 }
 
 fn title_area(
@@ -387,6 +371,7 @@ fn sort_icon_button(sorting: Sorting) -> El {
     let button = IconButton::new(&glyphs::SORT)
         .variant(IconButtonVariant::GhostMuted)
         .label("Sort")
+        .side(size::SORT_ICON_BUTTON)
         .help(sort_label(sorting))
         .on_press(open_sort_menu)
         .build(kit())
