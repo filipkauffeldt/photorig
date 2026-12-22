@@ -179,10 +179,17 @@ pub(crate) mod tests {
     const PIXEL_X_DIMENSION: u16 = 0xA002;
     const PIXEL_Y_DIMENSION: u16 = 0xA003;
     const LONG_TYPE: u16 = 4;
+    const CAPTURE_TIME: u16 = 0x9003;
 
-    fn exif_tiff_with_exposure(orientation: u16) -> Vec<u8> {
-        let lens = b"NIKKOR Z 24-70mm f/2.8 S\0";
-        let exif_entries = 6u32;
+    fn exif_tiff_with_exposure(
+        orientation: u16,
+        lens: &str,
+        iso: u16,
+        capture_time: Option<&str>,
+    ) -> Vec<u8> {
+        let lens = format!("{lens}\0");
+        let capture_time = capture_time.map(|time| format!("{time}\0"));
+        let exif_entries = 6 + u32::from(capture_time.is_some());
         let main_ifd_length = 2 + 2 * 12 + 4;
         let exif_ifd_start = 8 + main_ifd_length;
         let exif_ifd_length = 2 + exif_entries * 12 + 4;
@@ -215,30 +222,39 @@ pub(crate) mod tests {
         for (position, (tag, kind, count, _)) in rationals.iter().enumerate() {
             entry(*tag, *kind, *count, values_start + position as u32 * 8);
         }
-        entry(ISO, 3, 1, 1600);
-        entry(
-            LENS_MODEL,
-            2,
-            lens.len() as u32,
-            values_start + rationals.len() as u32 * 8,
-        );
+        entry(ISO, 3, 1, u32::from(iso));
+        let lens_start = values_start + rationals.len() as u32 * 8;
+        entry(LENS_MODEL, 2, lens.len() as u32, lens_start);
+        if let Some(time) = &capture_time {
+            let time_start = lens_start + lens.len() as u32;
+            entry(CAPTURE_TIME, 2, time.len() as u32, time_start);
+        }
         tiff.extend([0; 4]);
         for (_, _, _, [numerator, denominator]) in rationals {
             tiff.extend(numerator.to_le_bytes());
             tiff.extend(denominator.to_le_bytes());
         }
-        tiff.extend(lens);
+        tiff.extend(lens.bytes());
+        tiff.extend(capture_time.unwrap_or_default().bytes());
         tiff
     }
 
     pub(crate) fn jpeg_with_exposure(orientation: u16) -> Vec<u8> {
+        let lens = "NIKKOR Z 24-70mm f/2.8 S";
+        jpeg_carrying(exif_tiff_with_exposure(orientation, lens, 1600, None))
+    }
+
+    pub(crate) fn jpeg_shot_with(lens: &str, iso: u16, capture_time: &str) -> Vec<u8> {
+        jpeg_carrying(exif_tiff_with_exposure(1, lens, iso, Some(capture_time)))
+    }
+
+    fn jpeg_carrying(tiff: Vec<u8>) -> Vec<u8> {
         let grey = RgbaImage {
             width: 48,
             height: 32,
             pixels: [90, 90, 90, 255].repeat(48 * 32),
         };
         let jpeg = photorig_preview::encode_jpeg(&grey, 80).unwrap();
-        let tiff = exif_tiff_with_exposure(orientation);
         let mut with_exif = jpeg[..2].to_vec();
         with_exif.extend([0xFF, 0xE1]);
         with_exif.extend((tiff.len() as u16 + 8).to_be_bytes());

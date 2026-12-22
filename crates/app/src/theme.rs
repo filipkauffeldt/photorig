@@ -370,7 +370,9 @@ pub(crate) mod size {
     pub(crate) const FILTER_CLEAR: f32 = 32.0;
     pub(crate) const FILTER_BUTTON: f32 = 72.0;
     pub(crate) const FILTER_COUNT: f32 = 8.0;
-    pub(crate) const FILTER_POPOVER: f32 = 170.0;
+    pub(crate) const FILTER_POPOVER: f32 = 240.0;
+    pub(crate) const DETAIL_FILTER_LABEL: f32 = 32.0;
+    pub(crate) const LENS_ROW: f32 = 22.0;
     pub(crate) const MENU_SWATCH: f32 = 18.0;
     pub(crate) const MENU_SWATCH_RADIUS: f32 = 4.0;
     pub(crate) const MENU_DOT: f32 = 7.0;
@@ -385,6 +387,7 @@ pub(crate) mod size {
     pub(crate) const SHIFT_FIELD: f32 = 64.0;
     pub(crate) const SEARCH_FIELD: f32 = 180.0;
     pub(crate) const SORT_BUTTON: f32 = 120.0;
+    pub(crate) const SORT_ICON_BUTTON: f32 = 24.0;
     pub(crate) const SORT_ARROW: f32 = 14.0;
     pub(crate) const SLIDER: f32 = 96.0;
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);

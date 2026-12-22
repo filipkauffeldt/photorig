@@ -1,15 +1,17 @@
 use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover};
 
-use super::mark_filters::{clear_slot, label_options, star_options, tag_options};
-use crate::state::{Filter, Overlay, Photos, State};
+use super::detail_filters::{DETAIL_FILTER_BUTTON, detail_filter_rows};
+use super::mark_filters::{clear_action, clear_slot, label_options, star_options, tag_options};
+use crate::state::{Filter, Overlay, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 const FILTER_BUTTON: &str = "filter-button";
 pub(super) const FILTER_POPOVER_CORNER: &str = "filter-popover-corner";
 
 pub(super) fn filter_button(filter: &Filter, overlay: &Overlay) -> El {
-    let hiding_groups = filter.marks.groups_hiding_something();
+    let hiding_groups =
+        filter.marks.groups_hiding_something() + filter.details.groups_hiding_something();
     Button::new("Filter")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
@@ -42,22 +44,52 @@ fn name_and_count(style: rune::TextStyle, hiding_groups: usize) -> El {
         .child(row().w(size::FILTER_COUNT).children(count))
 }
 
-pub(super) fn filter_popover(photos: &Photos, filter: &Filter) -> El {
+pub(super) fn filter_popover(state: &State) -> El {
+    match state.header_is_folded() {
+        true => popover_under(FILTER_BUTTON, every_filter_row(state)),
+        false => popover_under(DETAIL_FILTER_BUTTON, [detail_rows_with_their_clear(state)]),
+    }
+}
+
+fn every_filter_row(state: &State) -> [El; 4] {
+    let (photos, filter) = (&state.photos, state.browsing.filter());
     let tags_and_clear = row()
         .w_full()
         .center_y()
         .child(tag_options(photos, filter))
         .child(spacer())
         .child(clear_slot(filter));
+    [
+        tags_and_clear,
+        star_options(photos, filter),
+        label_options(photos, filter),
+        detail_filter_rows(photos, filter, state.browsing.range_inputs(), None),
+    ]
+}
+
+fn detail_rows_with_their_clear(state: &State) -> El {
+    let filter = state.browsing.filter();
+    let clear = clear_action(
+        "detail-filter-clear",
+        !filter.details.is_unused(),
+        State::clear_detail_filters,
+    );
+    detail_filter_rows(
+        &state.photos,
+        filter,
+        state.browsing.range_inputs(),
+        Some(clear),
+    )
+}
+
+fn popover_under(button: &'static str, rows: impl IntoIterator<Item = El>) -> El {
     let surface = col()
         .key("filter-popover")
         .w(size::FILTER_POPOVER)
         .px(space::L)
         .py(space::L)
         .gap(space::M)
-        .child(tags_and_clear)
-        .child(star_options(photos, filter))
-        .child(label_options(photos, filter))
+        .children(rows)
         .child(corner_the_notices_sit_beside());
     let surface = popover::raised(kit(), surface, size::SHEET_RADIUS).modal_tx(
         true,
@@ -66,13 +98,7 @@ pub(super) fn filter_popover(photos: &Photos, filter: &Filter) -> El {
             state.close_overlay();
         },
     );
-    popover::anchored(
-        kit(),
-        surface,
-        FILTER_BUTTON,
-        Placement::BottomEnd,
-        space::S,
-    )
+    popover::anchored(kit(), surface, button, Placement::BottomEnd, space::S)
 }
 
 fn corner_the_notices_sit_beside() -> El {

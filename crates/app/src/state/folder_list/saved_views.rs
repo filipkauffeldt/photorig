@@ -163,6 +163,7 @@ pub(super) fn saved_view_of(view: &RememberedView) -> SavedFolderView {
         camera: view.filter.camera.clone(),
         search_text: view.filter.search_text.clone(),
         search_is_open: view.search_is_open,
+        details: view.filter.details.clone(),
         place: view.place.as_ref().and_then(|place| {
             Some(SavedPlace {
                 photo: name_of(&place.photo)?,
@@ -191,6 +192,7 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
             sent: saved.sent,
             camera: saved.camera.clone(),
             search_text: saved.search_text.clone(),
+            details: saved.details.clone(),
         },
         search_is_open: saved.search_is_open,
         place: saved.place.as_ref().map(|place| RememberedPlace {

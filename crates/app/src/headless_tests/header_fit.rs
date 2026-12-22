@@ -211,6 +211,15 @@ fn the_filters_fold_only_when_the_header_runs_out_of_width() {
 }
 
 #[test]
+fn the_sort_name_gives_way_before_the_filters_fold() {
+    let app = window_of(1280.0);
+
+    assert!(!filters_are_folded(&app));
+    assert!(!app.shows_text("Capture time"));
+    assert!(app.shows("detail-filter-button"));
+}
+
+#[test]
 fn the_filters_return_when_there_is_room_again() {
     let mut app = window_of(ROOMY);
 

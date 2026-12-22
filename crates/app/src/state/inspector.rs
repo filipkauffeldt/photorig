@@ -87,6 +87,10 @@ impl Inspector {
         }
     }
 
+    pub(super) fn is_in_use(&self) -> bool {
+        self.focused.is_some() || self.typing.is_some()
+    }
+
     fn is_typing_in(&self, field: Field) -> bool {
         self.typing
             .as_ref()
@@ -151,6 +155,7 @@ impl State {
         }
         if self.inspector.focused == Some(field) {
             self.inspector.focused = None;
+            self.metadata.look_at_captions_again();
         }
         if self.code_viewer_keeps_the_draft_of(field) {
             return;

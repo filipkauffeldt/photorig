@@ -1,7 +1,8 @@
 use photorig_core::ImageRecord;
 use rune::Tx;
 
-use super::{MarkFilter, State, Uploads};
+use super::detail_filters::PreparedDetails;
+use super::{DetailFilters, MarkFilter, RangeBound, State, Uploads};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SentFilter;
 
@@ -10,12 +11,14 @@ pub(crate) struct Filter {
     pub(crate) marks: MarkFilter,
     pub(crate) sent: SentFilter,
     pub(crate) camera: Option<String>,
+    pub(crate) details: DetailFilters,
     pub(crate) search_text: String,
 }
 
 pub(crate) struct PreparedFilter<'filter> {
     filter: &'filter Filter,
     lowercase_search_text: String,
+    details: PreparedDetails<'filter>,
 }
 
 impl PreparedFilter<'_> {
@@ -35,6 +38,9 @@ impl PreparedFilter<'_> {
         uploads: &Uploads,
     ) -> bool {
         self.filter.is_from_chosen_camera(record)
+            && self
+                .details
+                .includes(record, || metadata.is_captionless(record.id))
             && self.matches_search(record, metadata)
             && self.filter.sent.matches(uploads.mark_of(&record.path))
     }
@@ -55,6 +61,7 @@ impl Filter {
         PreparedFilter {
             filter: self,
             lowercase_search_text: self.search_text.to_lowercase(),
+            details: self.details.prepared(),
         }
     }
 
@@ -70,14 +77,25 @@ impl Filter {
         !self.sent.is_any()
     }
 
-    pub(crate) fn clear_mark_filters(&mut self) {
+    pub(crate) fn clear_header_filters(&mut self) {
         self.marks = MarkFilter::default();
+        self.details = DetailFilters::default();
+    }
+
+    pub(crate) fn has_header_filters(&self) -> bool {
+        self.filters_marks() || !self.details.is_unused()
+    }
+
+    pub(crate) fn switch_header_filters_off(&mut self) {
+        self.marks.switch_every_group_off();
+        self.details = DetailFilters::default();
     }
 
     pub(crate) fn same_effect(&self, other: &Self) -> bool {
         self.marks.same_effect(&other.marks)
             && self.sent == other.sent
             && self.camera == other.camera
+            && self.details.same_effect(&other.details)
             && self.search_text == other.search_text
     }
 
@@ -134,8 +152,33 @@ impl State {
         self.refresh_order(transaction);
     }
 
-    pub(crate) fn clear_mark_filters(&mut self, transaction: &mut Tx) {
-        self.browsing.clear_mark_filters();
+    pub(crate) fn clear_header_filters(&mut self, transaction: &mut Tx) {
+        self.browsing.clear_header_filters();
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn switch_header_filters_off(&mut self, transaction: &mut Tx) {
+        self.browsing.switch_header_filters_off();
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn clear_detail_filters(&mut self, transaction: &mut Tx) {
+        self.browsing.clear_detail_filters();
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn toggle_lens_filter(&mut self, lens: &str, transaction: &mut Tx) {
+        self.browsing.toggle_lens_filter(lens);
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn toggle_no_caption_filter(&mut self, transaction: &mut Tx) {
+        self.browsing.toggle_no_caption_filter();
+        self.refresh_order(transaction);
+    }
+
+    pub(crate) fn filter_by_range_field(&mut self, bound: RangeBound, transaction: &mut Tx) {
+        self.browsing.filter_by_the_typed_bound(bound);
         self.refresh_order(transaction);
     }
 

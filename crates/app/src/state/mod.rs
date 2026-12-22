@@ -15,6 +15,7 @@ mod compare;
 mod connection_trust;
 mod context_menu;
 mod default_upload;
+mod detail_filters;
 mod diagnostics;
 mod dialog_places;
 mod drag_out;
@@ -119,7 +120,7 @@ use crate::work_gate::WorkGate;
 
 use browsing::Travel;
 pub(crate) use browsing::{
-    Browsing, GridSection, Order, Selection, ViewMode, compare_in_sort_order,
+    Browsing, GridSection, Order, RangeInputs, Selection, ViewMode, compare_in_sort_order,
 };
 use menus::Menus;
 use metadata_save_progress::SavingMetadata;
@@ -135,6 +136,7 @@ pub(crate) use batch_jobs::{BatchJobHandle, BatchJobId, BatchJobView, BatchJobs,
 use capture_time_shift::CaptureTimeShifts;
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key, code_row_key};
+pub(crate) use detail_filters::{DetailFilters, RangeBound};
 pub(crate) use dialog_places::{DialogPlace, titled};
 use file_history::FileHistory;
 pub(crate) use filmstrip::{FILMSTRIP, filmstrip_frame_key};
@@ -150,7 +152,7 @@ pub(crate) use folder_list::{
 };
 pub(crate) use grid::{GridLayout, PointerPosition, cell_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
-pub(crate) use header::header_folds_its_filters;
+pub(crate) use header::{header_folds_its_filters, header_shortens_its_sort};
 pub(crate) use histograms::Histograms;
 use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
@@ -389,6 +391,8 @@ impl State {
     }
 
     pub(crate) fn reorder(&mut self, transaction: &mut Tx) {
+        self.metadata
+            .keep_as_captionless(self.photo_being_worked_on());
         self.refresh_counts();
         let order = self.current_order();
         let reordering = self.browsing.show_in_order(order);
@@ -398,6 +402,14 @@ impl State {
             ViewMode::Single { .. } => self.reload_or_leave_single_view(transaction),
             ViewMode::Compare { .. } => self.reload_or_leave_compare(transaction),
         }
+    }
+
+    // Leaving this photo out while one of its fields is in use would send the next keys to another.
+    fn photo_being_worked_on(&self) -> Option<ImageId> {
+        let in_use = self.inspector.is_in_use();
+        let in_view = self.browsing.focused_index()?;
+        let record = self.photos.record(in_view)?;
+        in_use.then_some(record.id)
     }
 
     pub(crate) fn apply_loader_events(&mut self, transaction: &mut Tx) -> bool {

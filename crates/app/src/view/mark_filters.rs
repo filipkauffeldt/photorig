@@ -1,14 +1,16 @@
 use photorig_core::{ColorLabel, Rating};
 use rune::{Color, El, Icon, Tx, el, icon, row, text};
 
+use super::detail_filters::detail_filter_button;
 use super::glyphs;
 use super::marks::{label_dot, rejected_mark, tag_square};
 use crate::state::{
-    Filter, LabelOption, MarkFilter, Photos, State, TagOption, filterable_ratings, rating_position,
+    Filter, LabelOption, MarkFilter, Overlay, Photos, State, TagOption, filterable_ratings,
+    rating_position,
 };
 use crate::theme::{colors, size, space, type_};
 
-pub(super) fn mark_filters(photos: &Photos, filter: &Filter) -> El {
+pub(super) fn mark_filters(photos: &Photos, filter: &Filter, overlay: &Overlay) -> El {
     row()
         .key("mark-filters")
         .gap(space::L)
@@ -16,30 +18,33 @@ pub(super) fn mark_filters(photos: &Photos, filter: &Filter) -> El {
         .child(tag_options(photos, filter))
         .child(star_options(photos, filter))
         .child(label_options(photos, filter))
+        .child(detail_filter_button(filter, overlay))
         .child(clear_slot(filter))
 }
 
 pub(super) fn clear_slot(filter: &Filter) -> El {
-    row()
-        .w(size::FILTER_CLEAR)
-        .justify_end()
-        .child(clear_action(filter))
+    let clear = clear_action(
+        "filter-clear",
+        filter.has_header_filters(),
+        State::clear_header_filters,
+    );
+    row().w(size::FILTER_CLEAR).justify_end().child(clear)
 }
 
-fn clear_action(filter: &Filter) -> El {
+pub(super) fn clear_action(key: &str, shown: bool, clear: fn(&mut State, &mut Tx)) -> El {
     let label = text("Clear").font(type_::SECONDARY);
-    match filter.filters_marks() {
+    match shown {
         true => label
-            .key("filter-clear")
+            .key(key.to_owned())
             .color(colors().muted)
             .role("button")
             .hover_fill(colors().raised)
             .hit()
-            .on_press(|state: &mut State, transaction: &mut Tx| {
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
-                state.clear_mark_filters(transaction);
+                clear(state, transaction);
             }),
-        false => label.key("filter-clear-space").color(Color::TRANSPARENT),
+        false => label.key(format!("{key}-space")).color(Color::TRANSPARENT),
     }
 }
 

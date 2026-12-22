@@ -9,7 +9,7 @@ use super::Photos;
 use crate::facts::CaptureFacts;
 use crate::focus_geometry::focus_center_in_picture;
 use crate::loader::ReadFacts;
-use crate::metadata::{MarkScan, SaveFence, ScannedPhoto, UnsavedChanges};
+use crate::metadata::{MarkScan, SaveFence, ScanBatch, UnsavedChanges};
 use crate::sample;
 use crate::shooting_info::{
     ShootingInfo, ShootingInfoRead, ShootingInfoRequest, read_shooting_info,
@@ -86,10 +86,10 @@ impl Photos {
         }
     }
 
-    pub(in crate::state) fn take_scanned_marks(&self) -> Vec<ScannedPhoto> {
+    pub(in crate::state) fn take_scanned_marks(&self) -> ScanBatch {
         self.mark_scan
             .as_ref()
-            .map(MarkScan::take_found)
+            .map(MarkScan::take_scanned)
             .unwrap_or_default()
     }
 

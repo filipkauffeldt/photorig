@@ -5,9 +5,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use photorig_core::{Action, Rating};
+use photorig_core::{Action, MetadataFields, Rating};
 use photorig_ingest::{Card, MetadataWriter};
-use photorig_meta::{PhotoMetadata, read_photo_metadata};
+use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::{CloseResponse, Key};
 
 use super::problem_details::shown_details;
@@ -239,6 +239,35 @@ fn placeholders_appear_at_once_and_fill_in_filename_order_per_card() {
     assert!(app.shows_text("2 cards · 6 copied"));
     app.click("ingest-summary");
     assert!(!app.shows_text("Cards"));
+}
+
+#[test]
+fn no_caption_shows_an_arriving_photo_only_once_it_has_landed_without_one() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a.jpg", 1), ("b.jpg", 3)]);
+    let captioned = PhotoMetadata {
+        fields: MetadataFields {
+            description: Some("Fans arrive".to_owned()),
+            ..MetadataFields::default()
+        },
+        ..PhotoMetadata::default()
+    };
+    write_photo_metadata(&card.join("DCIM/100NCZ_6/a.jpg"), &captioned).unwrap();
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    start_ingest(&mut app);
+    app.wait_until("placeholders", |state| {
+        names_still_copying(state).len() == 2
+    });
+
+    app.click("detail-filter-button");
+    app.click("filter-no-caption");
+    app.press(Key::Escape);
+    assert!(names_still_copying(app.state()).is_empty());
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert_eq!(app.visible_names(), ["b.jpg"]);
 }
 
 #[test]

@@ -6,19 +6,25 @@ const FILTER_GROUPS: usize = 3;
 const FILTER_BOXES: usize = FILTER_GROUPS + TAG_OPTIONS + STAR_OPTIONS + LABEL_OPTIONS;
 const WRITTEN_OUT_FILTERS: f32 = FILTER_BOXES as f32 * size::FILTER_CELL
     + FILTER_GROUPS as f32 * (space::S + space::L)
+    + size::DOT_BUTTON
+    + space::L
     + size::FILTER_CLEAR;
 const TITLE_ROOM: f32 = size::BREADCRUMB_MIN + 2.0 * space::M + size::CAMERA_CHIP_MIN;
 
 pub(crate) fn header_folds_its_filters(header_width: f32, sidebar_shown: bool) -> bool {
-    header_width < header_width_that_writes_out_the_filters(sidebar_shown)
+    header_width < header_width_that_writes_out_the_filters(sidebar_shown, size::SORT_ICON_BUTTON)
 }
 
-fn header_width_that_writes_out_the_filters(sidebar_shown: bool) -> f32 {
+pub(crate) fn header_shortens_its_sort(header_width: f32, sidebar_shown: bool) -> bool {
+    header_width < header_width_that_writes_out_the_filters(sidebar_shown, size::SORT_BUTTON)
+}
+
+fn header_width_that_writes_out_the_filters(sidebar_shown: bool, sort_width: f32) -> f32 {
     let sidebar_toggle = (!sidebar_shown).then_some(size::HEADER_SIDEBAR_TOGGLE);
     let parts = [
         TITLE_ROOM,
         WRITTEN_OUT_FILTERS,
-        size::SORT_BUTTON,
+        sort_width,
         size::VIEW_SWITCHER,
         size::DOT_BUTTON,
     ];
@@ -29,11 +35,14 @@ fn header_width_that_writes_out_the_filters(sidebar_shown: bool) -> f32 {
 
 impl State {
     pub(crate) fn resize_header(&mut self, width: f32) {
+        let folded_before = self.header_is_folded();
         self.window.resize_header(width);
-        if matches!(self.overlay, Overlay::Filters)
-            && !header_folds_its_filters(self.window.header_width(), self.settings.panels.sidebar)
-        {
+        if matches!(self.overlay, Overlay::Filters) && folded_before && !self.header_is_folded() {
             self.close_overlay();
         }
+    }
+
+    pub(crate) fn header_is_folded(&self) -> bool {
+        header_folds_its_filters(self.window.header_width(), self.settings.panels.sidebar)
     }
 }

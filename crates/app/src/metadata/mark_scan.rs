@@ -24,6 +24,12 @@ pub(crate) struct ScannedPhoto {
     pub(crate) crop: Option<Crop>,
 }
 
+#[derive(Default)]
+pub(crate) struct ScanBatch {
+    pub(crate) read: Vec<ImageId>,
+    pub(crate) found: Vec<ScannedPhoto>,
+}
+
 #[derive(Clone, Default)]
 struct ScanSignals {
     waker: Arc<OnceLock<Waker>>,
@@ -44,7 +50,7 @@ impl ScanSignals {
 }
 
 pub(crate) struct MarkScan {
-    found: Receiver<Vec<ScannedPhoto>>,
+    batches: Receiver<ScanBatch>,
     signals: ScanSignals,
 }
 
@@ -70,7 +76,7 @@ impl MarkScan {
         most_time_per_batch: Duration,
         saves_flushed: SaveFence,
     ) -> std::io::Result<Self> {
-        let (sender, found) = mpsc::channel();
+        let (sender, batches) = mpsc::channel();
         let signals = ScanSignals::default();
         let scan_signals = signals.clone();
         std::thread::Builder::new()
@@ -87,7 +93,7 @@ impl MarkScan {
                 scan_signals.finished.store(true, Ordering::Release);
                 scan_signals.wake();
             })?;
-        Ok(Self { found, signals })
+        Ok(Self { batches, signals })
     }
 
     pub(crate) fn has_found_everything(&self) -> bool {
@@ -102,27 +108,33 @@ impl MarkScan {
         }
     }
 
-    pub(crate) fn take_found(&self) -> Vec<ScannedPhoto> {
-        self.found.try_iter().flatten().collect()
+    pub(crate) fn take_scanned(&self) -> ScanBatch {
+        let mut all = ScanBatch::default();
+        for batch in self.batches.try_iter() {
+            all.read.extend(batch.read);
+            all.found.extend(batch.found);
+        }
+        all
     }
 }
 
 fn send_scanned_photos_in_batches(
     photos: Vec<(ImageId, PathBuf)>,
     scan: &impl Fn(ImageId, &Path) -> Option<ScannedPhoto>,
-    sender: &mpsc::Sender<Vec<ScannedPhoto>>,
+    sender: &mpsc::Sender<ScanBatch>,
     signals: &ScanSignals,
     most_time_per_batch: Duration,
 ) {
-    let mut batch = Vec::with_capacity(PHOTOS_PER_BATCH);
+    let mut batch = ScanBatch::default();
     let mut last_delivery = Instant::now();
     for (photo, path) in photos {
         if signals.is_cancelled() {
             return;
         }
-        batch.extend(scan(photo, &path));
+        batch.found.extend(scan(photo, &path));
+        batch.read.push(photo);
         let is_due =
-            batch.len() >= PHOTOS_PER_BATCH || last_delivery.elapsed() >= most_time_per_batch;
+            batch.found.len() >= PHOTOS_PER_BATCH || last_delivery.elapsed() >= most_time_per_batch;
         if is_due {
             if !deliver_and_wake(&mut batch, sender, signals) {
                 return;
@@ -134,11 +146,11 @@ fn send_scanned_photos_in_batches(
 }
 
 fn deliver_and_wake(
-    batch: &mut Vec<ScannedPhoto>,
-    sender: &mpsc::Sender<Vec<ScannedPhoto>>,
+    batch: &mut ScanBatch,
+    sender: &mpsc::Sender<ScanBatch>,
     signals: &ScanSignals,
 ) -> bool {
-    if batch.is_empty() {
+    if batch.read.is_empty() {
         return true;
     }
     if sender.send(std::mem::take(batch)).is_err() {
@@ -275,7 +287,7 @@ mod tests {
 
         send_scanned_photos_in_batches(photos, &unchanged_scan, &sender, &signals, NEVER);
 
-        let delivered: Vec<ScannedPhoto> = found.try_iter().flatten().collect();
+        let delivered: Vec<ScannedPhoto> = found.try_iter().flat_map(|batch| batch.found).collect();
         assert_eq!(delivered.len(), PHOTO_COUNT);
         assert!(
             delivered
@@ -296,7 +308,7 @@ mod tests {
 
         send_scanned_photos_in_batches(photos, &unchanged_scan, &sender, &signals, Duration::ZERO);
 
-        assert_eq!(found.try_iter().flatten().count(), 5);
+        assert_eq!(found.try_iter().flat_map(|batch| batch.found).count(), 5);
         assert_eq!(wakes.load(Ordering::Relaxed), 5);
     }
 
@@ -314,7 +326,8 @@ mod tests {
 
         assert!(scan.has_found_everything());
         let delivered: Vec<ImageId> = scan
-            .take_found()
+            .take_scanned()
+            .found
             .into_iter()
             .map(|scanned| scanned.photo)
             .collect();
