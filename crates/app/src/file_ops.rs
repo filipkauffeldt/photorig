@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
+use photorig_core::path::display_path;
 use photorig_ingest::rename_without_replacing;
 use rune::TrashError;
 
@@ -31,10 +32,16 @@ pub(crate) enum FileOpError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("cannot delete {}", photorig_core::path::display_path(path))]
+    #[error("cannot delete {}", display_path(path))]
     Delete { path: PathBuf, source: TrashError },
     #[error("{} appeared while it was being copied", .path.display())]
     NameTakenMeanwhile { path: PathBuf },
+    #[error("could not put back {}", describe_stranded(stranded))]
+    PartlyMoved {
+        #[source]
+        cause: Box<FileOpError>,
+        stranded: Vec<MovedFile>,
+    },
     #[error("{path}: {reason}")]
     RejectedName { path: PathBuf, reason: &'static str },
 }
@@ -43,6 +50,26 @@ pub(crate) enum FileOpError {
 pub(crate) struct MovedFile {
     pub(crate) from: PathBuf,
     pub(crate) to: PathBuf,
+}
+
+impl FileOpError {
+    fn stranded(&self) -> &[MovedFile] {
+        match self {
+            Self::PartlyMoved { stranded, .. } => stranded,
+            _ => &[],
+        }
+    }
+}
+
+fn describe_stranded(stranded: &[MovedFile]) -> String {
+    let now_and_before: Vec<String> = (stranded.iter())
+        .map(|file| {
+            let now = display_path(&file.to);
+            let before = display_path(&file.from);
+            format!("{now} (was {before})")
+        })
+        .collect();
+    now_and_before.join(", ")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +205,13 @@ impl BatchOutcome {
             .flat_map(|placed| placed.files.iter().cloned())
             .collect()
     }
+
+    // Always from where a file was when the operation started to where it is now.
+    pub(crate) fn stranded(&self) -> Vec<MovedFile> {
+        (self.failures.iter())
+            .flat_map(|failure| failure.stranded().iter().cloned())
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -269,6 +303,7 @@ fn rename_one_photo(
         }
         Err(failure) => {
             taken.take_all(released);
+            taken.take_all(failure.stranded().iter().map(|file| &file.to));
             Err(failure)
         }
     }
@@ -282,7 +317,8 @@ fn move_one_photo(
 ) -> Result<PlacedPhoto, FileOpError> {
     let files = file_set_of(record);
     let base = taken.first_free_base(&base_name_of(&record.path));
-    let moves = move_files_to_base(&files, destination, &base, move_one)?;
+    let moves = move_files_to_base(&files, destination, &base, move_one)
+        .inspect_err(|failure| taken.take_all(failure.stranded().iter().map(|file| &file.to)))?;
     taken.take_all(moves.iter().map(|moved| &moved.to));
     Ok(placed(record, moves))
 }
@@ -359,8 +395,7 @@ fn undo_one_photo(placed: &PlacedPhoto) -> Result<PlacedPhoto, FileOpError> {
     let mut put_back = Vec::new();
     for one in files_to_put_back(placed).iter().rev() {
         if let Err(failure) = move_file(&one.to, &one.from) {
-            let _ = rename_back(&put_back);
-            return Err(failure);
+            return Err(after_rolling_back(failure, &put_back, move_file));
         }
         put_back.push(MovedFile {
             from: one.to.clone(),
@@ -385,13 +420,6 @@ fn files_to_put_back(placed: &PlacedPhoto) -> Vec<MovedFile> {
     moves
 }
 
-pub(crate) fn rename_back(moves: &[MovedFile]) -> Result<(), FileOpError> {
-    for one in moves.iter().rev() {
-        move_file(&one.to, &one.from)?;
-    }
-    Ok(())
-}
-
 fn move_files_to_base(
     files: &[PathBuf],
     destination: &Path,
@@ -402,8 +430,7 @@ fn move_files_to_base(
     for from in files {
         let target = destination.join(file_name_of(&with_base(from, base)));
         if let Err(failure) = move_one(from, &target) {
-            let _ = rename_back(&moves);
-            return Err(failure);
+            return Err(after_rolling_back(failure, &moves, move_one));
         }
         moves.push(MovedFile {
             from: from.clone(),
@@ -411,6 +438,20 @@ fn move_files_to_base(
         });
     }
     Ok(moves)
+}
+
+fn after_rolling_back(cause: FileOpError, moved: &[MovedFile], move_one: MoveFile) -> FileOpError {
+    let stranded: Vec<MovedFile> = (moved.iter().rev())
+        .filter(|one| move_one(&one.to, &one.from).is_err())
+        .cloned()
+        .collect();
+    match stranded.is_empty() {
+        true => cause,
+        false => FileOpError::PartlyMoved {
+            cause: Box::new(cause),
+            stranded,
+        },
+    }
 }
 
 #[derive(Debug, Default)]
@@ -575,6 +616,13 @@ mod tests {
         rename_one_photo(&plan, &mut taken_by_folder).map(|placed| placed.files)
     }
 
+    fn rename_back(moves: &[MovedFile]) -> Result<(), FileOpError> {
+        for one in moves.iter().rev() {
+            move_file(&one.to, &one.from)?;
+        }
+        Ok(())
+    }
+
     fn move_photo(record: &ImageRecord, destination: &Path) -> Result<Vec<MovedFile>, FileOpError> {
         move_photo_using(record, destination, move_file)
     }
@@ -632,6 +680,38 @@ mod tests {
             b"theirs"
         );
         assert!(existing(folder.path(), "a.NEF"));
+    }
+
+    // Takes the raw's old name as it leaves and the next file's new name, so neither way works.
+    fn move_and_block_the_way_back(from: &Path, to: &Path) -> Result<(), FileOpError> {
+        move_file(from, to)?;
+        if from.extension().is_some_and(|extension| extension == "NEF") {
+            std::fs::write(from, b"theirs").unwrap();
+            std::fs::write(to.with_extension("jpg"), b"theirs").unwrap();
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_move_that_cannot_be_rolled_back_says_where_the_file_is_now() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let record = photo_with_companions(folder.path(), "a");
+        let destination = tempfile::tempdir().unwrap();
+
+        let failure =
+            move_photo_using(&record, destination.path(), move_and_block_the_way_back).unwrap_err();
+
+        let stranded = MovedFile {
+            from: folder.path().join("a.NEF"),
+            to: destination.path().join("a.NEF"),
+        };
+        assert_eq!(failure.stranded(), [stranded]);
+        assert!(
+            failure
+                .to_string()
+                .contains(&display_path(destination.path()))
+        );
     }
 
     #[test]

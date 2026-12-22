@@ -12,8 +12,9 @@ use super::background_file_operations::{
 };
 use super::*;
 use crate::facts::tests::exif_tiff;
+use crate::file_ops::{BatchOutcome, FileOpError, MovedFile};
 use crate::metadata::{EditedPhotos, SidecarStore};
-use crate::state::{Overlay, State, canonical};
+use crate::state::{FileOperationReport, Overlay, State, canonical};
 use crate::work_gate::WorkGate;
 
 const CAPTURED_AT: &str = "2026:12:01 10:00:00";
@@ -440,4 +441,40 @@ fn a_refresh_that_arrives_while_a_field_is_typed_in_keeps_the_typing() {
 
     let raw = folder.path().join("a.NEF");
     assert_eq!(caption_of_file(&raw).as_deref(), Some("Fans arrive"));
+}
+
+#[test]
+fn a_move_that_left_a_file_behind_lists_the_photo_where_its_files_are() {
+    let folder = raw_folder(&["a.NEF"]);
+    let mut app = open_at_its_first_photo(&folder);
+    let before = canonical(folder.path()).join("a.NEF");
+    let after = canonical(folder.path()).join("final.NEF");
+    std::fs::rename(&before, &after).unwrap();
+    let stranded = vec![MovedFile {
+        from: before.clone(),
+        to: after.clone(),
+    }];
+
+    app.runtime.update(move |state, _| {
+        let failure = FileOpError::PartlyMoved {
+            cause: Box::new(FileOpError::NameTakenMeanwhile { path: before }),
+            stranded,
+        };
+        let folders_when_asked = state.folder.members.clone();
+        state
+            .file_operations
+            .post()
+            .send(FileOperationReport::Renamed {
+                folders_when_asked,
+                outcome: BatchOutcome {
+                    failures: vec![failure],
+                    ..BatchOutcome::default()
+                },
+            });
+    });
+    wait_for_the_jobs(&mut app);
+
+    assert_eq!(app.state().photos.records()[0].path, after);
+    let shown = app.state().notices.toast().unwrap().detail.clone().unwrap();
+    assert!(shown.contains("final.NEF"), "{shown}");
 }

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::file_ops::PlacedPhoto;
+use crate::file_ops::{MovedFile, PlacedPhoto};
 use crate::metadata::KEPT_UNDO_STEPS;
 
 use super::FileHistory;
@@ -21,6 +21,16 @@ impl FileUndoStep {
                 .collect(),
             left_the_folder: self.left_the_folder,
         }
+    }
+
+    // An undo that could not roll back leaves some files where they came from already.
+    pub(crate) fn without_files_put_back(mut self, put_back: &[MovedFile]) -> Self {
+        for placed in &mut self.photos {
+            placed
+                .files
+                .retain(|moved| put_back.iter().all(|back| back.from != moved.to));
+        }
+        self
     }
 }
 
@@ -44,7 +54,6 @@ impl FileHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_ops::MovedFile;
 
     fn placed(name: &str) -> PlacedPhoto {
         PlacedPhoto {

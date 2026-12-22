@@ -27,7 +27,7 @@ Rename and move update the library in place and support undo with <kbd data-wind
 
 Copy, move, rename, delete and capture time shifts run one at a time. You can keep rating and captioning meanwhile: edits to the photos in the operation are written when it ends, wherever their files are by then.
 
-An operation never replaces a file, even one that appears after it has started.
+An operation never replaces a file, even one that appears after it has started. If a photo fails and some of its files cannot be put back, the error names them and where they are now.
 
 ## Shift capture time
 

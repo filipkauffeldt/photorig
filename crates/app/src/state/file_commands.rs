@@ -210,7 +210,7 @@ impl State {
         outcome: BatchOutcome,
         transaction: &mut Tx,
     ) {
-        let moves = outcome.moves();
+        let moves = [outcome.moves(), outcome.stranded()].concat();
         self.release_photos(&moves, Vec::new());
         if !outcome.placed.is_empty() {
             self.remember_file_undo(FileUndoStep {
@@ -344,7 +344,7 @@ impl State {
         outcome: BatchOutcome,
         transaction: &mut Tx,
     ) {
-        let moves = outcome.moves();
+        let moves = [outcome.moves(), outcome.stranded()].concat();
         self.release_photos(&moves, Vec::new());
         if !outcome.placed.is_empty() {
             self.remember_file_undo(FileUndoStep {
@@ -448,12 +448,15 @@ impl State {
         outcome: BatchOutcome,
         transaction: &mut Tx,
     ) {
-        let moves = reversed_moves(&outcome.moves());
+        let mut moves = reversed_moves(&outcome.moves());
+        moves.extend(outcome.stranded());
         self.release_photos(&moves, Vec::new());
         if !moves.is_empty() {
             self.show_undone_photos(&step, folders_when_asked, &outcome, transaction);
         }
-        let still_to_undo = step.without_photos_undone_in(&outcome.placed);
+        let still_to_undo = step
+            .without_photos_undone_in(&outcome.placed)
+            .without_files_put_back(&outcome.stranded());
         match still_to_undo.photos.is_empty() {
             true => self
                 .metadata
