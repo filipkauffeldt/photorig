@@ -1,5 +1,6 @@
 use super::focus_labels::{AF_POINT_LABELS_51, AF_POINT_LABELS_105, AF_POINT_LABELS_153};
 use crate::Result;
+use crate::raw::focus::{SENSOR_ASPECT, area_in_image};
 use crate::raw::{FocusArea, FocusPoints, MakerNote, tag};
 use crate::tiff::{ByteOrder, Source, none_if_damaged};
 
@@ -12,8 +13,6 @@ const POINT_SCHEMA_BYTE: usize = 6;
 const COORDINATES_AVAILABLE_BYTE: usize = 7;
 const COORDINATES_AVAILABLE: u8 = 1;
 const NO_PRIMARY_POINT: u8 = 0;
-const UNKNOWN_AREA_SIZE_FRACTION: f32 = 0.05;
-const SENSOR_ASPECT: f32 = 1.5;
 // https://exiftool.org/TagNames/Nikon.html: CropHiSpeed
 const CROP_HI_SPEED_TAG: u16 = 0x001B;
 
@@ -369,30 +368,20 @@ fn area_in_image_space(
     };
     let (image_width, image_height) = (read(offsets.image_width)?, read(offsets.image_height)?);
     let (center_x, center_y) = (read(offsets.center_x)?, read(offsets.center_y)?);
-    if image_width <= 0.0 || image_height <= 0.0 {
-        return None;
-    }
     let (width, height) =
         largest_area_with_picture_proportions((image_width, image_height), picture_size);
-    let center_x = center_x - (image_width - width) / 2.0;
-    let center_y = center_y - (image_height - height) / 2.0;
-    if center_x < 0.0 || center_y < 0.0 || center_x > width || center_y > height {
-        return None;
-    }
-    let side = |size: Option<f32>, picture: f32, unknown: f32| match size {
-        Some(size) if size > 0.0 => (size / picture).min(1.0),
-        _ => unknown,
-    };
-    Some(FocusArea {
-        center_x: center_x / width,
-        center_y: center_y / height,
-        width: side(read(offsets.area_width), width, UNKNOWN_AREA_SIZE_FRACTION),
-        height: side(
-            read(offsets.area_height),
-            height,
-            UNKNOWN_AREA_SIZE_FRACTION * SENSOR_ASPECT,
+    let area_side = |offset: usize| read(offset).unwrap_or_default();
+    area_in_image(
+        (width, height),
+        (
+            center_x - (image_width - width) / 2.0,
+            center_y - (image_height - height) / 2.0,
         ),
-    })
+        (
+            area_side(offsets.area_width),
+            area_side(offsets.area_height),
+        ),
+    )
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use crate::tiff::Source;
 
 // The box Nikon shows for a point without a size.
 const UNKNOWN_AREA_SIZE_FRACTION: f32 = 0.05;
-const SENSOR_ASPECT: f32 = 1.5;
+pub(super) const SENSOR_ASPECT: f32 = 1.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusArea {
