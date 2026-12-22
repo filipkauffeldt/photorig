@@ -12,13 +12,19 @@ chrono.workspace = true
 thiserror.workspace = true
 dirs = "7"
 fast_image_resize = "6"
+flate2 = "1"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
+png = "0.18"
+# Reads the directory only; strips and tiles are unpacked in `picture::tiff_file`.
+tiff = { version = "0.11", default-features = false }
+weezl = "0.1"
 zune-core = "0.5"
 zune-jpeg = "0.5"
 # require-simd: without NASM, fail the build instead of producing a decoder slower than zune-jpeg.
 turbojpeg = { version = "1.5", default-features = false, features = ["cmake", "require-simd"], optional = true }
 
 [dev-dependencies]
+crc32fast = "1"
 tempfile = "3"
 
 [features]

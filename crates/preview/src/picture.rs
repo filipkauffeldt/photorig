@@ -1,0 +1,218 @@
+mod png_file;
+mod reduce;
+mod tiff_file;
+
+#[cfg(test)]
+mod tests;
+
+use std::io::{BufRead, BufReader, ErrorKind, Read, Seek};
+
+use photorig_core::Orientation;
+
+use crate::decode::resize_to_optional_edge;
+use crate::tiff::{SliceSource, Tiff};
+use crate::{Error, Result, RgbaImage};
+
+const EXIF_ORIENTATION_TAG: u16 = 0x0112;
+const ENDS_EARLY: Error = Error::Corrupt("the file ends early");
+
+/// The picture of a TIFF or PNG file.
+#[derive(Debug)]
+pub struct Picture {
+    /// As stored: `orientation` says which way up to show them, and `icc_profile` what their
+    /// colours mean. A grey file gives equal red, green and blue, and its profile is a grey one.
+    pub pixels: RgbaImage,
+    pub icc_profile: Option<Vec<u8>>,
+    pub orientation: Orientation,
+}
+
+/// Decodes a TIFF or PNG file, no larger than `long_edge` or, without one,
+/// no larger than the largest JPEG PhotoRig opens. Transparency is shown on white.
+pub fn decode_picture(reader: impl Read + Seek, long_edge: Option<u32>) -> Result<Picture> {
+    let mut reader = BufReader::new(reader);
+    let format = sniff_format(&mut reader)?;
+    let reduced = match format {
+        Format::Tiff => tiff_file::decode(reader, long_edge),
+        Format::Png => png_file::decode(reader, long_edge),
+    }?;
+    into_picture(reduced, long_edge)
+}
+
+enum Format {
+    Tiff,
+    Png,
+}
+
+fn sniff_format(reader: &mut (impl BufRead + Seek)) -> Result<Format> {
+    let start = reader.fill_buf()?;
+    let format = match start {
+        [b'I', b'I', ..] | [b'M', b'M', ..] => Format::Tiff,
+        [0x89, b'P', b'N', b'G', ..] => Format::Png,
+        _ => {
+            return Err(Error::Unsupported("it is not a TIFF or PNG file"));
+        }
+    };
+    Ok(format)
+}
+
+/// A decoded file, already brought down to about the wanted size.
+struct Reduced {
+    width: usize,
+    height: usize,
+    color: Color,
+    samples: Vec<u8>,
+    icc_profile: Option<Vec<u8>>,
+    orientation: Orientation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Color {
+    Gray,
+    Rgb,
+}
+
+impl Color {
+    fn channels(self) -> usize {
+        match self {
+            Color::Gray => 1,
+            Color::Rgb => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Alpha {
+    Absent,
+    Straight,
+    Premultiplied,
+}
+
+/// How the samples of one decoded pixel are laid out: the colour channels, then any alpha.
+#[derive(Debug, Clone, Copy)]
+struct PixelLayout {
+    color: Color,
+    alpha: Alpha,
+    samples_per_pixel: usize,
+}
+
+/// Replaces `flattened` with the colour channels of `row`, transparency laid on white, the
+/// background Photoshop itself stores in the merged picture of a transparent file.
+fn flatten_on_white(row: &[u8], layout: PixelLayout, flattened: &mut Vec<u8>) {
+    let channels = layout.color.channels();
+    debug_assert!(
+        layout.samples_per_pixel >= channels + usize::from(layout.alpha != Alpha::Absent),
+        "a pixel holds its colour and any alpha"
+    );
+    flattened.clear();
+    for pixel in row.chunks_exact(layout.samples_per_pixel) {
+        let color = &pixel[..channels];
+        match layout.alpha {
+            Alpha::Absent => flattened.extend_from_slice(color),
+            Alpha::Straight => {
+                let alpha = u32::from(pixel[channels]);
+                flattened.extend(color.iter().map(|&sample| {
+                    ((u32::from(sample) * alpha + 255 * (255 - alpha) + 127) / 255) as u8
+                }));
+            }
+            Alpha::Premultiplied => {
+                let background = 255 - pixel[channels];
+                flattened.extend(
+                    color
+                        .iter()
+                        .map(|&sample| sample.saturating_add(background)),
+                );
+            }
+        }
+    }
+}
+
+fn fill(reader: &mut impl Read, bytes: &mut [u8]) -> Result<()> {
+    reader
+        .read_exact(bytes)
+        .map_err(|failure| match failure.kind() {
+            ErrorKind::UnexpectedEof => ENDS_EARLY,
+            ErrorKind::InvalidData | ErrorKind::InvalidInput => {
+                Error::Corrupt("its packed data is broken")
+            }
+            _ => Error::Io(failure),
+        })
+}
+
+// PackBits: a count byte, then either that many plus one literal bytes,
+// or one byte to repeat.
+fn unpack_packbits_row(packed: &mut impl Read, row: &mut [u8]) -> Result<()> {
+    const PAST_THE_ROW: Error = Error::Corrupt("a packed row is longer than the picture is wide");
+    let mut written = 0;
+    while written < row.len() {
+        let mut count = [0];
+        fill(packed, &mut count)?;
+        match count[0] as i8 {
+            0.. => {
+                let length = usize::from(count[0]) + 1;
+                let literal = row.get_mut(written..written + length).ok_or(PAST_THE_ROW)?;
+                fill(packed, literal)?;
+                written += length;
+            }
+            i8::MIN => {}
+            negative => {
+                let length = usize::from(negative.unsigned_abs()) + 1;
+                let mut repeated = [0];
+                fill(packed, &mut repeated)?;
+                row.get_mut(written..written + length)
+                    .ok_or(PAST_THE_ROW)?
+                    .fill(repeated[0]);
+                written += length;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn eight_bits_of(sample: u16) -> u8 {
+    // 65535 maps to 255, rounding to the nearest.
+    ((u32::from(sample) * 255 + 32_895) >> 16) as u8
+}
+
+fn orientation_in_exif(exif: &[u8]) -> Orientation {
+    let mut source = SliceSource(exif);
+    let value = Tiff::open(&mut source, 0).and_then(|header| {
+        let first_ifd = header.tiff.read_ifd(&mut source, header.first_ifd_offset)?;
+        header
+            .tiff
+            .first_unsigned_value(&mut source, &first_ifd, EXIF_ORIENTATION_TAG)
+    });
+    // Damaged EXIF leaves the picture as stored.
+    match value {
+        Ok(Some(value)) => u16::try_from(value).map_or(Orientation::Normal, Orientation::from_exif),
+        _ => Orientation::Normal,
+    }
+}
+
+fn into_picture(reduced: Reduced, long_edge: Option<u32>) -> Result<Picture> {
+    let image = RgbaImage {
+        width: reduced.width as u32,
+        height: reduced.height as u32,
+        pixels: opaque_rgba(reduced.samples, reduced.color),
+    };
+    Ok(Picture {
+        pixels: resize_to_optional_edge(image, long_edge)?,
+        icc_profile: reduced.icc_profile,
+        orientation: reduced.orientation,
+    })
+}
+
+fn opaque_rgba(samples: Vec<u8>, color: Color) -> Vec<u8> {
+    match color {
+        Color::Gray => samples
+            .iter()
+            .flat_map(|&gray| [gray, gray, gray, u8::MAX])
+            .collect(),
+        Color::Rgb => {
+            let (pixels, _) = samples.as_chunks::<3>();
+            pixels
+                .iter()
+                .flat_map(|&[red, green, blue]| [red, green, blue, u8::MAX])
+                .collect()
+        }
+    }
+}
