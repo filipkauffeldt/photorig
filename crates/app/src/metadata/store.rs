@@ -15,6 +15,7 @@ use super::in_camera_rating::{
     read_photo_metadata_showing_the_in_camera_rating, write_change_keeping_the_in_camera_rating,
 };
 use super::unsaved::{SaveFailure, UnsavedChanges};
+use crate::contained_panic::contain_a_panic;
 use crate::error::describe;
 use crate::work_gate::WorkGate;
 
@@ -140,6 +141,8 @@ impl MetadataStore for MemoryStore {
     }
 }
 
+type WriteChange = fn(&Path, &MetadataChange) -> photorig_meta::Result<()>;
+
 enum Work {
     Save(PathBuf, Box<MetadataChange>),
     RetryUnsaved,
@@ -162,6 +165,7 @@ pub(crate) struct SidecarStore {
     writer: Option<JoinHandle<()>>,
     counts: Arc<SaveCounts>,
     reads_wait_for: SaveFence,
+    write: WriteChange,
 }
 
 impl SidecarStore {
@@ -176,6 +180,10 @@ impl SidecarStore {
     }
 
     pub(crate) fn with_write_gate(gate: WorkGate) -> Self {
+        Self::writing_with(write_change_keeping_the_in_camera_rating, gate)
+    }
+
+    fn writing_with(write: WriteChange, gate: WorkGate) -> Self {
         let (job_sender, jobs) = mpsc::channel();
         let unsaved = UnsavedChanges::default();
         let kept_by_writer = unsaved.clone();
@@ -183,7 +191,7 @@ impl SidecarStore {
         let written = counts.clone();
         let writer = std::thread::Builder::new()
             .name("metadata-writer".into())
-            .spawn(move || do_each(jobs, &kept_by_writer, &written, &gate));
+            .spawn(move || do_each(jobs, &kept_by_writer, &written, &gate, write));
         if let Err(error) = &writer {
             eprintln!("metadata: {error}; saving on the UI thread");
         }
@@ -193,12 +201,13 @@ impl SidecarStore {
             writer: writer.ok(),
             counts,
             reads_wait_for: SaveFence::already_passed(),
+            write,
         }
     }
 
     fn queue(&mut self, work: Work) {
         if let Err(Job::Do(work)) = self.send(Job::Do(work)) {
-            perform(work, &self.unsaved, &self.counts);
+            perform(work, &self.unsaved, &self.counts, self.write);
         }
     }
 
@@ -288,13 +297,19 @@ impl Drop for SidecarStore {
     }
 }
 
-fn do_each(jobs: Receiver<Job>, unsaved: &UnsavedChanges, counts: &SaveCounts, gate: &WorkGate) {
+fn do_each(
+    jobs: Receiver<Job>,
+    unsaved: &UnsavedChanges,
+    counts: &SaveCounts,
+    gate: &WorkGate,
+    write: WriteChange,
+) {
     let mut waker: Option<Waker> = None;
     for job in jobs {
         match job {
             Job::Do(work) => {
                 gate.wait_while_held();
-                perform(work, unsaved, counts);
+                perform(work, unsaved, counts, write);
                 if let Some(wake) = &waker {
                     wake();
                 }
@@ -307,25 +322,32 @@ fn do_each(jobs: Receiver<Job>, unsaved: &UnsavedChanges, counts: &SaveCounts, g
     }
 }
 
-fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts) {
+fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts, write: WriteChange) {
     match work {
         Work::Save(photo, change) => {
-            write_unless_held(photo, *change, unsaved);
+            write_unless_held(photo, *change, unsaved, write);
             counts.note_written();
         }
         Work::RetryUnsaved => {
             for file in unsaved.files() {
-                write_unless_held(file, MetadataChange::default(), unsaved);
+                write_unless_held(file, MetadataChange::default(), unsaved, write);
             }
         }
         Work::Hold(files) => unsaved.hold(files),
-        Work::Release { moves, deleted } => write_what_was_held_back(&moves, &deleted, unsaved),
+        Work::Release { moves, deleted } => {
+            write_what_was_held_back(&moves, &deleted, unsaved, write)
+        }
     }
 }
 
-fn write_unless_held(photo: PathBuf, change: MetadataChange, unsaved: &UnsavedChanges) {
+fn write_unless_held(
+    photo: PathBuf,
+    change: MetadataChange,
+    unsaved: &UnsavedChanges,
+    write: WriteChange,
+) {
     if !unsaved.holds_back(&photo, &change) {
-        write_after_what_is_unsaved(photo, change, unsaved);
+        write_after_what_is_unsaved(photo, change, unsaved, write);
     }
 }
 
@@ -334,6 +356,7 @@ fn write_what_was_held_back(
     moves: &[(PathBuf, PathBuf)],
     deleted: &[PathBuf],
     unsaved: &UnsavedChanges,
+    write: WriteChange,
 ) {
     unsaved.follow_moves(moves);
     unsaved.forget(deleted);
@@ -342,22 +365,29 @@ fn write_what_was_held_back(
     for (file, change) in unsaved.held_changes() {
         if !deleted.contains(&file) {
             let target = now_at.get(&file).map_or(&file, |&to| to).clone();
-            write_after_what_is_unsaved(target, change, unsaved);
+            write_after_what_is_unsaved(target, change, unsaved, write);
         }
     }
     unsaved.release();
 }
 
 // One write holds both, so a later save can neither drop nor overtake what failed before it.
-fn write_after_what_is_unsaved(photo: PathBuf, change: MetadataChange, unsaved: &UnsavedChanges) {
+fn write_after_what_is_unsaved(
+    photo: PathBuf,
+    change: MetadataChange,
+    unsaved: &UnsavedChanges,
+    write: WriteChange,
+) {
     let change = match unsaved.change_of(&photo) {
         Some(failed_before) => failed_before.followed_by(&change),
         None => change,
     };
-    match write_change_keeping_the_in_camera_rating(&photo, &change) {
+    let written = contain_a_panic(|| write(&photo, &change).map_err(|source| describe(&source)))
+        .unwrap_or_else(|stopped| Err(stopped.to_string()));
+    match written {
         Ok(()) => unsaved.note_saved(&photo),
-        Err(source) => {
-            let reason = format!("{}: {}", display_path(&photo), describe(&source));
+        Err(failure) => {
+            let reason = format!("{}: {failure}", display_path(&photo));
             unsaved.keep(photo, SaveFailure { change, reason });
         }
     }
@@ -451,6 +481,34 @@ mod tests {
 
         assert_eq!(store.save_wave(), None);
         assert_eq!(store.unsaved().files().len(), 1);
+    }
+
+    #[test]
+    fn a_write_that_panics_fails_only_its_photo_and_the_hold_is_still_released() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = SidecarStore::writing_with(
+            |photo, change| {
+                assert!(!photo.ends_with("a.NEF"), "writing fails");
+                write_change_keeping_the_in_camera_rating(photo, change)
+            },
+            WorkGate::default(),
+        );
+        let failing = folder.path().join("a.NEF");
+        store.hold(vec![failing.clone()]);
+        save_photos(&mut store, folder.path(), &["a.NEF"]);
+        store.release(Vec::new(), Vec::new());
+
+        save_photos(&mut store, folder.path(), &["b.NEF"]);
+        store.wait_for_saves();
+
+        assert!(folder.path().join("b.xmp").exists());
+        assert_eq!(store.save_wave(), None);
+        let reason = store.unsaved().reason_of(&failing).unwrap();
+        assert!(
+            reason.ends_with("the work stopped unexpectedly"),
+            "{reason}"
+        );
+        assert!(!store.unsaved().holds_changes());
     }
 
     #[test]
