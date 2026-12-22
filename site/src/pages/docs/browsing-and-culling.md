@@ -68,8 +68,10 @@ Quick filter shortcuts:
 
 - <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="T" data-mac="T">T</kbd> shows tagged photos only
 - <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="R" data-mac="R">R</kbd> shows rated photos only
-- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> turns all mark filters off
+- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> turns all mark filters off, along with the filters described below
 
 Click any camera model under **Cameras** in the left sidebar to filter to that body, and click again to clear. Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="F" data-mac="F">F</kbd> to filter the view by filename, caption, or keywords (case-insensitive).
+
+The funnel button beside the header filters narrows by **lens**, **ISO** range, capture **time** range, and **No caption**; in a narrow window these are inside the **Filter** button. Both ends of a range are included and either may be left empty; type a time as `14:30`, or with the day as `2026-12-01 14:30`. Without a day, `22:00` to `02:00` runs past midnight.
 
 Change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) from the header sort menu or **Settings → General**, and turn on **Reverse order** in either place to reverse it.
