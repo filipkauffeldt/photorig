@@ -237,6 +237,13 @@ fn print_events_until_settled(events: &Receiver<UploadEvent>, total_jobs: usize)
                 progress_line_pending = false;
                 println!("retry    {file_name} (attempt {attempt}, waiting {delay:?})");
             }
+            UploadEvent::Waiting {
+                file_name, reason, ..
+            } => {
+                end_progress_line(progress_line_pending);
+                progress_line_pending = false;
+                println!("waiting  {file_name}: {reason}");
+            }
             UploadEvent::Succeeded { job, file_name, .. } => {
                 end_progress_line(progress_line_pending);
                 progress_line_pending = false;

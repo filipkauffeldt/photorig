@@ -445,6 +445,7 @@ fn culling_keys_work_while_no_dialog_field_has_focus() {
 fn the_dialog_does_not_cover_the_metadata_panel() {
     let folder = three_captions();
     let mut app = open(&folder);
+    app.wait_for_the_current_fields();
     open_find(&mut app);
 
     let [left, _, width, _] = rect_of(&app, "find-sheet");

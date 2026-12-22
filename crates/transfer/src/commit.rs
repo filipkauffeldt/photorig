@@ -11,10 +11,20 @@ pub(crate) struct Unsettled {
 
 struct OldFile {
     path: String,
+    final_path: String,
     new_file_in_place: bool,
 }
 
 impl Unsettled {
+    pub(crate) fn holds_an_old_file(&self) -> bool {
+        self.old_file.is_some()
+    }
+
+    // A rename of other contents, delivered or not, says nothing about what is being sent now.
+    pub(crate) fn forget_unanswered_rename(&mut self) {
+        self.unanswered_rename = None;
+    }
+
     pub(crate) fn explain(self, cause: TransferError) -> TransferError {
         let Some(old_file) = self.old_file else {
             return cause;
@@ -40,8 +50,9 @@ pub(crate) fn settle_earlier_attempt(
     total_bytes: u64,
     unsettled: &mut Unsettled,
 ) -> Result<Option<String>> {
+    // Also finds what an earlier run of the app renamed aside for these contents.
     if if_exists == IfExists::Replace {
-        put_back_or_remove_old_file(transport, wanted, unsettled)?;
+        put_back_or_remove_old_file(transport, &wanted.old_path, &wanted.final_path, unsettled)?;
     }
     let Some(renamed) = &unsettled.unanswered_rename else {
         return Ok(None);
@@ -69,21 +80,35 @@ pub(crate) fn move_part_file_into_place(
     }
 }
 
-fn put_back_or_remove_old_file(
+// Its name carries the contents that replaced it, which the source may not hold any more.
+pub(crate) fn settle_old_file_moved_aside(
     transport: &mut dyn Transport,
-    wanted: &Placement,
     unsettled: &mut Unsettled,
 ) -> Result<()> {
-    if transport.remote_file_size(&wanted.old_path)?.is_some() {
-        let new_file_in_place = transport.remote_file_size(&wanted.final_path)?.is_some();
+    let Some(old_file) = &unsettled.old_file else {
+        return Ok(());
+    };
+    let (old_path, final_path) = (old_file.path.clone(), old_file.final_path.clone());
+    put_back_or_remove_old_file(transport, &old_path, &final_path, unsettled)
+}
+
+fn put_back_or_remove_old_file(
+    transport: &mut dyn Transport,
+    old_path: &str,
+    final_path: &str,
+    unsettled: &mut Unsettled,
+) -> Result<()> {
+    if transport.remote_file_size(old_path)?.is_some() {
+        let new_file_in_place = transport.remote_file_size(final_path)?.is_some();
         unsettled.old_file = Some(OldFile {
-            path: wanted.old_path.clone(),
+            path: old_path.to_owned(),
+            final_path: final_path.to_owned(),
             new_file_in_place,
         });
         transport.defer_cancel()?;
         match new_file_in_place {
-            true => transport.remove_file(&wanted.old_path)?,
-            false => transport.rename_file(&wanted.old_path, &wanted.final_path)?,
+            true => transport.remove_file(old_path)?,
+            false => transport.rename_file(old_path, final_path)?,
         }
     }
     unsettled.old_file = None;
@@ -136,6 +161,7 @@ fn move_existing_file_aside(
 ) -> Result<()> {
     unsettled.old_file = Some(OldFile {
         path: placement.old_path.clone(),
+        final_path: placement.final_path.clone(),
         new_file_in_place: false,
     });
     let moved = transport.rename_file(&placement.final_path, &placement.old_path);

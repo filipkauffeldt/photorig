@@ -289,6 +289,7 @@ impl Harness {
         for _ in 0..2_000 {
             self.settle();
             if done(&self.runtime.state) {
+                self.runtime.frame(1.0 / 60.0);
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));

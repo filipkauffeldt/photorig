@@ -73,6 +73,22 @@ fn mark_a_photo_for_screen_readers(app: &mut Harness, index: usize) {
 }
 
 #[test]
+fn a_photo_whose_upload_waits_is_named_as_waiting_to_upload() {
+    let mut app = synthetic(10);
+    let unmarked_name = accessible_name_of(&app, "c0").expect("a named tile");
+    let path = app.state().photos.records()[0].path.clone();
+    app.runtime
+        .update(|state, _| state.uploads.set_mark(path, UploadMark::Waiting));
+    app.settle();
+    let expected = format!("{unmarked_name}, waiting to upload");
+
+    assert_eq!(
+        accessible_name_of(&app, "c0").as_deref(),
+        Some(expected.as_str())
+    );
+}
+
+#[test]
 fn a_marked_photo_is_named_by_its_file_and_marks_in_the_grid_and_filmstrip() {
     let mut app = synthetic(10);
     mark_a_photo_for_screen_readers(&mut app, 0);

@@ -364,7 +364,7 @@ fn secure_failure(
         true => TransferError::CertificateNotTrusted {
             host: destination.host.clone(),
         },
-        false => map_ftp_error(failure, &destination.host),
+        false => map_failure_before_login(failure, &destination.host),
     }
 }
 
@@ -387,7 +387,7 @@ fn greeted_stream<T: TokioTlsStream + Send>(
                 true => TransferError::PortSpeaksSsh {
                     port: destination.port,
                 },
-                false => map_ftp_error(failure, &destination.host),
+                false => map_failure_before_login(failure, &destination.host),
             });
         }
     };
@@ -582,8 +582,9 @@ impl FtpTransport {
                     host: destination.host.clone(),
                 });
             }
-            Err(failure) => return Err(map_ftp_error(failure, &destination.host)),
+            Err(failure) => return Err(map_failure_before_login(failure, &destination.host)),
         }
+        server_wait.note_login();
         server_wait
             .reply("the transfer type", connection.set_binary_transfer_type())?
             .map_err(|failure| map_ftp_error(failure, &destination.host))?;
@@ -724,10 +725,14 @@ impl FtpTransport {
     }
 
     fn enter_directory(&mut self, path: &str) -> Result<bool> {
-        let entered = self
+        match self
             .server_wait
-            .reply(DIRECTORY, self.connection.cwd(path))?;
-        Ok(entered.is_ok())
+            .reply(DIRECTORY, self.connection.cwd(path))?
+        {
+            Ok(()) => Ok(true),
+            Err(FtpError::UnexpectedResponse(_)) => Ok(false),
+            Err(failure) => Err(map_ftp_error(failure, &self.host)),
+        }
     }
 }
 
@@ -796,6 +801,19 @@ fn write_chunks<T: TokioTlsStream + Send>(
     server_wait
         .confirmation("the upload to be confirmed", upload.finish())?
         .map_err(|failure| map_ftp_error(failure, host))
+}
+
+// RFC 959, 4.2: 421 closes the control connection. Before the login it is how a full server turns a
+// client away, and a later try may get in.
+fn map_failure_before_login(failure: FtpError, host: &str) -> TransferError {
+    match failure {
+        FtpError::UnexpectedResponse(response) if response.status == Status::NotAvailable => {
+            TransferError::ServerNotAvailable {
+                message: response.as_string().unwrap_or_default(),
+            }
+        }
+        other => map_ftp_error(other, host),
+    }
 }
 
 fn map_ftp_error(failure: FtpError, host: &str) -> TransferError {

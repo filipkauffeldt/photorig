@@ -7,6 +7,7 @@ use photorig_transfer::{
 use rune::Key;
 
 use super::problem_details::shown_details;
+use super::upload_spinner::is_still_to_be_sent;
 use super::*;
 use crate::send::{SendOptions, Transmit};
 use crate::state::{Overlay, QueuedUpload, UploadJobView, UploadMark, UploadPhase};
@@ -1092,10 +1093,9 @@ fn queued_photos_carry_a_sending_mark_until_the_upload_is_canceled() {
 
     app.command_key('u');
 
-    assert_eq!(
-        app.state().uploads.mark_of(&first_photo),
-        Some(UploadMark::Sending)
-    );
+    assert!(is_still_to_be_sent(
+        app.state().uploads.mark_of(&first_photo)
+    ));
     let job = app.state().uploads.jobs()[0].job;
     app.runtime.update(|state, _| state.cancel_upload_job(job));
     app.wait_until("the mark is cleared", |state| {
@@ -1127,10 +1127,9 @@ fn an_upload_mark_stays_with_its_photo_when_another_folder_opens() {
     let other_photo = app.state().photos.records()[0].path.clone();
     assert_ne!(other_photo, sent_photo);
     assert_eq!(app.state().uploads.mark_of(&other_photo), None);
-    assert_eq!(
-        app.state().uploads.mark_of(&sent_photo),
-        Some(UploadMark::Sending)
-    );
+    assert!(is_still_to_be_sent(
+        app.state().uploads.mark_of(&sent_photo)
+    ));
 }
 
 #[test]
@@ -1607,10 +1606,9 @@ fn canceling_a_job_before_its_photo_is_planned_removes_it_and_clears_the_mark() 
 
     assert_eq!(job_names(&mut app), ["b.jpg"]);
     assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
-    assert_eq!(
-        app.state().uploads.mark_of(&photo_path(&app, 1)),
-        Some(UploadMark::Sending)
-    );
+    assert!(is_still_to_be_sent(
+        app.state().uploads.mark_of(&photo_path(&app, 1))
+    ));
     assert_eq!(app.state().uploads.staged_file_count(), 1);
 }
 
@@ -1770,6 +1768,96 @@ fn a_batch_is_prepared_and_sent_even_when_one_photo_cannot_be_prepared() {
         ]
     );
     assert_eq!(app.state().uploads.staged_file_count(), 0);
+}
+
+#[test]
+fn canceling_a_retry_that_is_still_preparing_stops_the_waiting_upload_too() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
+    ]);
+    let mut app = open(&folder);
+    let logs = tempfile::tempdir().unwrap();
+    let options = SendOptions {
+        upload_log_folder: Some(logs.path().to_owned()),
+        ..SendOptions::default()
+    };
+    let nobody_listens = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    app.runtime.update(|state, _| {
+        state.select_several(vec![0, 1, 2]);
+        state.send_selection(
+            password_destination(nobody_listens),
+            "agency",
+            options,
+            false,
+        );
+    });
+    // Two send at once, so the third queues behind them.
+    let waiting_jobs = |state: &State| {
+        (state.uploads.jobs().iter())
+            .filter(|job| job.phase == UploadPhase::Waiting)
+            .map(|job| job.job)
+            .collect::<Vec<_>>()
+    };
+    app.wait_until("two wait", |state| waiting_jobs(state).len() == 2);
+    let canceled = waiting_jobs(app.state())[0];
+
+    app.runtime.update(|state, _| {
+        state.uploads.hold_back_preparation();
+        state.retry_upload_job(canceled);
+        state.cancel_upload_job(canceled);
+    });
+
+    app.wait_until("its place to go to the third", |state| {
+        waiting_jobs(state).len() == 2
+    });
+    let view = app.state().uploads.view_of(canceled).unwrap();
+    assert_eq!(view.phase, UploadPhase::Canceled);
+    let log = std::fs::read_to_string(logs.path().join("upload-log.txt")).unwrap();
+    assert_eq!(log.matches("canceled").count(), 1, "{log}");
+}
+
+#[test]
+fn a_retry_sends_a_prepared_copy_with_what_the_photo_says_now() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        ..SendOptions::default()
+    };
+    app.runtime.update(|state, _| {
+        state.send_selection(password_destination(address), "agency", options, false);
+    });
+    let is_waiting =
+        |state: &State| (state.uploads.jobs().iter()).any(|job| job.phase == UploadPhase::Waiting);
+    app.wait_until("the wait", is_waiting);
+    app.press(Key::Text("3".into()));
+
+    let job = app.state().uploads.jobs()[0].job;
+    app.runtime.update(|state, _| state.retry_upload_job(job));
+    app.wait_until("the wait with the new copy", is_waiting);
+    let server_root = tempfile::tempdir().unwrap();
+    let _server = super::ftp_server::ScriptedFtpServer::spawn_on(
+        address,
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+    app.wait_until("the send", |state| {
+        state.uploads.view_of(job).map(|view| view.phase) == Some(UploadPhase::Succeeded)
+    });
+
+    let received = server_root.path().join("incoming/a.jpg");
+    let sent = photorig_meta::read_photo_metadata(&received).unwrap();
+    assert_eq!(sent.rating, Rating::new(3).unwrap());
 }
 
 #[test]
