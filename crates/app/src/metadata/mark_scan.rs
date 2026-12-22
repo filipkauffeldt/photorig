@@ -12,6 +12,7 @@ use super::edited_photos::Marks;
 use super::field::search_text_of;
 use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 use super::store::SaveFence;
+use super::unsaved::UnsavedChanges;
 
 const PHOTOS_PER_BATCH: usize = 128;
 const MOST_TIME_PER_BATCH: Duration = Duration::from_millis(50);
@@ -57,8 +58,10 @@ impl MarkScan {
     pub(crate) fn of(
         photos: Vec<(ImageId, PathBuf)>,
         saves_flushed: SaveFence,
+        unsaved: UnsavedChanges,
     ) -> std::io::Result<Self> {
-        Self::scanning_with(photos, scan_sidecar, MOST_TIME_PER_BATCH, saves_flushed)
+        let scan = move |photo, path: &Path| scan_sidecar(photo, path, &unsaved);
+        Self::scanning_with(photos, scan, MOST_TIME_PER_BATCH, saves_flushed)
     }
 
     fn scanning_with(
@@ -145,8 +148,14 @@ fn deliver_and_wake(
     true
 }
 
-pub(crate) fn scan_sidecar(photo: ImageId, path: &Path) -> Option<ScannedPhoto> {
-    let metadata = read_photo_metadata_showing_the_in_camera_rating(path).ok()?;
+pub(crate) fn scan_sidecar(
+    photo: ImageId,
+    path: &Path,
+    unsaved: &UnsavedChanges,
+) -> Option<ScannedPhoto> {
+    let metadata = unsaved
+        .applied_to(path, read_photo_metadata_showing_the_in_camera_rating)
+        .ok()?;
     let marks = Marks {
         rating: metadata.rating,
         label: metadata.label,
@@ -177,6 +186,10 @@ mod tests {
 
     const PHOTO_COUNT: usize = 300;
     const NEVER: Duration = Duration::from_secs(3600);
+
+    fn unchanged_scan(photo: ImageId, path: &Path) -> Option<ScannedPhoto> {
+        scan_sidecar(photo, path, &UnsavedChanges::default())
+    }
 
     fn folder_of_rated_jpegs(count: usize) -> (tempfile::TempDir, Vec<(ImageId, PathBuf)>) {
         let folder = tempfile::tempdir().unwrap();
@@ -260,7 +273,7 @@ mod tests {
         let (sender, found) = mpsc::channel();
         let (wakes, signals) = signals_counting_wakes();
 
-        send_scanned_photos_in_batches(photos, &scan_sidecar, &sender, &signals, NEVER);
+        send_scanned_photos_in_batches(photos, &unchanged_scan, &sender, &signals, NEVER);
 
         let delivered: Vec<ScannedPhoto> = found.try_iter().flatten().collect();
         assert_eq!(delivered.len(), PHOTO_COUNT);
@@ -281,7 +294,7 @@ mod tests {
         let (sender, found) = mpsc::channel();
         let (wakes, signals) = signals_counting_wakes();
 
-        send_scanned_photos_in_batches(photos, &scan_sidecar, &sender, &signals, Duration::ZERO);
+        send_scanned_photos_in_batches(photos, &unchanged_scan, &sender, &signals, Duration::ZERO);
 
         assert_eq!(found.try_iter().flatten().count(), 5);
         assert_eq!(wakes.load(Ordering::Relaxed), 5);
@@ -292,7 +305,7 @@ mod tests {
         let (_folder, photos) = folder_of_rated_jpegs(PHOTO_COUNT);
         let expected: Vec<ImageId> = photos.iter().map(|(photo, _)| *photo).collect();
         let scan =
-            MarkScan::scanning_with(photos, scan_sidecar, NEVER, SaveFence::already_passed())
+            MarkScan::scanning_with(photos, unchanged_scan, NEVER, SaveFence::already_passed())
                 .unwrap();
         let give_up = Instant::now() + Duration::from_secs(30);
         while !scan.has_found_everything() && Instant::now() < give_up {

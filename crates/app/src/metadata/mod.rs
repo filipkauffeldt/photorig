@@ -22,6 +22,7 @@ mod pair_tests;
 mod save_tests;
 mod store;
 mod summary;
+mod unsaved;
 
 pub(crate) use background_open::{OpenWanted, OpeningSeveral};
 #[cfg(test)]
@@ -53,3 +54,4 @@ pub(crate) use store::MetadataStore;
 pub(crate) use store::SidecarStore;
 pub(crate) use store::{MemoryStore, SaveFence, SaveWave};
 pub(crate) use summary::{Shared, shared, shared_keywords};
+pub(crate) use unsaved::UnsavedChanges;

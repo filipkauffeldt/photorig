@@ -11,7 +11,7 @@ use super::{Photos, State};
 use crate::error::AppError;
 use crate::inbox::Inbox;
 use crate::library::Item;
-use crate::metadata::{Marks, SaveFence};
+use crate::metadata::{Marks, SaveFence, UnsavedChanges};
 
 struct PhotoToCheck {
     index: usize,
@@ -57,7 +57,12 @@ impl AwayCheck {
         self.latest.load(Ordering::Relaxed) == check
     }
 
-    fn start(&self, photos: PhotosToCheck, saves_flushed: SaveFence) -> std::io::Result<()> {
+    fn start(
+        &self,
+        photos: PhotosToCheck,
+        saves_flushed: SaveFence,
+        unsaved: UnsavedChanges,
+    ) -> std::io::Result<()> {
         let check = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
         let latest = self.latest.clone();
         let post = self.inbox.post();
@@ -66,7 +71,7 @@ impl AwayCheck {
             .spawn(move || {
                 saves_flushed.wait();
                 let is_superseded = || latest.load(Ordering::Relaxed) != check;
-                if let Some(found) = find_changes(photos, check, is_superseded) {
+                if let Some(found) = find_changes(photos, &unsaved, check, is_superseded) {
                     post.send(found);
                 }
             })?;
@@ -91,7 +96,8 @@ impl State {
             read_at: known.read_at,
             checked_since,
         };
-        if let Err(source) = self.away_check.start(photos, saves_flushed) {
+        let unsaved = self.metadata.unsaved();
+        if let Err(source) = self.away_check.start(photos, saves_flushed, unsaved) {
             self.notices.report_problem(
                 "Cannot check folder for changes",
                 &AppError::SpawnWorkerThread { source },
@@ -133,6 +139,7 @@ impl State {
 
 fn find_changes(
     photos: PhotosToCheck,
+    unsaved: &UnsavedChanges,
     check: u64,
     is_superseded: impl Fn() -> bool,
 ) -> Option<ChangesFound> {
@@ -144,7 +151,12 @@ fn find_changes(
         let Some(item) = photos.items.get(photo.index) else {
             continue;
         };
-        let rescanned = inspect(item.clone(), Some(photo.known_size), photos.read_at);
+        let rescanned = inspect(
+            item.clone(),
+            Some(photo.known_size),
+            photos.read_at,
+            unsaved,
+        );
         if rescanned.was_read_again() {
             changed.push(ChangedPhoto {
                 index: photo.index,
@@ -186,7 +198,12 @@ mod tests {
             changed: vec![ChangedPhoto {
                 index: 0,
                 marks_shown_when_checked: marks_shown,
-                rescanned: inspect(Item::Synthetic(0), None, SystemTime::UNIX_EPOCH),
+                rescanned: inspect(
+                    Item::Synthetic(0),
+                    None,
+                    SystemTime::UNIX_EPOCH,
+                    &UnsavedChanges::default(),
+                ),
             }],
         }
     }

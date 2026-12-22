@@ -9,7 +9,7 @@ use crate::error::AppError;
 use crate::facts::{CaptureFacts, read_capture_facts};
 use crate::inbox::{Inbox, Post};
 use crate::library::{self, Item};
-use crate::metadata::{Marks, ScannedPhoto, scan_sidecar};
+use crate::metadata::{Marks, ScannedPhoto, UnsavedChanges, scan_sidecar};
 use crate::theme::size;
 
 const COARSEST_FILE_TIME: Duration = Duration::from_secs(2);
@@ -133,13 +133,14 @@ impl State {
         let saves_flushed = self.metadata.fence_saves();
         let known_sizes = self.photos.sizes_of_listed_photos_by_path();
         let read_at = self.folder.read_at;
+        let unsaved = self.metadata.unsaved();
         let (token, post) = self.refresh.begin();
         self.remember_what_is_shown_as_the_refresh_starts();
         let spawned = std::thread::Builder::new()
             .name("folder-refresh".into())
             .spawn(move || {
                 saves_flushed.wait();
-                let result = rescan_folders(&folders, &known_sizes, read_at);
+                let result = rescan_folders(&folders, &known_sizes, read_at, &unsaved);
                 post.send(RefreshMessage { token, result });
             });
         if let Err(source) = spawned {
@@ -295,22 +296,28 @@ fn rescan_folders(
     folders: &[PathBuf],
     known_sizes: &HashMap<PathBuf, u64>,
     read_at: SystemTime,
+    unsaved: &UnsavedChanges,
 ) -> Result<Rescan, AppError> {
     let listed_at = SystemTime::now();
     let photos = library::items_in_folders(folders)?
         .into_iter()
         .map(|item| {
             let known_size = known_sizes.get(&item.path()).copied();
-            inspect(item, known_size, read_at)
+            inspect(item, known_size, read_at, unsaved)
         })
         .collect();
     Ok(Rescan { listed_at, photos })
 }
 
-pub(super) fn inspect(item: Item, known_size: Option<u64>, read_at: SystemTime) -> RescannedPhoto {
+pub(super) fn inspect(
+    item: Item,
+    known_size: Option<u64>,
+    read_at: SystemTime,
+    unsaved: &UnsavedChanges,
+) -> RescannedPhoto {
     let path = item.path();
     let stamp = stamp_of(&item);
-    let reread = needs_rereading(known_size, &stamp, read_at).then(|| read_again(&path));
+    let reread = needs_rereading(known_size, &stamp, read_at).then(|| read_again(&path, unsaved));
     RescannedPhoto {
         item,
         size: stamp.size,
@@ -349,10 +356,10 @@ fn was_modified_since(modification: Option<SystemTime>, read_at: SystemTime) -> 
     modification.is_some_and(|modified| modified + COARSEST_FILE_TIME >= read_at)
 }
 
-fn read_again(path: &Path) -> Reread {
+fn read_again(path: &Path, unsaved: &UnsavedChanges) -> Reread {
     Reread {
         facts: read_capture_facts(path),
-        scanned: scan_sidecar(photorig_core::ImageId(0), path),
+        scanned: scan_sidecar(photorig_core::ImageId(0), path, unsaved),
     }
 }
 
@@ -462,7 +469,15 @@ mod tests {
         Rescan {
             listed_at: SystemTime::UNIX_EPOCH,
             photos: (0..photo_count)
-                .map(|number| inspect(Item::Synthetic(number), None, SystemTime::UNIX_EPOCH))
+                .map(|number| {
+                    let unsaved = UnsavedChanges::default();
+                    inspect(
+                        Item::Synthetic(number),
+                        None,
+                        SystemTime::UNIX_EPOCH,
+                        &unsaved,
+                    )
+                })
                 .collect(),
         }
     }

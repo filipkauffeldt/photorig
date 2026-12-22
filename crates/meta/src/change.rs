@@ -118,6 +118,15 @@ impl MetadataChange {
             .any(|part| matches!(part, MetadataPart::Field(_)))
     }
 
+    /// This edit with `later` made on top of it.
+    pub fn followed_by(mut self, later: &Self) -> Self {
+        for part in later.parts() {
+            part.copy(&later.values, &mut self.values);
+            self.parts.insert(part);
+        }
+        self
+    }
+
     pub fn without(mut self, part: MetadataPart) -> Self {
         self.parts.remove(&part);
         self

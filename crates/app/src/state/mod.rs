@@ -85,6 +85,7 @@ mod template_editor;
 mod template_picker;
 mod toast;
 mod undo;
+mod unsaved_metadata;
 mod update_status;
 mod updates;
 mod upload_commands;

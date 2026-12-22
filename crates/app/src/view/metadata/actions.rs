@@ -9,6 +9,8 @@ use crate::state::{MetadataTools, State};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
 
+pub(in crate::view) const ACTION_ROWS: &str = "metadata-actions";
+
 fn template_header(template: Option<&Path>) -> El {
     let name = match template {
         Some(path) => (template_name(path), colors().muted),
@@ -78,7 +80,7 @@ pub(super) fn action_bar(metadata_tools: &MetadataTools, template: Option<&Path>
                 .key("previous-metadata"),
         );
     col()
-        .key("metadata-actions")
+        .key(ACTION_ROWS)
         .w_full()
         .px(space::XL)
         .py(space::L)
