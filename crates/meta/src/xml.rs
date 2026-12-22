@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use quick_xml::escape::partial_escape;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
@@ -332,7 +333,7 @@ fn write_element(writer: &mut Writer<Vec<u8>>, element: &XmlElement) {
         match item {
             XmlContent::Text(text) => {
                 let _ = writer.write_event(Event::Text(
-                    quick_xml::events::BytesText::from_escaped(escape_text(text)),
+                    quick_xml::events::BytesText::from_escaped(partial_escape(text)),
                 ));
             }
             XmlContent::Element(child) => write_element(writer, child),
@@ -341,19 +342,6 @@ fn write_element(writer: &mut Writer<Vec<u8>>, element: &XmlElement) {
     let _ = writer.write_event(Event::End(quick_xml::events::BytesEnd::new(
         element.name.clone(),
     )));
-}
-
-pub fn escape_text(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            _ => escaped.push(character),
-        }
-    }
-    escaped
 }
 
 pub fn without_invalid_xml_characters(value: &str) -> String {
@@ -423,11 +411,11 @@ mod tests {
     fn escapes_markup_characters_in_text_and_attributes() {
         let element = XmlElement::qualified("urn:a", "b", "a")
             .with_attribute("x", "a\"b<c>&d")
-            .with_text("1 < 2 && 3 > 2");
+            .with_text("1 < 2 && 3 > 2 \"q\" 'a'\r\n\t");
         let serialized = serialize_document(&element);
         assert_eq!(
             serialized,
-            "<a:b x=\"a&quot;b&lt;c&gt;&amp;d\">1 &lt; 2 &amp;&amp; 3 &gt; 2</a:b>"
+            "<a:b x=\"a&quot;b&lt;c&gt;&amp;d\">1 &lt; 2 &amp;&amp; 3 &gt; 2 \"q\" 'a'\r\n\t</a:b>"
         );
     }
 
