@@ -61,7 +61,6 @@ fn sniff_format(reader: &mut (impl BufRead + Seek)) -> Result<Format> {
     Ok(format)
 }
 
-/// A decoded file, already brought down to about the wanted size.
 struct Reduced {
     width: usize,
     height: usize,
@@ -93,7 +92,7 @@ enum Alpha {
     Premultiplied,
 }
 
-/// How the samples of one decoded pixel are laid out: the colour channels, then any alpha.
+// The samples of one decoded pixel: its colour channels, then any alpha.
 #[derive(Debug, Clone, Copy)]
 struct PixelLayout {
     color: Color,
@@ -101,8 +100,7 @@ struct PixelLayout {
     samples_per_pixel: usize,
 }
 
-/// Replaces `flattened` with the colour channels of `row`, transparency laid on white, the
-/// background Photoshop itself stores in the merged picture of a transparent file.
+// White, as Photoshop itself stores the merged picture of a transparent file.
 fn flatten_on_white(row: &[u8], layout: PixelLayout, flattened: &mut Vec<u8>) {
     let channels = layout.color.channels();
     debug_assert!(

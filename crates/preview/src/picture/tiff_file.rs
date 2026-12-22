@@ -148,7 +148,6 @@ enum Compression {
 struct Layout {
     color: Color,
     alpha: Alpha,
-    /// Samples per pixel of the whole picture, whether or not they are shown.
     stored_samples: usize,
     separate_planes: bool,
     bytes_per_sample: usize,
@@ -261,7 +260,7 @@ fn read_compression(directory: &mut Directory<impl Read + Seek>) -> Result<Compr
     Ok(compression)
 }
 
-/// Where the strips or tiles are, a band being those that share their rows.
+// A band is the strips or tiles that share their rows.
 struct Pieces {
     offsets: Vec<u32>,
     byte_counts: Vec<u32>,
@@ -449,7 +448,6 @@ fn open_piece<'a, R: Read + Seek>(
     })
 }
 
-/// The rows of one strip or tile, as 8-bit samples.
 struct PieceRows<R> {
     stream: Unpacking<R>,
     stored: Vec<u8>,

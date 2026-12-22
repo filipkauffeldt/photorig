@@ -6,8 +6,7 @@ const MAX_SOURCE_EDGE: usize = 300_000;
 // Bounds the time a small file claiming an enormous picture can take.
 const MAX_SOURCE_PIXELS: u64 = 2_000_000_000;
 
-/// How a picture is brought down while it is read: each square of `factor` by `factor` source
-/// pixels becomes their average.
+// Each square of `factor` by `factor` source pixels becomes their average.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Reduction {
     pub(super) source_width: usize,
@@ -16,8 +15,7 @@ pub(super) struct Reduction {
 }
 
 impl Reduction {
-    /// The largest reduction that still leaves at least `long_edge`, and more where the result
-    /// would be bigger than a full decode may be.
+    // Leaves at least `long_edge`, except where that would be bigger than a full decode may be.
     pub(super) fn to_fit(width: usize, height: usize, long_edge: Option<u32>) -> Result<Self> {
         let pixels = width as u64 * height as u64;
         if width.max(height) > MAX_SOURCE_EDGE || pixels > MAX_SOURCE_PIXELS {
@@ -47,7 +45,6 @@ impl Reduction {
     }
 }
 
-/// Takes the rows of a picture from top to bottom and keeps only the reduced picture.
 pub(super) struct Reducer {
     reduction: Reduction,
     channels: usize,

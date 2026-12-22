@@ -2,7 +2,6 @@ use std::io::Write;
 
 use super::pattern;
 
-/// The value of the sample at `(x, y, channel)`, as an 8-bit one.
 type Value = Box<dyn Fn(u32, u32, u32) -> u8>;
 
 fn zlib(data: &[u8]) -> Vec<u8> {
@@ -23,7 +22,7 @@ pub(super) enum Compression {
     Lzw,
     Deflate,
     PackBits,
-    /// Says JPEG and stores the samples as they are.
+    // Says JPEG and stores the samples as they are.
     Jpeg,
 }
 
@@ -43,7 +42,6 @@ pub(super) struct TiffFile {
     pub(super) predictor: bool,
     pub(super) icc_profile: Option<Vec<u8>>,
     pub(super) orientation: Option<u16>,
-    /// Entries written with another single value, or left out, to damage the file.
     pub(super) overridden: Vec<(u16, Option<u32>)>,
     pub(super) value: Value,
 }
@@ -295,7 +293,7 @@ pub(super) struct PngFile {
     pub(super) height: u32,
     pub(super) claimed_size: Option<(u32, u32)>,
     pub(super) bits: u8,
-    /// As in IHDR: 0 grey, 2 RGB, 3 palette, 6 RGBA.
+    // As in IHDR: 0 grey, 2 RGB, 3 palette, 6 RGBA.
     pub(super) color_type: u8,
     pub(super) interlaced: bool,
     pub(super) chunks_before_pixels: Vec<([u8; 4], Vec<u8>)>,
@@ -422,7 +420,6 @@ pub(super) struct PsdFile {
     pub(super) mode: u16,
     pub(super) channels: u16,
     pub(super) packed: bool,
-    /// Overrides the compression method written.
     pub(super) compression: Option<u16>,
     pub(super) resources: Vec<(u16, Vec<u8>)>,
     pub(super) value: Value,

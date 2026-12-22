@@ -1,5 +1,5 @@
-//! Reads the merged picture of a PSD or PSB file, as laid out in the Adobe Photoshop File Formats
-//! Specification (https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/).
+// Reads the merged picture of a PSD or PSB file, as laid out in the Adobe Photoshop File Formats
+// Specification (https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/).
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -198,8 +198,6 @@ fn reduce_merged_picture(
     Ok(interleave(planes))
 }
 
-/// The byte length of each packed row of the colour channels; those of further channels are
-/// skipped.
 fn read_packed_row_lengths(reader: &mut (impl Read + Seek), header: &Header) -> Result<Vec<u32>> {
     let length_bytes: u64 = if header.large { 4 } else { 2 };
     let wanted = header.height * header.color.channels();
