@@ -137,6 +137,13 @@ impl Photos {
         self.crops.insert(photo, crop);
     }
 
+    pub(in crate::state) fn adopt_crop(&mut self, photo: ImageId, crop: Option<Crop>) {
+        match crop {
+            Some(crop) => self.crops.insert(photo, crop),
+            None => self.crops.remove(&photo),
+        };
+    }
+
     pub(in crate::state) fn show_reread(
         &mut self,
         index: usize,

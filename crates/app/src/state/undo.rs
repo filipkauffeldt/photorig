@@ -80,7 +80,7 @@ impl State {
 
     fn show_photos_changed_by(&mut self, step: &Step, transaction: &mut Tx) {
         let touched = self.photos.indices_of(step.photos());
-        self.adopt_orientations_of(&touched);
+        self.adopt_orientations_and_crops_of(&touched);
         if step.changes_marks() || self.browsing.filter().details.no_caption {
             self.reorder(transaction);
         }
@@ -98,12 +98,15 @@ impl State {
         }
     }
 
-    fn adopt_orientations_of(&mut self, indices: &[usize]) {
+    fn adopt_orientations_and_crops_of(&mut self, indices: &[usize]) {
         for &index in indices {
-            let Some(marks) = self.metadata.marks(self.photos.records()[index].id) else {
-                continue;
-            };
-            self.photos.adopt_orientation(index, marks.orientation);
+            let photo = self.photos.records()[index].id;
+            if let Some(marks) = self.metadata.marks(photo) {
+                self.photos.adopt_orientation(index, marks.orientation);
+            }
+            if let Some(crop) = self.metadata.crop(photo) {
+                self.photos.adopt_crop(photo, crop);
+            }
         }
     }
 

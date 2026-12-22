@@ -14,6 +14,7 @@ mod code_viewer;
 mod compare;
 mod connection_trust;
 mod context_menu;
+mod cropping;
 mod default_upload;
 mod detail_filters;
 mod diagnostics;

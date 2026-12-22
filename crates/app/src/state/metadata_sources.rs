@@ -156,11 +156,11 @@ impl State {
     }
 
     pub(super) fn show_scanned_photo(&mut self, found: ScannedPhoto) {
-        if let Some(crop) = found.crop {
-            self.photos.show_crop_read_from_disk(found.photo, crop);
-        }
         if self.metadata.is_open(found.photo) {
             return;
+        }
+        if let Some(crop) = found.crop {
+            self.photos.show_crop_read_from_disk(found.photo, crop);
         }
         self.photos
             .show_marks_read_from_disk(found.photo, found.marks);
@@ -242,6 +242,9 @@ impl State {
     fn show_opened_photo(&mut self, photo: ImageId) {
         if let Some(marks) = self.metadata.marks(photo) {
             self.photos.show_marks_read_from_disk(photo, marks);
+        }
+        if let Some(Some(crop)) = self.metadata.crop(photo) {
+            self.photos.show_crop_read_from_disk(photo, crop);
         }
         self.show_in_inspector_once_opened(photo);
     }
