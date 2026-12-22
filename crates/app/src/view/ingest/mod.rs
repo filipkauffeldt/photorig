@@ -89,16 +89,8 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
         .pr(size::CHECKBOX_TRAILING_GAP)
         .key(format!("card-check{position}"));
     let amount = match is_copying {
-        true => Some(text("copying").font(type_::MONO).color(colors().dim)),
-        false => known
-            .selection(&state.settings.ingest.ingest_filters())
-            .map(|selection| {
-                files_and_size(
-                    &format!("card{position}"),
-                    file_count_text(selection.count),
-                    selection.bytes,
-                )
-            }),
+        true => Some(status_text("copying")),
+        false => card_amount(state, position, known),
     };
     let remove = match (known.origin, is_copying) {
         (CardOrigin::AddedFolder, false) => Some(
@@ -139,6 +131,23 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
         )
         .child(row().w(size::CARD_AMOUNT).justify_end().children(amount))
         .child(eject_slot(position, known, state))
+}
+
+fn card_amount(state: &State, position: usize, known: &AvailableCard) -> Option<El> {
+    let filters = state.settings.ingest.ingest_filters();
+    match known.selection(&filters) {
+        Some(selection) => Some(files_and_size(
+            &format!("card{position}"),
+            file_count_text(selection.count),
+            selection.bytes,
+        )),
+        // Ratings are read photo by photo, so the wait shows.
+        None => filters.rated_only.then(|| status_text("reading")),
+    }
+}
+
+fn status_text(status: &'static str) -> El {
+    text(status).font(type_::MONO).color(colors().dim)
 }
 
 fn eject_slot(position: usize, known: &AvailableCard, state: &State) -> El {

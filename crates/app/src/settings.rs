@@ -862,6 +862,7 @@ pub(crate) struct IngestDefaults {
     pub(crate) rename: bool,
     pub(crate) file_types: IngestFileTypes,
     pub(crate) locks: IngestLocks,
+    pub(crate) rated_only: bool,
     pub(crate) skip_ingested: bool,
     pub(crate) copy_missing: bool,
     pub(crate) verify: bool,
@@ -885,6 +886,7 @@ impl Default for IngestDefaults {
             rename: false,
             file_types: IngestFileTypes::default(),
             locks: IngestLocks::default(),
+            rated_only: false,
             skip_ingested: true,
             copy_missing: true,
             verify: true,
@@ -908,6 +910,7 @@ impl IngestDefaults {
                 IngestLocks::Locked => photorig_ingest::LockFilter::LockedOnly,
                 IngestLocks::Unlocked => photorig_ingest::LockFilter::UnlockedOnly,
             },
+            rated_only: self.rated_only,
             skip_ingested: self.skip_ingested,
             copy_missing: self.copy_missing,
         }
@@ -1222,6 +1225,7 @@ mod tests {
         settings.ingest.rename = true;
         settings.ingest.file_types = IngestFileTypes::Raw;
         settings.ingest.locks = IngestLocks::Unlocked;
+        settings.ingest.rated_only = true;
         settings.ingest.skip_ingested = false;
         settings.ingest.copy_missing = false;
 

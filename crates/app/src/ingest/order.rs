@@ -168,6 +168,7 @@ mod tests {
             IngestFilters {
                 file_types: photorig_ingest::FileTypes::Raw,
                 lock: photorig_ingest::LockFilter::All,
+                rated_only: false,
                 skip_ingested: false,
                 copy_missing: true,
             }

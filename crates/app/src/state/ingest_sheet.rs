@@ -84,6 +84,14 @@ impl State {
         self.save_ingest_settings();
     }
 
+    pub(crate) fn toggle_ingest_rated_only(&mut self) {
+        self.settings.ingest.rated_only = !self.settings.ingest.rated_only;
+        self.save_ingest_settings();
+        if self.settings.ingest.rated_only {
+            self.survey_cards_on_the_sheet();
+        }
+    }
+
     pub(crate) fn toggle_ingest_skip(&mut self) {
         self.settings.ingest.skip_ingested = !self.settings.ingest.skip_ingested;
         self.save_ingest_settings();
@@ -219,18 +227,21 @@ impl State {
 
     fn survey_card_in_background(&mut self, card: &Card) {
         let history = self.ingest.history_of(&self.settings.ingest);
+        let filters = self.settings.ingest.ingest_filters();
         let post = self.ingest.inbox.post();
         let card = card.clone();
         let surveying = std::thread::Builder::new()
             .name("card-survey".into())
-            .spawn(move || match survey_card(&card, history.as_ref()) {
-                Ok(survey) => post.send(IngestMessage::CardSurveyed {
-                    card: card.id(),
-                    history,
-                    survey,
-                }),
-                Err(error) => eprintln!("card survey: {}", error),
-            });
+            .spawn(
+                move || match survey_card(&card, history.as_ref(), &filters) {
+                    Ok(survey) => post.send(IngestMessage::CardSurveyed {
+                        card: card.id(),
+                        history,
+                        survey,
+                    }),
+                    Err(error) => eprintln!("card survey: {}", error),
+                },
+            );
         if let Err(error) = surveying {
             eprintln!("card survey: {error}");
         }
@@ -242,7 +253,10 @@ impl State {
         surveyed_against: Option<IngestHistory>,
         survey: CardSurvey,
     ) {
-        if self.ingest.history_of(&self.settings.ingest) == surveyed_against {
+        let filters = self.settings.ingest.ingest_filters();
+        if self.ingest.history_of(&self.settings.ingest) == surveyed_against
+            && survey.covers(&filters)
+        {
             self.ingest.available.record_survey(card, survey);
         }
     }

@@ -688,9 +688,10 @@ fn show_ingest_sheet_keeping_the_sample_figures(state: &mut State) {
 }
 
 fn record_sample_surveys(state: &mut State, mounted: &Card, added: CardId) {
-    let first_file = survey_card(mounted, None)
+    let filters = state.settings.ingest.ingest_filters();
+    let first_file = survey_card(mounted, None, &filters)
         .unwrap()
-        .first_file(&state.settings.ingest.ingest_filters())
+        .first_file(&filters)
         .cloned();
     let mut mounted_shots = sample_shots(ShotKind::Raw, 412, tenths_of_gigabytes(106));
     mounted_shots[0].first_file = first_file;
@@ -709,6 +710,7 @@ fn sample_shots(kind: ShotKind, count: u32, total_bytes: u64) -> Vec<SurveyedSho
     let shot = SurveyedShot {
         kind,
         locked: false,
+        passes_rated_only: None,
         files: vec![SurveyedFile {
             bytes: total_bytes / u64::from(count),
             standing: Standing::New,
