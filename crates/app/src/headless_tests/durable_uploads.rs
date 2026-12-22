@@ -201,6 +201,7 @@ fn a_failed_job_survives_with_its_reason_and_can_be_retried() {
 
     let mut reopened = restart_after(app, || {});
 
+    assert!(reopened.state().notices.toast().is_none());
     let failed = job_named(&reopened, "a.jpg");
     assert_eq!(failed.phase, UploadPhase::Failed);
     assert!(

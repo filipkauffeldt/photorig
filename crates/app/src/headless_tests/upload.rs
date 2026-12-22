@@ -443,6 +443,122 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
 }
 
 #[test]
+fn an_upload_that_fails_for_good_is_announced_and_a_retry_is_not() {
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state
+            .uploads
+            .replace_jobs(vec![upload_job_view(7, "a.jpg")])
+    });
+    app.settle();
+
+    deliver_upload_event(
+        &mut app,
+        photorig_transfer::UploadEvent::Retrying {
+            job: photorig_transfer::JobId(7),
+            file_name: "a.jpg".into(),
+            attempt: 2,
+            delay: std::time::Duration::from_secs(1),
+        },
+    );
+    assert!(!app.shows("toast"));
+
+    deliver_upload_event(
+        &mut app,
+        photorig_transfer::UploadEvent::Failed {
+            job: photorig_transfer::JobId(7),
+            file_name: "a.jpg".into(),
+            reason: "connection refused".into(),
+            trust_problem: None,
+        },
+    );
+
+    assert!(app.shows_text("Upload failed"));
+    app.click("toast-details");
+    assert_eq!(
+        shown_details(&app).as_deref(),
+        Some("a.jpg: connection refused")
+    );
+}
+
+#[test]
+fn failed_uploads_count_up_until_a_file_is_sent() {
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state.uploads.replace_jobs(
+            (0..14)
+                .map(|number| upload_job_view(number, &format!("photo{number}.jpg")))
+                .collect(),
+        );
+    });
+
+    for number in 0..12 {
+        deliver_upload_event(
+            &mut app,
+            photorig_transfer::UploadEvent::Failed {
+                job: photorig_transfer::JobId(number),
+                file_name: format!("photo{number}.jpg"),
+                reason: "connection refused".into(),
+                trust_problem: None,
+            },
+        );
+        let toast = app.state().notices.toast().expect("a failure notice");
+        if number == 0 {
+            assert_eq!(toast.message, "Upload failed");
+            assert_eq!(
+                toast.detail.as_deref(),
+                Some("photo0.jpg: connection refused")
+            );
+        } else if number == 1 {
+            assert_eq!(toast.message, "2 uploads failed");
+            assert_eq!(
+                toast.detail.as_deref(),
+                Some("photo0.jpg: connection refused\nphoto1.jpg: connection refused")
+            );
+        } else if number == 11 {
+            assert_eq!(toast.message, "12 uploads failed");
+            let detail = toast.detail.as_deref().expect("all reasons");
+            for earlier in 0..12 {
+                assert!(
+                    detail.contains(&format!("photo{earlier}.jpg: connection refused")),
+                    "{detail}"
+                );
+            }
+        }
+    }
+    assert!(app.shows_text("12 uploads failed"));
+    let diagnostics = app.state().diagnostics_text();
+    assert_eq!(
+        diagnostics.matches("- Upload failed: photo").count(),
+        12,
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("12 uploads failed"), "{diagnostics}");
+
+    deliver_upload_event(
+        &mut app,
+        photorig_transfer::UploadEvent::Succeeded {
+            job: photorig_transfer::JobId(12),
+            file_name: "photo12.jpg".into(),
+            remote_file_name: "photo12.jpg".into(),
+        },
+    );
+    deliver_upload_event(
+        &mut app,
+        photorig_transfer::UploadEvent::Failed {
+            job: photorig_transfer::JobId(13),
+            file_name: "photo13.jpg".into(),
+            reason: "disk full".into(),
+            trust_problem: None,
+        },
+    );
+
+    let toast = app.state().notices.toast().expect("a new failure notice");
+    assert_eq!(toast.message, "Upload failed");
+    assert_eq!(toast.detail.as_deref(), Some("photo13.jpg: disk full"));
+}
+
+#[test]
 fn a_running_upload_can_be_canceled() {
     let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
     let mut app = open(&folder);

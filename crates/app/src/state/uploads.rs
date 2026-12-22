@@ -94,6 +94,12 @@ pub(crate) struct RefusedPreparation {
     pub(crate) reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FailedUpload {
+    pub(crate) file_name: String,
+    pub(crate) reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UploadJobView {
     pub(crate) job: JobId,
@@ -202,6 +208,7 @@ pub(crate) struct Uploads {
     unsaved_changes: bool,
     queue_writer: QueueWriter,
     waker: Option<Waker>,
+    failed_uploads: Vec<FailedUpload>,
 }
 
 impl Uploads {
@@ -230,6 +237,7 @@ impl Uploads {
             unsaved_changes: false,
             queue_writer: QueueWriter::new(),
             waker: None,
+            failed_uploads: Vec::new(),
         }
     }
 
@@ -522,6 +530,18 @@ impl Uploads {
             Ok(mut pending) => std::mem::take(&mut *pending),
             Err(_) => Vec::new(),
         }
+    }
+
+    pub(crate) fn remember_failed_upload(&mut self, file_name: String, reason: String) {
+        self.failed_uploads.push(FailedUpload { file_name, reason });
+    }
+
+    pub(crate) fn failed_uploads(&self) -> &[FailedUpload] {
+        &self.failed_uploads
+    }
+
+    pub(crate) fn clear_failed_uploads(&mut self) {
+        self.failed_uploads.clear();
     }
 
     pub(crate) fn jobs(&self) -> &[UploadJobView] {

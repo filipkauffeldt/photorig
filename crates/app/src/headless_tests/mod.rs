@@ -82,7 +82,7 @@ use tempfile::TempDir;
 use crate::app::build;
 use crate::facts::tests::jpeg_taken_with;
 use crate::options::Options;
-use crate::state::State;
+use crate::state::{State, UploadJobView, UploadPhase};
 
 const SIZE: (f32, f32) = (1440.0, 900.0);
 
@@ -155,6 +155,28 @@ fn photo_folder(photos: &[(&str, &str, &str)]) -> TempDir {
         .unwrap();
     }
     folder
+}
+
+fn upload_job_view(job: u64, file_name: &str) -> UploadJobView {
+    UploadJobView {
+        job: photorig_transfer::JobId(job),
+        file_name: file_name.into(),
+        destination_name: "agency".into(),
+        phase: UploadPhase::Sending,
+        bytes_sent: 0,
+        bytes_total: 1024,
+        failure: None,
+    }
+}
+
+fn deliver_upload_event(app: &mut Harness, event: photorig_transfer::UploadEvent) {
+    app.runtime.update(move |state, _| {
+        state
+            .uploads
+            .sink()
+            .deliver(crate::upload::work::WorkNotice::Queue(event));
+    });
+    app.settle();
 }
 
 fn open(folder: &TempDir) -> Harness {

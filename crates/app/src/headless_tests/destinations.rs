@@ -605,6 +605,22 @@ fn an_upload_refused_for_its_certificate_opens_that_destination_for_review() {
 }
 
 #[test]
+fn an_untrusted_upload_opens_its_review_without_an_upload_failed_notice() {
+    let (_folder, mut app) = one_photo_app();
+
+    refuse_an_upload_for_its_certificate(&mut app);
+    app.wait_until("the destination to open for review", |state| {
+        state
+            .preset_draft()
+            .is_some_and(|draft| draft.original_name.as_deref() == Some("agency"))
+    });
+
+    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(app.state().notices.toast().is_none());
+    assert!(!app.shows_text("Upload failed"));
+}
+
+#[test]
 fn an_upload_refused_for_its_host_key_opens_that_destination_for_review() {
     assert_a_refused_upload_opens_its_destination_for_review(
         Protocol::Sftp,

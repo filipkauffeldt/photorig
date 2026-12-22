@@ -35,7 +35,11 @@ pub(crate) struct Toast {
 }
 
 impl Toast {
-    fn showing(message: String, detail: Option<String>, undo: Option<UndoTarget>) -> Self {
+    pub(super) fn showing(
+        message: String,
+        detail: Option<String>,
+        undo: Option<UndoTarget>,
+    ) -> Self {
         Self {
             message,
             detail,
@@ -93,12 +97,16 @@ impl Notices {
         self.show_failure(Problem::new(message, describe(error)));
     }
 
-    pub(crate) fn show_failure(&mut self, problem: Problem) {
+    pub(in crate::state) fn log_problem(&mut self, problem: &Problem) {
         match &problem.detail {
             Some(detail) => eprintln!("{}: {detail}", problem.summary),
             None => eprintln!("{}", problem.summary),
         }
-        self.problem_history.remember(&problem);
+        self.problem_history.remember(problem);
+    }
+
+    pub(crate) fn show_failure(&mut self, problem: Problem) {
+        self.log_problem(&problem);
         self.toast = Some(Toast::showing(problem.summary, problem.detail, None));
     }
 
