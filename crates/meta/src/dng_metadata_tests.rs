@@ -260,21 +260,23 @@ fn turning_a_dng_sets_its_orientation_tag_and_turning_it_back_restores_it() {
 }
 
 #[test]
-fn a_cleared_rating_is_stated_as_none() {
-    let (_folder, path) = dng_beside(&without_iim(&packet("")), None);
-    assert!(!dng_states_a_rating(&path));
+fn a_cleared_or_rejected_rating_is_stated_in_the_dng() {
+    for (name, rating) in [
+        ("cleared", Rating::default()),
+        ("rejected", Rating::REJECTED),
+    ] {
+        let (_folder, path) = dng_beside(&without_iim(&packet("")), None);
+        assert!(!dng_states_a_rating(&path), "{name}");
 
-    edit(&path, |metadata| {
-        metadata.set_rating(Rating::new(3).unwrap())
-    })
-    .unwrap();
-    edit(&path, |metadata| metadata.set_rating(Rating::default())).unwrap();
+        edit(&path, |metadata| {
+            metadata.set_rating(Rating::new(3).unwrap())
+        })
+        .unwrap();
+        edit(&path, |metadata| metadata.set_rating(rating)).unwrap();
 
-    assert!(dng_states_a_rating(&path));
-    assert_eq!(
-        read_photo_metadata(&path).unwrap().rating,
-        Rating::default()
-    );
+        assert!(dng_states_a_rating(&path), "{name}");
+        assert_eq!(read_photo_metadata(&path).unwrap().rating, rating, "{name}");
+    }
 }
 
 #[test]
