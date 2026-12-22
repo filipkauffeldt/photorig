@@ -332,6 +332,54 @@ fn opens_a_picture_too_wide_for_a_full_decode_at_half_its_size() {
 }
 
 #[test]
+fn refuses_a_tiff_whose_strips_or_tiles_do_not_add_up() {
+    let strips = TiffFile::rgb(WIDTH, HEIGHT);
+    let tiles = TiffFile {
+        pieces: Pieces::Tiles {
+            width: 4,
+            height: 2,
+        },
+        ..strips.clone()
+    };
+    let cases = [
+        ("no width", &strips, (256, Some(0))),
+        ("no rows in a strip", &strips, (278, Some(0))),
+        ("one offset for three strips", &strips, (273, Some(8))),
+        ("one length for three strips", &strips, (279, Some(8))),
+        ("no strip lengths", &strips, (279, None)),
+        ("no width in a tile", &tiles, (322, Some(0))),
+        ("no rows in a tile", &tiles, (323, None)),
+    ];
+
+    for (kind, file, damage) in cases {
+        let bytes = TiffFile {
+            overridden: vec![damage],
+            ..file.clone()
+        }
+        .bytes();
+
+        assert!(
+            matches!(decode(&bytes, None), Err(Error::Corrupt(_))),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn reads_a_tiff_without_rows_per_strip_as_one_strip() {
+    let bytes = TiffFile {
+        pieces: Pieces::Strips { rows: HEIGHT },
+        overridden: vec![(278, None)],
+        ..TiffFile::rgb(WIDTH, HEIGHT)
+    }
+    .bytes();
+
+    let picture = decode(&bytes, None).unwrap();
+
+    assert_eq!(picture.pixels.pixels, pattern_pixels(3));
+}
+
+#[test]
 fn refuses_a_huge_picture_that_cannot_be_read_in_pieces() {
     let one_strip = TiffFile {
         claimed_size: Some((16_000, 40_000)),
@@ -459,6 +507,10 @@ fn says_why_it_cannot_show_a_file() {
             }
             .bytes(),
             "it is a JPEG-compressed TIFF, which PhotoRig can't open",
+        ),
+        (
+            b"II\x2b\0\x08\0\0\0".to_vec(),
+            "it is a BigTIFF, which PhotoRig can't open",
         ),
         (
             png(b"cICP", vec![9, 16, 0, 1]),

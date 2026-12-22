@@ -49,7 +49,11 @@ enum Format {
 fn sniff_format(reader: &mut (impl BufRead + Seek)) -> Result<Format> {
     let start = reader.fill_buf()?;
     let format = match start {
-        [b'I', b'I', ..] | [b'M', b'M', ..] => Format::Tiff,
+        // TIFF 6.0 §2: the byte order, then 42, where BigTIFF has 43.
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => Format::Tiff,
+        [b'I', b'I', 43, 0, ..] | [b'M', b'M', 0, 43, ..] => {
+            return Err(Error::Unsupported("it is a BigTIFF"));
+        }
         [0x89, b'P', b'N', b'G', ..] => Format::Png,
         [b'8', b'B', b'P', b'S', ..] => Format::Photoshop,
         _ => {

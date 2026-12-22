@@ -1,66 +1,88 @@
-//! The `tiff` crate reads the directory; the strips and tiles are unpacked here, a row at a time,
-//! so that even a picture stored as one strip is never held whole.
+// The raw parser reads the directory; the strips and tiles are unpacked here, a row at a time, so
+// that even a picture stored as one strip is never held whole.
 
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Take};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use flate2::read::ZlibDecoder;
 use photorig_core::Orientation;
-use tiff::decoder::{ChunkType, Decoder, Limits};
-use tiff::tags::{ByteOrder, Tag};
 
 use super::reduce::{Reducer, Reduction};
 use super::{
-    Alpha, Color, PixelLayout, Reduced, eight_bits_of, fill, flatten_on_white, unpack_packbits_row,
+    Alpha, Color, ENDS_EARLY, PixelLayout, Reduced, eight_bits_of, fill, flatten_on_white,
+    unpack_packbits_row,
 };
 use crate::decode::MAX_DECODED_BYTES;
+use crate::tiff::{ByteOrder, Ifd, PagedSource, Tiff, none_if_damaged};
 use crate::{Error, Result};
 
+// TIFF 6.0 §8 tags; the profile's is from ICC.1 Annex B.
+const IMAGE_WIDTH: u16 = 256;
+const IMAGE_LENGTH: u16 = 257;
+const BITS_PER_SAMPLE: u16 = 258;
+const COMPRESSION: u16 = 259;
+const PHOTOMETRIC_INTERPRETATION: u16 = 262;
+const STRIP_OFFSETS: u16 = 273;
+const ORIENTATION: u16 = 274;
+const SAMPLES_PER_PIXEL: u16 = 277;
+const ROWS_PER_STRIP: u16 = 278;
+const STRIP_BYTE_COUNTS: u16 = 279;
+const PLANAR_CONFIGURATION: u16 = 284;
+const PREDICTOR: u16 = 317;
+const TILE_WIDTH: u16 = 322;
+const TILE_LENGTH: u16 = 323;
+const TILE_OFFSETS: u16 = 324;
+const TILE_BYTE_COUNTS: u16 = 325;
+const EXTRA_SAMPLES: u16 = 338;
+const SAMPLE_FORMAT: u16 = 339;
+const ICC_PROFILE: u16 = 34675;
 // TIFF 6.0 PhotometricInterpretation values; 9 and 10 are from TIFF Tech Note 1 and RFC 2301.
-const WHITE_IS_ZERO: u16 = 0;
-const BLACK_IS_ZERO: u16 = 1;
-const RGB: u16 = 2;
-const PALETTE: u16 = 3;
-const CMYK: u16 = 5;
-const YCBCR: u16 = 6;
-const LAB_KINDS: [u16; 3] = [8, 9, 10];
+const WHITE_IS_ZERO: u32 = 0;
+const BLACK_IS_ZERO: u32 = 1;
+const RGB: u32 = 2;
+const PALETTE: u32 = 3;
+const CMYK: u32 = 5;
+const YCBCR: u32 = 6;
+const LAB_KINDS: [u32; 3] = [8, 9, 10];
 // TIFF 6.0 ExtraSamples, SampleFormat, PlanarConfiguration and Predictor values.
-const ASSOCIATED_ALPHA: u16 = 1;
-const UNASSOCIATED_ALPHA: u16 = 2;
-const UNSIGNED_INTEGER_SAMPLES: u16 = 1;
-const FLOATING_POINT_SAMPLES: u16 = 3;
-const SEPARATE_PLANES: u16 = 2;
-const NO_PREDICTOR: u16 = 1;
-const HORIZONTAL_PREDICTOR: u16 = 2;
+const ASSOCIATED_ALPHA: u32 = 1;
+const UNASSOCIATED_ALPHA: u32 = 2;
+const UNSIGNED_INTEGER_SAMPLES: u32 = 1;
+const FLOATING_POINT_SAMPLES: u32 = 3;
+const SEPARATE_PLANES: u32 = 2;
+const NO_PREDICTOR: u32 = 1;
+const HORIZONTAL_PREDICTOR: u32 = 2;
 // TIFF 6.0 Compression values; 7 is from TIFF Tech Note 2, 8 and 32946 from Adobe's notes.
-const NOT_COMPRESSED: u16 = 1;
-const LZW: u16 = 5;
-const JPEG_COMPRESSIONS: [u16; 2] = [6, 7];
-const DEFLATE_COMPRESSIONS: [u16; 2] = [8, 32946];
-const PACKBITS: u16 = 32773;
+const NOT_COMPRESSED: u32 = 1;
+const LZW: u32 = 5;
+const JPEG_COMPRESSIONS: [u32; 2] = [6, 7];
+const DEFLATE_COMPRESSIONS: [u32; 2] = [8, 32946];
+const PACKBITS: u32 = 32773;
 // Room for the largest color profiles in use, of a few megabytes.
-const MAX_TAG_VALUE_BYTES: usize = 16 << 20;
+const MAX_PROFILE_BYTES: u64 = 16 << 20;
+// A strip for every row of the tallest picture opened, in each of four planes, and some to spare.
+const MAX_PIECES: usize = 1 << 21;
 // As many channels as Photoshop writes.
-const MAX_SAMPLES_PER_PIXEL: u16 = 56;
+const MAX_SAMPLES_PER_PIXEL: u32 = 56;
 // A row of the widest picture opened, with every channel at 16 bit, takes about half this.
 const MAX_STORED_ROW_BYTES: u64 = 64 << 20;
 
-pub(super) fn decode(reader: impl Read + Seek, long_edge: Option<u32>) -> Result<Reduced> {
-    let mut decoder = open(reader)?;
-    let layout = read_layout(&mut decoder)?;
-    let (width, height) = decoder.dimensions().map_err(decode_failure)?;
-    let reduction = Reduction::to_fit(width as usize, height as usize, long_edge)?;
-    let pieces = read_pieces(&mut decoder, &layout, reduction)?;
-    let icc_profile = decoder.get_tag_u8_vec(Tag::IccProfile).ok();
-    let orientation = decoder
-        .find_tag_unsigned::<u16>(Tag::Orientation)
-        .ok()
+pub(super) fn decode(mut reader: impl Read + Seek, long_edge: Option<u32>) -> Result<Reduced> {
+    let mut directory = Directory::first_of(&mut reader)?;
+    let layout = read_layout(&mut directory)?;
+    let width = directory.value_or(IMAGE_WIDTH, 0)? as usize;
+    let height = directory.value_or(IMAGE_LENGTH, 0)? as usize;
+    let reduction = Reduction::to_fit(width, height, long_edge)?;
+    let pieces = read_pieces(&mut directory, &layout, reduction)?;
+    let Directory { source, tiff, ifd } = &mut directory;
+    let icc_profile = tiff.read_bytes(source, ifd, ICC_PROFILE, MAX_PROFILE_BYTES)?;
+    let orientation = none_if_damaged(directory.value(ORIENTATION))?
         .flatten()
+        .and_then(|value| u16::try_from(value).ok())
         .map_or_else(Default::default, Orientation::from_exif);
     let whole_rows_in_each_piece = pieces.across == 1 && !layout.separate_planes;
     let samples = match whole_rows_in_each_piece {
-        true => reduce_piece_by_piece(decoder.inner(), &layout, &pieces, reduction),
-        false => reduce_band_by_band(decoder.inner(), &layout, &pieces, reduction),
+        true => reduce_piece_by_piece(&mut reader, &layout, &pieces, reduction),
+        false => reduce_band_by_band(&mut reader, &layout, &pieces, reduction),
     }?;
     Ok(Reduced {
         width: reduction.reduced_width(),
@@ -72,14 +94,47 @@ pub(super) fn decode(reader: impl Read + Seek, long_edge: Option<u32>) -> Result
     })
 }
 
-fn open<R: Read + Seek>(reader: R) -> Result<Decoder<R>> {
-    let mut limits = Limits::default();
-    limits.ifd_value_size = MAX_TAG_VALUE_BYTES;
-    // The crate's own size arithmetic can overflow on a damaged file.
-    let decoder = catch_unwind(AssertUnwindSafe(|| Decoder::new(reader)))
-        .map_err(|_| Error::Corrupt("its sizes make no sense"))?
-        .map_err(decode_failure)?;
-    Ok(decoder.with_limits(limits))
+// The first directory, which is the first page.
+struct Directory<'a, R> {
+    source: PagedSource<'a, R>,
+    tiff: Tiff,
+    ifd: Ifd,
+}
+
+impl<'a, R: Read + Seek> Directory<'a, R> {
+    fn first_of(reader: &'a mut R) -> Result<Self> {
+        let mut source = PagedSource::new(reader)?;
+        let header = Tiff::open(&mut source, 0).map_err(|failure| match failure {
+            Error::NotTiff => ENDS_EARLY,
+            other => other,
+        })?;
+        let ifd = header.tiff.read_ifd(&mut source, header.first_ifd_offset)?;
+        Ok(Self {
+            source,
+            tiff: header.tiff,
+            ifd,
+        })
+    }
+
+    // Empty where the tag is absent.
+    fn values(&mut self, tag: u16, longest_accepted: usize) -> Result<Vec<u32>> {
+        match self.ifd.entry(tag) {
+            Some(entry) => self.tiff.read_unsigned_values_up_to(
+                &mut self.source,
+                entry,
+                longest_accepted as u32,
+            ),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn value(&mut self, tag: u16) -> Result<Option<u32>> {
+        Ok(self.values(tag, 1)?.first().copied())
+    }
+
+    fn value_or(&mut self, tag: u16, default: u32) -> Result<u32> {
+        Ok(self.value(tag)?.unwrap_or(default))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -117,37 +172,36 @@ impl Layout {
     }
 }
 
-fn read_layout(decoder: &mut Decoder<impl Read + Seek>) -> Result<Layout> {
-    let photometric = first_unsigned(decoder, Tag::PhotometricInterpretation, u16::MAX)?;
+fn read_layout(directory: &mut Directory<impl Read + Seek>) -> Result<Layout> {
+    let photometric = directory.value_or(PHOTOMETRIC_INTERPRETATION, u32::MAX)?;
     let color = color_of(photometric)?;
-    let bytes_per_sample = read_bytes_per_sample(decoder)?;
-    reject_other_than_unsigned_samples(decoder)?;
-    let compression = read_compression(decoder)?;
-    let predicted = match first_unsigned(decoder, Tag::Predictor, NO_PREDICTOR)? {
+    let bytes_per_sample = read_bytes_per_sample(directory)?;
+    reject_other_than_unsigned_samples(directory)?;
+    let compression = read_compression(directory)?;
+    let predicted = match directory.value_or(PREDICTOR, NO_PREDICTOR)? {
         NO_PREDICTOR => false,
         HORIZONTAL_PREDICTOR => true,
         _ => return Err(Error::Unsupported("it uses an unknown predictor")),
     };
-    let extra_samples = unsigned_tag_values(decoder, Tag::ExtraSamples)?;
-    let alpha = match extra_samples.first() {
-        Some(&ASSOCIATED_ALPHA) => Alpha::Premultiplied,
-        Some(&UNASSOCIATED_ALPHA) => Alpha::Straight,
+    let alpha = match directory.value(EXTRA_SAMPLES)? {
+        Some(ASSOCIATED_ALPHA) => Alpha::Premultiplied,
+        Some(UNASSOCIATED_ALPHA) => Alpha::Straight,
         _ => Alpha::Absent,
     };
-    let stored_samples = first_unsigned(decoder, Tag::SamplesPerPixel, 1)?;
+    let stored_samples = directory.value_or(SAMPLES_PER_PIXEL, 1)?;
     if stored_samples > MAX_SAMPLES_PER_PIXEL {
         return Err(Error::Unsupported("it has too many channels"));
     }
-    let separate_planes = first_unsigned(decoder, Tag::PlanarConfiguration, 1)? == SEPARATE_PLANES;
+    let separate_planes = directory.value(PLANAR_CONFIGURATION)? == Some(SEPARATE_PLANES);
     let layout = Layout {
         color,
         alpha,
-        stored_samples: usize::from(stored_samples),
+        stored_samples: stored_samples as usize,
         separate_planes,
         bytes_per_sample,
         compression,
         predicted,
-        big_endian: decoder.byte_order() == ByteOrder::BigEndian,
+        big_endian: directory.tiff.byte_order == ByteOrder::Big,
         white_is_zero: photometric == WHITE_IS_ZERO,
     };
     if layout.stored_samples < layout.kept_samples() {
@@ -156,7 +210,7 @@ fn read_layout(decoder: &mut Decoder<impl Read + Seek>) -> Result<Layout> {
     Ok(layout)
 }
 
-fn color_of(photometric: u16) -> Result<Color> {
+fn color_of(photometric: u32) -> Result<Color> {
     let color = match photometric {
         WHITE_IS_ZERO | BLACK_IS_ZERO => Color::Gray,
         RGB => Color::Rgb,
@@ -169,8 +223,8 @@ fn color_of(photometric: u16) -> Result<Color> {
     Ok(color)
 }
 
-fn read_bytes_per_sample(decoder: &mut Decoder<impl Read + Seek>) -> Result<usize> {
-    let bits = unsigned_tag_values(decoder, Tag::BitsPerSample)?;
+fn read_bytes_per_sample(directory: &mut Directory<impl Read + Seek>) -> Result<usize> {
+    let bits = directory.values(BITS_PER_SAMPLE, MAX_SAMPLES_PER_PIXEL as usize)?;
     let all_alike = bits
         .iter()
         .all(|sample_bits| Some(sample_bits) == bits.first());
@@ -181,8 +235,8 @@ fn read_bytes_per_sample(decoder: &mut Decoder<impl Read + Seek>) -> Result<usiz
     }
 }
 
-fn reject_other_than_unsigned_samples(decoder: &mut Decoder<impl Read + Seek>) -> Result<()> {
-    let formats = unsigned_tag_values(decoder, Tag::SampleFormat)?;
+fn reject_other_than_unsigned_samples(directory: &mut Directory<impl Read + Seek>) -> Result<()> {
+    let formats = directory.values(SAMPLE_FORMAT, MAX_SAMPLES_PER_PIXEL as usize)?;
     match formats
         .iter()
         .find(|&&format| format != UNSIGNED_INTEGER_SAMPLES)
@@ -193,8 +247,8 @@ fn reject_other_than_unsigned_samples(decoder: &mut Decoder<impl Read + Seek>) -
     }
 }
 
-fn read_compression(decoder: &mut Decoder<impl Read + Seek>) -> Result<Compression> {
-    let compression = match first_unsigned(decoder, Tag::Compression, NOT_COMPRESSED)? {
+fn read_compression(directory: &mut Directory<impl Read + Seek>) -> Result<Compression> {
+    let compression = match directory.value_or(COMPRESSION, NOT_COMPRESSED)? {
         NOT_COMPRESSED => Compression::None,
         LZW => Compression::Lzw,
         PACKBITS => Compression::PackBits,
@@ -207,22 +261,10 @@ fn read_compression(decoder: &mut Decoder<impl Read + Seek>) -> Result<Compressi
     Ok(compression)
 }
 
-fn unsigned_tag_values(decoder: &mut Decoder<impl Read + Seek>, tag: Tag) -> Result<Vec<u16>> {
-    let values = decoder
-        .find_tag_unsigned_vec::<u16>(tag)
-        .map_err(decode_failure)?;
-    Ok(values.unwrap_or_default())
-}
-
-fn first_unsigned(decoder: &mut Decoder<impl Read + Seek>, tag: Tag, default: u16) -> Result<u16> {
-    let values = unsigned_tag_values(decoder, tag)?;
-    Ok(values.first().copied().unwrap_or(default))
-}
-
 /// Where the strips or tiles are, a band being those that share their rows.
 struct Pieces {
-    offsets: Vec<u64>,
-    byte_counts: Vec<u64>,
+    offsets: Vec<u32>,
+    byte_counts: Vec<u32>,
     width: usize,
     height: usize,
     across: usize,
@@ -236,34 +278,57 @@ impl Pieces {
 }
 
 fn read_pieces(
-    decoder: &mut Decoder<impl Read + Seek>,
+    directory: &mut Directory<impl Read + Seek>,
     layout: &Layout,
     reduction: Reduction,
 ) -> Result<Pieces> {
-    let (offsets_tag, byte_counts_tag) = match decoder.get_chunk_type() {
-        ChunkType::Strip => (Tag::StripOffsets, Tag::StripByteCounts),
-        ChunkType::Tile => (Tag::TileOffsets, Tag::TileByteCounts),
+    let (source_width, source_height) = (reduction.source_width, reduction.source_height);
+    // Without RowsPerStrip the whole picture is one strip (TIFF 6.0 §8).
+    let (offsets_tag, byte_counts_tag, width, height) = match directory.ifd.entry(TILE_OFFSETS) {
+        Some(_) => (
+            TILE_OFFSETS,
+            TILE_BYTE_COUNTS,
+            directory.value_or(TILE_WIDTH, 0)? as usize,
+            directory.value_or(TILE_LENGTH, 0)? as usize,
+        ),
+        None => (
+            STRIP_OFFSETS,
+            STRIP_BYTE_COUNTS,
+            source_width,
+            directory.value_or(ROWS_PER_STRIP, u32::MAX)? as usize,
+        ),
     };
-    let offsets = decoder
-        .get_tag_u64_vec(offsets_tag)
-        .map_err(decode_failure)?;
-    let byte_counts = decoder
-        .get_tag_u64_vec(byte_counts_tag)
-        .map_err(decode_failure)?;
-    let (width, height) = decoder.chunk_dimensions();
-    let (width, height) = (width as usize, reduction.source_height.min(height as usize));
+    if width == 0 || height == 0 {
+        return Err(Error::Corrupt("its strips or tiles have no size"));
+    }
+    let height = height.min(source_height);
     let stored_row_bytes =
         width as u64 * layout.piece_samples() as u64 * layout.bytes_per_sample as u64;
     if stored_row_bytes > MAX_STORED_ROW_BYTES {
         return Err(Error::Corrupt("its tiles are impossibly wide"));
+    }
+    let across = source_width.div_ceil(width);
+    let bands = source_height.div_ceil(height);
+    let planes = match layout.separate_planes {
+        true => layout.stored_samples,
+        false => 1,
+    };
+    let count = across * bands * planes;
+    if count > MAX_PIECES {
+        return Err(Error::Corrupt("it has impossibly many strips or tiles"));
+    }
+    let offsets = directory.values(offsets_tag, count + 1)?;
+    let byte_counts = directory.values(byte_counts_tag, count + 1)?;
+    if offsets.len() != count || byte_counts.len() != count {
+        return Err(Error::Corrupt("its strips or tiles do not add up"));
     }
     Ok(Pieces {
         offsets,
         byte_counts,
         width,
         height,
-        across: reduction.source_width.div_ceil(width),
-        bands: reduction.source_height.div_ceil(height),
+        across,
+        bands,
     })
 }
 
@@ -366,13 +431,8 @@ fn open_piece<'a, R: Read + Seek>(
     plane: usize,
     index: usize,
 ) -> Result<PieceRows<&'a mut R>> {
-    let (Some(&offset), Some(&byte_count)) =
-        (pieces.offsets.get(index), pieces.byte_counts.get(index))
-    else {
-        return Err(Error::Corrupt("a strip or tile is missing"));
-    };
-    reader.seek(SeekFrom::Start(offset))?;
-    let packed = reader.take(byte_count);
+    reader.seek(SeekFrom::Start(u64::from(pieces.offsets[index])))?;
+    let packed = reader.take(u64::from(pieces.byte_counts[index]));
     let stream = match layout.compression {
         Compression::None => Unpacking::Stored(packed),
         Compression::Lzw => Unpacking::Lzw(LzwReader::new(packed)),
@@ -507,8 +567,4 @@ impl<R: Read> Read for LzwReader<R> {
         self.handed_out += length;
         Ok(length)
     }
-}
-
-fn decode_failure(failure: tiff::TiffError) -> Error {
-    Error::Decode(failure.to_string())
 }

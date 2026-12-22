@@ -15,8 +15,6 @@ fast_image_resize = "6"
 flate2 = "1"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 png = "0.18"
-# Reads the directory only; strips and tiles are unpacked in `picture::tiff_file`.
-tiff = { version = "0.11", default-features = false }
 weezl = "0.1"
 zune-core = "0.5"
 zune-jpeg = "0.5"

@@ -43,6 +43,8 @@ pub(super) struct TiffFile {
     pub(super) predictor: bool,
     pub(super) icc_profile: Option<Vec<u8>>,
     pub(super) orientation: Option<u16>,
+    /// Entries written with another single value, or left out, to damage the file.
+    pub(super) overridden: Vec<(u16, Option<u32>)>,
     pub(super) value: Value,
 }
 
@@ -51,6 +53,7 @@ impl Clone for TiffFile {
     fn clone(&self) -> Self {
         Self {
             icc_profile: self.icc_profile.clone(),
+            overridden: self.overridden.clone(),
             value: Box::new(pattern),
             ..*self
         }
@@ -75,6 +78,7 @@ impl TiffFile {
             predictor: false,
             icc_profile: None,
             orientation: None,
+            overridden: Vec::new(),
             value: Box::new(pattern),
         }
     }
@@ -155,6 +159,10 @@ impl TiffFile {
                 profile.iter().map(|&byte| byte.into()).collect(),
             )
         }));
+        for &(overridden_tag, value) in &self.overridden {
+            entries.retain(|entry| entry.0 != overridden_tag);
+            entries.extend(value.map(|value| (overridden_tag, LONG, vec![value])));
+        }
         entries.sort_by_key(|entry| entry.0);
         self.append_directory(file, &entries)
     }
