@@ -532,10 +532,14 @@ impl EditedPhotos {
             return;
         };
         self.fields_version += 1;
+        let is_typing_a_date = (open.fields_before_typing.as_ref())
+            .is_some_and(|before| before.date_created != open.metadata.fields.date_created);
         if let Some(before_typing) = &mut open.fields_before_typing {
             before_typing.date_created.clone_from(&of_primary);
         }
-        open.fields_mut().date_created = of_primary;
+        if !is_typing_a_date {
+            open.fields_mut().date_created = of_primary;
+        }
         if let (Some(companion), Some(date_created)) = (&mut open.companion, of_companion) {
             companion.metadata.fields.date_created = date_created;
         }
