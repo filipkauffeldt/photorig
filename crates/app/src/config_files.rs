@@ -201,9 +201,15 @@ pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
 
 fn bad_path(path: &Path, number: u64) -> PathBuf {
     match number {
-        0 => path.with_extension("toml.bad"),
-        number => path.with_extension(format!("toml.bad.{number}")),
+        0 => with_suffix(path, ".bad"),
+        number => with_suffix(path, &format!(".bad.{number}")),
     }
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
 }
 
 #[cfg(all(test, unix))]

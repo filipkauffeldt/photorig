@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use crate::config_files::set_aside_as_bad;
 use crate::saved_filters::SentFilter;
 use crate::state::DetailFilters;
 
 const FORMAT_VERSION: u32 = 1;
-const BAD_EXTENSION: &str = "toml.bad";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum FolderViewsFileError {
@@ -146,10 +146,4 @@ pub(crate) fn load(path: &Path) -> Result<Option<FolderViewsFile>, FolderViewsFi
             found: file.version,
         }),
     }
-}
-
-pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
-    let bad = path.with_extension(BAD_EXTENSION);
-    std::fs::rename(path, &bad)?;
-    Ok(bad)
 }
