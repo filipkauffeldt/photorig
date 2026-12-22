@@ -550,6 +550,12 @@ impl Uploads {
         Some(CanceledPreparation::OfFile)
     }
 
+    pub(crate) fn failed_jobs(&self) -> impl Iterator<Item = JobId> + '_ {
+        (self.jobs.iter())
+            .filter(|job| job.phase == UploadPhase::Failed)
+            .map(|job| job.job)
+    }
+
     pub(crate) fn is_waiting_to_be_prepared(&self, job: JobId) -> bool {
         self.preparing.contains_key(&job)
     }
@@ -740,6 +746,12 @@ impl Uploads {
 
     pub(crate) fn mark_sending(&mut self, photo: PathBuf) {
         self.marks.entry(photo).or_default().sending = true;
+    }
+
+    pub(crate) fn mark_sending_again(&mut self, job: JobId) {
+        if let Some(photo) = self.photo_of(job) {
+            self.mark_sending(photo);
+        }
     }
 
     pub(crate) fn record_send(&mut self, photo: PathBuf, outcome: KeptMark, destination: &str) {

@@ -10,7 +10,7 @@ use photorig_transfer::{
 use rune::Tx;
 use rune_kit::NumberFieldState;
 
-use super::uploads::FailedUpload;
+use super::uploads::{FailedUpload, Uploads};
 use super::{DialogPlace, State};
 use crate::error::describe;
 use crate::library;
@@ -697,16 +697,35 @@ impl State {
     }
 
     pub(crate) fn retry_upload_job(&mut self, job: JobId) {
+        self.retry_upload_jobs(&[job]);
+    }
+
+    pub(crate) fn retry_failed_uploads(&mut self) {
+        let failed: Vec<JobId> = self.uploads.failed_jobs().collect();
+        self.retry_upload_jobs(&failed);
+    }
+
+    fn retry_upload_jobs(&mut self, jobs: &[JobId]) {
         let check = self.metadata.retry_unsaved_then_check();
-        if let Err(reason) = self.uploads.retry(job, check) {
-            let name = self.uploads.view_of(job).map(|view| view.file_name.clone());
+        let mut not_started = Vec::new();
+        for &job in jobs {
+            match self.uploads.retry(job, check.clone()) {
+                Ok(()) => self.uploads.mark_sending_again(job),
+                Err(reason) => not_started.push(upload_not_started(&self.uploads, job, reason)),
+            }
+        }
+        if !not_started.is_empty() {
             self.notices
-                .show_failure(upload_failure(&name.unwrap_or_default(), &reason));
-            return;
+                .show_failure(upload_failures_problem(&not_started));
         }
-        if let Some(photo) = self.uploads.photo_of(job) {
-            self.uploads.mark_sending(photo);
-        }
+    }
+}
+
+fn upload_not_started(uploads: &Uploads, job: JobId, reason: String) -> FailedUpload {
+    let file_name = uploads.view_of(job).map(|view| view.file_name.clone());
+    FailedUpload {
+        file_name: file_name.unwrap_or_default(),
+        reason,
     }
 }
 

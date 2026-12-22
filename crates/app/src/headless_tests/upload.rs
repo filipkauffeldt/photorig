@@ -2,7 +2,8 @@ use std::path::Path;
 
 use photorig_core::Rating;
 use photorig_transfer::{
-    AuthMethod, Credential, DestinationPreset, IfExists, Protocol, ResolvedDestination, UploadJob,
+    AuthMethod, Credential, DestinationPreset, IfExists, JobId, Protocol, ResolvedDestination,
+    UploadJob,
 };
 use rune::Key;
 
@@ -11,6 +12,7 @@ use super::upload_spinner::is_still_to_be_sent;
 use super::*;
 use crate::send::{SendOptions, Transmit};
 use crate::state::{Overlay, QueuedUpload, UploadJobView, UploadMark, UploadPhase};
+use crate::upload::work::PrepareWork;
 
 fn raw_pair_folder() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
@@ -1983,4 +1985,89 @@ fn retrying_a_failed_send_does_not_send_a_photo_whose_later_edit_is_not_saved() 
         let failure = state.uploads.jobs()[0].failure.as_deref();
         failure.is_some_and(|reason| reason.contains("is not saved"))
     });
+}
+
+fn enqueue_untouched(app: &mut Harness, name: &str, address: std::net::SocketAddr) -> JobId {
+    let mut enqueued = None;
+    app.runtime.update(|state, _| {
+        let photo = (state.photos.records().iter())
+            .find(|record| record.path.ends_with(name))
+            .unwrap()
+            .path
+            .clone();
+        enqueued = Some(state.uploads.enqueue(QueuedUpload::an_untouched_file(
+            photo.clone(),
+            UploadJob {
+                local_path: photo,
+                destination: password_destination(address),
+                remote_file_name: Some(name.into()),
+                if_exists: Default::default(),
+            },
+            name,
+            "agency",
+        )));
+    });
+    app.settle();
+    enqueued.unwrap()
+}
+
+fn wait_for_phase(app: &mut Harness, job: JobId, phase: UploadPhase) {
+    app.wait_until("the job reaches its phase", move |state| {
+        state.uploads.view_of(job).map(|view| view.phase) == Some(phase)
+    });
+}
+
+#[test]
+fn retry_all_starts_the_failed_jobs_oldest_first_and_leaves_canceled_and_waiting_ones() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
+        ("d.jpg", "NIKON Z 6", "2026:12:01 10:00:03"),
+        ("e.jpg", "NIKON Z 6", "2026:12:01 10:00:04"),
+    ]);
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let refusing = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior {
+            refuse_login: true,
+            ..super::ftp_server::ServerBehavior::default()
+        },
+    );
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    app.click("nav-uploads");
+    let first = enqueue_untouched(&mut app, "a.jpg", refusing.address);
+    wait_for_phase(&mut app, first, UploadPhase::Failed);
+    assert!(!app.shows("panel-retry-all"));
+
+    let second = enqueue_untouched(&mut app, "b.jpg", refusing.address);
+    let third = enqueue_untouched(&mut app, "c.jpg", refusing.address);
+    let waiting = enqueue_untouched(&mut app, "d.jpg", nobody);
+    let canceled = enqueue_untouched(&mut app, "e.jpg", nobody);
+    app.runtime
+        .update(|state, _| state.cancel_upload_job(canceled));
+    wait_for_phase(&mut app, second, UploadPhase::Failed);
+    wait_for_phase(&mut app, third, UploadPhase::Failed);
+    wait_for_phase(&mut app, waiting, UploadPhase::Waiting);
+    wait_for_phase(&mut app, canceled, UploadPhase::Canceled);
+    app.runtime
+        .update(|state, _| state.uploads.hold_back_preparation());
+    app.settle();
+
+    app.click("panel-retry-all");
+
+    let started: Vec<JobId> = (app.state().uploads.take_held_back_work().iter())
+        .map(|work| match work {
+            PrepareWork::PrepareFile(file) => file.request.job,
+            PrepareWork::PlanPhoto(plan) => plan.placeholder,
+        })
+        .collect();
+    assert_eq!(started, [first, second, third]);
+    let phase_of = |job| app.state().uploads.view_of(job).unwrap().phase;
+    assert_eq!(phase_of(waiting), UploadPhase::Waiting);
+    assert_eq!(phase_of(canceled), UploadPhase::Canceled);
 }

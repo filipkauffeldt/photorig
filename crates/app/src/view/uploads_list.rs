@@ -23,7 +23,13 @@ pub(super) fn uploads_list(
         .px(space::L)
         .gap(space::S)
         .child(job_rows(uploads, file_names))
-        .child(choose_destination_button());
+        .child(
+            row()
+                .w_full()
+                .gap(space::S)
+                .children(retry_all_button(uploads))
+                .child(choose_destination_button()),
+        );
     panel_is_open.then_some(list)
 }
 
@@ -175,6 +181,21 @@ fn retry_button(job: JobId) -> El {
         })
         .build(kit())
         .key(format!("job{}-retry", job.0))
+}
+
+fn retry_all_button(uploads: &Uploads) -> Option<El> {
+    let several_failed = uploads.failed_jobs().nth(1).is_some();
+    several_failed.then(|| {
+        Button::new("Retry all")
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Mini)
+            .on_press(|state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                state.retry_failed_uploads();
+            })
+            .build(kit())
+            .key("panel-retry-all")
+    })
 }
 
 fn choose_destination_button() -> El {
