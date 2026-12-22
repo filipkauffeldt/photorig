@@ -20,6 +20,7 @@ impl State {
         let Some(target) = self.notices.take_undo_target() else {
             return;
         };
+        self.keep_open_crop();
         self.commit_typing();
         match target {
             UndoTarget::Metadata(step) => {

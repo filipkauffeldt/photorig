@@ -103,6 +103,10 @@ impl StateDatabase {
         self.only_text("SELECT panels FROM panels")
     }
 
+    pub fn last_crop_shape(&self) -> Result<Option<String>, StateError> {
+        self.only_text("SELECT shape FROM last_crop_shape")
+    }
+
     pub fn sidebar_layout(&self) -> Result<Option<String>, StateError> {
         self.only_text("SELECT layout FROM sidebar_layout")
     }
@@ -245,6 +249,10 @@ impl Writing<'_> {
 
     pub fn set_panels(&self, panels: &str) -> Result<(), StateError> {
         self.set_only_text("panels", panels)
+    }
+
+    pub fn set_last_crop_shape(&self, shape: &str) -> Result<(), StateError> {
+        self.set_only_text("last_crop_shape", shape)
     }
 
     pub fn set_sidebar_layout(&self, layout: &str) -> Result<(), StateError> {

@@ -237,6 +237,23 @@ fn f_turns_focus_peaking_on_and_off() {
 }
 
 #[test]
+fn nothing_is_marked_while_the_crop_tool_is_open() {
+    let mut app = single_view_of_the_sharp_photo();
+    app.type_text("f");
+    wait_for_the_drawn(&mut app, "peaking0");
+
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+    assert!(!app.shows("peaking0"));
+    app.type_text("ff");
+
+    assert!(app.state().crop_tool().is_some());
+    assert!(!app.shows("peaking0"));
+    app.press(Key::Enter);
+    wait_for_the_drawn(&mut app, "peaking0");
+}
+
+#[test]
 fn an_f_typed_into_the_caption_is_text() {
     let mut app = single_view_of_the_sharp_photo();
     app.command_key('i');

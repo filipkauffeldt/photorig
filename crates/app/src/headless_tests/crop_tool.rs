@@ -1,0 +1,355 @@
+use photorig_core::Action;
+use photorig_meta::{Crop, read_photo_metadata};
+use rune::{Key, Mods};
+use tempfile::TempDir;
+
+use super::metadata::{caption, captioned_folder};
+use super::videos::movie_of;
+use super::*;
+use crate::crop_shape::{CropShape, LastShape};
+
+fn one_jpeg() -> TempDir {
+    photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")])
+}
+
+fn open_the_tool(folder: &TempDir) -> Harness {
+    let mut app = open(folder);
+    app.wait_for_the_current_fields();
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+    app
+}
+
+fn drag_from(app: &mut Harness, (x, y): (f32, f32), [right, down]: [f32; 2]) {
+    app.runtime.pointer_move(x, y);
+    app.runtime.pointer_down(x, y);
+    app.settle();
+    app.runtime.pointer_move(x + right, y + down);
+    app.settle();
+    app.runtime.pointer_up(x + right, y + down);
+    app.settle();
+}
+
+fn draw_a_frame(app: &mut Harness) {
+    let middle = app.position("crop-frame");
+    drag_from(app, middle, [120.0, 80.0]);
+}
+
+fn written_crop(app: &mut Harness, folder: &TempDir) -> Option<Crop> {
+    app.runtime.state.metadata.wait_for_saves();
+    read_photo_metadata(&folder.path().join("a.jpg"))
+        .unwrap()
+        .crop
+}
+
+fn cut_size(app: &Harness) -> [u32; 2] {
+    app.state()
+        .crop_tool()
+        .expect("the tool is open")
+        .cut_size()
+}
+
+#[test]
+fn a_frame_drawn_on_the_picture_is_kept_by_enter_and_removed_by_reset() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+
+    draw_a_frame(&mut app);
+    app.press(Key::Enter);
+
+    assert!(app.state().crop_tool().is_none());
+    let crop = written_crop(&mut app, &folder).expect("a crop was written");
+    assert!((crop.left - 0.5).abs() < 0.02 && (crop.top - 0.5).abs() < 0.02);
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+    app.click("crop-reset");
+    app.click("crop-done");
+    assert_eq!(written_crop(&mut app, &folder), None);
+}
+
+#[test]
+fn escape_drops_what_was_drawn() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+
+    draw_a_frame(&mut app);
+    app.press(Key::Escape);
+
+    assert!(app.state().crop_tool().is_none());
+    assert_eq!(written_crop(&mut app, &folder), None);
+}
+
+#[test]
+fn alt_c_opens_the_tool_from_a_caption_where_plain_c_is_typed() {
+    let folder = captioned_folder(&[]);
+    let mut app = open(&folder);
+    app.command_key('i');
+    app.type_text("c");
+    assert!(app.state().crop_tool().is_none());
+
+    app.key_with(
+        Key::Text("c".into()),
+        Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    );
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+
+    assert_eq!(app.state().focused_field(), None);
+    app.wait_for_the_current_fields();
+    assert_eq!(caption(&app), "c");
+    app.press(Key::Escape);
+    assert!(app.state().crop_tool().is_none());
+}
+
+#[test]
+fn the_angle_follows_arrow_keys_on_its_slider_and_a_double_click_levels_it() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+
+    app.click("crop-angle");
+    app.press(Key::Right);
+    let turned = app.state().crop_tool().unwrap().turn();
+    assert!(turned > 0.0, "{turned}");
+    app.click("crop-angle");
+    app.click("crop-angle");
+
+    assert_eq!(app.state().crop_tool().unwrap().turn(), 0.0);
+}
+
+#[test]
+fn a_typed_ratio_is_applied_and_listed_and_nonsense_stays_in_the_field() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+
+    app.click("crop-shape-select-trigger");
+    app.click_text("Custom…");
+    app.type_text("0:5");
+    app.press(Key::Enter);
+    assert!(app.shows("crop-ratio"));
+    assert!(app.state().settings.general.crop.saved_ratios().is_empty());
+    app.press(Key::Escape);
+    app.click("crop-shape-select-trigger");
+    app.click_text("Custom…");
+    app.type_text("2:1");
+    app.press(Key::Enter);
+
+    assert!(!app.shows("crop-ratio"));
+    let [width, height] = cut_size(&app);
+    assert_eq!(width, height * 2);
+    assert_eq!(app.state().settings.general.crop.saved_ratios().len(), 1);
+    app.click("crop-remove-ratio");
+    assert!(app.state().settings.general.crop.saved_ratios().is_empty());
+}
+
+#[test]
+fn a_photo_which_the_filter_takes_away_keeps_its_crop_and_closes_the_tool() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ]);
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    app.type_text("3");
+    app.press(Key::Right);
+    app.type_text("3");
+    app.press(Key::Left);
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::ShowRatedOnly, transaction);
+    });
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+    draw_a_frame(&mut app);
+
+    app.type_text("0");
+
+    assert!(!app.state().cropping.is_active());
+    assert!(written_crop(&mut app, &folder).is_some());
+}
+
+#[test]
+fn auto_advance_after_a_rating_keeps_the_crop_and_closes_the_tool() {
+    let folder = two_jpegs();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::ToggleAutoAdvance, transaction);
+    });
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+    draw_a_frame(&mut app);
+
+    app.type_text("3");
+
+    assert!(!app.state().cropping.is_active());
+    assert!(written_crop(&mut app, &folder).is_some());
+}
+
+#[test]
+fn enter_keeps_the_crop_after_the_bar_was_used_with_the_pointer() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+    app.click("crop-shape-select-trigger");
+    app.click_text("1:1");
+    app.click("crop-swap");
+
+    app.press(Key::Enter);
+
+    assert!(app.state().crop_tool().is_none());
+    assert!(written_crop(&mut app, &folder).is_some());
+}
+
+fn two_jpegs() -> TempDir {
+    photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ])
+}
+
+fn crop_of_named(app: &Harness, name: &str) -> Option<Crop> {
+    app.state().photos.crop_of(index_of_named_photo(app, name))
+}
+
+#[test]
+fn c_on_several_selected_photos_crops_only_the_current_one() {
+    let folder = two_jpegs();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    app.key_with(Key::Right, shift());
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+
+    draw_a_frame(&mut app);
+    app.press(Key::Enter);
+
+    assert!(crop_of_named(&app, "b.jpg").is_some());
+    assert_eq!(crop_of_named(&app, "a.jpg"), None);
+}
+
+#[test]
+fn a_click_on_another_photo_keeps_the_crop() {
+    let folder = two_jpegs();
+    let mut app = open_the_tool(&folder);
+    draw_a_frame(&mut app);
+
+    app.click("strip-picture1");
+
+    assert!(app.state().crop_tool().is_none());
+    assert!(written_crop(&mut app, &folder).is_some());
+}
+
+#[test]
+fn opening_the_upload_dialog_keeps_the_crop_on_screen_first() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+    draw_a_frame(&mut app);
+
+    app.command_key('u');
+
+    assert!(!app.state().cropping.is_active());
+    assert!(crop_of_named(&app, "a.jpg").is_some());
+}
+
+#[test]
+fn a_crop_which_cannot_be_saved_says_so() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+    draw_a_frame(&mut app);
+    std::fs::write(folder.path().join("a.jpg"), b"no jpeg any more").unwrap();
+
+    app.press(Key::Enter);
+    app.runtime.state.metadata.wait_for_saves();
+    app.settle();
+
+    assert!(app.shows_text("Metadata not saved: a.jpg"));
+}
+
+#[test]
+fn a_dng_says_that_it_cannot_be_cropped() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.dng"), b"II*\0\x08\0\0\0\0\0\0\0\0\0").unwrap();
+    let mut app = open_listed_folder(&folder, 1);
+
+    app.type_text("c");
+
+    assert!(app.shows_text("Can't crop DNG yet"));
+    assert!(!app.state().cropping.is_active());
+}
+
+#[test]
+fn a_video_has_no_picture_to_crop_by_key_or_by_menu() {
+    let folder = one_jpeg();
+    std::fs::write(folder.path().join("clip.MOV"), movie_of(75)).unwrap();
+    let mut app = open_listed_folder(&folder, 2);
+    let crop_is_offered_for = |app: &mut Harness, name: &str| {
+        let index = (0..2).find(|&index| app.state().photos.image_name(index) == name);
+        app.runtime.update(|state, transaction| {
+            let pointer = rune::PointerPress { x: 420.0, y: 150.0 };
+            state.open_photo_menu(index.unwrap(), pointer, transaction);
+        });
+        app.settle();
+        let is_offered = !app.is_disabled("menu-crop");
+        app.press(Key::Escape);
+        is_offered
+    };
+
+    assert!(crop_is_offered_for(&mut app, "a.jpg"));
+    assert!(!crop_is_offered_for(&mut app, "clip.MOV"));
+    app.type_text("c");
+
+    assert!(app.shows_text("No picture to crop"));
+    assert!(!app.state().cropping.is_active());
+}
+
+#[test]
+fn the_shape_used_last_survives_a_restart_outside_the_settings_file() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+    app.click("crop-shape-select-trigger");
+    app.click_text("Custom…");
+    app.type_text("2:1");
+    app.press(Key::Enter);
+    app.click("crop-swap");
+    app.press(Key::Escape);
+
+    let mut app = restart(app);
+    app.wait_for_the_current_fields();
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+
+    let restored = app
+        .state()
+        .crop_tool()
+        .unwrap()
+        .shape_to_start_the_next_with();
+    let typed_and_swapped = LastShape {
+        shape: CropShape::from("2:1".to_owned()),
+        swapped: true,
+    };
+    assert_eq!(restored, typed_and_swapped);
+    let settings = app.saved_settings();
+    assert!(settings.contains("2:1"), "{settings}");
+    assert!(!settings.contains("swapped"), "{settings}");
+}
+
+#[test]
+fn the_bar_fits_a_small_window() {
+    let folder = one_jpeg();
+    let options = Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), (800.0, 600.0));
+    app.wait_for_the_capture_facts();
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+
+    for key in ["crop-shape", "crop-swap", "crop-angle", "crop-done"] {
+        let [x, y, width, height] = rect_of(&app, key);
+        assert!(
+            x >= 0.0 && y >= 0.0 && x + width <= 800.0 && y + height <= 600.0,
+            "{key} {x},{y} {width}×{height}"
+        );
+    }
+}

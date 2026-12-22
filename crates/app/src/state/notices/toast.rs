@@ -9,6 +9,7 @@ use crate::problem::Problem;
 const SHOWN_FOR: Duration = Duration::from_secs(5);
 const CRASH_NOTICE_SHOWN_FOR: Duration = Duration::from_secs(20);
 const CRASH_NOTICE: &str = "PhotoRig quit unexpectedly last time.";
+const HIDDEN_CROP_NOTICE: &str = "Crop hidden";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UndoTarget {
@@ -30,6 +31,7 @@ pub(crate) struct Toast {
     pub(crate) detail: Option<String>,
     pub(crate) undo: Option<UndoTarget>,
     pub(crate) copies_diagnostics: bool,
+    pub(crate) shows_hidden_crop: bool,
     shown_for: Duration,
     expires_at: Option<f64>,
 }
@@ -45,6 +47,7 @@ impl Toast {
             detail,
             undo,
             copies_diagnostics: false,
+            shows_hidden_crop: false,
             shown_for: SHOWN_FOR,
             expires_at: None,
         }
@@ -101,6 +104,13 @@ impl Notices {
 
     pub(crate) fn show_notice(&mut self, message: String) {
         self.toast = Some(Toast::showing(message, None, None));
+    }
+
+    pub(in crate::state) fn show_hidden_crop_notice(&mut self) {
+        self.toast = Some(Toast {
+            shows_hidden_crop: true,
+            ..Toast::showing(HIDDEN_CROP_NOTICE.to_owned(), None, None)
+        });
     }
 
     pub(crate) fn report_problem(&mut self, message: &str, error: &dyn Error) {

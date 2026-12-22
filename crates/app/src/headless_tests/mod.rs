@@ -8,6 +8,7 @@ mod chrome_layout;
 mod code_viewer;
 mod contrast_and_labels;
 mod crop;
+mod crop_tool;
 mod culling;
 mod deleting;
 mod destinations;

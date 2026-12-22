@@ -57,6 +57,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::ClearFilters, "Filters off"),
     (Action::RotateLeft, "Rotate left"),
     (Action::RotateRight, "Rotate right"),
+    (Action::Crop, "Crop"),
     (Action::Undo, "Undo"),
     (Action::Redo, "Redo"),
     (Action::Search, "Search"),

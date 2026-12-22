@@ -468,6 +468,7 @@ impl State {
         if self.browsing.focused_index().is_none() {
             return false;
         }
+        self.keep_open_crop();
         let destination = self.default_destination_name();
         let options = self.uploads_ui.send_options_for(destination.as_deref());
         self.overlay.top =
@@ -491,6 +492,7 @@ impl State {
         if self.browsing.focused_index().is_none() {
             return false;
         }
+        self.keep_open_crop();
         self.overlay.top = Overlay::Export(Box::default());
         true
     }

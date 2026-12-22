@@ -27,7 +27,6 @@ pub(crate) fn crop_rectangle_in_picture(
 }
 
 // The way back from the screen: the crop which `crop_rectangle_in_picture` shows as `rectangle`.
-#[cfg_attr(not(test), expect(dead_code, reason = "the crop tool draws with it"))]
 pub(crate) fn crop_from_rectangle_in_picture(
     rectangle: CropRectangle,
     orientation: Orientation,
@@ -102,7 +101,7 @@ fn crop_of_rectangle_on_sensor(
     }
 }
 
-fn rotated(x: f32, y: f32, clockwise_degrees: f32) -> (f32, f32) {
+pub(crate) fn rotated(x: f32, y: f32, clockwise_degrees: f32) -> (f32, f32) {
     let (sin, cos) = clockwise_degrees.to_radians().sin_cos();
     (x * cos - y * sin, x * sin + y * cos)
 }

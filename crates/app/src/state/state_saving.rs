@@ -19,6 +19,7 @@ impl State {
         self.uploads
             .follow_the_destinations(&self.uploads_ui.presets().presets);
         self.window.panels = saved.panels;
+        self.cropping.last_shape = saved.last_crop_shape;
         self.sidebar_layout = saved.sidebar_layout;
         self.ingest.options = saved.ingest_options;
         self.metadata_tools.active_template_file = saved.active_template;
@@ -61,6 +62,11 @@ impl State {
 
     pub(crate) fn save_panels(&self) {
         self.state_writer.save(Change::Panels(self.window.panels));
+    }
+
+    pub(super) fn save_last_crop_shape(&self) {
+        let used = self.cropping.last_shape;
+        self.state_writer.save(Change::LastCropShape(used));
     }
 
     pub(super) fn save_ingest_options(&self) {

@@ -4,7 +4,6 @@ use super::State;
 use crate::metadata::MarkEdit;
 
 impl State {
-    #[cfg_attr(not(test), expect(dead_code, reason = "the crop tool calls it"))]
     pub(crate) fn crop_photo(&mut self, index: usize, crop: Option<Crop>) {
         let Some(photo) = self.open_metadata(index) else {
             return;

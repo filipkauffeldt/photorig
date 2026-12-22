@@ -1,6 +1,7 @@
 use rune::{Cursor, El, Pixels, Tx, col, el};
 
 use super::crop::crop_outline;
+use super::crop_tool::{crop_bar, crop_stage};
 use super::filmstrip::filmstrip;
 use super::focus::focus_frames;
 use super::marks::cover;
@@ -10,20 +11,42 @@ use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
 use super::video::video_tile;
+use crate::crop_tool::CropTool;
 use crate::loader::ThumbnailCache;
 use crate::panels::PanelEdge;
 use crate::state::{PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture};
 use crate::zoom_geometry::fitted_area;
 
 pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El {
+    let photo = match state.crop_tool() {
+        Some(tool) => cropping(state, tool),
+        None => vec![stage(state, zoomed, display_scale)],
+    };
     col()
         .key("single")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(stage(state, zoomed, display_scale))
+        .children(photo)
         .child(resize_handle(PanelEdge::Filmstrip))
         .child(filmstrip(&state.browsing, &state.window.panels))
+}
+
+fn cropping(state: &State, tool: &CropTool) -> Vec<El> {
+    let index = state.browsing.cursor();
+    let stage_size = state.window.stage_size();
+    let label = state
+        .photos
+        .record(index)
+        .map(|record| photo_accessible_name(record, &state.uploads.marks, None));
+    vec![
+        crop_stage(tool, state.picture_sources(), index, stage_size, label),
+        crop_bar(
+            tool,
+            &state.settings.general.crop.saved_ratios(),
+            stage_size,
+        ),
+    ]
 }
 
 fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
@@ -177,21 +200,32 @@ pub(super) fn photo_layers(
         return area.child(video);
     }
     let turns = pictures.photos.turns_of(index);
+    let image = pictures.loupe.images.get(&index);
+    let marks = image.and_then(|image| {
+        let textures = &image.textures;
+        textures.screen_marks.over(&textures.screen)
+    });
+    unmarked_layers(pictures, index, area, [width, height])
+        .children(peaking_overlay(marks, index, turns, width, height))
+}
+
+pub(super) fn unmarked_layers(
+    pictures: PictureSources,
+    index: usize,
+    area: El,
+    [width, height]: [f32; 2],
+) -> El {
+    let turns = pictures.photos.turns_of(index);
     match pictures.loupe.images.get(&index) {
-        Some(image) => {
-            let textures = &image.textures;
-            let marks = textures.screen_marks.over(&textures.screen);
-            layered_picture(
-                pictures.thumbnails,
-                turns,
-                index,
-                &textures.screen,
-                area,
-                width,
-                height,
-            )
-            .children(peaking_overlay(marks, index, turns, width, height))
-        }
+        Some(image) => layered_picture(
+            pictures.thumbnails,
+            turns,
+            index,
+            &image.textures.screen,
+            area,
+            width,
+            height,
+        ),
         None => area.children(thumbnail_underlay(
             pictures.thumbnails,
             turns,

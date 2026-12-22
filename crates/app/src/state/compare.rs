@@ -3,6 +3,7 @@ use crate::theme::{size, space};
 
 impl State {
     pub(crate) fn open_compare(&mut self) {
+        self.keep_open_crop();
         if !self.browsing.show_compare() {
             return;
         }

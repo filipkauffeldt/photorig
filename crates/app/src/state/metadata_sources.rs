@@ -80,6 +80,7 @@ impl State {
         self.photos.wake_mark_scan_through(&waker);
         self.photos.wake_shooting_info_through(waker.clone());
         self.photos.wake_preview_sizes_through(waker.clone());
+        self.cropping.wake_reads_through(waker.clone());
         self.metadata.wake_through(waker);
     }
 
@@ -92,6 +93,7 @@ impl State {
         let fields_read = self.metadata.take_background_reads();
         let shooting_info_read = self.photos.take_shooting_info_reads();
         let preview_sizes_read = self.read_preview_sizes_for_the_open_dialog();
+        let crop_picture_read = self.take_crop_picture_reads();
         let opens = self.metadata.take_background_opens();
         let photos_opened = !opens.opened.is_empty();
         let captions_read = !scanned.read.is_empty() && self.browsing.filter().details.no_caption;
@@ -101,6 +103,7 @@ impl State {
             || fields_read
             || shooting_info_read
             || preview_sizes_read
+            || crop_picture_read
             || photos_opened
             || !opens.failures.is_empty();
         for failure in opens.failures {
