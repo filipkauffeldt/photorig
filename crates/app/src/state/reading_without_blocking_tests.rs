@@ -33,11 +33,13 @@ fn folder_with_a_captioned_jpeg() -> tempfile::TempDir {
 
 pub(super) fn state_over(folder: &Path, decode_inline: bool) -> State {
     let folder = Folder::at(folder);
-    let items: Arc<[Item]> = library::items_in_folders(&folder.members).unwrap().into();
+    let listing = library::items_in_folders(&folder.members).unwrap();
+    let items: Arc<[Item]> = listing.items.into();
     let loader = Arc::new(Loader::new(items.clone(), decode_inline));
     let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
     state.browsing.stage_grid_width(868.0);
     state.folder = folder;
+    state.files_not_shown = listing.files_not_shown;
     state.metadata = EditedPhotos::new(SidecarStore::new());
     state
 }

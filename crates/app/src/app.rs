@@ -55,7 +55,9 @@ fn items_before_any_folder_opens(options: &Options) -> Arc<[Item]> {
 
 pub(crate) fn load_items(options: &Options) -> Result<Arc<[Item]>, AppError> {
     match &options.folder {
-        Some(folder) => Ok(library::items_in_folder(&crate::state::canonical(folder))?.into()),
+        Some(folder) => Ok(library::items_in_folder(&crate::state::canonical(folder))?
+            .items
+            .into()),
         None => Ok((0..options.synthetic_count).map(Item::Synthetic).collect()),
     }
 }

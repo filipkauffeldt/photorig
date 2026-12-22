@@ -11,7 +11,7 @@ use crate::shooting_info::tests::jpeg_with_exposure;
 const FIRST_PHOTO: usize = 0;
 
 fn photos_over(folder: &Path) -> Photos {
-    let items = library::items_in_folder(folder).unwrap();
+    let items = library::items_in_folder(folder).unwrap().items;
     Photos::listing(&items)
 }
 
@@ -126,7 +126,7 @@ fn a_read_from_the_previous_folder_does_not_land_on_the_new_folders_photo_with_t
     photos.read_shooting_info_in_background_of(FIRST_PHOTO);
     let_the_reads_finish();
 
-    let next_items = library::items_in_folder(next.path()).unwrap();
+    let next_items = library::items_in_folder(next.path()).unwrap().items;
     photos.replace_with(&next_items, 0);
     photos.read_shooting_info_in_background_of(FIRST_PHOTO);
     let photo = photos.records[FIRST_PHOTO].id;

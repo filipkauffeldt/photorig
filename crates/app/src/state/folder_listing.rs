@@ -8,7 +8,7 @@ use crate::error::{AppError, describe};
 use crate::folder_identity::{ViewedFolders, same_folder};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
-use crate::library::{self, Item};
+use crate::library::{self, FilesNotShown, Item};
 use crate::settings::Settings;
 
 #[derive(Clone)]
@@ -53,6 +53,7 @@ impl RecencyToKeep {
 struct ListedFolder {
     items: Arc<[Item]>,
     folder: Folder,
+    files_not_shown: FilesNotShown,
 }
 
 struct ListingRequest {
@@ -161,10 +162,11 @@ fn list_the_target(target: ListingTarget) -> Result<ListedFolder, AppError> {
         ListingTarget::Folder { path, missing } => Folder::at(&path).missing_from_it(missing),
         ListingTarget::Several(folder) => folder,
     };
-    let items = library::items_in_folders(&folder.members)?;
+    let listing = library::items_in_folders(&folder.members)?;
     Ok(ListedFolder {
-        items: items.into(),
+        items: listing.items.into(),
         folder,
+        files_not_shown: listing.files_not_shown,
     })
 }
 
@@ -254,7 +256,12 @@ impl State {
         recency: Option<RecencyToKeep>,
         transaction: &mut Tx,
     ) {
-        self.show_photos(&listed.items, listed.folder, transaction);
+        let ListedFolder {
+            items,
+            folder,
+            files_not_shown,
+        } = listed;
+        self.show_photos(&items, folder, files_not_shown, transaction);
         if let Some(recency) = recency {
             recency.restore(&mut self.settings);
             self.save_settings();
@@ -323,8 +330,8 @@ mod tests {
     #[test]
     fn a_listing_replaced_by_a_later_one_is_never_shown() {
         let first = folder_holding(&["a.jpg"]);
-        let skipped = folder_holding(&["skipped.jpg"]);
-        let wanted = folder_holding(&["wanted.jpg"]);
+        let skipped = folder_holding(&["skipped.jpg", "one.MOV", "two.MOV", "three.MOV"]);
+        let wanted = folder_holding(&["wanted.jpg", "one.HEIC"]);
         let mut state = state_over(first.path(), false);
 
         state.view_only(skipped.path(), &mut Tx::default());
@@ -333,6 +340,7 @@ mod tests {
 
         assert_eq!(shown_folder(&state), Some(canonical_of(wanted.path())));
         assert_eq!(names_shown(&state), ["wanted.jpg"]);
+        assert_eq!(state.files_not_shown.total(), 1);
         assert!(!state.settings.lists_folder(skipped.path()));
     }
 
@@ -352,16 +360,18 @@ mod tests {
 
     #[test]
     fn showing_a_folder_at_once_drops_the_listing_still_in_flight() {
-        let first = folder_holding(&["a.jpg"]);
-        let slow = folder_holding(&["slow.jpg"]);
+        let first = folder_holding(&["a.jpg", "clip.MOV"]);
+        let slow = folder_holding(&["slow.jpg", "slow.HEIC"]);
         let mut state = state_over(first.path(), false);
         state.view_only(slow.path(), &mut Tx::default());
 
         state.show_empty_library(&mut Tx::default());
+        assert_eq!(state.files_not_shown.total(), 0);
         state.finish_listing_folders(&mut Tx::default());
 
         assert_eq!(shown_folder(&state), None);
         assert!(names_shown(&state).is_empty());
+        assert_eq!(state.files_not_shown.total(), 0);
     }
 
     #[test]
@@ -385,7 +395,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_cannot_be_listed_is_reported_and_leaves_the_open_folder_shown() {
-        let first = folder_holding(&["a.jpg"]);
+        let first = folder_holding(&["a.jpg", "clip.MOV"]);
         let gone = first.path().join("gone");
         let mut state = state_over(first.path(), false);
 
@@ -396,5 +406,6 @@ mod tests {
         assert_eq!(toast.message, "Cannot open folder");
         assert_eq!(shown_folder(&state), Some(canonical_of(first.path())));
         assert_eq!(names_shown(&state), ["a.jpg"]);
+        assert_eq!(state.files_not_shown.total(), 1);
     }
 }

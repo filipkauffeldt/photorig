@@ -8,6 +8,7 @@ use rune::{
 use rune_kit::{Button, ButtonVariant, ScrollBar};
 
 use super::crop::crop_outline;
+use super::files_not_shown::empty_grid_details;
 use super::marks::grouped_thousands;
 use super::marks::{
     cover, earned_stars, label_dot, picture_opacity, speaker_mark, tag_square, upload_mark_of,
@@ -33,7 +34,7 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         return empty_library();
     }
     if state.browsing.order().grid().is_empty() {
-        return empty_grid();
+        return empty_grid(state);
     }
     let layout = state.grid_layout();
     let report_scroll_offset = state.browsing.grid().scroll_offset_reporter();
@@ -132,11 +133,20 @@ fn empty_library() -> El {
         .child(open_folder)
 }
 
-fn empty_grid() -> El {
-    el().grow(1.0)
+fn empty_grid(state: &State) -> El {
+    let files_not_shown = (!state.photos.has_photos())
+        .then(|| empty_grid_details(&state.files_not_shown))
+        .flatten();
+    col()
+        .key("empty-grid")
+        .grow(1.0)
+        .min_w(0.0)
         .h_full()
+        .px(size::SHEET_PAD)
         .center()
+        .gap(space::S)
         .child(text("No images").font(type_::CRUMB).color(colors().muted))
+        .children(files_not_shown)
 }
 
 fn virtual_grid_of_cells(layout: GridLayout, order: &Order) -> El {

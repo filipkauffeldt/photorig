@@ -109,7 +109,7 @@ use rune::{Mods, Tx, Waker};
 use crate::config_files::ConfigFiles;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
-use crate::library::Item;
+use crate::library::{FilesNotShown, Item};
 use crate::loader::{Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{EditedPhotos, MemoryStore};
 use crate::settings::Settings;
@@ -203,6 +203,7 @@ pub(crate) use zoom::{ZoomStep, ZoomedDetail, ZoomedPicture};
 
 pub(crate) struct State {
     pub(crate) folder: Folder,
+    pub(crate) files_not_shown: FilesNotShown,
     pub(crate) photos: Photos,
     pub(crate) browsing: Browsing,
     pub(crate) loupe: Loupe,
@@ -250,6 +251,7 @@ impl State {
         let width_beside_panels = width_beside_the_panels(window_width);
         let mut state = Self {
             folder: Folder::default(),
+            files_not_shown: FilesNotShown::default(),
             photos: Photos::listing(items),
             browsing: Browsing::new(width_beside_panels),
             loupe: Loupe::default(),

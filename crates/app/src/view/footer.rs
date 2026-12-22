@@ -3,6 +3,7 @@ use rune::{El, Tx, el, row, spacer, text};
 use rune_kit::{ControlSize, Slider};
 
 use super::batch_jobs::batch_progress_slot;
+use super::files_not_shown::footer_notice;
 use super::greyed_out_without_photos;
 use super::marks::{grouped_thousands, tag_square};
 use crate::settings::ThumbnailsPerRow;
@@ -28,6 +29,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
             &state.browsing,
             state.folder.members.len(),
         ))
+        .children(footer_notice(&state.files_not_shown))
         .children(
             [
                 auto_advance_toggle(general.auto_advance),

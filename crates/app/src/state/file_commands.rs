@@ -540,13 +540,15 @@ impl State {
             .photos
             .record(self.browsing.cursor())
             .map(|record| record.path.clone());
-        let items: Arc<[Item]> = match library::items_in_folders(&self.folder.members) {
-            Ok(items) => items.into(),
+        let listing = match library::items_in_folders(&self.folder.members) {
+            Ok(listing) => listing,
             Err(error) => {
                 self.notices.report_problem("Cannot re-read folder", &error);
                 return;
             }
         };
+        let items: Arc<[Item]> = listing.items.into();
+        self.files_not_shown = listing.files_not_shown;
         let loader = Loader::new(items.clone(), self.loader.decodes_inline());
         if let Some(waker) = &self.waker {
             loader.set_waker(waker.clone());
@@ -658,7 +660,10 @@ mod tests {
 
     fn state_over(folder: &Path) -> State {
         let folder = Folder::at(folder);
-        let items: Arc<[Item]> = library::items_in_folders(&folder.members).unwrap().into();
+        let items: Arc<[Item]> = library::items_in_folders(&folder.members)
+            .unwrap()
+            .items
+            .into();
         let loader = Arc::new(Loader::new(items.clone(), false));
         let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
         state.browsing.stage_grid_width(868.0);

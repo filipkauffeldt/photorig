@@ -255,6 +255,9 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
 
 pub(super) fn set_headline_and_city(app: &mut Harness, index: usize, headline: &str, city: &str) {
     let photo = app.state().photos.records()[index].id;
+    app.wait_until("the fields to edit", |state| {
+        state.metadata.fields(photo).is_some()
+    });
     let (headline, city) = (headline.to_owned(), city.to_owned());
     app.runtime.update(move |state, _| {
         let fields = state.metadata.unsaved_fields_mut(photo).unwrap();
