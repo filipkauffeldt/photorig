@@ -9,7 +9,10 @@ use crate::theme::{colors, field_kit, kit, size, space, type_};
 use crate::view_text::counted;
 
 pub(super) fn delete_dialog(state: &State) -> El {
-    let subject = counted(state.delete_count(), state.photos.counts().noun());
+    let subject = counted(
+        state.browsing.action_targets().len(),
+        state.photos.counts().noun(),
+    );
     confirmation_sheet(Confirmation {
         sheet_key: "delete-sheet",
         title: "Delete",
@@ -253,7 +256,8 @@ fn number_input(
 
 fn shift_preview(state: &State, window: &ShiftWindow) -> El {
     let rows = state
-        .shifted_time_preview(window.offset_seconds())
+        .photos
+        .shifted_time_preview(state.browsing.cursor(), window.offset_seconds())
         .map(|(before, after)| vec![shift_row("Now", before), shift_row("After", after)])
         .unwrap_or_else(|| {
             vec![
@@ -285,8 +289,17 @@ fn shift_row(label: &'static str, time: chrono::NaiveDateTime) -> El {
 }
 
 fn shift_footer(state: &State, window: &ShiftWindow) -> El {
-    let can_shift = state.shift_target_count() > 0 && window.offset_seconds() != 0;
-    let count = counted(state.shift_target_count(), state.photos.counts().noun());
+    let can_shift = state
+        .photos
+        .shift_target_count(state.browsing.action_targets())
+        > 0
+        && window.offset_seconds() != 0;
+    let count = counted(
+        state
+            .photos
+            .shift_target_count(state.browsing.action_targets()),
+        state.photos.counts().noun(),
+    );
     let confirm = Button::new(format!("Shift {count}"))
         .variant(ButtonVariant::Contrast)
         .disabled(!can_shift)

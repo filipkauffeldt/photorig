@@ -72,7 +72,7 @@ fn folder_card(
         true => (colors().raised, colors().text),
         false => (Color::TRANSPARENT, Color::TRANSPARENT),
     };
-    let removal = (!state.is_the_open_view(card)).then(|| removal_cross(position, selected));
+    let removal = (!state.folder.is_the_open_view(card)).then(|| removal_cross(position, selected));
     card_frame(fit, ring)
         .key(switcher_card_key(position))
         .fill(fill)

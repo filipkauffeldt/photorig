@@ -167,26 +167,6 @@ impl State {
         }
     }
 
-    pub(crate) fn shifted_time_preview(
-        &self,
-        offset: i64,
-    ) -> Option<(NaiveDateTime, NaiveDateTime)> {
-        let record = self.photos.record(self.browsing.cursor())?;
-        let before = record.capture_time?;
-        let after = before
-            .checked_add_signed(chrono::TimeDelta::seconds(offset))
-            .filter(|&after| after != before)?;
-        Some((before, after))
-    }
-
-    pub(crate) fn shift_target_count(&self) -> usize {
-        self.browsing
-            .action_targets()
-            .into_iter()
-            .filter(|&index| self.photos.record(index).is_some_and(has_a_clock_time))
-            .count()
-    }
-
     pub(crate) fn apply_shift_capture_time(&mut self, _transaction: &mut Tx) -> bool {
         let Overlay::ShiftTime(window) = &self.overlay.top else {
             return false;
@@ -447,6 +427,28 @@ impl State {
 impl PhotoHolds {
     fn is_shifting_capture_times(&self) -> bool {
         self.work() == Some(HoldingWork::CaptureTimeShift)
+    }
+}
+
+impl Photos {
+    pub(crate) fn shifted_time_preview(
+        &self,
+        index: usize,
+        offset: i64,
+    ) -> Option<(NaiveDateTime, NaiveDateTime)> {
+        let record = self.record(index)?;
+        let before = record.capture_time?;
+        let after = before
+            .checked_add_signed(chrono::TimeDelta::seconds(offset))
+            .filter(|&after| after != before)?;
+        Some((before, after))
+    }
+
+    pub(crate) fn shift_target_count(&self, targets: Vec<usize>) -> usize {
+        targets
+            .into_iter()
+            .filter(|&index| self.record(index).is_some_and(has_a_clock_time))
+            .count()
     }
 }
 

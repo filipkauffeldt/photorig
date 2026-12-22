@@ -10,7 +10,7 @@ use crate::ingest::{
     OrderError, amount_to_copy, measure_free_space_in_background, media_mounted_at,
 };
 use crate::problem::Problem;
-use crate::settings::{IngestFileTypes, IngestLocks};
+use crate::settings::{IngestFileTypes, IngestLocks, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IngestPath {
@@ -240,49 +240,6 @@ impl State {
         }
     }
 
-    pub(crate) fn amount_to_copy(&self) -> Option<AmountToCopy> {
-        let filters = self.settings.ingest.ingest_filters();
-        amount_to_copy(self.ingest.sources_to_copy(), &filters)
-    }
-
-    pub(crate) fn order_for_new_cards(&self) -> Result<IngestOrder, OrderError> {
-        match self.ingest.running_order() {
-            Some(running) => Ok(running.clone()),
-            None => IngestOrder::from_settings(&self.settings),
-        }
-    }
-
-    pub(crate) fn ingest_sheet_problem(&self) -> Option<Problem> {
-        let from_settings = match self.order_for_new_cards() {
-            Ok(_) | Err(OrderError::NoDestination) => None,
-            Err(error) => Some(error.problem()),
-        };
-        let unchecked = || self.unchecked_copies_problem();
-        self.ingest
-            .problem
-            .clone()
-            .or(from_settings)
-            .or_else(unchecked)
-    }
-
-    fn unchecked_copies_problem(&self) -> Option<Problem> {
-        let filters = self.settings.ingest.ingest_filters();
-        let failure = self
-            .ingest
-            .sources_to_copy()
-            .find_map(|source| source.check_failure(&filters))?;
-        Some(Problem::new(
-            "Cannot check ingested files",
-            failure.to_owned(),
-        ))
-    }
-
-    pub(crate) fn can_start_ingest(&self) -> bool {
-        self.order_for_new_cards().is_ok()
-            && !(self.ingest.cards_to_ingest().is_empty()
-                && self.ingest.card_folders_to_watch().is_empty())
-    }
-
     pub(crate) fn start_ingest(&mut self, transaction: &mut Tx) {
         let cards = self.ingest.cards_to_ingest();
         let folders = self.ingest.card_folders_to_watch();
@@ -300,7 +257,7 @@ impl State {
         folders: Vec<Card>,
         transaction: &mut Tx,
     ) -> Result<(), OrderError> {
-        let order = self.order_for_new_cards()?;
+        let order = self.ingest.order_for_new_cards(&self.settings)?;
         self.ingest.refuse_overlapping_watches(&order, &folders)?;
         let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
@@ -329,6 +286,11 @@ impl State {
 }
 
 impl IngestState {
+    pub(crate) fn can_start_ingest(&self, settings: &Settings) -> bool {
+        self.order_for_new_cards(settings).is_ok()
+            && !(self.cards_to_ingest().is_empty() && self.card_folders_to_watch().is_empty())
+    }
+
     fn detect_cards_in_background(&mut self) {
         let post = self.inbox.post();
         let detect_cards = std::thread::Builder::new()
@@ -383,6 +345,41 @@ impl IngestState {
             self.destination_of_card
                 .insert(card.id(), order.destination.clone());
         }
+    }
+
+    pub(crate) fn amount_to_copy(&self, settings: &Settings) -> Option<AmountToCopy> {
+        let filters = settings.ingest.ingest_filters();
+        amount_to_copy(self.sources_to_copy(), &filters)
+    }
+
+    pub(crate) fn order_for_new_cards(
+        &self,
+        settings: &Settings,
+    ) -> Result<IngestOrder, OrderError> {
+        match self.running_order() {
+            Some(running) => Ok(running.clone()),
+            None => IngestOrder::from_settings(settings),
+        }
+    }
+
+    pub(crate) fn ingest_sheet_problem(&self, settings: &Settings) -> Option<Problem> {
+        let from_settings = match self.order_for_new_cards(settings) {
+            Ok(_) | Err(OrderError::NoDestination) => None,
+            Err(error) => Some(error.problem()),
+        };
+        let unchecked = || self.unchecked_copies_problem(settings);
+        self.problem.clone().or(from_settings).or_else(unchecked)
+    }
+
+    fn unchecked_copies_problem(&self, settings: &Settings) -> Option<Problem> {
+        let filters = settings.ingest.ingest_filters();
+        let failure = self
+            .sources_to_copy()
+            .find_map(|source| source.check_failure(&filters))?;
+        Some(Problem::new(
+            "Cannot check ingested files",
+            failure.to_owned(),
+        ))
     }
 }
 

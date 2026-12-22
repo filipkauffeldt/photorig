@@ -34,10 +34,6 @@ impl State {
         true
     }
 
-    pub(crate) fn delete_count(&self) -> usize {
-        self.browsing.action_targets().len()
-    }
-
     pub(crate) fn confirm_delete(&mut self, transaction: &mut Tx) {
         self.close_overlay();
         let targets = self.action_target_records();

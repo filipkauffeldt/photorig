@@ -1105,7 +1105,9 @@ fn the_job_list_opens_inside_the_sidebar_and_toggles_from_the_uploads_row() {
     let mut app = synthetic(5);
     let grid_width_before = app.runtime.find("sidebar").map(|_| {
         app.state()
-            .panel_length(crate::settings::PanelEdge::Sidebar)
+            .settings
+            .panels
+            .length_of(crate::settings::PanelEdge::Sidebar)
     });
 
     app.click("nav-uploads");
@@ -1117,7 +1119,9 @@ fn the_job_list_opens_inside_the_sidebar_and_toggles_from_the_uploads_row() {
     assert_eq!(
         Some(
             app.state()
-                .panel_length(crate::settings::PanelEdge::Sidebar)
+                .settings
+                .panels
+                .length_of(crate::settings::PanelEdge::Sidebar)
         ),
         grid_width_before
     );

@@ -186,7 +186,7 @@ impl State {
         let removable = self
             .folder_list
             .switcher_card_at(position)
-            .is_some_and(|card| !self.is_the_open_view(card));
+            .is_some_and(|card| !self.folder.is_the_open_view(card));
         if !removable {
             return;
         }
@@ -203,10 +203,6 @@ impl State {
                 );
             }
         }
-    }
-
-    pub(crate) fn is_the_open_view(&self, card: &SwitcherCard) -> bool {
-        self.folder.views(&card.folders)
     }
 
     pub(crate) fn switch_to_selected_folder(&mut self, transaction: &mut Tx) {
@@ -261,6 +257,10 @@ impl State {
 }
 
 impl Folder {
+    pub(crate) fn is_the_open_view(&self, card: &SwitcherCard) -> bool {
+        self.views(&card.folders)
+    }
+
     fn views(&self, folders: &ViewedFolders) -> bool {
         self.viewed().as_ref() == Some(folders)
     }

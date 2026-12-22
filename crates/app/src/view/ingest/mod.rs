@@ -244,15 +244,18 @@ fn add_folder_row() -> El {
 }
 
 fn start_row(state: &State) -> El {
-    let problem = state.ingest_sheet_problem().map(|problem| {
-        let summary = text(problem.summary.clone())
-            .font(type_::SECONDARY)
-            .color(colors().text);
-        problem_line(summary, &problem, ProblemSource::IngestSheet).key("ingest-problem")
-    });
+    let problem = state
+        .ingest
+        .ingest_sheet_problem(&state.settings)
+        .map(|problem| {
+            let summary = text(problem.summary.clone())
+                .font(type_::SECONDARY)
+                .color(colors().text);
+            problem_line(summary, &problem, ProblemSource::IngestSheet).key("ingest-problem")
+        });
     let start = Button::new("Ingest")
         .variant(ButtonVariant::Contrast)
-        .disabled(!state.can_start_ingest())
+        .disabled(!state.ingest.can_start_ingest(&state.settings))
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_ingest(transaction);
@@ -260,7 +263,8 @@ fn start_row(state: &State) -> El {
         .build(kit())
         .key("start-ingest");
     let total = state
-        .amount_to_copy()
+        .ingest
+        .amount_to_copy(&state.settings)
         .map(|amount| files_and_size("total", files_text(amount.files), amount.bytes));
     row()
         .w_full()

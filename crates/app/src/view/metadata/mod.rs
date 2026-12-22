@@ -78,7 +78,7 @@ pub(super) fn metadata_sidebar(state: &State, popups: &mut Vec<El>) -> El {
     let parts = InspectorParts::of(state);
     col()
         .key("inspector")
-        .w(state.panel_length(PanelEdge::Metadata))
+        .w(state.settings.panels.length_of(PanelEdge::Metadata))
         .h_full()
         .child(overlay_scrolled(scrolling_panel(&parts, popups)))
         .child(actions::action_bar(

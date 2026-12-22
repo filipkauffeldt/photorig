@@ -34,7 +34,7 @@ struct StripParts<'a> {
 impl<'a> StripParts<'a> {
     fn of(state: &'a State) -> Self {
         Self {
-            metrics: state.filmstrip_metrics(),
+            metrics: state.settings.filmstrip_metrics(),
             pictures: state.picture_sources(),
             uploads: &state.uploads,
             loader: &state.loader,
@@ -45,8 +45,8 @@ impl<'a> StripParts<'a> {
 }
 
 pub(super) fn filmstrip(state: &State) -> El {
-    let length = state.panel_length(PanelEdge::Filmstrip);
-    let metrics = state.filmstrip_metrics();
+    let length = state.settings.panels.length_of(PanelEdge::Filmstrip);
+    let metrics = state.settings.filmstrip_metrics();
     let scroller = row()
         .key(FILMSTRIP)
         .w_full()
@@ -79,7 +79,7 @@ fn room_under_the_marks(length: f32, metrics: &StripMetrics) -> f32 {
 }
 
 fn virtual_columns_of_frames(state: &State) -> El {
-    let metrics = state.filmstrip_metrics();
+    let metrics = state.settings.filmstrip_metrics();
     let order = state.browsing.order();
     let cursor_key = filmstrip_frame_key(state.browsing.cursor());
     row()

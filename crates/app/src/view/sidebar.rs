@@ -38,7 +38,7 @@ pub(super) fn sidebar(state: &State) -> El {
     };
     let panel = col()
         .key("sidebar")
-        .w(state.panel_length(PanelEdge::Sidebar))
+        .w(state.settings.panels.length_of(PanelEdge::Sidebar))
         .h_full()
         .scroll(ScrollSpec {
             stick_bottom: false,

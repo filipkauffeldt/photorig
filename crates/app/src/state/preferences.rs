@@ -11,10 +11,6 @@ use crate::settings::{
 use crate::strip_geometry::StripMetrics;
 
 impl State {
-    pub(crate) fn panel_length(&self, edge: PanelEdge) -> f32 {
-        self.settings.panels.length_of(edge)
-    }
-
     pub(crate) fn resize_panel(&mut self, edge: PanelEdge, length: f32) {
         self.settings.panels.set_length(edge, length);
     }
@@ -25,10 +21,6 @@ impl State {
 
     pub(crate) fn keep_panel_sizes(&mut self) {
         self.save_settings();
-    }
-
-    pub(crate) fn filmstrip_metrics(&self) -> StripMetrics {
-        StripMetrics::for_length(self.panel_length(PanelEdge::Filmstrip))
     }
 
     pub(crate) fn toggle_both_panels(&mut self, transaction: &mut Tx) {
@@ -252,6 +244,10 @@ impl State {
 }
 
 impl Settings {
+    pub(crate) fn filmstrip_metrics(&self) -> StripMetrics {
+        StripMetrics::for_length(self.panels.length_of(PanelEdge::Filmstrip))
+    }
+
     pub(crate) fn shows_info_row(&self, row: InfoRow) -> bool {
         self.general.hidden_info_rows.shows(row)
     }

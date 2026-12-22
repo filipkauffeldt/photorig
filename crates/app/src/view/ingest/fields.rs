@@ -156,10 +156,13 @@ fn path_choice(
 
 fn free_space_label(state: &State, which: IngestPath, folder: Option<&Path>) -> Option<El> {
     let available = *state.ingest.free_space.get(folder?)?;
-    let needed = state.amount_to_copy().map(|amount| match which {
-        IngestPath::Backup => amount.backup_bytes,
-        IngestPath::Destination | IngestPath::Template => amount.destination_bytes,
-    });
+    let needed = state
+        .ingest
+        .amount_to_copy(&state.settings)
+        .map(|amount| match which {
+            IngestPath::Backup => amount.backup_bytes,
+            IngestPath::Destination | IngestPath::Template => amount.destination_bytes,
+        });
     let note = free_space_note(available, needed);
     let ink = match note.warns {
         true => colors().text,

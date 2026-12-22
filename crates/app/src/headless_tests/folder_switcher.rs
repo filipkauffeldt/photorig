@@ -799,6 +799,7 @@ fn the_open_views_card_counts_toward_the_limit() {
 
     assert!(
         app.state()
+            .folder
             .is_the_open_view(&app.state().folder_list.switcher_cards()[0])
     );
     assert_eq!(app.state().folder_list.switcher_cards().len(), 5);
@@ -1051,6 +1052,7 @@ fn the_settings_preview_shows_the_views_the_switcher_would_show_in_the_same_orde
     assert_eq!(in_the_preview, app.switcher_cards());
     assert!(
         app.state()
+            .folder
             .is_the_open_view(&app.state().folder_list.switcher_cards()[0])
     );
 }
