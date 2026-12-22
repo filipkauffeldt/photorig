@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 struct Slot<Request> {
@@ -10,24 +11,12 @@ struct Slot<Request> {
 struct Waiting<Request> {
     latest: Option<Request>,
     serving: bool,
-    thread_stopped: bool,
     shutting_down: bool,
 }
 
 impl<Request> Waiting<Request> {
     fn has_work_left(&self) -> bool {
-        !self.thread_stopped && (self.latest.is_some() || self.serving)
-    }
-}
-
-struct MarksTheThreadStoppedWhenDropped<'slot, Request>(&'slot Slot<Request>);
-
-impl<Request> Drop for MarksTheThreadStoppedWhenDropped<'_, Request> {
-    fn drop(&mut self) {
-        let mut waiting = lock(&self.0.waiting);
-        waiting.thread_stopped = true;
-        waiting.serving = false;
-        self.0.went_idle.notify_all();
+        self.latest.is_some() || self.serving
     }
 }
 
@@ -46,7 +35,6 @@ impl<Request: Send + 'static> LatestRequestWorker<Request> {
             waiting: Mutex::new(Waiting {
                 latest: None,
                 serving: false,
-                thread_stopped: false,
                 shutting_down: false,
             }),
             arrived: Condvar::new(),
@@ -96,9 +84,9 @@ impl<Request> Drop for LatestRequestWorker<Request> {
 }
 
 fn serve_until_shut_down<Request>(slot: &Slot<Request>) {
-    let _stopped_on_exit = MarksTheThreadStoppedWhenDropped(slot);
     while let Some(request) = wait_for_the_latest_request(slot) {
-        (slot.serve)(request);
+        // Serving touches no guarded worker state, so a panic leaves the next request safe to serve.
+        let _ = catch_unwind(AssertUnwindSafe(|| (slot.serve)(request)));
         mark_idle(slot);
     }
 }
@@ -249,10 +237,22 @@ mod tests {
     }
 
     #[test]
-    fn waiting_until_idle_returns_when_the_serving_thread_panics() {
-        let mut worker = LatestRequestWorker::new("test-worker", |_: u32| panic!("serving failed"));
+    fn a_request_that_panics_does_not_stop_the_next_one() {
+        let (started, serving) = mpsc::channel();
+        let (served, results) = mpsc::channel();
+        let mut worker = LatestRequestWorker::new("test-worker", move |request: u32| {
+            started.send(request).unwrap();
+            if request == 1 {
+                panic!("serving failed");
+            }
+            served.send(request).unwrap();
+        });
         worker.request(1).unwrap();
+        assert_eq!(serving.recv_timeout(PATIENCE).unwrap(), 1);
+        worker.wait_until_idle();
+        worker.request(2).unwrap();
 
+        assert_eq!(results.recv_timeout(PATIENCE).unwrap(), 2);
         worker.wait_until_idle();
     }
 }
