@@ -30,6 +30,7 @@ pub use color_space::CameraColorSpace;
 pub use data_end::data_end;
 pub use focus::{FocusArea, FocusPoints};
 pub use in_camera_rating::{CameraRating, read_camera_rating};
+pub use movie::MovieInfo;
 
 mod canon;
 mod canon_cr3;
@@ -40,8 +41,10 @@ mod focus;
 mod fujifilm;
 mod gps;
 mod in_camera_rating;
+mod iso_boxes;
 mod jpeg_markers;
 mod maker_note;
+mod movie;
 mod mpf;
 mod nikon;
 mod olympus;

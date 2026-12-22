@@ -708,6 +708,7 @@ mod canon_cr3;
 mod formats;
 mod fujifilm;
 mod in_camera_rating;
+mod movie;
 mod mpf;
 
 const LATITUDE_REF: u16 = 0x0001;
