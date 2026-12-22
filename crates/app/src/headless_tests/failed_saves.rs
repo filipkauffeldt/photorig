@@ -2,7 +2,7 @@ use std::path::Path;
 
 use photorig_core::{Action, Rating};
 use photorig_meta::read_photo_metadata;
-use rune::{Key, TextEdit};
+use rune::{CloseResponse, Key, TextEdit};
 
 use super::*;
 use crate::facts::tests::exif_tiff;
@@ -72,6 +72,14 @@ fn delete_the_photo(app: &mut Harness, folder: &TempDir) {
     app.settle();
 }
 
+fn close_response(app: &mut Harness) -> CloseResponse {
+    let mut answer = CloseResponse::Close;
+    app.runtime
+        .update(|state, _| answer = state.ask_before_closing());
+    app.settle();
+    answer
+}
+
 #[test]
 fn a_failed_save_stays_visible_for_as_long_as_it_is_unsaved() {
     let folder = one_jpeg();
@@ -114,6 +122,16 @@ fn coming_back_to_a_folder_shows_the_edit_that_is_not_saved_yet() {
     view(&mut app, folder.path());
 
     assert_eq!(app.state().photos.records()[0].rating, Rating(3));
+}
+
+#[test]
+fn quitting_with_an_unsaved_edit_asks_first() {
+    let folder = one_jpeg();
+    let (mut app, _) = open_with_an_unsaved_rating(&folder);
+
+    assert_eq!(close_response(&mut app), CloseResponse::Defer);
+    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(app.shows_text("1 photo not saved"));
 }
 
 #[test]
@@ -176,6 +194,33 @@ fn undoing_an_unsaved_edit_leaves_the_file_as_it_was() {
 
     assert_eq!(rating_on_disk(&jpeg), Rating(0));
     assert_eq!(app.state().photos.records()[0].rating, Rating(0));
+}
+
+#[test]
+fn retry_on_quitting_keeps_asking_until_the_edit_is_saved() {
+    let folder = one_jpeg();
+    let jpeg = folder.path().join("a.jpg");
+    let (mut app, original) = open_with_an_unsaved_rating(&folder);
+    close_response(&mut app);
+
+    press_button(&mut app, "Retry");
+    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    repair(&jpeg, &original);
+    press_button(&mut app, "Retry");
+
+    assert!(matches!(app.state().overlay, Overlay::None));
+    assert_eq!(rating_on_disk(&jpeg), Rating(3));
+    assert_eq!(close_response(&mut app), CloseResponse::Close);
+}
+
+#[test]
+fn closing_with_everything_saved_asks_nothing() {
+    let folder = one_jpeg();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    app.press(Key::Text("3".into()));
+
+    assert_eq!(close_response(&mut app), CloseResponse::Close);
 }
 
 #[test]

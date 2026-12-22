@@ -12,6 +12,11 @@ impl State {
         }
     }
 
+    pub(crate) fn unsaved_photo_count_line(&self) -> Option<String> {
+        let count = self.metadata.unsaved().one_file_per_photo().len();
+        (count > 0).then(|| format!("{} not saved", counted(count)))
+    }
+
     pub(super) fn unsaved_metadata_detail(&self) -> Option<String> {
         let unsaved = self.metadata.unsaved();
         unsaved.reason_of(unsaved.one_file_per_photo().first()?)

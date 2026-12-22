@@ -83,7 +83,6 @@ impl UnsavedChanges {
         self.lock().by_file.keys().cloned().collect()
     }
 
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.lock().by_file.is_empty()
     }
