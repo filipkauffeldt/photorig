@@ -274,6 +274,8 @@ impl State {
         if targets.is_empty() || self.refuse_while_photos_are_held() {
             return;
         }
+        self.commit_open_field();
+        let check = self.metadata.retry_unsaved_then_check();
         let destination = destination.to_owned();
         let label = format!("Copying to {}", library::file_name(&destination));
         self.start_file_operation(
@@ -282,7 +284,12 @@ impl State {
             targets.len(),
             Vec::new(),
             move |before_each_photo| {
-                let outcome = file_ops::copy_photos(&targets, &destination, before_each_photo);
+                let outcome = file_ops::copy_photos(
+                    &targets,
+                    &destination,
+                    |photo| check.refuse_unsaved(photo),
+                    before_each_photo,
+                );
                 FileOperationReport::Copied {
                     destination,
                     outcome,

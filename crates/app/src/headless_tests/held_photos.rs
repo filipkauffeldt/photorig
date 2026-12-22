@@ -297,6 +297,21 @@ fn quitting_asks_again_when_an_edit_held_by_the_rename_cannot_be_saved() {
 }
 
 #[test]
+fn a_copy_holds_the_caption_still_being_typed() {
+    let folder = raw_folder(&["a.NEF"]);
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open_at_its_first_photo(&folder);
+    app.command_key('i');
+    app.type_text("Fans arrive");
+
+    start_copy(&mut app, &destination);
+    wait_for_the_jobs(&mut app);
+
+    let copied = destination.path().join("a.NEF");
+    assert_eq!(caption_of_file(&copied).as_deref(), Some("Fans arrive"));
+}
+
+#[test]
 fn a_copy_into_the_open_folder_keeps_the_caption_being_typed() {
     let folder = raw_folder(&["a.NEF"]);
     let mut app = open_at_its_first_photo(&folder);

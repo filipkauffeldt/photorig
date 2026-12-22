@@ -285,7 +285,7 @@ fn a_copy_stopped_after_some_photos_says_how_many_and_offers_no_undo() {
         let destination = canonical(destination.path());
         move |state, _| {
             let records = state.photos.records().to_vec();
-            let outcome = file_ops::copy_photos(&records, &destination, stop_after(2));
+            let outcome = file_ops::copy_photos(&records, &destination, |_| Ok(()), stop_after(2));
             state
                 .file_operations
                 .post()

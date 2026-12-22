@@ -42,6 +42,8 @@ pub(crate) enum FileOpError {
         cause: Box<FileOpError>,
         stranded: Vec<MovedFile>,
     },
+    #[error("{0}")]
+    MetadataNotSaved(String),
     #[error("{path}: {reason}")]
     RejectedName { path: PathBuf, reason: &'static str },
 }
@@ -223,6 +225,7 @@ pub(crate) struct RenamePlan {
 pub(crate) fn copy_photos(
     records: &[ImageRecord],
     destination: &Path,
+    refuse_unsaved: impl Fn(&Path) -> Result<(), String>,
     before_each_photo: impl FnMut(usize, &Path) -> ControlFlow<()>,
 ) -> BatchOutcome {
     let mut taken = match TakenStems::in_folder(destination) {
@@ -230,6 +233,7 @@ pub(crate) fn copy_photos(
         Err(failure) => return BatchOutcome::failed_before_starting(failure),
     };
     place_each_photo(records, path_of_record, before_each_photo, |record| {
+        refuse_unsaved(&record.path).map_err(FileOpError::MetadataNotSaved)?;
         copy_one_photo(record, destination, &mut taken)
     })
 }
@@ -1554,7 +1558,7 @@ mod tests {
         ];
         let destination = tempfile::tempdir().unwrap();
 
-        let outcome = copy_photos(&records, destination.path(), never_cancelled);
+        let outcome = copy_photos(&records, destination.path(), |_| Ok(()), never_cancelled);
 
         assert_eq!(outcome.placed.len(), 2);
         assert!(outcome.failures.is_empty() && !outcome.cancelled);
@@ -1582,7 +1586,7 @@ mod tests {
         let (folder, records) = folder_of_photos(&["a.NEF", "b.NEF"]);
         let destination = tempfile::tempdir().unwrap();
 
-        let outcome = copy_photos(&records, destination.path(), cancelled_after(0));
+        let outcome = copy_photos(&records, destination.path(), |_| Ok(()), cancelled_after(0));
 
         assert!(outcome.cancelled);
         assert!(outcome.placed.is_empty() && outcome.failures.is_empty());
@@ -1671,10 +1675,15 @@ mod tests {
         let destination = tempfile::tempdir().unwrap();
         let mut announced = Vec::new();
 
-        copy_photos(&records, destination.path(), |position, photo| {
-            announced.push((position, photo.to_owned()));
-            ControlFlow::Continue(())
-        });
+        copy_photos(
+            &records,
+            destination.path(),
+            |_| Ok(()),
+            |position, photo| {
+                announced.push((position, photo.to_owned()));
+                ControlFlow::Continue(())
+            },
+        );
 
         assert_eq!(
             announced,
@@ -1691,7 +1700,7 @@ mod tests {
         std::fs::remove_file(&records[1].path).unwrap();
         let destination = tempfile::tempdir().unwrap();
 
-        let outcome = copy_photos(&records, destination.path(), never_cancelled);
+        let outcome = copy_photos(&records, destination.path(), |_| Ok(()), never_cancelled);
 
         assert_eq!(outcome.placed.len(), 2);
         assert_eq!(outcome.failures.len(), 1);
