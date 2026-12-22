@@ -50,6 +50,15 @@ pub(super) fn read_jpeg_frame_size(
     read_frame_header_size(source, &frame)
 }
 
+pub(super) fn starts_a_jpeg(source: &mut impl Source) -> Result<bool> {
+    let mut first_bytes = [0; START_OF_IMAGE.len()];
+    if !source.contains(0, first_bytes.len() as u64) {
+        return Ok(false);
+    }
+    source.read_at(0, &mut first_bytes)?;
+    Ok(first_bytes == START_OF_IMAGE)
+}
+
 pub(super) fn open_exif_in_jpeg(
     source: &mut impl Source,
     jpeg_start: u64,

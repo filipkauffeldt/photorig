@@ -1,6 +1,5 @@
 use std::ops::Range;
 
-use super::in_camera_rating::read_xmp_rating;
 use super::maker_note::{MakerNote, VendorNote};
 use super::previews::{jpeg_preview_spanning, sort_smallest_first_without_duplicates};
 use super::{Directories, ExifDirectory, Preview, PreviewKind, RawInfo, describe};
@@ -55,7 +54,6 @@ struct CanonBoxes {
     thumbnail: Option<IsoBox>,
     preview: Option<IsoBox>,
     first_track_sample: Option<Range<u64>>,
-    xmp_packet: Option<IsoBox>,
 }
 
 pub(super) fn is_canon_cr3(source: &mut impl Source) -> Result<bool> {
@@ -71,11 +69,12 @@ pub(super) fn read_canon_cr3(source: &mut impl Source) -> Result<RawInfo> {
     let canon_boxes = locate_canon_boxes(source)?;
     let directories = read_metadata_directories(source, &canon_boxes)?;
     let previews = read_embedded_jpegs(source, &canon_boxes)?;
-    let xmp_packet = canon_boxes.xmp_packet.map(|xmp_box| xmp_box.body);
-    Ok(RawInfo {
-        in_camera_rating: read_xmp_rating(source, xmp_packet)?,
-        ..describe(source, &directories, previews)?
-    })
+    describe(source, &directories, previews)
+}
+
+pub(super) fn locate_xmp_box(source: &mut impl Source) -> Result<Option<Range<u64>>> {
+    let top_level = read_children(source, 0..source.byte_length())?;
+    Ok(find_uuid(source, &top_level, XMP_UUID)?.map(|xmp_box| xmp_box.body))
 }
 
 fn locate_canon_boxes(source: &mut impl Source) -> Result<CanonBoxes> {
@@ -91,7 +90,6 @@ fn locate_canon_boxes(source: &mut impl Source) -> Result<CanonBoxes> {
         thumbnail: find(&metadata, THUMBNAIL_BOX).cloned(),
         preview: none_if_damaged(locate_preview(source, &top_level))?.flatten(),
         first_track_sample: none_if_damaged(locate_first_track_sample(source, &movie))?.flatten(),
-        xmp_packet: none_if_damaged(find_uuid(source, &top_level, XMP_UUID))?.flatten(),
     })
 }
 

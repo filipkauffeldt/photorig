@@ -46,6 +46,59 @@ fn reads_three_stars_from_wherever_each_container_keeps_them() {
     }
 }
 
+#[test]
+fn tells_no_stars_from_no_rating_and_from_a_file_it_cannot_read() {
+    let jpeg = |payload: &[u8]| with_app1_segment(&solid_jpeg(64, 48), payload);
+    let xmp_jpeg = |rating: &str| {
+        let packet = camera_xmp_packet(rating);
+        jpeg(
+            &[
+                b"http://ns.adobe.com/xap/1.0/\0".as_slice(),
+                packet.as_bytes(),
+            ]
+            .concat(),
+        )
+    };
+    for (name, file_bytes, expected) in [
+        (
+            "a rated JPEG",
+            xmp_jpeg("element:4"),
+            Some(CameraRating::Stars(Rating(4))),
+        ),
+        (
+            "an unrated JPEG",
+            xmp_jpeg("element:0"),
+            Some(CameraRating::NoStars),
+        ),
+        (
+            "a rejected JPEG",
+            xmp_jpeg("attribute:-1"),
+            Some(CameraRating::NoStars),
+        ),
+        (
+            "a JPEG with a junk rating",
+            xmp_jpeg("element:five"),
+            Some(CameraRating::NotStated),
+        ),
+        (
+            "a bare JPEG",
+            solid_jpeg(64, 48),
+            Some(CameraRating::NotStated),
+        ),
+        (
+            "an unrated older RAF",
+            raf_with_maker_note_rating(0),
+            Some(CameraRating::NoStars),
+        ),
+        ("a cut off header", b"II*\0\x08\0\0\0".to_vec(), None),
+        ("something else", b"not a photo".to_vec(), None),
+    ] {
+        let rating = read_camera_rating(&mut Cursor::new(&file_bytes)).ok();
+
+        assert_eq!(rating, expected, "{name}");
+    }
+}
+
 fn tiff_raw_holding(xmp_packet: TagValue) -> Vec<u8> {
     let mut writer = TiffWriter::new(Little);
     let mut main_tags = camera_tags("SONY", "ILCE-7M4");

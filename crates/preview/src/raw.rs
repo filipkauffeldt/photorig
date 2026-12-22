@@ -18,7 +18,7 @@ use color_space::read_color_space;
 use focus::read_focus_points;
 use fujifilm::{is_fujifilm_raf, read_fujifilm_raf};
 use gps::read_gps_fix;
-use in_camera_rating::read_directory_rating;
+use in_camera_rating::rating_of_file;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
 use mpf::find_covering_preview;
@@ -28,6 +28,7 @@ use shooting::read_shooting_data;
 
 pub use color_space::CameraColorSpace;
 pub use focus::{FocusArea, FocusPoints};
+pub use in_camera_rating::{CameraRating, read_camera_rating};
 
 mod canon;
 mod canon_cr3;
@@ -381,11 +382,16 @@ impl Directories {
 }
 
 fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
-    match container_of(source)? {
+    let described = match container_of(source)? {
         Container::CanonCr3 => read_canon_cr3(source),
         Container::FujifilmRaf => read_fujifilm_raf(source),
         Container::Tiff => parse_tiff_based_raw(source),
-    }
+    }?;
+    let rating = none_if_damaged(rating_of_file(source))?;
+    Ok(RawInfo {
+        in_camera_rating: rating.and_then(CameraRating::stars),
+        ..described
+    })
 }
 
 enum Container {
@@ -440,7 +446,7 @@ fn describe(
             camera.model.as_deref(),
             largest_jpeg_size(&previews),
         )?,
-        in_camera_rating: read_directory_rating(source, directories)?,
+        in_camera_rating: None,
         pixel_size: read_pixel_size(source, directories, &previews)?,
         camera_make,
         camera,

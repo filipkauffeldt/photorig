@@ -10,8 +10,9 @@ pub use decode::{Backend, RgbaImage, decode_jpeg, decode_jpeg_with, encode_jpeg,
 pub use error::{Error, Result};
 pub use orient::orient;
 pub use raw::{
-    CameraColorSpace, FocusArea, FocusPoints, Preview, PreviewFormat, PreviewKind, RawFile,
-    RawInfo, is_readable_raw, jpeg_embedded_preview, jpeg_frame_size, render_from_bytes,
+    CameraColorSpace, CameraRating, FocusArea, FocusPoints, Preview, PreviewFormat, PreviewKind,
+    RawFile, RawInfo, is_readable_raw, jpeg_embedded_preview, jpeg_frame_size, read_camera_rating,
+    render_from_bytes,
 };
 
 pub const THUMBNAIL_EDGE: u32 = 320;
