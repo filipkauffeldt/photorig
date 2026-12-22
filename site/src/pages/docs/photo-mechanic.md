@@ -10,6 +10,7 @@ PhotoRig is built around the same folder-based ingest, culling, captioning, and 
 
 - **XMP sidecars and embedded JPEGs:** PhotoRig reads and writes `<basename>.xmp` sidecars next to RAW files and embeds XMP and IPTC-IIM metadata inside JPEGs.
 - **Tags, ratings, and color labels:** Uses `photomechanic:Tagged`, `xmp:Rating`, and `xmp:Label`, so selects made in one application appear in the other.
+- **Crop and straighten:** Crops are made in PhotoRig and written as Lightroom crop settings. See [Crop and straighten](/docs/browsing-and-culling#crop-and-straighten).
 - **IPTC templates (`.xmp`):** Compatible with Photo Mechanic `.xmp` metadata templates, which can be loaded and applied directly during ingest or in the library. See [Templates and code replacements](/docs/templates-and-codes).
 - **Code replacements (`.txt` / `.tsv`):** Uses the same tab-delimited file format, `//` comments, `=` delimiter, and `#2` / `#3` alternate column selectors.
 - **Hot Codes:** Code files with `//==`, `//##`, `//??` and `//$$` lines work as they are, as long as PhotoRig has the [variables](/docs/variables) they use. See [Hot Codes](/docs/templates-and-codes#hot-codes).

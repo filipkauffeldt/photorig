@@ -20,7 +20,7 @@ const groupedActions: Record<string, string[]> = {
   Culling: [
     "ToggleTag", "Rate0", "Rate1", "Rate2", "Rate3", "Rate4", "Rate5", "ToggleReject",
     "LabelRed", "LabelYellow", "LabelGreen", "LabelBlue", "LabelPurple", "LabelClear",
-    "RotateLeft", "RotateRight", "PlayVoiceMemo",
+    "RotateLeft", "RotateRight", "Crop", "PlayVoiceMemo",
   ],
   "Selection and filtering": [
     "SelectAll", "SelectNone", "ShowTaggedOnly", "ShowRatedOnly", "ClearFilters", "Search",

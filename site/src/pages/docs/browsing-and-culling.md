@@ -38,7 +38,7 @@ HEIF files (`.hif`, `.heif`, `.heic`) are listed too. Their pictures are HEVC, w
 
 Press <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> to hide or restore both sidebars. Toggle them individually with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (left) and <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (metadata). Drag the edge of either sidebar or the filmstrip to resize it, and double-click the handle to reset.
 
-### Zoom, focus point, crop, and voice memos
+### Zoom, focus point, and voice memos
 
 Press <kbd data-windows="Z" data-mac="Z">Z</kbd> in Single or Compare view (or double-click in Single view) to toggle 100% zoom. In Compare view, double-clicking a pane opens that photo in Single view. Use <kbd data-windows="+" data-mac="+">+</kbd> and <kbd data-windows="-" data-mac="-">-</kbd> in either view, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel and pinch in Single view, to zoom up to 400%. Drag or trackpad-scroll to pan. Moving to the next photo keeps the current zoom level and position.
 
@@ -46,9 +46,23 @@ On Nikon NEF, Canon CR2 and CR3, and Sony ARW files with AF point data, pressing
 
 To find the sharpest frame of a burst without zooming, press <kbd data-windows="F" data-mac="F">F</kbd> or turn on **Settings → General → Show focus peaking**: it marks the sharp edges of the photo in Single and Compare view. The marks are read from the full-size picture, so they appear a moment after the photo.
 
-When an XMP sidecar contains Lightroom or Camera Raw crop settings (`crs:`), PhotoRig previews the crop by default. A photo exported from Lightroom with its crop already applied shows no outline. Toggle this in **Settings → General → Show crop**.
-
 Photos with a matching camera `.wav` voice memo display a speaker icon. Press <kbd data-windows="P" data-mac="P">P</kbd> or click the play button in the **Memo** row of the metadata sidebar to listen while continuing to cull.
+
+## Crop and straighten
+
+Press <kbd data-windows="C" data-mac="C">C</kbd> to crop the current photo, or choose **Crop** in its right-click menu. <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> + <kbd data-windows="C" data-mac="C">C</kbd> also works while you are typing in a metadata field. The whole picture shows, dimmed outside the frame. Focus peaking is hidden while you crop.
+
+- **Draw:** on an uncropped photo, drag on the picture.
+- **Resize:** drag a side or a corner. Dragging a corner of a fixed shape past the diagonal swaps landscape and portrait.
+- **Move:** drag inside a crop, or use the arrow keys (<kbd data-windows="Shift" data-mac="⇧">Shift</kbd> for one pixel).
+- **Straighten:** drag outside the frame, or use the slider, in steps of 0.1° up to 45°. Double-click the slider to level the picture. The frame never takes in the empty corners.
+- **Shape:** Original, Free, 3:2, 4:3, 5:4, 1:1 or 16:9, with **Swap** for the other way up. **Custom…** takes a ratio such as `7:5`, `4x5` or `1.91:1`, up to 20:1, and keeps it in the list until you remove it with **✕**. The next photo starts with the shape used last.
+
+<kbd data-windows="Enter" data-mac="↵">Enter</kbd> or **Done** keeps the crop, as does moving to another photo or sending. <kbd data-windows="Esc" data-mac="Esc">Esc</kbd> drops it. Each kept crop is one undo step. **Reset** followed by **Done** removes the crop.
+
+The crop is written as Lightroom's crop settings (`crs:`), to the sidecar of a RAW file and inside a JPEG, and the picture's pixels are not changed. PhotoRig outlines crops made here or in Lightroom; switch the outlines off in **Settings → General → Show crop**. A photo exported from Lightroom with its crop already applied shows no outline.
+
+DNG files cannot be cropped yet, and neither can a RAW + JPEG pair whose two pictures have different shapes. A video cannot be cropped.
 
 ## Tagging, ratings, and color labels
 

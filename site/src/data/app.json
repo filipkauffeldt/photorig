@@ -331,6 +331,14 @@
     {
       "chord": "f5",
       "action": "RefreshFolder"
+    },
+    {
+      "chord": "c",
+      "action": "Crop"
+    },
+    {
+      "chord": "alt+c",
+      "action": "Crop"
     }
   ],
   "actionNames": {
@@ -390,6 +398,7 @@
     "ClearFilters": "Filters off",
     "RotateLeft": "Rotate left",
     "RotateRight": "Rotate right",
+    "Crop": "Crop",
     "Undo": "Undo",
     "Redo": "Redo",
     "Search": "Search",
