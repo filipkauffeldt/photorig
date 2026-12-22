@@ -250,7 +250,7 @@ fn add_folder_row() -> El {
 }
 
 fn start_row(settings: &Settings, ingest: &IngestState) -> El {
-    let problem = ingest.ingest_sheet_problem(settings).map(|problem| {
+    let problem = ingest.sheet_problem(settings).map(|problem| {
         let summary = text(problem.summary.clone())
             .font(type_::SECONDARY)
             .color(colors().text);
@@ -258,7 +258,7 @@ fn start_row(settings: &Settings, ingest: &IngestState) -> El {
     });
     let start = Button::new("Ingest")
         .variant(ButtonVariant::Contrast)
-        .disabled(!ingest.can_start_ingest(settings))
+        .disabled(!ingest.can_start(settings))
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_ingest(transaction);

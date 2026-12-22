@@ -194,13 +194,13 @@ const REFRESH_TURN: &[Beat] = &[
 ];
 
 fn refresh_button(refresh: &Refresh) -> El {
-    let ink = match refresh.is_refreshing_folder() {
+    let ink = match refresh.is_running() {
         true => colors().text,
         false => colors().muted,
     };
-    let turns = refresh.refresh_turns();
+    let turns = refresh.turns();
     let refresh_icon = icon(&icons::REFRESH, size::ICON).color(ink);
-    let turning_icon = match refresh.refresh_turn_is_playing() {
+    let turning_icon = match refresh.turn_is_playing() {
         false => refresh_icon,
         true => el()
             .key(format!("refresh-turn{turns}"))

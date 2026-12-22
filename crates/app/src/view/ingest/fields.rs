@@ -23,7 +23,7 @@ const LOCKS: [IngestLocks; 3] = [IngestLocks::Locked, IngestLocks::Unlocked, Ing
 
 pub(crate) fn ingest_fields(state: &State) -> El {
     let defaults = &state.settings.ingest;
-    let locked = state.ingest.ingest_settings_are_locked();
+    let locked = state.ingest.settings_are_locked();
     col()
         .w_full()
         .gap(space::XXS)

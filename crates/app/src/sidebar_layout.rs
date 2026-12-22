@@ -20,7 +20,7 @@ pub(crate) struct SavedSidebarLayout {
 }
 
 impl SavedSidebarLayout {
-    pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
+    pub(crate) fn use_file(&mut self, file: PathBuf) {
         self.current = load_or_default(&file);
         self.file = Some(file);
     }
@@ -30,10 +30,10 @@ impl SavedSidebarLayout {
         if !open_groups.remove(&group) {
             open_groups.insert(group);
         }
-        self.save_sidebar_layout();
+        self.save();
     }
 
-    fn save_sidebar_layout(&self) {
+    fn save(&self) {
         let Some(file) = &self.file else {
             return;
         };

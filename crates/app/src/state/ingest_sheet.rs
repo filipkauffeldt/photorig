@@ -104,7 +104,7 @@ impl State {
     }
 
     pub(crate) fn set_ingest_file_types(&mut self, file_types: IngestFileTypes) {
-        if self.ingest.ingest_settings_are_locked() {
+        if self.ingest.settings_are_locked() {
             return;
         }
         self.settings.ingest.file_types = file_types;
@@ -112,7 +112,7 @@ impl State {
     }
 
     pub(crate) fn set_ingest_locks(&mut self, locks: IngestLocks) {
-        if self.ingest.ingest_settings_are_locked() {
+        if self.ingest.settings_are_locked() {
             return;
         }
         self.settings.ingest.locks = locks;
@@ -286,7 +286,7 @@ impl State {
 }
 
 impl IngestState {
-    pub(crate) fn can_start_ingest(&self, settings: &Settings) -> bool {
+    pub(crate) fn can_start(&self, settings: &Settings) -> bool {
         self.order_for_new_cards(settings).is_ok()
             && !(self.cards_to_ingest().is_empty() && self.card_folders_to_watch().is_empty())
     }
@@ -332,7 +332,7 @@ impl IngestState {
             .collect()
     }
 
-    pub(crate) fn ingest_settings_are_locked(&self) -> bool {
+    pub(crate) fn settings_are_locked(&self) -> bool {
         self.running_order().is_some()
     }
 
@@ -362,7 +362,7 @@ impl IngestState {
         }
     }
 
-    pub(crate) fn ingest_sheet_problem(&self, settings: &Settings) -> Option<Problem> {
+    pub(crate) fn sheet_problem(&self, settings: &Settings) -> Option<Problem> {
         let from_settings = match self.order_for_new_cards(settings) {
             Ok(_) | Err(OrderError::NoDestination) => None,
             Err(error) => Some(error.problem()),

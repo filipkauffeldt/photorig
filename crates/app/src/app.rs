@@ -70,7 +70,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));
     let mut state = State::new(items, loader, load_keys(&config), WINDOW.0);
     if let Some(file) = &config.sidebar_layout {
-        state.sidebar_layout.use_sidebar_layout_file(file.clone());
+        state.sidebar_layout.use_file(file.clone());
     }
     state.ingest.use_ledger(config.ingest_ledger.clone());
     state

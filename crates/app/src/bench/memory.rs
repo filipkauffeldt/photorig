@@ -294,7 +294,7 @@ fn ingest(harness: &mut Harness, options: &Options) -> Result<String, AppError> 
         state.settings.ingest.destination = Some(destination);
     });
     harness.wait_until("the card survey", |state| {
-        state.ingest.can_start_ingest(&state.settings)
+        state.ingest.can_start(&state.settings)
     })?;
     let started = Instant::now();
     harness

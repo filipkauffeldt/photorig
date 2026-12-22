@@ -52,7 +52,7 @@ fn a_watched_folder_ingests_what_arrives_until_it_is_stopped() {
     wait_for_the_row(&mut app, "2 ingested", None);
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
-    assert!(app.shows_text("2 ingested") && !app.state().ingest.ingest_settings_are_locked());
+    assert!(app.shows_text("2 ingested") && !app.state().ingest.settings_are_locked());
     std::fs::write(card.join("DCIM/100NCZ_6/a3.NEF"), [0; 64]).unwrap();
     wait_for_the_row(&mut app, "2 ingested", Some("1 incomplete"));
     let watched = app.state().ingest.watched[0].card.id();

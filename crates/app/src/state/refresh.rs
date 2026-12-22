@@ -96,15 +96,15 @@ impl Refresh {
         self.paths_listed_when_started.clear();
     }
 
-    pub(crate) fn is_refreshing_folder(&self) -> bool {
+    pub(crate) fn is_running(&self) -> bool {
         self.running.is_some()
     }
 
-    pub(crate) fn refresh_turns(&self) -> u32 {
+    pub(crate) fn turns(&self) -> u32 {
         self.turns
     }
 
-    pub(crate) fn refresh_turn_is_playing(&self) -> bool {
+    pub(crate) fn turn_is_playing(&self) -> bool {
         self.turned_at
             .is_some_and(|turned_at| turned_at.elapsed().as_secs_f32() < size::REFRESH_TURN_SECONDS)
     }
@@ -120,7 +120,7 @@ impl Refresh {
 
 impl State {
     pub(crate) fn refresh_folder(&mut self) {
-        if self.folder.members.is_empty() || self.refresh.is_refreshing_folder() {
+        if self.folder.members.is_empty() || self.refresh.is_running() {
             return;
         }
         self.commit_open_field();
@@ -131,7 +131,7 @@ impl State {
     }
 
     pub(super) fn rescan_in_background(&mut self) {
-        if self.folder.members.is_empty() || self.refresh.is_refreshing_folder() {
+        if self.folder.members.is_empty() || self.refresh.is_running() {
             return;
         }
         let folders = self.folder.members.clone();

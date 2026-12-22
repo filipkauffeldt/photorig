@@ -97,11 +97,11 @@ fn refreshing_the_folder_does_not_wait_for_the_saves_but_reads_after_them() {
 
     state.refresh_folder();
 
-    assert!(state.refresh.is_refreshing_folder());
+    assert!(state.refresh.is_running());
     assert_eq!(rating_on_disk(folder.path()), Rating::default());
     slow_disk.release();
     wait_until(&mut state, "the refresh", |state| {
-        !state.refresh.is_refreshing_folder()
+        !state.refresh.is_running()
     });
     assert_eq!(rating_on_disk(folder.path()), Rating::new(3).unwrap());
 }

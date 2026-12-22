@@ -444,10 +444,10 @@ impl Photos {
         Some((before, after))
     }
 
-    pub(crate) fn shift_target_count(&self, targets: Vec<usize>) -> usize {
+    pub(crate) fn shift_target_count(&self, targets: &[usize]) -> usize {
         targets
-            .into_iter()
-            .filter(|&index| self.record(index).is_some_and(has_a_clock_time))
+            .iter()
+            .filter(|&&index| self.record(index).is_some_and(has_a_clock_time))
             .count()
     }
 }

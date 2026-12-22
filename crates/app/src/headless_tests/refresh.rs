@@ -44,7 +44,7 @@ fn selected_names(app: &Harness) -> Vec<String> {
 
 impl Harness {
     fn wait_for_the_refresh(&mut self) {
-        self.wait_until("the refresh", |state| !state.refresh.is_refreshing_folder());
+        self.wait_until("the refresh", |state| !state.refresh.is_running());
         self.wait_for_the_capture_facts();
     }
 
@@ -131,7 +131,7 @@ fn f5_reads_a_sidecar_that_another_program_changed_beside_a_raw_file() {
 
     write_photo_metadata(&raw, &rated_by_another_program(2)).unwrap();
     app.press(Key::Function(5));
-    app.wait_until("the refresh", |state| !state.refresh.is_refreshing_folder());
+    app.wait_until("the refresh", |state| !state.refresh.is_running());
 
     assert_eq!(
         app.state().photos.records()[0].rating,
@@ -384,7 +384,7 @@ fn refreshing_the_sample_photos_changes_nothing() {
 
     assert_eq!(app.state().photos.photo_count(), 12);
     assert_eq!(app.state().browsing.cursor(), 3);
-    assert!(!app.state().refresh.is_refreshing_folder());
+    assert!(!app.state().refresh.is_running());
     assert!(app.state().notices.toast().is_none());
 }
 
@@ -409,12 +409,12 @@ fn refreshing_a_folder_that_is_gone_says_so_and_dims_its_row() {
 fn the_icon_turns_once_for_every_refresh() {
     let folder = photo_folder(PHOTOS);
     let mut app = open(&folder);
-    let before = app.state().refresh.refresh_turns();
+    let before = app.state().refresh.turns();
 
     app.refresh_with_f5();
     app.refresh_with_the_button();
 
-    assert_eq!(app.state().refresh.refresh_turns(), before + 2);
+    assert_eq!(app.state().refresh.turns(), before + 2);
 }
 
 #[test]

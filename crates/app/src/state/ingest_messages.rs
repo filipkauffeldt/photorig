@@ -223,7 +223,7 @@ impl State {
 }
 
 impl IngestState {
-    pub(crate) fn dismiss_ingest_summary(&mut self) {
+    pub(crate) fn dismiss_summary(&mut self) {
         if self.cards_are_idle() {
             self.runs.clear();
         }

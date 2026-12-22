@@ -694,7 +694,7 @@ fn ingesting_a_card_again_adds_nothing() {
     start_ingest(&mut app);
     wait_until_idle(&mut app);
     app.runtime
-        .update(|state, _| state.ingest.dismiss_ingest_summary());
+        .update(|state, _| state.ingest.dismiss_summary());
     app.settle();
 
     start_ingest(&mut app);
@@ -748,9 +748,7 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
     app.settle();
     app.click("verify");
 
-    assert!(
-        app.shows_text("Subfolder") && app.state().ingest.can_start_ingest(&app.state().settings)
-    );
+    assert!(app.shows_text("Subfolder") && app.state().ingest.can_start(&app.state().settings));
     let saved = app.saved_settings();
     assert!(
         saved.contains("verify = false") && saved.contains("match day"),
@@ -947,7 +945,7 @@ fn the_sheet_fields_are_free_again_once_every_card_is_done() {
 
     app.command_key('g');
 
-    assert!(!app.state().ingest.ingest_settings_are_locked());
+    assert!(!app.state().ingest.settings_are_locked());
     app.click("destination-browse");
     assert!(
         app.runtime

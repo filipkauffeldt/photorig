@@ -294,9 +294,9 @@ fn shift_row(label: &'static str, time: chrono::NaiveDateTime) -> El {
 
 fn shift_footer(photos: &Photos, browsing: &Browsing, window: &ShiftWindow) -> El {
     let can_shift =
-        photos.shift_target_count(browsing.action_targets()) > 0 && window.offset_seconds() != 0;
+        photos.shift_target_count(&browsing.action_targets()) > 0 && window.offset_seconds() != 0;
     let count = counted(
-        photos.shift_target_count(browsing.action_targets()),
+        photos.shift_target_count(&browsing.action_targets()),
         photos.counts().noun(),
     );
     let confirm = Button::new(format!("Shift {count}"))

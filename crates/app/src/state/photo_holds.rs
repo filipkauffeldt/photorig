@@ -76,7 +76,7 @@ impl State {
     }
 
     fn postpone_reading_the_folder_again(&mut self) {
-        let was_refreshing = self.refresh.is_refreshing_folder();
+        let was_refreshing = self.refresh.is_running();
         if was_refreshing {
             self.refresh.cancel();
         }

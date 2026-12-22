@@ -405,7 +405,7 @@ fn a_plain_drive_unplugged_while_its_folder_is_open_is_noticed_without_a_refresh
     });
     let aik = drive.folder("aik");
     let checks_before = app.state().folder_list.folder_presence_checks();
-    let refreshes_before = app.state().refresh.refresh_turns();
+    let refreshes_before = app.state().refresh.turns();
     let hammarby = Some(drive.folder("hammarby"));
 
     drive.unplug("aik");
@@ -416,7 +416,7 @@ fn a_plain_drive_unplugged_while_its_folder_is_open_is_noticed_without_a_refresh
     app.wait_until_shown();
 
     assert!(app.state().folder_list.folder_presence_checks() > checks_before);
-    assert_eq!(app.state().refresh.refresh_turns(), refreshes_before);
+    assert_eq!(app.state().refresh.turns(), refreshes_before);
 }
 
 #[test]

@@ -121,7 +121,7 @@ fn undoing_a_rating_that_waited_for_reads_takes_back_every_photo_in_one_step() {
 fn refresh_and_wait(state: &mut State) {
     state.refresh_folder();
     let give_up = Instant::now() + Duration::from_secs(30);
-    while state.refresh.is_refreshing_folder() {
+    while state.refresh.is_running() {
         assert!(Instant::now() < give_up, "the refresh never finished");
         state.apply_refresh_messages(&mut Tx::default());
         std::thread::sleep(Duration::from_millis(2));
