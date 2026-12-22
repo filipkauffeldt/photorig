@@ -29,6 +29,7 @@ mod stream;
 mod survey;
 #[cfg(any(windows, test))]
 mod verbatim_path;
+mod video;
 mod whole_file;
 
 pub use card::Card;

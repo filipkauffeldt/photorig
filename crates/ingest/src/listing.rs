@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use photorig_core::VIDEO_EXTENSIONS;
+
 use crate::IngestError;
 
 pub(crate) const RAW_EXTENSIONS: &[&str] = &[
@@ -13,7 +15,6 @@ const JPEG_EXTENSIONS: &[&str] = &["jpg", "jpeg"];
 const OTHER_PHOTO_EXTENSIONS: &[&str] = &["tif", "tiff", "heic", "heif", "hif"];
 const VOICE_MEMO_EXTENSIONS: &[&str] = &["wav"];
 const CARD_SIDECAR_EXTENSIONS: &[&str] = &["xmp"];
-const VIDEO_EXTENSIONS: &[&str] = &["mov", "mp4", "avi", "nev"];
 const PHOTO_KINDS_IN_PRIMARY_ORDER: [FileKind; 3] =
     [FileKind::Raw, FileKind::Jpeg, FileKind::OtherPhoto];
 
@@ -31,6 +32,10 @@ pub(crate) enum FileKind {
 impl FileKind {
     pub(crate) fn is_photo(self) -> bool {
         PHOTO_KINDS_IN_PRIMARY_ORDER.contains(&self)
+    }
+
+    pub(crate) fn lands_as_a_record(self) -> bool {
+        self.is_photo() || self == Self::Video
     }
 
     pub(crate) fn takes_template_name(self) -> bool {
@@ -97,6 +102,10 @@ impl Shot {
 
     pub(crate) fn is_photo(&self) -> bool {
         self.primary.kind.is_photo()
+    }
+
+    pub(crate) fn lands_as_a_record(&self) -> bool {
+        self.primary.kind.lands_as_a_record()
     }
 }
 
@@ -212,7 +221,7 @@ fn kind_of(path: &Path) -> FileKind {
         (OTHER_PHOTO_EXTENSIONS, FileKind::OtherPhoto),
         (VOICE_MEMO_EXTENSIONS, FileKind::VoiceMemo),
         (CARD_SIDECAR_EXTENSIONS, FileKind::CardSidecar),
-        (VIDEO_EXTENSIONS, FileKind::Video),
+        (&VIDEO_EXTENSIONS, FileKind::Video),
     ];
     kinds
         .into_iter()

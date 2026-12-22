@@ -7,7 +7,7 @@ use photorig_core::FileTiming;
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::capture::CaptureFacts;
-use crate::claim::{claim_free_stem, retry_while_name_is_taken, stem_key};
+use crate::claim::{StemState, claim_free_stem, retry_while_name_is_taken, stem_key};
 use crate::copy::{CopyContext, CopyMeasures, DestinationName, PendingShot, destination_name};
 use crate::destination::{Content, PartFiles, WritePhases, inspect_file_name};
 use crate::ledger::WrittenFile;
@@ -22,12 +22,20 @@ pub(crate) enum Chunk {
 
 pub(crate) type Chunks = Receiver<Chunk>;
 
+pub(crate) struct StreamedCopy {
+    pub(crate) folder: PathBuf,
+    pub(crate) stem: String,
+    // Whether what stands under the name may hold someone's edits of an earlier ingest.
+    pub(crate) keeps_existing_sidecar: bool,
+    pub(crate) measures: CopyMeasures,
+}
+
 pub(crate) fn copy_streamed_file(
     context: &CopyContext,
     card: &Card,
     pending: &PendingShot,
     chunks: Chunks,
-) -> Result<CopyMeasures, IngestError> {
+) -> Result<StreamedCopy, IngestError> {
     let name = destination_name(context, card, pending, &CaptureFacts::default());
     let roots = roots_to_write(context, pending);
     let final_file_name = format!("{}.{}", name.wanted_stem, pending.shot.primary.extension());
@@ -41,17 +49,29 @@ pub(crate) fn copy_streamed_file(
     let published = retry_while_name_is_taken(|| {
         publish_under_a_free_name(context, pending, &parts, &name, streamed.content)
     })?;
-    Ok(CopyMeasures {
+    let measures = CopyMeasures {
         timing: FileTiming {
             bytes: pending.shot.total_bytes(),
             read: streamed.read,
-            write: streamed.write + published.write,
-            durability: durable.durability + published.durability,
+            write: streamed.write + published.phases.write,
+            durability: durable.durability + published.phases.durability,
             verify: durable.verify,
             metadata: Duration::ZERO,
         },
         files_verified_from_cache: durable.files_verified_from_cache(),
+    };
+    Ok(StreamedCopy {
+        folder: name.folder,
+        stem: published.stem,
+        keeps_existing_sidecar: published.keeps_existing_sidecar,
+        measures,
     })
+}
+
+struct PublishedFile {
+    stem: String,
+    keeps_existing_sidecar: bool,
+    phases: WritePhases,
 }
 
 struct StreamedFile {
@@ -115,7 +135,7 @@ fn publish_under_a_free_name(
     parts: &PartFiles,
     name: &DestinationName,
     content: Content,
-) -> Result<WritePhases, IngestError> {
+) -> Result<PublishedFile, IngestError> {
     let roots = roots_to_write(context, pending);
     let extension = pending.shot.primary.extension();
     let key_for = |stem: &str| {
@@ -128,7 +148,7 @@ fn publish_under_a_free_name(
     };
     let claim = claim_free_stem(context, &pending.keys, &name.wanted_stem, key_for, |stem| {
         let state = inspect_file_name(&roots, &name.folder, stem, &extension, content)?;
-        Ok((state, WritePhases::default()))
+        Ok((state, state == StemState::HoldsSameContent))
     })?;
     let published = parts
         .publish_where_missing(&roots, &name.folder, &claim.stem, &extension, content)
@@ -149,5 +169,10 @@ fn publish_under_a_free_name(
     if published.is_err() {
         context.reserved_stems.release(&claim.key);
     }
-    published
+    let is_own_place = pending.check.recorded_stem.as_ref() == Some(&claim.key);
+    published.map(|phases| PublishedFile {
+        keeps_existing_sidecar: is_own_place || claim.prepared,
+        stem: claim.stem,
+        phases,
+    })
 }

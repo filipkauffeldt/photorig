@@ -7,6 +7,7 @@ use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone};
 use photorig_core::{CardId, ImageRecord, IngestEvent};
 use photorig_ingest::{
     Card, CardOutcome, CardSummary, IngestError, IngestPlan, IngestSession, Layout,
@@ -859,11 +860,12 @@ fn nothing_in_dcim_is_left_behind() {
 }
 
 #[test]
-fn videos_reach_every_destination_and_count_as_copied_without_becoming_records() {
+fn a_video_reaches_every_destination_lands_as_a_record_and_counts_once() {
     let root = TempDir::new().unwrap();
     let card = make_card(root.path(), "A", "_DSC", 2, 1000);
-    let clip = content_of("clip", 1, 13_000_000);
+    let clip = movie_recorded_at(recording_time(), 13_000_000);
     write_file(&card.join("DCIM/100NCZ_6/_DSC0003.MOV"), &clip);
+    let bytes_on_the_card = 2000 + clip.len() as u64;
 
     let run = ingest(plan_in(root.path()), vec![open(&card)]);
 
@@ -873,29 +875,152 @@ fn videos_reach_every_destination_and_count_as_copied_without_becoming_records()
         } => Some((files.len(), *total_bytes)),
         _ => None,
     });
-    assert_eq!(listed, Some((2, 13_002_000)));
-    assert_eq!(run.records().len(), 2);
+    assert_eq!(listed, Some((3, bytes_on_the_card)));
+    let video = run.records()[2];
+    assert!(video.path.ends_with("destination/_DSC0003.MOV"));
+    assert_eq!(video.file_size, clip.len() as u64);
+    assert_eq!(
+        video.capture_time,
+        Some(Local.from_utc_datetime(&recording_time()).naive_local())
+    );
     let last_progress = run.events.iter().rev().find_map(|event| match event {
         IngestEvent::Progress {
             files_done,
+            files_total,
             bytes_done,
             ..
-        } => Some((*files_done, *bytes_done)),
+        } => Some((*files_done, *files_total, *bytes_done)),
         _ => None,
     });
-    assert_eq!(last_progress, Some((3, 13_002_000)));
+    assert_eq!(last_progress, Some((3, 3, bytes_on_the_card)));
     assert_eq!(run.totals(), (3, 0, 0));
-    assert_eq!(run.summaries[0].bytes_copied, 13_002_000);
-    assert_eq!(
-        files_below(&root.path().join("destination"))["_DSC0003.MOV"],
-        clip
-    );
-    assert_eq!(
-        files_below(&root.path().join("backup"))["_DSC0003.MOV"],
-        clip
-    );
+    assert_eq!(run.summaries[0].bytes_copied, bytes_on_the_card);
+    for folder in ["destination", "backup"] {
+        assert_eq!(files_below(&root.path().join(folder))["_DSC0003.MOV"], clip);
+    }
     let again = ingest(plan_in(root.path()), vec![open(&card)]);
     assert_eq!(again.totals(), (0, 3, 0));
+    let skipped = again
+        .events
+        .iter()
+        .filter(|event| matches!(event, IngestEvent::FileSkipped { .. }))
+        .count();
+    assert_eq!(skipped, 3);
+}
+
+fn recording_time() -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 12, 1)
+        .unwrap()
+        .and_hms_opt(9, 30, 0)
+        .unwrap()
+}
+
+// ISO/IEC 14496-12: a movie box holding only its header, then the media.
+fn movie_recorded_at(utc: NaiveDateTime, media_bytes: usize) -> Vec<u8> {
+    let epoch = NaiveDate::from_ymd_opt(1904, 1, 1)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    let created = u32::try_from((utc - epoch).num_seconds()).unwrap();
+    let header: Vec<u8> = [0, created, created, 1000, 75_000]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    let movie = boxed(b"moov", &boxed(b"mvhd", &header));
+    [movie, boxed(b"mdat", &content_of("clip", 1, media_bytes))].concat()
+}
+
+fn boxed(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(body.len() + 8).unwrap();
+    [&length.to_be_bytes()[..], name, body].concat()
+}
+
+fn card_with_a_raw_and_a_video_of_one_name(root: &Path) -> PathBuf {
+    let card = make_card(root, "A", "_DSC", 1, 1000);
+    write_file(&card.join("DCIM/100NCZ_6/_DSC0001.MOV"), b"clip");
+    card
+}
+
+fn plan_writing_a_sidecar_naming_its_file(root: &Path) -> IngestPlan {
+    IngestPlan {
+        metadata: Some(Box::new(|file| {
+            let name = file.destination.file_name().unwrap().to_string_lossy();
+            Ok(MetadataOutput::Sidecar(format!("<{name}/>").into_bytes()))
+        })),
+        ..plan_in(root)
+    }
+}
+
+#[test]
+fn a_video_takes_the_template_into_a_sidecar_the_raw_of_its_name_never_shares() {
+    let root = TempDir::new().unwrap();
+    let card = card_with_a_raw_and_a_video_of_one_name(root.path());
+
+    let run = ingest(
+        plan_writing_a_sidecar_naming_its_file(root.path()),
+        vec![open(&card)],
+    );
+
+    assert_eq!(run.totals(), (2, 0, 0));
+    for folder in ["destination", "backup"] {
+        let files = files_below(&root.path().join(folder));
+        assert_eq!(files["_DSC0001.xmp"], b"<_DSC0001.NEF/>");
+        assert_eq!(files["_DSC0001.MOV.xmp"], b"<_DSC0001.MOV/>");
+        assert_eq!(files.len(), 4);
+    }
+}
+
+#[test]
+fn copying_a_video_again_leaves_its_edited_sidecar_alone() {
+    let root = TempDir::new().unwrap();
+    let card = card_with_a_raw_and_a_video_of_one_name(root.path());
+    ingest(
+        plan_writing_a_sidecar_naming_its_file(root.path()),
+        vec![open(&card)],
+    );
+    let sidecar = root.path().join("destination/_DSC0001.MOV.xmp");
+    write_file(&sidecar, b"<edited/>");
+    let everything_again = IngestPlan {
+        filters: photorig_ingest::IngestFilters {
+            skip_ingested: false,
+            ..photorig_ingest::IngestFilters::default()
+        },
+        ..plan_writing_a_sidecar_naming_its_file(root.path())
+    };
+
+    let run = ingest(everything_again, vec![open(&card)]);
+
+    assert_eq!(run.totals(), (2, 0, 0));
+    assert_eq!(fs::read(sidecar).unwrap(), b"<edited/>");
+    assert!(metadata_skipped(&run).is_empty());
+}
+
+#[test]
+fn a_sidecar_already_under_a_videos_name_is_kept_and_reported() {
+    let root = TempDir::new().unwrap();
+    let card = card_with_a_raw_and_a_video_of_one_name(root.path());
+    let sidecar = root.path().join("destination/_DSC0001.MOV.xmp");
+    write_file(&sidecar, b"<someone elses/>");
+
+    let run = ingest(
+        plan_writing_a_sidecar_naming_its_file(root.path()),
+        vec![open(&card)],
+    );
+
+    assert_eq!(fs::read(sidecar).unwrap(), b"<someone elses/>");
+    assert_eq!(metadata_skipped(&run), ["_DSC0001.MOV"]);
+    assert_eq!(run.records().len(), 2);
+    assert_eq!(run.totals(), (2, 0, 0));
+}
+
+fn metadata_skipped(run: &Run) -> Vec<String> {
+    run.events
+        .iter()
+        .filter_map(|event| match event {
+            IngestEvent::MetadataSkipped { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]

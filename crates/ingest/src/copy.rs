@@ -393,7 +393,7 @@ fn metadata_for(
     write_metadata(request).map_err(IngestError::Metadata)
 }
 
-fn sidecar_output(xmp: Vec<u8>) -> OutputFile<'static> {
+pub(crate) fn sidecar_output(xmp: Vec<u8>) -> OutputFile<'static> {
     OutputFile {
         extension: SIDECAR_EXTENSION.to_owned(),
         hash: xxh3_64(&xmp),
@@ -404,16 +404,21 @@ fn sidecar_output(xmp: Vec<u8>) -> OutputFile<'static> {
     }
 }
 
-fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRecord {
-    let primary = &shot.pending.shot.primary;
+pub(crate) fn record_without_facts(
+    card: &Card,
+    pending: &PendingShot,
+    directory: &Path,
+    stem: &str,
+) -> ImageRecord {
+    let primary = &pending.shot.primary;
     let path_of = |source: &SourceFile| file_path(directory, stem, &source.extension());
-    let mut record = ImageRecord {
-        id: shot.pending.id,
+    ImageRecord {
+        id: pending.id,
         path: path_of(primary),
-        companion: shot.pending.shot.companion.as_ref().map(path_of),
-        voice_memo: shot.pending.shot.voice_memo.as_ref().map(path_of),
+        companion: pending.shot.companion.as_ref().map(path_of),
+        voice_memo: pending.shot.voice_memo.as_ref().map(path_of),
         source: Some(SourceInfo {
-            card: shot.card.id(),
+            card: card.id(),
             original_path: primary.path.clone(),
         }),
         capture_time: None,
@@ -424,7 +429,12 @@ fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRe
         rating: Rating::default(),
         label: None,
         shooting: Default::default(),
-    };
+    }
+}
+
+fn describe_record(shot: &ShotInMemory, directory: &Path, stem: &str) -> ImageRecord {
+    let primary = &shot.pending.shot.primary;
+    let mut record = record_without_facts(shot.card, shot.pending, directory, stem);
     if let Some(info) = &shot.facts.info {
         info.apply_to(&mut record);
     }
