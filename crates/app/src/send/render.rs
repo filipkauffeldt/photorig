@@ -112,12 +112,7 @@ fn convert_to_srgb_if_asked(
     if !spec.convert_to_srgb {
         return Ok((image, source_facts));
     }
-    let converted_facts = convert_to_srgb(source_facts, &mut image.pixels).map_err(|reason| {
-        SendError::Unconvertible {
-            path: source.to_owned(),
-            reason,
-        }
-    })?;
+    let converted_facts = convert_to_srgb(source, source_facts, &mut image.pixels)?;
     Ok((image, converted_facts))
 }
 
@@ -221,12 +216,12 @@ fn encode_with_metadata(
 #[cfg(test)]
 mod tests {
     use photorig_meta::{ExifColorSpace, srgb_compatible_profile};
-    use photorig_preview::CameraColorSpace;
 
     use super::*;
     use crate::display_color::UnusableProfile;
     use crate::display_color::tests::{
-        ADOBE_RGB_STORED_SHOWN_IN_SRGB, STORED, solid_jpeg, with_app_segment,
+        ADOBE_RGB_STORED_SHOWN_IN_SRGB, STORED, assert_color_at, assert_says_srgb, solid_jpeg,
+        with_app_segment,
     };
     use crate::send::source_facts::UnknownColors;
 
@@ -582,26 +577,6 @@ mod tests {
         let source = folder.join("source.jpg");
         std::fs::write(&source, jpeg).unwrap();
         source
-    }
-
-    fn assert_says_srgb(jpeg: &[u8]) {
-        let header = photorig_meta::read_jpeg_segments(jpeg).unwrap();
-        let exif = photorig_preview::RawInfo::from_bytes(header.exif_tiff().unwrap()).unwrap();
-        assert_eq!(header.icc_profile(), Some(srgb_compatible_profile()));
-        assert_eq!(exif.color_space, Some(CameraColorSpace::Srgb));
-    }
-
-    fn assert_color_at(jpeg: &[u8], column: u32, row: u32, expected: [u8; 3]) {
-        let image = decode_jpeg(jpeg, None).unwrap();
-        let start = ((row * image.width + column) * 4) as usize;
-        let found = &image.pixels[start..start + 3];
-        assert!(
-            found
-                .iter()
-                .zip(expected)
-                .all(|(&found, expected)| found.abs_diff(expected) <= 3),
-            "shows {found:?}, expected {expected:?}"
-        );
     }
 
     #[test]

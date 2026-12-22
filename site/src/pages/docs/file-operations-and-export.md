@@ -45,6 +45,7 @@ Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shif
 | Folder | Destination folder for exported files. |
 | Rename | Optional filename template using [variables](/docs/variables). Defaults to `{filenamebase}`. |
 | Resize | Off by default. When off, PhotoRig copies the original file with its existing extension. When on, PhotoRig writes a resized `.jpg` with embedded metadata up to the target long edge in pixels (maximum 10,000 px). |
+| Convert to sRGB | Offered when Resize is on, and off by default. Converts from Adobe RGB and other RGB color profiles and marks the exported file as sRGB with an embedded profile. A photo whose colors cannot be converted, because its profile is damaged, is not RGB, or it is marked uncalibrated and has no profile, stops the export with the reason. |
 
 Export never overwrites existing files in the destination folder. An export that needs the metadata of a photo, to rename or resize it, stops with an error when that metadata cannot be read.
 

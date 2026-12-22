@@ -106,21 +106,30 @@ pub(super) fn facts_of_raw(
     })
 }
 
-pub(super) fn convert_to_srgb(
+pub(crate) fn convert_to_srgb(
+    source: &Path,
     facts: SourceFacts,
     rgba: &mut [u8],
-) -> Result<SourceFacts, UnknownColors> {
-    match profile_to_embed(&facts) {
+) -> Result<SourceFacts, SendError> {
+    convert_known_colors(&facts, rgba).map_err(|reason| SendError::Unconvertible {
+        path: source.to_owned(),
+        reason,
+    })?;
+    Ok(SourceFacts {
+        icc_profile: Some(srgb_compatible_profile()),
+        ..facts
+    })
+}
+
+fn convert_known_colors(facts: &SourceFacts, rgba: &mut [u8]) -> Result<(), UnknownColors> {
+    match profile_to_embed(facts) {
         Some(profile) => convert_pixels_to_srgb(&profile, rgba)?,
         None if facts.info.color_space == Some(CameraColorSpace::Uncalibrated) => {
             return Err(UnknownColors::Uncalibrated);
         }
         None => {}
     }
-    Ok(SourceFacts {
-        icc_profile: Some(srgb_compatible_profile()),
-        ..facts
-    })
+    Ok(())
 }
 
 pub(super) fn profile_to_embed(facts: &SourceFacts) -> Option<Cow<'_, [u8]>> {

@@ -19,8 +19,9 @@ use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::metadata::{SaveCheck, expansion_context};
 use crate::send::{
-    PlannedFile, PreparedFile, SendOptions, SendRequest, copy_folder_for, discard_prepared_file,
-    embed_in_upright_jpeg, plan_files, prepare_file, read_source_facts, save_copy,
+    PlannedFile, PreparedFile, SendOptions, SendRequest, convert_to_srgb, copy_folder_for,
+    discard_prepared_file, embed_in_upright_jpeg, plan_files, prepare_file, read_source_facts,
+    save_copy,
 };
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
@@ -191,6 +192,7 @@ pub(crate) struct ExportEntry {
     pub(crate) orientation: Orientation,
     pub(crate) rename: Option<String>,
     pub(crate) resize: Option<u32>,
+    pub(crate) convert_to_srgb: bool,
 }
 
 pub(crate) struct ExportRequest {
@@ -450,7 +452,7 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     let wanted_name = exported_name(entry)?;
     match entry.resize {
         Some(long_edge) => {
-            let jpeg = resized_jpeg_with_metadata(&entry.source, entry.orientation, long_edge)?;
+            let jpeg = resized_jpeg_with_metadata(entry, long_edge)?;
             durable_copy::write_to_free_name(folder, &wanted_name, |file| file.write_all(&jpeg))
                 .map(drop)
                 .map_err(|failure| failure.to_string())
@@ -548,13 +550,15 @@ pub(crate) fn file_name_of(path: &Path) -> String {
         .into_owned()
 }
 
-fn resized_jpeg_with_metadata(
-    source: &Path,
-    orientation: Orientation,
-    long_edge: u32,
-) -> Result<Vec<u8>, String> {
+fn resized_jpeg_with_metadata(entry: &ExportEntry, long_edge: u32) -> Result<Vec<u8>, String> {
+    let source = entry.source.as_path();
     let metadata = metadata_of(source)?;
-    let pixels = upright_pixels(source, orientation, long_edge)?;
+    let mut pixels = upright_pixels(source, entry.orientation, long_edge)?;
+    let mut source_facts = read_source_facts(source).map_err(|failure| failure.to_string())?;
+    if entry.convert_to_srgb {
+        source_facts = convert_to_srgb(source, source_facts, &mut pixels.pixels)
+            .map_err(|failure| failure.to_string())?;
+    }
     let encoded =
         photorig_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
             format!(
@@ -562,7 +566,6 @@ fn resized_jpeg_with_metadata(
                 photorig_core::path::display_path(source)
             )
         })?;
-    let source_facts = read_source_facts(source).map_err(|failure| failure.to_string())?;
     embed_in_upright_jpeg(&encoded, &metadata, &source_facts)
         .map_err(|failure| format!("cannot embed metadata: {failure}"))
 }
@@ -969,6 +972,7 @@ mod tests {
                     orientation: Orientation::Normal,
                     rename: Some("{filenamebase}-copy".into()),
                     resize: None,
+                    convert_to_srgb: false,
                 },
                 ExportEntry {
                     source: source.clone(),
@@ -976,6 +980,7 @@ mod tests {
                     orientation: Orientation::Normal,
                     rename: None,
                     resize: Some(24),
+                    convert_to_srgb: false,
                 },
             ],
             check: SaveCheck::not_needed(),
@@ -1013,6 +1018,7 @@ mod tests {
             folder: folder.path().join("out"),
             entries: vec![ExportEntry {
                 resize: Some(48),
+                convert_to_srgb: false,
                 ..copy_entry(&source)
             }],
             check: SaveCheck::not_needed(),
@@ -1029,6 +1035,31 @@ mod tests {
             camera::profile_of(&resized),
             Some(camera::adobe_rgb_profile())
         );
+    }
+
+    #[test]
+    fn an_adobe_rgb_photo_exported_with_convert_to_srgb_is_srgb_throughout() {
+        use crate::display_color::tests::{
+            ADOBE_RGB_STORED_SHOWN_IN_SRGB, assert_color_at, assert_says_srgb, solid_jpeg,
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.jpg");
+        std::fs::write(&source, solid_jpeg(photorig_meta::ExifColorSpace::AdobeRgb)).unwrap();
+        let request = ExportRequest {
+            folder: folder.path().join("out"),
+            entries: vec![ExportEntry {
+                resize: Some(64),
+                convert_to_srgb: true,
+                ..copy_entry(&source)
+            }],
+            check: SaveCheck::not_needed(),
+        };
+
+        export_everything(&request);
+
+        let exported = std::fs::read(request.folder.join("a.jpg")).unwrap();
+        assert_color_at(&exported, 32, 24, ADOBE_RGB_STORED_SHOWN_IN_SRGB);
+        assert_says_srgb(&exported);
     }
 
     fn jpeg_source(folder: &Path, name: &str) -> PathBuf {
@@ -1048,6 +1079,7 @@ mod tests {
             orientation: Orientation::Normal,
             rename: None,
             resize: None,
+            convert_to_srgb: false,
         }
     }
 
@@ -1157,6 +1189,7 @@ mod tests {
         let source = jpeg_source(folder.path(), "a.jpg");
         let resized = ExportEntry {
             resize: Some(24),
+            convert_to_srgb: false,
             ..copy_entry(&source)
         };
         let request = ExportRequest {
@@ -1179,6 +1212,7 @@ mod tests {
         let entry = ExportEntry {
             orientation,
             resize: Some(resize),
+            convert_to_srgb: false,
             ..copy_entry(&source)
         };
         let request = ExportRequest {

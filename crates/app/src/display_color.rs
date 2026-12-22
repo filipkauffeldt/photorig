@@ -313,6 +313,26 @@ pub(crate) mod tests {
         with_segment
     }
 
+    pub(crate) fn assert_says_srgb(jpeg: &[u8]) {
+        let header = photorig_meta::read_jpeg_segments(jpeg).unwrap();
+        let exif = RawInfo::from_bytes(header.exif_tiff().unwrap()).unwrap();
+        assert_eq!(header.icc_profile(), Some(srgb_compatible_profile()));
+        assert_eq!(exif.color_space, Some(CameraColorSpace::Srgb));
+    }
+
+    pub(crate) fn assert_color_at(jpeg: &[u8], column: u32, row: u32, expected: [u8; 3]) {
+        let image = photorig_preview::decode_jpeg(jpeg, None).unwrap();
+        let start = ((row * image.width + column) * 4) as usize;
+        let found = &image.pixels[start..start + 3];
+        assert!(
+            found
+                .iter()
+                .zip(expected)
+                .all(|(&found, expected)| found.abs_diff(expected) <= 3),
+            "shows {found:?}, expected {expected:?}"
+        );
+    }
+
     fn photo_at(folder: &Path, name: &str, bytes: &[u8]) -> Item {
         let path = folder.join(name);
         std::fs::write(&path, bytes).unwrap();

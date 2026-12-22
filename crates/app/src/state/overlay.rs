@@ -387,6 +387,7 @@ pub(crate) struct ExportDialog {
     pub(crate) folder: Option<std::path::PathBuf>,
     pub(crate) rename: TextEdit,
     pub(crate) resize: ResizeChoice,
+    pub(crate) convert_to_srgb: bool,
 }
 
 impl Default for ExportDialog {
@@ -395,6 +396,7 @@ impl Default for ExportDialog {
             folder: None,
             rename: TextEdit::new(""),
             resize: ResizeChoice::off(),
+            convert_to_srgb: false,
         }
     }
 }
@@ -491,6 +493,12 @@ impl State {
         match &mut self.overlay {
             Overlay::Export(dialog) => Some(&mut dialog.rename),
             _ => None,
+        }
+    }
+
+    pub(crate) fn toggle_export_srgb(&mut self) {
+        if let Overlay::Export(dialog) = &mut self.overlay {
+            dialog.convert_to_srgb = !dialog.convert_to_srgb;
         }
     }
 

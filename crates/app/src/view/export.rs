@@ -1,8 +1,9 @@
 use rune::{El, Tx, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, TextInput};
+use rune_kit::{Button, ButtonVariant, Switch, TextInput};
 
 use super::dialog_header;
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
+use super::stops::switch_stop;
 use crate::state::{ExportDialog, State};
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -21,6 +22,9 @@ pub(super) fn export_dialog(dialog: &ExportDialog) -> El {
         .child(labelled_row("Folder", folder_choice(dialog)))
         .child(labelled_row("Rename", rename_field(dialog)))
         .child(labelled_row("Resize", resize_field(dialog)))
+        .children(
+            (dialog.resize.enabled).then(|| labelled_row("Convert to sRGB", srgb_switch(dialog))),
+        )
         .child(export_row(dialog))
 }
 
@@ -83,6 +87,20 @@ fn resize_field(dialog: &ExportDialog) -> El {
         toggle_key: "export-resize-toggle",
         field_key: "export-resize",
     })
+}
+
+fn srgb_switch(dialog: &ExportDialog) -> El {
+    let switch = Switch::new(dialog.convert_to_srgb)
+        .label("Convert to sRGB")
+        .hide_label();
+    switch_stop(
+        "export-srgb",
+        switch,
+        |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_export_srgb();
+        },
+    )
 }
 
 fn export_row(dialog: &ExportDialog) -> El {
