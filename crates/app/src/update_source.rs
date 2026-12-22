@@ -3,8 +3,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use photorig_update::{
-    AvailableUpdate, DownloadProgress, DownloadedUpdate, InstallOutcome, UpdateCheck, UpdateError,
-    UpdateFeed,
+    AvailableUpdate, DownloadProgress, DownloadedUpdate, InstallOutcome, Relaunch, UpdateCheck,
+    UpdateError, UpdateFeed,
 };
 
 use crate::build_info::VERSION;
@@ -13,7 +13,8 @@ use crate::release_notes::readable_release_notes;
 pub(crate) trait UpdateSource: Send + Sync {
     fn check(&self) -> Result<Option<UpdateOffer>, UpdateProblem>;
     fn download(&self, progress: &Sender<DownloadProgress>) -> Result<(), UpdateProblem>;
-    fn install_and_start_new_version(&self) -> Result<Installed, UpdateProblem>;
+    fn install(&self) -> Result<Installed, UpdateProblem>;
+    fn start_new_version(&self, relaunch: &Relaunch) -> Result<(), UpdateProblem>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +25,7 @@ pub(crate) struct UpdateOffer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Installed {
-    NewVersionStarting,
+    ReadyToStart(Relaunch),
     DiskImageOpened { path: PathBuf },
 }
 
@@ -135,7 +136,7 @@ impl UpdateSource for ReleaseUpdates {
         Ok(())
     }
 
-    fn install_and_start_new_version(&self) -> Result<Installed, UpdateProblem> {
+    fn install(&self) -> Result<Installed, UpdateProblem> {
         let update = self.offered_update()?;
         let downloaded = locked(&self.downloaded)
             .take()
@@ -147,7 +148,15 @@ impl UpdateSource for ReleaseUpdates {
             downloaded,
             &fallback_progress,
         )?;
-        start_new_version(outcome)
+        match outcome {
+            InstallOutcome::ReadyToRelaunch(relaunch) => Ok(Installed::ReadyToStart(relaunch)),
+            InstallOutcome::DiskImageOpened { path } => Ok(Installed::DiskImageOpened { path }),
+        }
+    }
+
+    fn start_new_version(&self, relaunch: &Relaunch) -> Result<(), UpdateProblem> {
+        photorig_update::start_installed_version(relaunch)?;
+        Ok(())
     }
 }
 
@@ -159,17 +168,6 @@ fn offer_of(update: &AvailableUpdate) -> UpdateOffer {
     UpdateOffer {
         version: update.version.clone(),
         notes: readable_release_notes(&update.notes),
-    }
-}
-
-fn start_new_version(outcome: InstallOutcome) -> Result<Installed, UpdateProblem> {
-    match outcome {
-        InstallOutcome::ReadyToRelaunch(relaunch) => {
-            photorig_update::start_installed_version(&relaunch)?;
-            Ok(Installed::NewVersionStarting)
-        }
-        InstallOutcome::InstallerStarted => Ok(Installed::NewVersionStarting),
-        InstallOutcome::DiskImageOpened { path } => Ok(Installed::DiskImageOpened { path }),
     }
 }
 

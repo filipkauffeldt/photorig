@@ -2,15 +2,13 @@ use rune::{El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use super::cards::progress_line;
-use crate::state::{State, UpdateAction, UpdatePlace, UpdateReading, read_update_status};
+use crate::state::{
+    RestartWait, State, UpdateAction, UpdatePlace, UpdateReading, read_update_status,
+};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(crate) fn update_reading(state: &State, place: UpdatePlace) -> Option<UpdateReading> {
-    read_update_status(
-        &state.updates.status,
-        place,
-        state.restart_waits_for_ingest(),
-    )
+    read_update_status(&state.updates.status, place, state.restart_wait())
 }
 
 pub(crate) fn update_status(state: &State, reading: &UpdateReading, place: UpdatePlace) -> El {
@@ -99,7 +97,8 @@ fn action_button(state: &State, action: UpdateAction, place: UpdatePlace) -> El 
         true => ButtonVariant::Neutral,
         false => ButtonVariant::Ghost,
     };
-    let waits = action == UpdateAction::RestartToUpdate && state.restart_waits_for_ingest();
+    let waits =
+        action == UpdateAction::RestartToUpdate && state.restart_wait() != RestartWait::Nothing;
     Button::new(label)
         .variant(variant)
         .control_size(button_size(place))

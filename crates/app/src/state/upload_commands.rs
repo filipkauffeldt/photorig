@@ -10,6 +10,7 @@ use photorig_transfer::{
 use rune::Tx;
 use rune_kit::NumberFieldState;
 
+use super::uploads::FailedUpload;
 use super::{DialogPlace, State};
 use crate::error::describe;
 use crate::library;
@@ -46,8 +47,24 @@ impl State {
             self.refresh_after_upload_change(transaction);
             self.drop_quit_confirmation_once_work_ends();
         }
+        self.clear_failed_uploads_if_the_queue_is_empty();
         self.uploads.save_the_queue_if_changed();
         changed
+    }
+
+    fn clear_failed_uploads_if_the_queue_is_empty(&mut self) {
+        if self.uploads.unfinished_count() > 0 || self.uploads.is_preparing() {
+            return;
+        }
+        self.uploads.clear_failed_uploads();
+    }
+
+    fn report_upload_failure(&mut self, file_name: &str, reason: &str) {
+        self.notices.log_problem(&upload_failure(file_name, reason));
+        self.uploads
+            .remember_failed_upload(file_name.to_owned(), reason.to_owned());
+        let problem = upload_failures_problem(self.uploads.failed_uploads());
+        self.notices.show_failure_without_logging(problem);
     }
 
     fn refresh_after_upload_change(&mut self, transaction: &mut Tx) {
@@ -80,8 +97,7 @@ impl State {
                 }
                 self.uploads.fail_while_waiting(job, &reason);
                 (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
-                self.notices
-                    .show_failure(upload_failure(&file_name, &reason));
+                self.report_upload_failure(&file_name, &reason);
                 self.write_upload_log_line(
                     target.log_folder.as_deref(),
                     &target.destination_name,
@@ -129,10 +145,16 @@ impl State {
                 (*job, Some(KeptMark::Sent))
             }
             UploadEvent::Failed {
-                job, trust_problem, ..
+                job,
+                file_name,
+                reason,
+                trust_problem,
+                ..
             } => {
                 if trust_problem.is_some() {
                     self.review_the_destination_of(*job);
+                } else {
+                    self.report_upload_failure(file_name, reason);
                 }
                 (*job, Some(KeptMark::Failed))
             }
@@ -145,6 +167,7 @@ impl State {
         }
         if outcome == Some(KeptMark::Sent) {
             self.uploads.record_sent(job);
+            self.uploads.clear_failed_uploads();
         }
     }
 
@@ -625,6 +648,7 @@ impl State {
             }
         }
         self.drop_quit_confirmation_once_work_ends();
+        self.clear_failed_uploads_if_the_queue_is_empty();
     }
 
     fn log_the_cancellation_of(&mut self, job: JobId) {
@@ -646,6 +670,23 @@ impl State {
         if let Some(photo) = self.uploads.photo_of(job) {
             self.uploads.mark_sending(photo);
         }
+    }
+}
+
+fn upload_failures_problem(failures: &[FailedUpload]) -> Problem {
+    debug_assert!(
+        !failures.is_empty(),
+        "a failure notice has at least one failure"
+    );
+    match failures {
+        [only] => upload_failure(&only.file_name, &only.reason),
+        many => Problem::new(
+            format!("{} uploads failed", many.len()),
+            (many.iter())
+                .map(|failure| format!("{}: {}", failure.file_name, failure.reason))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
     }
 }
 

@@ -82,7 +82,6 @@ fn install_and_relaunch(
         InstallOutcome::DiskImageOpened { path } => {
             report.write(&format!("opened disk image {}", path.display()));
         }
-        InstallOutcome::InstallerStarted => report.write("installer started"),
     }
     Ok(())
 }

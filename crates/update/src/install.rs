@@ -12,18 +12,18 @@ use crate::feed::UpdateFeed;
 use crate::install_kind::InstallStep;
 use crate::mac_app::replace_app_bundle;
 use crate::rpm::install_rpm_with_package_manager;
-use crate::windows_installer::start_windows_installer;
+use crate::windows_installer::installer_arguments;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallOutcome {
     ReadyToRelaunch(Relaunch),
     DiskImageOpened { path: PathBuf },
-    InstallerStarted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Relaunch {
     pub program: PathBuf,
+    pub arguments: Vec<String>,
 }
 
 pub fn install_with_disk_image_fallback(
@@ -53,8 +53,11 @@ pub fn install_update(downloaded: DownloadedUpdate) -> Result<InstallOutcome, Up
             Ok(InstallOutcome::DiskImageOpened { path })
         }
         InstallStep::RunWindowsInstaller => {
-            start_windows_installer(file)?;
-            Ok(InstallOutcome::InstallerStarted)
+            let program = file.into_temp_path().keep().map_err(install_failure)?;
+            Ok(InstallOutcome::ReadyToRelaunch(Relaunch {
+                program,
+                arguments: installer_arguments(),
+            }))
         }
         InstallStep::ReplaceAppImage { file: appimage } => {
             replace_appimage_file(file.path(), &appimage)?;
@@ -68,7 +71,9 @@ pub fn install_update(downloaded: DownloadedUpdate) -> Result<InstallOutcome, Up
 }
 
 pub fn start_installed_version(relaunch: &Relaunch) -> Result<(), UpdateError> {
-    Command::new(&relaunch.program)
+    let mut command = Command::new(&relaunch.program);
+    command
+        .args(&relaunch.arguments)
         .env_remove("APPIMAGE")
         .env_remove("APPDIR")
         .env_remove("ARGV0")
@@ -79,7 +84,10 @@ pub fn start_installed_version(relaunch: &Relaunch) -> Result<(), UpdateError> {
 }
 
 fn relaunch_directly(program: PathBuf) -> InstallOutcome {
-    InstallOutcome::ReadyToRelaunch(Relaunch { program })
+    InstallOutcome::ReadyToRelaunch(Relaunch {
+        program,
+        arguments: Vec::new(),
+    })
 }
 
 pub(crate) fn install_failure(error: impl std::fmt::Display) -> UpdateError {

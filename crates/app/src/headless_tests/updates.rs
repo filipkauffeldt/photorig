@@ -1,15 +1,19 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 
 use photorig_core::{Action, CardId};
-use photorig_update::{DownloadProgress, UpdateError};
+use photorig_transfer::{Credential, JobId, Protocol, ResolvedDestination};
+use photorig_update::{DownloadProgress, Relaunch, UpdateError};
 use rune::{Key, Shell};
 
 use super::*;
 use crate::ingest::{CardRun, Media};
-use crate::state::{Overlay, SettingsTab, UpdateStatus};
+use crate::send::SendOptions;
+use crate::state::{JobProgress, Overlay, SettingsTab, UpdateStatus};
 use crate::update_source::{
     Installed, SuppliedUpdateSource, UpdateOffer, UpdateProblem, UpdateSource,
 };
@@ -23,10 +27,13 @@ struct CountingUpdates {
     unreachable: bool,
     downloads_that_fail: AtomicUsize,
     holds_downloads: AtomicBool,
+    holds_install: AtomicBool,
     opens_a_disk_image: bool,
     checks: AtomicUsize,
     downloads: AtomicUsize,
     installs: AtomicUsize,
+    installs_returned: AtomicUsize,
+    starts: AtomicUsize,
 }
 
 impl CountingUpdates {
@@ -74,6 +81,16 @@ impl CountingUpdates {
     fn release_downloads(&self) {
         self.holds_downloads.store(false, Ordering::SeqCst);
     }
+
+    fn wait_while_installs_are_held(&self) {
+        while self.holds_install.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn release_installs(&self) {
+        self.holds_install.store(false, Ordering::SeqCst);
+    }
 }
 
 impl UpdateSource for CountingUpdates {
@@ -106,14 +123,24 @@ impl UpdateSource for CountingUpdates {
         }
     }
 
-    fn install_and_start_new_version(&self) -> Result<Installed, UpdateProblem> {
+    fn install(&self) -> Result<Installed, UpdateProblem> {
         self.installs.fetch_add(1, Ordering::SeqCst);
+        self.wait_while_installs_are_held();
+        self.installs_returned.fetch_add(1, Ordering::SeqCst);
         match self.opens_a_disk_image {
             true => Ok(Installed::DiskImageOpened {
                 path: PathBuf::from("Downloads").join(OPENED_DISK_IMAGE),
             }),
-            false => Ok(Installed::NewVersionStarting),
+            false => Ok(Installed::ReadyToStart(Relaunch {
+                program: PathBuf::from("PhotoRig"),
+                arguments: Vec::new(),
+            })),
         }
+    }
+
+    fn start_new_version(&self, _relaunch: &Relaunch) -> Result<(), UpdateProblem> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -313,6 +340,52 @@ fn download_from_the_notice(app: &mut Harness) {
     });
 }
 
+fn launch_with_a_startup_offer_in(
+    source: CountingUpdates,
+    folder: &TempDir,
+) -> (Harness, Arc<CountingUpdates>) {
+    let source = Arc::new(source);
+    let supplied: Arc<dyn UpdateSource> = source.clone();
+    let options = Options {
+        folder: Some(folder.path().to_owned()),
+        update_source: Some(SuppliedUpdateSource(supplied)),
+        ..Options::default()
+    };
+    let mut app = launch_with_config(options, config_with_startup_checks(true));
+    app.wait_for_the_capture_facts();
+    app.wait_until("the update notice", |state| {
+        matches!(state.updates.status, UpdateStatus::Available(_))
+    });
+    (app, source)
+}
+
+fn a_destination() -> ResolvedDestination {
+    ResolvedDestination {
+        protocol: Protocol::Ftp,
+        host: "127.0.0.1".into(),
+        port: 1,
+        username: "photographer".into(),
+        remote_directory: "/incoming".into(),
+        passive_mode: true,
+        credential: Credential::Password("secret".into()),
+        pinned_certificate: None,
+    }
+}
+
+fn hold_a_batch_job(app: &mut Harness) -> crate::state::BatchJobHandle {
+    let started = Rc::new(RefCell::new(None));
+    let slot = started.clone();
+    app.runtime.update(move |state, _| {
+        *slot.borrow_mut() = Some(state.batch_jobs.start(
+            "Exporting to Finals",
+            JobProgress::Determinate { done: 0, total: 10 },
+            true,
+        ));
+    });
+    app.settle();
+    started.borrow_mut().take().expect("the job started")
+}
+
 #[test]
 fn a_startup_check_that_finds_an_update_offers_update_whats_new_and_later() {
     let (mut app, source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
@@ -389,6 +462,123 @@ fn restart_to_update_installs_and_closes_the_window() {
 
     assert_eq!(source.downloads.load(Ordering::SeqCst), 1);
     assert_eq!(app.runtime.shell_request, Some(Shell::Close));
+}
+
+#[test]
+fn restart_waits_for_unfinished_uploads_until_they_end() {
+    let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
+    download_from_the_notice(&mut app);
+    app.runtime.update(|state, _| {
+        state
+            .uploads
+            .replace_jobs(vec![upload_job_view(4, "a.jpg")])
+    });
+    app.settle();
+
+    assert!(app.is_disabled("notice-update-restart"));
+    assert!(notice_says(
+        &app,
+        "PhotoRig 0.2.0 is ready to install once uploads finish."
+    ));
+
+    deliver_upload_event(
+        &mut app,
+        photorig_transfer::UploadEvent::Succeeded {
+            job: JobId(4),
+            file_name: "a.jpg".into(),
+            remote_file_name: "a.jpg".into(),
+        },
+    );
+
+    assert!(!app.is_disabled("notice-update-restart"));
+    assert!(notice_says(&app, "PhotoRig 0.2.0 is ready to install."));
+}
+
+#[test]
+fn restart_waits_for_a_batch_job_until_it_ends() {
+    let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
+    download_from_the_notice(&mut app);
+
+    let job = hold_a_batch_job(&mut app);
+    assert!(app.is_disabled("notice-update-restart"));
+    assert!(notice_says(
+        &app,
+        "PhotoRig 0.2.0 is ready to install once running work finishes."
+    ));
+
+    job.finish();
+    app.settle();
+
+    assert!(!app.is_disabled("notice-update-restart"));
+    assert!(notice_says(&app, "PhotoRig 0.2.0 is ready to install."));
+}
+
+#[test]
+fn work_started_while_the_update_installs_finishes_before_restarting() {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let source = CountingUpdates::offering("0.2.0");
+    source.holds_install.store(true, Ordering::SeqCst);
+    let (mut app, source) = launch_with_a_startup_offer_in(source, &folder);
+    download_from_the_notice(&mut app);
+
+    app.click("notice-update-restart");
+    app.wait_until("the install to begin", |_| {
+        source.installs.load(Ordering::SeqCst) == 1
+    });
+    app.runtime.update(|state, _| {
+        state.uploads.hold_back_preparation();
+        state.select_several(vec![0]);
+        state.send_selection(a_destination(), "agency", SendOptions::default(), false);
+    });
+    app.settle();
+    assert_eq!(app.state().uploads.unfinished_count(), 1);
+    let upload = app.state().uploads.jobs()[0].job;
+
+    source.release_installs();
+    app.wait_until("the install to return", |_| {
+        source.installs_returned.load(Ordering::SeqCst) == 1
+    });
+    let_any_stray_work_finish(&mut app);
+
+    assert_eq!(source.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(app.runtime.shell_request, None);
+    assert!(matches!(
+        app.state().updates.status,
+        UpdateStatus::Installed(_)
+    ));
+    assert!(notice_says(
+        &app,
+        "PhotoRig 0.2.0 starts once uploads finish."
+    ));
+
+    app.runtime
+        .update(|state, _| state.cancel_upload_job(upload));
+    app.settle();
+
+    assert_eq!(source.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(app.runtime.shell_request, Some(Shell::Close));
+}
+
+#[test]
+fn restarting_saves_an_open_caption_before_the_new_version_starts() {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let (mut app, source) =
+        launch_with_a_startup_offer_in(CountingUpdates::offering("0.2.0"), &folder);
+    download_from_the_notice(&mut app);
+    app.command_key('i');
+    app.type_text("saved before restart");
+
+    app.runtime.update(|state, _| state.restart_to_update());
+    app.wait_until("the new version to start", |_| {
+        source.starts.load(Ordering::SeqCst) == 1
+    });
+    let_any_stray_work_finish(&mut app);
+
+    let saved = photorig_meta::read_photo_metadata(&folder.path().join("a.jpg")).unwrap();
+    assert_eq!(
+        saved.fields.description.as_deref(),
+        Some("saved before restart")
+    );
 }
 
 #[test]

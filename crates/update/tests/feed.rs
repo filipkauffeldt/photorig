@@ -387,6 +387,7 @@ fn an_appimage_update_replaces_the_appimage_file_and_relaunches_it() {
         outcome,
         InstallOutcome::ReadyToRelaunch(Relaunch {
             program: appimage.clone(),
+            arguments: Vec::new(),
         })
     );
     assert_eq!(

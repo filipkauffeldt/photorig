@@ -8,6 +8,7 @@ pub(crate) use toast::Toast;
 pub(in crate::state) use toast::ToastExpiry;
 pub(crate) use toast::UndoTarget;
 
+use crate::problem::Problem;
 use problem_history::ProblemHistory;
 
 pub(crate) struct Notices {
@@ -25,5 +26,9 @@ impl Notices {
             problem_details: None,
             keymap_problems,
         }
+    }
+
+    pub(in crate::state) fn show_failure_without_logging(&mut self, problem: Problem) {
+        self.toast = Some(Toast::showing(problem.summary, problem.detail, None));
     }
 }
