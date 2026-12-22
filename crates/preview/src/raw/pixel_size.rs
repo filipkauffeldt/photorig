@@ -115,7 +115,7 @@ fn read_default_crop_size(
     })
 }
 
-fn largest_jpeg_size(previews: &[Preview]) -> Option<(u32, u32)> {
+pub(super) fn largest_jpeg_size(previews: &[Preview]) -> Option<(u32, u32)> {
     previews
         .iter()
         .rfind(|preview| preview.format == PreviewFormat::Jpeg)
