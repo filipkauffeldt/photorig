@@ -60,7 +60,7 @@ fn template_name_button(name: String, color: Color) -> El {
                 .font(type_::SECONDARY)
                 .color(color),
         )
-        .child(icon(&icons::CHEVRON_DOWN, size::ICON).color(colors().dim))
+        .child(icon(&icons::CHEVRON_DOWN, size::ICON).color(colors().line_dim))
 }
 
 pub(super) fn action_bar(metadata_tools: &MetadataTools, template: Option<&Path>) -> El {

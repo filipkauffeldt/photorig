@@ -17,6 +17,7 @@ pub(crate) struct Colors {
     pub(crate) hover: Color,
     pub(crate) line: Color,
     pub(crate) line_strong: Color,
+    pub(crate) line_dim: Color,
     pub(crate) text: Color,
     pub(crate) muted: Color,
     pub(crate) dim: Color,
@@ -38,9 +39,10 @@ pub(crate) fn colors() -> &'static Colors {
         hover: palette_color("#262628"),
         line: palette_color("#242426"),
         line_strong: palette_color("#2f2f32"),
+        line_dim: palette_color("#6a6a6e"),
         text: palette_color("#ededed"),
         muted: palette_color("#a0a0a3"),
-        dim: palette_color("#6a6a6e"),
+        dim: palette_color("#8e8e92"),
         found: palette_color("#3a3a3d"),
         scrim: palette_color("#000000").alpha(0.55),
         crop_line: palette_color("#ededed").alpha(0.7),
@@ -98,7 +100,7 @@ fn paint_surfaces_and_ink(kit: &mut Kit) {
     kit.c.text_faint = colors.dim;
     kit.c.icon_base = colors.text;
     kit.c.icon_muted = colors.muted;
-    kit.c.icon_faint = colors.dim;
+    kit.c.icon_faint = colors.line_dim;
     kit.c.border_muted = colors.line;
     kit.c.border_base = colors.line_strong;
 }
@@ -223,7 +225,7 @@ pub(crate) fn switch_kit() -> &'static Kit {
         switches.c.bg_accent = colors.text;
         switches.c.knob_on = colors.base;
         switches.c.layer_04 = colors.base;
-        switches.c.knob = colors.dim;
+        switches.c.knob = colors.line_dim;
         switches.metrics.switch = Some(ROUND_KNOB_SWITCHES);
         switches.metrics.switch_look = Some(SwitchLook {
             track_border: size::HAIRLINE,

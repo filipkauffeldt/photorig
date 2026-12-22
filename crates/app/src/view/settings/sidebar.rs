@@ -452,7 +452,7 @@ fn draft_mark_group(
 ) -> El {
     let ink = match enabled {
         true => colors().text,
-        false => colors().dim,
+        false => colors().line_dim,
     };
     let toggle_icon = ringed(
         el().size(size::FILTER_CELL, size::FILTER_CELL)

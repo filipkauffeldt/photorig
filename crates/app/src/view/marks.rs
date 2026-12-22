@@ -63,7 +63,7 @@ pub(super) fn tag_square(tagged: bool) -> El {
     let square = el().size(size::TAG, size::TAG).radius(size::TAG_RADIUS);
     match tagged {
         true => square.fill(colors().text),
-        false => square.border(size::TAG_BORDER, colors().dim),
+        false => square.border(size::TAG_BORDER, colors().line_dim),
     }
 }
 

@@ -62,7 +62,7 @@ pub(super) fn input_box(inspector: &Inspector, field: Field) -> El {
         .radius(size::FIELD_RADIUS)
         .fill(colors().raised);
     match focused {
-        true => boxed.outline(size::HAIRLINE, 0.0, colors().dim),
+        true => boxed.outline(size::HAIRLINE, 0.0, colors().line_dim),
         false => boxed,
     }
 }
