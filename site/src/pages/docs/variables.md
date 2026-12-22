@@ -121,6 +121,19 @@ Following Photo Mechanic's convention, `{lens}` expands to the focal length (`35
 | `{transref}` | `{tref}`, `{jobid}` | Job ID |
 | `{instructions}` | `{inst}` | Instructions |
 | `{captionwriter}` | `{cwrt}` | Caption writer |
+| `{usageterms}` | | Rights usage terms |
+| `{webstatement}` | | Web statement |
+| `{digitalsourcetype}` | | Digital source type (its plain name) |
+| `{creatoraddress}` | | Creator address |
+| `{creatorcity}` | | Creator city |
+| `{creatorregion}` | | Creator region |
+| `{creatorpostalcode}` | | Creator postal code |
+| `{creatorcountry}` | | Creator country |
+| `{creatoremail}` | | Creator email |
+| `{creatorphone}` | | Creator phone |
+| `{creatorwebsite}` | | Creator website |
+| `{alttext}` | | Alt text |
+| `{extendeddescription}` | | Extended description |
 
 </div>
 

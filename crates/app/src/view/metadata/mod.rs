@@ -15,7 +15,9 @@ use photorig_core::{ImageId, MetadataFields};
 use rune::{El, ScrollSpec, col};
 
 use crate::info_rows::HiddenInfoRows;
-use crate::metadata::{ALWAYS_SHOWN, EditedPhotos, Field, FoldedGroup, Shared, field_text, shared};
+use crate::metadata::{
+    ALWAYS_SHOWN, EditedPhotos, Field, FoldedGroup, Shared, field_text, shared, shown_value,
+};
 use crate::settings::{NameKind, NameTruncation, PanelEdge};
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::{Browsing, Histograms, Inspector, Photos, State, selected_photos};
@@ -39,7 +41,7 @@ impl Panel<'_> {
         shared(
             self.photos
                 .iter()
-                .map(|(_, fields)| field_text(field, fields)),
+                .map(|(_, fields)| shown_value(field, &field_text(field, fields)).to_owned()),
         )
     }
 }
@@ -72,20 +74,20 @@ impl<'a> InspectorParts<'a> {
     }
 }
 
-pub(super) fn metadata_sidebar(state: &State) -> El {
+pub(super) fn metadata_sidebar(state: &State, popups: &mut Vec<El>) -> El {
     let parts = InspectorParts::of(state);
     col()
         .key("inspector")
         .w(state.panel_length(PanelEdge::Metadata))
         .h_full()
-        .child(overlay_scrolled(scrolling_panel(&parts)))
+        .child(overlay_scrolled(scrolling_panel(&parts, popups)))
         .child(actions::action_bar(
             &state.metadata_tools,
             state.settings.metadata_template.as_deref(),
         ))
 }
 
-fn scrolling_panel(parts: &InspectorParts) -> El {
+fn scrolling_panel(parts: &InspectorParts, popups: &mut Vec<El>) -> El {
     let sidebar = col()
         .key("inspector-scroll")
         .w_full()
@@ -124,20 +126,20 @@ fn scrolling_panel(parts: &InspectorParts) -> El {
         return sidebar;
     }
     sidebar
-        .child(always_shown_fields(&panel))
-        .child(folded_groups(&panel))
+        .child(always_shown_fields(&panel, popups))
+        .child(folded_groups(&panel, popups))
 }
 
-fn folded_groups(panel: &Panel) -> El {
+fn folded_groups(panel: &Panel, popups: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(space::XXS)
-        .children(FoldedGroup::ALL.map(|group| group::folded_group(panel, group)))
+        .children(FoldedGroup::ALL.map(|group| group::folded_group(panel, group, popups)))
 }
 
-fn always_shown_fields(panel: &Panel) -> El {
+fn always_shown_fields(panel: &Panel, popups: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(space::L)
-        .children(ALWAYS_SHOWN.map(|field| fields::labelled_field(panel, field)))
+        .children(ALWAYS_SHOWN.map(|field| fields::labelled_field(panel, field, popups)))
 }

@@ -38,6 +38,7 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod single;
+mod source_type_choice;
 pub(crate) mod stops;
 mod template_editor;
 mod template_picker;
@@ -82,7 +83,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
                 .resize_window(rect[2], rect[3], transaction.scale());
         })
         .on_button(State::step_through_photos_by_mouse_button)
-        .child(backdrop.child(sheet(state, display_scale)))
+        .child(backdrop.child(sheet(state, display_scale, &mut popups)))
         .children(sidebar_handle(&state.settings.panels))
         .children(overlay)
         .children(context_menu::photo_menu_layer(state))
@@ -183,7 +184,7 @@ fn dialog_corner() -> El {
         .pin(None, None, Some(0.0), Some(0.0))
 }
 
-fn sheet(state: &State, display_scale: f32) -> El {
+fn sheet(state: &State, display_scale: f32, popups: &mut Vec<El>) -> El {
     col()
         .grow(1.0)
         .min_w(0.0)
@@ -192,11 +193,11 @@ fn sheet(state: &State, display_scale: f32) -> El {
         .border(size::HAIRLINE, colors().line)
         .radius(size::SHEET_RADIUS)
         .child(header::sheet_header(state))
-        .child(sheet_body(state, display_scale))
+        .child(sheet_body(state, display_scale, popups))
         .child(footer::sheet_footer(state))
 }
 
-fn sheet_body(state: &State, display_scale: f32) -> El {
+fn sheet_body(state: &State, display_scale: f32, popups: &mut Vec<El>) -> El {
     let photos = match state.browsing.view_mode() {
         ViewMode::Grid => grid::thumbnail_grid(state),
         ViewMode::Single { zoomed } => single::single_view(state, zoomed, display_scale),
@@ -207,7 +208,7 @@ fn sheet_body(state: &State, display_scale: f32) -> El {
         return body;
     }
     body.child(resize_handle(PanelEdge::Metadata))
-        .child(metadata::metadata_sidebar(state))
+        .child(metadata::metadata_sidebar(state, popups))
 }
 
 fn shows_the_metadata_panel(state: &State) -> bool {

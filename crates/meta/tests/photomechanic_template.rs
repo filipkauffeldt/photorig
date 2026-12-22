@@ -4,7 +4,7 @@ use photorig_core::{ColorLabel, MetadataFields, Rating};
 use photorig_meta::{
     FieldMode, FieldName, MetadataTemplate, TemplateLabel, TemplateValue,
     import_photomechanic_template, load_template, photomechanic_template_packet,
-    read_photo_metadata, write_photo_metadata_with_preserved_xmp,
+    read_photo_metadata, write_photo_metadata,
 };
 
 fn fixture_path() -> PathBuf {
@@ -119,79 +119,11 @@ fn photomechanic_control_attributes_do_not_become_fields_or_marks() {
             "the template sets no {field:?}"
         );
     }
-    assert!(
-        template
-            .preserved_xmp
-            .as_deref()
-            .is_some_and(|preserved| preserved.contains("CreatorContactInfo")),
-        "the structured contact info is preserved"
-    );
-}
-
-#[test]
-fn the_preserved_contact_info_lands_in_written_sidecars_exactly_once() {
-    let template = imported_template(&fixture_path());
-    let directory = tempfile::tempdir().unwrap();
-    let raw_path = directory.path().join("match.NEF");
-    std::fs::write(&raw_path, b"a raw file").unwrap();
-
-    let current = read_photo_metadata(&raw_path).unwrap();
-    let mut updated = current.clone();
-    updated.fields = MetadataFields {
-        city: Some("Degerfors".to_owned()),
-        ..MetadataFields::default()
-    };
-    write_photo_metadata_with_preserved_xmp(&raw_path, &updated, template.preserved_xmp.as_deref())
-        .unwrap();
-
-    let sidecar = std::fs::read_to_string(directory.path().join("match.xmp")).unwrap();
-    assert!(sidecar.contains("Iptc4xmpCore:CiTelWork=\"+46 70 123 45 67\""));
-    assert!(sidecar.contains("Iptc4xmpCore:CiEmailWork=\"kontakt@example.com\""));
-    assert!(sidecar.contains("Iptc4xmpCore:CiUrlWork=\"example.com\""));
-    assert!(
-        sidecar.matches("CreatorContactInfo").count() == 1,
-        "writing again must not duplicate the contact info: {sidecar}"
-    );
-
-    write_photo_metadata_with_preserved_xmp(&raw_path, &updated, template.preserved_xmp.as_deref())
-        .unwrap();
-    let rewritten = std::fs::read_to_string(directory.path().join("match.xmp")).unwrap();
-    assert!(
-        rewritten.matches("CreatorContactInfo").count() == 1,
-        "a second write keeps exactly one contact info block"
-    );
-}
-
-#[test]
-fn the_contact_info_is_part_of_the_photo_metadata_so_it_can_be_set_replaced_and_removed() {
-    let template = imported_template(&fixture_path());
-    let directory = tempfile::tempdir().unwrap();
-    let raw_path = directory.path().join("match.NEF");
-    std::fs::write(&raw_path, b"a raw file").unwrap();
-    let sidecar_path = directory.path().join("match.xmp");
-    let mut metadata = read_photo_metadata(&raw_path).unwrap();
-    assert_eq!(metadata.creator_contact_info, None);
-
-    metadata.creator_contact_info = template.preserved_xmp.clone();
-    photorig_meta::write_photo_metadata(&raw_path, &metadata).unwrap();
-    let read_back = read_photo_metadata(&raw_path).unwrap();
-
-    assert_eq!(read_back.creator_contact_info, template.preserved_xmp);
-    let sidecar = std::fs::read_to_string(&sidecar_path).unwrap();
-    assert_eq!(sidecar.matches("CreatorContactInfo").count(), 1);
-    photorig_meta::write_photo_metadata(&raw_path, &read_back).unwrap();
-    let rewritten = std::fs::read_to_string(&sidecar_path).unwrap();
-    assert_eq!(rewritten, sidecar);
-
-    let mut without = read_back;
-    without.creator_contact_info = None;
-    photorig_meta::write_photo_metadata(&raw_path, &without).unwrap();
-    let removed = std::fs::read_to_string(&sidecar_path).unwrap();
-    assert!(!removed.contains("CreatorContactInfo"));
     assert_eq!(
-        read_photo_metadata(&raw_path).unwrap().creator_contact_info,
-        None
+        entry_text(&template, FieldName::CreatorEmail).as_deref(),
+        Some("kontakt@example.com")
     );
+    assert_eq!(template.preserved_xmp, None, "every member is a field");
 }
 
 const MARKS_PACKET: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/">
@@ -278,7 +210,7 @@ fn template_marks_reach_the_sidecar_through_an_explicit_set() {
     if let Some(tagged) = template.tagged {
         updated.tagged = tagged;
     }
-    write_photo_metadata_with_preserved_xmp(&raw_path, &updated, None).unwrap();
+    write_photo_metadata(&raw_path, &updated).unwrap();
 
     let read_back = read_photo_metadata(&raw_path).unwrap();
     assert_eq!(read_back.rating, Rating::new(4).unwrap());

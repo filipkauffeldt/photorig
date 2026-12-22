@@ -7,7 +7,7 @@ use super::State;
 use super::keyword_suggestions::{KeywordCounts, KeywordSuggestions};
 use crate::metadata::{
     Field, FieldEditor, add_keyword, expansion_context, field_text, is_multiline,
-    set_field_from_text,
+    set_field_from_text, urgency_box,
 };
 
 struct TypingSession {
@@ -21,6 +21,7 @@ pub(crate) struct Inspector {
     focused: Option<Field>,
     unresolved: BTreeMap<Field, Vec<String>>,
     hovered_star: Option<u8>,
+    pub(crate) source_type_menu_open: bool,
     pub(super) keywords: KeywordSuggestions,
     pub(super) keyword_counts: KeywordCounts,
     pub(super) awaiting_fields_of: Option<ImageId>,
@@ -37,6 +38,7 @@ impl Default for Inspector {
             focused: None,
             unresolved: BTreeMap::new(),
             hovered_star: None,
+            source_type_menu_open: false,
             keywords: KeywordSuggestions::default(),
             keyword_counts: KeywordCounts::default(),
             awaiting_fields_of: None,
@@ -73,6 +75,7 @@ impl Inspector {
 
     fn show_photo(&mut self, fields: &MetadataFields) {
         self.unresolved.clear();
+        self.source_type_menu_open = false;
         self.keywords.clear();
         for (&field, editor) in &mut self.editors {
             editor.show(&editor_content(field, fields));
@@ -220,7 +223,20 @@ impl State {
         if field == Field::Description {
             editor.replace_typed_code(self.metadata_tools.codes().set(), cause);
         }
+        if field == Field::Urgency {
+            self.keep_the_urgency_box_to_one_digit();
+        }
         self.copy_editor_into_fields(field);
+    }
+
+    fn keep_the_urgency_box_to_one_digit(&mut self) {
+        let held = self.current_fields().and_then(|fields| fields.urgency);
+        let editor = self.inspector.editor_mut(Field::Urgency);
+        let shown = urgency_box(&editor.text.text, held);
+        if editor.text.text != shown {
+            editor.show(&shown);
+            editor.text.set_caret(shown.len());
+        }
     }
 
     fn copy_editor_into_fields(&mut self, field: Field) {
@@ -267,6 +283,14 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    pub(crate) fn choose_source_type(&mut self, uri: &str) {
+        let field = Field::DigitalSourceType;
+        self.begin_typing(field);
+        self.inspector.editor_mut(field).show(uri);
+        self.copy_editor_into_fields(field);
+        self.commit_typing();
     }
 
     fn undo_code_replacement(&mut self, field: Field) -> bool {

@@ -12,7 +12,7 @@ use super::{
     DialogPlace, EditorStep, Overlay, State, TemplateChoice, TemplateEditor, TemplateSource,
     UnsavedAnswer,
 };
-use crate::metadata::{Field, expansion_context, is_multiline};
+use crate::metadata::{Field, expansion_context, is_multiline, urgency_box};
 use crate::template_draft::{EditorTab, TemplateDraft};
 
 const UNTITLED: &str = "Untitled";
@@ -380,6 +380,7 @@ impl State {
         editor.draft.add_all_typed_items();
         editor.tab = tab;
         editor.open_mode_menu = None;
+        editor.source_type_menu_open = false;
     }
 
     pub(crate) fn toggle_template_preview(&mut self) {
@@ -443,6 +444,21 @@ impl State {
         }
     }
 
+    pub(crate) fn set_template_source_type_menu(&mut self, open: bool) {
+        if let Some(editor) = self.template_editor_mut() {
+            editor.source_type_menu_open = open;
+        }
+    }
+
+    pub(crate) fn choose_template_source_type(&mut self, uri: &str) {
+        let field = Field::DigitalSourceType;
+        let Some(draft) = self.template_draft_mut() else {
+            return;
+        };
+        draft.row_mut(field).input.replace_text(uri);
+        self.template_field_typed(field);
+    }
+
     pub(crate) fn set_template_field_mode(&mut self, field: Field, mode: FieldMode) {
         let Some(editor) = self.template_editor_mut() else {
             return;
@@ -459,6 +475,13 @@ impl State {
         };
         let row = draft.row_mut(field);
         row.included = true;
+        if field == Field::Urgency {
+            let shown = urgency_box(&row.input.text, None);
+            if row.input.text != shown {
+                row.input.replace_text(&shown);
+                row.input.set_caret(shown.len());
+            }
+        }
         if field.takes_a_list() && row.input.text.contains(',') {
             row.add_typed_items();
         }

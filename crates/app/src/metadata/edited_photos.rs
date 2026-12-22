@@ -576,7 +576,7 @@ impl EditedPhotos {
 
     pub(crate) fn contact_info(&self, photo: ImageId) -> Option<Option<String>> {
         let metadata = &self.open.get(&photo)?.metadata;
-        Some(metadata.creator_contact_info.clone())
+        Some(metadata.unshown_contact_info.clone())
     }
 
     pub(crate) fn write_templated(&mut self, writes: Vec<TemplatedWrite>) -> Option<Written> {
@@ -588,7 +588,7 @@ impl EditedPhotos {
                     MarkEdit::Rating(write.marks.rating).apply_to(metadata);
                     MarkEdit::Label(write.marks.label).apply_to(metadata);
                     metadata.tagged = write.marks.tagged;
-                    metadata.creator_contact_info = write.contact_info;
+                    metadata.unshown_contact_info = write.contact_info;
                 })
             })
             .collect();

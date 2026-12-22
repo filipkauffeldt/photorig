@@ -8,12 +8,11 @@ use rune::TextEdit;
 
 use crate::metadata::{Field, FoldedGroup, Marks, add_keyword, comma_separated};
 
-const DESCRIPTION_FIELDS: [Field; 5] = [
+const DESCRIPTION_FIELDS: [Field; 4] = [
     Field::Headline,
     Field::Description,
     Field::Keywords,
     Field::Title,
-    Field::PersonsShown,
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -23,15 +22,17 @@ pub(crate) enum EditorTab {
     Credits,
     Location,
     EventAndJob,
+    Rights,
     Marks,
 }
 
 impl EditorTab {
-    pub(crate) const ALL: [EditorTab; 5] = [
+    pub(crate) const ALL: [EditorTab; 6] = [
         EditorTab::Description,
         EditorTab::Credits,
         EditorTab::Location,
         EditorTab::EventAndJob,
+        EditorTab::Rights,
         EditorTab::Marks,
     ];
 
@@ -41,25 +42,27 @@ impl EditorTab {
             EditorTab::Credits => FoldedGroup::Credits.title(),
             EditorTab::Location => FoldedGroup::Location.title(),
             EditorTab::EventAndJob => FoldedGroup::EventAndJob.title(),
+            EditorTab::Rights => FoldedGroup::Rights.title(),
             EditorTab::Marks => "Marks",
         }
     }
 
-    pub(crate) fn fields(self) -> &'static [Field] {
-        match self {
-            EditorTab::Description => &DESCRIPTION_FIELDS,
-            EditorTab::Credits => FoldedGroup::Credits.fields(),
-            EditorTab::Location => FoldedGroup::Location.fields(),
-            EditorTab::EventAndJob => FoldedGroup::EventAndJob.fields(),
-            EditorTab::Marks => &[],
-        }
+    pub(crate) fn fields(self) -> Vec<Field> {
+        let (own_fields, groups): (&[Field], &[FoldedGroup]) = match self {
+            EditorTab::Description => (&DESCRIPTION_FIELDS, &[FoldedGroup::Accessibility]),
+            EditorTab::Credits => (&[], &[FoldedGroup::Credits, FoldedGroup::Contact]),
+            EditorTab::Location => (&[], &[FoldedGroup::Location]),
+            EditorTab::EventAndJob => (&[], &[FoldedGroup::EventAndJob, FoldedGroup::Categories]),
+            EditorTab::Rights => (&[], &[FoldedGroup::Rights]),
+            EditorTab::Marks => (&[], &[]),
+        };
+        let grouped_fields = groups.iter().flat_map(|group| group.fields());
+        own_fields.iter().chain(grouped_fields).copied().collect()
     }
 }
 
 fn editable_fields() -> impl Iterator<Item = Field> {
-    EditorTab::ALL
-        .into_iter()
-        .flat_map(|tab| tab.fields().iter().copied())
+    EditorTab::ALL.into_iter().flat_map(EditorTab::fields)
 }
 
 #[derive(Clone)]
@@ -116,8 +119,19 @@ impl DraftRow {
     fn template_value(&self, field: Field) -> TemplateValue {
         match field.takes_a_list() {
             true => TemplateValue::List(self.items_with_the_typed_one()),
-            false => TemplateValue::Text(self.input.text.clone()),
+            false => self.typed_value(field),
         }
+    }
+
+    // An imported urgency is a number, and the draft must not differ from what it was made of.
+    fn typed_value(&self, field: Field) -> TemplateValue {
+        let urgency = (field == Field::Urgency)
+            .then(|| self.input.text.parse().ok())
+            .flatten();
+        urgency.map_or_else(
+            || TemplateValue::Text(self.input.text.clone()),
+            TemplateValue::Number,
+        )
     }
 
     fn items_with_the_typed_one(&self) -> Vec<String> {
@@ -154,7 +168,6 @@ fn non_blank(text: &str) -> Vec<String> {
 #[derive(Clone)]
 pub(crate) struct TemplateDraft {
     rows: BTreeMap<Field, DraftRow>,
-    entries_without_a_row: Vec<TemplateEntry>,
     pub(crate) rating: Option<u8>,
     pub(crate) label: Option<TemplateLabel>,
     pub(crate) tagged: Option<bool>,
@@ -180,15 +193,8 @@ impl TemplateDraft {
                 (field, row)
             })
             .collect::<BTreeMap<_, _>>();
-        let entries_without_a_row = template
-            .entries
-            .iter()
-            .filter(|entry| !rows.contains_key(&entry.field))
-            .cloned()
-            .collect();
         Self {
             rows,
-            entries_without_a_row,
             rating: template.rating,
             label: template.label,
             tagged: template.tagged,
@@ -200,17 +206,13 @@ impl TemplateDraft {
     pub(crate) fn template(&self) -> MetadataTemplate {
         let entries = Field::ALL
             .into_iter()
-            .filter_map(|field| match self.rows.get(&field) {
-                Some(row) => row.included.then(|| TemplateEntry {
+            .filter_map(|field| {
+                let row = self.row(field);
+                row.included.then(|| TemplateEntry {
                     field,
                     mode: row.mode,
                     value: row.template_value(field),
-                }),
-                None => self
-                    .entries_without_a_row
-                    .iter()
-                    .find(|entry| entry.field == field)
-                    .cloned(),
+                })
             })
             .collect();
         MetadataTemplate {
@@ -273,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_what_the_editor_has_no_row_for() {
+    fn keeps_every_entry_and_the_contact_members_it_has_no_row_for() {
         let template = MetadataTemplate {
             name: Some("Match day".into()),
             entries: vec![
@@ -288,6 +290,11 @@ mod tests {
                     TemplateValue::Text("SPO".into()),
                 ),
                 entry(Field::Urgency, FieldMode::Replace, TemplateValue::Number(3)),
+                entry(
+                    Field::CreatorEmail,
+                    FieldMode::FillEmpty,
+                    TemplateValue::Text("desk@example.com".into()),
+                ),
             ],
             rating: Some(2),
             preserved_xmp: Some("<contact/>".into()),

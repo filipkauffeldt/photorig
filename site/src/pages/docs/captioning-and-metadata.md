@@ -10,7 +10,20 @@ The metadata sidebar on the right shows camera info, a histogram, and editable I
 
 At the top of the panel, info rows show File, Size, Taken, Camera, Lens, Exposure, Focal, Rating, and a histogram with highlight and shadow clipping marks. You can hide individual rows in **Settings → Display → Info**.
 
-The **Caption** group (Caption, Keywords, Headline, and Object name) stays open. **Credits**, **Location**, and **Event / job** fold closed on click and display any populated values on their collapsed header line. When several photos are selected, fields show their shared value or **Differs**.
+The **Caption** group (Caption, Keywords, Headline, and Object name) stays open. The other groups start folded; click a header to open or close one. A folded header shows its populated values. When several photos are selected, fields show their shared value or **Differs**.
+
+| Group | Fields |
+| --- | --- |
+| **Caption** | Caption, Keywords, Headline, Object name |
+| **Credits** | Byline, Byline title, Credit, Source, Copyright, Caption writer |
+| **Location** | City, State / province, Country, Country code, Location |
+| **Event / job** | Event, Persons shown, Job id, Instructions, Date created |
+| **Categories** | Category, Supplemental categories, Urgency (1 to 8) |
+| **Rights** | Usage terms, Web statement, Digital source type |
+| **Contact** | The creator's address, city, state / province, postal code, country, email, phone, and website |
+| **Accessibility** | Alt text, Extended description |
+
+**Digital source type** is a choice from the IPTC list and is stored as the list's address. A value from outside the list is shown as it is and kept. Contact details and alt text in another language, or parts PhotoRig does not show, stay in the file. These fields are XMP only, so IPTC-IIM has no copy of them.
 
 If an edit cannot be written, for example because a drive is full or unplugged, PhotoRig keeps it and shows that it is not saved. **Retry** writes it again, and so does the next edit of the same photo. Sending and exporting try to write it first. If it still is not saved, the send fails that photo and the export stops there. Quitting with unsaved edits asks first.
 

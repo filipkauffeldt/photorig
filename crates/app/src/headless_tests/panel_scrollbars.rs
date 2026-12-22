@@ -69,7 +69,12 @@ fn hovering_a_settings_list_shows_its_bar_and_leaving_it_hides_it_again() {
 
 #[test]
 fn a_pane_whose_content_fits_has_no_thumb() {
-    let mut app = synthetic(5);
+    let options = Options {
+        synthetic_count: 5,
+        ..Options::default()
+    };
+    let config = tempfile::tempdir().unwrap();
+    let mut app = launch_in_a_window(options, config, (SIZE.0, 1400.0));
     advance(&mut app, 0.3);
 
     assert_eq!(bar_part(&app, "sidebar", "thumb").rect[3], 0.0);

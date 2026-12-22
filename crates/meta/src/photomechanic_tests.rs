@@ -228,7 +228,7 @@ fn importing_saving_and_importing_gives_the_same_template() {
 
     assert_eq!(imported(&over_the_original), first);
     assert_eq!(imported(&into_a_new_file), first);
-    assert!(first.preserved_xmp.is_some());
+    assert_eq!(first.preserved_xmp, None, "every contact member is a field");
     assert!(over_the_original.contains("desk@example.com"));
     assert!(into_a_new_file.contains("desk@example.com"));
 }

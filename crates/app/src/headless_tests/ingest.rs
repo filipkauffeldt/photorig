@@ -1075,10 +1075,9 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
         let metadata = saved(name);
         assert_eq!(metadata.fields.city.as_deref(), Some("Degerfors"), "{name}");
         assert_eq!(metadata.rating, Rating::new(4).unwrap(), "{name}");
-        assert!(
-            metadata
-                .creator_contact_info
-                .is_some_and(|contact| contact.contains("agency@example.com")),
+        assert_eq!(
+            metadata.fields.creator_email.as_deref(),
+            Some("agency@example.com"),
             "{name}"
         );
     }

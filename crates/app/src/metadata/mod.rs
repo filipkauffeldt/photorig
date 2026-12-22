@@ -37,7 +37,8 @@ pub(crate) use edited_photos::{
 pub(crate) use editor::FieldEditor;
 pub(crate) use field::comma_separated;
 pub(crate) use field::{
-    Field, field_label, field_slug, field_text, is_multiline, set_field_from_text,
+    Field, field_label, field_slug, field_text, full_field_label, is_multiline,
+    set_field_from_text, shown_value, urgency_box,
 };
 pub(crate) use find_text::{
     Excerpt, FindIn, Needle, Occurrence, excerpt_around, field_rank, item_text, occurrences_in,

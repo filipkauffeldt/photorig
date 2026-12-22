@@ -2,7 +2,9 @@ mod atomic_replace;
 mod capture_time;
 mod change;
 mod codes;
+mod contact;
 mod crop;
+mod digital_source;
 mod error;
 mod exif;
 #[cfg(test)]
@@ -42,6 +44,7 @@ pub use codes::{
     select_replacement,
 };
 pub use crop::{CAMERA_RAW_NAMESPACE, Crop};
+pub use digital_source::{DIGITAL_SOURCE_TYPES, digital_source_type_name};
 pub use error::{MetaError, Result};
 pub use exif::{ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff};
 pub use expand::{
@@ -63,10 +66,7 @@ pub use paths::{
     MetadataTarget, extension_of, is_jpeg_path, is_raw_path, is_xmp_path, metadata_target,
     sidecar_path_for,
 };
-pub use photo::{
-    read_photo_metadata, sidecar_of, write_metadata_change, write_photo_metadata,
-    write_photo_metadata_with_preserved_xmp,
-};
+pub use photo::{read_photo_metadata, sidecar_of, write_metadata_change, write_photo_metadata};
 pub use photomechanic::{
     import_photomechanic_template, photomechanic_template_from_packet,
     photomechanic_template_packet,
@@ -81,6 +81,6 @@ pub use xml::XmlElement;
 pub use xmp::{
     DC_NAMESPACE, IPTC_CORE_NAMESPACE, IPTC_EXT_NAMESPACE, PHOTOMECHANIC_NAMESPACE,
     PHOTOSHOP_NAMESPACE, PhotoMetadata, RDF_NAMESPACE, TIFF_NAMESPACE, XMP_NAMESPACE,
-    XMPMETA_NAMESPACE, merge_metadata, new_document, packet_for, parse_xmp, read_metadata,
-    serialize_packet,
+    XMP_RIGHTS_NAMESPACE, XMPMETA_NAMESPACE, merge_metadata, new_document, packet_for, parse_xmp,
+    read_metadata, serialize_packet,
 };

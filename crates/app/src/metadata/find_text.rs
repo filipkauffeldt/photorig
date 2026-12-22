@@ -48,7 +48,7 @@ impl FindIn {
 }
 
 fn holds_text(field: Field) -> bool {
-    field != Field::Urgency
+    !matches!(field, Field::Urgency | Field::DigitalSourceType)
 }
 
 #[derive(Debug, Clone, Copy)]

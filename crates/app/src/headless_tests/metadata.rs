@@ -792,11 +792,9 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
     let applied = app.state().photos.records()[app.selected()[0]].path.clone();
     let name = applied.file_name().unwrap().to_string_lossy().into_owned();
     let on_disk = saved_on_disk(&mut app, &folder, &name);
-    assert!(
-        on_disk
-            .creator_contact_info
-            .unwrap()
-            .contains("agency@example.com")
+    assert_eq!(
+        on_disk.fields.creator_email.as_deref(),
+        Some("agency@example.com")
     );
     assert_eq!(on_disk.rating, photorig_core::Rating::new(4).unwrap());
     assert_eq!(on_disk.fields.city.as_deref(), Some("Degerfors"));
@@ -811,7 +809,38 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
         );
     }
     let restored = saved_on_disk(&mut app, &folder, &name);
-    assert_eq!(restored.creator_contact_info, None);
+    assert_eq!(restored.fields.creator_email, None);
     assert_eq!(restored.rating, photorig_core::Rating::default());
     assert_eq!(restored.fields.city, None);
+}
+
+#[test]
+fn a_new_group_opens_takes_typing_and_a_choice_and_saves_them() {
+    let folder = photo_folder(PHOTOS);
+    let options = Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    };
+    let config = tempfile::tempdir().unwrap();
+    let mut app = launch_in_a_window(options, config, (SIZE.0, 1600.0));
+    app.wait_for_the_capture_facts();
+    app.wait_for_the_current_fields();
+
+    app.click("group-Rights");
+    app.click("field-web_statement");
+    app.type_text("https://example.com/rights");
+    app.click("source-type-trigger");
+    app.click_text("Digital capture");
+    app.settle();
+
+    let name = app.state().photos.image_name(app.state().browsing.cursor());
+    let fields = saved(&mut app, &folder, &name).fields;
+    assert_eq!(
+        fields.web_statement.as_deref(),
+        Some("https://example.com/rights")
+    );
+    assert_eq!(
+        fields.digital_source_type.as_deref(),
+        Some("http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture")
+    );
 }

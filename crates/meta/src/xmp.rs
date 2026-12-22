@@ -1,6 +1,7 @@
 use photorig_core::{ColorLabel, MetadataFields, Orientation, Rating};
 use serde::{Deserialize, Serialize};
 
+use crate::contact::{self, contact_members, member_texts, serialize_unshown};
 use crate::crop::{Crop, crop_of};
 use crate::fields::{self, FieldName, FieldValue};
 use crate::xml::{XmlAttribute, XmlContent, XmlElement, parse_document, serialize_document};
@@ -14,6 +15,7 @@ pub const IPTC_EXT_NAMESPACE: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29
 pub const XMP_NAMESPACE: &str = "http://ns.adobe.com/xap/1.0/";
 pub const PHOTOMECHANIC_NAMESPACE: &str = "http://ns.camerabits.com/photomechanic/1.0/";
 pub const TIFF_NAMESPACE: &str = "http://ns.adobe.com/tiff/1.0/";
+pub const XMP_RIGHTS_NAMESPACE: &str = "http://ns.adobe.com/xap/1.0/rights/";
 
 const XPACKET_HEADER: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n";
 const XPACKET_FOOTER: &str = "<?xpacket end=\"w\"?>\n";
@@ -29,8 +31,9 @@ pub struct PhotoMetadata {
     pub tagged: bool,
     #[serde(default)]
     pub orientation: Option<Orientation>,
+    /// The members of `CreatorContactInfo` that are no [`FieldName`], as that structure.
     #[serde(default)]
-    pub creator_contact_info: Option<String>,
+    pub unshown_contact_info: Option<String>,
     #[serde(skip)]
     pub crop: Option<Crop>,
     /// An `xmp:Rating` that is no [`Rating`], kept until a rating is set.
@@ -58,6 +61,7 @@ enum Container {
     Bag,
     Seq,
     Alt,
+    ContactMember,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -66,6 +70,12 @@ pub(crate) struct PropertySpec {
     prefix: &'static str,
     local: &'static str,
     container: Container,
+}
+
+impl PropertySpec {
+    pub(crate) fn local_name(self) -> &'static str {
+        self.local
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,7 +124,17 @@ const fn alt(namespace: &'static str, prefix: &'static str, local: &'static str)
     }
 }
 
-const FIELD_PROPERTIES: [FieldProperty; 23] = [
+const fn contact_member(local: &'static str) -> PropertySpec {
+    PropertySpec {
+        namespace: IPTC_CORE_NAMESPACE,
+        prefix: "Iptc4xmpCore",
+        local,
+        container: Container::ContactMember,
+    }
+}
+
+// Names and types: IPTC Photo Metadata Standard, IPTC Core and Extension, XMP representation.
+const FIELD_PROPERTIES: [FieldProperty; 36] = [
     FieldProperty {
         field: FieldName::Headline,
         spec: simple(PHOTOSHOP_NAMESPACE, "photoshop", "Headline"),
@@ -207,14 +227,64 @@ const FIELD_PROPERTIES: [FieldProperty; 23] = [
         field: FieldName::PersonsShown,
         spec: bag(IPTC_EXT_NAMESPACE, "Iptc4xmpExt", "PersonInImage"),
     },
+    FieldProperty {
+        field: FieldName::UsageTerms,
+        spec: alt(XMP_RIGHTS_NAMESPACE, "xmpRights", "UsageTerms"),
+    },
+    FieldProperty {
+        field: FieldName::WebStatement,
+        spec: simple(XMP_RIGHTS_NAMESPACE, "xmpRights", "WebStatement"),
+    },
+    FieldProperty {
+        field: FieldName::DigitalSourceType,
+        spec: simple(IPTC_EXT_NAMESPACE, "Iptc4xmpExt", "DigitalSourceType"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorAddress,
+        spec: contact_member("CiAdrExtadr"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorCity,
+        spec: contact_member("CiAdrCity"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorRegion,
+        spec: contact_member("CiAdrRegion"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorPostalCode,
+        spec: contact_member("CiAdrPcode"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorCountry,
+        spec: contact_member("CiAdrCtry"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorEmail,
+        spec: contact_member("CiEmailWork"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorPhone,
+        spec: contact_member("CiTelWork"),
+    },
+    FieldProperty {
+        field: FieldName::CreatorWebsite,
+        spec: contact_member("CiUrlWork"),
+    },
+    FieldProperty {
+        field: FieldName::AltText,
+        spec: alt(IPTC_CORE_NAMESPACE, "Iptc4xmpCore", "AltTextAccessibility"),
+    },
+    FieldProperty {
+        field: FieldName::ExtendedDescription,
+        spec: alt(IPTC_CORE_NAMESPACE, "Iptc4xmpCore", "ExtDescrAccessibility"),
+    },
 ];
 
 pub(crate) const RATING_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Rating");
 pub(crate) const LABEL_PROPERTY: PropertySpec = simple(XMP_NAMESPACE, "xmp", "Label");
 pub(crate) const TAGGED_PROPERTY: PropertySpec =
     simple(PHOTOMECHANIC_NAMESPACE, "photomechanic", "Tagged");
-pub(crate) const CONTACT_INFO_PROPERTY: PropertySpec =
-    simple(IPTC_CORE_NAMESPACE, "Iptc4xmpCore", "CreatorContactInfo");
 const ORIENTATION_PROPERTY: PropertySpec = simple(TIFF_NAMESPACE, "tiff", "Orientation");
 
 pub const EXIF_NAMESPACE: &str = "http://ns.adobe.com/exif/1.0/";
@@ -237,6 +307,7 @@ pub fn new_document() -> XmlElement {
         .with_attribute("xmlns:dc", DC_NAMESPACE)
         .with_attribute("xmlns:photoshop", PHOTOSHOP_NAMESPACE)
         .with_attribute("xmlns:xmp", XMP_NAMESPACE)
+        .with_attribute("xmlns:xmpRights", XMP_RIGHTS_NAMESPACE)
         .with_attribute("xmlns:Iptc4xmpCore", IPTC_CORE_NAMESPACE)
         .with_attribute("xmlns:Iptc4xmpExt", IPTC_EXT_NAMESPACE)
         .with_attribute("xmlns:photomechanic", PHOTOMECHANIC_NAMESPACE);
@@ -257,8 +328,12 @@ pub fn packet_for(metadata: &PhotoMetadata) -> String {
 
 pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
     let mut fields = MetadataFields::default();
+    let contact_members = contact_members(document);
     for property in FIELD_PROPERTIES {
-        let texts = property_texts(document, property.spec);
+        let texts = match property.spec.container {
+            Container::ContactMember => member_texts(&contact_members, property.spec.local),
+            _ => property_texts(document, property.spec),
+        };
         assign_field(&mut fields, property.field, texts);
     }
     let (rating, raw_rating) = rating_of(document);
@@ -269,7 +344,7 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         label,
         tagged: tagged_of(document),
         orientation: orientation_of(document),
-        creator_contact_info: preserved_creator_contact_info(document),
+        unshown_contact_info: serialize_unshown(contact_members),
         crop: crop_of(document),
         raw_rating,
         raw_label,
@@ -323,11 +398,8 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
             append_property(document, ORIENTATION_PROPERTY, vec![exif_value]);
         }
     }
-    if metadata.creator_contact_info != current.creator_contact_info {
-        remove_property(document, CONTACT_INFO_PROPERTY);
-        if let Some(fragment) = &metadata.creator_contact_info {
-            merge_preserved_fragment(document, fragment).ok();
-        }
+    if metadata.unshown_contact_info != current.unshown_contact_info {
+        contact::replace_unshown_members(document, metadata.unshown_contact_info.as_deref());
     }
 }
 
@@ -440,27 +512,7 @@ fn tagged_of(document: &XmlElement) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn preserved_creator_contact_info(document: &XmlElement) -> Option<String> {
-    let contact_info = find_property_element(document, IPTC_CORE_NAMESPACE, "CreatorContactInfo")?;
-    let mut fragment = contact_info.clone();
-    ensure_namespace(&mut fragment, IPTC_CORE_NAMESPACE, "Iptc4xmpCore");
-    Some(serialize_document(&fragment))
-}
-
-pub(crate) fn merge_preserved_fragment(
-    document: &mut XmlElement,
-    fragment: &str,
-) -> crate::error::Result<()> {
-    let preserved = parse_xmp(fragment)?;
-    let already_held =
-        find_property_element(document, &preserved.namespace, &preserved.local).is_some();
-    if !already_held {
-        append_element_to_description(document, preserved);
-    }
-    Ok(())
-}
-
-fn append_element_to_description(document: &mut XmlElement, element: XmlElement) {
+pub(crate) fn append_element_to_description(document: &mut XmlElement, element: XmlElement) {
     let namespace = element.namespace.clone();
     let prefix = element
         .name
@@ -475,20 +527,6 @@ fn append_element_to_description(document: &mut XmlElement, element: XmlElement)
     }
 }
 
-fn find_property_element<'a>(
-    element: &'a XmlElement,
-    namespace: &str,
-    local: &str,
-) -> Option<&'a XmlElement> {
-    element.child_elements().find_map(|child| {
-        if child.namespace == namespace && child.local == local {
-            Some(child)
-        } else {
-            find_property_element(child, namespace, local)
-        }
-    })
-}
-
 pub(crate) fn property_of(field: FieldName) -> PropertySpec {
     FIELD_PROPERTIES
         .iter()
@@ -498,6 +536,9 @@ pub(crate) fn property_of(field: FieldName) -> PropertySpec {
 }
 
 pub(crate) fn has_property(element: &XmlElement, spec: PropertySpec) -> bool {
+    if spec.container == Container::ContactMember {
+        return contact::has_member(element, spec.local);
+    }
     element
         .attributes
         .iter()
@@ -513,6 +554,11 @@ pub(crate) fn replace_property(
     spec: PropertySpec,
     texts: Option<Vec<String>>,
 ) {
+    if spec.container == Container::ContactMember {
+        let text = texts.map(|texts| texts.into_iter().next().unwrap_or_default());
+        contact::set_member(document, spec.local, text);
+        return;
+    }
     match texts {
         None => remove_property(document, spec),
         Some(texts) => replace_property_texts(document, spec, texts),
@@ -654,7 +700,7 @@ fn append_property(document: &mut XmlElement, spec: PropertySpec, texts: Vec<Str
 fn property_element(spec: PropertySpec, texts: &[String]) -> XmlElement {
     let element = XmlElement::qualified(spec.namespace, spec.local, spec.prefix);
     match spec.container {
-        Container::Simple => {
+        Container::Simple | Container::ContactMember => {
             let text = texts.first().cloned().unwrap_or_default();
             element.with_text(&text)
         }
@@ -754,7 +800,11 @@ fn ensure_namespace(description: &mut XmlElement, namespace: &str, prefix: &str)
     });
 }
 
-fn remove_property(element: &mut XmlElement, spec: PropertySpec) {
+pub(crate) fn remove_property(element: &mut XmlElement, spec: PropertySpec) {
+    if spec.container == Container::ContactMember {
+        contact::set_member(element, spec.local, None);
+        return;
+    }
     element.content.retain(|item| !is_spec_element(item, spec));
     element
         .attributes
@@ -776,6 +826,9 @@ fn attribute_matches_spec(attribute: &XmlAttribute, spec: PropertySpec) -> bool 
 }
 
 pub(crate) fn property_texts(document: &XmlElement, spec: PropertySpec) -> Vec<String> {
+    if spec.container == Container::ContactMember {
+        return member_texts(&contact_members(document), spec.local);
+    }
     let mut texts = Vec::new();
     collect_property_texts(document, spec, &mut texts);
     texts
@@ -796,11 +849,15 @@ fn collect_property_texts(element: &XmlElement, spec: PropertySpec, texts: &mut 
     }
 }
 
-fn element_value_texts(element: &XmlElement) -> Vec<String> {
+pub(crate) fn element_value_texts(element: &XmlElement) -> Vec<String> {
     let container = element.child_elements().find(|child| {
         child.namespace == RDF_NAMESPACE && matches!(child.local.as_str(), "Bag" | "Seq" | "Alt")
     });
     let Some(container) = container else {
+        // RDF also writes a URI value as an attribute.
+        if let Some(uri) = element.attribute("rdf:resource") {
+            return vec![uri.to_owned()];
+        }
         let text = element.direct_text();
         return if text.trim().is_empty() {
             Vec::new()
@@ -879,12 +936,13 @@ mod tests {
                 urgency: Some(3),
                 event: Some("La Liga matchday 8".to_owned()),
                 persons_shown: vec!["Lewandowski".to_owned()],
+                ..MetadataFields::default()
             },
             rating: Rating::new(4).unwrap(),
             label: Some(ColorLabel::Green),
             tagged: true,
             orientation: Some(Orientation::Rotate90),
-            creator_contact_info: None,
+            unshown_contact_info: None,
             crop: None,
             raw_rating: None,
             raw_label: None,
@@ -956,7 +1014,7 @@ mod tests {
             label: None,
             tagged: false,
             orientation: None,
-            creator_contact_info: None,
+            unshown_contact_info: None,
             crop: None,
             raw_rating: None,
             raw_label: None,
@@ -1380,5 +1438,20 @@ mod tests {
 
         assert_eq!(read.orientation, None);
         assert!(serialize_packet(&document).contains("<tiff:Orientation>9</tiff:Orientation>"));
+    }
+
+    #[test]
+    fn removing_a_contact_member_takes_it_out_of_the_structure() {
+        let mut document = new_document();
+        let mut metadata = PhotoMetadata::default();
+        metadata.fields.creator_city = Some("Exampleton".to_owned());
+        metadata.fields.creator_country = Some("Sweden".to_owned());
+        merge_metadata(&mut document, &metadata);
+
+        remove_property(&mut document, property_of(FieldName::CreatorCity));
+
+        let read_back = read_metadata(&document).fields;
+        assert_eq!(read_back.creator_city, None);
+        assert_eq!(read_back.creator_country.as_deref(), Some("Sweden"));
     }
 }

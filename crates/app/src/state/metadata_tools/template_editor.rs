@@ -47,6 +47,7 @@ pub(crate) struct TemplateEditor {
     pub(crate) tab: EditorTab,
     pub(crate) asking: Option<EditorStep>,
     pub(crate) open_mode_menu: Option<crate::metadata::Field>,
+    pub(crate) source_type_menu_open: bool,
     pub(crate) choices: Vec<TemplateChoice>,
 }
 

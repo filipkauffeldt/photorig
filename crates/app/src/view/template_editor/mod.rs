@@ -111,7 +111,7 @@ fn tab_page(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>) -> El 
         });
     match tab {
         EditorTab::Marks => page.children(marks::mark_rows(&editor.draft)),
-        _ => page.children(rows::field_rows(state, editor, tab.fields(), popups)),
+        _ => page.children(rows::field_rows(state, editor, &tab.fields(), popups)),
     }
 }
 

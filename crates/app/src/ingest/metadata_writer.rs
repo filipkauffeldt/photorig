@@ -378,18 +378,19 @@ mod tests {
 
         let in_sidecar = read_sidecar(&sidecar);
         assert_eq!(in_sidecar.fields.city.as_deref(), Some("Degerfors"));
-        assert!(
-            in_sidecar
-                .creator_contact_info
-                .unwrap()
-                .contains("kontakt@example.com")
+        assert_eq!(
+            in_sidecar.fields.creator_email.as_deref(),
+            Some("kontakt@example.com")
         );
         let MetadataOutput::RewrittenFile(rewritten) = jpeg else {
             panic!("a JPEG is rewritten");
         };
         let segments = read_jpeg_segments(rewritten.as_slice()).unwrap();
         let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
-        assert_eq!(packet.matches("CreatorContactInfo").count(), 1);
+        assert_eq!(
+            packet.matches("<Iptc4xmpCore:CreatorContactInfo").count(),
+            1
+        );
         assert!(packet.contains("kontakt@example.com"));
     }
 
@@ -425,7 +426,10 @@ mod tests {
             panic!("a raw gets a sidecar");
         };
         let packet = String::from_utf8_lossy(&packet).into_owned();
-        assert_eq!(packet.matches("CreatorContactInfo").count(), 1);
+        assert_eq!(
+            packet.matches("<Iptc4xmpCore:CreatorContactInfo").count(),
+            1
+        );
     }
 
     #[test]
