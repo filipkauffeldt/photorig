@@ -3,6 +3,7 @@ use photorig_preview::RgbaImage;
 use crate::zoom_geometry::Viewport;
 
 const PANNING_MARGIN: f32 = 0.5;
+const SCALING_ROUNDS_BY: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Region {
@@ -136,6 +137,39 @@ pub(crate) fn cropped(picture: &RgbaImage, bounds: PixelBounds) -> RgbaImage {
         width: bounds.width,
         height: bounds.height,
         pixels,
+    }
+}
+
+pub(crate) fn cropped_to_shape(picture: RgbaImage, shape: Option<(u32, u32)>) -> RgbaImage {
+    let Some(shape) = shape else {
+        return picture;
+    };
+    let bounds = centred_bounds_of_shape((picture.width, picture.height), shape);
+    match (bounds.width, bounds.height) == (picture.width, picture.height) {
+        true => picture,
+        false => cropped(&picture, bounds),
+    }
+}
+
+fn centred_bounds_of_shape(
+    (width, height): (u32, u32),
+    (shape_width, shape_height): (u32, u32),
+) -> PixelBounds {
+    let in_proportion = |side: u32, numerator: u32, denominator: u32| {
+        let denominator = u64::from(denominator.max(1));
+        ((u64::from(side) * u64::from(numerator) + denominator / 2) / denominator) as u32
+    };
+    let cut_to = |side: u32, fitting: u32| match side > fitting + SCALING_ROUNDS_BY {
+        true => fitting,
+        false => side,
+    };
+    let kept_width = cut_to(width, in_proportion(height, shape_width, shape_height));
+    let kept_height = cut_to(height, in_proportion(width, shape_height, shape_width));
+    PixelBounds {
+        left: (width - kept_width) / 2,
+        top: (height - kept_height) / 2,
+        width: kept_width,
+        height: kept_height,
     }
 }
 

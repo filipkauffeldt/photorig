@@ -73,6 +73,7 @@ struct Shared {
     facts_to_read: Vec<usize>,
     facts_gate: WorkGate,
     thumbnail_gate: WorkGate,
+    loupe_render_gate: WorkGate,
     waker: OnceLock<Waker>,
     closed: AtomicBool,
     decoded: AtomicUsize,
@@ -181,6 +182,7 @@ impl Loader {
             facts_to_read,
             facts_gate: facts_gate.clone(),
             thumbnail_gate: WorkGate::default(),
+            loupe_render_gate: WorkGate::default(),
             waker: OnceLock::new(),
             closed: AtomicBool::new(false),
             decoded: AtomicUsize::new(0),
@@ -246,6 +248,16 @@ impl Loader {
     #[cfg(test)]
     pub(crate) fn release_thumbnail_decodes(&self) {
         self.shared.thumbnail_gate.release();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_loupe_renders(&self) {
+        self.shared.loupe_render_gate.hold();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_loupe_renders(&self) {
+        self.shared.loupe_render_gate.release();
     }
 
     pub(crate) fn take_events(&self) -> Vec<LoaderEvent> {

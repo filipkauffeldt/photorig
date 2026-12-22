@@ -87,9 +87,8 @@ impl State {
 
     fn picture_shown_of_cursor(&self) -> Option<(Pixels, PictureKind)> {
         let loupe_picture = (self.loupe.images.get(&self.browsing.cursor()))
-            .map(|image| image.textures.screen.clone())
-            .filter(|picture| picture.size().0 > 0)
-            .map(|picture| (picture, PictureKind::LoupeScreen));
+            .filter(|image| image.textures.holds_the_screen_picture())
+            .map(|image| (image.textures.screen.clone(), PictureKind::LoupeScreen));
         let grid_thumbnail = || {
             (self.thumbnails.peek(self.browsing.cursor()))
                 .filter(|picture| picture.size().0 > 0)
@@ -161,13 +160,41 @@ fn fineness_of(request: &HistogramRequest) -> Fineness {
 
 #[cfg(test)]
 mod tests {
+    use photorig_core::Action;
+    use rune::Tx;
+
     use super::*;
+    use crate::loader::SCREEN_EDGE;
+    use crate::loader::tests::wait_until;
     use crate::state::tests::five_column_state;
 
     fn grey_histogram(pixel_count: usize, level: u8) -> Box<Histogram> {
         Box::new(Histogram::of_rgba_luminance(
             &[level, level, level, 255].repeat(pixel_count),
         ))
+    }
+
+    #[test]
+    fn the_histogram_comes_from_the_render_not_from_the_small_preview() {
+        let mut state = five_column_state(3);
+        state.loader.hold_loupe_renders();
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+        wait_until("the small preview", || {
+            state.apply_loader_events(&mut Tx::default());
+            state.loupe.images[&0].textures.screen.size() != (0, 0)
+        });
+
+        assert!(state.picture_shown_of_cursor().is_none());
+
+        state.loader.release_loupe_renders();
+        let photo = state.photos.records()[0].id;
+        wait_until("the histogram of the render", || {
+            state.apply_loader_events(&mut Tx::default());
+            let (width, height) = state.loupe.images[&0].textures.screen.size();
+            (state.histogram_of(photo))
+                .is_some_and(|histogram| histogram.pixel_count() == u64::from(width * height))
+                && width == SCREEN_EDGE
+        });
     }
 
     #[test]
