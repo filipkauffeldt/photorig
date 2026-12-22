@@ -561,11 +561,12 @@ fn respells_the_same_file(from: &Path, to: &Path) -> bool {
     let lowercase_name = |path: &Path| file_name_of(path).to_string_lossy().to_lowercase();
     let differ_only_in_case =
         from.parent() == to.parent() && lowercase_name(from) == lowercase_name(to);
-    let is_listed_as_asked = || {
-        std::fs::read_dir(folder_of(to))
-            .is_ok_and(|entries| entries.flatten().any(|entry| entry.path() == to))
+    let is_known_not_to_be_listed_as_asked = || {
+        std::fs::read_dir(folder_of(to)).is_ok_and(|mut entries| {
+            entries.all(|entry| entry.is_ok_and(|entry| entry.path() != to))
+        })
     };
-    differ_only_in_case && !is_listed_as_asked()
+    differ_only_in_case && is_known_not_to_be_listed_as_asked()
 }
 
 fn move_failure(from: &Path, to: &Path, source: std::io::Error) -> FileOpError {
@@ -748,6 +749,11 @@ mod tests {
         std::fs::write(&other_case, b"another file").unwrap();
         let both_listed = std::fs::read_dir(folder.path()).unwrap().count() == 2;
         assert_eq!(!respells_the_same_file(&from, &other_case), both_listed);
+        let unlisted = folder.path().join("gone");
+        assert!(!respells_the_same_file(
+            &unlisted.join("a.NEF"),
+            &unlisted.join("A.NEF")
+        ));
     }
 
     #[test]
