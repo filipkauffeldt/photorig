@@ -13,6 +13,8 @@ const OLD_PEM_READABLE_CIPHER: &str = "DEK-Info: AES-128-CBC,";
 // PuTTY's own format names its cipher in a header of this name.
 const PUTTY_CIPHER_HEADER: &str = "Encryption: ";
 const PUTTY_NOT_ENCRYPTED: &str = "Encryption: none";
+const UNSUPPORTED_ENCRYPTION: &str =
+    "this encryption is not supported; rewrite the key with ssh-keygen -p";
 
 // The passphrase is looked up only for an encrypted key, so that other keys need no keychain.
 pub(crate) fn load_private_key(path: &Path, passphrase: &KeyPassphrase) -> Result<PrivateKey> {
@@ -28,8 +30,7 @@ fn decode_private_key(
     passphrase: impl FnOnce() -> Result<Option<Secret>>,
 ) -> Result<PrivateKey> {
     if is_old_pem_that_cannot_be_deciphered(text) {
-        let advice = "this old PEM encryption is not supported; rewrite the key with ssh-keygen -p";
-        return Err(unreadable(path, advice.into()));
+        return Err(unreadable(path, UNSUPPORTED_ENCRYPTION.into()));
     }
     match decode_secret_key(text, None) {
         Ok(key) => Ok(key),
@@ -46,11 +47,20 @@ fn open_encrypted_key(text: &str, path: &Path, passphrase: Option<Secret>) -> Re
             path: path.display().to_string(),
         });
     };
-    decode_secret_key(text, Some(passphrase.expose())).map_err(|_| {
-        TransferError::KeyPassphraseWrong {
-            path: path.display().to_string(),
+    decode_secret_key(text, Some(passphrase.expose())).map_err(|failure| {
+        match names_an_unknown_algorithm(&failure) {
+            true => unreadable(path, UNSUPPORTED_ENCRYPTION.into()),
+            false => TransferError::KeyPassphraseWrong {
+                path: path.display().to_string(),
+            },
         }
     })
+}
+
+// A PKCS#8 key encrypted with Triple DES fails like this whatever the passphrase.
+fn names_an_unknown_algorithm(failure: &russh::keys::Error) -> bool {
+    matches!(failure, russh::keys::Error::Der(failure)
+        if matches!(failure.kind(), der::ErrorKind::OidUnknown { .. }))
 }
 
 fn saved_or_typed(passphrase: &KeyPassphrase) -> Result<Option<Secret>> {
@@ -92,6 +102,14 @@ mod tests {
     use super::*;
 
     const PASSPHRASE: &str = "three wrong turns";
+    // Triple DES parameters around a ciphertext of zeros, so no key is in here.
+    const TRIPLE_DES_KEY: &str = "\
+        -----BEGIN ENCRYPTED PRIVATE KEY-----\n\
+        MIGKME4GCSqGSIb3DQEFDTBBMCkGCSqGSIb3DQEFDDAcBAjzIC+xJ4O5IwICCAAw\n\
+        DAYIKoZIhvcNAgkFADAUBggqhkiG9w0DBwQITBA6xZUK3wkEOAAAAAAAAAAAAAAA\n\
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n\
+        -----END ENCRYPTED PRIVATE KEY-----\n\
+    ";
 
     fn a_new_key() -> PrivateKey {
         PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).expect("generating a key")
@@ -171,6 +189,19 @@ mod tests {
         ] {
             assert!(load_private_key(&path, &passphrase).is_ok());
         }
+    }
+
+    #[test]
+    fn a_pkcs8_cipher_that_cannot_be_read_is_not_reported_as_a_wrong_passphrase() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = key_file_holding(&folder, TRIPLE_DES_KEY);
+
+        let failure = load_private_key(&path, &KeyPassphrase::Typed(PASSPHRASE.into()));
+
+        assert!(
+            matches!(failure, Err(TransferError::KeyFileUnreadable { .. })),
+            "{failure:?}"
+        );
     }
 
     #[test]
