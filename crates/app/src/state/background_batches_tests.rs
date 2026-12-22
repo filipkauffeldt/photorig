@@ -118,6 +118,58 @@ fn undoing_a_rating_that_waited_for_reads_takes_back_every_photo_in_one_step() {
     assert!(state.metadata.next_to_undo().is_none());
 }
 
+fn refresh_and_wait(state: &mut State) {
+    state.refresh_folder();
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while state.is_refreshing_folder() {
+        assert!(Instant::now() < give_up, "the refresh never finished");
+        state.apply_refresh_messages(&mut Tx::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_folder_refresh_while_a_rating_waits_for_reads_does_not_strand_it() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    rate_the_selection(&mut state, 4);
+
+    refresh_and_wait(&mut state);
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    assert!(every_photo_is_rated(&state, 4));
+}
+
+#[test]
+fn photos_leaving_while_a_rating_waits_for_reads_do_not_strand_it() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    rate_the_selection(&mut state, 4);
+
+    state.withdraw_photos_at(&[0], &mut Tx::default());
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    assert!((1..PHOTO_COUNT).all(|index| rating_of(&state, index) == Rating::new(4).unwrap()));
+    assert_eq!(rating_of(&state, 0), Rating::default());
+}
+
+#[test]
+fn a_template_whose_photos_all_left_the_folder_ends_without_a_word() {
+    let folder = folder_of_captioned_jpegs();
+    let mut state = state_with_every_photo_selected(folder.path());
+    apply_the_template_to_the_selection(&mut state);
+    let every_photo: Vec<usize> = (0..PHOTO_COUNT).collect();
+
+    state.withdraw_photos_at(&every_photo, &mut Tx::default());
+    state.metadata.release_background_opens();
+    finish_the_batch(&mut state);
+
+    assert!(state.notices.toast().is_none());
+    assert!(state.metadata.next_to_undo().is_none());
+}
+
 #[test]
 fn cancelling_the_job_leaves_the_photos_and_the_undo_history_alone() {
     let folder = folder_of_captioned_jpegs();

@@ -99,8 +99,11 @@ impl State {
         let Some(batch) = self.background_opens.batch.take() else {
             return;
         };
-        let targets = self.photos.indices_of(batch.targets.into_iter());
-        (batch.apply)(self, targets, transaction);
+        let mut targets = self.photos.indices_of(batch.targets.into_iter());
+        targets.retain(|&index| !self.photos.placeholders().is_withdrawn(index));
+        if !targets.is_empty() {
+            (batch.apply)(self, targets, transaction);
+        }
         batch.job.finish();
     }
 
@@ -118,6 +121,29 @@ impl State {
             self.notices.show_notice(BATCH_STOPPED_NOTICE.into());
         }
         self.background_opens = BackgroundOpens::default();
+    }
+
+    // Forgetting what was read of any photo drops every open on its way.
+    pub(super) fn restart_the_batch_waiting_for_opens(&mut self, transaction: &mut Tx) {
+        let Some(mut batch) = self.background_opens.batch.take() else {
+            return;
+        };
+        let targets = self.photos.indices_of(batch.targets.iter().copied());
+        let unopened = self.unopened_among(&targets);
+        let done = batch.total - batch.waiting.len();
+        batch.waiting = self.photo_ids_of(&unopened).into_iter().collect();
+        batch.total = done + batch.waiting.len();
+        batch.job.resize(batch.total);
+        match self.open_without_blocking_beyond_a_few(&unopened) {
+            Some(opening) => {
+                batch._opening = opening;
+                self.background_opens.batch = Some(batch);
+            }
+            None => {
+                self.background_opens.batch = Some(batch);
+                self.apply_the_batch_whose_photos_are_open(transaction);
+            }
+        }
     }
 
     // Reading the discarded photos again drops the opens on their way, and a batch counting on

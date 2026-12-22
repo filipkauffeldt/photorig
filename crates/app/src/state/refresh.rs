@@ -200,6 +200,7 @@ impl State {
         if let Some(place) = place {
             self.keep_place_in_grid(place, transaction);
         }
+        self.restart_the_batch_waiting_for_opens(transaction);
         self.show_current_photo_in_inspector();
     }
 
