@@ -45,6 +45,7 @@ impl State {
             self.apply_upload_notice(notice, transaction);
         }
         if changed {
+            self.uploads.find_the_waiting_photos();
             self.refresh_after_upload_change(transaction);
             self.drop_quit_confirmation_once_work_ends();
         }
@@ -678,6 +679,7 @@ impl State {
                 self.clear_sending_mark_of(job);
             }
         }
+        self.uploads.find_the_waiting_photos();
         self.drop_quit_confirmation_once_work_ends();
         self.clear_failed_uploads_if_the_queue_is_empty();
     }

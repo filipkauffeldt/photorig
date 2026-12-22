@@ -27,6 +27,7 @@ pub(crate) struct ServerWait {
     cancel_flag: Arc<AtomicBool>,
     cancel_grace: Duration,
     cancel_noticed: OnceLock<Instant>,
+    logged_in: Arc<AtomicBool>,
 }
 
 impl ServerWait {
@@ -37,6 +38,7 @@ impl ServerWait {
             cancel_flag,
             cancel_grace: Duration::ZERO,
             cancel_noticed: OnceLock::new(),
+            logged_in: Arc::default(),
         }
     }
 
@@ -47,6 +49,14 @@ impl ServerWait {
             completion: every_step,
         };
         Self::new(host, timeouts, Arc::default())
+    }
+
+    pub(crate) fn login_flag(&self) -> Arc<AtomicBool> {
+        self.logged_in.clone()
+    }
+
+    pub(crate) fn note_login(&self) {
+        self.logged_in.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn idle_limit(&self) -> Duration {

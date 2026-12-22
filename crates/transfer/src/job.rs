@@ -54,6 +54,11 @@ pub enum UploadEvent {
         attempt: u32,
         delay: Duration,
     },
+    Waiting {
+        job: JobId,
+        file_name: String,
+        reason: String,
+    },
     Canceled {
         job: JobId,
         file_name: String,

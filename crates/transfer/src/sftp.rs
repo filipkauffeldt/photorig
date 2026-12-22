@@ -112,11 +112,18 @@ impl SftpTransport {
                     handler,
                 ),
             )?
-            .map_err(|_| host_key_failure(&outcome, &host))?;
+            .map_err(|failure| match failure {
+                // Unlike an unreachable server, waiting cannot fix this.
+                russh::Error::NoCommonAlgo { .. } => TransferError::ServerRejected {
+                    message: failure.to_string(),
+                },
+                _ => host_key_failure(&outcome, &host),
+            })?;
         if !matches!(&*lock_verdict(&outcome), HostKeyCheck::Matched) {
             return Err(host_key_failure(&outcome, &host));
         }
         authenticate(&mut session, destination, &server_wait)?;
+        server_wait.note_login();
         let sftp = start_sftp_subsystem(&session, &server_wait, &host)?;
         Ok(Self {
             server_wait,

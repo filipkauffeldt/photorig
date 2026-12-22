@@ -1,5 +1,9 @@
+use std::net::{SocketAddr, TcpListener};
+
+use photorig_transfer::{Credential, IfExists, Protocol, ResolvedDestination, UploadJob};
+
 use super::*;
-use crate::state::UploadMark;
+use crate::state::{QueuedUpload, UploadMark, UploadPhase};
 
 fn mark_photo(app: &mut Harness, index: usize, mark: UploadMark) {
     app.runtime.update(|state, _| {
@@ -23,6 +27,23 @@ fn grid_spinner(index: usize) -> String {
 
 fn grid_arrow(index: usize) -> String {
     format!("upload-arrow{index}")
+}
+
+fn grid_waiting(index: usize) -> String {
+    format!("upload-waiting{index}")
+}
+
+fn destination_at(address: SocketAddr) -> ResolvedDestination {
+    ResolvedDestination {
+        protocol: Protocol::Ftp,
+        host: address.ip().to_string(),
+        port: address.port(),
+        username: "photographer".into(),
+        remote_directory: "/incoming".into(),
+        passive_mode: true,
+        credential: Credential::Password("correct horse".into()),
+        pinned_certificate: None,
+    }
 }
 
 fn grid_failed(index: usize) -> String {
@@ -71,6 +92,11 @@ fn marked_grid() -> Harness {
     mark_photo(&mut app, 5, UploadMark::Sent);
     mark_photo(&mut app, 6, UploadMark::Failed);
     app
+}
+
+// Whether the server has been found unreachable by now is a matter of timing.
+pub(super) fn is_still_to_be_sent(mark: Option<UploadMark>) -> bool {
+    matches!(mark, Some(UploadMark::Sending | UploadMark::Waiting))
 }
 
 fn is_drawing_continuously(app: &mut Harness) -> bool {
@@ -211,6 +237,51 @@ fn the_app_goes_idle_when_the_uploading_photo_is_scrolled_out_of_sight() {
     }
 
     assert!(!app.shows(&grid_spinner(4)));
+    assert!(!is_drawing_continuously(&mut app));
+    assert_eq!(app.runtime.wake_deadline(), None);
+}
+
+#[test]
+fn the_app_goes_idle_when_every_upload_waits_for_its_server_or_queues_behind_one() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let nobody_listens = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut app = synthetic(40);
+    // Two send at once, so the third queues behind them.
+    app.runtime.update(|state, _| {
+        for index in [4, 5, 6] {
+            // Two files of one remote name would be sent one after the other.
+            let remote_name = format!("{index}.jpg");
+            let photo = state.photos.records()[index].path.clone();
+            let job = UploadJob {
+                local_path: file.path().to_owned(),
+                destination: destination_at(nobody_listens),
+                remote_file_name: Some(remote_name.clone()),
+                if_exists: IfExists::default(),
+            };
+            state.uploads.mark_sending(photo.clone());
+            state.uploads.enqueue(QueuedUpload::an_untouched_file(
+                photo,
+                job,
+                &remote_name,
+                "agency",
+            ));
+        }
+    });
+    app.wait_until("two wait", |state| {
+        let waiting = (state.uploads.jobs().iter())
+            .filter(|job| job.phase == UploadPhase::Waiting)
+            .count();
+        waiting == 2
+    });
+
+    assert!(
+        [4, 5, 6]
+            .iter()
+            .all(|index| app.shows(&grid_waiting(*index)))
+    );
     assert!(!is_drawing_continuously(&mut app));
     assert_eq!(app.runtime.wake_deadline(), None);
 }

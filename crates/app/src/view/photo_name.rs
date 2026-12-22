@@ -27,6 +27,7 @@ pub(super) fn photo_accessible_name(
         parts.push(
             match mark {
                 UploadMark::Sending => "uploading",
+                UploadMark::Waiting => "waiting to upload",
                 UploadMark::Sent => "uploaded",
                 UploadMark::Failed => "upload failed",
             }

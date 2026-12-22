@@ -3,6 +3,7 @@ use std::path::Path;
 use photorig_core::{ColorLabel, Rating};
 use rune::{Color, El, Icon, TextStyle, Tx, el, icon, row, text};
 use rune_kit::Loader;
+use rune_kit::glyphs;
 use rune_theme_opencode::icons;
 
 use crate::state::{Photos, State, UploadMark, Uploads};
@@ -82,6 +83,7 @@ fn upload_mark<'a>(
                 .build(kit())
                 .key(format!("{key_prefix}upload-spinner{index}"));
         }
+        UploadMark::Waiting => (&glyphs::CLOCK, "waiting"),
         UploadMark::Sent => (&icons::ARROW_UP, "arrow"),
         UploadMark::Failed => (&icons::CIRCLE_X, "failed"),
     };

@@ -7,6 +7,7 @@ use photorig_transfer::{
 use rune::Key;
 
 use super::problem_details::shown_details;
+use super::upload_spinner::is_still_to_be_sent;
 use super::*;
 use crate::send::{SendOptions, Transmit};
 use crate::state::{Overlay, QueuedUpload, UploadJobView, UploadMark, UploadPhase};
@@ -1092,10 +1093,9 @@ fn queued_photos_carry_a_sending_mark_until_the_upload_is_canceled() {
 
     app.command_key('u');
 
-    assert_eq!(
-        app.state().uploads.mark_of(&first_photo),
-        Some(UploadMark::Sending)
-    );
+    assert!(is_still_to_be_sent(
+        app.state().uploads.mark_of(&first_photo)
+    ));
     let job = app.state().uploads.jobs()[0].job;
     app.runtime.update(|state, _| state.cancel_upload_job(job));
     app.wait_until("the mark is cleared", |state| {
@@ -1127,10 +1127,9 @@ fn an_upload_mark_stays_with_its_photo_when_another_folder_opens() {
     let other_photo = app.state().photos.records()[0].path.clone();
     assert_ne!(other_photo, sent_photo);
     assert_eq!(app.state().uploads.mark_of(&other_photo), None);
-    assert_eq!(
-        app.state().uploads.mark_of(&sent_photo),
-        Some(UploadMark::Sending)
-    );
+    assert!(is_still_to_be_sent(
+        app.state().uploads.mark_of(&sent_photo)
+    ));
 }
 
 #[test]
@@ -1607,10 +1606,9 @@ fn canceling_a_job_before_its_photo_is_planned_removes_it_and_clears_the_mark() 
 
     assert_eq!(job_names(&mut app), ["b.jpg"]);
     assert_eq!(app.state().uploads.mark_of(&photo_path(&app, 0)), None);
-    assert_eq!(
-        app.state().uploads.mark_of(&photo_path(&app, 1)),
-        Some(UploadMark::Sending)
-    );
+    assert!(is_still_to_be_sent(
+        app.state().uploads.mark_of(&photo_path(&app, 1))
+    ));
     assert_eq!(app.state().uploads.staged_file_count(), 1);
 }
 

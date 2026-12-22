@@ -85,19 +85,22 @@ fn job_row(job: &UploadJobView, file_names: NameTruncation) -> El {
                         .font(type_::SMALL)
                         .color(colors().text),
                 )
-                .child(job_state(job))
+                .children(job_state(job))
                 .children(job_failure_details(job))
-                .children(job_control(job)),
+                .children(job_controls(job)),
         )
+        .children(waiting_notice(job))
         .child(job_progress(job))
 }
 
-fn job_state(job: &UploadJobView) -> El {
+fn job_state(job: &UploadJobView) -> Option<El> {
     let shown = match &job.phase {
         UploadPhase::Preparing => "preparing".to_owned(),
         UploadPhase::Queued => "queued".to_owned(),
         UploadPhase::Sending => format!("{}%", (job.fraction() * 100.0).round()),
         UploadPhase::Retrying(attempt) => format!("retry {attempt}"),
+        // Too long to share the line with the name: `waiting_notice` says it below.
+        UploadPhase::Waiting => return None,
         UploadPhase::Succeeded => "sent".to_owned(),
         UploadPhase::Skipped => "skipped".to_owned(),
         UploadPhase::Canceled => "canceled".to_owned(),
@@ -107,7 +110,24 @@ fn job_state(job: &UploadJobView) -> El {
         UploadPhase::Failed => colors().text,
         _ => colors().dim,
     };
-    text(shown).font(type_::SMALL).color(ink)
+    Some(text(shown).font(type_::SMALL).color(ink))
+}
+
+fn waiting_notice(job: &UploadJobView) -> Option<El> {
+    let waiting = job.phase == UploadPhase::Waiting;
+    let reason = job.failure.clone().filter(|_| waiting)?;
+    let line = |shown: String| {
+        text(shown)
+            .font(type_::SMALL)
+            .color(colors().dim)
+            .w_full()
+            .wrap_anywhere()
+    };
+    let notice = col()
+        .w_full()
+        .child(line("Waiting for connection".to_owned()))
+        .child(line(reason));
+    Some(notice)
 }
 
 fn job_failure_details(job: &UploadJobView) -> Option<El> {
@@ -123,15 +143,14 @@ fn job_progress(job: &UploadJobView) -> El {
     progress_line(filled).key(format!("job{}-bar", job.job.0))
 }
 
-fn job_control(job: &UploadJobView) -> Option<El> {
-    match job.phase {
-        UploadPhase::Failed | UploadPhase::Canceled => Some(retry_button(job.job)),
-        UploadPhase::Preparing
-        | UploadPhase::Queued
-        | UploadPhase::Sending
-        | UploadPhase::Retrying(_) => Some(cancel_button(job.job)),
-        UploadPhase::Succeeded | UploadPhase::Skipped => None,
-    }
+fn job_controls(job: &UploadJobView) -> impl Iterator<Item = El> {
+    let can_be_retried = matches!(
+        job.phase,
+        UploadPhase::Failed | UploadPhase::Canceled | UploadPhase::Waiting
+    );
+    let retry = can_be_retried.then(|| retry_button(job.job));
+    let cancel = (!job.phase.is_finished()).then(|| cancel_button(job.job));
+    retry.into_iter().chain(cancel)
 }
 
 fn cancel_button(job: JobId) -> El {

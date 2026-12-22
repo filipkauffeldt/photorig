@@ -34,6 +34,7 @@ struct TestState {
     write_delay: Duration,
     refuse_writes_saying: Option<&'static str>,
     free_blocks: Option<u64>,
+    shares_no_cipher: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -393,6 +394,13 @@ fn store_trusting_server(port: u16, directory: &Path) -> PathBuf {
 }
 
 fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
+    let preferred = match state.shares_no_cipher {
+        true => russh::Preferred {
+            cipher: std::borrow::Cow::Borrowed(&[russh::cipher::NONE]),
+            ..russh::Preferred::default()
+        },
+        false => russh::Preferred::default(),
+    };
     let mut server = TestSshServer { state };
     let (port_sender, port_receiver) = mpsc::channel();
     std::thread::spawn(move || {
@@ -416,6 +424,7 @@ fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
                 auth_rejection_time: Duration::from_secs(1),
                 auth_rejection_time_initial: Some(Duration::ZERO),
                 keys: vec![host_key],
+                preferred,
                 ..Default::default()
             };
             server
@@ -734,6 +743,32 @@ fn a_refused_write_is_a_full_disk_when_the_server_says_so_or_has_no_room() {
         assert_failed_with(&events, job, reason);
         assert_eq!(count_retrying_events(&events), 0, "{words} {free_blocks:?}");
     }
+}
+
+#[test]
+fn a_server_with_no_algorithm_in_common_fails_instead_of_being_waited_for() {
+    let temp = tempfile::tempdir().unwrap();
+    let port = spawn_test_sftp_server(Arc::new(TestState {
+        shares_no_cipher: true,
+        ..password_state(temp.path())
+    }));
+    let store = store_trusting_server(port, temp.path());
+    let source = write_generated_file(temp.path(), "a.jpg", 16);
+
+    let (events, event_receiver) = mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options(&store));
+    let job = queue.enqueue(upload_job(
+        &source,
+        sftp_destination(port, "", password_credential()),
+    ));
+    let setback = first_setback(&event_receiver);
+    queue.cancel(job);
+    queue.shutdown();
+
+    assert!(
+        matches!(&setback, UploadEvent::Failed { reason, .. } if reason.contains("No common")),
+        "{setback:?}"
+    );
 }
 
 #[test]
@@ -1101,6 +1136,21 @@ const SILENT_POINTS: [(SilentAt, usize, &str); 7] = [
     (SilentAt::Rename, 16, "the rename"),
 ];
 
+// A failure before the login is waited out, so it arrives as the reason for waiting.
+fn first_setback(events: &mpsc::Receiver<UploadEvent>) -> UploadEvent {
+    loop {
+        let event = events
+            .recv_timeout(Duration::from_secs(60))
+            .expect("an upload event arrives");
+        if matches!(
+            event,
+            UploadEvent::Failed { .. } | UploadEvent::Waiting { .. }
+        ) {
+            return event;
+        }
+    }
+}
+
 fn upload_to_silent_server(
     silent_at: SilentAt,
     length: usize,
@@ -1139,14 +1189,21 @@ fn every_silent_point_times_out_naming_the_server_and_what_it_waited_for() {
 
                 let (queue, job, event_receiver) =
                     upload_to_silent_server(silent_at, length, temp.path(), short_timeouts);
-                let collected = collect_events_until_settled(&event_receiver, 1);
+                let setback = first_setback(&event_receiver);
+                queue.cancel(job);
                 queue.shutdown();
 
-                assert_failed_with(
-                    &collected,
-                    job,
-                    &format!("timed out waiting for {awaited} from 127.0.0.1"),
-                );
+                let expected = format!("timed out waiting for {awaited} from 127.0.0.1");
+                let before_the_login = silent_at == SilentAt::Authentication;
+                match setback {
+                    UploadEvent::Waiting { reason, .. } if before_the_login => {
+                        assert_eq!(reason, expected)
+                    }
+                    UploadEvent::Failed { reason, .. } if !before_the_login => {
+                        assert!(reason.contains(&expected), "{silent_at:?}: {reason}")
+                    }
+                    other => panic!("{silent_at:?}: {other:?}"),
+                }
             });
         }
     });
@@ -1195,10 +1252,15 @@ fn a_server_that_never_says_hello_times_out() {
         &source,
         sftp_destination(port, "", password_credential()),
     ));
-    let collected = collect_events_until_settled(&event_receiver, 1);
+    let setback = first_setback(&event_receiver);
+    queue.cancel(job);
     queue.shutdown();
 
-    assert_failed_with(&collected, job, "timed out waiting for the SSH handshake");
+    assert!(
+        matches!(&setback, UploadEvent::Waiting { reason, .. }
+            if reason == "timed out waiting for the SSH handshake from 127.0.0.1"),
+        "{setback:?}"
+    );
 }
 
 fn replace_a_delivered_file(state: impl FnOnce(&Path) -> TestState) {

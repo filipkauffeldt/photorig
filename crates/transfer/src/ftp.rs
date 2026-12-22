@@ -584,6 +584,7 @@ impl FtpTransport {
             }
             Err(failure) => return Err(map_ftp_error(failure, &destination.host)),
         }
+        server_wait.note_login();
         server_wait
             .reply("the transfer type", connection.set_binary_transfer_type())?
             .map_err(|failure| map_ftp_error(failure, &destination.host))?;

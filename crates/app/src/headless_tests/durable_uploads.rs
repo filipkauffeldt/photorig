@@ -8,6 +8,7 @@ use photorig_transfer::{
 use rune::CloseResponse;
 
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
+use super::upload_spinner::is_still_to_be_sent;
 use super::*;
 use crate::problem::Problem;
 use crate::send::{SendOptions, Transmit};
@@ -264,6 +265,34 @@ fn a_missing_temporary_file_is_prepared_again_from_the_source_photo() {
 }
 
 #[test]
+fn a_job_waiting_for_the_server_says_why_and_is_taken_up_again_after_a_restart() {
+    let account = "a-job-waiting-for";
+    keychain::store_password(account, PASSWORD).unwrap();
+    let folder = photos();
+    let address = address_nobody_listens_on();
+    let mut app = open(&folder);
+    let job = enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
+    app.wait_until("a waits", move |state| {
+        state.uploads.view_of(job).map(|view| view.phase) == Some(UploadPhase::Waiting)
+    });
+    app.click("nav-uploads");
+
+    assert!(app.shows_text("Waiting for connection"));
+    assert!(app.shows_text("host unreachable: 127.0.0.1"));
+    assert!(app.shows(&format!("job{}-retry", job.0)));
+    assert!(app.shows(&format!("job{}-cancel", job.0)));
+    assert_eq!(app.state().uploads.unfinished_count(), 1);
+    wait_until_the_queue_file_lists(&mut app, &["phase = \"retrying\""]);
+
+    let server_root = tempfile::tempdir().unwrap();
+    let mut reopened = restart_after(app, || {
+        server_that_wants_the_password(server_root.path(), address);
+    });
+
+    wait_until_sent(&mut reopened, "a.jpg");
+}
+
+#[test]
 fn a_job_whose_source_photo_is_gone_comes_back_failed_with_the_reason() {
     let account = "a-job-whose-source";
     keychain::store_password(account, PASSWORD).unwrap();
@@ -344,10 +373,9 @@ fn marks_come_back_after_a_restart_including_sent() {
         uploads.mark_of(&photo_path(&reopened, "a.jpg")),
         Some(UploadMark::Sent)
     );
-    assert_eq!(
-        uploads.mark_of(&photo_path(&reopened, "b.jpg")),
-        Some(UploadMark::Sending)
-    );
+    assert!(is_still_to_be_sent(
+        uploads.mark_of(&photo_path(&reopened, "b.jpg"))
+    ));
     assert_eq!(
         uploads.mark_of(&photo_path(&reopened, "c.jpg")),
         Some(UploadMark::Failed)

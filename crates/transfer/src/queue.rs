@@ -18,6 +18,8 @@ use crate::{Result, TransferError};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+// Short, so that uploads carry on soon after the network is back.
+const MAX_SERVER_WAIT_DELAY: Duration = Duration::from_secs(30);
 const COMPLETION_POLL_INTERVAL: Duration = Duration::from_millis(50);
 // No byte moved and no reply for this long means the link is gone; a Wi-Fi roam or a busy server
 // recovers well within it.
@@ -28,6 +30,8 @@ const COMPLETION_TIMEOUT: Duration = Duration::from_secs(300);
 #[derive(Debug, Clone)]
 pub struct QueueOptions {
     pub parallel_uploads_per_destination: usize,
+    /// Connections that may break after login without the server getting further into the file.
+    /// A server that cannot be reached is waited for and never counts.
     pub max_attempts: u32,
     pub first_retry_delay: Duration,
     pub connect_timeout: Duration,
@@ -172,10 +176,16 @@ struct Dispatcher {
     pending: VecDeque<JobId>,
     running_counts: HashMap<String, usize>,
     running_remote_targets: HashSet<String>,
-    cancel_flags: HashMap<JobId, Arc<AtomicBool>>,
+    running_jobs: HashMap<JobId, JobSignals>,
     worker_threads: Vec<JoinHandle<()>>,
     events: Sender<UploadEvent>,
     completions: Sender<Completion>,
+}
+
+#[derive(Clone, Default)]
+struct JobSignals {
+    cancel: Arc<AtomicBool>,
+    try_now: Arc<AtomicBool>,
 }
 
 fn dispatch_commands(
@@ -191,7 +201,7 @@ fn dispatch_commands(
         pending: VecDeque::new(),
         running_counts: HashMap::new(),
         running_remote_targets: HashSet::new(),
-        cancel_flags: HashMap::new(),
+        running_jobs: HashMap::new(),
         worker_threads: Vec::new(),
         events,
         completions: completion_sender,
@@ -240,12 +250,12 @@ impl Dispatcher {
     }
 
     fn is_running(&self, job_id: JobId) -> bool {
-        self.cancel_flags.contains_key(&job_id)
+        self.running_jobs.contains_key(&job_id)
     }
 
     fn cancel(&mut self, job_id: JobId) {
-        if let Some(cancel_flag) = self.cancel_flags.get(&job_id) {
-            cancel_flag.store(true, Ordering::Relaxed);
+        if let Some(signals) = self.running_jobs.get(&job_id) {
+            signals.cancel.store(true, Ordering::Relaxed);
             return;
         }
         let pending_position = match self.pending.iter().position(|pending| *pending == job_id) {
@@ -265,6 +275,10 @@ impl Dispatcher {
     }
 
     fn retry(&mut self, job_id: JobId) {
+        if let Some(signals) = self.running_jobs.get(&job_id) {
+            signals.try_now.store(true, Ordering::Relaxed);
+            return;
+        }
         let entry = match self.entries.get_mut(&job_id) {
             Some(entry) => entry,
             None => return,
@@ -283,7 +297,7 @@ impl Dispatcher {
     }
 
     fn worker_finished(&mut self, job_id: JobId, outcome: UploadOutcome) {
-        self.cancel_flags.remove(&job_id);
+        self.running_jobs.remove(&job_id);
         let entry = match self.entries.get_mut(&job_id) {
             Some(entry) => entry,
             None => return,
@@ -340,8 +354,8 @@ impl Dispatcher {
         let file_name = entry.file_name.clone();
         let destination_key = entry.destination_key.clone();
         let remote_target_key = entry.remote_target_key.clone();
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        self.cancel_flags.insert(job_id, cancel_flag.clone());
+        let signals = JobSignals::default();
+        self.running_jobs.insert(job_id, signals.clone());
         *self.running_counts.entry(destination_key).or_insert(0) += 1;
         self.running_remote_targets.insert(remote_target_key);
         let events = self.events.clone();
@@ -357,7 +371,7 @@ impl Dispatcher {
                     options,
                     events,
                     completions,
-                    cancel_flag,
+                    signals,
                 )
             })
             .expect("the upload queue can spawn worker threads");
@@ -371,8 +385,8 @@ impl Dispatcher {
                 entry.state = JobState::Canceled;
             }
         }
-        for cancel_flag in self.cancel_flags.values() {
-            cancel_flag.store(true, Ordering::Relaxed);
+        for signals in self.running_jobs.values() {
+            signals.cancel.store(true, Ordering::Relaxed);
         }
         for worker_thread in self.worker_threads.drain(..) {
             let _ = worker_thread.join();
@@ -414,14 +428,14 @@ fn run_upload(
     options: QueueOptions,
     events: Sender<UploadEvent>,
     completions: Sender<Completion>,
-    cancel_flag: Arc<AtomicBool>,
+    signals: JobSignals,
 ) {
     let _ = events.send(UploadEvent::Started {
         job: job_id,
         file_name: file_name.clone(),
     });
     let (outcome, terminal_event) =
-        match upload_with_retries(job_id, &job, &file_name, &options, &events, &cancel_flag) {
+        match upload_with_retries(job_id, &job, &file_name, &options, &events, &signals) {
             Ok(Delivery::Sent { remote_file_name }) => (
                 UploadOutcome::Succeeded,
                 UploadEvent::Succeeded {
@@ -465,7 +479,7 @@ fn upload_with_retries(
     file_name: &str,
     options: &QueueOptions,
     events: &Sender<UploadEvent>,
-    cancel_flag: &Arc<AtomicBool>,
+    signals: &JobSignals,
 ) -> Result<Delivery> {
     let mut source =
         File::open(&job.local_path).map_err(|failure| TransferError::LocalFileUnreadable {
@@ -494,30 +508,67 @@ fn upload_with_retries(
         wanted_file_name: &wanted_file_name,
         source_fingerprint: &source_fingerprint,
         total_bytes,
-        cancel_flag,
+        cancel_flag: &signals.cancel,
         options,
     };
     let mut unsettled = Unsettled::default();
-    let mut attempt: u32 = 1;
+    let mut drops = DropRecord::default();
+    let mut unreached_in_a_row: u32 = 0;
     let delivery = loop {
-        if cancel_flag.load(Ordering::Relaxed) {
+        if signals.cancel.load(Ordering::Relaxed) {
             break Err(TransferError::Canceled);
         }
-        match attempt_upload(&attempt_input, &mut source, &mut progress, &mut unsettled) {
-            Err(failure) if failure.is_retryable() && attempt < options.max_attempts => {
-                let delay = retry_delay(options.first_retry_delay, attempt);
+        let mut trace = AttemptTrace::default();
+        let attempted = attempt_upload(
+            &attempt_input,
+            &mut trace,
+            &mut source,
+            &mut progress,
+            &mut unsettled,
+            &mut drops,
+        );
+        let failure = match attempted {
+            Ok(delivery) => break Ok(delivery),
+            Err(failure) => failure,
+        };
+        let logged_in = trace.logged_in.load(Ordering::Relaxed);
+        if logged_in {
+            unreached_in_a_row = 0;
+        }
+        let drop_count = drops.since_progress.saturating_add(1);
+        let step = next_step(
+            &failure,
+            logged_in,
+            drop_count,
+            trace.sent_bytes,
+            options.max_attempts,
+        );
+        let delay = match step {
+            NextStep::GiveUp => break Err(failure),
+            NextStep::WaitForServer => {
+                unreached_in_a_row = unreached_in_a_row.saturating_add(1);
+                let _ = events.send(UploadEvent::Waiting {
+                    job: job_id,
+                    file_name: file_name.into(),
+                    reason: failure.to_string(),
+                });
+                retry_delay(options.first_retry_delay, unreached_in_a_row)
+                    .min(MAX_SERVER_WAIT_DELAY)
+            }
+            NextStep::TryAgain => {
+                let delay = retry_delay(options.first_retry_delay, drop_count);
                 let _ = events.send(UploadEvent::Retrying {
                     job: job_id,
                     file_name: file_name.into(),
-                    attempt: attempt + 1,
+                    attempt: drop_count.saturating_add(1).min(options.max_attempts),
                     delay,
                 });
-                if let Err(canceled) = wait_while_cancelable(delay, cancel_flag) {
-                    break Err(canceled);
-                }
-                attempt += 1;
+                drops.add(failure);
+                delay
             }
-            delivery => break delivery,
+        };
+        if let Err(canceled) = wait_before_next_attempt(delay, signals) {
+            break Err(canceled);
         }
     };
     delivery.map_err(|failure| unsettled.explain(failure))
@@ -547,16 +598,77 @@ impl AttemptInput<'_> {
     }
 }
 
+#[derive(Default)]
+struct AttemptTrace {
+    logged_in: Arc<AtomicBool>,
+    sent_bytes: bool,
+}
+
+// Progress is what the server holds, not what was sent: sent bytes may still sit in a buffer.
+#[derive(Default)]
+struct DropRecord {
+    since_progress: u32,
+    furthest_held: u64,
+    last_drop: Option<TransferError>,
+}
+
+impl DropRecord {
+    fn add(&mut self, drop: TransferError) {
+        self.since_progress = self.since_progress.saturating_add(1);
+        self.last_drop = Some(drop);
+    }
+
+    // How far the last attempt got shows only when the next one asks the server.
+    fn note_held_by_server(&mut self, held: u64, max_attempts: u32) -> Result<()> {
+        if held > self.furthest_held {
+            self.furthest_held = held;
+            self.since_progress = self.since_progress.min(1);
+        } else if self.since_progress >= max_attempts
+            && let Some(last_drop) = self.last_drop.take()
+        {
+            return Err(last_drop);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NextStep {
+    WaitForServer,
+    TryAgain,
+    GiveUp,
+}
+
+fn next_step(
+    failure: &TransferError,
+    logged_in: bool,
+    drops_since_progress: u32,
+    sent_bytes: bool,
+    max_attempts: u32,
+) -> NextStep {
+    match (failure.is_retryable(), logged_in) {
+        (false, _) => NextStep::GiveUp,
+        (true, false) => NextStep::WaitForServer,
+        // An attempt that sent bytes may have got further; the next one asks the server.
+        (true, true) if drops_since_progress < max_attempts || sent_bytes => NextStep::TryAgain,
+        (true, true) => NextStep::GiveUp,
+    }
+}
+
 fn attempt_upload(
     input: &AttemptInput,
+    trace: &mut AttemptTrace,
     source: &mut File,
     progress: &mut ProgressReporter,
     unsettled: &mut Unsettled,
+    drops: &mut DropRecord,
 ) -> Result<Delivery> {
     let destination = &input.job.destination;
+    let server_wait = input.server_wait();
+    trace.logged_in = server_wait.login_flag();
     let mut transport = connect_transport(
         destination,
-        input.server_wait(),
+        server_wait,
         input.options.known_hosts_path.as_deref(),
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
@@ -584,7 +696,15 @@ fn attempt_upload(
     let Some(placement) = placement else {
         return Ok(Delivery::Skipped);
     };
-    send_into_part_file(input, transport.as_mut(), source, &placement, progress)?;
+    send_into_part_file(
+        input,
+        transport.as_mut(),
+        source,
+        &placement,
+        progress,
+        trace,
+        drops,
+    )?;
     move_part_file_into_place(transport.as_mut(), &placement, unsettled)?;
     Ok(Delivery::Sent {
         remote_file_name: placement.file_name,
@@ -597,11 +717,14 @@ fn send_into_part_file(
     source: &mut File,
     placement: &Placement,
     progress: &mut ProgressReporter,
+    trace: &mut AttemptTrace,
+    drops: &mut DropRecord,
 ) -> Result<()> {
-    let resume_offset = match transport.remote_file_size(&placement.part_path)? {
-        Some(remote_size) if remote_size < input.total_bytes => remote_size,
-        _ => 0,
-    };
+    let held = transport
+        .remote_file_size(&placement.part_path)?
+        .unwrap_or(0);
+    drops.note_held_by_server(held.min(input.total_bytes), input.options.max_attempts)?;
+    let resume_offset = if held < input.total_bytes { held } else { 0 };
     if resume_offset >= input.total_bytes {
         return Ok(());
     }
@@ -610,7 +733,10 @@ fn send_into_part_file(
         source,
         &placement.part_path,
         resume_offset,
-        &mut |bytes_sent| progress.report(bytes_sent, input.total_bytes, input.cancel_flag),
+        &mut |bytes_sent| {
+            trace.sent_bytes = true;
+            progress.report(bytes_sent, input.total_bytes, input.cancel_flag)
+        },
     )
 }
 
@@ -643,10 +769,10 @@ fn retry_delay(first_retry_delay: Duration, attempt: u32) -> Duration {
         .min(MAX_RETRY_DELAY)
 }
 
-fn wait_while_cancelable(delay: Duration, cancel_flag: &AtomicBool) -> Result<()> {
+fn wait_before_next_attempt(delay: Duration, signals: &JobSignals) -> Result<()> {
     let wake_at = Instant::now() + delay;
-    while Instant::now() < wake_at {
-        if cancel_flag.load(Ordering::Relaxed) {
+    while Instant::now() < wake_at && !signals.try_now.swap(false, Ordering::Relaxed) {
+        if signals.cancel.load(Ordering::Relaxed) {
             return Err(TransferError::Canceled);
         }
         let remaining = wake_at.saturating_duration_since(Instant::now());
@@ -726,6 +852,51 @@ mod tests {
             queue.retry(job);
         }
         queue.shutdown();
+    }
+
+    #[test]
+    fn only_drops_after_the_login_count_toward_giving_up() {
+        use NextStep::{GiveUp, TryAgain, WaitForServer};
+        let host = || "ftp.example.com".to_owned();
+        let unreachable = TransferError::HostUnreachable { host: host() };
+        let dropped = TransferError::ConnectionDropped { host: host() };
+        let silent = TransferError::ServerSilent {
+            host: host(),
+            awaited: "the login",
+        };
+        let refused = TransferError::LoginRefused {
+            username: "photographer".into(),
+            host: host(),
+        };
+        let (before_login, after_login) = (false, true);
+        let (nothing_sent, some_sent) = (false, true);
+        let cases = [
+            (&unreachable, before_login, 1, nothing_sent, WaitForServer),
+            (&dropped, before_login, 1, nothing_sent, WaitForServer),
+            (&silent, before_login, 99, nothing_sent, WaitForServer),
+            (&dropped, after_login, 1, nothing_sent, TryAgain),
+            (&silent, after_login, 4, nothing_sent, TryAgain),
+            // An FTP data connection that cannot be opened.
+            (&unreachable, after_login, 1, nothing_sent, TryAgain),
+            (&dropped, after_login, 5, nothing_sent, GiveUp),
+            (&dropped, after_login, 5, some_sent, TryAgain),
+            (&refused, before_login, 1, nothing_sent, GiveUp),
+            (
+                &TransferError::RemoteDiskFull,
+                after_login,
+                1,
+                some_sent,
+                GiveUp,
+            ),
+        ];
+
+        for (failure, logged_in, drops, sent_bytes, expected) in cases {
+            assert_eq!(
+                next_step(failure, logged_in, drops, sent_bytes, 5),
+                expected,
+                "{failure}, logged in {logged_in}, drop {drops}, sent {sent_bytes}"
+            );
+        }
     }
 
     #[test]
