@@ -16,8 +16,11 @@ Open **Settings → Upload** and click **Add** next to **Destinations**.
 | Default destination | Marks this preset for one-key upload (<kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="U" data-mac="U">U</kbd>). |
 | Protocol | Choose **FTP**, **FTPS**, or **SFTP**. |
 | Host & Port | Server hostname and port (defaults to `21` for FTP/FTPS and `22` for SFTP). |
-| User & Password | Login credentials. Passwords are stored in your operating system keychain, not in plain text. |
-| Key file | *(SFTP only)* Path to a private SSH key, such as `~/.ssh/id_ed25519`. |
+| User | Login name on the server. |
+| Sign-in | *(SFTP only)* **Password**, **Key file**, or **SSH agent**. FTP and FTPS use a password. |
+| Password | Stored in your operating system keychain, not in plain text. |
+| Key file | Path to a private SSH key, such as `~/.ssh/id_ed25519`. |
+| Passphrase | For a key file that has one. Stored in your operating system keychain. |
 | Directory | Remote folder path, such as `/incoming`. |
 | Passive | Uses passive mode for FTP and FTPS transfers (enabled by default). |
 | Auto-send tagged | Automatically queues photos for this preset as soon as you tag them. |
@@ -27,9 +30,15 @@ Click **Test** to verify the connection before saving.
 
 ## Security and credentials
 
-- **Passwords** are saved in Windows Credential Manager, macOS Keychain, or the Linux Secret Service.
+- **Passwords and key passphrases** are saved in Windows Credential Manager, macOS Keychain, or the Linux Secret Service.
 - **SFTP host keys** are verified against PhotoRig's `known_hosts` file in your configuration directory. Before the first upload, click **Test** in the destination settings to inspect the server fingerprint and choose **Trust**. If a server later presents a different key, PhotoRig refuses the connection until you review and trust the new fingerprint.
 - **FTPS certificates** can be pinned by SHA-256 fingerprint when connecting to servers with self-signed or private certificates.
+
+## Key files and the SSH agent
+
+Key files can be in OpenSSH, PEM, PKCS#8, or PuTTY format. An old PEM key with a passphrase is read only if it is an RSA key encrypted with AES-128, and a PKCS#8 key only if it is not encrypted with Triple DES. Rewrite any other with `ssh-keygen -p -f <key>`.
+
+With **SSH agent**, PhotoRig uses the agent named by `SSH_AUTH_SOCK` on Linux and macOS, and on Windows the OpenSSH agent, then Pageant. It offers the agent's keys in the agent's order until the server accepts one. Servers end a sign-in after a few refused keys, so put the key for the server early in the agent. Certificates are not used.
 
 ## Sending options
 

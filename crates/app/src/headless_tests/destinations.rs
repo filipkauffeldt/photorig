@@ -10,7 +10,7 @@ use super::ssh_server::HostKeyOnlySshServer;
 use super::*;
 use crate::problem::Problem;
 use crate::send::SendOptions;
-use crate::state::{ConnectionTest, Overlay, QueuedUpload, UploadPhase};
+use crate::state::{ConnectionTest, Overlay, QueuedUpload, SignInChoice, UploadPhase};
 use crate::upload::connection_test::{TestOutcome, TrustAction, TrustPrompt};
 use crate::upload::work::WorkNotice;
 
@@ -823,5 +823,147 @@ fn a_retry_after_trust_connects_with_the_certificate_that_was_pinned() {
     assert_eq!(
         failure.as_deref(),
         Some("login refused for photographer on 127.0.0.1")
+    );
+}
+
+fn start_an_sftp_destination(app: &mut Harness, port: u16) {
+    app.command_key(',');
+    app.click("tab-upload");
+    app.click("preset-add");
+    app.click("preset-name");
+    app.type_text("agency");
+    app.click("preset-host");
+    app.type_text("127.0.0.1");
+    app.click("preset-port");
+    app.type_text(&port.to_string());
+    app.click("preset-user");
+    app.type_text("photographer");
+    app.click("preset-protocol-segment2");
+}
+
+// Its two extra rows put Save below what one scroll reaches.
+fn save_the_longer_key_file_form(app: &mut Harness) {
+    scroll_to_the_bottom_of_the_upload_settings(app);
+    scroll_to_the_bottom_of_the_upload_settings(app);
+    app.click("preset-save");
+}
+
+fn kept_passphrase(account: &str) -> Option<String> {
+    keychain::passphrase(account)
+        .unwrap()
+        .map(|passphrase| passphrase.expose().to_owned())
+}
+
+#[test]
+fn each_sftp_sign_in_shows_only_its_own_fields() {
+    let mut app = synthetic(5);
+    app.command_key(',');
+    app.click("tab-upload");
+    app.click("preset-add");
+    let shown = |app: &Harness| {
+        ["preset-password", "preset-key-file", "preset-passphrase"].map(|field| app.shows(field))
+    };
+    assert!(!app.shows("preset-sign-in-segment0"));
+
+    app.click("preset-protocol-segment2");
+    assert_eq!(shown(&app), [true, false, false]);
+    app.click("preset-sign-in-segment1");
+    assert_eq!(shown(&app), [false, true, true]);
+    app.click("preset-sign-in-segment2");
+    assert_eq!(shown(&app), [false, false, false]);
+
+    app.click("preset-protocol-segment0");
+    assert_eq!(shown(&app), [true, false, false]);
+    assert!(!app.shows("preset-sign-in-segment0"));
+}
+
+#[test]
+fn the_ssh_agent_choice_is_saved_and_shown_again() {
+    let mut app = synthetic(5);
+    start_an_sftp_destination(&mut app, 22022);
+    app.click("preset-sign-in-segment2");
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+
+    app.click("preset-save");
+    app.click("preset-edit0");
+
+    assert_eq!(
+        app.state().uploads_ui.presets().presets[0].auth,
+        AuthMethod::SshAgent
+    );
+    assert_eq!(
+        app.state().preset_draft().unwrap().sign_in(),
+        SignInChoice::SshAgent
+    );
+}
+
+#[test]
+fn a_key_file_passphrase_is_kept_in_the_keychain_and_in_no_file() {
+    let mut app = synthetic(5);
+    start_an_sftp_destination(&mut app, 22022);
+    app.click("preset-sign-in-segment1");
+    app.click("preset-key-file");
+    app.type_text("/keys/agency");
+    app.click("preset-passphrase");
+    app.type_text("open sesame");
+    save_the_longer_key_file_form(&mut app);
+    let id = app.state().uploads_ui.presets().presets[0].id.clone();
+
+    assert_eq!(kept_passphrase(&id).as_deref(), Some("open sesame"));
+    assert!(keychain::password(&id).is_err());
+    let presets = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
+    assert!(!presets.contains("open sesame"), "{presets}");
+    let closed_draft = &app.state().settings_window().unwrap().upload.draft;
+    assert_eq!(closed_draft.passphrase.text, "");
+
+    app.click("preset-edit0");
+    app.click("preset-name");
+    app.type_text("2");
+    save_the_longer_key_file_form(&mut app);
+    assert_eq!(kept_passphrase(&id).as_deref(), Some("open sesame"));
+
+    app.click("preset-remove0");
+    assert_eq!(kept_passphrase(&id), None);
+}
+
+#[test]
+fn testing_a_key_file_uses_the_typed_passphrase() {
+    let server = HostKeyOnlySshServer::spawn();
+    let folder = tempfile::tempdir().unwrap();
+    let key_path = folder.path().join("id_agency");
+    let key = russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+        .unwrap()
+        .encrypt(&mut rand::rng(), "open sesame")
+        .unwrap();
+    let text = key.to_openssh(russh::keys::ssh_key::LineEnding::LF);
+    std::fs::write(&key_path, text.unwrap().as_str()).unwrap();
+    let mut app = synthetic(5);
+    start_an_sftp_destination(&mut app, server.port);
+    app.click("preset-sign-in-segment1");
+    app.click("preset-key-file");
+    app.type_text(key_path.to_str().unwrap());
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+    app.click("preset-test");
+    wait_for_the_test_to_finish(&mut app);
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+    app.click("preset-trust");
+    wait_for_the_test_to_finish(&mut app);
+
+    let mut summaries = Vec::new();
+    for typed in ["", "open barley", "open sesame"] {
+        app.runtime.update(|state, _| {
+            state.preset_draft_mut().unwrap().passphrase = rune::TextEdit::new(typed);
+            state.test_preset_connection();
+        });
+        wait_for_the_test_to_finish(&mut app);
+        let ConnectionTest::Failed(problem) = test_result(&app) else {
+            panic!("the server refuses every key: {:?}", test_result(&app));
+        };
+        summaries.push(problem.summary);
+    }
+
+    assert_eq!(
+        summaries,
+        ["Passphrase needed", "Wrong passphrase", "Login refused"]
     );
 }

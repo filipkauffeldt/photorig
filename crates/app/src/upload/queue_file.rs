@@ -415,6 +415,42 @@ mod tests {
     }
 
     #[test]
+    fn a_key_file_or_agent_sign_in_comes_back_from_the_queue_file_without_a_passphrase() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        let signing_in_with = |credential| ResolvedDestination {
+            credential,
+            ..a_saved_job(SavedPhase::Queued).destination.resolve()
+        };
+        let key_file = |passphrase| Credential::KeyFile {
+            path: PathBuf::from("/keys/agency"),
+            passphrase,
+        };
+        let kept = KeyPassphrase::Keychain {
+            account: "agency-id".into(),
+        };
+
+        for credential in [
+            key_file(kept),
+            key_file(KeyPassphrase::NotGiven),
+            Credential::Agent { socket: None },
+        ] {
+            let destination = signing_in_with(credential);
+            let job = SavedJob {
+                destination: SavedDestination::of(&destination).unwrap(),
+                ..a_saved_job(SavedPhase::Queued)
+            };
+            save(&path, &QueueFile::new(vec![job], Vec::new())).unwrap();
+
+            let mut loaded = load(&path).unwrap().unwrap();
+
+            assert_eq!(loaded.jobs.remove(0).destination.resolve(), destination);
+        }
+        let typed = signing_in_with(key_file(KeyPassphrase::Typed("secret".into())));
+        assert_eq!(SavedDestination::of(&typed), None);
+    }
+
+    #[test]
     fn a_missing_file_is_an_empty_queue_and_a_broken_one_is_an_error() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("upload-queue.toml");

@@ -170,7 +170,7 @@ pub(crate) use metadata_tools::{
 pub(crate) use notices::{ProblemSource, Toast};
 pub(crate) use overlay::{
     Capture, ConnectionTest, ExportDialog, Overlay, PresetDraft, RenameWindow, SettingsTab,
-    SettingsWindow, ShiftWindow, UploadDialog,
+    SettingsWindow, ShiftWindow, SignInChoice, UploadDialog,
 };
 pub(crate) use paging::CursorMove;
 use photo_holds::{HoldingWork, PhotoHolds};

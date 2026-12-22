@@ -7,7 +7,7 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::setting_row;
-use crate::state::{ConnectionTest, DraftSlot, ProblemSource, SettingsWindow, State};
+use crate::state::{ConnectionTest, DraftSlot, ProblemSource, SettingsWindow, SignInChoice, State};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view::problem::problem_line;
@@ -17,6 +17,11 @@ use crate::view::stops::{segment_stops, switch_stop, typing_stop};
 const GROUP_LENGTH: usize = 4;
 const GROUPS_PER_ROW: usize = 8;
 const PROTOCOLS: [Protocol; 3] = [Protocol::Ftp, Protocol::Ftps, Protocol::Sftp];
+const SIGN_INS: [SignInChoice; 3] = [
+    SignInChoice::Password,
+    SignInChoice::KeyFile,
+    SignInChoice::SshAgent,
+];
 
 pub(super) fn upload_settings(state: &State, window: &SettingsWindow) -> El {
     overlay_scrolled(
@@ -140,8 +145,7 @@ fn editor(window: &SettingsWindow) -> Option<El> {
             .child(setting_row("Host", host_field(window)))
             .child(setting_row("Port", port_field(window)))
             .child(setting_row("User", user_field(window)))
-            .child(setting_row("Password", password_field(window)))
-            .children(key_file_field(window))
+            .children(sign_in_rows(window))
             .child(setting_row("Directory", directory_field(window)))
             .child(setting_row("Passive", passive_switch(window)))
             .child(setting_row("Auto-send tagged", auto_send_switch(window)))
@@ -204,21 +208,67 @@ fn password_field(window: &SettingsWindow) -> El {
     typing_stop("preset-password", input).grow(1.0).min_w(0.0)
 }
 
-fn key_file_field(window: &SettingsWindow) -> Option<El> {
-    let is_sftp = window.upload.draft.protocol == Protocol::Sftp;
-    if !is_sftp {
-        return None;
+fn sign_in_rows(window: &SettingsWindow) -> Vec<El> {
+    let draft = &window.upload.draft;
+    let choice = (draft.protocol == Protocol::Sftp)
+        .then(|| setting_row("Sign-in", sign_in_choice(window)).key("preset-sign-in-row"));
+    let fields = match draft.sign_in() {
+        SignInChoice::Password => {
+            vec![setting_row("Password", password_field(window)).key("preset-password-row")]
+        }
+        SignInChoice::KeyFile => vec![
+            setting_row("Key file", key_file_field(window)).key("preset-key-file-row"),
+            setting_row("Passphrase", passphrase_field(window)).key("preset-passphrase-row"),
+        ],
+        SignInChoice::SshAgent => Vec::new(),
+    };
+    choice.into_iter().chain(fields).collect()
+}
+
+fn sign_in_choice(window: &SettingsWindow) -> El {
+    let sign_in = window.upload.draft.sign_in();
+    let selected = SIGN_INS.iter().position(|&offered| offered == sign_in);
+    let labels = ["Password", "Key file", "SSH agent"];
+    let control = SegmentedControl::new(&labels, selected)
+        .label("Sign-in")
+        .fit();
+    segment_stops(control, "preset-sign-in", labels.len(), pick_sign_in)
+        .build(theme::segmented_kit())
+}
+
+fn pick_sign_in(state: &mut State, picked: usize, transaction: &mut Tx) {
+    transaction.instant();
+    if let Some(&sign_in) = SIGN_INS.get(picked) {
+        state.set_preset_sign_in(sign_in);
     }
+}
+
+fn passphrase_field(window: &SettingsWindow) -> El {
+    let editing_existing = window.upload.draft.original_name.is_some();
+    let input = TextInput::new(&window.upload.draft.passphrase)
+        .label("Passphrase")
+        .placeholder(if editing_existing {
+            "unchanged"
+        } else {
+            "optional"
+        })
+        .secure()
+        .width(None)
+        .on_edit_opt(|state: &mut State| {
+            state.preset_draft_mut().map(|draft| &mut draft.passphrase)
+        })
+        .build(kit());
+    typing_stop("preset-passphrase", input).grow(1.0).min_w(0.0)
+}
+
+fn key_file_field(window: &SettingsWindow) -> El {
     let input = TextInput::new(&window.upload.draft.key_file)
         .label("Key file")
         .placeholder("~/.ssh/id_ed25519")
         .width(None)
         .on_edit_opt(|state: &mut State| state.preset_draft_mut().map(|draft| &mut draft.key_file))
         .build(kit());
-    Some(setting_row(
-        "Key file",
-        typing_stop("preset-key-file", input).grow(1.0).min_w(0.0),
-    ))
+    typing_stop("preset-key-file", input).grow(1.0).min_w(0.0)
 }
 
 fn directory_field(window: &SettingsWindow) -> El {
