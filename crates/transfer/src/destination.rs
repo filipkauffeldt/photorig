@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use crate::{Protocol, Result, TransferError};
+use crate::{Protocol, Result, Secret, TransferError};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Credential {
     Keychain { account: String },
-    Password(String),
+    Password(Secret),
     KeyFile { path: PathBuf },
 }
 
@@ -28,7 +28,7 @@ impl ResolvedDestination {
     ) -> Result<Self> {
         let parsed = ParsedUrl::parse(text)?;
         let credential = match parsed.password {
-            Some(password) => Credential::Password(password),
+            Some(password) => Credential::Password(password.into()),
             None => credential_without_password()?,
         };
         Ok(Self {
@@ -160,6 +160,15 @@ mod tests {
             Credential::Password("secret".into())
         );
         assert_eq!(destination.remote_directory, "/incoming/2026");
+    }
+
+    #[test]
+    fn a_password_is_not_printed_with_the_destination() {
+        let destination =
+            ResolvedDestination::from_url("sftp://user:hunter2@host.example", unparsed_credential)
+                .unwrap();
+
+        assert!(!format!("{destination:?}").contains("hunter2"));
     }
 
     #[test]

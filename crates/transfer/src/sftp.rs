@@ -190,7 +190,7 @@ fn authenticate(
     let authentication = match &destination.credential {
         Credential::Password(password) => server_wait.reply(
             AWAITED,
-            session.authenticate_password(username, password.clone()),
+            session.authenticate_password(username, password.expose()),
         )?,
         Credential::Keychain { account } => {
             let password = keychain::password(account)?;

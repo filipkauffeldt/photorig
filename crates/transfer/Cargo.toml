@@ -20,6 +20,7 @@ suppaftp = { version = "13", features = ["tokio-rustls-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util", "net"] }
 webpki-roots = "1"
 x509-parser = { version = "0.18", default-features = false }
+zeroize = "1"
 
 [features]
 in-memory-keychain = ["keyring-core/sample"]

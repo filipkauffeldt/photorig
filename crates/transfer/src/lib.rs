@@ -11,6 +11,7 @@ mod job;
 mod placement;
 mod preset;
 mod queue;
+mod secret;
 mod server_wait;
 mod sftp;
 mod transport;
@@ -25,4 +26,5 @@ pub use preset::{
     AuthMethod, DestinationPreset, PresetFile, Protocol, fresh_preset_id, is_sha256_fingerprint,
 };
 pub use queue::{QueueOptions, UploadQueue};
+pub use secret::Secret;
 pub use transport::{test_connection, test_connection_with_known_hosts};

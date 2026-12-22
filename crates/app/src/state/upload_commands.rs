@@ -810,7 +810,7 @@ fn destination_to_test(
     preset.validate()?;
     let destination = preset.resolve()?;
     let credential = match (&destination.credential, typed_password.is_empty()) {
-        (Credential::Keychain { .. }, false) => Credential::Password(typed_password.to_owned()),
+        (Credential::Keychain { .. }, false) => Credential::Password(typed_password.into()),
         (existing, _) => existing.clone(),
     };
     Ok(ResolvedDestination {

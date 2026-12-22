@@ -561,7 +561,7 @@ impl FtpTransport {
             _ => unreachable!("connect_transport routes SFTP to the SFTP transport"),
         };
         let password = match &destination.credential {
-            Credential::Password(password) => password.clone(),
+            Credential::Password(password) => password.expose().to_owned(),
             Credential::Keychain { account } => keychain::password(account)?,
             Credential::KeyFile { .. } => {
                 return Err(TransferError::KeyFileUnsupported {

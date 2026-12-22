@@ -165,7 +165,7 @@ fn resolve_destination(arguments: &Args) -> Result<ResolvedDestination> {
 
 fn credential_from_arguments(arguments: &Args) -> std::result::Result<Credential, TransferError> {
     if let Some(password) = &arguments.password {
-        return Ok(Credential::Password(password.clone()));
+        return Ok(Credential::Password(password.clone().into()));
     }
     if let Some(key_file) = &arguments.key_file {
         return Ok(Credential::KeyFile {
@@ -176,7 +176,7 @@ fn credential_from_arguments(arguments: &Args) -> std::result::Result<Credential
         "Password for {}: ",
         arguments.to.clone().unwrap_or_default()
     )) {
-        Ok(password) => Ok(Credential::Password(password)),
+        Ok(password) => Ok(Credential::Password(password.into())),
         Err(failure) => Err(TransferError::CredentialUnresolved {
             message: format!("cannot read a password from the terminal: {failure}"),
         }),
