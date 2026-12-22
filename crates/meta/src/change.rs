@@ -13,6 +13,7 @@ pub enum MetadataPart {
     Tagged,
     Orientation,
     CreatorContactInfo,
+    Crop,
 }
 
 impl MetadataPart {
@@ -23,6 +24,7 @@ impl MetadataPart {
             MetadataPart::Tagged,
             MetadataPart::Orientation,
             MetadataPart::CreatorContactInfo,
+            MetadataPart::Crop,
         ])
     }
 
@@ -40,6 +42,7 @@ impl MetadataPart {
             MetadataPart::CreatorContactInfo => {
                 one.unshown_contact_info != other.unshown_contact_info
             }
+            MetadataPart::Crop => one.crop != other.crop,
         }
     }
 
@@ -62,6 +65,7 @@ impl MetadataPart {
                 to.unshown_contact_info
                     .clone_from(&from.unshown_contact_info);
             }
+            MetadataPart::Crop => to.crop = from.crop,
         }
     }
 }

@@ -725,7 +725,7 @@ fn rdf_container_element(kind: &str, texts: &[String], language: Option<&str>) -
 }
 
 fn ensure_rdf_container(document: &mut XmlElement) -> &mut XmlElement {
-    if document.namespace == RDF_NAMESPACE && document.local == "RDF" {
+    if is_rdf_element(document) {
         return document;
     }
     let index = match document.content.iter().position(is_rdf_content) {
@@ -744,8 +744,11 @@ fn ensure_rdf_container(document: &mut XmlElement) -> &mut XmlElement {
 }
 
 fn is_rdf_content(item: &XmlContent) -> bool {
-    matches!(item, XmlContent::Element(element)
-        if element.namespace == RDF_NAMESPACE && element.local == "RDF")
+    matches!(item, XmlContent::Element(element) if is_rdf_element(element))
+}
+
+fn is_rdf_element(element: &XmlElement) -> bool {
+    element.namespace == RDF_NAMESPACE && element.local == "RDF"
 }
 
 fn description_index_for(rdf: &mut XmlElement, namespace: &str) -> usize {
@@ -768,8 +771,11 @@ fn description_index_for(rdf: &mut XmlElement, namespace: &str) -> usize {
 }
 
 fn is_description_content(item: &XmlContent) -> bool {
-    matches!(item, XmlContent::Element(element)
-        if element.namespace == RDF_NAMESPACE && element.local == "Description")
+    matches!(item, XmlContent::Element(element) if is_description(element))
+}
+
+fn is_description(element: &XmlElement) -> bool {
+    element.namespace == RDF_NAMESPACE && element.local == "Description"
 }
 
 fn describes_namespace(item: &XmlContent, namespace: &str) -> bool {
@@ -823,6 +829,52 @@ fn attribute_matches_spec(attribute: &XmlAttribute, spec: PropertySpec) -> bool 
     let canonical_name = format!("{}:{}", spec.prefix, spec.local);
     (attribute.namespace == spec.namespace && attribute.local == spec.local)
         || attribute.name == canonical_name
+}
+
+// The helpers below see only what the top-level descriptions say: saved snapshots nest settings
+// of their own under the same names.
+pub(crate) fn described_text(document: &XmlElement, spec: PropertySpec) -> Option<String> {
+    let rdf = match is_rdf_element(document) {
+        true => document,
+        false => document.find(RDF_NAMESPACE, "RDF")?,
+    };
+    let mut descriptions = rdf.child_elements().filter(|child| is_description(child));
+    descriptions.find_map(|description| {
+        let attribute = description
+            .attributes
+            .iter()
+            .find(|attribute| attribute_matches_spec(attribute, spec));
+        match attribute {
+            Some(attribute) => Some(attribute.value.clone()),
+            None => description
+                .find(spec.namespace, spec.local)
+                .map(XmlElement::direct_text),
+        }
+    })
+}
+
+pub(crate) fn set_described_text(document: &mut XmlElement, spec: PropertySpec, text: &str) {
+    remove_described(document, spec.namespace, |local| local == spec.local);
+    append_property(document, spec, vec![text.to_owned()]);
+}
+
+pub(crate) fn remove_described(
+    document: &mut XmlElement,
+    namespace: &str,
+    is_unwanted: impl Fn(&str) -> bool,
+) {
+    let rdf = ensure_rdf_container(document);
+    for description in rdf
+        .child_elements_mut()
+        .filter(|child| is_description(child))
+    {
+        description.remove_children_where(|child| {
+            child.namespace != namespace || !is_unwanted(&child.local)
+        });
+        description
+            .attributes
+            .retain(|attribute| attribute.namespace != namespace || !is_unwanted(&attribute.local));
+    }
 }
 
 pub(crate) fn property_texts(document: &XmlElement, spec: PropertySpec) -> Vec<String> {
