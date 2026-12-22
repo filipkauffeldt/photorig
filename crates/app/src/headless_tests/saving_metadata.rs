@@ -191,11 +191,11 @@ fn quitting_asks_first_while_the_saves_show_and_stops_asking_when_they_finish() 
     slow_saves_of(&mut app, &wave, 1, 4);
 
     assert_eq!(close_response(&mut app), CloseResponse::Defer);
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
     finished_saving(&wave);
     pass(&mut app, FRAME_SECONDS);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(close_response(&mut app), CloseResponse::Close);
 }
 

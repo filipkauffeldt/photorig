@@ -135,32 +135,32 @@ impl State {
             return true;
         }
         self.commit_open_field();
-        self.overlay = Overlay::ShiftTime(Box::default());
+        self.overlay.top = Overlay::ShiftTime(Box::default());
         true
     }
 
     pub(crate) fn set_shift_direction(&mut self, backwards: bool) {
-        if let Overlay::ShiftTime(window) = &mut self.overlay {
+        if let Overlay::ShiftTime(window) = &mut self.overlay.top {
             window.backwards = backwards;
         }
     }
 
     pub(crate) fn shift_hours_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::ShiftTime(window) => Some(&mut window.hours),
             _ => None,
         }
     }
 
     pub(crate) fn shift_minutes_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::ShiftTime(window) => Some(&mut window.minutes),
             _ => None,
         }
     }
 
     pub(crate) fn shift_seconds_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::ShiftTime(window) => Some(&mut window.seconds),
             _ => None,
         }
@@ -187,7 +187,7 @@ impl State {
     }
 
     pub(crate) fn apply_shift_capture_time(&mut self, _transaction: &mut Tx) -> bool {
-        let Overlay::ShiftTime(window) = &self.overlay else {
+        let Overlay::ShiftTime(window) = &self.overlay.top else {
             return false;
         };
         let offset = window.offset_seconds();
@@ -1063,7 +1063,7 @@ mod tests {
         state.apply_shift_capture_time(&mut transaction);
 
         assert!(state.open_shift_time());
-        assert!(matches!(state.overlay, Overlay::None));
+        assert!(matches!(state.overlay.top, Overlay::None));
         assert_eq!(toast_message(&state).as_deref(), Some(SHIFT_RUNNING_NOTICE));
         assert!(!state.undo_capture_time_shift(&mut transaction));
         assert!(!state.redo_capture_time_shift(&mut transaction));

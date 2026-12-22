@@ -80,12 +80,12 @@ impl State {
         if !asked.is_empty() {
             let subject = name_or_count(&asked, &self.photos);
             let question = DiscardQuestion { asked, subject };
-            self.open_dialog_over(Overlay::ConfirmDiscard(question));
+            self.overlay.open_over(Overlay::ConfirmDiscard(question));
         }
     }
 
     pub(crate) fn discard_unsaved_metadata(&mut self) {
-        let Overlay::ConfirmDiscard(question) = &mut self.overlay else {
+        let Overlay::ConfirmDiscard(question) = &mut self.overlay.top else {
             return;
         };
         let mut asked = std::mem::take(question).asked;

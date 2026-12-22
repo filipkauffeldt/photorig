@@ -313,7 +313,7 @@ impl State {
 
     pub(crate) fn ask_to_close_all(&mut self) {
         self.menus.close_folder_menu();
-        self.overlay = Overlay::ConfirmCloseAll;
+        self.overlay.top = Overlay::ConfirmCloseAll;
     }
 
     pub(crate) fn close_all_folders(&mut self, transaction: &mut Tx) {

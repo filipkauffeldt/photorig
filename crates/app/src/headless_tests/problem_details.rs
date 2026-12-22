@@ -54,7 +54,7 @@ fn open_details_wrap_can_be_selected_and_keep_the_app_shortcuts_out() {
     app.command_key('g');
 
     assert!(shown_details(&app).is_some());
-    assert!(matches!(app.state().overlay, Overlay::Ingest));
+    assert!(matches!(app.state().overlay.top, Overlay::Ingest));
 }
 
 #[test]
@@ -65,11 +65,11 @@ fn escape_or_a_press_outside_closes_only_the_details() {
     app.press(rune::Key::Escape);
 
     assert_eq!(shown_details(&app), None);
-    assert!(matches!(app.state().overlay, Overlay::Ingest));
+    assert!(matches!(app.state().overlay.top, Overlay::Ingest));
     app.click("ingest-problem-details");
     app.click_at((4.0, 4.0));
     assert_eq!(shown_details(&app), None);
-    assert!(matches!(app.state().overlay, Overlay::Ingest));
+    assert!(matches!(app.state().overlay.top, Overlay::Ingest));
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn a_notice_raised_over_the_copy_fields_popover_still_opens_its_details() {
     app.click("toast-details");
 
     assert!(shown_details(&app).is_some());
-    assert!(matches!(app.state().overlay, Overlay::CopyFields));
+    assert!(matches!(app.state().overlay.top, Overlay::CopyFields));
     app.press(rune::Key::Escape);
     assert_eq!(shown_details(&app), None);
     assert!(app.shows("copy-fields-popover"));

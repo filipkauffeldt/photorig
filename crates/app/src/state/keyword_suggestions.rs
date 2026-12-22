@@ -56,7 +56,7 @@ pub(super) struct KeywordCounts {
 
 impl State {
     pub(crate) fn keyword_suggestions(&self) -> Option<&KeywordSuggestions> {
-        let hidden = !matches!(self.overlay, Overlay::None)
+        let hidden = !matches!(self.overlay.top, Overlay::None)
             || self.menus.has_an_open_menu()
             || self.metadata_tools.template_menu().is_some()
             || !self.settings.panels.metadata

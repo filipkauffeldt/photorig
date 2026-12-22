@@ -138,11 +138,11 @@ impl State {
         let cards = self.covered_switcher_cards(views);
         self.leave_menus_and_text_fields(transaction);
         self.folder_list.show_the_switcher(cards, selected);
-        self.overlay = Overlay::FolderSwitcher;
+        self.overlay.top = Overlay::FolderSwitcher;
     }
 
     pub(crate) fn refresh_the_switcher_preview(&mut self) {
-        let Overlay::Settings(window) = &self.overlay else {
+        let Overlay::Settings(window) = &self.overlay.top else {
             return;
         };
         let cards = match window.tab == SettingsTab::Display {

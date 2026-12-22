@@ -28,7 +28,7 @@ mod tests {
     #[should_panic(expected = "an open template editor holds the only unsaved edit")]
     fn check_invariants_rejects_an_edit_set_aside_while_the_template_editor_is_open() {
         let mut state = five_column_state(3);
-        state.overlay = Overlay::TemplateEditor(Box::default());
+        state.overlay.top = Overlay::TemplateEditor(Box::default());
         state
             .metadata_tools
             .stage_unsaved_template_edit(Box::default());

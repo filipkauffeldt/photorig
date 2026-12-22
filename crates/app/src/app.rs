@@ -227,7 +227,7 @@ fn state_is_built_by_init() -> State {
 
 fn render(state: &State, context: &mut Cx<State>) -> El {
     context.help_look(theme::help_look());
-    if matches!(state.overlay, Overlay::Settings(_)) {
+    if matches!(state.overlay.top, Overlay::Settings(_)) {
         context.press_on_return();
     }
     view::window(state, context.env().scale)

@@ -45,7 +45,7 @@ impl State {
                 self.change_mark_filter(MarkFilter::toggle_rated_only, transaction);
             }
             Action::ClearFilters => self.switch_header_filters_off(transaction),
-            Action::ShowShortcuts => self.overlay = Overlay::Shortcuts,
+            Action::ShowShortcuts => self.overlay.top = Overlay::Shortcuts,
             Action::OpenSettings => self.open_settings(SettingsTab::General),
             Action::OpenKeymapEditor => self.open_settings(SettingsTab::Keyboard),
             Action::Search => self.browsing.open_search(),

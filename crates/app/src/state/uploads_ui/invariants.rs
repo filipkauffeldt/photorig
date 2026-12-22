@@ -34,7 +34,7 @@ mod tests {
         draft.original_name = Some("agency".to_owned());
         draft.test = ConnectionTest::Running;
         state.close_every_dialog();
-        state.overlay = Overlay::Settings(Box::default());
+        state.overlay.top = Overlay::Settings(Box::default());
 
         state.check_invariants();
     }

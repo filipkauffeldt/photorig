@@ -60,6 +60,7 @@ mod mouse_buttons;
 mod name_samples;
 mod notices;
 mod overlay;
+mod overlay_stack;
 mod paging;
 mod pane_details;
 mod photo_holds;
@@ -125,6 +126,7 @@ pub(crate) use browsing::{
 use menus::Menus;
 use metadata_save_progress::SavingMetadata;
 use notices::Notices;
+use overlay_stack::OverlayStack;
 use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
@@ -220,8 +222,7 @@ pub(crate) struct State {
     pub(crate) config: ConfigFiles,
     settings_writer: SettingsWriter,
     pub(crate) wheel_travel: WheelTravel,
-    pub(crate) overlay: Overlay,
-    beneath: Vec<Overlay>,
+    pub(crate) overlay: OverlayStack,
     pub(crate) folder_list: FolderList,
     pub(crate) refresh: Refresh,
     pub(crate) folder_listing: FolderListing,
@@ -268,8 +269,7 @@ impl State {
             config: ConfigFiles::default(),
             settings_writer: SettingsWriter::new(),
             wheel_travel: WheelTravel::default(),
-            overlay: Overlay::default(),
-            beneath: Vec::new(),
+            overlay: OverlayStack::default(),
             folder_list: FolderList::new(),
             refresh: Refresh::default(),
             folder_listing: FolderListing::new(),

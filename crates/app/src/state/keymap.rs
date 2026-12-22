@@ -55,7 +55,7 @@ impl State {
         now: f64,
         transaction: &mut Tx,
     ) -> bool {
-        if !matches!(self.overlay, Overlay::Settings(_)) {
+        if !matches!(self.overlay.top, Overlay::Settings(_)) {
             self.keymap_file_watch.next_check_at = 0.0;
             return false;
         }

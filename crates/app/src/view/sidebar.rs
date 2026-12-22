@@ -56,7 +56,7 @@ pub(super) fn sidebar(state: &State) -> El {
                 .child(sidebar_toggle()),
         )
         .children(navigation(
-            &state.overlay,
+            &state.overlay.top,
             &state.browsing,
             &state.photos,
             &state.uploads,
@@ -80,7 +80,7 @@ pub(super) fn sidebar(state: &State) -> El {
             state.browsing.filter(),
         ))
         .child(spacer())
-        .child(settings_row(&state.overlay));
+        .child(settings_row(&state.overlay.top));
     overlay_scrolled(panel)
 }
 

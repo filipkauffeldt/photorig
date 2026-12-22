@@ -55,8 +55,8 @@ impl State {
     }
 
     fn ask_whether_to_check_at_startup(&mut self) {
-        if matches!(self.overlay, Overlay::None) {
-            self.overlay = Overlay::UpdateQuestion;
+        if matches!(self.overlay.top, Overlay::None) {
+            self.overlay.top = Overlay::UpdateQuestion;
         }
     }
 
@@ -276,11 +276,11 @@ impl State {
 
     pub(crate) fn open_release_notes(&mut self) {
         let has_notes = (self.updates.status.offer()).is_some_and(|offer| !offer.notes.is_empty());
-        if !has_notes || matches!(self.overlay, Overlay::ReleaseNotes) {
+        if !has_notes || matches!(self.overlay.top, Overlay::ReleaseNotes) {
             return;
         }
         self.commit_open_field();
-        self.open_dialog_over(Overlay::ReleaseNotes);
+        self.overlay.open_over(Overlay::ReleaseNotes);
     }
 }
 

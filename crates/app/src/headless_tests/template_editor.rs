@@ -132,7 +132,10 @@ fn the_picker_opens_a_template_in_the_editor() {
     edit_from_picker(&mut app, 0);
     show_tab(&mut app, "Location");
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
     assert!(app.shows_text("harbour") && app.shows_text("toml"));
     assert!(is_ticked(&app, Field::City));
     assert!(app.shows_text("Hamburg"));
@@ -297,11 +300,14 @@ fn escape_asks_before_closing_an_edited_template() {
     assert!(app.shows("unsaved-prompt"));
     app.press(Key::Escape);
     assert!(!app.shows("unsaved-prompt"));
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
 
     app.click("editor-close");
     app.click("unsaved-discard");
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -312,7 +318,10 @@ fn pressing_outside_the_editor_asks_about_unsaved_changes() {
 
     app.click_at((5.0, 5.0));
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
     assert!(app.shows("unsaved-prompt"));
 }
 
@@ -424,7 +433,7 @@ fn apply_writes_every_selected_photo_and_undo_takes_it_back() {
 
     app.click("editor-apply");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     for index in 0..3 {
         assert_eq!(fields_of(&app, index).city.as_deref(), Some("Hamburg"));
     }
@@ -496,7 +505,10 @@ fn escape_closes_an_open_mode_menu_and_leaves_the_editor_open() {
     app.press(Key::Escape);
 
     assert!(!app.shows_text("Fill empty") && !app.shows("unsaved-prompt"));
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
 }
 
 #[test]
@@ -516,7 +528,7 @@ fn saving_when_asked_before_quitting_writes_the_new_template() {
         value_of(&read(&target.path().join("kept.xmp")), Field::Headline),
         text_value("Cup final")
     );
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -553,7 +565,7 @@ fn settings_opens_the_active_template_and_closing_returns_there() {
     assert!(app.state().template_editor().unwrap().edits(&harbour));
     app.click("editor-close");
 
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     assert_eq!(
         app.state().settings_window().unwrap().tab,
         SettingsTab::Metadata
@@ -575,7 +587,10 @@ fn the_template_name_menu_in_the_panel_opens_the_editor() {
     app.settle();
     app.click("template-menu-edit");
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
     assert!(app.state().template_editor().unwrap().edits(&harbour));
 }
 
@@ -586,7 +601,7 @@ fn a_template_that_cannot_be_read_does_not_open_the_editor() {
 
     edit_from_picker(&mut app, 0);
 
-    assert!(matches!(app.state().overlay, Overlay::TemplatePicker));
+    assert!(matches!(app.state().overlay.top, Overlay::TemplatePicker));
     assert!(app.shows_text("Unreadable template"));
 }
 
@@ -675,7 +690,10 @@ fn the_cross_does_not_open_the_template_it_forgets() {
 
     app.click("editor-forget1");
 
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
     assert!(app.state().template_editor().unwrap().edits(&opened));
     assert_eq!(listed_in_the_editor(&app), [opened]);
 }

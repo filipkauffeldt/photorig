@@ -603,7 +603,7 @@ fn nothing_is_asked_about_discarding_while_a_batch_waits_for_opens() {
 
     state.ask_to_discard_unsaved_metadata();
 
-    assert!(matches!(state.overlay, Overlay::None));
+    assert!(matches!(state.overlay.top, Overlay::None));
     state.metadata.release_background_opens();
     finish_the_batch(&mut state);
 }

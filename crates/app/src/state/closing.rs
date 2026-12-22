@@ -49,12 +49,12 @@ impl State {
 
     fn show_quit_confirmation(&mut self) {
         self.close_every_dialog();
-        self.overlay = Overlay::QuitConfirmation;
+        self.overlay.top = Overlay::QuitConfirmation;
     }
 
     pub(super) fn drop_quit_confirmation_once_work_ends(&mut self) {
         let nothing_left_to_ask = self.no_work_is_running() && self.metadata.unsaved().is_empty();
-        if matches!(self.overlay, Overlay::QuitConfirmation) && nothing_left_to_ask {
+        if matches!(self.overlay.top, Overlay::QuitConfirmation) && nothing_left_to_ask {
             self.close_overlay();
         }
     }

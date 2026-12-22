@@ -129,7 +129,7 @@ fn sidebar_handle(panels: &Panels) -> Option<El> {
 }
 
 fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
-    let dialog = match &state.overlay {
+    let dialog = match &state.overlay.top {
         Overlay::None => return None,
         Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
         Overlay::BatchJobs => return Some(batch_jobs::batch_jobs_popover(&state.batch_jobs)),
@@ -176,7 +176,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
 }
 
 fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
-    match &state.overlay {
+    match &state.overlay.top {
         Overlay::TemplateEditor(_) => state.close_template_editor_asking_about_changes(transaction),
         _ => state.close_overlay(),
     }

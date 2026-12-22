@@ -645,7 +645,7 @@ fn assert_a_refused_upload_opens_its_destination_for_review(
             .is_some_and(|draft| draft.original_name.as_deref() == Some("agency"))
     });
 
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
 }
 
 #[test]
@@ -668,7 +668,7 @@ fn an_untrusted_upload_opens_its_review_without_an_upload_failed_notice() {
             .is_some_and(|draft| draft.original_name.as_deref() == Some("agency"))
     });
 
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     assert!(app.state().notices.toast().is_none());
     assert!(!app.shows_text("Upload failed"));
 }
@@ -763,7 +763,7 @@ fn a_test_result_arriving_after_settings_closed_is_dropped() {
 
     deliver_the_test_result(&mut app, refused_login());
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     fill_destination_form(&mut app, 21, "secret");
     assert!(!app.shows("preset-test-result"));
 }
@@ -791,7 +791,7 @@ fn a_dismissed_trust_review_stays_closed_when_the_next_upload_is_refused() {
 
     refuse_an_upload_for_its_certificate(&mut app);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -805,7 +805,7 @@ fn a_review_closed_mid_test_stays_closed_when_the_test_ends_untrusted() {
 
     refuse_an_upload_for_its_certificate(&mut app);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]

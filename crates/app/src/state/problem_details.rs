@@ -51,7 +51,7 @@ impl State {
     }
 
     fn ingest_sheet_detail(&self) -> Option<String> {
-        if !matches!(self.overlay, Overlay::Ingest) {
+        if !matches!(self.overlay.top, Overlay::Ingest) {
             return None;
         }
         self.ingest_sheet_problem()?.detail
@@ -66,7 +66,7 @@ impl State {
     }
 
     fn caption_start_rule_detail(&self, position: usize) -> Option<String> {
-        let shows_the_rules = matches!(&self.overlay, Overlay::Settings(window)
+        let shows_the_rules = matches!(&self.overlay.top, Overlay::Settings(window)
             if window.tab == SettingsTab::Metadata);
         if !shows_the_rules {
             return None;
@@ -80,7 +80,7 @@ impl State {
     }
 
     fn connection_test_detail(&self) -> Option<String> {
-        let Overlay::Settings(window) = &self.overlay else {
+        let Overlay::Settings(window) = &self.overlay.top else {
             return None;
         };
         match &window.upload.draft.test {

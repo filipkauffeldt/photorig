@@ -757,7 +757,7 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
     app.click("card-check0");
     assert!(app.is_disabled("start-ingest"));
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 fn add_folder_as_card(app: &mut Harness, folder: PathBuf) {
@@ -980,11 +980,11 @@ fn closing_while_ingest_runs_asks_first_and_keeps_running_leaves_it_alone() {
     assert!(app.shows("quit") && app.shows("keep-running"));
     app.click("keep-running");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(!app.state().ingest.is_idle());
     close_response_while(&mut app);
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     gate.release_everything();
     wait_until_idle(&mut app);
     assert_eq!(close_response_while(&mut app), CloseResponse::Close);
@@ -1005,7 +1005,7 @@ fn the_question_goes_away_when_the_last_card_finishes() {
     gate.release_everything();
     wait_until_idle(&mut app);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -1022,7 +1022,7 @@ fn quitting_from_the_question_closes_the_dialog() {
 
     app.click("quit");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     gate.release_everything();
 }
 
@@ -1041,10 +1041,10 @@ fn keep_running_dismisses_every_dialog_the_quit_question_covered() {
     app.click("tab-metadata");
     app.click("template-edit");
     assert_eq!(close_response_while(&mut app), CloseResponse::Defer);
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
 
     app.click("keep-running");
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     gate.release_everything();
     wait_until_idle(&mut app);
 
@@ -1053,7 +1053,7 @@ fn keep_running_dismisses_every_dialog_the_quit_question_covered() {
     app.click("template-new");
     app.click("editor-close");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -1386,7 +1386,7 @@ fn a_card_that_cannot_be_ejected_says_so_in_a_terse_notice() {
     assert!(app.state().ingest.ejecting.is_empty());
     app.click("toast-details");
     assert!(shown_details(&app).is_some_and(|reason| !reason.is_empty()));
-    assert!(matches!(app.state().overlay, Overlay::Ingest));
+    assert!(matches!(app.state().overlay.top, Overlay::Ingest));
 }
 
 #[test]

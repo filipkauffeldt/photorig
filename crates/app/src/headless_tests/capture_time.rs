@@ -208,7 +208,7 @@ fn a_running_shift_shows_its_progress_in_the_footer_and_clears_it_when_done() {
     assert!(app.shows_text(SHIFT_LABEL));
     assert!(app.shows_text("0 / 3"));
     assert!(app.shows("batch-progress-cancel"));
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     release_the_shift_worker(&mut app);
     app.wait_until("the shift's toast", |state| {
         state
@@ -267,10 +267,10 @@ fn closing_while_a_shift_runs_asks_first() {
         .update(|state, _| answer = state.ask_before_closing());
 
     assert_eq!(answer, rune::CloseResponse::Defer);
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
     release_the_shift_worker(&mut app);
     wait_for_the_shift(&mut app);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]

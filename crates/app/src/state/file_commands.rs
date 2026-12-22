@@ -30,7 +30,7 @@ impl State {
             return false;
         }
         self.commit_open_field();
-        self.overlay = super::Overlay::ConfirmDelete;
+        self.overlay.top = super::Overlay::ConfirmDelete;
         true
     }
 
@@ -131,12 +131,12 @@ impl State {
         };
         self.commit_open_field();
         self.reload_code_tables();
-        self.overlay = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
+        self.overlay.top = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
         true
     }
 
     pub(crate) fn rename_template_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::Rename(window) => Some(&mut window.template),
             _ => None,
         }
@@ -237,7 +237,7 @@ impl State {
     }
 
     fn expanded_rename_base(&self, record: &ImageRecord, position: usize) -> Option<String> {
-        let Overlay::Rename(window) = &self.overlay else {
+        let Overlay::Rename(window) = &self.overlay.top else {
             return None;
         };
         let template = window.template.text.clone();

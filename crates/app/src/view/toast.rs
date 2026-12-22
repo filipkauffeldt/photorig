@@ -27,7 +27,7 @@ pub(super) fn toast(state: &State) -> Option<El> {
     let region = (notices.into_iter())
         .fold(ToastRegion::new(), ToastRegion::toast)
         .build(kit());
-    let placed = match &state.overlay {
+    let placed = match &state.overlay.top {
         Overlay::None | Overlay::FindReplace(_) if stands_beside_the_action_rows => {
             pressable_left_of(region, ACTION_ROWS)
         }

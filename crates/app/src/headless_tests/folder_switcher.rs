@@ -95,7 +95,7 @@ impl Harness {
     }
 
     fn switcher_is_open(&self) -> bool {
-        matches!(self.state().overlay, Overlay::FolderSwitcher)
+        matches!(self.state().overlay.top, Overlay::FolderSwitcher)
     }
 
     fn view_together(&mut self, folders: &[&TempDir]) {

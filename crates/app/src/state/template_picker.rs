@@ -35,7 +35,7 @@ impl State {
         let choices = self.templates_to_choose_from();
         self.metadata_tools
             .prepare_template_picker(choices, purpose);
-        self.overlay = Overlay::TemplatePicker;
+        self.overlay.top = Overlay::TemplatePicker;
     }
 
     pub(crate) fn browse_for_template_file(&mut self, transaction: &mut Tx) {

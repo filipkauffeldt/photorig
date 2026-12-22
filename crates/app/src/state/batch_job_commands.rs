@@ -12,11 +12,11 @@ impl State {
     }
 
     pub(crate) fn toggle_batch_jobs_popover(&mut self) {
-        match self.overlay {
+        match self.overlay.top {
             Overlay::BatchJobs => self.close_overlay(),
             Overlay::None if !self.batch_jobs.is_idle() => {
                 self.commit_open_field();
-                self.overlay = Overlay::BatchJobs;
+                self.overlay.top = Overlay::BatchJobs;
             }
             _ => {}
         }
@@ -29,9 +29,10 @@ impl State {
     }
 
     fn close_the_batch_jobs_popover(&mut self) {
-        self.beneath
+        self.overlay
+            .beneath
             .retain(|dialog| !matches!(dialog, Overlay::BatchJobs));
-        if matches!(self.overlay, Overlay::BatchJobs) {
+        if matches!(self.overlay.top, Overlay::BatchJobs) {
             self.close_overlay();
         }
     }

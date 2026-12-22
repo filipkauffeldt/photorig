@@ -15,7 +15,7 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
     if state.shown_problem_details().is_some() {
         return dispatch_to_problem_details(state, event, transaction);
     }
-    let handled = match &state.overlay {
+    let handled = match &state.overlay.top {
         Overlay::Settings(_) => dispatch_to_settings(state, event, transaction),
         Overlay::Shortcuts => dispatch_to_shortcut_list(state, event, transaction),
         Overlay::Ingest => dispatch_to_ingest_sheet(state, event, transaction),
@@ -52,7 +52,7 @@ pub(crate) fn dispatch_modifier_key(
     transaction: &mut Tx,
 ) -> bool {
     let switches =
-        matches!(state.overlay, Overlay::FolderSwitcher) && lets_go_of_a_chord_modifier(event);
+        matches!(state.overlay.top, Overlay::FolderSwitcher) && lets_go_of_a_chord_modifier(event);
     if switches {
         transaction.instant();
         state.switch_to_selected_folder(transaction);
@@ -190,7 +190,7 @@ fn dispatch_to_small_dialog(state: &mut State, event: &KeyEvent) -> bool {
 }
 
 fn dispatch_to_template_editor(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
-    let Overlay::TemplateEditor(editor) = &state.overlay else {
+    let Overlay::TemplateEditor(editor) = &state.overlay.top else {
         return false;
     };
     if event.key != Key::Escape || editor.open_mode_menu.is_some() {
@@ -330,7 +330,7 @@ fn dispatch_to_settings(state: &mut State, event: &KeyEvent, transaction: &mut T
         record_or_cancel(state, event, transaction);
         return true;
     }
-    if matches!(&state.overlay, Overlay::Settings(window) if window.has_an_open_menu()) {
+    if matches!(&state.overlay.top, Overlay::Settings(window) if window.has_an_open_menu()) {
         return false;
     }
     if transaction.text_focused() {
@@ -409,7 +409,7 @@ fn dispatch_to_upload_overlay(state: &mut State, event: &KeyEvent, transaction: 
         return false;
     }
     let destination_menu_open =
-        matches!(&state.overlay, Overlay::UploadDialog(dialog) if dialog.destination_open);
+        matches!(&state.overlay.top, Overlay::UploadDialog(dialog) if dialog.destination_open);
     if destination_menu_open {
         return false;
     }

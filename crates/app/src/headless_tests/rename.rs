@@ -52,7 +52,7 @@ fn escape_then_a_typed_character_in_the_same_frame_leaves_the_rename_text_untouc
     app.runtime.key(typed("x"));
     app.settle();
 
-    assert!(matches!(app.state().overlay, Overlay::Rename(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Rename(_)));
     assert_eq!(rename_template_text(&mut app), Some("aq".to_owned()));
 }
 
@@ -68,7 +68,7 @@ fn a_character_typed_in_the_same_frame_as_the_rename_applies_leaves_no_trace_of_
     app.runtime.key(typed("x"));
     app.wait_for_the_file_operation();
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(rename_template_text(&mut app), None);
     assert!(folder.path().join("aq.jpg").exists());
 

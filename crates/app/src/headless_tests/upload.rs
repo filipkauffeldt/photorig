@@ -156,7 +156,7 @@ fn the_upload_dialog_enqueues_the_raw_and_its_sidecar_for_the_selection() {
     app.type_text("{filenamebase}-final");
     app.click("upload-send");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(
         job_names(&mut app),
         [
@@ -665,7 +665,7 @@ fn export_copies_the_selection_with_a_rename_and_a_resized_jpeg() {
     app.type_text("{filenamebase}-copy");
     app.click("export-resize-toggle");
     app.runtime.update(|state, _| {
-        if let Overlay::Export(dialog) = &mut state.overlay {
+        if let Overlay::Export(dialog) = &mut state.overlay.top {
             dialog.resize.long_edge.set_value(Some(24.0));
         }
     });
@@ -953,12 +953,12 @@ fn the_photo_menu_sends_uploads_and_exports_through_the_same_actions() {
 
     open_photo_menu(&mut app);
     app.click("menu-upload");
-    assert!(matches!(app.state().overlay, Overlay::UploadDialog(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::UploadDialog(_)));
     app.press(Key::Escape);
 
     open_photo_menu(&mut app);
     app.click("menu-export");
-    assert!(matches!(app.state().overlay, Overlay::Export(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Export(_)));
 }
 
 fn open_photo_menu(app: &mut Harness) {
@@ -990,7 +990,7 @@ fn element_rect(app: &Harness, key: &str) -> [f32; 4] {
 }
 
 fn overlay_is_open(app: &Harness) -> bool {
-    !matches!(app.state().overlay, Overlay::None)
+    !matches!(app.state().overlay.top, Overlay::None)
 }
 
 #[test]
@@ -1210,7 +1210,7 @@ fn ctrl_u_opens_the_upload_dialog_when_there_is_no_preset_yet() {
 
     app.command_key('u');
 
-    assert!(matches!(app.state().overlay, Overlay::UploadDialog(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::UploadDialog(_)));
     assert!(app.shows("upload-add-destination"));
     assert!(app.state().uploads.jobs().is_empty());
 }
@@ -1654,7 +1654,7 @@ fn closing_asks_first_while_uploads_are_preparing_and_stops_asking_when_they_are
 
     assert_eq!(response, Some(rune::CloseResponse::Defer));
     app.settle();
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
     assert!(app.shows_text("Upload preparation is running"));
 
     app.runtime.update(|state, _| {
@@ -1670,7 +1670,7 @@ fn closing_asks_first_while_uploads_are_preparing_and_stops_asking_when_they_are
     });
     app.settle();
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     app.runtime
         .update(|state, _| response = Some(state.ask_before_closing()));
     assert_eq!(response, Some(rune::CloseResponse::Close));

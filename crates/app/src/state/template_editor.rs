@@ -60,7 +60,7 @@ impl State {
     }
 
     fn close_the_dialogs_above_the_template_editor(&mut self) {
-        while !matches!(self.overlay, Overlay::TemplateEditor(_) | Overlay::None) {
+        while !matches!(self.overlay.top, Overlay::TemplateEditor(_) | Overlay::None) {
             self.close_the_top_dialog();
         }
     }
@@ -68,9 +68,9 @@ impl State {
     fn open_the_template_editor_dialog(&mut self) {
         let editor = self.metadata_tools.take_unsaved_template_edit();
         let dialog = Overlay::TemplateEditor(editor);
-        match matches!(self.overlay, Overlay::Settings(_)) {
-            true => self.open_dialog_over(dialog),
-            false => self.overlay = dialog,
+        match matches!(self.overlay.top, Overlay::Settings(_)) {
+            true => self.overlay.open_over(dialog),
+            false => self.overlay.top = dialog,
         }
     }
 
@@ -193,7 +193,7 @@ impl State {
         if !dirty {
             return false;
         }
-        if !matches!(self.overlay, Overlay::TemplateEditor(_)) {
+        if !matches!(self.overlay.top, Overlay::TemplateEditor(_)) {
             self.show_template_editor();
         }
         if let Some(editor) = self.template_editor_mut() {

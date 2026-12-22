@@ -742,7 +742,7 @@ fn show_ingest_sheet(state: &mut State) {
 
 fn show_ingest_sheet_keeping_the_sample_figures(state: &mut State) {
     state.reset_ingest_form();
-    state.overlay = Overlay::Ingest;
+    state.overlay.top = Overlay::Ingest;
 }
 
 fn record_sample_surveys(state: &mut State, mounted: &Card, added: CardId) {
@@ -957,7 +957,7 @@ fn show_template_picker(state: &mut State) {
             TemplateSource::Recent,
         ),
     ]);
-    state.overlay = Overlay::TemplatePicker;
+    state.overlay.top = Overlay::TemplatePicker;
 }
 
 fn show_template_editor(state: &mut State) {
@@ -1474,7 +1474,7 @@ fn show_update_notice(state: &mut State, status: UpdateStatus) {
 fn show_update_question(state: &mut State) {
     mark_the_first_photos(state);
     state.updates.use_source(Arc::new(StillUpdates));
-    state.overlay = Overlay::UpdateQuestion;
+    state.overlay.top = Overlay::UpdateQuestion;
 }
 
 fn show_up_to_date(state: &mut State) {

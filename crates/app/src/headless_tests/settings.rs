@@ -26,7 +26,7 @@ fn settings_open_from_the_shortcut_and_the_sidebar_and_close_on_escape() {
     app.click("nav-settings");
     app.click("close-settings");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]

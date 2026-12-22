@@ -153,7 +153,7 @@ fn question_mark_and_f1_open_the_shortcut_list_and_it_swallows_keys() {
     app.press(Key::Function(1));
     app.press(Key::Function(1));
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 fn wheel_over(app: &mut Harness, key: &str, dy: f32, notch: bool) {

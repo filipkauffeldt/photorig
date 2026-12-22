@@ -346,7 +346,7 @@ fn only_one_operation_at_a_time_works_on_the_photos() {
     app.settle();
 
     assert!(app.runtime.take_trash_requests().is_empty());
-    assert!(matches!(app.state().overlay, Overlay::ShiftTime(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::ShiftTime(_)));
     assert!(!folder.path().join("a.xmp").exists());
     release_the_file_operation(&mut app);
     wait_for_the_jobs(&mut app);
@@ -398,7 +398,7 @@ fn quitting_asks_again_when_an_edit_held_by_the_rename_cannot_be_saved() {
     wait_for_the_jobs(&mut app);
 
     assert_eq!(app.runtime.take_shell_request(), None);
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
 }
 
 #[test]

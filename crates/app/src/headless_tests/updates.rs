@@ -176,7 +176,7 @@ fn open_about(app: &mut Harness) {
 }
 
 fn asks_about_updates(app: &Harness) -> bool {
-    matches!(app.state().overlay, Overlay::UpdateQuestion)
+    matches!(app.state().overlay.top, Overlay::UpdateQuestion)
 }
 
 fn wait_for_status(app: &mut Harness, awaited: &str, done: fn(&UpdateStatus) -> bool) {
@@ -312,7 +312,7 @@ fn a_failed_check_reads_as_one_line() {
 #[test]
 fn a_development_build_never_asks_and_shows_no_update_controls() {
     let mut app = synthetic(5);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 
     open_about(&mut app);
 
@@ -656,13 +656,13 @@ fn whats_new_opens_the_notes_in_a_sheet_that_escape_closes() {
     let (mut app, _source) = launch_with_a_startup_offer(CountingUpdates::offering("0.2.0"));
 
     app.click("notice-update-notes");
-    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
+    assert!(matches!(app.state().overlay.top, Overlay::ReleaseNotes));
     assert!(app.shows_text("What's new in PhotoRig 0.2.0"));
     assert!(app.shows_text(NOTES));
     assert!(!app.shows("update-notice"));
 
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(app.shows("update-notice"));
 }
 
@@ -672,10 +672,10 @@ fn whats_new_from_about_closes_back_to_about() {
     open_about(&mut app);
 
     app.click("about-update-notes");
-    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
+    assert!(matches!(app.state().overlay.top, Overlay::ReleaseNotes));
     app.click("close-release-notes");
 
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     assert_eq!(
         app.state().settings_window().unwrap().tab,
         SettingsTab::About
@@ -694,10 +694,10 @@ fn whats_new_over_rename_keeps_the_typed_rename_text() {
     app.type_text("kept");
 
     app.click("notice-update-notes");
-    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
+    assert!(matches!(app.state().overlay.top, Overlay::ReleaseNotes));
     app.press(Key::Escape);
 
-    assert!(matches!(app.state().overlay, Overlay::Rename(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Rename(_)));
     assert!(rename_text_of_the_open_dialog(&mut app).is_some_and(|text| text.ends_with("kept")));
 }
 
@@ -709,13 +709,16 @@ fn whats_new_over_the_editor_closes_back_to_the_editor_then_settings() {
     app.click("tab-metadata");
     app.click("template-edit");
     app.click("notice-update-notes");
-    assert!(matches!(app.state().overlay, Overlay::ReleaseNotes));
+    assert!(matches!(app.state().overlay.top, Overlay::ReleaseNotes));
 
     app.click("close-release-notes");
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
 
     app.click("editor-close");
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     assert_eq!(
         app.state().settings_window().unwrap().tab,
         SettingsTab::Metadata
@@ -741,7 +744,7 @@ fn closing_the_window_from_release_notes_uncovers_the_edited_template_once() {
     app.click("editor-close");
     app.click("unsaved-discard");
 
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
 }
 
 #[test]
@@ -754,16 +757,19 @@ fn whats_new_after_escaping_the_whole_stack_closes_to_no_dialog() {
     app.click("notice-update-notes");
 
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::TemplateEditor(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::TemplateEditor(_)
+    ));
     app.click("editor-close");
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 
     app.click("notice-update-notes");
     app.press(Key::Escape);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 fn rename_text_of_the_open_dialog(app: &mut Harness) -> Option<String> {

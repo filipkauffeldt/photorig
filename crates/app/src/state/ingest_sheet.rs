@@ -26,7 +26,7 @@ impl State {
         self.reset_ingest_form();
         self.ingest.problem = None;
         self.ingest.watch_volumes_once();
-        self.overlay = Overlay::Ingest;
+        self.overlay.top = Overlay::Ingest;
         self.survey_cards_on_the_sheet();
         self.measure_free_space_of_chosen_folders();
     }
@@ -206,7 +206,7 @@ impl State {
     }
 
     pub(super) fn survey_finished_card_if_on_the_open_sheet(&mut self, card: CardId) {
-        if !matches!(self.overlay, Overlay::Ingest) {
+        if !matches!(self.overlay.top, Overlay::Ingest) {
             return;
         }
         let finished = self.cards_free_to_survey();
