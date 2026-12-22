@@ -11,7 +11,7 @@ use crate::whole_file::is_whole;
 use crate::{Card, IngestError};
 
 // A poll waits at least this many times as long as the last one took.
-const PAUSES_PER_POLL_DURATION: u32 = 10;
+const PAUSES_PER_POLL_DURATION: u32 = 25;
 
 /// How often a watched folder is looked at, and how long its files have to stay as they are.
 #[derive(Debug, Clone, Copy)]
