@@ -31,7 +31,13 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .children(
             [
                 auto_advance_toggle(general.auto_advance),
-                view_control(&state.browsing, general.thumbnails_per_row),
+                view_control(
+                    &state.browsing,
+                    general.thumbnails_per_row,
+                    state
+                        .photos
+                        .shows_only_a_preview_of(state.browsing.cursor()),
+                ),
             ]
             .map(|control| greyed_out_without_photos(control, &state.photos)),
         )
@@ -56,7 +62,11 @@ fn auto_advance_toggle(auto_advance: bool) -> El {
         })
 }
 
-fn view_control(browsing: &Browsing, thumbnails_per_row: ThumbnailsPerRow) -> El {
+fn view_control(
+    browsing: &Browsing,
+    thumbnails_per_row: ThumbnailsPerRow,
+    shows_only_a_preview: bool,
+) -> El {
     let slider =
         (browsing.view_mode() == ViewMode::Grid).then(|| thumbnail_size_slider(thumbnails_per_row));
     row()
@@ -66,7 +76,7 @@ fn view_control(browsing: &Browsing, thumbnails_per_row: ThumbnailsPerRow) -> El
         .center_y()
         .justify_end()
         .children(slider)
-        .children(zoom_level(browsing.zoomed_level()))
+        .children(zoom_level(browsing.zoomed_level(), shows_only_a_preview))
 }
 
 fn thumbnail_size_slider(thumbnails_per_row: ThumbnailsPerRow) -> El {
@@ -86,10 +96,14 @@ fn thumbnail_size_slider(thumbnails_per_row: ThumbnailsPerRow) -> El {
     el().child(slider)
 }
 
-fn zoom_level(zoomed_level: Option<f32>) -> Option<El> {
+fn zoom_level(zoomed_level: Option<f32>, shows_only_a_preview: bool) -> Option<El> {
     let level = zoomed_level?;
     let percent = format!("{:.0} %", level * 100.0);
-    let shown = text(percent).font(type_::MONO).color(colors().dim);
+    let label = match shows_only_a_preview {
+        true => format!("Preview {percent}"),
+        false => percent,
+    };
+    let shown = text(label).font(type_::MONO).color(colors().dim);
     Some(row().key("zoom-level").w_full().justify_end().child(shown))
 }
 

@@ -218,6 +218,15 @@ impl Photos {
         self.shooting_info.get(&photo)?.size
     }
 
+    pub(crate) fn shows_only_a_preview_of(&self, index: usize) -> bool {
+        let Some(record) = self.records.get(index) else {
+            return false;
+        };
+        self.shooting_info
+            .get(&record.id)
+            .is_some_and(|info| info.only_a_preview)
+    }
+
     pub(crate) fn focus_points_of(&self, index: usize) -> Option<&FocusPoints> {
         let photo = self.records.get(index)?.id;
         let focus = &self.shooting_info.get(&photo)?.focus;
