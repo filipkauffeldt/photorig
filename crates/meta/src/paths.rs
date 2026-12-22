@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use photorig_core::is_video_path;
@@ -71,6 +73,23 @@ fn file_in_either_case(sidecar: PathBuf) -> Option<PathBuf> {
     }
 }
 
+// None for a folder that cannot be listed.
+type StillPictureStems = Option<HashSet<String>>;
+
+thread_local! {
+    static LISTED_BY_THIS_SCAN: RefCell<Option<HashMap<PathBuf, StillPictureStems>>> =
+        const { RefCell::new(None) };
+}
+
+/// For reading through many files: the sidecar questions `scan` asks on this thread list each
+/// folder once, not once per video, and so do not see pictures that arrive while it runs.
+pub fn listing_each_folder_once<T>(scan: impl FnOnce() -> T) -> T {
+    let outer = LISTED_BY_THIS_SCAN.replace(Some(HashMap::new()));
+    let result = scan();
+    LISTED_BY_THIS_SCAN.set(outer);
+    result
+}
+
 // A folder that cannot be listed counts as holding one: `name.mov.xmp` overwrites nobody's file.
 fn has_still_picture_beside(video: &Path) -> bool {
     let Some(stem) = video.file_stem() else {
@@ -80,17 +99,32 @@ fn has_still_picture_beside(video: &Path) -> bool {
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return true;
-    };
     let stem = stem.to_string_lossy().to_lowercase();
-    entries.flatten().any(|entry| {
-        let name = PathBuf::from(entry.file_name());
-        is_still_picture_path(&name)
-            && name
-                .file_stem()
-                .is_some_and(|other| other.to_string_lossy().to_lowercase() == stem)
+    let is_among =
+        |stems: &StillPictureStems| stems.as_ref().is_none_or(|stems| stems.contains(&stem));
+    LISTED_BY_THIS_SCAN.with_borrow_mut(|listed| match listed {
+        Some(listed) => is_among(
+            listed
+                .entry(folder.to_owned())
+                .or_insert_with(|| still_picture_stems(folder)),
+        ),
+        None => is_among(&still_picture_stems(folder)),
     })
+}
+
+fn still_picture_stems(folder: &Path) -> StillPictureStems {
+    let entries = std::fs::read_dir(folder).ok()?;
+    let stems = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = PathBuf::from(entry.file_name());
+            is_still_picture_path(&name)
+                .then(|| name.file_stem())
+                .flatten()
+                .map(|stem| stem.to_string_lossy().to_lowercase())
+        })
+        .collect();
+    Some(stems)
 }
 
 fn is_still_picture_path(path: &Path) -> bool {
@@ -199,6 +233,26 @@ mod tests {
                 "{beside:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_scan_lists_a_folder_once() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.xmp"), "").unwrap();
+        std::fs::write(folder.path().join("b.xmp"), "").unwrap();
+        let second = folder.path().join("b.MOV");
+
+        listing_each_folder_once(|| {
+            existing_sidecar_of(&folder.path().join("a.MOV"));
+            std::fs::write(folder.path().join("b.NEF"), "").unwrap();
+
+            assert_eq!(
+                existing_sidecar_of(&second),
+                Some(folder.path().join("b.xmp"))
+            );
+        });
+
+        assert_eq!(existing_sidecar_of(&second), None);
     }
 
     #[test]

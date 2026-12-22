@@ -8,6 +8,10 @@ const FILES_PER_REPORT: usize = 512;
 
 pub(super) fn scan(shared: &Shared) {
     shared.facts_gate.wait_while_held();
+    photorig_meta::listing_each_folder_once(|| read_and_report(shared));
+}
+
+fn read_and_report(shared: &Shared) {
     let mut unreported = Vec::new();
     let items_when_opened = shared
         .items
