@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::IngestError;
 use crate::listing::{FileKind, Shot, folder_to_walk, list_shots_in_filename_order};
+use crate::rating::passes_rated_only;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FileTypes {
@@ -45,6 +46,7 @@ impl ShotKind {
 pub struct IngestFilters {
     pub file_types: FileTypes,
     pub lock: LockFilter,
+    pub rated_only: bool,
     pub skip_ingested: bool,
     pub copy_missing: bool,
 }
@@ -54,6 +56,7 @@ impl Default for IngestFilters {
         Self {
             file_types: FileTypes::All,
             lock: LockFilter::All,
+            rated_only: false,
             skip_ingested: true,
             copy_missing: true,
         }
@@ -62,10 +65,18 @@ impl Default for IngestFilters {
 
 impl IngestFilters {
     pub(crate) fn keeps_shot(&self, shot: &Shot) -> bool {
-        self.keeps(ShotKind::of(shot), shot_is_locked(shot))
+        self.keeps(ShotKind::of(shot), shot_is_locked(shot), || {
+            passes_rated_only(shot)
+        })
     }
 
-    pub(crate) fn keeps(&self, kind: ShotKind, locked: bool) -> bool {
+    // Telling the rating reads the card, so it is asked only while the filter needs it.
+    pub(crate) fn keeps(
+        &self,
+        kind: ShotKind,
+        locked: bool,
+        passes_rated_only: impl FnOnce() -> bool,
+    ) -> bool {
         let type_keeps = match self.file_types {
             FileTypes::All => true,
             FileTypes::Raw => kind == ShotKind::Raw,
@@ -76,7 +87,7 @@ impl IngestFilters {
             LockFilter::LockedOnly => locked,
             LockFilter::UnlockedOnly => !locked,
         };
-        type_keeps && lock_keeps
+        type_keeps && lock_keeps && (!self.rated_only || passes_rated_only())
     }
 
     pub(crate) fn keep_shots(&self, shots: Vec<Shot>) -> Vec<Shot> {
