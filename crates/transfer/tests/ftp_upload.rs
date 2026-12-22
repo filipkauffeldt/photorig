@@ -18,6 +18,7 @@ struct ServerBehavior {
     drop_after_bytes: Option<u64>,
     drop_at_first_mkd: bool,
     hang_up_on_logins: usize,
+    turn_away_connections: usize,
     drop_every_upload_after: Option<u64>,
     discard_dropped_uploads: bool,
     read_delay: Duration,
@@ -54,6 +55,7 @@ struct SharedState {
     concurrent_gate_consumed: AtomicBool,
     renames: AtomicUsize,
     logins: AtomicUsize,
+    connections: AtomicUsize,
 }
 
 enum DataOutcome {
@@ -98,6 +100,12 @@ impl ScriptedFtpServer {
             .expect("setting the control read timeout");
         if self.behavior.silent_at == Some(SilentAt::Greeting) {
             stay_silent(&control);
+            return;
+        }
+        if self.shared.connections.fetch_add(1, Ordering::SeqCst)
+            < self.behavior.turn_away_connections
+        {
+            let _ = control.write_all(b"421 too many users, try again later\r\n");
             return;
         }
         let _ = control.write_all(b"220 scripted FTP server\r\n");
@@ -746,29 +754,43 @@ fn a_connection_lost_while_creating_the_remote_directory_is_retried() {
 
 #[test]
 fn a_server_that_cannot_be_reached_is_waited_for_however_long_it_takes() {
-    let temp = tempfile::tempdir().unwrap();
-    let behavior = ServerBehavior {
+    let hanging_up = ServerBehavior {
         hang_up_on_logins: 6,
         ..ServerBehavior::default()
     };
-    let (address, _shared) = ScriptedFtpServer::spawn(temp.path(), behavior);
-    let source = source_of_length(temp.path(), 5);
-
-    let (events, event_receiver) = std::sync::mpsc::channel();
-    let options = QueueOptions {
-        first_retry_delay: Duration::from_millis(5),
-        ..quick_options()
+    let full = ServerBehavior {
+        turn_away_connections: 6,
+        ..ServerBehavior::default()
     };
-    let queue = UploadQueue::start_with(events, options);
-    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
-    let collected = collect_events_until_settled(&event_receiver, 1);
-    queue.shutdown();
+    let cases = [
+        (hanging_up, "the connection to 127.0.0.1 dropped"),
+        (full, "421 too many users, try again later"),
+    ];
+    for (behavior, expected_reason) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let (address, _shared) = ScriptedFtpServer::spawn(temp.path(), behavior);
+        let source = source_of_length(temp.path(), 5);
+        let (events, event_receiver) = std::sync::mpsc::channel();
+        let options = QueueOptions {
+            first_retry_delay: Duration::from_millis(5),
+            ..quick_options()
+        };
+        let queue = UploadQueue::start_with(events, options);
 
-    assert_succeeded(&collected, job);
-    let waits = count_events_matching(&collected, |event| {
-        matches!(event, UploadEvent::Waiting { .. })
-    });
-    assert_eq!(waits, 6);
+        let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+
+        let collected = collect_events_until_settled(&event_receiver, 1);
+        queue.shutdown();
+        assert_succeeded(&collected, job);
+        let reasons: Vec<&str> = collected
+            .iter()
+            .filter_map(|event| match event {
+                UploadEvent::Waiting { reason, .. } => Some(reason.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reasons, [expected_reason; 6]);
+    }
 }
 
 #[test]

@@ -20,6 +20,8 @@ pub enum TransferError {
     PortSpeaksSsh { port: u16 },
     #[error("the server rejected the request: {message}")]
     ServerRejected { message: String },
+    #[error("{message}")]
+    ServerNotAvailable { message: String },
     #[error("no password saved for this destination")]
     KeychainPasswordMissing { account: String },
     #[error("the OS keychain is unavailable: {message}")]
@@ -138,6 +140,7 @@ impl TransferError {
             Self::HostUnreachable { .. }
                 | Self::ConnectionDropped { .. }
                 | Self::ServerSilent { .. }
+                | Self::ServerNotAvailable { .. }
         )
     }
 }
