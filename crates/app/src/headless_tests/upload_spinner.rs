@@ -42,7 +42,7 @@ fn marked_grid() -> Harness {
 }
 
 fn is_drawing_continuously(app: &mut Harness) -> bool {
-    app.runtime.frame(1.0 / 60.0)
+    app.runtime.frame(1.0 / 60.0) || app.runtime.wake_deadline().is_some()
 }
 
 #[test]
