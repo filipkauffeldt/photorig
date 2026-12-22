@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use photorig_core::ImageRecord;
-use photorig_meta::expand_variables;
+use photorig_meta::expand_hot_codes_then_variables;
 use rune::{TextEdit, TrashError, Tx};
 
 use super::background_file_operations::FileOperationReport;
@@ -130,6 +130,7 @@ impl State {
             return false;
         };
         self.commit_open_field();
+        self.reload_code_tables();
         self.overlay = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
         true
     }
@@ -243,7 +244,8 @@ impl State {
         let fields = self.metadata.fields(record.id).cloned().unwrap_or_default();
         let mut context = expansion_context(record, &fields);
         context.sequence = Some(position as u64 + 1);
-        let base = expand_variables(&template, &context).text;
+        let codes = self.metadata_tools.codes().set();
+        let base = expand_hot_codes_then_variables(&template, &context, codes);
         (!base.trim().is_empty()).then_some(base)
     }
 

@@ -1470,10 +1470,11 @@ fn rated_only_copies_the_shots_the_survey_counted_and_never_one_it_cannot_tell()
             run_root.path().join("ledger.sqlite"),
         )
     };
-    let first_landing = survey
-        .first_file(&filters)
-        .unwrap()
-        .destination_in(&plan.layout, &plan.destination);
+    let first_landing =
+        survey
+            .first_file(&filters)
+            .unwrap()
+            .destination_in(&plan.layout, None, &plan.destination);
 
     let run = ingest(plan, vec![open(&card)]);
 

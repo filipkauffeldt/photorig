@@ -405,10 +405,9 @@ impl State {
         let row = self.template_editor()?.draft.row(field);
         let values = row.values(field);
         let codes = self.metadata_tools.codes();
-        let delimiter = codes.set().delimiter();
         let has_tokens = values
             .iter()
-            .any(|value| !token_ranges(value, delimiter).is_empty());
+            .any(|value| !token_ranges(value, codes.set()).is_empty());
         (row.included && has_tokens).then(|| {
             values
                 .iter()

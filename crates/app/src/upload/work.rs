@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
 use photorig_meta::{
-    CodeReplacementSet, Crop, PhotoMetadata, expand_variables, read_photo_metadata,
+    CodeReplacementSet, Crop, PhotoMetadata, expand_hot_codes_then_variables, read_photo_metadata,
 };
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
@@ -20,8 +20,8 @@ use crate::facts::is_jpeg;
 use crate::metadata::{SaveCheck, expansion_context};
 use crate::send::{
     PlannedFile, PreparedFile, SendOptions, SendRequest, convert_to_srgb, copy_folder_for,
-    discard_prepared_file, embed_in_upright_jpeg, plan_files, prepare_file, read_source_facts,
-    save_copy,
+    discard_prepared_file, embed_in_upright_jpeg, name_with_extension, plan_files, prepare_file,
+    read_source_facts, save_copy,
 };
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
@@ -195,6 +195,7 @@ pub(crate) struct ExportEntry {
     pub(crate) record: ImageRecord,
     pub(crate) orientation: Orientation,
     pub(crate) rename: Option<String>,
+    pub(crate) codes: Arc<CodeReplacementSet>,
     pub(crate) resize: Option<u32>,
     pub(crate) convert_to_srgb: bool,
 }
@@ -490,17 +491,19 @@ fn exported_name(entry: &ExportEntry) -> Result<String, String> {
     let base = match template {
         Some(template) => {
             let fields = fields_of(&entry.source)?;
-            let expanded =
-                expand_variables(template, &expansion_context(&entry.record, &fields)).text;
+            let context = expansion_context(&entry.record, &fields);
+            let expanded = expand_hot_codes_then_variables(template, &context, &entry.codes);
             usable_file_name(&with_only_file_name_characters(&expanded))
                 .unwrap_or_else(|| file_name_of(&entry.source))
         }
         None => file_name_of(&entry.source),
     };
-    Ok(match long_edge_to_resize_to(entry) {
-        Some(_) => as_jpeg_name(&base),
-        None => with_extension(&base, &source_extension(&entry.source)),
-    })
+    let extension = source_extension(&entry.source);
+    let output_extension = match long_edge_to_resize_to(entry) {
+        Some(_) => "jpg",
+        None => &extension,
+    };
+    Ok(name_with_extension(&base, &extension, output_extension))
 }
 
 const CHARACTERS_NO_FILE_NAME_MAY_HOLD: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
@@ -541,20 +544,6 @@ fn metadata_of(source: &Path) -> Result<PhotoMetadata, String> {
 
 fn fields_of(source: &Path) -> Result<MetadataFields, String> {
     metadata_of(source).map(|metadata| metadata.fields)
-}
-
-pub(crate) fn with_extension(name: &str, extension: &str) -> String {
-    if extension.is_empty() || Path::new(name).extension().is_some() {
-        return name.to_owned();
-    }
-    format!("{name}.{extension}")
-}
-
-fn as_jpeg_name(name: &str) -> String {
-    Path::new(name)
-        .with_extension("jpg")
-        .to_string_lossy()
-        .into_owned()
 }
 
 pub(crate) fn file_name_of(path: &Path) -> String {
@@ -957,15 +946,28 @@ mod tests {
     }
 
     #[test]
-    fn a_rename_without_an_extension_gains_the_sources_extension() {
-        assert_eq!(with_extension("a-final", "NEF"), "a-final.NEF");
-        assert_eq!(with_extension("a.NEF", "jpg"), "a.NEF");
-    }
+    fn a_dot_in_an_exported_name_is_not_mistaken_for_an_extension() {
+        let folder = tempfile::tempdir().unwrap();
+        let jpeg = jpeg_source(folder.path(), "a.jpg");
+        let name = |source: &Path, rename: Option<&str>, resize| {
+            exported_name(&ExportEntry {
+                source: source.to_owned(),
+                record: crate::state::tests::record_named("a"),
+                orientation: Orientation::Normal,
+                rename: rename.map(str::to_owned),
+                codes: Arc::new(CodeReplacementSet::empty(None)),
+                resize,
+                convert_to_srgb: false,
+            })
+            .unwrap()
+        };
 
-    #[test]
-    fn a_resized_export_always_ends_in_jpg() {
-        assert_eq!(as_jpeg_name("a.NEF"), "a.jpg");
-        assert_eq!(as_jpeg_name("a-final"), "a-final.jpg");
+        for resize in [None, Some(24)] {
+            assert_eq!(name(&jpeg, Some("J. Doe"), resize), "J. Doe.jpg");
+            assert_eq!(name(&jpeg, Some("J. Smith"), resize), "J. Smith.jpg");
+            assert_eq!(name(&jpeg, Some("final.jpg"), resize), "final.jpg");
+        }
+        assert_eq!(name(Path::new("DSC_1.NEF"), None, Some(24)), "DSC_1.jpg");
     }
 
     #[test]
@@ -986,6 +988,7 @@ mod tests {
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
                     rename: Some("{filenamebase}-copy".into()),
+                    codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: None,
                     convert_to_srgb: false,
                 },
@@ -994,6 +997,7 @@ mod tests {
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
                     rename: None,
+                    codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: Some(24),
                     convert_to_srgb: false,
                 },
@@ -1093,6 +1097,7 @@ mod tests {
             record: crate::state::tests::record_named("a"),
             orientation: Orientation::Normal,
             rename: None,
+            codes: Arc::new(CodeReplacementSet::empty(None)),
             resize: None,
             convert_to_srgb: false,
         }
@@ -1288,6 +1293,22 @@ mod tests {
         ExportEntry {
             rename: Some(rename.to_owned()),
             ..copy_entry(source)
+        }
+    }
+
+    #[test]
+    fn a_hot_codes_value_in_an_export_name_stays_inside_the_export_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "a.jpg");
+        for (value, expected) in [("AC/DC", "AC_DC.jpg"), ("\\up", "_up.jpg"), ("..", "a.jpg")] {
+            let declared = format!("//##\tband\n//??\t{value}");
+            let table = photorig_meta::parse_code_replacement_file(&declared);
+            let entry = ExportEntry {
+                codes: Arc::new(CodeReplacementSet::merged(&[table], None, None)),
+                ..entry_renamed(&source, "[band]")
+            };
+
+            assert_eq!(exported_name(&entry).unwrap(), expected, "{value}");
         }
     }
 

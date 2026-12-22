@@ -3,6 +3,7 @@ use std::ops::Range;
 use crate::codes::{
     CodeReplacementSet, ReplacedRange, expand_code_replacements, map_caret_through,
 };
+use crate::hot_codes::{HotCodeExpansion, bracketed, expand_hot_codes};
 use crate::variables::{ExpansionContext, expand_variables};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -11,6 +12,7 @@ pub struct ExpansionOutcome {
     pub unknown_codes: Vec<String>,
     pub unknown_variables: Vec<String>,
     pub unresolved: Vec<String>,
+    pub hot_code_edits: Vec<ReplacedRange>,
     pub code_edits: Vec<ReplacedRange>,
     pub variable_edits: Vec<ReplacedRange>,
 }
@@ -20,13 +22,20 @@ pub fn expand_codes_then_variables(
     context: &ExpansionContext,
     codes: Option<&CodeReplacementSet>,
 ) -> ExpansionOutcome {
+    let hot = match codes {
+        Some(set) => expand_hot_codes(text, set, context),
+        None => HotCodeExpansion {
+            text: text.to_owned(),
+            edits: Vec::new(),
+        },
+    };
     let code_expansion = match codes {
         Some(set) => {
             let resolve_token = |token: &str| expand_variables(token, context).text;
-            expand_code_replacements(text, set, Some(&resolve_token))
+            expand_code_replacements(&hot.text, set, Some(&resolve_token))
         }
         None => crate::codes::CodeExpansion {
-            text: text.to_owned(),
+            text: hot.text,
             unknown_codes: Vec::new(),
             edits: Vec::new(),
         },
@@ -49,16 +58,36 @@ pub fn expand_codes_then_variables(
         unknown_codes: code_expansion.unknown_codes,
         unknown_variables: variable_expansion.unknown_variables,
         unresolved,
+        hot_code_edits: hot.edits,
         code_edits: code_expansion.edits,
         variable_edits: variable_expansion.edits,
     }
 }
 
-pub fn token_ranges(text: &str, code_delimiter: char) -> Vec<Range<usize>> {
+/// For text that names a file, where `=codes=` have never been expanded.
+pub fn expand_hot_codes_then_variables(
+    text: &str,
+    context: &ExpansionContext,
+    codes: &CodeReplacementSet,
+) -> String {
+    let hot = expand_hot_codes(text, codes, context);
+    expand_variables(&hot.text, context).text
+}
+
+pub fn token_ranges(text: &str, codes: &CodeReplacementSet) -> Vec<Range<usize>> {
+    let code_delimiter = codes.delimiter();
+    let hot_codes: Vec<Range<usize>> = bracketed(text)
+        .filter(|(_, name)| codes.declares_hot_code(name))
+        .map(|(range, _)| range)
+        .collect();
     let mut ranges = Vec::new();
     let mut position = 0;
     while let Some(character) = text[position..].chars().next() {
         let token_end = match character {
+            '[' => hot_codes
+                .iter()
+                .find(|range| range.start == position)
+                .map(|range| range.end),
             '{' => variable_end(text, position),
             _ if character == code_delimiter => code_end(text, position, code_delimiter),
             _ => None,
@@ -85,7 +114,12 @@ fn code_end(text: &str, open: usize, delimiter: char) -> Option<usize> {
 }
 
 pub fn map_caret_through_expansion(position: usize, outcome: &ExpansionOutcome) -> usize {
-    map_caret_through(position, &[&outcome.code_edits, &outcome.variable_edits])
+    let passes = [
+        &outcome.hot_code_edits[..],
+        &outcome.code_edits,
+        &outcome.variable_edits,
+    ];
+    map_caret_through(position, &passes)
 }
 
 #[cfg(test)]
@@ -127,15 +161,17 @@ mod tests {
     }
 
     #[test]
-    fn marks_variables_and_codes_where_they_stand() {
-        let text = "{date:%Y%m%d} Ö =fce= in {city}, a = b and 2=2 {} {open =no pe=";
+    fn marks_variables_codes_and_declared_names_where_they_stand() {
+        let text = "{date:%Y%m%d} Ö =fce= in {city}, a = b and 2=2 {} [Full] [sic] {open =no pe=";
+        let declaring = parse_code_replacement_file("//##\tfull");
+        let set = CodeReplacementSet::merged(&[declaring], None, None);
 
-        let marked: Vec<&str> = token_ranges(text, '=')
+        let marked: Vec<&str> = token_ranges(text, &set)
             .into_iter()
             .map(|range| &text[range])
             .collect();
 
-        assert_eq!(marked, ["{date:%Y%m%d}", "=fce=", "{city}"]);
+        assert_eq!(marked, ["{date:%Y%m%d}", "=fce=", "{city}", "[Full]"]);
     }
 
     #[test]

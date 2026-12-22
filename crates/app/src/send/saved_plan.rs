@@ -185,6 +185,7 @@ fn restore_template(saved: SavedTemplate, codes: &Arc<CodeReplacementSet>) -> Te
             photo_folder: expansion.photo_folder,
             file_name: expansion.file_name,
             file_name_base: expansion.file_name_base,
+            path_on_card: None,
             capture_time: expansion.capture_time,
             file_modified_time: expansion.file_modified_time,
             now: expansion.now,

@@ -18,7 +18,7 @@ use crate::destination::{
 };
 use crate::ledger::{FileKey, Ledger, WrittenFile};
 use crate::listing::{FileKind, Shot, SourceFile};
-use crate::naming::{Layout, NameValues};
+use crate::naming::{Layout, NameCodes, NameValues, NamedFile};
 use crate::presence::{BACKUP, DESTINATION, FileWork, ShotCheck};
 use crate::read_back::Verification;
 use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
@@ -26,6 +26,7 @@ use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
 pub(crate) struct CopySettings {
     pub(crate) roots: Vec<PathBuf>,
     pub(crate) layout: Layout,
+    pub(crate) name_codes: Option<Box<NameCodes<'static>>>,
     pub(crate) verification: Verification,
     pub(crate) metadata: Option<MetadataWriter>,
     pub(crate) preview_long_edge: u32,
@@ -100,6 +101,7 @@ pub(crate) fn destination_name(
         Some(existing) => name_of_copy(existing),
         None => name_for_file(
             &context.settings.layout,
+            context.settings.name_codes.as_deref(),
             card.label(),
             &pending.shot.primary,
             pending.sequence_number,
@@ -124,21 +126,28 @@ fn name_of_copy(relative_path: &Path) -> DestinationName {
 
 pub(crate) fn name_for_file(
     layout: &Layout,
+    codes: Option<&NameCodes>,
     card_label: &str,
     primary: &SourceFile,
     sequence_number: u32,
     facts: &CaptureFacts,
 ) -> DestinationName {
     let original_stem = primary.stem();
-    let values = NameValues {
+    let info = facts.info.as_ref();
+    let file = NamedFile {
+        path_on_card: &primary.path,
         captured: capture_time_or_modification_time(facts, primary),
-        camera: facts
-            .info
-            .as_ref()
-            .and_then(|info| info.camera.model.as_deref()),
+        camera: info.map(|info| &info.camera),
+        shooting: info.map(|info| &info.shooting),
+        sequence_number,
+    };
+    let values = NameValues {
+        captured: file.captured,
+        camera: info.and_then(|info| info.camera.model.as_deref()),
         card: card_label,
         sequence_number,
         original_stem: &original_stem,
+        hot_code: &|name| codes.and_then(|codes| codes(name, &file)),
     };
     let folder = layout.relative_folder(&values);
     let wanted_stem = match primary.kind.takes_template_name() {

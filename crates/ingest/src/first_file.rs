@@ -5,7 +5,7 @@ use crate::claim::candidate_stems;
 use crate::copy::name_for_file;
 use crate::destination::{file_path, names_in_directory, stem_is_taken_among};
 use crate::listing::{Shot, SourceFile};
-use crate::naming::Layout;
+use crate::naming::{Layout, NameCodes};
 
 #[derive(Debug, Clone)]
 pub struct FirstFile {
@@ -25,9 +25,15 @@ impl FirstFile {
         }
     }
 
-    pub fn destination_in(&self, layout: &Layout, destination: &Path) -> PathBuf {
+    pub fn destination_in(
+        &self,
+        layout: &Layout,
+        codes: Option<&NameCodes>,
+        destination: &Path,
+    ) -> PathBuf {
         let name = name_for_file(
             layout,
+            codes,
             &self.card_label,
             &self.file,
             self.sequence_number,

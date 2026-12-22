@@ -12,6 +12,7 @@ PhotoRig is built around the same folder-based ingest, culling, captioning, and 
 - **Tags, ratings, and color labels:** Uses `photomechanic:Tagged`, `xmp:Rating`, and `xmp:Label`, so selects made in one application appear in the other.
 - **IPTC templates (`.xmp`):** Compatible with Photo Mechanic `.xmp` metadata templates, which can be loaded and applied directly during ingest or in the library. See [Templates and code replacements](/docs/templates-and-codes).
 - **Code replacements (`.txt` / `.tsv`):** Uses the same tab-delimited file format, `//` comments, `=` delimiter, and `#2` / `#3` alternate column selectors.
+- **Hot Codes:** Code files with `//==`, `//##`, `//??` and `//$$` lines work as they are, as long as PhotoRig has the [variables](/docs/variables) they use. See [Hot Codes](/docs/templates-and-codes#hot-codes).
 - **Variables:** Supports Photo Mechanic-style `{variable}` tokens in metadata templates and renaming patterns.
 - **Multi-card ingest:** Copies multiple cards in parallel to primary and backup drives with checksum verification, incremental ingest, and culling while files are still copying. See [Ingest](/docs/ingest).
 - **Transmit:** Sends originals or converted JPEGs over FTP, FTPS, and SFTP with optional crop, resize, sRGB conversion, watermark, renaming, XMP sidecars, and auto-send on tag. See [Transmit](/docs/transmit).

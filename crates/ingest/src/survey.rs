@@ -367,7 +367,7 @@ mod tests {
         let landing = survey
             .first_file(&IngestFilters::default())
             .unwrap()
-            .destination_in(&Layout::default(), Path::new("/photos/match"));
+            .destination_in(&Layout::default(), None, Path::new("/photos/match"));
 
         assert_eq!(landing, Path::new("/photos/match/DSC_0001.NEF"));
     }
@@ -380,7 +380,7 @@ mod tests {
         let landing = survey
             .first_file(&of_types(FileTypes::Jpeg))
             .unwrap()
-            .destination_in(&Layout::default(), Path::new("/photos"));
+            .destination_in(&Layout::default(), None, Path::new("/photos"));
 
         assert_eq!(landing, Path::new("/photos/DSC_0002.JPG"));
     }
@@ -394,7 +394,7 @@ mod tests {
         let landing = survey
             .first_file(&IngestFilters::default())
             .unwrap()
-            .destination_in(&layout, Path::new("/photos"));
+            .destination_in(&layout, None, Path::new("/photos"));
 
         assert_eq!(
             landing,
@@ -406,7 +406,7 @@ mod tests {
         survey
             .first_file(&IngestFilters::default())
             .unwrap()
-            .destination_in(layout, destination)
+            .destination_in(layout, None, destination)
     }
 
     fn numbered_layout() -> Layout {

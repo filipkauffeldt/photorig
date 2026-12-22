@@ -10,9 +10,13 @@ Variables insert file, date, camera, exposure, and IPTC values wrapped in curly 
 
 Metadata templates, captions, batch rename, export, and upload rename support all variables listed on this page. Names are case-insensitive, and most have short Photo Mechanic aliases such as `{fbas}` for `{filenamebase}`.
 
-Ingest **Subfolder** and **Rename** use a smaller set of five variables (`{date}`, `{camera}`, `{card}`, `{seq}`, and `{filename}`), with `strftime` date formats only. See [Ingest](/docs/ingest#subfolder-and-filename-variables).
+Ingest **Subfolder** and **Rename** use a smaller set of five variables (`{date}`, `{camera}`, `{card}`, `{seq}`, and `{filename}`), with `strftime` date formats only. They also take [slices](#part-of-a-value). See [Ingest](/docs/ingest#subfolder-and-filename-variables).
 
 When expanding a field or template, PhotoRig expands code replacements before variables, so a code replacement can output variables on the same pass. Unknown variables stay unchanged and appear below the field.
+
+## Part of a value
+
+`{variable:start,length}` keeps `length` characters of a value, counting from position `0`: `{fbas:0,3}` is `DSC` for `DSC_0001`. A slice that runs past the end gives what there is. `{date:FORMAT}` and `{seq:WIDTH}` keep their own meaning; to slice a date, use `{shot:0,4}`.
 
 ## File and folder
 

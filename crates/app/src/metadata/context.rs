@@ -13,6 +13,7 @@ pub(crate) fn expansion_context(record: &ImageRecord, fields: &MetadataFields) -
         photo_folder: path.parent().and_then(|folder| text(folder.file_name())),
         file_name: text(path.file_name()),
         file_name_base: text(path.file_stem()),
+        path_on_card: None,
         capture_time: record.capture_time.map(iso_8601),
         file_modified_time: modification_time(path).map(iso_8601),
         now: Some(Local::now().naive_local()),

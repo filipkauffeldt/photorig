@@ -929,6 +929,20 @@ mod tests {
     }
 
     #[test]
+    fn a_dot_in_a_new_name_stays_part_of_every_files_name() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.NEF"), b"raw").unwrap();
+        let record = photo_with_companions(folder.path(), "a");
+
+        rename_photo(&record, "J. Doe").unwrap();
+
+        assert_eq!(
+            sorted_names(folder.path()),
+            ["J. Doe.NEF", "J. Doe.WAV", "J. Doe.jpg", "J. Doe.xmp"]
+        );
+    }
+
+    #[test]
     fn a_rename_carries_an_uppercase_sidecar_and_keeps_its_case() {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("ND5_0836.NEF"), b"raw").unwrap();

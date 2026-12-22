@@ -1,6 +1,7 @@
 use std::path::{Component, Path};
 
 use super::IngestOrder;
+use super::name_codes::hot_code_in_a_name;
 use crate::state::State;
 
 pub(crate) fn first_file_landing_line(state: &State) -> Option<String> {
@@ -12,7 +13,12 @@ pub(crate) fn first_file_landing_line(state: &State) -> Option<String> {
         .iter()
         .filter(|known| known.checked)
         .find_map(|known| known.first_file(&order.filters))?;
-    let landing = first_file.destination_in(&order.layout, &order.destination);
+    let codes = state.metadata_tools.codes().set();
+    let landing = first_file.destination_in(
+        &order.layout,
+        Some(&|name, file| hot_code_in_a_name(codes, name, file)),
+        &order.destination,
+    );
     Some(landing_line(&order.destination, &landing))
 }
 

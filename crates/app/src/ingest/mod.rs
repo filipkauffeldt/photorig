@@ -8,6 +8,7 @@ mod inbox;
 mod landing;
 mod media;
 mod metadata_writer;
+mod name_codes;
 mod order;
 mod runs;
 mod timing_log;

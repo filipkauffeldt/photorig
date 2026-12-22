@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use photorig_meta::{CodeReplacementSet, ExpansionContext, expand_codes_then_variables};
+
 use super::code_tables::{CodeTables, fresh_revision};
 use super::find_text::ranges_ignoring_case;
 
@@ -26,14 +28,51 @@ impl CodeRow {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SectionKind {
+    CodeFile { delimiter: char },
+    HotCodes,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CodeSection {
-    pub(crate) file_name: String,
-    pub(crate) delimiter: char,
+    pub(crate) kind: SectionKind,
+    pub(crate) title: String,
     pub(crate) total: usize,
     pub(crate) columns: usize,
     pub(crate) widest_code: String,
     pub(crate) rows: Vec<CodeRow>,
+}
+
+impl CodeSection {
+    pub(crate) fn text_to_paste<'row>(
+        &self,
+        row: &'row CodeRow,
+        column: usize,
+    ) -> Option<&'row str> {
+        match self.kind {
+            SectionKind::CodeFile { .. } => row.cell(column),
+            SectionKind::HotCodes => Some(&row.shown_code),
+        }
+    }
+}
+
+pub(crate) fn hot_code_rows(
+    codes: &CodeReplacementSet,
+    context: &ExpansionContext,
+) -> Vec<CodeRow> {
+    let names = codes.hot_code_names().into_iter();
+    names
+        .map(|name| {
+            let shown_code = format!("[{name}]");
+            let value = expand_codes_then_variables(&shown_code, context, Some(codes)).text;
+            CodeRow {
+                code: name.to_owned(),
+                shown_code,
+                variations: vec![value],
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,8 +105,17 @@ pub(crate) struct ShownCodes {
 }
 
 impl ShownCodes {
-    pub(crate) fn filtered(tables: &CodeTables, search: &str) -> Self {
-        let sections = code_sections(tables, search);
+    pub(crate) fn filtered(tables: &CodeTables, hot_codes: &[CodeRow], search: &str) -> Self {
+        let mut sections = code_sections(tables, search);
+        let hot_codes = section_of(
+            "Hot codes",
+            SectionKind::HotCodes,
+            hot_codes.to_vec(),
+            search,
+        );
+        if !hot_codes.rows.is_empty() {
+            sections.insert(0, hot_codes);
+        }
         let (lines, rows) = lay_out_lines(&sections);
         Self {
             generation: fresh_revision(),
@@ -141,7 +189,8 @@ pub(crate) fn code_sections(tables: &CodeTables, search: &str) -> Vec<CodeSectio
                     })
                 })
                 .collect();
-            section_of(&file.name, delimiter, winners, search)
+            let kind = SectionKind::CodeFile { delimiter };
+            section_of(&file.name, kind, winners, search)
         })
         .filter(|section| !section.rows.is_empty())
         .collect();
@@ -149,7 +198,7 @@ pub(crate) fn code_sections(tables: &CodeTables, search: &str) -> Vec<CodeSectio
     sections
 }
 
-fn section_of(name: &str, delimiter: char, winners: Vec<CodeRow>, search: &str) -> CodeSection {
+fn section_of(title: &str, kind: SectionKind, winners: Vec<CodeRow>, search: &str) -> CodeSection {
     let columns = winners
         .iter()
         .map(|row| row.variations.len())
@@ -162,8 +211,8 @@ fn section_of(name: &str, delimiter: char, winners: Vec<CodeRow>, search: &str) 
         .filter(|row| search.is_empty() || row.matches(search))
         .collect();
     CodeSection {
-        file_name: name.to_owned(),
-        delimiter,
+        kind,
+        title: title.to_owned(),
         total,
         columns,
         widest_code,
@@ -255,7 +304,7 @@ mod tests {
         let sections = code_sections(&tables, "");
 
         assert_eq!(sections.len(), 2);
-        assert_eq!(sections[0].file_name, "first.txt");
+        assert_eq!(sections[0].title, "first.txt");
         assert_eq!(sections[0].total, 1);
         assert_eq!(sections[1].rows[0].variations, ["New"]);
     }
@@ -265,7 +314,7 @@ mod tests {
         let tables = tables_of(&[("a.txt", "a\tapple\n")]);
         let other_tables = tables_of(&[("a.txt", "a\tapple\n")]);
 
-        let shown = ShownCodes::filtered(&tables, "app");
+        let shown = ShownCodes::filtered(&tables, &[], "app");
 
         assert!(shown.answers(&tables, "app"));
         assert!(!shown.answers(&tables, "ap"));
@@ -276,7 +325,7 @@ mod tests {
     fn every_section_lists_its_heading_then_its_column_titles_then_its_rows() {
         let tables = tables_of(&[("a.txt", "a\tapple\nb\tbanana\n"), ("b.txt", "c\tcherry\n")]);
 
-        let shown = ShownCodes::filtered(&tables, "");
+        let shown = ShownCodes::filtered(&tables, &[], "");
 
         assert_eq!(
             shown.lines,
@@ -292,7 +341,7 @@ mod tests {
         );
         assert_eq!(shown.row_count(), 3);
         assert_eq!(shown.row_at(2).unwrap().row.code, "c");
-        assert_eq!(shown.row_at(2).unwrap().section.file_name, "b.txt");
+        assert_eq!(shown.row_at(2).unwrap().section.title, "b.txt");
         assert!(shown.row_at(3).is_none());
     }
 
@@ -300,8 +349,8 @@ mod tests {
     fn each_filtering_gets_its_own_generation() {
         let tables = tables_of(&[("a.txt", "a\tapple\n")]);
 
-        let first = ShownCodes::filtered(&tables, "");
-        let second = ShownCodes::filtered(&tables, "");
+        let first = ShownCodes::filtered(&tables, &[], "");
+        let second = ShownCodes::filtered(&tables, &[], "");
 
         assert_ne!(first.generation(), second.generation());
     }
@@ -313,6 +362,6 @@ mod tests {
         let sections = code_sections(&tables, "ban");
 
         assert_eq!(sections.len(), 1);
-        assert_eq!(sections[0].file_name, "b.txt");
+        assert_eq!(sections[0].title, "b.txt");
     }
 }

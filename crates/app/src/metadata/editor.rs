@@ -94,7 +94,11 @@ impl FieldEditor {
             let caret = self.text.focus;
             let change = changed_range(&typed_text, &outcome.text);
             self.replace_range(change.replaced, &change.text);
-            let passes = [&outcome.code_edits[..], &outcome.variable_edits[..]];
+            let passes = [
+                &outcome.hot_code_edits[..],
+                &outcome.code_edits,
+                &outcome.variable_edits,
+            ];
             self.text.set_caret(caret_after_passes(caret, &passes));
             self.remember_replacement(&typed_text, &typed_spans(&passes), caret);
         }

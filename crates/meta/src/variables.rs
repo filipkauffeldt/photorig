@@ -14,6 +14,8 @@ pub struct ExpansionContext {
     pub photo_folder: Option<String>,
     pub file_name: Option<String>,
     pub file_name_base: Option<String>,
+    /// Where the file was on its card. A hot code's lookup sees it in place of `file_path`.
+    pub path_on_card: Option<String>,
     pub capture_time: Option<String>,
     pub file_modified_time: Option<String>,
     pub now: Option<NaiveDateTime>,
@@ -136,7 +138,22 @@ fn resolved_token_value(raw: &str, context: &ExpansionContext) -> Option<String>
         let pattern = &trimmed["date:".len()..];
         return format_capture_date(resolve_date_parts(context), pattern);
     }
-    resolve_variable(&lowered, context)
+    match character_slice_of(&lowered) {
+        Some((name, start, length)) => resolve_variable(name, context)
+            .map(|value| value.chars().skip(start).take(length).collect()),
+        None => resolve_variable(&lowered, context),
+    }
+}
+
+// Photo Mechanic's `{variable:start,length}`.
+fn character_slice_of(variable: &str) -> Option<(&str, usize, usize)> {
+    let (name, slice) = variable.split_once(':')?;
+    let (start, length) = slice.split_once(',')?;
+    Some((
+        name.trim_end(),
+        start.trim().parse().ok()?,
+        length.trim().parse().ok()?,
+    ))
 }
 
 fn sequence_width_of(name: &str) -> Option<usize> {
@@ -550,7 +567,7 @@ fn file_name_base_of(context: &ExpansionContext) -> String {
     }
 }
 
-fn folder_name_of(context: &ExpansionContext) -> String {
+pub(crate) fn folder_name_of(context: &ExpansionContext) -> String {
     context
         .file_path
         .as_deref()
@@ -1045,6 +1062,28 @@ mod tests {
         let edit = expansion.edits[0];
         assert_eq!((edit.from, edit.to), (1, 7));
         assert_eq!((edit.new_from, edit.new_to), (1, 1 + "Göteborg".len()));
+    }
+
+    #[test]
+    fn a_slice_counts_characters_and_stops_at_the_end_of_the_value() {
+        let context = sample_context();
+        for (token, expected) in [
+            ("{city:0,3}", "Göt"),
+            ("{ CITY : 1 , 2 }", "öt"),
+            ("{city:6,100}", "rg"),
+            ("{city:100,1}", ""),
+            ("{city:1,18446744073709551615}", "öteborg"),
+            ("{city:18446744073709551615,1}", ""),
+            ("{fbas:0,3}", "ABC"),
+            ("{seq:0,1}", "7"),
+            ("{seq:3}", "007"),
+        ] {
+            let expansion = expand_variables(token, &context);
+            assert_eq!(expansion.text, expected, "{token}");
+        }
+        for token in ["{city:-1,2}", "{city:1}", "{nosuch:0,1}"] {
+            assert_eq!(expand_variables(token, &context).text, token);
+        }
     }
 
     #[test]
