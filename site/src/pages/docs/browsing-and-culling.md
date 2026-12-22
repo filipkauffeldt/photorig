@@ -48,16 +48,19 @@ Marks write immediately to XMP sidecars for RAW files and embed in JPEGs using P
 | --- | --- |
 | Tag / Untag | <kbd data-windows="T" data-mac="T">T</kbd> |
 | Star rating (0 clears) | <kbd data-windows="0" data-mac="0">0</kbd> to <kbd data-windows="5" data-mac="5">5</kbd> |
-| Rate while typing in a metadata field | <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> + <kbd data-windows="0" data-mac="0">0</kbd> to <kbd data-windows="5" data-mac="5">5</kbd> |
+| Reject (press again to undo) | <kbd data-windows="X" data-mac="X">X</kbd> |
+| Rate while typing in a metadata field | <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> + <kbd data-windows="0" data-mac="0">0</kbd> to <kbd data-windows="5" data-mac="5">5</kbd>, or <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> + <kbd data-windows="X" data-mac="X">X</kbd> to reject |
 | Color label (Red, Yellow, Green, Blue, Purple) | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="1" data-mac="1">1</kbd> to <kbd data-windows="5" data-mac="5">5</kbd> |
 | Clear color label | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="0" data-mac="0">0</kbd> |
 | Rotate left / right | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="←" data-mac="←">←</kbd> / <kbd data-windows="→" data-mac="→">→</kbd> |
+
+A photo is either rejected or has stars: rejecting replaces the stars, and rating it takes the rejection away. Rejected photos are dimmed in the grid and filmstrip, and are written as `xmp:Rating="-1"`, the value Lightroom, Bridge, and Capture One use.
 
 Turn on **Auto-advance** in the footer or in **Settings → General → Auto-advance** to step to the next photo automatically after tagging, rating, or labeling a single photo.
 
 ## Filtering, sorting, and search
 
-The header filter bar has three groups: **Tags**, **Stars** (0 to 5), and **Color labels** (including unlabelled). PhotoRig shows photos that match the checked options across all active groups. Click a group's icon to disable that group temporarily without losing its checkboxes.
+The header filter bar has three groups: **Tags**, **Stars** (rejected, and 0 to 5), and **Color labels** (including unlabelled). PhotoRig shows photos that match the checked options across all active groups. Click a group's icon to disable that group temporarily without losing its checkboxes.
 
 Quick filter shortcuts:
 
