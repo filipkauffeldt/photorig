@@ -241,36 +241,17 @@ mod tests {
         !name.starts_with("DC-GH5") && !extension.eq_ignore_ascii_case("xmp")
     }
 
-    // The lengths a sample is cut to, the last three within the padding that some end in.
-    fn cuts_of(length: usize) -> [usize; 8] {
-        [
-            length / 100,
-            length / 10,
-            length / 2,
-            length * 9 / 10,
-            length * 99 / 100,
-            length - 65_536.min(length / 2),
-            length - 4_096.min(length / 2),
-            length - 1,
-        ]
-    }
-
-    fn report_and_check(name: &str, bytes: &[u8], extension: &str) {
-        let accepted: String = cuts_of(bytes.len())
-            .into_iter()
-            .map(|cut| match whole(&bytes[..cut], extension) {
-                true => 'x',
-                false => '.',
-            })
-            .collect();
-        let whole_is_accepted = whole(bytes, extension);
-        println!(
-            "{extension:5} whole {} cuts {accepted} {name}",
-            whole_is_accepted
-        );
-        assert!(whole_is_accepted, "{name} is refused whole");
-        if states_its_end(name, extension) {
-            assert!(accepted.starts_with("...."), "{name} is accepted cut short");
+    fn check(name: &str, bytes: &[u8], extension: &str) {
+        assert!(whole(bytes, extension), "{name} is refused whole");
+        if !states_its_end(name, extension) {
+            return;
+        }
+        let length = bytes.len();
+        for cut in [length / 100, length / 10, length / 2, length * 9 / 10] {
+            assert!(
+                !whole(&bytes[..cut], extension),
+                "{name} is accepted cut to {cut} of {length} bytes"
+            );
         }
     }
 
@@ -287,12 +268,12 @@ mod tests {
             let bytes = fs::read(&path).unwrap();
             let name = path.file_name().unwrap().to_string_lossy();
             let extension = path.extension().unwrap().to_string_lossy();
-            report_and_check(&name, &bytes, &extension);
+            check(&name, &bytes, &extension);
             let previews = RawInfo::from_bytes(&bytes).map(|info| info.previews);
             for preview in previews.unwrap_or_default() {
                 if preview.format == PreviewFormat::Jpeg {
                     let slot = preview.slice(&bytes).unwrap();
-                    report_and_check(&name, without_slot_padding(slot), "jpg");
+                    check(&name, without_slot_padding(slot), "jpg");
                 }
             }
         }
