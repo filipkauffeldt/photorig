@@ -34,6 +34,7 @@ mod header_fit;
 mod info_rows;
 mod ingest;
 mod ingest_amounts;
+mod keyword_suggestions;
 mod long_folder_list;
 mod memory;
 mod metadata;

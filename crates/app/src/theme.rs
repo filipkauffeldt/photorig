@@ -448,6 +448,8 @@ pub(crate) mod size {
     pub(crate) const CHIP: f32 = 24.0;
     pub(crate) const CHIP_RADIUS: f32 = 6.0;
     pub(crate) const KEYWORD_INPUT: f32 = 90.0;
+    pub(crate) const KEYWORD_SUGGESTIONS: f32 = 220.0;
+    pub(crate) const KEYWORD_SUGGESTION_ROW: f32 = 26.0;
     pub(crate) const CAPTION_LINES: (usize, usize) = (3, 12);
     pub(crate) const INSTRUCTION_LINES: (usize, usize) = (2, 6);
     pub(crate) const KV_KEY: f32 = 70.0;

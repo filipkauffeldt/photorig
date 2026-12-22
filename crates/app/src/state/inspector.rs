@@ -4,6 +4,7 @@ use photorig_core::{ImageId, MetadataFields};
 use rune::{InputCause, Key, KeyEvent};
 
 use super::State;
+use super::keyword_suggestions::{KeywordCounts, KeywordSuggestions};
 use crate::metadata::{
     Field, FieldEditor, add_keyword, expansion_context, field_text, is_multiline,
     set_field_from_text,
@@ -20,6 +21,8 @@ pub(crate) struct Inspector {
     focused: Option<Field>,
     unresolved: BTreeMap<Field, Vec<String>>,
     hovered_star: Option<u8>,
+    pub(super) keywords: KeywordSuggestions,
+    pub(super) keyword_counts: KeywordCounts,
     pub(super) awaiting_fields_of: Option<ImageId>,
 }
 
@@ -34,6 +37,8 @@ impl Default for Inspector {
             focused: None,
             unresolved: BTreeMap::new(),
             hovered_star: None,
+            keywords: KeywordSuggestions::default(),
+            keyword_counts: KeywordCounts::default(),
             awaiting_fields_of: None,
         }
     }
@@ -68,6 +73,7 @@ impl Inspector {
 
     fn show_photo(&mut self, fields: &MetadataFields) {
         self.unresolved.clear();
+        self.keywords.clear();
         for (&field, editor) in &mut self.editors {
             editor.show(&editor_content(field, fields));
         }
@@ -201,6 +207,9 @@ impl State {
     pub(crate) fn field_typed(&mut self, field: Field, cause: Option<InputCause>) {
         self.begin_typing(field);
         self.inspector.unresolved.remove(&field);
+        if field == Field::Keywords {
+            self.refresh_keyword_suggestions();
+        }
         let editor = self.inspector.editor_mut(field);
         editor.forget_replacement();
         if field == Field::Description {
@@ -231,8 +240,17 @@ impl State {
         match event.key {
             Key::Command('z') if !mods.shift && !mods.alt => self.undo_code_replacement(field),
             Key::Command('z' | 'y') if !mods.alt => self.redo_code_replacement(field),
+            Key::Escape if unmodified && field == Field::Keywords => {
+                self.dismiss_keyword_suggestions()
+            }
+            Key::Down if unmodified && field == Field::Keywords => {
+                self.move_keyword_suggestion(true)
+            }
+            Key::Up if unmodified && field == Field::Keywords => {
+                self.move_keyword_suggestion(false)
+            }
             Key::Enter if unmodified && field == Field::Keywords => {
-                self.add_typed_keyword();
+                self.add_chosen_or_typed_keyword();
                 true
             }
             Key::Enter if unmodified && is_multiline(field) => {
@@ -298,7 +316,7 @@ impl State {
         self.copy_editor_into_fields(field);
     }
 
-    fn add_typed_keyword(&mut self) {
+    pub(super) fn add_typed_keyword(&mut self) {
         if self.inspector.editor(Field::Keywords).text.text.is_empty() {
             return;
         }
@@ -306,6 +324,7 @@ impl State {
         let typed = self.inspector.editor(Field::Keywords).text.text.clone();
         self.change_keywords(|keywords| add_keyword(keywords, &typed));
         self.inspector.editor_mut(Field::Keywords).show("");
+        self.inspector.keywords.clear();
     }
 
     pub(crate) fn remove_keyword(&mut self, position: usize) {
@@ -326,7 +345,7 @@ impl State {
         true
     }
 
-    fn change_keywords(&mut self, change: impl FnOnce(&mut Vec<String>)) {
+    pub(super) fn change_keywords(&mut self, change: impl FnOnce(&mut Vec<String>)) {
         self.begin_typing(Field::Keywords);
         let Some(photo) = self.current_photo() else {
             return;
@@ -380,8 +399,7 @@ impl State {
         }
         self.show_metadata_panel();
         self.add_typed_keyword();
-        let input = &mut self.inspector.editor_mut(Field::Keywords).text;
-        input.focused = true;
+        self.inspector.editor_mut(Field::Keywords).text.focused = true;
         true
     }
 }

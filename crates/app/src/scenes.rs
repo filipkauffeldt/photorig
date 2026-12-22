@@ -72,6 +72,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("caption", show_caption_being_typed),
     ("unresolved", show_unresolved_code),
     ("keywords", show_keyword_being_typed),
+    ("keyword-suggestions", show_keyword_suggestions),
     ("groups", show_every_group_open),
     ("selection", show_several_selected),
     ("pasted", show_pasted_toast),
@@ -517,6 +518,45 @@ fn show_keyword_being_typed(state: &mut State) {
     show_single_view(state);
     state.focus_keywords();
     type_into(state, Field::Keywords, "away end");
+}
+
+fn show_keyword_suggestions(state: &mut State) {
+    show_marked_grid(state);
+    state.select(2);
+    stage_keyword_suggestions(state);
+    state.focus_keywords();
+    type_into(state, Field::Keywords, "bu");
+}
+
+fn stage_keyword_suggestions(state: &mut State) {
+    if let Some(record) = state.photos.record(2) {
+        let photo = record.id;
+        let mut fields = state.metadata.fields(photo).cloned().unwrap_or_default();
+        fields.keywords = ["football", "fans"].map(str::to_owned).to_vec();
+        state.metadata.write(vec![(photo, fields)]);
+    }
+    let keyword_sets: &[(usize, &[&str])] = &[
+        (0, &["Bus", "team bus", "Bundesliga"]),
+        (1, &["Bus", "team bus", "Bus stop"]),
+        (3, &["Bus", "team bus", "Bus stop", "city bus"]),
+        (4, &["Bus", "team bus", "city bus"]),
+        (5, &["Bundesliga", "bus lane"]),
+        (6, &["Bus", "team bus"]),
+        (7, &["Bundesliga"]),
+    ];
+    for &(index, keywords) in keyword_sets {
+        let Some(record) = state.photos.record(index) else {
+            continue;
+        };
+        let fields = photorig_core::MetadataFields {
+            keywords: keywords
+                .iter()
+                .map(|keyword| (*keyword).to_owned())
+                .collect(),
+            ..photorig_core::MetadataFields::default()
+        };
+        state.metadata.note_scanned_fields(record.id, fields);
+    }
 }
 
 fn show_every_group_open(state: &mut State) {
