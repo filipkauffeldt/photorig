@@ -671,6 +671,7 @@ impl State {
     pub(crate) fn cancel_upload_job(&mut self, job: JobId) {
         match self.uploads.cancel_preparing(job) {
             None => return self.uploads.cancel(job),
+            Some(CanceledPreparation::OfARetryWhileWaiting) => {}
             Some(CanceledPreparation::BeforePlanning { photo }) => {
                 self.uploads.clear_sending_mark(&photo)
             }

@@ -1771,6 +1771,57 @@ fn a_batch_is_prepared_and_sent_even_when_one_photo_cannot_be_prepared() {
 }
 
 #[test]
+fn canceling_a_retry_that_is_still_preparing_stops_the_waiting_upload_too() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+        ("c.jpg", "NIKON Z 6", "2026:12:01 10:00:02"),
+    ]);
+    let mut app = open(&folder);
+    let logs = tempfile::tempdir().unwrap();
+    let options = SendOptions {
+        upload_log_folder: Some(logs.path().to_owned()),
+        ..SendOptions::default()
+    };
+    let nobody_listens = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    app.runtime.update(|state, _| {
+        state.select_several(vec![0, 1, 2]);
+        state.send_selection(
+            password_destination(nobody_listens),
+            "agency",
+            options,
+            false,
+        );
+    });
+    // Two send at once, so the third queues behind them.
+    let waiting_jobs = |state: &State| {
+        (state.uploads.jobs().iter())
+            .filter(|job| job.phase == UploadPhase::Waiting)
+            .map(|job| job.job)
+            .collect::<Vec<_>>()
+    };
+    app.wait_until("two wait", |state| waiting_jobs(state).len() == 2);
+    let canceled = waiting_jobs(app.state())[0];
+
+    app.runtime.update(|state, _| {
+        state.uploads.hold_back_preparation();
+        state.retry_upload_job(canceled);
+        state.cancel_upload_job(canceled);
+    });
+
+    app.wait_until("its place to go to the third", |state| {
+        waiting_jobs(state).len() == 2
+    });
+    let view = app.state().uploads.view_of(canceled).unwrap();
+    assert_eq!(view.phase, UploadPhase::Canceled);
+    let log = std::fs::read_to_string(logs.path().join("upload-log.txt")).unwrap();
+    assert_eq!(log.matches("canceled").count(), 1, "{log}");
+}
+
+#[test]
 fn a_photo_whose_metadata_cannot_be_read_fails_and_is_sent_by_a_retry_once_it_reads() {
     let folder = two_photo_library();
     let mut app = open(&folder);

@@ -92,6 +92,8 @@ impl UploadPhase {
 }
 
 pub(crate) enum CanceledPreparation {
+    // The queue still holds the job and reports the cancellation itself.
+    OfARetryWhileWaiting,
     BeforePlanning { photo: PathBuf },
     OfFile,
 }
@@ -210,6 +212,7 @@ pub(crate) struct Uploads {
     preparing: HashMap<JobId, CancelFlag>,
     placeholders: HashMap<JobId, PathBuf>,
     unplanned: HashMap<JobId, PhotoToPlan>,
+    retried_while_waiting: HashSet<JobId>,
     temporary_files: HashMap<JobId, PathBuf>,
     handed_to_the_queue: HashSet<JobId>,
     pending_copies: HashMap<JobId, PendingCopy>,
@@ -242,6 +245,7 @@ impl Uploads {
             preparing: HashMap::new(),
             placeholders: HashMap::new(),
             unplanned: HashMap::new(),
+            retried_while_waiting: HashSet::new(),
             temporary_files: HashMap::new(),
             handed_to_the_queue: HashSet::new(),
             pending_copies: HashMap::new(),
@@ -537,6 +541,10 @@ impl Uploads {
             view.phase = UploadPhase::Canceled;
         }
         self.unsaved_changes = true;
+        if self.retried_while_waiting.remove(&job) {
+            self.queue.cancel(job);
+            return Some(CanceledPreparation::OfARetryWhileWaiting);
+        }
         Some(CanceledPreparation::OfFile)
     }
 
@@ -549,6 +557,7 @@ impl Uploads {
     }
 
     pub(crate) fn retry(&mut self, job: JobId, check: SaveCheck) -> Result<(), String> {
+        let is_waiting = (self.view_of(job)).is_some_and(|view| view.phase == UploadPhase::Waiting);
         match (self.unplanned.get(&job).cloned(), self.recipes.get(&job)) {
             (Some(photo), _) => {
                 self.start_planning(job, photo, check)?;
@@ -559,6 +568,11 @@ impl Uploads {
                 self.prepare(request, check)?;
             }
             (None, None) => return Ok(()),
+        }
+        if is_waiting {
+            self.retried_while_waiting.insert(job);
+        } else {
+            self.retried_while_waiting.remove(&job);
         }
         self.show_job_as_preparing(job);
         Ok(())
