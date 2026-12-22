@@ -1,13 +1,14 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use photorig_core::Rating;
+use photorig_core::{Action, Orientation, Rating};
 use photorig_meta::read_photo_metadata;
 use rune::{Mods, Tx};
 
 use super::State;
 use super::marking::{AutoAdvance, Mark};
 use super::reading_without_blocking_tests::state_over;
+use crate::facts::tests::dng_stating_only_its_orientation;
 use crate::metadata::{EditedPhotos, SidecarStore};
 use crate::shooting_info::tests::jpeg_with_exposure;
 use crate::work_gate::WorkGate;
@@ -139,4 +140,41 @@ fn returning_to_a_folder_checks_changes_only_after_its_pending_saves_finish() {
 
     assert_eq!(state.photos.records()[0].rating, Rating::new(3).unwrap());
     assert_eq!(rating_on_disk(first.path()), Rating::new(3).unwrap());
+}
+
+#[test]
+fn a_turned_dng_is_not_shown_turned_twice_even_as_another_save_fails() {
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["a.DNG", "b.DNG"] {
+        std::fs::write(
+            folder.path().join(name),
+            dng_stating_only_its_orientation(1),
+        )
+        .unwrap();
+    }
+    let read_only = folder.path().join("b.DNG");
+    let mut permissions = std::fs::metadata(&read_only).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&read_only, permissions).unwrap();
+    let slow_disk = WorkGate::default();
+    slow_disk.hold();
+    let mut state = state_over(folder.path(), false);
+    state.metadata = EditedPhotos::new(SidecarStore::with_write_gate(slow_disk.clone()));
+    state.click(0, Mods::default());
+    state.apply(Action::RotateRight, &mut Tx::default());
+    state.click(1, Mods::default());
+    state.mark(
+        Mark::Rate(Rating::new(3).unwrap()),
+        AutoAdvance::Suppressed,
+        &mut Tx::default(),
+    );
+
+    slow_disk.release();
+    state.metadata.wait_for_saves();
+    state.apply_metadata_events(&mut Tx::default());
+
+    assert!(state.unsaved_metadata_notice().is_some());
+    assert_eq!(state.photos.records()[0].orientation, Orientation::Rotate90);
+    assert_eq!(state.photos.orientation_of(0), Orientation::Rotate90);
+    assert_eq!(state.photos.turns_of(0).clockwise_quarters(), 0);
 }

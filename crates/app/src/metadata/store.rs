@@ -5,9 +5,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::JoinHandle;
 
-use photorig_core::MetadataFields;
 use photorig_core::path::display_path;
-use photorig_meta::{MetadataChange, PhotoMetadata};
+use photorig_core::{MetadataFields, Orientation};
+use photorig_meta::{MetadataChange, MetadataPart, PhotoMetadata, is_dng_path};
 use rune::Waker;
 
 use super::background_read::ReadMetadata;
@@ -18,7 +18,14 @@ use super::in_camera_rating::{
 use super::unsaved::{SaveFailure, UnsavedChanges};
 use crate::contained_panic::contain_a_panic;
 use crate::error::describe;
+use crate::facts::read_capture_facts;
 use crate::work_gate::WorkGate;
+
+// why: saving a turn into a DNG changes the orientation its previews are decoded with
+pub(crate) struct TurnedFile {
+    pub(crate) path: PathBuf,
+    pub(crate) orientation: Orientation,
+}
 
 #[derive(Clone)]
 pub(crate) struct SaveFence(Arc<Mutex<Option<Receiver<()>>>>);
@@ -91,6 +98,9 @@ pub(crate) trait MetadataStore {
     fn discard_unsaved(&mut self, _asked: Vec<(PathBuf, MetadataChange)>) {}
     fn hold(&mut self, _files: Vec<PathBuf>) {}
     fn release(&mut self, _moves: Vec<(PathBuf, PathBuf)>, _deleted: Vec<PathBuf>) {}
+    fn take_turned_files(&mut self) -> Vec<TurnedFile> {
+        Vec::new()
+    }
     fn wake_through(&mut self, _waker: Waker) {}
     fn wait_for_saves(&mut self) {}
     fn fence_saves(&mut self) -> SaveFence {
@@ -152,6 +162,12 @@ impl MetadataStore for MemoryStore {
 
 type WriteChange = fn(&Path, &MetadataChange) -> photorig_meta::Result<()>;
 
+#[derive(Clone)]
+struct Writing {
+    write: WriteChange,
+    turned: Sender<TurnedFile>,
+}
+
 enum Work {
     Save(PathBuf, Box<MetadataChange>),
     RetryUnsaved,
@@ -175,7 +191,8 @@ pub(crate) struct SidecarStore {
     writer: Option<JoinHandle<()>>,
     counts: Arc<SaveCounts>,
     reads_wait_for: SaveFence,
-    write: WriteChange,
+    writing: Writing,
+    turned: Receiver<TurnedFile>,
 }
 
 impl SidecarStore {
@@ -199,9 +216,15 @@ impl SidecarStore {
         let kept_by_writer = unsaved.clone();
         let counts = Arc::new(SaveCounts::default());
         let written = counts.clone();
+        let (turned_sender, turned) = mpsc::channel();
+        let writing = Writing {
+            write,
+            turned: turned_sender,
+        };
+        let used_by_writer = writing.clone();
         let writer = std::thread::Builder::new()
             .name("metadata-writer".into())
-            .spawn(move || do_each(jobs, &kept_by_writer, &written, &gate, write));
+            .spawn(move || do_each(jobs, &kept_by_writer, &written, &gate, &used_by_writer));
         if let Err(error) = &writer {
             eprintln!("metadata: {error}; saving on the UI thread");
         }
@@ -211,13 +234,14 @@ impl SidecarStore {
             writer: writer.ok(),
             counts,
             reads_wait_for: SaveFence::already_passed(),
-            write,
+            writing,
+            turned,
         }
     }
 
     fn queue(&mut self, work: Work) {
         if let Err(Job::Do(work)) = self.send(Job::Do(work)) {
-            perform(work, &self.unsaved, &self.counts, self.write);
+            perform(work, &self.unsaved, &self.counts, &self.writing);
         }
     }
 
@@ -280,6 +304,10 @@ impl MetadataStore for SidecarStore {
         self.queue(Work::Release { moves, deleted });
     }
 
+    fn take_turned_files(&mut self) -> Vec<TurnedFile> {
+        self.turned.try_iter().collect()
+    }
+
     fn wake_through(&mut self, waker: Waker) {
         self.send(Job::WakeThrough(waker)).ok();
     }
@@ -336,14 +364,14 @@ fn do_each(
     unsaved: &UnsavedChanges,
     counts: &SaveCounts,
     gate: &WorkGate,
-    write: WriteChange,
+    writing: &Writing,
 ) {
     let mut waker: Option<Waker> = None;
     for job in jobs {
         match job {
             Job::Do(work) => {
                 gate.wait_while_held();
-                perform(work, unsaved, counts, write);
+                perform(work, unsaved, counts, writing);
                 if let Some(wake) = &waker {
                     wake();
                 }
@@ -356,21 +384,21 @@ fn do_each(
     }
 }
 
-fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts, write: WriteChange) {
+fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts, writing: &Writing) {
     match work {
         Work::Save(photo, change) => {
-            write_unless_held(photo, *change, unsaved, write);
+            write_unless_held(photo, *change, unsaved, writing);
             counts.note_written();
         }
         Work::RetryUnsaved => {
             for file in unsaved.files() {
-                write_unless_held(file, MetadataChange::default(), unsaved, write);
+                write_unless_held(file, MetadataChange::default(), unsaved, writing);
             }
         }
         Work::DiscardUnsaved(asked) => unsaved.discard(&asked),
         Work::Hold(files) => unsaved.hold(files),
         Work::Release { moves, deleted } => {
-            write_what_was_held_back(&moves, &deleted, unsaved, write)
+            write_what_was_held_back(&moves, &deleted, unsaved, writing)
         }
     }
 }
@@ -379,10 +407,10 @@ fn write_unless_held(
     photo: PathBuf,
     change: MetadataChange,
     unsaved: &UnsavedChanges,
-    write: WriteChange,
+    writing: &Writing,
 ) {
     if !unsaved.holds_back(&photo, &change) {
-        write_after_what_is_unsaved(photo, change, unsaved, write);
+        write_after_what_is_unsaved(photo, change, unsaved, writing);
     }
 }
 
@@ -391,7 +419,7 @@ fn write_what_was_held_back(
     moves: &[(PathBuf, PathBuf)],
     deleted: &[PathBuf],
     unsaved: &UnsavedChanges,
-    write: WriteChange,
+    writing: &Writing,
 ) {
     unsaved.follow_moves(moves);
     unsaved.forget(deleted);
@@ -400,7 +428,7 @@ fn write_what_was_held_back(
     for (file, change) in unsaved.held_changes() {
         if !deleted.contains(&file) {
             let target = now_at.get(&file).map_or(&file, |&to| to).clone();
-            write_after_what_is_unsaved(target, change, unsaved, write);
+            write_after_what_is_unsaved(target, change, unsaved, writing);
         }
     }
     unsaved.release();
@@ -411,14 +439,20 @@ fn write_after_what_is_unsaved(
     photo: PathBuf,
     change: MetadataChange,
     unsaved: &UnsavedChanges,
-    write: WriteChange,
+    writing: &Writing,
 ) {
     let change = match unsaved.change_of(&photo) {
         Some(failed_before) => failed_before.followed_by(&change),
         None => change,
     };
-    let written = contain_a_panic(|| write(&photo, &change).map_err(|source| describe(&source)))
-        .unwrap_or_else(|stopped| Err(stopped.to_string()));
+    let turns_a_dng = change.changes(MetadataPart::Orientation) && is_dng_path(&photo);
+    let written =
+        contain_a_panic(|| (writing.write)(&photo, &change).map_err(|source| describe(&source)))
+            .unwrap_or_else(|stopped| Err(stopped.to_string()));
+    // why: even a failed save can have turned the file, whose sidecar is written after it
+    if turns_a_dng {
+        report_the_orientation_of(&photo, &writing.turned);
+    }
     match written {
         Ok(()) => unsaved.note_saved(&photo),
         Err(failure) => {
@@ -426,6 +460,17 @@ fn write_after_what_is_unsaved(
             unsaved.keep(photo, SaveFailure { change, reason });
         }
     }
+}
+
+fn report_the_orientation_of(photo: &Path, turned: &Sender<TurnedFile>) {
+    let Ok(facts) = contain_a_panic(|| read_capture_facts(photo)) else {
+        return;
+    };
+    let turned_file = TurnedFile {
+        path: photo.to_owned(),
+        orientation: facts.orientation,
+    };
+    turned.send(turned_file).ok();
 }
 
 #[cfg(test)]

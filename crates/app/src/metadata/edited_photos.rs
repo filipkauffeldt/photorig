@@ -15,7 +15,7 @@ use super::halves::{HalvesRead, JoinReader, newcomer_of};
 use super::history::{
     Direction, FileChange, History, NextStep, OutsideStep, PhotoChange, Step, StepId,
 };
-use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave};
+use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave, TurnedFile};
 use super::unsaved::{SaveCheck, UnsavedChanges};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
@@ -921,6 +921,10 @@ impl EditedPhotos {
     pub(crate) fn take_unsaved_news(&mut self) -> bool {
         let revision = self.store.unsaved().revision();
         std::mem::replace(&mut self.unsaved_revision_seen, revision) != revision
+    }
+
+    pub(crate) fn take_turned_files(&mut self) -> Vec<TurnedFile> {
+        self.store.take_turned_files()
     }
 
     pub(crate) fn wake_through(&mut self, waker: Waker) {

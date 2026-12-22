@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
-use photorig_core::ImageId;
+use photorig_core::{ImageId, Orientation};
 use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::{BackgroundOpens, State};
-use crate::metadata::{EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto};
+use crate::metadata::{
+    EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto, TurnedFile,
+};
 use crate::sample;
 
 impl State {
@@ -87,6 +89,8 @@ impl State {
     pub(crate) fn apply_metadata_events(&mut self, transaction: &mut Tx) -> bool {
         self.log_newly_unsaved_metadata();
         let unsaved_changed = self.metadata.take_unsaved_news();
+        let turned = self.metadata.take_turned_files();
+        let turned_photos_shown = self.show_turned_files(turned);
         let scan_had_finished = self.photos.has_scanned_every_sidecar();
         let scanned = self.photos.take_scanned_marks();
         self.metadata.note_scanned(&scanned.read);
@@ -98,6 +102,7 @@ impl State {
         let photos_opened = !opens.opened.is_empty();
         let captions_read = !scanned.read.is_empty() && self.browsing.filter().details.no_caption;
         let mut changed = unsaved_changed
+            || turned_photos_shown
             || !scanned.found.is_empty()
             || captions_read
             || fields_read
@@ -240,6 +245,27 @@ impl State {
             .metadata
             .open_in_background(record.id, &record.path, companion);
         self.notices.report(started);
+    }
+
+    // Pictures decoded from a turned file come out turned already, so they are decoded again.
+    fn show_turned_files(&mut self, turned: Vec<TurnedFile>) -> bool {
+        if turned.is_empty() {
+            return false;
+        }
+        let listed = self.photos.indices_of_listed_photos_by_path();
+        let turned: Vec<(usize, Orientation)> = turned
+            .iter()
+            .filter_map(|file| Some((*listed.get(file.path.as_path())?, file.orientation)))
+            .collect();
+        for (index, orientation) in turned {
+            if self
+                .photos
+                .adopt_orientation_of_the_file(index, orientation)
+            {
+                self.decode_again(index);
+            }
+        }
+        true
     }
 
     fn show_opened_photo(&mut self, photo: ImageId) {

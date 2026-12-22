@@ -58,6 +58,6 @@ pub(crate) use mark_scan::{MarkScan, ScanBatch, ScannedPhoto, scan_sidecar};
 pub(crate) use store::MetadataStore;
 #[cfg(test)]
 pub(crate) use store::SidecarStore;
-pub(crate) use store::{MemoryStore, SaveFence, SaveWave};
+pub(crate) use store::{MemoryStore, SaveFence, SaveWave, TurnedFile};
 pub(crate) use summary::{Shared, shared, shared_keywords};
 pub(crate) use unsaved::{SaveCheck, UnsavedChanges, one_file_per_photo};

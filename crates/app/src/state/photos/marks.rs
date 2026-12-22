@@ -71,6 +71,17 @@ impl Photos {
         };
     }
 
+    pub(in crate::state) fn adopt_orientation_of_the_file(
+        &mut self,
+        index: usize,
+        orientation: Orientation,
+    ) -> bool {
+        let Some(record) = self.records.get_mut(index) else {
+            return false;
+        };
+        std::mem::replace(&mut record.orientation, orientation) != orientation
+    }
+
     pub(in crate::state) fn read_camera_orientation_if_unknown(&mut self, index: usize) {
         let Some(record) = self.records.get_mut(index) else {
             return;

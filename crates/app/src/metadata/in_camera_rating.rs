@@ -4,8 +4,8 @@ use std::path::Path;
 
 use photorig_core::Rating;
 use photorig_meta::{
-    MetadataChange, MetadataPart, PhotoMetadata, existing_sidecar_of, is_raw_path,
-    read_photo_metadata, write_metadata_change,
+    MetadataChange, MetadataPart, PhotoMetadata, dng_states_a_rating, existing_sidecar_of,
+    is_raw_path, read_photo_metadata, write_metadata_change,
 };
 use photorig_preview::RawInfo;
 
@@ -43,7 +43,8 @@ pub(crate) fn in_camera_rating_for_a_new_sidecar(path: &Path) -> Option<Rating> 
 }
 
 fn is_raw_without_a_sidecar(path: &Path) -> bool {
-    is_raw_path(path) && existing_sidecar_of(path).is_none()
+    // why: a DNG is rated inside itself and never given a sidecar
+    is_raw_path(path) && existing_sidecar_of(path).is_none() && !dng_states_a_rating(path)
 }
 
 fn read_in_camera_rating(path: &Path) -> Option<Rating> {

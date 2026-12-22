@@ -264,6 +264,13 @@ impl State {
         }
     }
 
+    // why: pictures decoded, or being decoded, before a DNG was turned carry its old orientation
+    pub(super) fn decode_again(&mut self, index: usize) {
+        self.thumbnails.forget(index);
+        self.loader.forget(index);
+        self.loupe.images.remove(&index);
+    }
+
     pub(super) fn retry_thumbnail(&mut self, index: usize) {
         self.thumbnails.forget(index);
         self.loader.forget_unreadable(index);
