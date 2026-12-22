@@ -1,6 +1,6 @@
 use super::focus_labels::{AF_POINT_LABELS_51, AF_POINT_LABELS_105, AF_POINT_LABELS_153};
 use crate::Result;
-use crate::raw::{MakerNote, tag};
+use crate::raw::{FocusArea, FocusPoints, MakerNote, tag};
 use crate::tiff::{ByteOrder, Source, none_if_damaged};
 
 const LONGEST_AF_INFO: u64 = 512;
@@ -16,26 +16,6 @@ const UNKNOWN_AREA_SIZE_FRACTION: f32 = 0.05;
 const SENSOR_ASPECT: f32 = 1.5;
 // https://exiftool.org/TagNames/Nikon.html: CropHiSpeed
 const CROP_HI_SPEED_TAG: u16 = 0x001B;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FocusArea {
-    pub center_x: f32,
-    pub center_y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct FocusPoints {
-    pub primary: Option<FocusArea>,
-    pub others: Vec<FocusArea>,
-}
-
-impl FocusPoints {
-    pub fn is_known(&self) -> bool {
-        self.primary.is_some()
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 struct ImageSpaceOffsets {

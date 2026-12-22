@@ -26,11 +26,12 @@ use previews::read_previews;
 use shooting::read_shooting_data;
 
 pub use color_space::CameraColorSpace;
-pub use nikon::{FocusArea, FocusPoints};
+pub use focus::{FocusArea, FocusPoints};
 
 mod canon_cr3;
 mod capture_time;
 mod color_space;
+mod focus;
 mod fujifilm;
 mod gps;
 mod jpeg_markers;
