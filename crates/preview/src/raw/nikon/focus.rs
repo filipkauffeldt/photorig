@@ -1,7 +1,7 @@
-use super::focus_labels::{AF_POINT_LABELS_51, AF_POINT_LABELS_153};
+use super::focus_labels::{AF_POINT_LABELS_51, AF_POINT_LABELS_105, AF_POINT_LABELS_153};
 use crate::Result;
 use crate::raw::{MakerNote, tag};
-use crate::tiff::{ByteOrder, Source};
+use crate::tiff::{ByteOrder, Source, none_if_damaged};
 
 const LONGEST_AF_INFO: u64 = 512;
 const VERSION_LENGTH: usize = 4;
@@ -9,12 +9,13 @@ const SAMPLE_BYTES: usize = 2;
 const DETECTION_METHOD_BYTE: usize = 4;
 const CONTRAST_DETECT: u8 = 1;
 const POINT_SCHEMA_BYTE: usize = 6;
-const POINTS_USED_FIRST_BYTE: usize = 8;
 const COORDINATES_AVAILABLE_BYTE: usize = 7;
 const COORDINATES_AVAILABLE: u8 = 1;
 const NO_PRIMARY_POINT: u8 = 0;
 const UNKNOWN_AREA_SIZE_FRACTION: f32 = 0.05;
 const SENSOR_ASPECT: f32 = 1.5;
+// https://exiftool.org/TagNames/Nikon.html: CropHiSpeed
+const CROP_HI_SPEED_TAG: u16 = 0x001B;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusArea {
@@ -84,10 +85,64 @@ fn largest_area_with_picture_proportions(
 }
 
 #[derive(Debug, Clone, Copy)]
+struct CropFrame {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+fn read_crop_frame(source: &mut impl Source, note: &MakerNote) -> Result<Option<CropFrame>> {
+    let Some(entry) = note.ifd.entry(CROP_HI_SPEED_TAG) else {
+        return Ok(None);
+    };
+    let values = none_if_damaged(note.tiff.read_unsigned_values(source, entry))?;
+    Ok(values.and_then(|values| crop_frame_from_values(&values)))
+}
+
+fn crop_frame_from_values(values: &[u32]) -> Option<CropFrame> {
+    let [
+        _,
+        full_width,
+        full_height,
+        crop_width,
+        crop_height,
+        crop_left,
+        crop_top,
+    ] = <[u32; 7]>::try_from(values).ok()?;
+    let has_area = crop_width > 0 && crop_height > 0;
+    let is_inside_full_frame = crop_left.checked_add(crop_width)? <= full_width
+        && crop_top.checked_add(crop_height)? <= full_height;
+    (has_area && is_inside_full_frame).then_some(CropFrame {
+        left: crop_left as f32 / full_width as f32,
+        top: crop_top as f32 / full_height as f32,
+        width: crop_width as f32 / full_width as f32,
+        height: crop_height as f32 / full_height as f32,
+    })
+}
+
+fn viewfinder_point_in_crop(area: FocusArea, crop: Option<CropFrame>) -> Option<FocusArea> {
+    let Some(crop) = crop else {
+        return Some(area);
+    };
+    let center_x = (area.center_x - crop.left) / crop.width;
+    let center_y = (area.center_y - crop.top) / crop.height;
+    if !(0.0..=1.0).contains(&center_x) || !(0.0..=1.0).contains(&center_y) {
+        return None;
+    }
+    Some(FocusArea {
+        center_x,
+        center_y,
+        width: area.width / crop.width,
+        height: area.height / crop.height,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
 struct ViewfinderLayout {
     primary_point_byte: usize,
     live_view_area: ImageSpaceOffsets,
-    supports_153_points: bool,
+    grids: &'static [PointGrid],
 }
 
 const AF_INFO_0100: ViewfinderLayout = ViewfinderLayout {
@@ -100,7 +155,7 @@ const AF_INFO_0100: ViewfinderLayout = ViewfinderLayout {
         area_width: 0x18,
         area_height: 0x1A,
     },
-    supports_153_points: false,
+    grids: &[GRID_51],
 };
 
 const AF_INFO_0101: ViewfinderLayout = ViewfinderLayout {
@@ -113,7 +168,13 @@ const AF_INFO_0101: ViewfinderLayout = ViewfinderLayout {
         area_width: 0x4E,
         area_height: 0x50,
     },
-    supports_153_points: true,
+    grids: &[GRID_51, GRID_153],
+};
+
+const AF_INFO_0301: ViewfinderLayout = ViewfinderLayout {
+    primary_point_byte: 0x38,
+    live_view_area: EXPEED_6_AREA,
+    grids: &[GRID_105],
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -124,8 +185,11 @@ struct PointGrid {
     rows: usize,
     shortened_rows: &'static [usize],
     column_step: f32,
+    side_columns: usize,
+    side_gap: f32,
     row_step: f32,
     point_width: f32,
+    first_used_byte: usize,
     used_bytes: usize,
 }
 
@@ -136,8 +200,11 @@ const GRID_51: PointGrid = PointGrid {
     rows: 5,
     shortened_rows: &[0, 4],
     column_step: 0.062,
+    side_columns: 0,
+    side_gap: 0.0,
     row_step: 0.09,
     point_width: 0.026,
+    first_used_byte: 0x08,
     used_bytes: 7,
 };
 
@@ -148,9 +215,28 @@ const GRID_153: PointGrid = PointGrid {
     rows: 9,
     shortened_rows: &[],
     column_step: 0.043,
+    side_columns: 0,
+    side_gap: 0.0,
     row_step: 0.056,
     point_width: 0.02,
+    first_used_byte: 0x08,
     used_bytes: 20,
+};
+
+// Nikon D6 map of https://github.com/musselwhizzle/Focus-Points, in pixels of its 5568 x 3712 picture.
+const GRID_105: PointGrid = PointGrid {
+    labels: &AF_POINT_LABELS_105,
+    schema: 9,
+    columns: 15,
+    rows: 7,
+    shortened_rows: &[],
+    column_step: 200.0 / 5568.0,
+    side_columns: 5,
+    side_gap: 138.0 / 5568.0,
+    row_step: 196.0 / 3712.0,
+    point_width: 138.0 / 5568.0,
+    first_used_byte: 0x0A,
+    used_bytes: 14,
 };
 
 pub(in crate::raw) fn read_focus_points(
@@ -164,8 +250,9 @@ pub(in crate::raw) fn read_focus_points(
     let af_info = note
         .tiff
         .read_bytes(source, &note.ifd, tag::NIKON_AF_INFO_2, LONGEST_AF_INFO)?;
+    let crop = read_crop_frame(source, note)?;
     Ok(af_info.map_or_else(FocusPoints::default, |af_info| {
-        focus_points_in_af_info(&af_info, note.tiff.byte_order, picture_size)
+        focus_points_in_af_info(&af_info, note.tiff.byte_order, picture_size, crop)
     }))
 }
 
@@ -173,16 +260,21 @@ fn focus_points_in_af_info(
     af_info: &[u8],
     byte_order: ByteOrder,
     picture_size: Option<(u32, u32)>,
+    crop: Option<CropFrame>,
 ) -> FocusPoints {
     match af_info.get(..VERSION_LENGTH) {
-        Some(b"0300" | b"0301") => {
-            image_space_focus(af_info, byte_order, EXPEED_6_AREA, picture_size)
-        }
+        Some(b"0300") => image_space_focus(af_info, byte_order, EXPEED_6_AREA, picture_size),
+        Some(b"0301") => match af_info.get(COORDINATES_AVAILABLE_BYTE) {
+            Some(&COORDINATES_AVAILABLE) => {
+                image_space_focus(af_info, byte_order, EXPEED_6_AREA, picture_size)
+            }
+            _ => viewfinder_focus(af_info, byte_order, AF_INFO_0301, picture_size, crop),
+        },
         Some(b"0400" | b"0401" | b"0402") => {
             image_space_focus(af_info, byte_order, EXPEED_7_AREA, picture_size)
         }
-        Some(b"0100") => viewfinder_focus(af_info, byte_order, AF_INFO_0100, picture_size),
-        Some(b"0101") => viewfinder_focus(af_info, byte_order, AF_INFO_0101, picture_size),
+        Some(b"0100") => viewfinder_focus(af_info, byte_order, AF_INFO_0100, picture_size, crop),
+        Some(b"0101") => viewfinder_focus(af_info, byte_order, AF_INFO_0101, picture_size, crop),
         _ => FocusPoints::default(),
     }
 }
@@ -208,6 +300,7 @@ fn viewfinder_focus(
     byte_order: ByteOrder,
     layout: ViewfinderLayout,
     picture_size: Option<(u32, u32)>,
+    crop: Option<CropFrame>,
 ) -> FocusPoints {
     if af_info.get(DETECTION_METHOD_BYTE) == Some(&CONTRAST_DETECT) {
         return FocusPoints {
@@ -223,18 +316,22 @@ fn viewfinder_focus(
         .copied()
         .filter(|&number| number != NO_PRIMARY_POINT)
         .map(usize::from);
-    let primary = primary_label_number.and_then(|number| point_in_grid(grid, number));
-    FocusPoints {
-        primary,
-        others: points_used_other_than(af_info, grid, primary_label_number),
-    }
+    let primary = primary_label_number
+        .and_then(|number| point_in_grid(grid, number))
+        .and_then(|area| viewfinder_point_in_crop(area, crop));
+    let others = points_used_other_than(af_info, grid, primary_label_number)
+        .into_iter()
+        .filter_map(|area| viewfinder_point_in_crop(area, crop))
+        .collect();
+    FocusPoints { primary, others }
 }
 
 fn grid_of(af_info: &[u8], layout: ViewfinderLayout) -> Option<PointGrid> {
     let schema = *af_info.get(POINT_SCHEMA_BYTE)?;
-    [GRID_51, GRID_153]
-        .into_iter()
-        .filter(|grid| layout.supports_153_points || grid.schema == GRID_51.schema)
+    layout
+        .grids
+        .iter()
+        .copied()
         .find(|grid| grid.schema == schema)
 }
 
@@ -244,7 +341,7 @@ fn points_used_other_than(
     primary_label_number: Option<usize>,
 ) -> Vec<FocusArea> {
     let used_bits = af_info
-        .get(POINTS_USED_FIRST_BYTE..POINTS_USED_FIRST_BYTE + grid.used_bytes)
+        .get(grid.first_used_byte..grid.first_used_byte + grid.used_bytes)
         .unwrap_or_default();
     used_bits
         .iter()
@@ -267,8 +364,13 @@ fn point_in_grid(grid: PointGrid, label_number: usize) -> Option<FocusArea> {
     let shift = usize::from(grid.shortened_rows.contains(&row));
     let column = column_number.checked_sub(1)? + shift;
     let offset_from_middle = |index: usize, count: usize| index as f32 - (count as f32 - 1.0) / 2.0;
+    let column_offset = offset_from_middle(column, grid.columns);
+    let side_gap = match column < grid.side_columns || column + grid.side_columns >= grid.columns {
+        true => column_offset.signum() * grid.side_gap,
+        false => 0.0,
+    };
     Some(FocusArea {
-        center_x: 0.5 + offset_from_middle(column, grid.columns) * grid.column_step,
+        center_x: 0.5 + column_offset * grid.column_step + side_gap,
         center_y: 0.5 + offset_from_middle(row, grid.rows) * grid.row_step,
         width: grid.point_width,
         height: grid.point_width * SENSOR_ASPECT,
@@ -324,7 +426,7 @@ mod tests {
     }
 
     fn focus_points_in_af_info(af_info: &[u8], byte_order: ByteOrder) -> FocusPoints {
-        super::focus_points_in_af_info(af_info, byte_order, None)
+        super::focus_points_in_af_info(af_info, byte_order, None, None)
     }
 
     fn expeed_6_af_info(coordinates_available: u8, centre: (u16, u16)) -> Vec<u8> {
@@ -559,7 +661,8 @@ mod tests {
             ((480, 0), (0, 0), None, None),
         ] {
             let af_info = expeed_7_af_info(b"0400", ByteOrder::Little, image, centre);
-            let area = super::focus_points_in_af_info(&af_info, ByteOrder::Little, picture).primary;
+            let area =
+                super::focus_points_in_af_info(&af_info, ByteOrder::Little, picture, None).primary;
 
             let placed = area.map(|area| [area.center_x, area.center_y, area.width, area.height]);
             assert_eq!(
@@ -573,6 +676,61 @@ mod tests {
                     "{centre:?} {picture:?}: {placed:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_d6_names_and_places_its_105_viewfinder_points() {
+        let mut af_info = viewfinder_af_info(b"0301", 9, 0x38, 0);
+        for (number, label, x, y) in [
+            (102, "A1", 1246.0, 1268.0),
+            (105, "G1", 1246.0, 2444.0),
+            (67, "A15", 4322.0, 1268.0),
+            (70, "G15", 4322.0, 2444.0),
+            (1, "D8", 2784.0, 1856.0),
+            (71, "D5", 2046.0, 1856.0),
+            (29, "D6", 2384.0, 1856.0),
+        ] {
+            assert_eq!(AF_POINT_LABELS_105[number - 1], label);
+            af_info[0x38] = number as u8;
+            let area = focus_points_in_af_info(&af_info, ByteOrder::Little)
+                .primary
+                .unwrap();
+            assert!(
+                near(area.center_x, x / 5568.0) && near(area.center_y, y / 3712.0),
+                "{label}: {area:?}"
+            );
+            assert!(near(area.width, 138.0 / 5568.0) && near(area.height, 138.0 / 3712.0));
+        }
+        let z_body = viewfinder_af_info(b"0300", 0, 0x38, 43);
+        assert!(!focus_points_in_af_info(&z_body, ByteOrder::Little).is_known());
+    }
+
+    #[test]
+    fn viewfinder_points_are_moved_into_the_centred_crop_and_outside_points_are_dropped() {
+        let half = crop_frame_from_values(&[2, 6000, 4000, 3000, 2000, 1500, 1000]);
+        let square = crop_frame_from_values(&[17, 5568, 3712, 3712, 3712, 928, 0]);
+        let d6_center = viewfinder_af_info(b"0301", 9, 0x38, 1);
+        let d5_corner = viewfinder_af_info(b"0101", 7, 0x44, 149);
+        for (block, crop, expected) in [
+            (&d6_center, half, Some([0.5, 0.5, 0.0496, 0.0744])),
+            (&d5_corner, square, None),
+            (&d5_corner, None, Some([0.156, 0.276, 0.02, 0.03])),
+        ] {
+            let area = super::focus_points_in_af_info(block, ByteOrder::Little, None, crop).primary;
+            let placed = area.map(|area| [area.center_x, area.center_y, area.width, area.height]);
+            assert_eq!(placed.is_some(), expected.is_some());
+            for (actual, expected) in placed.iter().flatten().zip(expected.iter().flatten()) {
+                assert!(near(*actual, *expected), "{placed:?} != {expected:?}");
+            }
+        }
+        for values in [
+            &[2, 6000, 4000, 3000, 2000, 1500][..],
+            &[2, 6000, 4000, 0, 2000, 1500, 1000],
+            &[2, 6000, 4000, 6001, 2000, 0, 0],
+            &[2, 6000, 4000, 3000, 2000, 4000, 0],
+        ] {
+            assert!(crop_frame_from_values(values).is_none());
         }
     }
 
