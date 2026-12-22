@@ -87,6 +87,7 @@ fn rendered_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
         size_limit_bytes: options.size_limit_bytes(),
         crop: request.crop.filter(|_| options.apply_crop),
         long_edge: options.resize_long_edge,
+        convert_to_srgb: options.convert_to_srgb,
         watermark: options.watermark.clone(),
         orientation: request.orientation,
     };
@@ -270,9 +271,10 @@ mod tests {
     }
 
     #[test]
-    fn a_watermark_is_planned_only_for_photos_saved_as_jpeg() {
+    fn picture_options_are_planned_only_for_photos_saved_as_jpeg() {
         let mut pair = paired(scenario());
         pair.options.watermark = Some(a_watermark());
+        pair.options.convert_to_srgb = true;
 
         assert!(
             planned_contents(&pair)
@@ -284,7 +286,8 @@ mod tests {
         let contents = planned_contents(&pair);
         assert!(matches!(
             contents.as_slice(),
-            [Content::Rendered { spec, .. }] if spec.watermark == Some(a_watermark())
+            [Content::Rendered { spec, .. }]
+                if spec.watermark == Some(a_watermark()) && spec.convert_to_srgb
         ));
     }
 

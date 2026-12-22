@@ -14,7 +14,7 @@ PhotoRig is built around the same folder-based ingest, culling, captioning, and 
 - **Code replacements (`.txt` / `.tsv`):** Uses the same tab-delimited file format, `//` comments, `=` delimiter, and `#2` / `#3` alternate column selectors.
 - **Variables:** Supports Photo Mechanic-style `{variable}` tokens in metadata templates and renaming patterns.
 - **Multi-card ingest:** Copies multiple cards in parallel to primary and backup drives with checksum verification, incremental ingest, and culling while files are still copying. See [Ingest](/docs/ingest).
-- **Transmit:** Sends originals or converted JPEGs over FTP, FTPS, and SFTP with optional crop, resize, watermark, renaming, XMP sidecars, and auto-send on tag. See [Transmit](/docs/transmit).
+- **Transmit:** Sends originals or converted JPEGs over FTP, FTPS, and SFTP with optional crop, resize, sRGB conversion, watermark, renaming, XMP sidecars, and auto-send on tag. See [Transmit](/docs/transmit).
 - **External editors and voice memos:** Launches Photoshop, Lightroom, darktable, or any editor on your selection, and plays camera voice memos directly in the app.
 - **Full keyboard workflow:** Navigate, cull, caption, apply templates, and upload without leaving the keyboard, with every binding customizable in **Settings → Keyboard**.
 

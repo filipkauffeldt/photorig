@@ -12,6 +12,11 @@ pub(crate) enum SendError {
     Unencodable { path: PathBuf, message: String },
     #[error("cannot write {}: {message}", display_path(path))]
     Unwritable { path: PathBuf, message: String },
+    #[error("cannot convert {} to sRGB: {reason}", display_path(path))]
+    Unconvertible {
+        path: PathBuf,
+        reason: super::source_facts::UnknownColors,
+    },
     #[error("cannot watermark {}: {failure}", display_path(path))]
     Unwatermarkable {
         path: PathBuf,

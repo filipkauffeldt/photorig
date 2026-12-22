@@ -44,6 +44,7 @@ pub(crate) struct SendOptions {
     pub(crate) paired_files: PairedFiles,
     pub(crate) voice_memos: bool,
     pub(crate) apply_crop: bool,
+    pub(crate) convert_to_srgb: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) resize_long_edge: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,6 +75,7 @@ impl Default for SendOptions {
             paired_files: PairedFiles::default(),
             voice_memos: false,
             apply_crop: true,
+            convert_to_srgb: false,
             resize_long_edge: None,
             watermark: None,
             metadata_template: None,
@@ -129,6 +131,7 @@ mod tests {
         assert_eq!(options.paired_files, PairedFiles::Both);
         assert!(!options.voice_memos);
         assert_eq!(options.resize_long_edge, None);
+        assert!(!options.convert_to_srgb);
         assert_eq!(options.watermark, None);
     }
 

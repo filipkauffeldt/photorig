@@ -26,7 +26,17 @@ const MOST_CACHED_PROFILES: usize = 32;
 const FNV_128_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 const FNV_128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
-type SharedTransform = Option<Arc<Transform8BitExecutor>>;
+type SharedTransform = Result<Option<Arc<Transform8BitExecutor>>, UnusableProfile>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum UnusableProfile {
+    #[error("its color profile is damaged")]
+    Damaged,
+    #[error("its color profile is not RGB")]
+    NotRgb,
+    #[error("its color profile is of an unsupported kind")]
+    Unsupported,
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct DisplayColors {
@@ -37,7 +47,7 @@ impl DisplayColors {
     pub(crate) fn of(item: &Item) -> Self {
         let to_srgb = match item {
             Item::File { path, .. } => {
-                profile_of_file(path).and_then(|profile| transform_to_srgb(&profile))
+                profile_of_file(path).and_then(|profile| transform_for_display(&profile))
             }
             Item::Synthetic(_) => None,
         };
@@ -51,7 +61,7 @@ impl DisplayColors {
         let embedded_profile = header.icc_profile();
         let profile = source_profile(embedded_profile.as_deref(), camera_color_space);
         Self {
-            to_srgb: profile.and_then(|profile| transform_to_srgb(&profile)),
+            to_srgb: profile.and_then(|profile| transform_for_display(&profile)),
         }
     }
 
@@ -78,6 +88,20 @@ pub(crate) fn source_profile(
         }
         (None, _) => None,
     }
+}
+
+pub(crate) fn convert_pixels_to_srgb(
+    profile: &[u8],
+    rgba: &mut [u8],
+) -> Result<(), UnusableProfile> {
+    if let Some(transform) = transform_to_srgb(profile)? {
+        convert_in_place(&transform, rgba);
+    }
+    Ok(())
+}
+
+fn transform_for_display(profile: &[u8]) -> Option<Arc<Transform8BitExecutor>> {
+    transform_to_srgb(profile).ok().flatten()
 }
 
 fn profile_of_file(path: &Path) -> Option<Vec<u8>> {
@@ -208,9 +232,12 @@ fn follows_curve_of(found: Option<&ToneReprCurve>, expected: Option<&ToneReprCur
 }
 
 fn build_transform_to_srgb(profile: &[u8]) -> SharedTransform {
-    let source = parsed_profile(profile)?;
-    if source.color_space != DataColorSpace::Rgb || is_srgb(&source) {
-        return None;
+    let source = parsed_profile(profile).ok_or(UnusableProfile::Damaged)?;
+    if source.color_space != DataColorSpace::Rgb {
+        return Err(UnusableProfile::NotRgb);
+    }
+    if is_srgb(&source) {
+        return Ok(None);
     }
     let options = TransformOptions {
         rendering_intent: RenderingIntent::RelativeColorimetric,
@@ -223,7 +250,8 @@ fn build_transform_to_srgb(profile: &[u8]) -> SharedTransform {
             Layout::Rgba,
             options,
         )
-        .ok()
+        .map(Some)
+        .map_err(|_| UnusableProfile::Unsupported)
 }
 
 fn convert_in_place(transform: &Arc<Transform8BitExecutor>, rgba: &mut [u8]) {
@@ -246,10 +274,10 @@ pub(crate) mod tests {
 
     use super::*;
 
-    const STORED: [u8; 3] = [128, 64, 64];
-    const ADOBE_RGB_STORED_SHOWN_IN_SRGB: [u8; 3] = [146, 62, 62];
+    pub(crate) const STORED: [u8; 3] = [128, 64, 64];
+    pub(crate) const ADOBE_RGB_STORED_SHOWN_IN_SRGB: [u8; 3] = [146, 62, 62];
 
-    fn solid_jpeg(color_space: ExifColorSpace) -> Vec<u8> {
+    pub(crate) fn solid_jpeg(color_space: ExifColorSpace) -> Vec<u8> {
         let [red, green, blue] = STORED;
         let picture = RgbaImage {
             width: 64,
@@ -275,7 +303,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn with_app_segment(jpeg: &[u8], marker: u8, payload: &[u8]) -> Vec<u8> {
+    pub(crate) fn with_app_segment(jpeg: &[u8], marker: u8, payload: &[u8]) -> Vec<u8> {
         let length = u16::try_from(payload.len() + 2).unwrap();
         let mut with_segment = jpeg[..2].to_vec();
         with_segment.extend([0xff, marker]);
@@ -353,8 +381,8 @@ pub(crate) mod tests {
         let mut cache = TransformCache::default();
         let profile = adobe_rgb_1998_compatible_profile();
 
-        let first = cache.transform_to_srgb(&profile).unwrap();
-        let second = cache.transform_to_srgb(&profile).unwrap();
+        let first = cache.transform_to_srgb(&profile).unwrap().unwrap();
+        let second = cache.transform_to_srgb(&profile).unwrap().unwrap();
 
         assert!(Arc::ptr_eq(&first, &second));
     }
@@ -363,9 +391,9 @@ pub(crate) mod tests {
     fn a_reused_transform_converts_like_a_fresh_one() {
         let mut cache = TransformCache::default();
         let profile = adobe_rgb_1998_compatible_profile();
-        let fresh = build_transform_to_srgb(&profile).unwrap();
-        cache.transform_to_srgb(&profile);
-        let reused = cache.transform_to_srgb(&profile).unwrap();
+        let fresh = build_transform_to_srgb(&profile).unwrap().unwrap();
+        let _ = cache.transform_to_srgb(&profile);
+        let reused = cache.transform_to_srgb(&profile).unwrap().unwrap();
         let mut converted_by_fresh = adobe_rgb_pixels();
         let mut converted_by_reused = adobe_rgb_pixels();
 
@@ -381,8 +409,8 @@ pub(crate) mod tests {
         let mut cache = TransformCache::default();
         let profile = srgb_compatible_profile();
 
-        assert!(cache.transform_to_srgb(&profile).is_none());
-        assert!(cache.transform_to_srgb(&profile).is_none());
+        assert!(matches!(cache.transform_to_srgb(&profile), Ok(None)));
+        assert!(matches!(cache.transform_to_srgb(&profile), Ok(None)));
     }
 
     #[test]
@@ -390,10 +418,10 @@ pub(crate) mod tests {
         let mut cache = TransformCache::default();
         let adobe = adobe_rgb_1998_compatible_profile();
         for variation in 0..=MOST_CACHED_PROFILES {
-            cache.transform_to_srgb(&[adobe.as_slice(), &[variation as u8]].concat());
+            let _ = cache.transform_to_srgb(&[adobe.as_slice(), &[variation as u8]].concat());
         }
 
-        assert!(cache.transform_to_srgb(&adobe).is_some());
+        assert!(matches!(cache.transform_to_srgb(&adobe), Ok(Some(_))));
     }
 
     #[test]

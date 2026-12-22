@@ -6,13 +6,15 @@ use std::path::Path;
 use chrono::NaiveDateTime;
 use photorig_meta::{
     ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, read_jpeg_segments,
-    sidecar_capture_time,
+    sidecar_capture_time, srgb_compatible_profile,
 };
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawFile, RawInfo};
 
 use super::error::SendError;
 use crate::build_info::VERSION;
-use crate::display_color::{icc_profile_is_srgb, source_profile};
+use crate::display_color::{
+    UnusableProfile, convert_pixels_to_srgb, icc_profile_is_srgb, source_profile,
+};
 use crate::facts::is_jpeg;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -20,6 +22,14 @@ pub(crate) struct SourceFacts {
     pub(crate) info: RawInfo,
     pub(crate) capture_time: Option<NaiveDateTime>,
     pub(crate) icc_profile: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum UnknownColors {
+    #[error(transparent)]
+    Profile(#[from] UnusableProfile),
+    #[error("it is marked uncalibrated and has no color profile")]
+    Uncalibrated,
 }
 
 pub(crate) fn read_source_facts(source: &Path) -> Result<SourceFacts, SendError> {
@@ -93,6 +103,23 @@ pub(super) fn facts_of_raw(
         capture_time: sidecar_capture_time(source).or(info.capture_time),
         info,
         icc_profile,
+    })
+}
+
+pub(super) fn convert_to_srgb(
+    facts: SourceFacts,
+    rgba: &mut [u8],
+) -> Result<SourceFacts, UnknownColors> {
+    match profile_to_embed(&facts) {
+        Some(profile) => convert_pixels_to_srgb(&profile, rgba)?,
+        None if facts.info.color_space == Some(CameraColorSpace::Uncalibrated) => {
+            return Err(UnknownColors::Uncalibrated);
+        }
+        None => {}
+    }
+    Ok(SourceFacts {
+        icc_profile: Some(srgb_compatible_profile()),
+        ..facts
     })
 }
 

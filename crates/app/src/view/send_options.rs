@@ -98,6 +98,16 @@ pub(super) fn operations_rows(draft: &SendOptionsDraft, slot: DraftSlot) -> Vec<
             ),
         ));
         rows.push(labelled_row("Resize", resize_field(draft, slot)));
+        rows.push(labelled_row(
+            "Convert to sRGB",
+            switch(
+                "Convert to sRGB",
+                "send-srgb",
+                draft.convert_to_srgb,
+                slot,
+                |draft| draft.convert_to_srgb = !draft.convert_to_srgb,
+            ),
+        ));
         rows.extend(watermark_rows(draft, slot));
     }
     rows.push(labelled_row("Template", template_control(draft, slot)));

@@ -86,6 +86,8 @@ struct SavedRenderSpec {
     crop: Option<SavedCrop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     long_edge: Option<u32>,
+    #[serde(default)]
+    convert_to_srgb: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     watermark: Option<Watermark>,
     orientation: Orientation,
@@ -203,6 +205,7 @@ fn save_render_spec(spec: &RenderSpec) -> SavedRenderSpec {
         size_limit_bytes: spec.size_limit_bytes,
         crop: spec.crop.map(save_crop),
         long_edge: spec.long_edge,
+        convert_to_srgb: spec.convert_to_srgb,
         watermark: spec.watermark.clone(),
         orientation: spec.orientation,
     }
@@ -214,6 +217,7 @@ fn restore_render_spec(saved: SavedRenderSpec) -> RenderSpec {
         size_limit_bytes: saved.size_limit_bytes,
         crop: saved.crop.map(restore_crop),
         long_edge: saved.long_edge,
+        convert_to_srgb: saved.convert_to_srgb,
         watermark: saved.watermark,
         orientation: saved.orientation,
     }
@@ -282,6 +286,7 @@ mod tests {
                         angle_degrees: 1.5,
                     }),
                     long_edge: Some(2048),
+                    convert_to_srgb: true,
                     watermark: Some(Watermark {
                         mark: WatermarkMark::Text {
                             text: "Alex Photo".into(),
