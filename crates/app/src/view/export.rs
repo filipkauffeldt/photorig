@@ -3,11 +3,12 @@ use rune_kit::{Button, ButtonVariant, Switch, TextInput};
 
 use super::dialog_header;
 use super::resize_control::{ResizeControl, ResizeTarget, resize_control};
+use super::send_options::{labelled_row, videos_row};
 use super::stops::switch_stop;
 use crate::state::{ExportDialog, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn export_dialog(dialog: &ExportDialog) -> El {
+pub(super) fn export_dialog(state: &State, dialog: &ExportDialog) -> El {
     let (width, height) = size::EXPORT_DIALOG;
     col()
         .key("export-dialog")
@@ -25,20 +26,12 @@ pub(super) fn export_dialog(dialog: &ExportDialog) -> El {
         .children(
             (dialog.resize.enabled).then(|| labelled_row("Convert to sRGB", srgb_switch(dialog))),
         )
-        .child(export_row(dialog))
-}
-
-fn labelled_row(name: &'static str, control: El) -> El {
-    row()
-        .w_full()
-        .h(size::SETTINGS_ROW)
-        .gap(space::L)
-        .center_y()
-        .child(
-            el().w(size::SETTINGS_LABEL)
-                .child(text(name).font(type_::BODY).color(colors().muted)),
+        .children(
+            (dialog.resize.enabled)
+                .then(|| videos_row(state, "Copied unchanged", "export-videos"))
+                .flatten(),
         )
-        .child(control)
+        .child(export_row(dialog))
 }
 
 fn folder_choice(dialog: &ExportDialog) -> El {

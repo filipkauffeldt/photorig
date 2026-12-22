@@ -35,6 +35,18 @@ pub(super) fn labelled_row(name: &'static str, control: El) -> El {
         .child(control)
 }
 
+pub(super) fn videos_row(state: &State, unchanged: &'static str, key: &'static str) -> Option<El> {
+    let selects_a_video = (state.browsing.action_targets().into_iter())
+        .any(|index| state.picture_sources().is_video(index));
+    selects_a_video.then(|| {
+        let line = text(unchanged)
+            .key(key)
+            .font(type_::BODY)
+            .color(colors().muted);
+        labelled_row("Videos", line)
+    })
+}
+
 pub(super) fn group_title(name: &'static str) -> El {
     row()
         .w_full()

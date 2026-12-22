@@ -149,3 +149,30 @@ fn what_is_counted_is_called_files_while_a_video_is_among_it() {
     assert_eq!(toast_message(&app).as_deref(), Some("Deleted 1 file"));
     assert!(text_of(&app, "counts").starts_with("1 photo"));
 }
+
+#[test]
+fn a_resized_export_says_its_videos_are_copied_unchanged() {
+    let folder = folder_with_a_photo_and_a_video();
+    let mut app = open_listed_folder(&folder, 2);
+    let target = tempfile::tempdir().unwrap();
+    app.command_key('a');
+    app.key_with(Key::Command('e'), shift_command());
+    app.settle();
+    assert!(!app.shows("export-videos"));
+
+    app.click("export-resize-toggle");
+    assert!(app.shows("export-videos"));
+    app.click("export-browse");
+    app.runtime
+        .resolve_file_dialog(Some(target.path().to_owned()))
+        .unwrap();
+    app.settle();
+    app.click("export-run");
+
+    app.wait_until("the export finishes", |state| {
+        state
+            .notices
+            .toast()
+            .is_some_and(|toast| toast.message == "Exported 2 files")
+    });
+}

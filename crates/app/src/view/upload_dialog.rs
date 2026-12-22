@@ -3,7 +3,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Select};
 
 use super::dialog_header;
 use super::send_options::{
-    group_title, if_exists_row, labelled_row, operations_rows, transmit_rows,
+    group_title, if_exists_row, labelled_row, operations_rows, transmit_rows, videos_row,
 };
 use crate::send::Transmit;
 use crate::state::{DraftSlot, State, UploadDialog};
@@ -33,7 +33,12 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .child(if_exists_row(&dialog.options, SLOT))
         .child(group_title("Transmit"))
         .children(transmit_rows(&dialog.options, SLOT))
-        .children(videos_row(state, dialog))
+        // Watermarking and resizing come with saving as JPEG, which leaves videos out.
+        .children(
+            (dialog.options.transmit == Transmit::SavedAsJpeg)
+                .then(|| videos_row(state, "Sent unchanged", "upload-videos"))
+                .flatten(),
+        )
         .child(group_title("Operations"))
         .children(operations_rows(&dialog.options, SLOT));
     col()
@@ -95,21 +100,6 @@ fn destination_choice(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>
         })
         .build(kit(), popups);
     el().grow(1.0).min_w(0.0).child(select)
-}
-
-// Resizing and watermarking come with saving as JPEG, which leaves videos out.
-fn videos_row(state: &State, dialog: &UploadDialog) -> Option<El> {
-    let selects_a_video = (state.browsing.action_targets().into_iter())
-        .any(|index| state.picture_sources().is_video(index));
-    (dialog.options.transmit == Transmit::SavedAsJpeg && selects_a_video).then(|| {
-        labelled_row(
-            "Videos",
-            text("Sent unchanged")
-                .key("upload-videos")
-                .font(type_::BODY)
-                .color(colors().muted),
-        )
-    })
 }
 
 fn selection_count(state: &State) -> El {
