@@ -309,7 +309,16 @@ impl Tiff {
         source: &mut impl Source,
         entry: &Entry,
     ) -> Result<Vec<u32>> {
-        let value_count = entry.value_count.min(MAX_NUMERIC_VALUES);
+        self.read_unsigned_values_up_to(source, entry, MAX_NUMERIC_VALUES)
+    }
+
+    pub(crate) fn read_unsigned_values_up_to(
+        &self,
+        source: &mut impl Source,
+        entry: &Entry,
+        longest_accepted: u32,
+    ) -> Result<Vec<u32>> {
+        let value_count = entry.value_count.min(longest_accepted);
         (0..u64::from(value_count))
             .map(|value_index| {
                 let position = entry.value_position + value_index * entry.bytes_per_value();
