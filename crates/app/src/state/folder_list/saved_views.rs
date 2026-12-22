@@ -8,6 +8,7 @@ use super::super::{Filter, State};
 use super::FolderList;
 use super::memory::{RememberedPlace, RememberedView};
 use super::view_writer::FolderViewsToWrite;
+use crate::config_files;
 use crate::config_files::ConfigFiles;
 use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::folder_views_file::{self, FolderViewsFile, SavedChecks, SavedFolderView, SavedPlace};
@@ -81,7 +82,7 @@ impl State {
             Ok(Some(file)) => self.folder_list.remember_the_folder_views_of(file),
             Ok(None) => {}
             Err(_) => {
-                folder_views_file::set_aside_as_bad(&path).ok();
+                config_files::set_aside_as_bad(&path).ok();
             }
         }
     }

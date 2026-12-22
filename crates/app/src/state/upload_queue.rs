@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::State;
+use crate::config_files;
 use crate::error::describe;
 use crate::problem::Problem;
 use crate::upload::marks_file::{self, MarksFileError, MarksJournal, ReplayedMarks};
@@ -27,7 +28,7 @@ impl State {
             }
             Ok(None) => {}
             Err(failure) => {
-                let kept = queue_file::set_aside_as_bad(&path);
+                let kept = config_files::set_aside_as_bad(&path);
                 let detail = match kept {
                     Ok(bad) => format!(
                         "{}. The file was kept as {}.",
@@ -64,7 +65,7 @@ fn saved_marks_or_a_fresh_start(path: &std::path::Path) -> Option<ReplayedMarks>
         Ok(saved) => saved,
         Err(failure @ MarksFileError::NotAMarksFile { .. }) => {
             eprintln!("upload marks: {failure}");
-            marks_file::set_aside_as_bad(path).ok();
+            config_files::set_aside_as_bad(path).ok();
             None
         }
         Err(failure) => {

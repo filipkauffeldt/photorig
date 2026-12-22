@@ -4,10 +4,11 @@ use std::path::PathBuf;
 use photorig_transfer::{DestinationPreset, JobId, UploadJob};
 
 use super::{QueuedUpload, Recipe, SendHistory, UploadJobView, UploadPhase, Uploads};
+use crate::library;
 use crate::metadata::SaveCheck;
 use crate::upload::work::{
     CancelFlag, NoticeSink, PhotoToPlan, PlanPhoto, PrepareFile, PreparePool, PrepareUpload,
-    PrepareWork, PreparedUpload, UploadTarget, file_name_of, prepare_worker_limit,
+    PrepareWork, PreparedUpload, UploadTarget, prepare_worker_limit,
 };
 
 pub(crate) enum CanceledPreparation {
@@ -205,7 +206,7 @@ impl Uploads {
         let placeholder = self.queue.reserve_job_id();
         self.jobs.push(UploadJobView {
             job: placeholder,
-            file_name: file_name_of(&photo.record.path),
+            file_name: library::file_name(&photo.record.path),
             destination_name: photo.target.destination_name.clone(),
             phase: UploadPhase::Preparing,
             bytes_sent: 0,

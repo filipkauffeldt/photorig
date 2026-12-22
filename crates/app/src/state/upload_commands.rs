@@ -26,8 +26,7 @@ use crate::state::{
 use crate::upload::connection_test::{TestOutcome, failure_problem, run_connection_test};
 use crate::upload::marks_file::KeptMark;
 use crate::upload::work::{
-    ExportEntry, ExportRequest, PhotoToPlan, PlannedPhoto, UploadTarget, WorkNotice, file_name_of,
-    run_export,
+    ExportEntry, ExportRequest, PhotoToPlan, PlannedPhoto, UploadTarget, WorkNotice, run_export,
 };
 use crate::view_text::counted;
 
@@ -96,7 +95,7 @@ impl State {
                 let path = photo.record.path.clone();
                 let target = photo.target.clone();
                 self.uploads.keep_unplanned(placeholder, *photo, &reason);
-                self.report_unprepared(path.clone(), &file_name_of(&path), &target, &reason);
+                self.report_unprepared(path.clone(), &library::file_name(&path), &target, &reason);
             }
             WorkNotice::PrepareFailed {
                 photo,
@@ -347,7 +346,7 @@ impl State {
                 (self.uploads)
                     .marks
                     .record_send(photo.clone(), KeptMark::Failed, destination);
-                (self.notices).show_failure(upload_failure(&file_name_of(&photo), &reason));
+                (self.notices).show_failure(upload_failure(&library::file_name(&photo), &reason));
             }
         }
     }

@@ -9,7 +9,6 @@ use chrono::{DateTime, Utc};
 use photorig_core::file_replacement::replace_file;
 use photorig_core::path::display_path;
 
-pub(crate) use crate::config_files::set_aside_as_bad;
 use crate::contained_panic::contain_a_panic;
 
 pub(crate) const KEPT_UPLOAD_MARKS: usize = 100_000;
