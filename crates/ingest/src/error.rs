@@ -25,6 +25,11 @@ pub enum IngestError {
     NoFreeName(String),
     #[error("destination {} is on the card at {}", destination.display(), card.display())]
     DestinationOnCard { destination: PathBuf, card: PathBuf },
+    #[error("destination {} and watched folder {} overlap", destination.display(), watched.display())]
+    WatchOverlaps {
+        destination: PathBuf,
+        watched: PathBuf,
+    },
     #[error("the backup folder is the destination folder")]
     BackupIsDestination,
     #[error("ingest was cancelled")]

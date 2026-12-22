@@ -101,8 +101,21 @@ impl Shot {
 }
 
 pub(crate) fn list_shots_in_filename_order(card_root: &Path) -> Result<Vec<Shot>, IngestError> {
-    let files = list_files(card_root, &folder_to_walk(card_root))?;
+    let files = list_files(card_root, Vanished::Fails)?;
     Ok(group_into_shots(files))
+}
+
+/// What a listing does about a file or folder that goes away while it is being listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Vanished {
+    Fails,
+    IsLeftOut,
+}
+
+impl Vanished {
+    fn leaves_out(self, failure: &io::Error) -> bool {
+        self == Self::IsLeftOut && failure.kind() == io::ErrorKind::NotFound
+    }
 }
 
 pub(crate) fn folder_to_walk(card_root: &Path) -> PathBuf {
@@ -114,41 +127,64 @@ pub(crate) fn folder_to_walk(card_root: &Path) -> PathBuf {
     }
 }
 
-fn list_files(card_root: &Path, start: &Path) -> Result<Vec<SourceFile>, IngestError> {
+pub(crate) fn list_files(
+    card_root: &Path,
+    vanished: Vanished,
+) -> Result<Vec<SourceFile>, IngestError> {
+    let start = folder_to_walk(card_root);
     let mut files = Vec::new();
-    let mut unvisited_folders = vec![start.to_owned()];
+    let mut unvisited_folders = vec![start.clone()];
     while let Some(folder) = unvisited_folders.pop() {
         let listing_failure = |source: io::Error| IngestError::ListCard {
             path: folder.clone(),
             source,
         };
-        for entry in fs::read_dir(&folder).map_err(listing_failure)? {
+        let entries = match fs::read_dir(&folder) {
+            Err(failure) if folder != start && vanished.leaves_out(&failure) => continue,
+            entries => entries.map_err(listing_failure)?,
+        };
+        for entry in entries {
             let entry = entry.map_err(listing_failure)?;
-            if is_hidden(&entry.file_name().to_string_lossy()) {
-                continue;
+            match inspect_entry(card_root, &entry) {
+                Ok(Entry::Folder) => unvisited_folders.push(entry.path()),
+                Ok(Entry::File(file)) => files.push(file),
+                Ok(Entry::LeftOut) => {}
+                Err(failure) if vanished.leaves_out(&failure) => {}
+                Err(failure) => return Err(listing_failure(failure)),
             }
-            // Not following symlinks: a link back up the tree would never end.
-            let file_type = entry.file_type().map_err(listing_failure)?;
-            if file_type.is_dir() {
-                unvisited_folders.push(entry.path());
-                continue;
-            }
-            if !file_type.is_file() {
-                continue;
-            }
-            let metadata = entry.metadata().map_err(listing_failure)?;
-            files.push(SourceFile {
-                relative_path: relative_to(card_root, &entry.path()),
-                kind: kind_of(&entry.path()),
-                path: entry.path(),
-                size: metadata.len(),
-                modified: metadata.modified().map_err(listing_failure)?,
-                locked: is_locked(&metadata),
-            });
         }
     }
     files.sort_by(|first, second| first.relative_path.cmp(&second.relative_path));
     Ok(files)
+}
+
+enum Entry {
+    Folder,
+    File(SourceFile),
+    LeftOut,
+}
+
+fn inspect_entry(card_root: &Path, entry: &fs::DirEntry) -> io::Result<Entry> {
+    if is_hidden(&entry.file_name().to_string_lossy()) {
+        return Ok(Entry::LeftOut);
+    }
+    // Not following symlinks: a link back up the tree would never end.
+    let file_type = entry.file_type()?;
+    if file_type.is_dir() {
+        return Ok(Entry::Folder);
+    }
+    if !file_type.is_file() {
+        return Ok(Entry::LeftOut);
+    }
+    let metadata = entry.metadata()?;
+    Ok(Entry::File(SourceFile {
+        relative_path: relative_to(card_root, &entry.path()),
+        kind: kind_of(&entry.path()),
+        path: entry.path(),
+        size: metadata.len(),
+        modified: metadata.modified()?,
+        locked: is_locked(&metadata),
+    }))
 }
 
 fn is_hidden(file_name: &str) -> bool {
@@ -184,7 +220,7 @@ fn kind_of(path: &Path) -> FileKind {
         .map_or(FileKind::Other, |(_, kind)| kind)
 }
 
-fn group_into_shots(files: Vec<SourceFile>) -> Vec<Shot> {
+pub(crate) fn group_into_shots(files: Vec<SourceFile>) -> Vec<Shot> {
     let mut attachments = Attachments::among(&files);
     let mut shots = Vec::new();
     for photo_kind in PHOTO_KINDS_IN_PRIMARY_ORDER {
@@ -253,7 +289,7 @@ impl Attachments {
     }
 }
 
-fn pairing_key(file: &SourceFile) -> PathBuf {
+pub(crate) fn pairing_key(file: &SourceFile) -> PathBuf {
     let stem = file.stem().to_lowercase();
     file.relative_path.with_file_name(stem)
 }
