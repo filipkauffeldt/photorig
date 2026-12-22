@@ -4,7 +4,7 @@ use rune_kit::{Menu, MenuItem, Placement, Select, SelectAppearance};
 use super::super::metadata::info_preview;
 use super::super::name_cut::cut_to;
 use super::{setting_row_with_label_width, sidebar, switcher};
-use crate::settings::{MultipleFolders, NameKind, NameTruncation};
+use crate::settings::{MultipleFolders, NameKind, NameTruncation, Settings};
 use crate::state::{SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
@@ -24,7 +24,7 @@ pub(super) fn display_settings(state: &State, window: &SettingsWindow, popups: &
             .gap(space::M)
             .child(display_row(
                 "Multiple folders",
-                multiple_folders_choice(state, window, popups),
+                multiple_folders_choice(&state.settings, window, popups),
             ))
             .child(display_row(
                 "File name truncation",
@@ -34,8 +34,13 @@ pub(super) fn display_settings(state: &State, window: &SettingsWindow, popups: &
                 "Folder name truncation",
                 truncation_choice(state, window, NameKind::Folder, popups),
             ))
-            .child(switcher::switcher_section(state, window))
-            .child(sidebar::sidebar_section(state, window, popups))
+            .child(switcher::switcher_section(&state.settings, window))
+            .child(sidebar::sidebar_section(
+                &state.photos,
+                &state.settings,
+                window,
+                popups,
+            ))
             .child(info_section(state)),
     )
 }
@@ -56,13 +61,17 @@ pub(super) fn display_row(name: &'static str, control: El) -> El {
     setting_row_with_label_width(name, size::DISPLAY_SETTINGS_LABEL, control)
 }
 
-fn multiple_folders_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
+fn multiple_folders_choice(
+    settings: &Settings,
+    window: &SettingsWindow,
+    popups: &mut Vec<El>,
+) -> El {
     let names = MultipleFolders::ALL.map(MultipleFolders::name);
     Select::new("multiple-folders", &names)
         .appearance(SelectAppearance::Field)
         .width(size::SETTINGS_SELECT)
         .menu_width(size::SETTINGS_SELECT)
-        .current(Some(state.settings.general.multiple_folders.name()))
+        .current(Some(settings.general.multiple_folders.name()))
         .label("Multiple folders")
         .open(window.multiple_folders_open)
         .on_toggle_tx(|state: &mut State, transaction: &mut Tx| {

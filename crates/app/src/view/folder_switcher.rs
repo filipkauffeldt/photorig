@@ -5,9 +5,10 @@ use super::glyphs;
 use super::marks::{cover, grouped_thousands};
 use super::name_cut::cut_name;
 use crate::loader::CoverTiles;
-use crate::settings::NameKind;
+use crate::settings::{NameKind, Settings};
 use crate::state::{
-    FOLDER_SWITCHER, State, SwitcherCard, switcher_card_key, switcher_card_removal_key,
+    FOLDER_SWITCHER, State, SwitcherCard, WindowLayout, switcher_card_key,
+    switcher_card_removal_key,
 };
 use crate::switcher_fit::{FitRules, Room, SwitcherFit, fit_switcher};
 use crate::theme::{colors, size, space, type_};
@@ -19,7 +20,7 @@ pub(super) fn switcher_panel(state: &State) -> El {
     let selected = state.folder_list.switcher_selected();
     let fit = fit_switcher(
         switcher_cards.len(),
-        room_in_the_window(state),
+        room_in_the_window(&state.window),
         FitRules::overview(),
     );
     let cards = switcher_cards
@@ -29,8 +30,8 @@ pub(super) fn switcher_panel(state: &State) -> El {
     switcher_frame(&fit, cards).key(FOLDER_SWITCHER)
 }
 
-fn room_in_the_window(state: &State) -> Room {
-    let [width, height] = state.window.window_size();
+fn room_in_the_window(window: &WindowLayout) -> Room {
+    let [width, height] = window.window_size();
     Room {
         width: width - 2.0 * space::XL,
         height: height - 2.0 * space::XL,
@@ -79,7 +80,7 @@ fn folder_card(
         .hover_fill(colors().raised)
         .hover_group()
         .child(mosaic(&card.tiles.clone().unwrap_or_default()).key(format!("mosaic{position}")))
-        .children(fit.shows_names().then(|| card_name(state, card)))
+        .children(fit.shows_names().then(|| card_name(&state.settings, card)))
         .children(
             fit.shows_counts()
                 .then(|| card.photo_count.map(photo_count))
@@ -96,7 +97,7 @@ fn folder_card(
 }
 
 pub(in crate::view) fn preview_card(
-    state: &State,
+    settings: &Settings,
     position: usize,
     card: &SwitcherCard,
     fit: &SwitcherFit,
@@ -104,7 +105,7 @@ pub(in crate::view) fn preview_card(
     card_frame(fit, Color::TRANSPARENT)
         .key(format!("preview-card{position}"))
         .child(mosaic(&card.tiles.clone().unwrap_or_default()))
-        .children(fit.shows_names().then(|| card_name(state, card)))
+        .children(fit.shows_names().then(|| card_name(settings, card)))
 }
 
 pub(in crate::view) fn placeholder_card(position: usize, fit: &SwitcherFit) -> El {
@@ -173,10 +174,10 @@ fn removal_cross(position: usize, always_shown: bool) -> El {
     }
 }
 
-fn card_name(state: &State, card: &SwitcherCard) -> El {
+fn card_name(settings: &Settings, card: &SwitcherCard) -> El {
     let set_icon = (card.folders.single().is_none())
         .then(|| icon(&glyphs::STACKED_FOLDERS, size::SWITCHER_SET_ICON).color(colors().muted));
-    let name = cut_name(text(card.name.clone()), NameKind::Folder, state)
+    let name = cut_name(text(card.name.clone()), NameKind::Folder, settings)
         .grow(1.0)
         .min_w(0.0)
         .font(type_::BODY)

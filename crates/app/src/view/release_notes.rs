@@ -1,12 +1,12 @@
 use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant};
 
-use crate::state::State;
+use crate::state::{State, Updates};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 
-pub(super) fn release_notes_sheet(state: &State) -> El {
-    let (title, notes) = match state.updates.status.offer() {
+pub(super) fn release_notes_sheet(updates: &Updates) -> El {
+    let (title, notes) = match updates.status.offer() {
         Some(offer) => (
             format!("What's new in PhotoRig {}", offer.version),
             offer.notes.clone(),

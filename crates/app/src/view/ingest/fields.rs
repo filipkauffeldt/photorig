@@ -7,8 +7,8 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::super::name_cut::cut_name;
-use crate::ingest::{first_file_landing_line, free_space_note};
-use crate::settings::{IngestFileTypes, IngestLocks, NameKind};
+use crate::ingest::{IngestState, first_file_landing_line, free_space_note};
+use crate::settings::{IngestFileTypes, IngestLocks, NameKind, Settings};
 use crate::state::{IngestPath, State};
 use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
@@ -35,7 +35,8 @@ pub(crate) fn ingest_fields(state: &State) -> El {
                 IngestPath::Destination,
                 None,
                 free_space_label(
-                    state,
+                    &state.settings,
+                    &state.ingest,
                     IngestPath::Destination,
                     defaults.destination.as_deref(),
                 ),
@@ -49,19 +50,36 @@ pub(crate) fn ingest_fields(state: &State) -> El {
                 defaults.backup.as_deref(),
                 IngestPath::Backup,
                 defaults.backup.as_ref().map(|_| "Remove backup"),
-                free_space_label(state, IngestPath::Backup, defaults.backup.as_deref()),
+                free_space_label(
+                    &state.settings,
+                    &state.ingest,
+                    IngestPath::Backup,
+                    defaults.backup.as_deref(),
+                ),
                 locked,
             ),
         ))
         .child(subfolder_rows(state, locked))
-        .child(field_row("Rename", rename_row(state, locked)))
-        .child(field_row("Types", file_types_choice(state)))
-        .child(field_row("Lock", locks_choice(state)))
-        .child(field_row("Rated only", rated_only_switch(state, locked)))
-        .child(field_row("Skip ingested", skip_row(state, locked)))
+        .child(field_row(
+            "Rename",
+            rename_row(&state.settings, &state.ingest, locked),
+        ))
+        .child(field_row("Types", file_types_choice(&state.settings)))
+        .child(field_row("Lock", locks_choice(&state.settings)))
+        .child(field_row(
+            "Rated only",
+            rated_only_switch(&state.settings, locked),
+        ))
+        .child(field_row(
+            "Skip ingested",
+            skip_row(&state.settings, locked),
+        ))
         .child(field_row("Template", template_choice(state, locked)))
-        .child(field_row("Verify", verify_switch(state, locked)))
-        .child(field_row("Eject when done", eject_when_done_switch(state)))
+        .child(field_row("Verify", verify_switch(&state.settings, locked)))
+        .child(field_row(
+            "Eject when done",
+            eject_when_done_switch(&state.settings),
+        ))
 }
 
 fn subfolder_rows(state: &State, locked: bool) -> El {
@@ -80,7 +98,10 @@ fn subfolder_rows(state: &State, locked: bool) -> El {
     });
     col()
         .w_full()
-        .child(field_row("Subfolder", folder_template(state, locked)))
+        .child(field_row(
+            "Subfolder",
+            folder_template(&state.ingest, locked),
+        ))
         .children(landing)
 }
 
@@ -144,7 +165,7 @@ fn path_choice(
             cut_shown_path(
                 text(shown).key(format!("{key}-path")).grow(1.0).min_w(0.0),
                 which,
-                state,
+                &state.settings,
             )
             .font(font)
             .color(ink),
@@ -154,15 +175,17 @@ fn path_choice(
         .child(browse)
 }
 
-fn free_space_label(state: &State, which: IngestPath, folder: Option<&Path>) -> Option<El> {
-    let available = *state.ingest.free_space.get(folder?)?;
-    let needed = state
-        .ingest
-        .amount_to_copy(&state.settings)
-        .map(|amount| match which {
-            IngestPath::Backup => amount.backup_bytes,
-            IngestPath::Destination | IngestPath::Template => amount.destination_bytes,
-        });
+fn free_space_label(
+    settings: &Settings,
+    ingest: &IngestState,
+    which: IngestPath,
+    folder: Option<&Path>,
+) -> Option<El> {
+    let available = *ingest.free_space.get(folder?)?;
+    let needed = ingest.amount_to_copy(settings).map(|amount| match which {
+        IngestPath::Backup => amount.backup_bytes,
+        IngestPath::Destination | IngestPath::Template => amount.destination_bytes,
+    });
     let note = free_space_note(available, needed);
     let ink = match note.warns {
         true => colors().text,
@@ -175,10 +198,10 @@ fn free_space_label(state: &State, which: IngestPath, folder: Option<&Path>) -> 
     Some(label)
 }
 
-fn cut_shown_path(shown: El, which: IngestPath, state: &State) -> El {
+fn cut_shown_path(shown: El, which: IngestPath, settings: &Settings) -> El {
     match which {
         IngestPath::Template => shown.truncate(),
-        IngestPath::Destination | IngestPath::Backup => cut_name(shown, NameKind::Folder, state),
+        IngestPath::Destination | IngestPath::Backup => cut_name(shown, NameKind::Folder, settings),
     }
 }
 
@@ -197,10 +220,10 @@ fn key_of(which: IngestPath) -> &'static str {
     }
 }
 
-fn folder_template(state: &State, locked: bool) -> El {
+fn folder_template(ingest: &IngestState, locked: bool) -> El {
     template_input(
         "folder-template",
-        &state.ingest.form.folder_template,
+        &ingest.form.folder_template,
         "Subfolder",
         "None",
         locked,
@@ -208,10 +231,10 @@ fn folder_template(state: &State, locked: bool) -> El {
     )
 }
 
-fn file_name_template(state: &State, locked: bool) -> El {
+fn file_name_template(ingest: &IngestState, locked: bool) -> El {
     template_input(
         "rename-template",
-        &state.ingest.form.file_name_template,
+        &ingest.form.file_name_template,
         "Rename",
         "{filename}",
         locked,
@@ -238,8 +261,8 @@ fn template_input(
     typing_stop(key, input).grow(1.0).min_w(0.0)
 }
 
-fn rename_row(state: &State, locked: bool) -> El {
-    let switch = Switch::new(state.settings.ingest.rename)
+fn rename_row(settings: &Settings, ingest: &IngestState, locked: bool) -> El {
+    let switch = Switch::new(settings.ingest.rename)
         .label("Rename")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -247,8 +270,8 @@ fn rename_row(state: &State, locked: bool) -> El {
         state.toggle_ingest_rename();
     };
     let switch = lockable_switch("rename-toggle", switch, toggle, locked);
-    let template = match state.settings.ingest.rename {
-        true => file_name_template(state, locked),
+    let template = match settings.ingest.rename {
+        true => file_name_template(ingest, locked),
         false => el().grow(1.0).min_w(0.0),
     };
     row()
@@ -260,10 +283,10 @@ fn rename_row(state: &State, locked: bool) -> El {
         .child(template)
 }
 
-fn file_types_choice(state: &State) -> El {
+fn file_types_choice(settings: &Settings) -> El {
     let selected = FILE_TYPES
         .iter()
-        .position(|&file_types| file_types == state.settings.ingest.file_types);
+        .position(|&file_types| file_types == settings.ingest.file_types);
     let labels = ["RAW", "JPEG", "All"];
     let control = SegmentedControl::new(&labels, selected)
         .label("File types")
@@ -279,10 +302,10 @@ fn file_types_choice(state: &State) -> El {
         .key("ingest-file-types")
 }
 
-fn locks_choice(state: &State) -> El {
+fn locks_choice(settings: &Settings) -> El {
     let selected = LOCKS
         .iter()
-        .position(|&locks| locks == state.settings.ingest.locks);
+        .position(|&locks| locks == settings.ingest.locks);
     let labels = ["Locked", "Unlocked", "All"];
     let control = SegmentedControl::new(&labels, selected)
         .label("Lock state")
@@ -298,8 +321,8 @@ fn locks_choice(state: &State) -> El {
         .key("ingest-locks")
 }
 
-fn rated_only_switch(state: &State, locked: bool) -> El {
-    let switch = Switch::new(state.settings.ingest.rated_only)
+fn rated_only_switch(settings: &Settings, locked: bool) -> El {
+    let switch = Switch::new(settings.ingest.rated_only)
         .label("Rated only")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -309,8 +332,8 @@ fn rated_only_switch(state: &State, locked: bool) -> El {
     lockable_switch("rated-only", switch, toggle, locked)
 }
 
-fn skip_row(state: &State, locked: bool) -> El {
-    let disabled = locked || !state.settings.ingest.skip_ingested;
+fn skip_row(settings: &Settings, locked: bool) -> El {
+    let disabled = locked || !settings.ingest.skip_ingested;
     let label = text("Copy missing files")
         .font(type_::BODY)
         .color(if disabled {
@@ -323,13 +346,13 @@ fn skip_row(state: &State, locked: bool) -> El {
         .min_w(0.0)
         .gap(space::L)
         .center_y()
-        .child(skip_ingested_switch(state, locked))
+        .child(skip_ingested_switch(settings, locked))
         .child(el().pl(space::XXL).child(label))
-        .child(copy_missing_switch(state, disabled))
+        .child(copy_missing_switch(settings, disabled))
 }
 
-fn skip_ingested_switch(state: &State, locked: bool) -> El {
-    let switch = Switch::new(state.settings.ingest.skip_ingested)
+fn skip_ingested_switch(settings: &Settings, locked: bool) -> El {
+    let switch = Switch::new(settings.ingest.skip_ingested)
         .label("Skip ingested")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -339,8 +362,8 @@ fn skip_ingested_switch(state: &State, locked: bool) -> El {
     lockable_switch("skip-ingested", switch, toggle, locked)
 }
 
-fn copy_missing_switch(state: &State, disabled: bool) -> El {
-    let switch = Switch::new(state.settings.ingest.copy_missing)
+fn copy_missing_switch(settings: &Settings, disabled: bool) -> El {
+    let switch = Switch::new(settings.ingest.copy_missing)
         .label("Copy missing files")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -379,8 +402,8 @@ fn template_choice(state: &State, locked: bool) -> El {
         )
 }
 
-fn verify_switch(state: &State, locked: bool) -> El {
-    let switch = Switch::new(state.settings.ingest.verify)
+fn verify_switch(settings: &Settings, locked: bool) -> El {
+    let switch = Switch::new(settings.ingest.verify)
         .label("Verify")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -390,8 +413,8 @@ fn verify_switch(state: &State, locked: bool) -> El {
     lockable_switch("verify", switch, toggle, locked)
 }
 
-fn eject_when_done_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings.ingest.eject_when_done)
+fn eject_when_done_switch(settings: &Settings) -> El {
+    let switch = Switch::new(settings.ingest.eject_when_done)
         .label("Eject when done")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {

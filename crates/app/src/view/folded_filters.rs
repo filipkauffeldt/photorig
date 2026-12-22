@@ -3,7 +3,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover};
 
 use super::detail_filters::{DETAIL_FILTER_BUTTON, detail_filter_rows};
 use super::mark_filters::{clear_action, clear_slot, label_options, star_options, tag_options};
-use crate::state::{Filter, Overlay, State};
+use crate::state::{Browsing, Filter, Overlay, Photos, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 const FILTER_BUTTON: &str = "filter-button";
@@ -46,13 +46,19 @@ fn name_and_count(style: rune::TextStyle, hiding_groups: usize) -> El {
 
 pub(super) fn filter_popover(state: &State) -> El {
     match state.header_is_folded() {
-        true => popover_under(FILTER_BUTTON, every_filter_row(state)),
-        false => popover_under(DETAIL_FILTER_BUTTON, [detail_rows_with_their_clear(state)]),
+        true => popover_under(
+            FILTER_BUTTON,
+            every_filter_row(&state.photos, &state.browsing),
+        ),
+        false => popover_under(
+            DETAIL_FILTER_BUTTON,
+            [detail_rows_with_their_clear(&state.photos, &state.browsing)],
+        ),
     }
 }
 
-fn every_filter_row(state: &State) -> [El; 4] {
-    let (photos, filter) = (&state.photos, state.browsing.filter());
+fn every_filter_row(photos: &Photos, browsing: &Browsing) -> [El; 4] {
+    let filter = browsing.filter();
     let tags_and_clear = row()
         .w_full()
         .center_y()
@@ -63,23 +69,18 @@ fn every_filter_row(state: &State) -> [El; 4] {
         tags_and_clear,
         star_options(photos, filter),
         label_options(photos, filter),
-        detail_filter_rows(photos, filter, state.browsing.range_inputs(), None),
+        detail_filter_rows(photos, filter, browsing.range_inputs(), None),
     ]
 }
 
-fn detail_rows_with_their_clear(state: &State) -> El {
-    let filter = state.browsing.filter();
+fn detail_rows_with_their_clear(photos: &Photos, browsing: &Browsing) -> El {
+    let filter = browsing.filter();
     let clear = clear_action(
         "detail-filter-clear",
         !filter.details.is_unused(),
         State::clear_detail_filters,
     );
-    detail_filter_rows(
-        &state.photos,
-        filter,
-        state.browsing.range_inputs(),
-        Some(clear),
-    )
+    detail_filter_rows(photos, filter, browsing.range_inputs(), Some(clear))
 }
 
 fn popover_under(button: &'static str, rows: impl IntoIterator<Item = El>) -> El {

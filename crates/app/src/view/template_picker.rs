@@ -1,14 +1,16 @@
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant};
 
-use crate::state::{EditorStep, State, TemplateChoice, TemplatePickerPurpose, TemplateSource};
+use crate::state::{
+    EditorStep, MetadataTools, State, TemplateChoice, TemplatePickerPurpose, TemplateSource,
+};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 
 const MOST_ROWS_SHOWN: usize = 8;
 
-pub(super) fn template_dialog(state: &State) -> El {
+pub(super) fn template_dialog(metadata_tools: &MetadataTools) -> El {
     col()
         .key("template-picker")
         .w(size::TEMPLATE_DIALOG)
@@ -18,13 +20,13 @@ pub(super) fn template_dialog(state: &State) -> El {
         .fill(colors().sheet)
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
-        .child(title_row(state))
-        .child(overlay_scrolled(choices(state)))
+        .child(title_row(metadata_tools))
+        .child(overlay_scrolled(choices(metadata_tools)))
         .child(browse_row())
 }
 
-fn title_row(state: &State) -> El {
-    let title = match state.metadata_tools.template_picker_purpose() {
+fn title_row(metadata_tools: &MetadataTools) -> El {
+    let title = match metadata_tools.template_picker_purpose() {
         TemplatePickerPurpose::ChooseActive => "Choose template",
         TemplatePickerPurpose::ApplyOnce => "Apply template",
     };
@@ -35,7 +37,7 @@ fn title_row(state: &State) -> El {
         .child(text(title).font(type_::TITLE).color(colors().text))
 }
 
-fn choices(state: &State) -> El {
+fn choices(metadata_tools: &MetadataTools) -> El {
     let list = col()
         .key("template-list")
         .w_full()
@@ -43,13 +45,12 @@ fn choices(state: &State) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    if state.metadata_tools.template_choices().is_empty() {
+    if metadata_tools.template_choices().is_empty() {
         let none = text("No templates").font(type_::BODY).color(colors().dim);
         return list.h(size::CARD_ROW * 3.0).center().child(none);
     }
     list.children(
-        state
-            .metadata_tools
+        metadata_tools
             .template_choices()
             .iter()
             .enumerate()

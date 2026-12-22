@@ -7,7 +7,10 @@ use rune_theme_opencode::icons;
 
 use super::display::section;
 use crate::saved_filters::{SavedFilter, SentFilter};
-use crate::state::{LabelOption, MarkFilter, SettingsWindow, State, TagOption, filterable_ratings};
+use crate::settings::Settings;
+use crate::state::{
+    LabelOption, MarkFilter, Photos, SettingsWindow, State, TagOption, filterable_ratings,
+};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::glyphs;
 use crate::view::mark_filters::{
@@ -21,26 +24,31 @@ const ANY_CAMERA: &str = "Any";
 const SAMPLE_CAMERAS: [(&str, usize); 2] = [("NIKON D5", 219), ("NIKON Z 6", 75)];
 const SAMPLE_FILTERS: [(&str, usize); 2] = [("Picks", 34), ("To send", 12)];
 
-pub(super) fn sidebar_section(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
-    let filters = (state.settings.saved_filters.iter().enumerate())
+pub(super) fn sidebar_section(
+    photos: &Photos,
+    settings: &Settings,
+    window: &SettingsWindow,
+    popups: &mut Vec<El>,
+) -> El {
+    let filters = (settings.saved_filters.iter().enumerate())
         .map(|(position, saved)| saved_filter_row(window, position, saved));
     section("Sidebar")
-        .child(sidebar_preview(state))
+        .child(sidebar_preview(photos, settings))
         .child(saved_filters_header())
         .children(filters)
-        .children(filter_editor(state, window, popups))
+        .children(filter_editor(photos, window, popups))
 }
 
-fn sidebar_preview(state: &State) -> El {
-    let cameras_shown = state.settings.general.show_cameras_in_sidebar;
-    let filters_shown = state.settings.general.show_filters_in_sidebar;
+fn sidebar_preview(photos: &Photos, settings: &Settings) -> El {
+    let cameras_shown = settings.general.show_cameras_in_sidebar;
+    let filters_shown = settings.general.show_filters_in_sidebar;
     let cameras = preview_group(
         "sidebar-preview-cameras",
         "Cameras",
         "cameras-switch",
         cameras_shown,
         State::toggle_cameras_in_sidebar,
-        camera_preview_rows(state, cameras_shown),
+        camera_preview_rows(photos, cameras_shown),
     );
     let filters = preview_group(
         "sidebar-preview-filters",
@@ -48,7 +56,7 @@ fn sidebar_preview(state: &State) -> El {
         "filters-switch",
         filters_shown,
         State::toggle_filters_in_sidebar,
-        filter_preview_rows(state, filters_shown),
+        filter_preview_rows(photos, settings, filters_shown),
     );
     col()
         .key("sidebar-preview")
@@ -94,33 +102,28 @@ fn preview_group(
     col().key(key).w_full().child(header).child(list)
 }
 
-fn camera_preview_rows(state: &State, showing: bool) -> Vec<El> {
-    match state.photos.counts().by_camera.is_empty() {
+fn camera_preview_rows(photos: &Photos, showing: bool) -> Vec<El> {
+    match photos.counts().by_camera.is_empty() {
         true => SAMPLE_CAMERAS
             .into_iter()
             .map(|(model, count)| preview_entry(&icons::PHOTO, model, count, !showing))
             .collect(),
-        false => (state
-            .photos
-            .counts()
-            .by_camera
-            .iter()
-            .take(PREVIEW_ROWS_SHOWN))
-        .map(|(model, &count)| preview_entry(&icons::PHOTO, model, count, !showing))
-        .collect(),
+        false => (photos.counts().by_camera.iter().take(PREVIEW_ROWS_SHOWN))
+            .map(|(model, &count)| preview_entry(&icons::PHOTO, model, count, !showing))
+            .collect(),
     }
 }
 
-fn filter_preview_rows(state: &State, showing: bool) -> Vec<El> {
-    match state.settings.saved_filters.is_empty() {
+fn filter_preview_rows(photos: &Photos, settings: &Settings, showing: bool) -> Vec<El> {
+    match settings.saved_filters.is_empty() {
         true => SAMPLE_FILTERS
             .into_iter()
             .map(|(name, count)| preview_entry(&glyphs::FILTER, name, count, !showing))
             .collect(),
-        false => (state.settings.saved_filters.iter().enumerate())
+        false => (settings.saved_filters.iter().enumerate())
             .take(PREVIEW_ROWS_SHOWN)
             .map(|(position, saved)| {
-                let count = (state.photos.counts().by_saved_filter.get(position))
+                let count = (photos.counts().by_saved_filter.get(position))
                     .copied()
                     .unwrap_or_default();
                 preview_entry(&glyphs::FILTER, &saved.name, count, !showing)
@@ -237,7 +240,7 @@ fn saved_filter_row(window: &SettingsWindow, position: usize, saved: &SavedFilte
         .child(remove)
 }
 
-fn filter_editor(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> Option<El> {
+fn filter_editor(photos: &Photos, window: &SettingsWindow, popups: &mut Vec<El>) -> Option<El> {
     if !window.saved_filter_editor.open {
         return None;
     }
@@ -256,7 +259,7 @@ fn filter_editor(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -
             .child(editor_row("Stars", draft_star_options(window)))
             .child(editor_row("Labels", draft_label_options(window)))
             .child(editor_row("Sent", sent_choice(window)))
-            .child(editor_row("Camera", camera_choice(state, window, popups)))
+            .child(editor_row("Camera", camera_choice(photos, window, popups)))
             .child(editor_row("Search", search_field(window)))
             .children(draft_details(window).map(|details| editor_row("More", details)))
             .child(editor_buttons()),
@@ -326,7 +329,7 @@ fn pick_sent(state: &mut State, picked: usize, transaction: &mut Tx) {
     }
 }
 
-fn camera_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
+fn camera_choice(photos: &Photos, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     let open = window.saved_filter_editor.camera_open;
     let current = window
         .saved_filter_editor
@@ -335,7 +338,7 @@ fn camera_choice(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -
         .as_deref()
         .unwrap_or(ANY_CAMERA);
     let mut names = vec![ANY_CAMERA.to_owned()];
-    for model in state.photos.counts().by_camera.keys() {
+    for model in photos.counts().by_camera.keys() {
         names.push(model.clone());
     }
     if current != ANY_CAMERA && !names.iter().any(|known| known == current) {

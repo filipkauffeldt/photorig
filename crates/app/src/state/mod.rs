@@ -123,11 +123,11 @@ use browsing::Travel;
 pub(crate) use browsing::{
     Browsing, GridSection, Order, RangeInputs, Selection, ViewMode, compare_in_sort_order,
 };
-use menus::Menus;
+pub(crate) use menus::Menus;
 use metadata_save_progress::SavingMetadata;
-use notices::Notices;
-use overlay_stack::OverlayStack;
-use uploads_ui::UploadsUi;
+pub(crate) use notices::Notices;
+pub(crate) use overlay_stack::OverlayStack;
+pub(crate) use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 #[cfg(test)]
@@ -203,7 +203,8 @@ pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use menus::FolderMenuTarget;
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
-use window::{WindowLayout, width_beside_the_panels};
+pub(crate) use window::WindowLayout;
+use window::width_beside_the_panels;
 pub(crate) use zoom::{ZoomStep, ZoomedDetail, ZoomedPicture};
 
 pub(crate) struct State {

@@ -20,8 +20,8 @@ use super::picture::turned_picture;
 use crate::loader::{Loader, ThumbnailCache};
 use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
 use crate::state::{
-    GridLayout, Loupe, Order, Photos, PictureSources, Placeholder, PointerPosition, Selection,
-    State, Uploads, cell_key,
+    Browsing, Folder, GridLayout, Loupe, Order, Photos, PictureSources, Placeholder,
+    PointerPosition, Selection, State, Uploads, cell_key,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -34,7 +34,7 @@ pub(super) fn thumbnail_grid(state: &State) -> El {
         return empty_library();
     }
     if state.browsing.order().grid().is_empty() {
-        return empty_grid(state);
+        return empty_grid(&state.folder, &state.photos);
     }
     let layout = state.grid_layout();
     let report_scroll_offset = state.browsing.grid().scroll_offset_reporter();
@@ -133,9 +133,9 @@ fn empty_library() -> El {
         .child(open_folder)
 }
 
-fn empty_grid(state: &State) -> El {
-    let files_not_shown = (!state.photos.has_photos())
-        .then(|| empty_grid_details(&state.folder.files_not_shown))
+fn empty_grid(folder: &Folder, photos: &Photos) -> El {
+    let files_not_shown = (!photos.has_photos())
+        .then(|| empty_grid_details(&folder.files_not_shown))
         .flatten();
     col()
         .key("empty-grid")
@@ -160,7 +160,7 @@ fn virtual_grid_of_cells(layout: GridLayout, order: &Order) -> El {
         true => grid.virtual_grid(
             order.grid().len(),
             (layout.cell_width, layout.row_height),
-            |state: &State, position| photo_key_at(state, position).into(),
+            |state: &State, position| photo_key_at(&state.browsing, position).into(),
             |state: &State, position| photo_tile_at(state, Some(position)),
         ),
         false => grid.virtual_grid_sections(
@@ -194,7 +194,7 @@ fn section_item_key(state: &State, item: GridSectionItem) -> Cow<'_, str> {
         }
         GridSectionItem::Tile { section, index } => {
             match (state.browsing.order()).grid_position_in_section(section, index) {
-                Some(position) => photo_key_at(state, position).into(),
+                Some(position) => photo_key_at(&state.browsing, position).into(),
                 None => format!("missing-tile{section}-{index}").into(),
             }
         }
@@ -214,8 +214,8 @@ fn section_item(state: &State, item: GridSectionItem) -> El {
     }
 }
 
-fn photo_key_at(state: &State, position: usize) -> String {
-    match state.browsing.order().grid().get(position) {
+fn photo_key_at(browsing: &Browsing, position: usize) -> String {
+    match browsing.order().grid().get(position) {
         Some(&index) => cell_key(index),
         None => format!("missing-position{position}"),
     }

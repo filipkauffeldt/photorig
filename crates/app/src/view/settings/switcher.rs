@@ -2,7 +2,7 @@ use rune::{El, Tx, el, row};
 use rune_kit::{ControlSize, FieldMetrics, Slider, TextInput};
 
 use super::display::{display_row, section};
-use crate::settings::SwitcherLimit;
+use crate::settings::{Settings, SwitcherLimit};
 use crate::state::{SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, SettingsWindow, State};
 use crate::switcher_fit::{FitRules, Room, fit_switcher};
 use crate::theme::{colors, kit, size, space};
@@ -14,17 +14,17 @@ const DIGIT_ADVANCE: f32 = 7.2;
 const LEADING_GAP: f32 = 6.0;
 const PREVIEW_PADDING: f32 = space::L;
 
-pub(super) fn switcher_section(state: &State, window: &SettingsWindow) -> El {
+pub(super) fn switcher_section(settings: &Settings, window: &SettingsWindow) -> El {
     section("Switcher")
-        .child(display_row("Maximum", maximum_controls(state, window)))
-        .child(preview(state, window))
+        .child(display_row("Maximum", maximum_controls(settings, window)))
+        .child(preview(settings, window))
 }
 
-fn maximum_controls(state: &State, window: &SettingsWindow) -> El {
+fn maximum_controls(settings: &Settings, window: &SettingsWindow) -> El {
     row()
         .gap(space::L)
         .center_y()
-        .child(limit_slider(state.settings.general.folders_in_switcher))
+        .child(limit_slider(settings.general.folders_in_switcher))
         .child(limit_box(window))
 }
 
@@ -77,9 +77,9 @@ fn offset_that_centres(typed: &str) -> f32 {
     (text_start - default_start - LEADING_GAP).max(0.0)
 }
 
-fn preview(state: &State, window: &SettingsWindow) -> El {
+fn preview(settings: &Settings, window: &SettingsWindow) -> El {
     let shown = &window.switcher_preview;
-    let maximum = state.settings.general.folders_in_switcher.most_views();
+    let maximum = settings.general.folders_in_switcher.most_views();
     let count = match shown.is_empty() {
         true => maximum,
         false => shown.len(),
@@ -90,7 +90,7 @@ fn preview(state: &State, window: &SettingsWindow) -> El {
             .map(|position| placeholder_card(position, &fit))
             .collect(),
         false => (shown.iter().enumerate())
-            .map(|(position, card)| preview_card(state, position, card, &fit))
+            .map(|(position, card)| preview_card(settings, position, card, &fit))
             .collect(),
     };
     el().key("switcher-preview")

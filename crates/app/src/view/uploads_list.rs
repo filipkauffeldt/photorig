@@ -58,7 +58,7 @@ fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
                             size::UPLOAD_JOB_ROW,
                             newest_first_key,
                             move |state: &State, position| {
-                                job_row(newest_first(state, position), file_names)
+                                job_row(newest_first(&state.uploads, position), file_names)
                             },
                         )
                         .virtual_rows_version(uploads.jobs_revision()),
@@ -67,13 +67,13 @@ fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
     }
 }
 
-fn newest_first(state: &State, position: usize) -> &UploadJobView {
-    let jobs = state.uploads.jobs();
+fn newest_first(uploads: &Uploads, position: usize) -> &UploadJobView {
+    let jobs = uploads.jobs();
     &jobs[jobs.len() - 1 - position]
 }
 
 fn newest_first_key(state: &State, position: usize) -> Cow<'_, str> {
-    format!("job{}", newest_first(state, position).job.0).into()
+    format!("job{}", newest_first(&state.uploads, position).job.0).into()
 }
 
 fn job_row(job: &UploadJobView, file_names: NameTruncation) -> El {

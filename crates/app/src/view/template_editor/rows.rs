@@ -5,7 +5,7 @@ use rune_kit::{Checkbox, Select, TextArea, TextInput};
 use super::editor_row;
 use super::tokens::token_underlines;
 use crate::metadata::{Field, field_label, field_slug, full_field_label, is_multiline};
-use crate::state::{State, TemplateEditor};
+use crate::state::{MetadataTools, State, TemplateEditor};
 use crate::template_draft::DraftRow;
 use crate::theme::{colors, field_kit, kit, quiet_kit, size, space, type_};
 use crate::view::chips::{chip_row, removable_chip};
@@ -103,25 +103,25 @@ fn value_box(
         ));
     }
     match (field.takes_a_list(), is_multiline(field)) {
-        (true, _) => boxed.child(list_input(state, field, row)),
-        (false, true) => boxed.child(multi_line_input(state, field, row)),
-        (false, false) => boxed.child(single_line_input(state, field, row)),
+        (true, _) => boxed.child(list_input(&state.metadata_tools, field, row)),
+        (false, true) => boxed.child(multi_line_input(&state.metadata_tools, field, row)),
+        (false, false) => boxed.child(single_line_input(&state.metadata_tools, field, row)),
     }
 }
 
-fn list_input(state: &State, field: Field, row: &DraftRow) -> El {
+fn list_input(metadata_tools: &MetadataTools, field: Field, row: &DraftRow) -> El {
     let chips = row.items.iter().enumerate().map(|(position, item)| {
         removable_chip(
             format!("remove-{}-{position}", field_slug(field)),
             item,
-            token_underlines(state, item),
+            token_underlines(metadata_tools, item),
             move |state, _| state.remove_template_item(field, position),
         )
     });
     let input = col()
         .grow(1.0)
         .min_w(size::KEYWORD_INPUT)
-        .child(single_line_input(state, field, row));
+        .child(single_line_input(metadata_tools, field, row));
     let list = chip_row().children(chips).child(input);
     match row.items.is_empty() {
         true => list,
@@ -129,7 +129,7 @@ fn list_input(state: &State, field: Field, row: &DraftRow) -> El {
     }
 }
 
-fn single_line_input(state: &State, field: Field, row: &DraftRow) -> El {
+fn single_line_input(metadata_tools: &MetadataTools, field: Field, row: &DraftRow) -> El {
     TextInput::new(&row.input)
         .plain()
         .width(None)
@@ -137,7 +137,7 @@ fn single_line_input(state: &State, field: Field, row: &DraftRow) -> El {
         .text_style(type_::SECONDARY)
         .placeholder(placeholder(field))
         .label(row_label(field))
-        .spans(token_underlines(state, &row.input.text))
+        .spans(token_underlines(metadata_tools, &row.input.text))
         .reveal_caret_on_focus(true)
         .on_edit_opt(edit_access_opt(move |state: &mut State| {
             state
@@ -162,7 +162,7 @@ fn single_line_input(state: &State, field: Field, row: &DraftRow) -> El {
         .build(field_kit())
 }
 
-fn multi_line_input(state: &State, field: Field, row: &DraftRow) -> El {
+fn multi_line_input(metadata_tools: &MetadataTools, field: Field, row: &DraftRow) -> El {
     let (fewest_lines, most_lines) = match field {
         Field::Description => size::CAPTION_LINES,
         _ => size::INSTRUCTION_LINES,
@@ -172,7 +172,7 @@ fn multi_line_input(state: &State, field: Field, row: &DraftRow) -> El {
         .width(None)
         .auto_grow(fewest_lines, most_lines)
         .label(row_label(field))
-        .spans(token_underlines(state, &row.input.text))
+        .spans(token_underlines(metadata_tools, &row.input.text))
         .reveal_caret_on_focus(true)
         .on_edit_opt(edit_access_opt(move |state: &mut State| {
             state

@@ -22,7 +22,7 @@ pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El
         .h_full()
         .child(stage(state, zoomed, display_scale))
         .child(resize_handle(PanelEdge::Filmstrip))
-        .child(filmstrip(state))
+        .child(filmstrip(&state.browsing, &state.settings))
 }
 
 fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {

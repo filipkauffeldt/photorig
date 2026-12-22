@@ -7,7 +7,9 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::setting_row;
-use crate::state::{ConnectionTest, DraftSlot, ProblemSource, SettingsWindow, SignInChoice, State};
+use crate::state::{
+    ConnectionTest, DraftSlot, ProblemSource, SettingsWindow, SignInChoice, State, UploadsUi,
+};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view::problem::problem_line;
@@ -23,7 +25,7 @@ const SIGN_INS: [SignInChoice; 3] = [
     SignInChoice::SshAgent,
 ];
 
-pub(super) fn upload_settings(state: &State, window: &SettingsWindow) -> El {
+pub(super) fn upload_settings(uploads_ui: &UploadsUi, window: &SettingsWindow) -> El {
     overlay_scrolled(
         col()
             .key("upload-settings")
@@ -37,8 +39,7 @@ pub(super) fn upload_settings(state: &State, window: &SettingsWindow) -> El {
             .pr(space::M)
             .child(setting_row("Destinations", add_preset_button()))
             .children(
-                state
-                    .uploads_ui
+                uploads_ui
                     .presets()
                     .presets
                     .iter()

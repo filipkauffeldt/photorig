@@ -15,7 +15,8 @@ use crate::theme::{kit, space};
 
 pub(super) fn toast(state: &State) -> Option<El> {
     let unsaved = unsaved_notice(state);
-    let stands_beside_the_action_rows = unsaved.is_some() && shows_the_metadata_panel(state);
+    let stands_beside_the_action_rows =
+        unsaved.is_some() && shows_the_metadata_panel(&state.browsing, &state.settings);
     let notices: Vec<El> = update_notice(state)
         .into_iter()
         .chain(unsaved)

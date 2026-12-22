@@ -11,7 +11,7 @@ use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
 use crate::loader::Loader;
-use crate::settings::PanelEdge;
+use crate::settings::{PanelEdge, Settings};
 use crate::state::{Browsing, FILMSTRIP, PictureSources, State, Uploads, filmstrip_frame_key};
 use crate::strip_geometry::{
     FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
@@ -44,9 +44,9 @@ impl<'a> StripParts<'a> {
     }
 }
 
-pub(super) fn filmstrip(state: &State) -> El {
-    let length = state.settings.panels.length_of(PanelEdge::Filmstrip);
-    let metrics = state.settings.filmstrip_metrics();
+pub(super) fn filmstrip(browsing: &Browsing, settings: &Settings) -> El {
+    let length = settings.panels.length_of(PanelEdge::Filmstrip);
+    let metrics = settings.filmstrip_metrics();
     let scroller = row()
         .key(FILMSTRIP)
         .w_full()
@@ -58,7 +58,7 @@ pub(super) fn filmstrip(state: &State) -> El {
         .on_layout_tx(|state: &mut State, _rect, transaction: &mut Tx| {
             state.reveal_cursor_in_filmstrip(transaction)
         })
-        .child(virtual_columns_of_frames(state));
+        .child(virtual_columns_of_frames(browsing, settings));
     theme::filmstrip_scroll_bar_style()
         .fill_viewport(scroller)
         .child(filmstrip_scroll_hover_zone(room_under_the_marks(
@@ -78,10 +78,10 @@ fn room_under_the_marks(length: f32, metrics: &StripMetrics) -> f32 {
     ((length - frame_and_marks) / 2.0).floor().max(0.0)
 }
 
-fn virtual_columns_of_frames(state: &State) -> El {
-    let metrics = state.settings.filmstrip_metrics();
-    let order = state.browsing.order();
-    let cursor_key = filmstrip_frame_key(state.browsing.cursor());
+fn virtual_columns_of_frames(browsing: &Browsing, settings: &Settings) -> El {
+    let metrics = settings.filmstrip_metrics();
+    let order = browsing.order();
+    let cursor_key = filmstrip_frame_key(browsing.cursor());
     row()
         .key("frames")
         .w_full()

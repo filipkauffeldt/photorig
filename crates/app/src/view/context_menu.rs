@@ -6,10 +6,10 @@ use rune_kit::{Menu, MenuItem, Placement};
 
 use super::marks::{MOST_STARS, rejected_mark};
 use crate::action_names::action_name;
-use crate::settings::SortOrder;
+use crate::settings::{Settings, SortOrder};
 use crate::state::{
-    AutoAdvance, Browsing, EditorStep, FolderMenuTarget, Mark, Photos, State,
-    folders_removed_with_the_subfolders_of_the_menu_target,
+    AutoAdvance, Browsing, EditorStep, FolderList, FolderMenuTarget, Mark, Menus, MetadataTools,
+    Photos, State, folders_removed_with_the_subfolders_of_the_menu_target,
 };
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::photo_name::{color_label_name, stars_in_words};
@@ -137,8 +137,8 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
     layer
 }
 
-pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
-    let Some(menu) = state.menus.folder_menu() else {
+pub(super) fn folder_menu_layer(folder_list: &FolderList, menus: &Menus) -> Vec<El> {
+    let Some(menu) = menus.folder_menu() else {
         return Vec::new();
     };
     let point = menu.point;
@@ -148,7 +148,7 @@ pub(super) fn folder_menu_layer(state: &State) -> Vec<El> {
         FolderMenuTarget::All => all_folders_menu(point),
         FolderMenuTarget::Row(_) => one_folder_menu(
             point,
-            folders_removed_with_the_subfolders_of_the_menu_target(target, &state.folder_list),
+            folders_removed_with_the_subfolders_of_the_menu_target(target, folder_list),
         ),
     };
     let trigger = folder_menu.build(kit(), &mut layer);
@@ -218,11 +218,11 @@ fn folder_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut 
     MenuItem::new(label).key(key).on_select_tx(run)
 }
 
-pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
-    if !state.menus.sort_menu_is_open() {
+pub(super) fn sort_menu_layer(settings: &Settings, menus: &Menus) -> Vec<El> {
+    if !menus.sort_menu_is_open() {
         return Vec::new();
     }
-    let current_sort = state.settings.general.sort;
+    let current_sort = settings.general.sort;
     let mut layer = Vec::new();
     let mut menu = Menu::new("sort-menu")
         .label("Sort")
@@ -240,7 +240,7 @@ pub(super) fn sort_menu_layer(state: &State) -> Vec<El> {
     menu = menu.separator_keyed("sort-menu-reverse-sep").item(
         MenuItem::new("Reverse order")
             .key("sort-reverse-order")
-            .checked(state.settings.general.reverse_sort)
+            .checked(settings.general.reverse_sort)
             .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.menus.close_sort_menu();
@@ -266,8 +266,8 @@ fn sort_item_key(sort: SortOrder) -> String {
     format!("sort-{}", sort.name().to_lowercase().replace(' ', "-"))
 }
 
-pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
-    let Some((x, y)) = state.metadata_tools.template_menu() else {
+pub(super) fn template_menu_layer(settings: &Settings, metadata_tools: &MetadataTools) -> Vec<El> {
+    let Some((x, y)) = metadata_tools.template_menu() else {
         return Vec::new();
     };
     let mut layer = Vec::new();
@@ -281,7 +281,7 @@ pub(super) fn template_menu_layer(state: &State) -> Vec<El> {
         .item(
             MenuItem::new("Edit template")
                 .key("template-menu-edit")
-                .disabled(state.settings.metadata_template.is_none())
+                .disabled(settings.metadata_template.is_none())
                 .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
                     state.metadata_tools.close_template_menu();

@@ -59,8 +59,8 @@ use rune_theme_opencode::icons;
 
 use resize_handle::resize_handle;
 
-use crate::settings::{PanelEdge, Panels};
-use crate::state::{Overlay, Photos, State, ViewMode};
+use crate::settings::{PanelEdge, Panels, Settings};
+use crate::state::{Browsing, Overlay, Photos, State, ViewMode};
 use crate::theme::{colors, kit, size, type_};
 
 pub(crate) fn window(state: &State, display_scale: f32) -> El {
@@ -88,9 +88,15 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .children(sidebar_handle(&state.settings.panels))
         .children(overlay)
         .children(context_menu::photo_menu_layer(state))
-        .children(context_menu::folder_menu_layer(state))
-        .children(context_menu::template_menu_layer(state))
-        .children(context_menu::sort_menu_layer(state))
+        .children(context_menu::folder_menu_layer(
+            &state.folder_list,
+            &state.menus,
+        ))
+        .children(context_menu::template_menu_layer(
+            &state.settings,
+            &state.metadata_tools,
+        ))
+        .children(context_menu::sort_menu_layer(&state.settings, &state.menus))
         .children(metadata::keyword_suggestions(state))
         .children(popups)
         .children(toast::toast(state))
@@ -131,22 +137,26 @@ fn sidebar_handle(panels: &Panels) -> Option<El> {
 fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
     let dialog = match &state.overlay.top {
         Overlay::None => return None,
-        Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(state)),
+        Overlay::CopyFields => return Some(copy_fields::copy_fields_popover(&state.settings)),
         Overlay::BatchJobs => return Some(batch_jobs::batch_jobs_popover(&state.batch_jobs)),
         Overlay::Filters => return Some(folded_filters::filter_popover(state)),
         Overlay::FindReplace(dialog) => {
             return Some(find_replace::find_replace_sheet(state, dialog));
         }
-        Overlay::Shortcuts => shortcuts::shortcut_list(state),
+        Overlay::Shortcuts => shortcuts::shortcut_list(&state.keys),
         Overlay::Settings(window) => settings::settings_dialog(state, window, popups),
         Overlay::Ingest => ingest::ingest_dialog(state),
         Overlay::QuitConfirmation => quit::quit_dialog(state),
-        Overlay::ConfirmDelete => file_ops::delete_dialog(state),
-        Overlay::ConfirmCloseAll => close_all::close_all_dialog(state),
+        Overlay::ConfirmDelete => file_ops::delete_dialog(&state.photos, &state.browsing),
+        Overlay::ConfirmCloseAll => close_all::close_all_dialog(&state.folder_list),
         Overlay::ConfirmDiscard(question) => unsaved_notice::discard_dialog(question),
         Overlay::Rename(window) => file_ops::rename_dialog(state, window),
-        Overlay::ShiftTime(window) => file_ops::shift_time_dialog(state, window),
-        Overlay::CodeViewer(viewer) => code_viewer::code_viewer_dialog(state, viewer),
+        Overlay::ShiftTime(window) => {
+            file_ops::shift_time_dialog(&state.photos, &state.browsing, window)
+        }
+        Overlay::CodeViewer(viewer) => {
+            code_viewer::code_viewer_dialog(&state.metadata_tools, viewer)
+        }
         Overlay::UploadDialog(dialog) => upload_dialog::upload_dialog(state, dialog, popups),
         Overlay::Export(dialog) => {
             let selects_a_video = state
@@ -154,11 +164,11 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
                 .holds_a_video_among(state.browsing.action_targets());
             export::export_dialog(dialog, selects_a_video)
         }
-        Overlay::TemplatePicker => template_picker::template_dialog(state),
+        Overlay::TemplatePicker => template_picker::template_dialog(&state.metadata_tools),
         Overlay::TemplateEditor(editor) => template_editor::editor_dialog(state, editor, popups),
         Overlay::FolderSwitcher => folder_switcher::switcher_panel(state),
         Overlay::UpdateQuestion => update_question::update_question(),
-        Overlay::ReleaseNotes => release_notes::release_notes_sheet(state),
+        Overlay::ReleaseNotes => release_notes::release_notes_sheet(&state.updates),
     };
     let scrim = el()
         .key("scrim")
@@ -211,15 +221,15 @@ fn sheet_body(state: &State, display_scale: f32, popups: &mut Vec<El>) -> El {
         ViewMode::Compare { .. } => compare::compare_view(state, display_scale),
     };
     let body = row().w_full().grow(1.0).min_h(0.0).child(photos);
-    if !shows_the_metadata_panel(state) {
+    if !shows_the_metadata_panel(&state.browsing, &state.settings) {
         return body;
     }
     body.child(resize_handle(PanelEdge::Metadata))
         .child(metadata::metadata_sidebar(state, popups))
 }
 
-fn shows_the_metadata_panel(state: &State) -> bool {
-    state.settings.panels.metadata && state.browsing.focused_index().is_some()
+fn shows_the_metadata_panel(browsing: &Browsing, settings: &Settings) -> bool {
+    settings.panels.metadata && browsing.focused_index().is_some()
 }
 
 pub(super) fn dialog_header(title: &'static str, close_key: &'static str) -> El {
