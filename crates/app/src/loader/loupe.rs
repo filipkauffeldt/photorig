@@ -7,6 +7,7 @@ use rune::Pixels;
 
 use super::peaking::{MarksJob, MarksPriority, MarksWanted, PeakingMarks};
 use super::{LoaderEvent, Shared, lock};
+use crate::contained_panic::contain_a_panic;
 use crate::decode;
 use crate::detail_region::{PixelBounds, Region, cropped, cropped_to_shape, pixel_bounds};
 use crate::display_color::DisplayColors;
@@ -257,7 +258,9 @@ impl Queue {
 
 pub(super) fn work(shared: &Shared) {
     while let Some(request) = shared.loupe.take_first() {
-        decode_into(shared, &request);
+        if let Err(stopped) = contain_a_panic(|| decode_into(shared, &request)) {
+            shared.report_a_stopped_decode(request.index, stopped);
+        }
         shared.loupe.finish_decoding(request.index);
     }
 }
@@ -415,7 +418,7 @@ mod tests {
     use super::*;
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::loader::Loader;
-    use crate::loader::tests::wait_until;
+    use crate::loader::tests::{synthetic_items, wait_until};
     use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
     use crate::synthetic;
 
@@ -566,6 +569,25 @@ mod tests {
 
         assert_eq!(textures.screen.size(), (SCREEN_EDGE, 160));
         assert_eq!(textures.full.size(), (0, 0));
+    }
+
+    #[test]
+    fn a_loupe_decode_that_panics_is_reported_and_the_next_one_is_delivered() {
+        let loader = Loader::new(synthetic_items(2), false);
+        let (failing, _) = want(0, LoupeResolution::Stage);
+        let (next, textures) = want(1, LoupeResolution::Stage);
+        loader.shared.loupe_render_gate.release_into_a_panic();
+
+        loader.want_loupe(&[failing]);
+        let mut events = Vec::new();
+        wait_until("the failed decode", || {
+            events.extend(loader.take_events());
+            (events.iter()).any(|event| matches!(event, LoaderEvent::Failed { index: 0, .. }))
+        });
+        loader.want_loupe(&[next]);
+
+        wait_until("the next decode", || textures.holds_the_screen_picture());
+        assert!(loader.is_unreadable(0) && !loader.is_unreadable(1));
     }
 
     #[test]

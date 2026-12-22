@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -18,6 +19,7 @@ pub enum CardOutcome {
     Completed,
     Cancelled,
     Removed,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,14 +71,22 @@ pub(crate) fn ingest_card(job: CardJob) -> CardSummary {
     let _slot = job.slots.occupy();
     let started = Instant::now();
     let mut tally = Tally::new(&job);
-    let outcome = thread::scope(|scope| {
-        let (staged_sender, staged_shots) = mpsc::sync_channel(0);
-        let reader = scope.spawn(|| read_in_filename_order(&job, staged_sender));
-        write_in_filename_order(&job, staged_shots, &mut tally);
-        reader.join().expect("the card reader never panics")
-    });
+    // A panic on any of this card's threads fails this card only.
+    let outcome = catch_unwind(AssertUnwindSafe(|| copy_every_shot(&job, &mut tally)))
+        .unwrap_or(CardOutcome::Failed);
     emit_card_ended(&job, outcome);
     tally.into_summary(job.card.id(), outcome, started.elapsed())
+}
+
+fn copy_every_shot(job: &CardJob, tally: &mut Tally) -> CardOutcome {
+    thread::scope(|scope| {
+        let (staged_sender, staged_shots) = mpsc::sync_channel(0);
+        let reader = scope.spawn(|| read_in_filename_order(job, staged_sender));
+        write_in_filename_order(job, staged_shots, tally);
+        reader
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, tally: &mut Tally) {
@@ -297,6 +307,7 @@ fn emit_card_ended(job: &CardJob, outcome: CardOutcome) {
     job.emit(match outcome {
         CardOutcome::Completed | CardOutcome::Cancelled => IngestEvent::CardFinished { card },
         CardOutcome::Removed => IngestEvent::CardRemoved { card },
+        CardOutcome::Failed => IngestEvent::CardFailed { card },
     });
 }
 

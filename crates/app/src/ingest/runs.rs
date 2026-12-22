@@ -13,6 +13,7 @@ pub(crate) enum CardStatus {
     Cancelled,
     Removed,
     Rejected(Problem),
+    Failed(Problem),
 }
 
 pub(super) const MOST_FAILURES_LISTED: usize = 20;
@@ -101,7 +102,7 @@ impl CardRun {
 
     pub(crate) fn rejection(&self) -> Option<&Problem> {
         match &self.status {
-            CardStatus::Rejected(problem) => Some(problem),
+            CardStatus::Rejected(problem) | CardStatus::Failed(problem) => Some(problem),
             _ => None,
         }
     }
@@ -183,7 +184,10 @@ impl CardRun {
             CardStatus::Removed => "removed".to_owned(),
             CardStatus::Cancelled => "cancelled".to_owned(),
             _ if self.counts_its_failures() => self.problem_counts(),
-            CardStatus::Copying | CardStatus::Done | CardStatus::Rejected(_) => String::new(),
+            CardStatus::Copying
+            | CardStatus::Done
+            | CardStatus::Rejected(_)
+            | CardStatus::Failed(_) => String::new(),
         }
     }
 
@@ -222,6 +226,7 @@ pub(crate) fn summary_of(runs: &[CardRun]) -> String {
             "not started",
         ),
     ];
+    let failed_cards = count(|status| matches!(status, CardStatus::Failed(_)));
     std::iter::once(counted(runs.len(), "card"))
         .chain(
             files
@@ -234,6 +239,7 @@ pub(crate) fn summary_of(runs: &[CardRun]) -> String {
                 .filter(|(number, _)| *number > 0)
                 .map(|(number, what)| format!("{number} {what}")),
         )
+        .chain((failed_cards > 0).then(|| counted(failed_cards, "failed card")))
         .collect::<Vec<_>>()
         .join(" · ")
 }

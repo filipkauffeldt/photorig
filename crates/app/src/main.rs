@@ -6,6 +6,7 @@ mod bench;
 mod build_info;
 mod chords;
 mod config_files;
+mod contained_panic;
 mod crash_log;
 mod crop_geometry;
 mod decode;

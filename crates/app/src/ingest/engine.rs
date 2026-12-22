@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SendError, Sender};
 
 use photorig_core::CardId;
 use photorig_ingest::{
@@ -13,6 +13,7 @@ use super::inbox::{IngestMessage, Post};
 use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_file};
 use super::name_codes::hot_code_in_a_name;
 use super::order::{IngestOrder, OrderError, load_codes};
+use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::error::{AppError, describe};
 use crate::problem::Problem;
 
@@ -36,6 +37,7 @@ enum Command {
 
 pub(crate) struct Engine {
     commands: Sender<Command>,
+    post: Post,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -46,6 +48,8 @@ enum StartError {
     Ingest(#[from] IngestError),
     #[error("cannot start a worker thread")]
     SpawnThread(#[from] std::io::Error),
+    #[error(transparent)]
+    Stopped(#[from] StoppedUnexpectedly),
 }
 
 struct Driver {
@@ -63,7 +67,7 @@ impl Engine {
     ) -> Result<Self, AppError> {
         let (commands, received) = mpsc::channel();
         let driver = Driver {
-            post,
+            post: post.clone(),
             ledger,
             wrap_writer,
             sessions: Vec::new(),
@@ -72,7 +76,7 @@ impl Engine {
             .name("ingest".into())
             .spawn(move || driver.run(received))
             .map_err(|source| AppError::SpawnWorkerThread { source })?;
-        Ok(Self { commands })
+        Ok(Self { commands, post })
     }
 
     pub(crate) fn ingest(&self, order: IngestOrder, cards: Vec<Card>) {
@@ -92,9 +96,15 @@ impl Engine {
     }
 
     fn send(&self, command: Command) {
-        self.commands
-            .send(command)
-            .expect("the ingest thread lives as long as its engine");
+        let Err(SendError(unsent)) = self.commands.send(command) else {
+            return;
+        };
+        let cards = match unsent {
+            Command::Start { cards, .. } => cards.iter().map(Card::id).collect(),
+            Command::StartBatch { card, .. } => vec![card.id()],
+            Command::CancelCard(_) | Command::Retire => return,
+        };
+        report_not_started(&self.post, cards, &StoppedUnexpectedly.into());
     }
 }
 
@@ -102,37 +112,53 @@ impl Driver {
     fn run(mut self, commands: Receiver<Command>) {
         for command in commands {
             match command {
-                Command::Start { order, cards } => self.add_cards(order, cards),
-                Command::StartBatch { order, card, batch } => self.add_batch(order, card, batch),
+                Command::Start { order, cards } => self.start_cards(order, cards),
+                Command::StartBatch { order, card, batch } => self.start_batch(order, card, batch),
                 Command::CancelCard(card) => self.cancel_card(card),
                 Command::Retire => self.finish_every_session(),
             }
         }
     }
 
-    fn add_cards(&mut self, order: IngestOrder, cards: Vec<Card>) {
-        let ids: Vec<CardId> = cards.iter().map(Card::id).collect();
-        let rejected = match self.session_for(order) {
-            Ok(session) => session.add_cards(cards),
-            Err(error) => return self.report_not_started(ids, &error),
-        };
-        self.report_rejected(rejected);
+    // Each card contains its own panics, so one that gets here came before any card started.
+    fn start_cards(&mut self, order: IngestOrder, cards: Vec<Card>) {
+        let ids = cards.iter().map(Card::id).collect();
+        self.report_unless_started(ids, |driver| driver.add_cards(order, cards));
     }
 
-    fn add_batch(&mut self, order: IngestOrder, card: Card, batch: FileBatch) {
-        let id = card.id();
-        let rejected = match self.session_for(order) {
-            Ok(session) => session.add_batch(card, batch),
-            Err(error) => return self.report_not_started(vec![id], &error),
-        };
-        self.report_rejected(rejected);
+    fn start_batch(&mut self, order: IngestOrder, card: Card, batch: FileBatch) {
+        let ids = vec![card.id()];
+        self.report_unless_started(ids, |driver| driver.add_batch(order, card, batch));
     }
 
-    fn report_not_started(&self, cards: Vec<CardId>, error: &StartError) {
-        self.post.send(IngestMessage::NotStarted {
-            cards,
-            problem: Problem::new("Ingest failed", describe(error)),
-        });
+    fn report_unless_started(
+        &mut self,
+        cards: Vec<CardId>,
+        start: impl FnOnce(&mut Self) -> Result<(), StartError>,
+    ) {
+        let started = contain_a_panic(|| start(self))
+            .map_err(StartError::from)
+            .flatten();
+        if let Err(error) = started {
+            report_not_started(&self.post, cards, &error);
+        }
+    }
+
+    fn add_cards(&mut self, order: IngestOrder, cards: Vec<Card>) -> Result<(), StartError> {
+        let rejected = self.session_for(order)?.add_cards(cards);
+        self.report_rejected(rejected);
+        Ok(())
+    }
+
+    fn add_batch(
+        &mut self,
+        order: IngestOrder,
+        card: Card,
+        batch: FileBatch,
+    ) -> Result<(), StartError> {
+        let rejected = self.session_for(order)?.add_batch(card, batch);
+        self.report_rejected(rejected);
+        Ok(())
     }
 
     fn report_rejected(&self, rejected: impl IntoIterator<Item = RejectedCard>) {
@@ -190,6 +216,13 @@ impl Driver {
     }
 }
 
+fn report_not_started(post: &Post, cards: Vec<CardId>, error: &StartError) {
+    post.send(IngestMessage::NotStarted {
+        cards,
+        problem: Problem::new("Ingest failed", describe(error)),
+    });
+}
+
 fn rejection_problem(reason: &IngestError) -> Problem {
     let summary = match reason {
         IngestError::NotAFolder(_)
@@ -219,4 +252,40 @@ fn writer_applying(
         };
         Ok(written.unwrap_or_else(|error| MetadataOutput::Skipped(describe(&error))))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ingest::inbox::Inbox;
+    use crate::settings::Settings;
+
+    #[test]
+    fn what_is_sent_to_a_thread_that_is_gone_is_reported_as_not_started() {
+        let inbox = Inbox::default();
+        let (commands, _) = mpsc::channel();
+        let engine = Engine {
+            commands,
+            post: inbox.post(),
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let card = Card::open(folder.path()).unwrap();
+        let id = card.id();
+        let mut settings = Settings::default();
+        settings.ingest.destination = Some(folder.path().join("shoot"));
+
+        let order = IngestOrder::from_settings(&settings).unwrap();
+
+        engine.ingest(order.clone(), vec![card.clone()]);
+        engine.ingest_batch(order, card, FileBatch::default());
+
+        let messages = inbox.take();
+        assert!(matches!(
+            messages.as_slice(),
+            [
+                IngestMessage::NotStarted { cards, .. },
+                IngestMessage::NotStarted { cards: batch, .. },
+            ] if *cards == [id] && *batch == [id]
+        ));
+    }
 }

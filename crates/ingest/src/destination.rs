@@ -5,7 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::SystemTime;
 
@@ -443,7 +443,7 @@ fn prepare_directory(directory: &Path) -> Result<(), IngestError> {
 fn first_visit_to(directory: &Path) -> bool {
     FOLDERS_SWEPT_FOR_ABANDONED_PARTS
         .lock()
-        .expect("no thread panics while holding the swept folders")
+        .unwrap_or_else(PoisonError::into_inner)
         .insert(directory.to_owned())
 }
 

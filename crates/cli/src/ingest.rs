@@ -293,6 +293,7 @@ fn describe_event(
         }
         IngestEvent::CardFinished { card } => (card, "finished".to_owned()),
         IngestEvent::CardRemoved { card } => (card, "REMOVED".to_owned()),
+        IngestEvent::CardFailed { card } => (card, "FAILED".to_owned()),
         IngestEvent::CardDetected { .. } => return None,
     };
     Some(described)
@@ -376,6 +377,7 @@ fn outcome_name(outcome: CardOutcome) -> &'static str {
         CardOutcome::Completed => "completed",
         CardOutcome::Cancelled => "cancelled",
         CardOutcome::Removed => "removed",
+        CardOutcome::Failed => "failed",
     }
 }
 

@@ -138,6 +138,8 @@ pub enum TransferError {
     NoFreeRemoteName { file_name: String },
     #[error("the upload was canceled")]
     Canceled,
+    #[error("the work stopped unexpectedly")]
+    StoppedUnexpectedly,
 }
 
 impl TransferError {

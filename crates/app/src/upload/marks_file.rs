@@ -9,6 +9,8 @@ use chrono::{DateTime, Utc};
 use photorig_core::file_replacement::replace_file;
 use photorig_core::path::display_path;
 
+use crate::contained_panic::contain_a_panic;
+
 pub(crate) const KEPT_UPLOAD_MARKS: usize = 100_000;
 
 const HEADER: &str = "cull upload marks 2";
@@ -287,10 +289,17 @@ pub(crate) struct MarksJournal {
 
 impl MarksJournal {
     pub(crate) fn start(path: PathBuf) -> Result<Self, MarksFileError> {
+        Self::start_writing_with(path, write_batch)
+    }
+
+    fn start_writing_with(
+        path: PathBuf,
+        write: impl Fn(&Path, Vec<JournalWork>) -> std::io::Result<()> + Send + 'static,
+    ) -> Result<Self, MarksFileError> {
         let (work, received) = mpsc::channel();
         let writer = std::thread::Builder::new()
             .name("upload-marks".into())
-            .spawn(move || write_what_arrives(&path, received))
+            .spawn(move || write_what_arrives(&path, received, write))
             .map_err(|source| MarksFileError::NoWriter { source })?;
         Ok(Self {
             work: Some(work),
@@ -322,16 +331,22 @@ impl Drop for MarksJournal {
     }
 }
 
-fn write_what_arrives(path: &Path, received: Receiver<JournalWork>) {
+fn write_what_arrives(
+    path: &Path,
+    received: Receiver<JournalWork>,
+    write: impl Fn(&Path, Vec<JournalWork>) -> std::io::Result<()>,
+) {
     while let Ok(first) = received.recv() {
-        let waiting = std::iter::once(first).chain(received.try_iter());
-        if let Err(failure) = write_batch(path, waiting) {
-            eprintln!("upload marks: {failure}");
+        let waiting = std::iter::once(first).chain(received.try_iter()).collect();
+        match contain_a_panic(|| write(path, waiting)) {
+            Ok(Ok(())) => {}
+            Ok(Err(failure)) => eprintln!("upload marks: {failure}"),
+            Err(stopped) => eprintln!("upload marks: {stopped}"),
         }
     }
 }
 
-fn write_batch(path: &Path, batch: impl Iterator<Item = JournalWork>) -> std::io::Result<()> {
+fn write_batch(path: &Path, batch: Vec<JournalWork>) -> std::io::Result<()> {
     let mut lines_to_append = String::new();
     for work in batch {
         match work {
@@ -602,6 +617,27 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_write_that_panics_does_not_stop_the_next_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-marks.txt");
+        let (tried, writes) = mpsc::channel();
+        let journal = MarksJournal::start_writing_with(path.clone(), move |path, batch| {
+            tried.send(()).unwrap();
+            let is_rewrite = matches!(batch.first(), Some(JournalWork::Rewrite(_)));
+            assert!(!is_rewrite, "writing fails");
+            write_batch(path, batch)
+        })
+        .unwrap();
+        journal.rewrite(Vec::new());
+        writes.recv().unwrap();
+
+        journal.record(sent("/a/1.NEF"));
+        drop(journal);
+
+        assert_eq!(load(&path).unwrap().unwrap().oldest_first.len(), 1);
     }
 
     #[test]

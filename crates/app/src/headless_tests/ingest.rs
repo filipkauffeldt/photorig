@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use super::problem_details::shown_details;
 use super::videos::{label_of, movie_of};
 use super::*;
 use crate::facts::tests::{exif_tiff, nef_rated_in_camera};
-use crate::ingest::{CardOrigin, IngestMessage, Media, WriterWrapper};
+use crate::ingest::{CardOrigin, CardStatus, IngestMessage, Media, WriterWrapper};
 use crate::metadata::Field;
 use crate::settings::IngestFileTypes;
 use crate::state::{Overlay, Placeholder};
@@ -1734,4 +1735,68 @@ fn hot_codes_sort_and_caption_two_cameras_by_serial_and_by_the_name_on_the_card(
             Some(format!("{full_name}, {stem}"))
         );
     }
+}
+
+// The wrapper lasts as long as the engine, so what it fails is failed only the first time.
+fn panicking_once_on(name: &'static str) -> WriterWrapper {
+    let failed = Arc::new(AtomicBool::new(false));
+    Box::new(move |writer: MetadataWriter| -> MetadataWriter {
+        let failed = failed.clone();
+        Box::new(move |file| {
+            let source = &file.record.source.as_ref().unwrap().original_path;
+            let fails = source.ends_with(name) && !failed.swap(true, Ordering::SeqCst);
+            assert!(!fails, "writing the metadata fails");
+            writer(file)
+        })
+    })
+}
+
+fn status_of<'a>(app: &'a Harness, name: &str) -> &'a CardStatus {
+    let run = app.state().ingest.runs.iter().find(|run| run.name == name);
+    &run.unwrap().status
+}
+
+#[test]
+fn a_card_whose_copy_panics_fails_and_the_others_and_the_next_ingest_go_on() {
+    let shoot = Shoot::new();
+    let failing = shoot.card("FIRST", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let other = shoot.card("SECOND", &[("b1.NEF", 3)]);
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&failing, &other], &gate);
+    app.runtime.update(|state, _| {
+        state.ingest.writer_wrapper_for_tests = Some(panicking_once_on("a1.NEF"))
+    });
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    assert!(matches!(status_of(&app, "FIRST"), CardStatus::Failed(_)));
+    assert_eq!(status_of(&app, "SECOND"), &CardStatus::Done);
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    assert_eq!(status_of(&app, "FIRST"), &CardStatus::Done);
+}
+
+#[test]
+fn an_ingest_that_panics_before_any_card_starts_fails_them_and_the_next_one_runs() {
+    let shoot = Shoot::new();
+    let card = shoot.card("FIRST", &[("a1.NEF", 1)]);
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    app.runtime.update(|state, _| {
+        let failed = AtomicBool::new(false);
+        state.ingest.writer_wrapper_for_tests = Some(Box::new(move |writer| {
+            assert!(failed.swap(true, Ordering::SeqCst), "starting fails");
+            writer
+        }));
+    });
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+
+    assert!(matches!(status_of(&app, "FIRST"), CardStatus::Rejected(_)));
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    assert_eq!(status_of(&app, "FIRST"), &CardStatus::Done);
 }

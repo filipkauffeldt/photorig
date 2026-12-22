@@ -15,6 +15,7 @@ use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
+use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::metadata::{SaveCheck, expansion_context};
@@ -26,7 +27,7 @@ use crate::send::{
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 use crate::upload::queue_file::QueueFileError;
-use crate::view_text::counted_noun;
+use crate::view_text::{counted, counted_noun};
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
 const WORKERS_STOPPED: &str = "the preparation workers stopped";
@@ -133,6 +134,7 @@ impl PreparedUpload {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PrepareUpload {
     pub(crate) photo: PathBuf,
     pub(crate) planned: PlannedFile,
@@ -163,6 +165,7 @@ pub(crate) struct PlannedPhoto {
     pub(crate) copy_folder: Option<PathBuf>,
 }
 
+#[derive(Clone)]
 pub(crate) struct PlanPhoto {
     pub(crate) photo: PhotoToPlan,
     pub(crate) placeholder: JobId,
@@ -170,12 +173,14 @@ pub(crate) struct PlanPhoto {
     pub(crate) check: SaveCheck,
 }
 
+#[derive(Clone)]
 pub(crate) struct PrepareFile {
     pub(crate) request: PrepareUpload,
     pub(crate) cancel: CancelFlag,
     pub(crate) check: SaveCheck,
 }
 
+#[derive(Clone)]
 pub(crate) enum PrepareWork {
     PlanPhoto(Box<PlanPhoto>),
     PrepareFile(Box<PrepareFile>),
@@ -187,6 +192,16 @@ impl PrepareWork {
             Self::PlanPhoto(plan) => &plan.cancel,
             Self::PrepareFile(file) => &file.cancel,
         }
+    }
+
+    fn failed(self, reason: String) -> Option<WorkNotice> {
+        if self.cancel().is_cancelled() {
+            return None;
+        }
+        Some(match self {
+            Self::PlanPhoto(plan) => plan_failed(plan.placeholder, plan.photo, reason),
+            Self::PrepareFile(file) => preparation_failed(file.request, reason),
+        })
     }
 }
 
@@ -217,21 +232,29 @@ pub(crate) fn prepare_worker_limit() -> usize {
     cores.clamp(FEWEST_PREPARE_WORKERS, MOST_PREPARE_WORKERS)
 }
 
+type Prepare = fn(PrepareWork) -> Option<WorkNotice>;
+
 pub(crate) struct PreparePool {
     requests: Option<Sender<PrepareWork>>,
     received: Arc<Mutex<Receiver<PrepareWork>>>,
     workers: Vec<JoinHandle<()>>,
     worker_limit: usize,
+    prepare: Prepare,
 }
 
 impl PreparePool {
     pub(crate) fn new(worker_limit: usize) -> Self {
+        Self::preparing_with(worker_limit, run_prepare_work)
+    }
+
+    fn preparing_with(worker_limit: usize, prepare: Prepare) -> Self {
         let (requests, received) = mpsc::channel();
         Self {
             requests: Some(requests),
             received: Arc::new(Mutex::new(received)),
             workers: Vec::new(),
             worker_limit,
+            prepare,
         }
     }
 
@@ -250,9 +273,10 @@ impl PreparePool {
         }
         let received = self.received.clone();
         let sink = sink.clone();
+        let prepare = self.prepare;
         let started = std::thread::Builder::new()
             .name("upload-prepare".into())
-            .spawn(move || prepare_until_stopped(&received, &sink));
+            .spawn(move || prepare_until_stopped(&received, &sink, prepare));
         match started {
             Ok(worker) => self.workers.push(worker),
             Err(failure) if self.workers.is_empty() => {
@@ -289,9 +313,16 @@ impl PreparePool {
     }
 }
 
-fn prepare_until_stopped(received: &Mutex<Receiver<PrepareWork>>, sink: &NoticeSink) {
+fn prepare_until_stopped(
+    received: &Mutex<Receiver<PrepareWork>>,
+    sink: &NoticeSink,
+    prepare: Prepare,
+) {
     while let Some(work) = next_work(received) {
-        if let Some(notice) = run_prepare_work(work) {
+        let kept_in_case_it_stops = work.clone();
+        let notice = contain_a_panic(|| prepare(work))
+            .unwrap_or_else(|stopped| kept_in_case_it_stops.failed(stopped.to_string()));
+        if let Some(notice) = notice {
             sink.deliver(notice);
         }
     }
@@ -327,13 +358,7 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
             });
     let fields = match read {
         Ok(fields) => fields,
-        Err(reason) => {
-            return WorkNotice::PlanFailed {
-                placeholder,
-                photo: Box::new(photo),
-                reason,
-            };
-        }
+        Err(reason) => return plan_failed(placeholder, photo, reason),
     };
     let request = SendRequest {
         record: &photo.record,
@@ -354,6 +379,14 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
         target: photo.target,
         copy_folder,
     }))
+}
+
+fn plan_failed(placeholder: JobId, photo: PhotoToPlan, reason: String) -> WorkNotice {
+    WorkNotice::PlanFailed {
+        placeholder,
+        photo: Box::new(photo),
+        reason,
+    }
 }
 
 fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
@@ -379,13 +412,17 @@ fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
             copy_folder: request.copy_folder,
             job: request.job,
         }))),
-        Err(failure) => Some(WorkNotice::PrepareFailed {
-            photo: request.photo,
-            file_name: request.planned.remote_file_name,
-            reason: failure,
-            target: request.target,
-            job: request.job,
-        }),
+        Err(failure) => Some(preparation_failed(request, failure)),
+    }
+}
+
+fn preparation_failed(request: PrepareUpload, reason: String) -> WorkNotice {
+    WorkNotice::PrepareFailed {
+        photo: request.photo,
+        file_name: request.planned.remote_file_name,
+        reason,
+        target: request.target,
+        job: request.job,
     }
 }
 
@@ -404,15 +441,31 @@ enum ExportOutcome {
     Cancelled { file_count: usize },
 }
 
+type ExportOne = fn(&ExportEntry, &Path) -> Result<(), String>;
+
 pub(crate) fn run_export(request: ExportRequest, sink: NoticeSink, job: BatchJobHandle) {
-    let outcome = export_each_entry(&request, |position, entry| {
-        announce_entry_unless_cancelled(&job, position, entry)
-    });
+    run_export_writing_with(export_entry, request, sink, job);
+}
+
+pub(crate) fn run_export_writing_with(
+    export_one: ExportOne,
+    request: ExportRequest,
+    sink: NoticeSink,
+    job: BatchJobHandle,
+) {
     let holds_a_video = request
         .entries
         .iter()
         .any(|entry| is_video_path(&entry.source));
     let noun = counted_noun(holds_a_video);
+    let mut finished_count = 0;
+    let outcome = contain_a_panic(|| {
+        export_each_entry(&request, export_one, |position, entry| {
+            finished_count = position;
+            announce_entry_unless_cancelled(&job, position, entry)
+        })
+    })
+    .unwrap_or_else(|stopped| Err(stopped_after(stopped, finished_count, noun)));
     match outcome {
         Ok(ExportOutcome::Completed { file_count }) => {
             sink.deliver(WorkNotice::Exported { file_count, noun })
@@ -423,6 +476,13 @@ pub(crate) fn run_export(request: ExportRequest, sink: NoticeSink, job: BatchJob
         Err(reason) => sink.deliver(WorkNotice::ExportFailed { reason }),
     }
     job.finish();
+}
+
+fn stopped_after(stopped: StoppedUnexpectedly, finished_count: usize, noun: &str) -> String {
+    match finished_count {
+        0 => stopped.to_string(),
+        _ => format!("{stopped} after {}", counted(finished_count, noun)),
+    }
 }
 
 fn announce_entry_unless_cancelled(
@@ -439,6 +499,7 @@ fn announce_entry_unless_cancelled(
 
 fn export_each_entry(
     request: &ExportRequest,
+    export_one: ExportOne,
     mut before_each_entry: impl FnMut(usize, &ExportEntry) -> ControlFlow<()>,
 ) -> Result<ExportOutcome, String> {
     for (position, entry) in request.entries.iter().enumerate() {
@@ -451,7 +512,7 @@ fn export_each_entry(
             std::fs::create_dir_all(&request.folder).map_err(export_failure(&request.folder))?;
         }
         request.check.refuse_unsaved(&entry.record.path)?;
-        export_entry(entry, &request.folder)?;
+        export_one(entry, &request.folder)?;
     }
     Ok(ExportOutcome::Completed {
         file_count: request.entries.len(),
@@ -665,7 +726,8 @@ mod tests {
     use super::*;
 
     fn export_everything(request: &ExportRequest) -> usize {
-        let outcome = export_each_entry(request, |_, _| ControlFlow::Continue(())).unwrap();
+        let outcome =
+            export_each_entry(request, export_entry, |_, _| ControlFlow::Continue(())).unwrap();
         match outcome {
             ExportOutcome::Completed { file_count } => file_count,
             ExportOutcome::Cancelled { .. } => panic!("nothing cancels this export"),
@@ -811,7 +873,8 @@ mod tests {
                 check: SaveCheck::not_needed(),
             };
 
-            let outcome = export_each_entry(&request, |_, _| ControlFlow::Continue(()));
+            let outcome =
+                export_each_entry(&request, export_entry, |_, _| ControlFlow::Continue(()));
 
             assert!(matches!(
                 outcome,
@@ -902,6 +965,36 @@ mod tests {
         prepared_jobs.sort();
         assert_eq!(prepared_jobs, [0, 1, 2, 3, 4]);
         assert_eq!(failed_jobs, [5]);
+    }
+
+    #[test]
+    fn a_preparation_that_panics_fails_its_file_and_the_worker_takes_the_next() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_source(folder.path(), "1.jpg");
+        let (sink, notices) = a_sink_with_its_notices();
+        let mut pool = PreparePool::preparing_with(1, |work| {
+            if let PrepareWork::PrepareFile(file) = &work {
+                assert_ne!(file.request.job, JobId(0), "preparing fails");
+            }
+            run_prepare_work(work)
+        });
+
+        for job in 0..2 {
+            pool.submit(render_work_for(&source, job), &sink).unwrap();
+        }
+        pool.stop_and_wait();
+
+        let delivered = std::mem::take(&mut *notices.lock().unwrap());
+        let [
+            WorkNotice::PrepareFailed { job, reason, .. },
+            WorkNotice::Prepared(next),
+        ] = delivered.as_slice()
+        else {
+            panic!("a failure and then a prepared file");
+        };
+        next.discard_temporary_file();
+        assert_eq!((job.0, next.job.0), (0, 1));
+        assert_eq!(reason, "the work stopped unexpectedly");
     }
 
     #[test]
@@ -1153,9 +1246,11 @@ mod tests {
         request: &ExportRequest,
         allowed: usize,
     ) -> ExportOutcome {
-        export_each_entry(request, |position, _| match position < allowed {
-            true => ControlFlow::Continue(()),
-            false => ControlFlow::Break(()),
+        export_each_entry(request, export_entry, |position, _| {
+            match position < allowed {
+                true => ControlFlow::Continue(()),
+                false => ControlFlow::Break(()),
+            }
         })
         .unwrap()
     }
@@ -1215,7 +1310,7 @@ mod tests {
         };
         let mut reported = Vec::new();
 
-        export_each_entry(&request, |position, _| {
+        export_each_entry(&request, export_entry, |position, _| {
             reported.push(position);
             ControlFlow::Continue(())
         })

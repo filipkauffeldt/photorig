@@ -127,4 +127,7 @@ pub enum IngestEvent {
     CardRemoved {
         card: CardId,
     },
+    CardFailed {
+        card: CardId,
+    },
 }

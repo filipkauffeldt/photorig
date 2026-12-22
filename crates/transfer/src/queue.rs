@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, Metadata};
 use std::io::{Seek, SeekFrom};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -98,12 +99,33 @@ enum Attempted {
     SourceChanged,
 }
 
+type Upload = fn(
+    JobId,
+    &UploadJob,
+    &str,
+    &QueueOptions,
+    &Sender<UploadEvent>,
+    &JobSignals,
+) -> Result<Delivery>;
+
+// What every worker thread is started with.
+#[derive(Clone)]
+struct Uploading {
+    options: QueueOptions,
+    upload: Upload,
+}
+
 impl UploadQueue {
     pub fn start(events: Sender<UploadEvent>) -> Self {
         Self::start_with(events, QueueOptions::default())
     }
 
     pub fn start_with(events: Sender<UploadEvent>, options: QueueOptions) -> Self {
+        let upload = upload_with_retries;
+        Self::start_uploading_with(events, Uploading { options, upload })
+    }
+
+    fn start_uploading_with(events: Sender<UploadEvent>, uploading: Uploading) -> Self {
         let (commands, command_receiver) = mpsc::channel();
         let (completions, completion_receiver) = mpsc::channel::<Completion>();
         let events_for_dispatcher = events.clone();
@@ -117,7 +139,7 @@ impl UploadQueue {
                     completion_receiver,
                     completions,
                     events_for_dispatcher,
-                    options,
+                    uploading,
                     hosts_for_dispatcher,
                 )
             })
@@ -199,7 +221,7 @@ struct JobEntry {
 }
 
 struct Dispatcher {
-    options: QueueOptions,
+    uploading: Uploading,
     entries: HashMap<JobId, JobEntry>,
     pending: VecDeque<JobId>,
     running_counts: HashMap<String, usize>,
@@ -271,11 +293,11 @@ fn dispatch_commands(
     completions: Receiver<Completion>,
     completion_sender: Sender<Completion>,
     events: Sender<UploadEvent>,
-    options: QueueOptions,
+    uploading: Uploading,
     named_hosts: NamedHosts,
 ) {
     let mut dispatcher = Dispatcher {
-        options,
+        uploading,
         entries: HashMap::new(),
         pending: VecDeque::new(),
         running_counts: HashMap::new(),
@@ -448,7 +470,8 @@ impl Dispatcher {
             .get(&entry.destination_key)
             .copied()
             .unwrap_or(0);
-        let under_parallel_limit = running < self.options.parallel_uploads_per_destination;
+        let under_parallel_limit =
+            running < self.uploading.options.parallel_uploads_per_destination;
         let remote_name_is_free = !self
             .running_remote_targets
             .contains(&entry.remote_target_key);
@@ -481,7 +504,7 @@ impl Dispatcher {
         *self.running_counts.entry(destination_key).or_insert(0) += 1;
         self.running_remote_targets.insert(remote_target_key);
         let events = self.events.clone();
-        let options = self.options.clone();
+        let uploading = self.uploading.clone();
         let completions = self.completions.clone();
         let worker_thread = std::thread::Builder::new()
             .name("upload-worker".into())
@@ -490,7 +513,7 @@ impl Dispatcher {
                     job_id,
                     job,
                     file_name,
-                    options,
+                    uploading,
                     events,
                     completions,
                     signals,
@@ -547,7 +570,7 @@ fn run_upload(
     job_id: JobId,
     job: UploadJob,
     file_name: String,
-    options: QueueOptions,
+    uploading: Uploading,
     events: Sender<UploadEvent>,
     completions: Sender<Completion>,
     signals: JobSignals,
@@ -556,7 +579,12 @@ fn run_upload(
         job: job_id,
         file_name: file_name.clone(),
     });
-    let delivery = upload_with_retries(job_id, &job, &file_name, &options, &events, &signals);
+    // A panic costs this job only. The dispatcher still hears of its end and frees its slot.
+    let delivery = catch_unwind(AssertUnwindSafe(|| {
+        let options = &uploading.options;
+        (uploading.upload)(job_id, &job, &file_name, options, &events, &signals)
+    }))
+    .unwrap_or(Err(TransferError::StoppedUnexpectedly));
     let names_a_file_left_on_the_server = matches!(
         delivery,
         Err(TransferError::OldFileLeftBehind { .. } | TransferError::OldFileNotRemoved { .. })
@@ -1039,6 +1067,54 @@ mod tests {
 
     // Often enough that a retry overtaking the worker's completion shows up.
     const RETRY_ROUNDS: usize = 3_000;
+
+    fn a_job_uploading(local_path: &str) -> UploadJob {
+        UploadJob {
+            local_path: PathBuf::from(local_path),
+            destination: ResolvedDestination {
+                protocol: Protocol::Ftp,
+                host: "127.0.0.1".into(),
+                port: 1,
+                username: "photographer".into(),
+                remote_directory: String::new(),
+                passive_mode: true,
+                credential: Credential::Password("correct horse".into()),
+                pinned_certificate: None,
+            },
+            remote_file_name: Some("photo.jpg".into()),
+            if_exists: IfExists::default(),
+        }
+    }
+
+    #[test]
+    fn a_job_that_panics_fails_and_frees_its_slot_and_remote_name_for_the_next_one() {
+        let (events, received) = mpsc::channel();
+        let options = QueueOptions {
+            parallel_uploads_per_destination: 1,
+            ..QueueOptions::default()
+        };
+        let upload: Upload = |_, job, _, _, _, _| {
+            assert!(!job.local_path.ends_with("a.jpg"), "uploading fails");
+            Ok(Delivery::Skipped)
+        };
+        let queue = UploadQueue::start_uploading_with(events, Uploading { options, upload });
+
+        let failing = queue.enqueue(a_job_uploading("a.jpg"));
+        let next = queue.enqueue(a_job_uploading("b.jpg"));
+
+        let ends: Vec<(JobId, Option<String>)> =
+            std::iter::from_fn(|| received.recv_timeout(Duration::from_secs(5)).ok())
+                .filter_map(|event| match event {
+                    UploadEvent::Failed { job, reason, .. } => Some((job, Some(reason))),
+                    UploadEvent::Skipped { job, .. } => Some((job, None)),
+                    _ => None,
+                })
+                .take(2)
+                .collect();
+        let stopped = Some("the work stopped unexpectedly".to_owned());
+        assert_eq!(ends, [(failing, stopped), (next, None)]);
+        queue.shutdown();
+    }
 
     #[test]
     fn a_retry_sent_as_soon_as_the_failure_arrives_is_taken() {

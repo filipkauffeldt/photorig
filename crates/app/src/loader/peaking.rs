@@ -9,6 +9,7 @@ use rune::Pixels;
 use self::overlay::overlay_over;
 use super::loupe::{LoupeRequest, LoupeResolution, LoupeTextures};
 use super::{LoaderEvent, Shared, lock};
+use crate::contained_panic::contain_a_panic;
 use crate::error::{AppError, describe};
 use crate::library::Item;
 
@@ -142,7 +143,11 @@ pub(super) fn work(shared: &Shared) {
 pub(super) fn make_marks(shared: &Shared, job: &MarksJob) {
     let (picture, marks) = job.picture_and_marks();
     let made_for = picture.signature();
-    let Some(overlay) = overlay_for(shared, job, picture) else {
+    let overlay = contain_a_panic(|| overlay_for(shared, job, picture)).unwrap_or_else(|stopped| {
+        eprintln!("focus peaking: {stopped}");
+        Some(Pixels::default())
+    });
+    let Some(overlay) = overlay else {
         return;
     };
     let is_still_wanted = shared.loupe.while_still_wanted(job, || {

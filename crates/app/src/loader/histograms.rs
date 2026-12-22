@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use rune::Pixels;
 
 use super::{LoaderEvent, Shared, lock, loupe};
+use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
 use crate::error::describe;
 use crate::histogram::{Histogram, PictureKind};
@@ -75,7 +76,13 @@ impl Queue {
 
 pub(super) fn work(shared: &Shared) {
     while let Some(request) = shared.histograms.take_newest() {
-        compute_into(shared, &request);
+        let computed = contain_a_panic(|| {
+            shared.histogram_gate.wait_while_held();
+            compute_into(shared, &request);
+        });
+        if let Err(stopped) = computed {
+            shared.report_a_stopped_decode(request.index, stopped);
+        }
     }
 }
 
@@ -153,6 +160,26 @@ mod tests {
         });
         assert_eq!(computed[0].0, 1);
         assert!(computed[0].1.heights().iter().any(|&height| height > 0.0));
+    }
+
+    #[test]
+    fn a_histogram_that_panics_is_reported_and_the_next_one_is_computed() {
+        let loader = Loader::new(synthetic_items(2), false);
+        loader.shared.histogram_gate.release_into_a_panic();
+
+        loader.want_histogram(HistogramRequest::from_the_file(0));
+        let mut events = Vec::new();
+        wait_until("the failed histogram", || {
+            events.extend(loader.take_events());
+            (events.iter()).any(|event| matches!(event, LoaderEvent::Failed { index: 0, .. }))
+        });
+        loader.want_histogram(HistogramRequest::from_the_file(1));
+
+        wait_until("the next histogram", || {
+            (loader.take_events().iter())
+                .any(|event| matches!(event, LoaderEvent::HistogramComputed { index: 1, .. }))
+        });
+        assert!(loader.is_unreadable(0));
     }
 
     #[test]
