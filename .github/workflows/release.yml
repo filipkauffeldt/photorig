@@ -2,7 +2,8 @@ name: Release
 
 # Cuts a release by hand: Actions, Release, Run workflow, and a choice of patch, minor or major.
 # It tags the current main commit, builds the packages from that tag, signs them with the release
-# minisign key, and publishes a GitHub release with generated notes and the updater's latest.json.
+# minisign key, and publishes a GitHub release with generated notes and the updater's latest.json,
+# signed with the same key.
 # If any job fails, the draft release and the tag go away again. With "Dry run" checked it only
 # shows the next version, the generated notes and the file list on the run summary, and tags,
 # builds and publishes nothing.
@@ -80,7 +81,7 @@ jobs:
           for package in $packages; do
             files="$files $package.sig"
           done
-          files="$files SHA256SUMS SHA256SUMS.minisig latest.json"
+          files="$files SHA256SUMS SHA256SUMS.minisig latest.json latest.json.sig"
           {
             echo "version=$version"
             echo "tag=$tag"
@@ -213,15 +214,6 @@ jobs:
           # that minisign -Vm looks for next to the file.
           base64 -d SHA256SUMS.sig > SHA256SUMS.minisig
           rm SHA256SUMS.sig
-      - name: Verify every signature with minisign
-        working-directory: dist
-        run: |
-          for package in $PACKAGES; do
-            base64 -d "$package.sig" > "$RUNNER_TEMP/$package.minisig"
-            minisign -Vm "$package" -x "$RUNNER_TEMP/$package.minisig" -P "$PUBLIC_KEY"
-          done
-          minisign -Vm SHA256SUMS -P "$PUBLIC_KEY"
-          sha256sum -c SHA256SUMS
       - name: Write latest.json
         # The schema cargo-packager-updater 0.2 reads: one entry per platform under "platforms",
         # keyed by the updater's own target names. Its deserializer rejects an unknown format
@@ -261,6 +253,22 @@ jobs:
               "linux-x86_64-rpm": package($rpm; $rpm_signature; "rpm")
             }' > latest.json
           cat latest.json
+      - name: Sign latest.json
+        # The updater reads nothing from a latest.json without a signature over these exact bytes.
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        working-directory: dist
+        run: cargo packager signer sign latest.json
+      - name: Verify every signature with minisign
+        working-directory: dist
+        run: |
+          for file in $PACKAGES latest.json; do
+            base64 -d "$file.sig" > "$RUNNER_TEMP/$file.minisig"
+            minisign -Vm "$file" -x "$RUNNER_TEMP/$file.minisig" -P "$PUBLIC_KEY"
+          done
+          minisign -Vm SHA256SUMS -P "$PUBLIC_KEY"
+          sha256sum -c SHA256SUMS
       - name: Upload the signatures, checksums and latest.json to the draft
         working-directory: dist
         run: |
