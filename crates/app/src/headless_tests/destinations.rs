@@ -84,6 +84,25 @@ fn wait_for_the_test_to_finish(app: &mut Harness) {
 }
 
 #[test]
+fn a_destination_field_ends_inside_the_area_that_clips_it() {
+    let mut app = synthetic(5);
+    app.command_key(',');
+    app.click("tab-upload");
+    app.click("preset-add");
+
+    let right_edge = |key: &str| {
+        let elements = app.runtime.elements();
+        let [left, _, width, _] = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap()
+            .rect;
+        left + width
+    };
+    assert!(right_edge("preset-host") < right_edge("upload-settings"));
+}
+
+#[test]
 fn testing_before_saving_uses_the_typed_password_not_the_keychain() {
     let (_remote, server) = server_that_wants_the_password();
     let mut app = synthetic(5);
