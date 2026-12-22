@@ -223,6 +223,10 @@ pub(crate) mod tests {
     const CAPTURE_TIME_TAG: u16 = 0x9003;
     const XMP_PACKET_TAG: u16 = 0x02BC;
 
+    // ISO/IEC 23008-12: a HEIF that lists no items, so it holds no stamp either.
+    pub(crate) const BARE_HEIF: &[u8] =
+        b"\0\0\0\x10ftypheic\0\0\0\0\0\0\0\x1ameta\0\0\0\0\0\0\0\x0eiinf\0\0\0\0\0\0";
+
     pub(crate) fn jpeg_taken_with(model: &str, capture_time: &str, orientation: u16) -> Vec<u8> {
         let grey = RgbaImage {
             width: 48,

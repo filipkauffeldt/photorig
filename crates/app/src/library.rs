@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
-use photorig_core::{Orientation, is_video_path};
+use photorig_core::{Orientation, is_heif_path, is_video_path};
 use photorig_preview::{
     Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient,
 };
@@ -17,10 +17,9 @@ use crate::view_text::grouped_thousands;
 
 const PREVIEW_EDGE: u32 = 1600;
 const FIRST_SYNTHETIC_NUMBER: u32 = 8330;
-const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
-const IMAGE_TYPES_NOT_SHOWN: [&str; 23] = [
-    "HEIC", "HEIF", "HIF", "AVIF", "TIF", "TIFF", "PNG", "PSD", "WEBP", "GIF", "BMP", "NRW", "ORF",
-    "RW2", "PEF", "SRW", "3FR", "FFF", "IIQ", "X3F", "CRW", "GPR", "RWL",
+const IMAGE_TYPES_NOT_SHOWN: [&str; 20] = [
+    "AVIF", "TIF", "TIFF", "PNG", "PSD", "WEBP", "GIF", "BMP", "NRW", "ORF", "RW2", "PEF", "SRW",
+    "3FR", "FFF", "IIQ", "X3F", "CRW", "GPR", "RWL",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,6 +76,10 @@ pub(crate) enum Item {
 impl Item {
     pub(crate) fn is_video(&self) -> bool {
         matches!(self, Item::File { path, .. } if is_video_path(path))
+    }
+
+    pub(crate) fn has_no_full_picture(&self) -> bool {
+        matches!(self, Item::File { path, .. } if has_no_full_picture(path))
     }
 
     pub(crate) fn name(&self) -> String {
@@ -180,8 +183,10 @@ pub(crate) fn check_folder_can_be_listed(folder: &Path) -> Result<(), AppError> 
 pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
     let mut raw_count = 0;
     let mut video_count = 0;
+    let mut heif_count = 0;
     let mut raw_stems = HashSet::new();
     let mut jpeg_stems = HashSet::new();
+    let mut heif_stems = HashSet::new();
     let file_names = (read_folder(folder)?.flatten())
         .filter(|entry| !is_dot_file_name(&entry.file_name()))
         .filter(is_not_a_folder)
@@ -195,9 +200,17 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
             jpeg_stems.insert(lowercase_stem(file));
         } else if is_video_path(file) {
             video_count += 1;
+        } else if is_heif_path(file) {
+            heif_count += 1;
+            heif_stems.insert(lowercase_stem(file));
         }
     }
-    Ok(raw_count + jpeg_stems.difference(&raw_stems).count() + video_count)
+    let lone_jpeg_count = jpeg_stems.difference(&raw_stems).count();
+    let heifs_beside_their_raw = heif_stems
+        .intersection(&raw_stems)
+        .filter(|stem| !jpeg_stems.contains(*stem))
+        .count();
+    Ok(raw_count + lone_jpeg_count + video_count + heif_count - heifs_beside_their_raw)
 }
 
 pub(crate) fn items_in_folders(folders: &[PathBuf]) -> Result<Listing, AppError> {
@@ -218,6 +231,11 @@ pub(crate) fn lists(folder: &Path, file: &Path) -> bool {
     file.parent() == Some(folder)
 }
 
+// Nothing of a video is decoded, and of a HEIF only the small stamp beside its picture.
+pub(crate) fn has_no_full_picture(path: &Path) -> bool {
+    is_video_path(path) || is_heif_path(path)
+}
+
 pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
@@ -231,10 +249,6 @@ fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShow
         .filter(is_not_a_folder)
         .map(|entry| entry.path())
         .collect();
-    let shown_stems: HashSet<String> = (paths.iter())
-        .filter(|path| is_still_photo(path))
-        .map(|path| lowercase_stem(path))
-        .collect();
     let mut image_files = Vec::new();
     let mut voice_memos = Vec::new();
     let mut files_not_shown = FilesNotShown::default();
@@ -246,9 +260,6 @@ fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShow
         if is_wav(&path) {
             voice_memos.push(path.clone());
         }
-        if is_heif_with_a_shown_photo(&path, &shown_stems) {
-            continue;
-        }
         if let Some(file_type) = not_shown_type(&path) {
             files_not_shown.record(file_type);
         }
@@ -257,18 +268,11 @@ fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShow
 }
 
 fn is_still_photo(path: &Path) -> bool {
-    is_jpeg(path) || is_readable_raw(path)
+    is_jpeg(path) || is_readable_raw(path) || is_heif_path(path)
 }
 
 fn is_dot_file_name(name: &OsStr) -> bool {
     name.to_string_lossy().starts_with('.')
-}
-
-fn is_heif_with_a_shown_photo(path: &Path, shown_stems: &HashSet<String>) -> bool {
-    let is_heif = path.extension().is_some_and(|extension| {
-        (HEIF_EXTENSIONS.into_iter()).any(|heif| extension.eq_ignore_ascii_case(heif))
-    });
-    is_heif && shown_stems.contains(&lowercase_stem(path))
 }
 
 fn not_shown_type(path: &Path) -> Option<&'static str> {
@@ -337,21 +341,36 @@ fn lowercase_stem(path: &Path) -> String {
 fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
     let (videos, stills): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|path| is_video_path(path));
-    let (jpegs, raws): (Vec<PathBuf>, Vec<PathBuf>) =
+    let (jpegs, others): (Vec<PathBuf>, Vec<PathBuf>) =
         stills.into_iter().partition(|path| is_jpeg(path));
+    let (heifs, raws): (Vec<PathBuf>, Vec<PathBuf>) =
+        others.into_iter().partition(|path| is_heif_path(path));
+    let mut heifs_by_basename: HashMap<PairingKey, Vec<PathBuf>> = HashMap::new();
+    for heif in heifs {
+        heifs_by_basename
+            .entry(pairing_key(&heif))
+            .or_default()
+            .push(heif);
+    }
     let mut jpeg_by_basename: HashMap<PairingKey, PathBuf> = jpegs
         .into_iter()
         .map(|jpeg| (pairing_key(&jpeg), jpeg))
         .collect();
     let mut items: Vec<Item> = raws
         .into_iter()
-        .map(|raw| Item::File {
-            companion: jpeg_by_basename.remove(&pairing_key(&raw)),
-            path: raw,
-            voice_memo: None,
+        .map(|raw| {
+            let key = pairing_key(&raw);
+            let heif = || heifs_by_basename.get_mut(&key).and_then(Vec::pop);
+            Item::File {
+                companion: jpeg_by_basename.remove(&key).or_else(heif),
+                path: raw,
+                voice_memo: None,
+            }
         })
         .collect();
-    let on_their_own = jpeg_by_basename.into_values().chain(videos);
+    let on_their_own = (jpeg_by_basename.into_values())
+        .chain(heifs_by_basename.into_values().flatten())
+        .chain(videos);
     items.extend(on_their_own.map(|path| Item::File {
         path,
         companion: None,
@@ -404,8 +423,7 @@ fn read_full_preview(path: &Path) -> photorig_preview::Result<RgbaImage> {
 }
 
 fn preview_of(info: &RawInfo, longest_edge: u32) -> photorig_preview::Result<&Preview> {
-    info.preview_for(longest_edge)
-        .ok_or(photorig_preview::Error::NoPreview)
+    info.require_preview_for(longest_edge)
 }
 
 fn decode_upright(file: &mut RawFile, preview: &Preview) -> photorig_preview::Result<RgbaImage> {
@@ -471,9 +489,9 @@ mod tests {
                 "",
             ),
             (
-                &[&["d.HEIC", "e.heic", "f.TIF", "g.TIFF"]],
-                4,
-                "2 HEIC, 1 TIF, 1 TIFF",
+                &[&["d.HEIC", "e.heif", "f.TIF", "g.TIFF", "h.HIF"]],
+                2,
+                "1 TIF, 1 TIFF",
             ),
             (
                 &[&[
@@ -483,11 +501,9 @@ mod tests {
                 "1 3FR, 1 CRW, 1 FFF, 1 GPR, 1 IIQ, 1 RWL, 1 X3F",
             ),
             (
-                &[&[
-                    "a.png", "b.psd", "c.WEBP", "d.gif", "e.bmp", "f.avif", "g.heif", "h.HIF",
-                ]],
-                8,
-                "1 AVIF, 1 BMP, 1 GIF, 1 HEIF, 1 HIF, 1 PNG, 1 PSD, 1 WEBP",
+                &[&["a.png", "b.psd", "c.WEBP", "d.gif", "e.bmp", "f.avif"]],
+                6,
+                "1 AVIF, 1 BMP, 1 GIF, 1 PNG, 1 PSD, 1 WEBP",
             ),
             (
                 &[&[
@@ -502,27 +518,6 @@ mod tests {
                 1,
                 "1 PNG",
             ),
-            (
-                &[&[
-                    "a.NEF",
-                    "a.HEIC",
-                    "b.jpg",
-                    "B.heif",
-                    "c.dng",
-                    "c.HIF",
-                    "c.png",
-                    "DSC_1.NEF",
-                    "dsc_1.Heic",
-                ]],
-                1,
-                "1 PNG",
-            ),
-            (
-                &[&["solo.HEIC", "other.NEF", "solo.PNG"]],
-                2,
-                "1 HEIC, 1 PNG",
-            ),
-            (&[&["a.x3f", "a.HEIC"]], 2, "1 HEIC, 1 X3F"),
             (&[&["a.NEF", "a.TIF", "a.MOV", "a.PNG"]], 2, "1 PNG, 1 TIF"),
             (
                 &[&[
@@ -537,12 +532,9 @@ mod tests {
                 "",
             ),
             (
-                &[
-                    &["a.NEF", "a.HEIC", "clip.HEIC", "clip.MOV"],
-                    &["a.HEIC", "b.png"],
-                ],
+                &[&["a.NEF", "a.TIF"], &["a.TIF", "b.png"]],
                 3,
-                "2 HEIC, 1 PNG",
+                "2 TIF, 1 PNG",
             ),
         ];
 
@@ -551,6 +543,47 @@ mod tests {
             assert_eq!(files_not_shown.total(), total, "{folders:?}");
             assert_eq!(files_not_shown.type_summary(), summary, "{folders:?}");
         }
+    }
+
+    #[test]
+    fn a_heif_belongs_to_the_raw_of_its_name_unless_a_jpeg_does() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "a.NEF", "a.HIF", "b.CR3", "b.HIF", "b.JPG", "c.HEIC", "c.jpg", "d.heif", "e.NEF",
+            "E.hif", "e.heic",
+        ] {
+            touch(folder.path(), name);
+        }
+
+        let items = items_in_folder(folder.path()).unwrap().items;
+
+        let listed: Vec<(String, Option<String>)> = (items.iter())
+            .map(|item| (item.name(), item.companion().map(|path| file_name(&path))))
+            .collect();
+        let of_e = listed
+            .iter()
+            .find(|(name, _)| name == "e.NEF")
+            .and_then(|(_, companion)| companion.clone())
+            .unwrap();
+        let other_of_e = match of_e.as_str() {
+            "E.hif" => "e.heic",
+            _ => "E.hif",
+        };
+        let item =
+            |name: &str, companion: Option<&str>| (name.to_owned(), companion.map(str::to_owned));
+        let mut expected = vec![
+            item("a.NEF", Some("a.HIF")),
+            item("b.CR3", Some("b.JPG")),
+            item("b.HIF", None),
+            item("c.HEIC", None),
+            item("c.jpg", None),
+            item("d.heif", None),
+            item("e.NEF", Some(&of_e)),
+            item(other_of_e, None),
+        ];
+        expected.sort_by_key(|(name, _)| PathBuf::from(name));
+        assert_eq!(listed, expected);
+        assert_eq!(photo_count_in_folder(folder.path()).unwrap(), items.len());
     }
 
     #[test]

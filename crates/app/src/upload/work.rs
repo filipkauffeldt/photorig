@@ -593,8 +593,8 @@ fn stored_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
         RawFile::open(source).map_err(|failure| read_failure(source, failure.to_string()))?;
     let preferred = *file
         .info
-        .preview_for(long_edge)
-        .ok_or_else(|| read_failure(source, "it has no preview".to_owned()))?;
+        .require_preview_for(long_edge)
+        .map_err(|failure| read_failure(source, failure.to_string()))?;
     let mut candidates = vec![preferred];
     candidates.extend(
         file.info
@@ -1101,6 +1101,27 @@ mod tests {
             resize: None,
             convert_to_srgb: false,
         }
+    }
+
+    #[test]
+    fn exporting_a_heif_resized_says_that_its_picture_is_hevc() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.HIF");
+        std::fs::write(&source, crate::facts::tests::BARE_HEIF).unwrap();
+        let entry = ExportEntry {
+            resize: Some(24),
+            ..copy_entry(&source)
+        };
+
+        let failure = export_entry(&entry, &folder.path().join("out")).unwrap_err();
+
+        assert_eq!(
+            failure,
+            format!(
+                "cannot read {}: its picture is HEVC (HEIF), which PhotoRig can't open",
+                photorig_core::path::display_path(&source)
+            )
+        );
     }
 
     #[test]

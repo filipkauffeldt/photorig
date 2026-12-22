@@ -874,8 +874,8 @@ fn destination_to_test(
 }
 
 fn source_for_pair(record: &ImageRecord, pair_file: PairFile) -> PathBuf {
-    match (&record.companion, pair_file) {
-        (Some(companion), PairFile::Jpeg) => companion.clone(),
+    match (record.companion_with_own_metadata(), pair_file) {
+        (Some(jpeg), PairFile::Jpeg) => jpeg.to_owned(),
         _ => record.path.clone(),
     }
 }

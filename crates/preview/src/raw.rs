@@ -259,7 +259,7 @@ impl RawInfo {
             .ok_or_else(|| self.missing_preview())
     }
 
-    fn missing_preview(&self) -> Error {
+    pub fn missing_preview(&self) -> Error {
         match self.hevc_picture {
             Some(_) => Error::HevcPicture,
             None => Error::NoPreview,

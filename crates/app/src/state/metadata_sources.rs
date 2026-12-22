@@ -221,7 +221,7 @@ impl State {
         }
         let opened = self
             .metadata
-            .open(photo, &record.path, record.companion.as_deref());
+            .open(photo, &record.path, record.companion_with_own_metadata());
         self.notices.report(opened)?;
         self.show_opened_photo(photo);
         Some(photo)
@@ -231,9 +231,10 @@ impl State {
         let Some(record) = self.photos.record(index) else {
             return;
         };
-        let started =
-            self.metadata
-                .open_in_background(record.id, &record.path, record.companion.as_deref());
+        let companion = record.companion_with_own_metadata();
+        let started = self
+            .metadata
+            .open_in_background(record.id, &record.path, companion);
         self.notices.report(started);
     }
 

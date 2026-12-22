@@ -251,8 +251,9 @@ impl State {
 
     pub(super) fn adopt_renamed_paths(&mut self, index: usize, renames: &HashMap<&Path, &Path>) {
         if let Some(record) = self.photos.rename_files(index, renames) {
+            let companion = record.companion_with_own_metadata();
             self.metadata
-                .follow_rename(record.id, &record.path, record.companion.as_deref());
+                .follow_rename(record.id, &record.path, companion);
             self.loader.replace(index, item_of(record));
         }
     }
@@ -616,7 +617,7 @@ impl State {
 
 fn files_holding_metadata(record: &ImageRecord) -> Vec<PathBuf> {
     std::iter::once(record.path.clone())
-        .chain(record.companion.clone())
+        .chain(record.companion_with_own_metadata().map(Path::to_owned))
         .collect()
 }
 

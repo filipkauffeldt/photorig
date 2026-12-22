@@ -331,7 +331,7 @@ mod tests {
     fn a_listing_replaced_by_a_later_one_is_never_shown() {
         let first = folder_holding(&["a.jpg"]);
         let skipped = folder_holding(&["skipped.jpg", "one.MOV", "two.MOV", "three.MOV"]);
-        let wanted = folder_holding(&["wanted.jpg", "one.HEIC"]);
+        let wanted = folder_holding(&["wanted.jpg", "one.PSD"]);
         let mut state = state_over(first.path(), false);
 
         state.view_only(skipped.path(), &mut Tx::default());
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn showing_a_folder_at_once_drops_the_listing_still_in_flight() {
         let first = folder_holding(&["a.jpg", "scan.PNG"]);
-        let slow = folder_holding(&["slow.jpg", "slow.HEIC"]);
+        let slow = folder_holding(&["slow.jpg", "slow.PSD"]);
         let mut state = state_over(first.path(), false);
         state.view_only(slow.path(), &mut Tx::default());
 
