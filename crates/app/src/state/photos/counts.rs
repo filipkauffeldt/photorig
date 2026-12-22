@@ -130,6 +130,17 @@ impl Photos {
         &self.counts
     }
 
+    // The files count too: the last video may have left the listing before its message is made.
+    pub(in crate::state) fn noun_for<'a>(
+        &self,
+        files: impl IntoIterator<Item = &'a Path>,
+    ) -> &'static str {
+        match files.into_iter().any(is_video_path) {
+            true => counted_noun(true),
+            false => self.counts.noun(),
+        }
+    }
+
     pub(crate) fn counts_as_listed_now(
         &self,
         filter: &Filter,

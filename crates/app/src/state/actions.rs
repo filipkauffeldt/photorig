@@ -244,7 +244,7 @@ impl State {
     fn rotate_opened(&mut self, targets: &[usize], turn: Turn) {
         // A video has no picture here to turn.
         let pictures: Vec<usize> = (targets.iter().copied())
-            .filter(|&index| !self.picture_sources().is_video(index))
+            .filter(|&index| !self.photos.is_video(index))
             .collect();
         for &index in &pictures {
             self.photos.read_camera_orientation_if_unknown(index);

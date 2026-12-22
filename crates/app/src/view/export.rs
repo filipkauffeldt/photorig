@@ -8,7 +8,7 @@ use super::stops::switch_stop;
 use crate::state::{ExportDialog, State};
 use crate::theme::{colors, kit, size, space, type_};
 
-pub(super) fn export_dialog(state: &State, dialog: &ExportDialog) -> El {
+pub(super) fn export_dialog(dialog: &ExportDialog, selects_a_video: bool) -> El {
     let (width, height) = size::EXPORT_DIALOG;
     col()
         .key("export-dialog")
@@ -27,9 +27,8 @@ pub(super) fn export_dialog(state: &State, dialog: &ExportDialog) -> El {
             (dialog.resize.enabled).then(|| labelled_row("Convert to sRGB", srgb_switch(dialog))),
         )
         .children(
-            (dialog.resize.enabled)
-                .then(|| videos_row(state, "Copied unchanged", "export-videos"))
-                .flatten(),
+            (dialog.resize.enabled && selects_a_video)
+                .then(|| videos_row("Copied unchanged", "export-videos")),
         )
         .child(export_row(dialog))
 }

@@ -1,9 +1,4 @@
-use std::path::Path;
-
-use photorig_core::is_video_path;
-
-use super::State;
-use crate::view_text::{counted, counted_noun};
+use crate::view_text::counted;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FileOperation {
@@ -54,16 +49,6 @@ impl FileOperation {
             FileOperation::Move => "Move",
             FileOperation::Rename => "Rename",
             FileOperation::Undo => "Undo",
-        }
-    }
-}
-
-impl State {
-    // The files count too: the last video may have left the listing before its message is made.
-    pub(super) fn noun_for<'a>(&self, files: impl IntoIterator<Item = &'a Path>) -> &'static str {
-        match files.into_iter().any(is_video_path) {
-            true => counted_noun(true),
-            false => self.photos.counts().noun(),
         }
     }
 }

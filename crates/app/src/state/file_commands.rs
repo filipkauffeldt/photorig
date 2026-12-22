@@ -50,7 +50,9 @@ impl State {
             .flat_map(|photo| photo.files.iter().cloned())
             .collect();
         let folders_when_asked = self.folder.members.clone();
-        let noun = self.noun_for(photos.iter().map(|photo| photo.photo.as_path()));
+        let noun = self
+            .photos
+            .noun_for(photos.iter().map(|photo| photo.photo.as_path()));
         let job = self.start_delete_job(photos.len(), noun);
         self.hold_photos(HoldingWork::Delete, job.id(), files.clone());
         let queued = transaction.trash_paths(
@@ -84,7 +86,9 @@ impl State {
         self.release_photos(&[], gone_files.into_iter().map(Path::to_owned).collect());
         let failures = file_ops::failed_deletions(photos, outcome);
         let deleted = photos.len() - failures.len();
-        let noun = self.noun_for(photos.iter().map(|photo| photo.photo.as_path()));
+        let noun = self
+            .photos
+            .noun_for(photos.iter().map(|photo| photo.photo.as_path()));
         if file_ops::any_file_trashed(outcome) && self.folder.members == folders_when_asked {
             self.withdraw_trashed_photos(photos, outcome, transaction);
         }
@@ -172,7 +176,9 @@ impl State {
             return;
         }
         let folders_when_asked = self.folder.members.clone();
-        let noun = self.noun_for(plans.iter().map(|plan| plan.record.path.as_path()));
+        let noun = self
+            .photos
+            .noun_for(plans.iter().map(|plan| plan.record.path.as_path()));
         let label = format!("Renaming {}", counted(plans.len(), noun));
         let moved_files = plans
             .iter()
@@ -395,7 +401,9 @@ impl State {
         if photos == 0 && !outcome.cancelled {
             return;
         }
-        let noun = self.noun_for(outcome.placed.iter().map(|placed| placed.photo.as_path()));
+        let noun = self
+            .photos
+            .noun_for(outcome.placed.iter().map(|placed| placed.photo.as_path()));
         let message = operation.result_message(photos, noun, outcome.cancelled);
         match operation.can_be_undone() && photos > 0 {
             true => self.notices.show_file_undo_toast(message),
@@ -426,7 +434,9 @@ impl State {
         self.notices.dismiss_undo_toast();
         self.save_open_field_and_wait_for_metadata();
         let folders_when_asked = self.folder.members.clone();
-        let noun = self.noun_for(step.photos.iter().map(|photo| photo.photo.as_path()));
+        let noun = self
+            .photos
+            .noun_for(step.photos.iter().map(|photo| photo.photo.as_path()));
         let label = format!("Undoing {}", counted(step.photos.len(), noun));
         let photo_count = step.photos.len();
         let kept_in_case_the_worker_cannot_start = step.clone();

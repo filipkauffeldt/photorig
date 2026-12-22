@@ -11,7 +11,7 @@ impl State {
             [] => None,
             [only] => Some(not_saved(only)),
             several => {
-                let noun = self.noun_for(several.iter().map(PathBuf::as_path));
+                let noun = self.photos.noun_for(several.iter().map(PathBuf::as_path));
                 Some(format!("{} not saved", counted(several.len(), noun)))
             }
         }
@@ -19,7 +19,7 @@ impl State {
 
     pub(crate) fn unsaved_photo_count_line(&self) -> Option<String> {
         let files = self.metadata.unsaved().one_file_per_photo();
-        let noun = self.noun_for(files.iter().map(PathBuf::as_path));
+        let noun = self.photos.noun_for(files.iter().map(PathBuf::as_path));
         (!files.is_empty()).then(|| format!("{} not saved", counted(files.len(), noun)))
     }
 

@@ -21,8 +21,8 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         return Vec::new();
     };
     let can_paste_metadata = state.metadata_tools.copied_metadata().is_some();
-    let can_rotate = (state.browsing.action_targets().into_iter())
-        .any(|index| !state.picture_sources().is_video(index));
+    let can_rotate =
+        (state.browsing.action_targets().into_iter()).any(|index| !state.photos.is_video(index));
     let mut layer = Vec::new();
     let trigger = Menu::new("photo-menu")
         .label("Photo")

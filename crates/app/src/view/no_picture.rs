@@ -22,7 +22,7 @@ static VIDEO: Icon = Icon {
 };
 
 pub(super) fn spoken_state(pictures: PictureSources, index: usize) -> &'static str {
-    match pictures.is_video(index) {
+    match pictures.photos.is_video(index) {
         true => "video",
         false => UNREADABLE_LABEL,
     }
@@ -36,7 +36,7 @@ pub(super) fn placeholder(
     key: String,
 ) -> El {
     let (width, height) = fitted_size(shown_aspect(pictures, index), frame_width, frame_height);
-    let (glyph, labels) = match pictures.is_video(index) {
+    let (glyph, labels) = match pictures.photos.is_video(index) {
         true => (&VIDEO, video_labels(pictures, index)),
         false => (&UNREADABLE, vec![UNREADABLE_LABEL.to_owned()]),
     };

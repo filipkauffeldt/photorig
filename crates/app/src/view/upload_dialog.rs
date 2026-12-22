@@ -35,9 +35,11 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .children(transmit_rows(&dialog.options, SLOT))
         // Watermarking and resizing come with saving as JPEG, which leaves videos out.
         .children(
-            (dialog.options.transmit == Transmit::SavedAsJpeg)
-                .then(|| videos_row(state, "Sent unchanged", "upload-videos"))
-                .flatten(),
+            (dialog.options.transmit == Transmit::SavedAsJpeg
+                && state
+                    .photos
+                    .holds_a_video_among(state.browsing.action_targets()))
+            .then(|| videos_row("Sent unchanged", "upload-videos")),
         )
         .child(group_title("Operations"))
         .children(operations_rows(&dialog.options, SLOT));
