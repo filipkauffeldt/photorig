@@ -413,8 +413,11 @@ fn the_same_file_name_in_two_folders_is_marked_renamed_and_selected_on_its_own()
 
     let hammarby_index = app.index_of(&shoots.hammarby, "_DSC0001.jpg");
     let aik_index = app.index_of(&shoots.aik, "_DSC0001.jpg");
-    assert_eq!(app.state().photos.records()[aik_index].rating.0, 3);
-    assert_eq!(app.state().photos.records()[hammarby_index].rating.0, 0);
+    assert_eq!(app.state().photos.records()[aik_index].rating.stars(), 3);
+    assert_eq!(
+        app.state().photos.records()[hammarby_index].rating.stars(),
+        0
+    );
     assert_eq!(std::fs::read(&hammarby_photo).unwrap(), untouched);
     assert_eq!(app.selected(), [aik_index]);
 

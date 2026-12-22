@@ -64,7 +64,10 @@ fn rating_a_selection_writes_every_photo_to_disk() {
 
     for name in ["a.jpg", "b.jpg", "c.jpg"] {
         let metadata = saved(&mut app, &folder, name);
-        assert_eq!((metadata.rating, metadata.tagged), (Rating(4), true));
+        assert_eq!(
+            (metadata.rating, metadata.tagged),
+            (Rating::new(4).unwrap(), true)
+        );
     }
     assert_eq!(
         saved(&mut app, &folder, "a.jpg")
@@ -222,7 +225,10 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
     app.key_with(Key::Text("0".into()), alt());
     app.key_with(Key::Text("4".into()), alt());
 
-    assert_eq!(app.state().photos.records()[0].rating, Rating(4));
+    assert_eq!(
+        app.state().photos.records()[0].rating,
+        Rating::new(4).unwrap()
+    );
     assert_eq!(app.state().focused_field(), Some(Field::Description));
     let after = app
         .state()
@@ -233,7 +239,10 @@ fn alt_and_a_digit_rate_the_photo_without_leaving_the_caption() {
         .clone();
     assert_eq!(after, typed);
     app.type_text("5");
-    assert_eq!(app.state().photos.records()[0].rating, Rating(4));
+    assert_eq!(
+        app.state().photos.records()[0].rating,
+        Rating::new(4).unwrap()
+    );
     let with_five = app
         .state()
         .inspector
@@ -438,7 +447,7 @@ fn assert_every_field_was_applied_in_its_own_mode(app: &Harness) {
     assert_eq!(blank.headline.as_deref(), Some("Cup final"));
     assert_eq!(captioned.headline.as_deref(), Some("Cup final"));
     assert_eq!(captioned.keywords, ["training", "football"]);
-    assert!((0..2).all(|index| app.state().photos.records()[index].rating.0 == 4));
+    assert!((0..2).all(|index| app.state().photos.records()[index].rating.stars() == 4));
 }
 
 #[test]
@@ -773,7 +782,7 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
     assert_eq!(app.selected().len(), 2);
     for index in app.selected() {
         let record = &app.state().photos.records()[index];
-        assert_eq!(record.rating, photorig_core::Rating(4));
+        assert_eq!(record.rating, photorig_core::Rating::new(4).unwrap());
         assert_eq!(record.label, Some(photorig_core::ColorLabel::Red));
         assert!(!record.tagged);
     }
@@ -786,7 +795,7 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
             .unwrap()
             .contains("agency@example.com")
     );
-    assert_eq!(on_disk.rating, photorig_core::Rating(4));
+    assert_eq!(on_disk.rating, photorig_core::Rating::new(4).unwrap());
     assert_eq!(on_disk.fields.city.as_deref(), Some("Degerfors"));
 
     app.click_text("Undo");
@@ -795,11 +804,11 @@ fn a_template_brings_its_contact_info_and_allowed_marks_and_one_undo_takes_every
         let record = &app.state().photos.records()[index];
         assert_eq!(
             (record.rating, record.label),
-            (photorig_core::Rating(0), None)
+            (photorig_core::Rating::default(), None)
         );
     }
     let restored = saved_on_disk(&mut app, &folder, &name);
     assert_eq!(restored.creator_contact_info, None);
-    assert_eq!(restored.rating, photorig_core::Rating(0));
+    assert_eq!(restored.rating, photorig_core::Rating::default());
     assert_eq!(restored.fields.city, None);
 }

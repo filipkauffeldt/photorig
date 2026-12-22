@@ -645,7 +645,7 @@ fn fills_the_header_fields_of_an_image_record() {
         orientation: Orientation::Rotate90,
         file_size: 5,
         tagged: true,
-        rating: Rating(3),
+        rating: Rating::new(3).unwrap(),
         label: None,
         shooting: Default::default(),
     };
@@ -653,7 +653,7 @@ fn fills_the_header_fields_of_an_image_record() {
     assert_eq!(record.capture_time, info.capture_time);
     assert_eq!(record.camera, info.camera);
     assert_eq!(record.orientation, Orientation::Normal);
-    assert!(record.tagged && record.rating == Rating(3));
+    assert!(record.tagged && record.rating == Rating::new(3).unwrap());
 }
 
 #[test]

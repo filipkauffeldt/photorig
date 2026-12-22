@@ -1,7 +1,7 @@
 use photorig_core::{Action, ColorLabel, ImageRecord, Rating};
 use rune::{El, el, row, text};
 
-use super::super::marks::{LABELS, MOST_STARS, mark_button, tag_square};
+use super::super::marks::{LABELS, MOST_STARS, mark_button, rejected_mark, tag_square};
 use crate::action_names::action_name;
 use crate::metadata::Shared;
 use crate::state::{AutoAdvance, State};
@@ -35,7 +35,7 @@ pub(super) fn marks_row(marks: Shared<Option<Marks>>, hovered_star: Option<u8>) 
         .min_w(0.0)
         .gap(space::S)
         .center_y()
-        .child(star_buttons(shown.rating, hovered_star, mixed))
+        .child(rating_buttons(shown.rating, hovered_star, mixed))
         .child(label_buttons(shown.label, mixed))
         .child(tag_button(shown.tagged, mixed))
         .children(mixed.then(mixed_note))
@@ -47,6 +47,27 @@ pub(super) fn marks_width() -> f32 {
     stars + space::S + labels + space::S + size::TAG_BUTTON
 }
 
+fn rating_buttons(rating: Rating, hovered_star: Option<u8>, mixed: bool) -> El {
+    match rating.is_rejected() {
+        true => rejected_in_the_place_of_the_stars(),
+        false => star_buttons(rating, hovered_star, mixed),
+    }
+}
+
+fn rejected_in_the_place_of_the_stars() -> El {
+    let button = compact_button(
+        "mark-rejected".to_owned(),
+        action_name(Action::ToggleReject),
+        size::STAR_BUTTON,
+        Action::ToggleReject,
+    )
+    .child(rejected_mark(size::INSPECTOR_REJECTED_MARK, colors().text));
+    row()
+        .w(f32::from(MOST_STARS) * size::STAR_BUTTON)
+        .shrink()
+        .child(button)
+}
+
 fn star_buttons(rating: Rating, hovered_star: Option<u8>, mixed: bool) -> El {
     let stars = (1..=MOST_STARS).map(|stars| star_button(stars, rating, hovered_star, mixed));
     row().shrink().children(stars)
@@ -55,10 +76,10 @@ fn star_buttons(rating: Rating, hovered_star: Option<u8>, mixed: bool) -> El {
 fn star_button(stars: u8, rating: Rating, hovered_star: Option<u8>, mixed: bool) -> El {
     let ink = match hovered_star {
         Some(hovered) if stars <= hovered => colors().text,
-        None if stars <= rating.0 => colors().muted,
+        None if stars <= rating.stars() => colors().muted,
         _ => colors().line_strong,
     };
-    let clears = !mixed && rating.0 == stars;
+    let clears = !mixed && rating.stars() == stars;
     let action = match clears {
         true => Action::Rate0,
         false => rate_action(stars),

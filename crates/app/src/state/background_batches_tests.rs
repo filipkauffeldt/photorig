@@ -44,7 +44,7 @@ fn state_with_every_photo_selected(folder: &Path) -> State {
 
 fn rate_the_selection(state: &mut State, rating: u8) {
     state.mark(
-        Mark::Rate(Rating(rating)),
+        Mark::Rate(Rating::new(rating).unwrap()),
         AutoAdvance::Suppressed,
         &mut Tx::default(),
     );
@@ -55,7 +55,7 @@ fn rating_of(state: &State, index: usize) -> Rating {
 }
 
 fn every_photo_is_rated(state: &State, rating: u8) -> bool {
-    (0..PHOTO_COUNT).all(|index| rating_of(state, index) == Rating(rating))
+    (0..PHOTO_COUNT).all(|index| rating_of(state, index) == Rating::new(rating).unwrap())
 }
 
 fn finish_the_batch(state: &mut State) {
@@ -100,7 +100,7 @@ fn rating_many_unread_photos_waits_behind_a_job_and_rates_them_once_read() {
     assert!(every_photo_is_rated(&state, 4));
     state.metadata.wait_for_saves();
     let saved = read_photo_metadata(&jpeg_number(folder.path(), 5)).unwrap();
-    assert_eq!(saved.rating, Rating(4));
+    assert_eq!(saved.rating, Rating::new(4).unwrap());
     assert_eq!(saved.fields.description.as_deref(), Some("Frame 5"));
 }
 

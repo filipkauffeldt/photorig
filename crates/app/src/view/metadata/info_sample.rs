@@ -58,7 +58,7 @@ fn sample_record(taken: NaiveDateTime) -> ImageRecord {
         orientation: Orientation::default(),
         file_size: 0,
         tagged: false,
-        rating: Rating(STARS),
+        rating: Rating::new(STARS).unwrap_or_default(),
         label: Some(LABEL),
         shooting: sample_shooting(),
     }

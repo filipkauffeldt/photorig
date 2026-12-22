@@ -81,7 +81,7 @@ fn tag_rating_and_label_apply_to_the_whole_selection() {
     for record in &app.state().photos.records()[1..=3] {
         assert_eq!(
             (record.tagged, record.rating, record.label),
-            (true, Rating(4), Some(ColorLabel::Red))
+            (true, Rating::new(4).unwrap(), Some(ColorLabel::Red))
         );
     }
     assert!(!app.state().photos.records()[0].tagged && !app.state().photos.records()[4].tagged);

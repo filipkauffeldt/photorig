@@ -24,9 +24,9 @@ use crate::release_notes::readable_release_notes;
 use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::settings::{IngestFileTypes, PanelEdge, SortOrder, SwitcherLimit};
 use crate::state::{
-    BatchJobHandle, EditorStep, Filter, JobProgress, LabelOption, Overlay, ProblemSource,
-    SettingsTab, ShownLicence, State, SwitcherStep, TagOption, TemplateChoice, TemplateSource,
-    UpdateStatus, UploadJobView, UploadMark, UploadPhase,
+    BatchJobHandle, EditorStep, Filter, JobProgress, LabelOption, MarkFilter, Overlay,
+    ProblemSource, SettingsTab, ShownLicence, State, SwitcherStep, TagOption, TemplateChoice,
+    TemplateSource, UpdateStatus, UploadJobView, UploadMark, UploadPhase, filterable_ratings,
 };
 use crate::template_draft::EditorTab;
 use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
@@ -153,11 +153,12 @@ fn mark_the_first_photos(state: &mut State) {
     ];
     for index in 0..21 {
         let tagged = index % 5 == 0 || index == 2;
-        let rating = Rating(if index % 2 == 0 {
+        let stars = if index % 2 == 0 {
             (index % 5 + 1) as u8
         } else {
             0
-        });
+        };
+        let rating = Rating::new(stars).unwrap_or_default();
         let label = (index % 4 == 2).then(|| labels[index / 4 % labels.len()]);
         state.photos.stage_marks(index, rating, label, tagged);
     }
@@ -217,7 +218,9 @@ fn show_display_settings(state: &mut State) {
 fn sample_saved_filters(state: &mut State) {
     mark_the_first_photos(state);
     for index in [0, 4] {
-        state.photos.stage_marks(index, Rating(5), None, true);
+        state
+            .photos
+            .stage_marks(index, Rating::new(5).unwrap_or_default(), None, true);
     }
     for (index, record) in state.photos.records().iter().enumerate().take(6) {
         if index % 2 == 0 {
@@ -228,16 +231,12 @@ fn sample_saved_filters(state: &mut State) {
     }
     let mut picks = Filter::default();
     picks.marks.toggle_tag(TagOption::Untagged);
-    for stars in 0..=3 {
-        picks.marks.stars.toggle(stars);
-    }
+    toggle_up_to_three_stars(&mut picks.marks);
     let mut to_send = Filter::default();
     to_send.marks.toggle_tag(TagOption::Untagged);
     to_send.sent = SentFilter::Unsent;
     let mut z6_keepers = Filter::default();
-    for stars in 0..=3 {
-        z6_keepers.marks.stars.toggle(stars);
-    }
+    toggle_up_to_three_stars(&mut z6_keepers.marks);
     z6_keepers.camera = Some("NIKON Z 6".to_owned());
     state.settings.saved_filters = vec![
         SavedFilter::from_filter("Picks".to_owned(), &picks),
@@ -357,15 +356,24 @@ fn straightened_crop(left: f32, top: f32, right: f32, bottom: f32, angle_degrees
     }
 }
 
+fn toggle_up_to_three_stars(marks: &mut MarkFilter) {
+    filterable_ratings()
+        .filter(|rating| rating.stars() <= 3)
+        .for_each(|rating| marks.toggle_rating(rating));
+}
+
 fn mark_the_portrait_photos(state: &mut State) {
     let marks = [
         (3, 5, ColorLabel::Red, true),
         (10, 3, ColorLabel::Blue, true),
     ];
     for (index, rating, label, tagged) in marks {
-        state
-            .photos
-            .stage_marks(index, Rating(rating), Some(label), tagged);
+        state.photos.stage_marks(
+            index,
+            Rating::new(rating).unwrap_or_default(),
+            Some(label),
+            tagged,
+        );
     }
 }
 
@@ -401,7 +409,11 @@ fn show_zoomed_single_view(state: &mut State) {
 fn show_filtered_grid(state: &mut State) {
     mark_the_first_photos(state);
     state.change_mark_filter(
-        |marks| (0..=2).for_each(|stars| marks.stars.toggle(stars)),
+        |marks| {
+            filterable_ratings()
+                .filter(|rating| rating.stars() <= 2)
+                .for_each(|rating| marks.toggle_rating(rating));
+        },
         &mut Tx::default(),
     );
     state.select(state.browsing.order().first().unwrap_or(0));

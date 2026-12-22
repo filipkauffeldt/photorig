@@ -1042,7 +1042,10 @@ fn culling_keys_keep_working_while_an_upload_runs_with_the_job_list_open() {
     assert!(!overlay_is_open(&app));
     assert_eq!(app.state().uploads.unfinished_count(), 2);
     let record = &app.state().photos.records()[1];
-    assert_eq!((record.tagged, record.rating), (true, Rating(3)));
+    assert_eq!(
+        (record.tagged, record.rating),
+        (true, Rating::new(3).unwrap())
+    );
     assert_eq!(app.state().browsing.cursor(), 1);
 }
 
@@ -1852,7 +1855,7 @@ fn a_photo_with_unsaved_metadata_fails_and_a_retry_sends_the_new_value_once_it_i
 
     let received = server_root.path().join("incoming/a.jpg");
     let sent = photorig_meta::read_photo_metadata(&received).unwrap();
-    assert_eq!(sent.rating, Rating(3));
+    assert_eq!(sent.rating, Rating::new(3).unwrap());
 }
 
 #[test]

@@ -233,5 +233,5 @@ fn a_real_rating_stuck_behind_a_slow_disk_shows_and_clears_when_the_write_lands(
     app.wait_until("the write lands", |state| state.batch_jobs.is_idle());
     app.runtime.state.metadata.wait_for_saves();
     let saved = read_photo_metadata(&folder.path().join("a.jpg")).unwrap();
-    assert_eq!(saved.rating, Rating(3));
+    assert_eq!(saved.rating, Rating::new(3).unwrap());
 }

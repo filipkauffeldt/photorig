@@ -157,6 +157,14 @@
       "action": "Rate5"
     },
     {
+      "chord": "x",
+      "action": "ToggleReject"
+    },
+    {
+      "chord": "alt+x",
+      "action": "ToggleReject"
+    },
+    {
       "chord": "mod+1",
       "action": "LabelRed"
     },
@@ -351,6 +359,7 @@
     "Rate3": "3 stars",
     "Rate4": "4 stars",
     "Rate5": "5 stars",
+    "ToggleReject": "Reject",
     "LabelRed": "Red label",
     "LabelYellow": "Yellow label",
     "LabelGreen": "Green label",

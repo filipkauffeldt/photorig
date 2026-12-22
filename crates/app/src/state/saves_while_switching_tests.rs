@@ -29,7 +29,7 @@ fn state_rating_the_photo_on_a_slow_disk(folder: &Path) -> (State, WorkGate) {
     state.metadata = EditedPhotos::new(SidecarStore::with_write_gate(slow_disk.clone()));
     state.click(0, Mods::default());
     state.mark(
-        Mark::Rate(Rating(3)),
+        Mark::Rate(Rating::new(3).unwrap()),
         AutoAdvance::Suppressed,
         &mut Tx::default(),
     );
@@ -70,10 +70,10 @@ fn switching_folders_does_not_wait_for_the_saves_still_being_written() {
 
     state.view_only(second.path(), &mut Tx::default());
 
-    assert_eq!(rating_on_disk(first.path()), Rating(0));
+    assert_eq!(rating_on_disk(first.path()), Rating::default());
     slow_disk.release();
     state.metadata.wait_for_saves();
-    assert_eq!(rating_on_disk(first.path()), Rating(3));
+    assert_eq!(rating_on_disk(first.path()), Rating::new(3).unwrap());
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn the_saves_made_before_a_switch_are_written_when_the_app_closes_after_it() {
 
     state.save_before_closing();
 
-    assert_eq!(rating_on_disk(first.path()), Rating(3));
+    assert_eq!(rating_on_disk(first.path()), Rating::new(3).unwrap());
 }
 
 #[test]
@@ -98,12 +98,12 @@ fn refreshing_the_folder_does_not_wait_for_the_saves_but_reads_after_them() {
     state.refresh_folder();
 
     assert!(state.is_refreshing_folder());
-    assert_eq!(rating_on_disk(folder.path()), Rating(0));
+    assert_eq!(rating_on_disk(folder.path()), Rating::default());
     slow_disk.release();
     wait_until(&mut state, "the refresh", |state| {
         !state.is_refreshing_folder()
     });
-    assert_eq!(rating_on_disk(folder.path()), Rating(3));
+    assert_eq!(rating_on_disk(folder.path()), Rating::new(3).unwrap());
 }
 
 #[test]
@@ -137,6 +137,6 @@ fn returning_to_a_folder_checks_changes_only_after_its_pending_saves_finish() {
         std::thread::sleep(Duration::from_millis(2));
     }
 
-    assert_eq!(state.photos.records()[0].rating, Rating(3));
-    assert_eq!(rating_on_disk(first.path()), Rating(3));
+    assert_eq!(state.photos.records()[0].rating, Rating::new(3).unwrap());
+    assert_eq!(rating_on_disk(first.path()), Rating::new(3).unwrap());
 }

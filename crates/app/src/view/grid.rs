@@ -9,7 +9,9 @@ use rune_kit::{Button, ButtonVariant, ScrollBar};
 
 use super::crop::crop_outline;
 use super::marks::grouped_thousands;
-use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
+use super::marks::{
+    cover, earned_stars, label_dot, picture_opacity, speaker_mark, tag_square, upload_mark_of,
+};
 use super::name_cut::cut_to;
 use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
@@ -368,15 +370,19 @@ fn picture_frame(parts: &CellParts, index: usize) -> El {
             let texture = parts
                 .thumbnails
                 .texture_at(index, parts.thumbnail_edge, parts.loader);
+            let opacity = picture_opacity(parts.photos, index);
+            // The loading square would show through a dimmed picture.
+            let square = (opacity == 1.0 || texture.size() == (0, 0)).then(placeholder);
+            let picture = turned_picture(
+                &texture,
+                parts.photos.turns_of(index),
+                layout.cell_width,
+                layout.frame_height,
+            );
             frame
                 .radius(size::IMAGE_RADIUS)
-                .child(placeholder())
-                .child(turned_picture(
-                    &texture,
-                    parts.photos.turns_of(index),
-                    layout.cell_width,
-                    layout.frame_height,
-                ))
+                .children(square)
+                .child(picture.opacity(opacity))
                 .children(crop_outline(
                     parts.show_crop,
                     parts.pictures(),
@@ -458,7 +464,8 @@ fn culling_marks(
         .voice_memo
         .is_some()
         .then(|| speaker_mark(size::MEMO_MARK).key(format!("memo{index}")));
-    let stars = earned_stars(record.rating.0, type_::CELL_STARS);
+    let stars = earned_stars(record.rating, type_::CELL_STARS)
+        .map(|stars| stars.key(format!("cell-rating{index}")));
     let dot = record.label.map(label_dot);
     let upload = upload_mark_of(uploads, &record.path, size::UPLOAD_MARK, "", index);
     [memo, stars, dot, upload, Some(tag_square(record.tagged))]

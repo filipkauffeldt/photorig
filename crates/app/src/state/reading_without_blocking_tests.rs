@@ -123,7 +123,7 @@ fn rating_a_photo_before_its_read_lands_keeps_its_caption_on_disk_and_on_screen(
     state.click(0, Mods::default());
 
     state.mark(
-        Mark::Rate(Rating(3)),
+        Mark::Rate(Rating::new(3).unwrap()),
         AutoAdvance::Suppressed,
         &mut Tx::default(),
     );
@@ -132,7 +132,7 @@ fn rating_a_photo_before_its_read_lands_keeps_its_caption_on_disk_and_on_screen(
     state.metadata.wait_for_saves();
     let saved = read_photo_metadata(&jpeg_of(folder.path())).unwrap();
     assert_eq!(saved.fields.description.as_deref(), Some(CAPTION));
-    assert_eq!(saved.rating, Rating(3));
+    assert_eq!(saved.rating, Rating::new(3).unwrap());
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn a_late_read_does_not_replace_what_was_edited_in_the_meantime() {
     let mut state = state_showing_the_first_photo(folder.path());
     state.click(0, Mods::default());
     state.mark(
-        Mark::Rate(Rating(3)),
+        Mark::Rate(Rating::new(3).unwrap()),
         AutoAdvance::Suppressed,
         &mut Tx::default(),
     );
@@ -307,7 +307,7 @@ fn rating_a_photo_reads_its_metadata_but_not_its_camera_data() {
     state.click(0, Mods::default());
 
     state.mark(
-        Mark::Rate(Rating(3)),
+        Mark::Rate(Rating::new(3).unwrap()),
         AutoAdvance::Suppressed,
         &mut Tx::default(),
     );

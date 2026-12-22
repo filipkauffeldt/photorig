@@ -157,8 +157,8 @@ pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
 pub(crate) use mark_filter::{
-    CheckGroup, LABEL_OPTIONS, LabelOption, MOST_STARS, MarkFilter, STAR_OPTIONS, TAG_OPTIONS,
-    TagOption,
+    CheckGroup, LABEL_OPTIONS, LabelOption, MarkFilter, TAG_OPTIONS, TagOption, filterable_ratings,
+    rating_position,
 };
 pub(crate) use metadata_tools::{
     EditorStep, MetadataTools, TemplateChoice, TemplateEditor, TemplatePickerPurpose,

@@ -307,7 +307,7 @@ mod tests {
                 event: Some("La Liga".to_owned()),
                 persons_shown: vec!["Lewandowski".to_owned()],
             },
-            rating: Rating(4),
+            rating: Rating::new(4).unwrap(),
             label: Some(ColorLabel::Green),
             tagged: true,
             orientation: Some(Orientation::Rotate270),
@@ -465,13 +465,15 @@ mod tests {
     #[test]
     fn a_rating_change_leaves_the_iim_block_byte_for_byte() {
         let (_directory, jpeg_path, iim) = jpeg_with_latin1_iim();
-        let change = change_from_the_file(&jpeg_path, |metadata| metadata.set_rating(Rating(2)));
+        let change = change_from_the_file(&jpeg_path, |metadata| {
+            metadata.set_rating(Rating::new(2).unwrap())
+        });
 
         write_metadata_change(&jpeg_path, &change).unwrap();
 
         assert_eq!(iim_of(&jpeg_path), iim);
         let read_back = read_photo_metadata(&jpeg_path).unwrap();
-        assert_eq!(read_back.rating, Rating(2));
+        assert_eq!(read_back.rating, Rating::new(2).unwrap());
         assert_eq!(read_back.fields.city.as_deref(), Some("Malm\u{f6}"));
     }
 
@@ -481,7 +483,7 @@ mod tests {
         let jpeg_path = directory.path().join("broken.jpg");
         let jpeg = crate::jpeg::tests_support::sample_jpeg_with_xmp_packet(b"<x:xmpmeta");
         fs::write(&jpeg_path, &jpeg).unwrap();
-        let change = MetadataChange::of_rating(Rating(2));
+        let change = MetadataChange::of_rating(Rating::new(2).unwrap());
 
         let failure = write_metadata_change(&jpeg_path, &change);
 
@@ -504,14 +506,18 @@ mod tests {
         );
         fs::write(&jpeg_path, jpeg).unwrap();
 
-        write_metadata_change(&jpeg_path, &MetadataChange::of_rating(Rating(2))).unwrap();
+        write_metadata_change(
+            &jpeg_path,
+            &MetadataChange::of_rating(Rating::new(2).unwrap()),
+        )
+        .unwrap();
         let change = change_from_the_file(&jpeg_path, |metadata| {
             metadata.fields.city = Some("Kiel".to_owned());
         });
         write_metadata_change(&jpeg_path, &change).unwrap();
 
         let read_back = read_photo_metadata(&jpeg_path).unwrap();
-        assert_eq!(read_back.rating, Rating(2));
+        assert_eq!(read_back.rating, Rating::new(2).unwrap());
         assert_eq!(read_back.fields.city.as_deref(), Some("Kiel"));
         assert_eq!(read_back.fields.date_created.as_deref(), Some("2026"));
     }
@@ -569,7 +575,7 @@ mod tests {
     const PRESERVATION_PACKET: &str = r###"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">
  <rdf:RDF>
   <rdf:Description rdf:about="">
-   <xmp:Rating>-1</xmp:Rating>
+   <xmp:Rating>7</xmp:Rating>
    <xmp:Label>Select</xmp:Label>
    <photoshop:City>Göteborg</photoshop:City>
    <photoshop:Headline>Keep me</photoshop:Headline>
@@ -596,15 +602,15 @@ mod tests {
         fs::write(directory.path().join("sample.xmp"), PRESERVATION_PACKET).unwrap();
 
         let mut metadata = read_photo_metadata(&raw_path).unwrap();
-        assert_eq!(metadata.rating, Rating(0));
-        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.rating, Rating::default());
+        assert_eq!(metadata.raw_rating, Some(7));
         assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
         assert!(metadata.tagged);
         metadata.fields.city = Some("Stockholm".to_owned());
         write_photo_metadata(&raw_path, &metadata).unwrap();
 
         let sidecar = fs::read_to_string(directory.path().join("sample.xmp")).unwrap();
-        assert!(sidecar.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(sidecar.contains("<xmp:Rating>7</xmp:Rating>"));
         assert!(sidecar.contains("<xmp:Label>Select</xmp:Label>"));
         assert!(sidecar.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
         assert!(sidecar.contains("<photomechanic:Tagged>True</photomechanic:Tagged>"));
@@ -613,7 +619,7 @@ mod tests {
         assert!(!sidecar.contains("G\u{f6}teborg"));
 
         let read_back = read_photo_metadata(&raw_path).unwrap();
-        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.raw_rating, Some(7));
         assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
         assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
         assert!(read_back.tagged);
@@ -836,7 +842,7 @@ mod tests {
         fs::write(&jpeg_path, jpeg).unwrap();
 
         let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
-        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.raw_rating, Some(7));
         assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
         metadata.fields.city = Some("Stockholm".to_owned());
         write_photo_metadata(&jpeg_path, &metadata).unwrap();
@@ -844,7 +850,7 @@ mod tests {
         let segments =
             crate::jpeg::read_jpeg_segments(fs::File::open(&jpeg_path).unwrap()).unwrap();
         let packet = String::from_utf8_lossy(segments.xmp_packet().unwrap()).into_owned();
-        assert!(packet.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(packet.contains("<xmp:Rating>7</xmp:Rating>"));
         assert!(packet.contains("<xmp:Label>Select</xmp:Label>"));
         assert!(packet.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
         assert!(packet.contains("<crs:Exposure2012>+0.35</crs:Exposure2012>"));
@@ -852,7 +858,7 @@ mod tests {
         assert!(!packet.contains("G\u{f6}teborg"));
 
         let read_back = read_photo_metadata(&jpeg_path).unwrap();
-        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.raw_rating, Some(7));
         assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
         assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
     }
@@ -925,7 +931,7 @@ mod tests {
 
         let sidecar = fs::read_to_string(directory.path().join("sample.xmp")).unwrap();
         assert!(!sidecar.contains("photoshop:Headline"));
-        assert!(sidecar.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(sidecar.contains("<xmp:Rating>7</xmp:Rating>"));
         assert!(sidecar.contains("<xmp:Label>Select</xmp:Label>"));
     }
 
@@ -937,9 +943,9 @@ mod tests {
         fs::write(directory.path().join("sample.xmp"), PRESERVATION_PACKET).unwrap();
 
         let mut metadata = read_photo_metadata(&raw_path).unwrap();
-        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.raw_rating, Some(7));
         assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
-        metadata.set_rating(Rating(0));
+        metadata.set_rating(Rating::default());
         metadata.set_label(None);
         write_photo_metadata(&raw_path, &metadata).unwrap();
 
@@ -950,7 +956,7 @@ mod tests {
         assert!(sidecar.contains("<crs:Exposure2012>+0.35</crs:Exposure2012>"));
 
         let read_back = read_photo_metadata(&raw_path).unwrap();
-        assert_eq!(read_back.rating, Rating(0));
+        assert_eq!(read_back.rating, Rating::default());
         assert_eq!(read_back.raw_rating, None);
         assert_eq!(read_back.label, None);
         assert_eq!(read_back.raw_label, None);
@@ -965,9 +971,9 @@ mod tests {
         fs::write(&jpeg_path, jpeg).unwrap();
 
         let mut metadata = read_photo_metadata(&jpeg_path).unwrap();
-        assert_eq!(metadata.raw_rating, Some(-1));
+        assert_eq!(metadata.raw_rating, Some(7));
         assert_eq!(metadata.raw_label.as_deref(), Some("Select"));
-        metadata.set_rating(Rating(0));
+        metadata.set_rating(Rating::default());
         metadata.set_label(None);
         write_photo_metadata(&jpeg_path, &metadata).unwrap();
 
@@ -979,7 +985,7 @@ mod tests {
         assert!(packet.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
 
         let read_back = read_photo_metadata(&jpeg_path).unwrap();
-        assert_eq!(read_back.rating, Rating(0));
+        assert_eq!(read_back.rating, Rating::default());
         assert_eq!(read_back.raw_rating, None);
         assert_eq!(read_back.label, None);
         assert_eq!(read_back.raw_label, None);

@@ -12,8 +12,10 @@ pub(super) fn photo_accessible_name(
     if let Some(state) = state {
         parts.push(state.to_owned());
     }
-    if record.rating.0 > 0 {
-        parts.push(stars_in_words(record.rating.0));
+    if record.rating.is_rejected() {
+        parts.push("rejected".to_owned());
+    } else if record.rating.stars() > 0 {
+        parts.push(stars_in_words(record.rating.stars()));
     }
     if let Some(label) = record.label {
         parts.push(color_label_name(label).to_owned());

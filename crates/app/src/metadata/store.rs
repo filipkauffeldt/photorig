@@ -344,7 +344,7 @@ mod tests {
     use super::*;
 
     fn a_rating() -> MetadataChange {
-        MetadataChange::of_rating(Rating(3))
+        MetadataChange::of_rating(Rating::new(3).unwrap())
     }
 
     fn save_photos(store: &mut SidecarStore, folder: &Path, names: &[&str]) {

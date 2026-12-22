@@ -51,6 +51,7 @@ mod preview_zoom;
 mod problem_details;
 mod raw_formats;
 mod refresh;
+mod rejecting;
 mod rename;
 mod saved_filters;
 mod saving_edits;

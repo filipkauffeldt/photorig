@@ -186,7 +186,7 @@ fn search_narrows_by_file_name_and_escape_clears_it() {
     app.type_text("8339");
 
     assert_eq!(app.visible_names(), ["_DSC8339.NEF"]);
-    assert_eq!(app.state().photos.records()[0].rating.0, 0);
+    assert_eq!(app.state().photos.records()[0].rating.stars(), 0);
     app.press(Key::Escape);
     assert_eq!(app.state().browsing.order().len(), 40);
     assert!(!app.shows("search"));

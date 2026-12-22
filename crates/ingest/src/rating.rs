@@ -23,8 +23,11 @@ pub(crate) fn passes_rated_only(shot: &Shot) -> bool {
         .flatten()
     {
         match rating_of(photo) {
-            PhotoRating::Read(CameraRating::Stars(_)) | PhotoRating::Unreadable => return true,
-            PhotoRating::Read(CameraRating::NoStars) => states_no_stars = true,
+            PhotoRating::Read(CameraRating::Marked(rating)) if rating.stars() > 0 => return true,
+            PhotoRating::Unreadable => return true,
+            PhotoRating::Read(CameraRating::Marked(_) | CameraRating::Unrated) => {
+                states_no_stars = true;
+            }
             PhotoRating::Read(CameraRating::NotStated) => {}
         }
     }

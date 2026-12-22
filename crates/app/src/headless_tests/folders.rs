@@ -405,7 +405,7 @@ fn marks_on_a_pair_go_to_its_one_cell_and_come_back_on_reopening() {
     assert!(!folder.path().join("ND5_0829.jpg.xmp").exists());
     let mut reopened = open(&folder);
     reopened.wait_until("the saved rating", |state| {
-        state.photos.records()[0].rating == photorig_core::Rating(3)
+        state.photos.records()[0].rating == photorig_core::Rating::new(3).unwrap()
     });
     assert_eq!(reopened.visible_names(), ["ND5_0829.NEF"]);
 }
@@ -431,7 +431,8 @@ fn wait_for_rating_shown_for(app: &mut Harness, name: &str, stars: u8) {
     app.wait_until("the rating to show", |state| {
         (0..state.photos.image_count()).any(|index| {
             state.photos.image_name(index) == name
-                && state.photos.records()[index].rating == photorig_core::Rating(stars)
+                && state.photos.records()[index].rating
+                    == photorig_core::Rating::new(stars).unwrap()
         })
     });
 }
@@ -443,7 +444,9 @@ fn rating_on_disk(folder: &TempDir, name: &str) -> photorig_core::Rating {
         &path,
         &crate::metadata::UnsavedChanges::default(),
     )
-    .map_or(photorig_core::Rating(0), |scanned| scanned.marks.rating)
+    .map_or(photorig_core::Rating::default(), |scanned| {
+        scanned.marks.rating
+    })
 }
 
 fn sidecars_in(folder: &TempDir) -> Vec<String> {
@@ -466,7 +469,10 @@ fn a_raw_without_a_sidecar_shows_the_rating_set_in_the_camera_and_writes_nothing
     wait_for_rating_shown_for(&mut app, "c.NEF", 5);
     app.runtime.update(|state, _| state.save_before_closing());
 
-    assert_eq!(rating_shown_for(&app, "b.NEF"), photorig_core::Rating(0));
+    assert_eq!(
+        rating_shown_for(&app, "b.NEF"),
+        photorig_core::Rating::default()
+    );
     assert_eq!(sidecars_in(&folder), Vec::<String>::new());
 }
 
@@ -476,7 +482,7 @@ fn a_rating_in_the_sidecar_beats_the_one_set_in_the_camera_when_a_folder_opens()
     std::fs::write(
         folder.path().join("a.xmp"),
         photorig_meta::packet_for(&photorig_meta::PhotoMetadata {
-            rating: photorig_core::Rating(2),
+            rating: photorig_core::Rating::new(2).unwrap(),
             ..photorig_meta::PhotoMetadata::default()
         }),
     )
@@ -500,7 +506,10 @@ fn changing_the_rating_of_a_camera_rated_raw_writes_the_sidecar_and_zero_clears_
 
     app.type_text("0");
     app.runtime.update(|state, _| state.save_before_closing());
-    assert_eq!(rating_on_disk(&folder, "a.NEF"), photorig_core::Rating(0));
+    assert_eq!(
+        rating_on_disk(&folder, "a.NEF"),
+        photorig_core::Rating::default()
+    );
 }
 
 #[test]
@@ -513,5 +522,8 @@ fn clearing_the_camera_rating_of_a_raw_that_has_no_sidecar_yet_is_kept() {
     app.runtime.update(|state, _| state.save_before_closing());
 
     assert_eq!(sidecars_in(&folder), ["a.xmp"]);
-    assert_eq!(rating_on_disk(&folder, "a.NEF"), photorig_core::Rating(0));
+    assert_eq!(
+        rating_on_disk(&folder, "a.NEF"),
+        photorig_core::Rating::default()
+    );
 }

@@ -29,7 +29,10 @@ fn keys_move_cull_and_open_the_single_view() {
         ViewMode::Single { zoomed: true }
     );
     let record = &app.state().photos.records()[1];
-    assert_eq!((record.tagged, record.rating), (true, Rating(3)));
+    assert_eq!(
+        (record.tagged, record.rating),
+        (true, Rating::new(3).unwrap())
+    );
     app.press(Key::Escape);
     assert_eq!(app.state().browsing.view_mode(), ViewMode::Grid);
 }

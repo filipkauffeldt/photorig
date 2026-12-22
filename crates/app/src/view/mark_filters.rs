@@ -1,15 +1,17 @@
-use photorig_core::ColorLabel;
+use photorig_core::{ColorLabel, Rating};
 use rune::{Color, El, Icon, Tx, el, icon, row, text};
 
 use super::glyphs;
-use super::marks::{label_dot, tag_square};
-use crate::state::{Filter, LabelOption, MOST_STARS, MarkFilter, Photos, State, TagOption};
+use super::marks::{label_dot, rejected_mark, tag_square};
+use crate::state::{
+    Filter, LabelOption, MarkFilter, Photos, State, TagOption, filterable_ratings, rating_position,
+};
 use crate::theme::{colors, size, space, type_};
 
 pub(super) fn mark_filters(photos: &Photos, filter: &Filter) -> El {
     row()
         .key("mark-filters")
-        .gap(space::XL)
+        .gap(space::L)
         .center_y()
         .child(tag_options(photos, filter))
         .child(star_options(photos, filter))
@@ -73,22 +75,18 @@ pub(super) fn tag_options(photos: &Photos, filter: &Filter) -> El {
 pub(super) fn star_options(photos: &Photos, filter: &Filter) -> El {
     let group = &filter.marks.stars;
     let counts = photos.counts();
-    let options = (0..=MOST_STARS).map(|stars| {
-        let content = text(stars.to_string())
-            .font(type_::MONO)
-            .color(colors().text);
-        let name = format!("{stars} stars");
-        let count = counts.by_stars[stars];
+    let options = filterable_ratings().map(|rating| {
+        let (key, name) = rating_key_and_name(rating);
         option_cell(
-            &format!("filter-star-{stars}"),
-            content,
-            group.is_checked(stars),
+            &key,
+            rating_option_mark(rating),
+            filter.marks.is_rating_checked(rating),
             &name,
-            count,
+            counts.by_stars[rating_position(rating)],
         )
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.change_mark_filter(|marks| marks.stars.toggle(stars), transaction);
+            state.change_mark_filter(|marks| marks.toggle_rating(rating), transaction);
         })
     });
     group_of_options(
@@ -189,6 +187,23 @@ fn option_cell(key: &str, content: El, checked: bool, name: &str, count: usize) 
         .label(name.to_owned())
         .help(format!("{name} · {count}"))
         .hover_fill(colors().raised)
+}
+
+pub(super) fn rating_option_mark(rating: Rating) -> El {
+    match rating.is_rejected() {
+        true => rejected_mark(size::REJECTED_MARK, colors().text),
+        false => text(rating.stars().to_string())
+            .font(type_::MONO)
+            .color(colors().text),
+    }
+}
+
+pub(super) fn rating_key_and_name(rating: Rating) -> (String, String) {
+    let stars = rating.stars();
+    match rating.is_rejected() {
+        true => ("filter-rejected".to_owned(), "Rejected".to_owned()),
+        false => (format!("filter-star-{stars}"), format!("{stars} stars")),
+    }
 }
 
 pub(super) fn label_mark(option: LabelOption) -> El {

@@ -17,14 +17,13 @@ const RATING_PROPERTY: &str = "xmp:Rating";
 const END_OF_XMP_PROPERTIES: &str = "</rdf:RDF>";
 // https://exiftool.org/TagNames/FujiFilm.html: the X-T1, X-T2 and X-T3 write no XMP packet.
 const FUJIFILM_RATING: u16 = 0x1431;
-const FEWEST_STARS: u8 = 1;
-const MOST_STARS: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraRating {
-    Stars(Rating),
-    /// Unrated or rejected: a rating outside 1 to 5, or an XMP packet that names none.
-    NoStars,
+    /// 1 to 5 stars, or rejected.
+    Marked(Rating),
+    /// Unrated: a rating that marks nothing, or an XMP packet that names none.
+    Unrated,
     /// No XMP packet and no maker note rating, or a rating that cannot be parsed.
     NotStated,
 }
@@ -47,17 +46,17 @@ impl XmpRating {
             return Ok(rating);
         }
         Ok(match (read_elsewhere()?, self) {
-            (CameraRating::NotStated, Self::Omitted) => CameraRating::NoStars,
+            (CameraRating::NotStated, Self::Omitted) => CameraRating::Unrated,
             (elsewhere, _) => elsewhere,
         })
     }
 }
 
 impl CameraRating {
-    pub(super) fn stars(self) -> Option<Rating> {
+    pub(super) fn mark(self) -> Option<Rating> {
         match self {
-            Self::Stars(rating) => Some(rating),
-            Self::NoStars | Self::NotStated => None,
+            Self::Marked(rating) => Some(rating),
+            Self::Unrated | Self::NotStated => None,
         }
     }
 }
@@ -166,11 +165,9 @@ fn attribute_value(text_after_name: &str) -> Option<&str> {
     after_equals[quote.len_utf8()..].split(quote).next()
 }
 
-fn camera_rating(stars: i64) -> CameraRating {
-    match u8::try_from(stars) {
-        Ok(stars) if (FEWEST_STARS..=MOST_STARS).contains(&stars) => {
-            CameraRating::Stars(Rating(stars))
-        }
-        _ => CameraRating::NoStars,
+fn camera_rating(stated: i64) -> CameraRating {
+    match i8::try_from(stated).map(Rating::try_from) {
+        Ok(Ok(rating)) if rating != Rating::default() => CameraRating::Marked(rating),
+        _ => CameraRating::Unrated,
     }
 }

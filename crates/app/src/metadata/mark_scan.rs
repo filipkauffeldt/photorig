@@ -194,7 +194,7 @@ mod tests {
     fn folder_of_rated_jpegs(count: usize) -> (tempfile::TempDir, Vec<(ImageId, PathBuf)>) {
         let folder = tempfile::tempdir().unwrap();
         let rated = PhotoMetadata {
-            rating: Rating(3),
+            rating: Rating::new(3).unwrap(),
             ..PhotoMetadata::default()
         };
         let jpeg = jpeg_taken_with("NIKON D5", "2026:12:01 17:42:08", 1);
@@ -243,7 +243,7 @@ mod tests {
         let slow_disk = WorkGate::default();
         slow_disk.hold();
         let mut store = SidecarStore::with_write_gate(slow_disk.clone());
-        store.save(&photo, MetadataChange::of_rating(Rating(3)));
+        store.save(&photo, MetadataChange::of_rating(Rating::new(3).unwrap()));
         let sidecar = folder.path().join("a.xmp");
         let (scanned, sidecars_seen) = mpsc::channel();
         let _scan = MarkScan::scanning_with(
@@ -280,7 +280,7 @@ mod tests {
         assert!(
             delivered
                 .iter()
-                .all(|scanned| scanned.marks.rating == Rating(3))
+                .all(|scanned| scanned.marks.rating == Rating::new(3).unwrap())
         );
         assert_eq!(
             wakes.load(Ordering::Relaxed),

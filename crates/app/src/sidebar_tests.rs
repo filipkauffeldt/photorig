@@ -285,7 +285,7 @@ fn plain_keys_type_into_a_field_while_mod_chords_still_act() {
 
     let record = &session.runtime.state.photos.records()[0];
     assert_eq!(session.caption(), "t3ge ");
-    assert!(!record.tagged && record.rating.0 == 0);
+    assert!(!record.tagged && record.rating.stars() == 0);
     assert!(record.label.is_some());
     assert!(!session.runtime.state.browsing.is_single_view());
     assert!(session.runtime.find("inspector").is_some());
@@ -584,7 +584,7 @@ fn tags_ratings_and_labels_are_saved_and_come_back() {
     let session = session.reopen();
 
     let record = &session.runtime.state.photos.records()[0];
-    assert!(record.tagged && record.rating.0 == 4 && record.label.is_some());
+    assert!(record.tagged && record.rating.stars() == 4 && record.label.is_some());
 }
 
 #[test]

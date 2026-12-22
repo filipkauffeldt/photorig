@@ -180,7 +180,7 @@ fn raw_pair_whose_sidecar_holds_the_edits(folder: &Path) -> RawPair {
     std::fs::write(&raw, b"not really a raw file").unwrap();
     let mut edited = PhotoMetadata::default();
     edited.fields.creator = Some("SIDECAR CREATOR".into());
-    edited.rating = Rating(4);
+    edited.rating = Rating::new(4).unwrap();
     edited.orientation = Some(Orientation::Rotate270);
     write_photo_metadata(&raw, &edited).unwrap();
     RawPair {
@@ -219,7 +219,7 @@ fn a_companion_rendered_as_jpeg_carries_the_metadata_edited_on_its_raw() {
 
     let sent = read_photo_metadata(&prepared.local_path).unwrap();
     assert_eq!(sent.fields.creator.as_deref(), Some("SIDECAR CREATOR"));
-    assert_eq!(sent.rating, Rating(4));
+    assert_eq!(sent.rating, Rating::new(4).unwrap());
     discard_prepared_file(&prepared);
 }
 
@@ -278,7 +278,7 @@ fn a_templated_copy_of_the_companion_carries_the_raws_edits_and_its_own_orientat
 
     let sent = read_photo_metadata(&prepared.local_path).unwrap();
     assert_eq!(sent.fields.creator.as_deref(), Some("SIDECAR CREATOR"));
-    assert_eq!(sent.rating, Rating(4));
+    assert_eq!(sent.rating, Rating::new(4).unwrap());
     assert_eq!(sent.orientation, Some(Orientation::Rotate90));
     discard_prepared_file(&prepared);
 }

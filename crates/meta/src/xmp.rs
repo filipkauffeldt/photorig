@@ -17,8 +17,6 @@ pub const TIFF_NAMESPACE: &str = "http://ns.adobe.com/tiff/1.0/";
 
 const XPACKET_HEADER: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n";
 const XPACKET_FOOTER: &str = "<?xpacket end=\"w\"?>\n";
-const LOWEST_STAR_RATING: i32 = 0;
-const HIGHEST_STAR_RATING: i32 = 5;
 const LOWEST_TIFF_ORIENTATION: u16 = 1;
 const HIGHEST_TIFF_ORIENTATION: u16 = 8;
 const DEFAULT_LANGUAGE: &str = "x-default";
@@ -35,6 +33,7 @@ pub struct PhotoMetadata {
     pub creator_contact_info: Option<String>,
     #[serde(skip)]
     pub crop: Option<Crop>,
+    /// An `xmp:Rating` that is no [`Rating`], kept until a rating is set.
     #[serde(skip)]
     pub raw_rating: Option<i32>,
     #[serde(skip)]
@@ -295,8 +294,9 @@ pub fn merge_metadata(document: &mut XmlElement, metadata: &PhotoMetadata) {
         metadata.rating != current.rating || metadata.raw_rating != current.raw_rating;
     if rating_is_set {
         remove_property(document, RATING_PROPERTY);
-        let stars = Some(i32::from(metadata.rating.0)).filter(|&stars| stars > 0);
-        if let Some(value) = stars.or(metadata.raw_rating) {
+        let stated = Some(metadata.rating).filter(|&rating| rating != Rating::default());
+        let stated = stated.map(|rating| i32::from(i8::from(rating)));
+        if let Some(value) = stated.or(metadata.raw_rating) {
             append_property(document, RATING_PROPERTY, vec![value.to_string()]);
         }
     }
@@ -403,12 +403,12 @@ fn rating_of(document: &XmlElement) -> (Rating, Option<i32>) {
     let Some(text) = texts.first() else {
         return (Rating::default(), None);
     };
-    match text.trim().parse::<i32>() {
-        Ok(value) if (LOWEST_STAR_RATING..=HIGHEST_STAR_RATING).contains(&value) => {
-            (Rating(value as u8), None)
-        }
-        Ok(value) => (Rating::default(), Some(value)),
-        Err(_) => (Rating::default(), None),
+    let Ok(value) = text.trim().parse::<i32>() else {
+        return (Rating::default(), None);
+    };
+    match i8::try_from(value).map(Rating::try_from) {
+        Ok(Ok(rating)) => (rating, None),
+        _ => (Rating::default(), Some(value)),
     }
 }
 
@@ -880,7 +880,7 @@ mod tests {
                 event: Some("La Liga matchday 8".to_owned()),
                 persons_shown: vec!["Lewandowski".to_owned()],
             },
-            rating: Rating(4),
+            rating: Rating::new(4).unwrap(),
             label: Some(ColorLabel::Green),
             tagged: true,
             orientation: Some(Orientation::Rotate90),
@@ -952,7 +952,7 @@ mod tests {
                 keywords: Vec::new(),
                 ..MetadataFields::default()
             },
-            rating: Rating(0),
+            rating: Rating::default(),
             label: None,
             tagged: false,
             orientation: None,
@@ -966,7 +966,7 @@ mod tests {
         assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
         assert_eq!(read_back.fields.headline, None);
         assert!(read_back.fields.keywords.is_empty());
-        assert_eq!(read_back.rating, Rating(0));
+        assert_eq!(read_back.rating, Rating::default());
         assert_eq!(read_back.label, None);
         assert!(!read_back.tagged);
     }
@@ -1169,7 +1169,7 @@ mod tests {
     const PRESERVATION_PACKET: &str = r###"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">
  <rdf:RDF>
   <rdf:Description rdf:about="">
-   <xmp:Rating>-1</xmp:Rating>
+   <xmp:Rating>7</xmp:Rating>
    <xmp:Label>Select</xmp:Label>
    <photoshop:City>Göteborg</photoshop:City>
    <photoshop:Headline>Keep me</photoshop:Headline>
@@ -1193,7 +1193,7 @@ mod tests {
         let mut merged = document.clone();
         merge_metadata(&mut merged, &edited);
         let serialized = serialize_document(&merged);
-        assert!(serialized.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(serialized.contains("<xmp:Rating>7</xmp:Rating>"));
         assert!(serialized.contains("<xmp:Label>Select</xmp:Label>"));
         assert!(serialized.contains("<photoshop:Headline>Keep me</photoshop:Headline>"));
         assert!(serialized.contains("<photomechanic:Tagged>True</photomechanic:Tagged>"));
@@ -1204,7 +1204,7 @@ mod tests {
         let read_back = read_metadata(&merged);
         assert_eq!(read_back.fields.city.as_deref(), Some("Stockholm"));
         assert_eq!(read_back.fields.headline.as_deref(), Some("Keep me"));
-        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.raw_rating, Some(7));
         assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
         assert!(read_back.tagged);
     }
@@ -1219,11 +1219,11 @@ mod tests {
     }
 
     #[test]
-    fn a_rejected_rating_and_an_arbitrary_label_are_read_as_written() {
+    fn an_out_of_range_rating_and_an_arbitrary_label_are_read_as_written() {
         let document = preservation_document();
         let read_back = read_metadata(&document);
-        assert_eq!(read_back.rating, Rating(0));
-        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.rating, Rating::default());
+        assert_eq!(read_back.raw_rating, Some(7));
         assert_eq!(read_back.label, None);
         assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
     }
@@ -1234,13 +1234,13 @@ mod tests {
         merge_metadata(
             &mut document,
             &PhotoMetadata {
-                rating: Rating(4),
+                rating: Rating::new(4).unwrap(),
                 label: Some(ColorLabel::Green),
                 ..PhotoMetadata::default()
             },
         );
         let read_back = read_metadata(&document);
-        assert_eq!(read_back.rating, Rating(4));
+        assert_eq!(read_back.rating, Rating::new(4).unwrap());
         assert_eq!(read_back.raw_rating, None);
         assert_eq!(read_back.label, Some(ColorLabel::Green));
         assert_eq!(read_back.raw_label, None);
@@ -1255,18 +1255,18 @@ mod tests {
         merge_metadata(&mut merged, &cleared);
         let serialized = serialize_document(&merged);
         assert!(!serialized.contains("photoshop:Headline"));
-        assert!(serialized.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(serialized.contains("<xmp:Rating>7</xmp:Rating>"));
     }
 
     #[test]
-    fn setting_a_rating_over_a_rejected_one_replaces_it() {
+    fn setting_a_rating_over_an_out_of_range_one_replaces_it() {
         let document = preservation_document();
         let mut rerated = read_metadata(&document);
-        rerated.rating = Rating(3);
+        rerated.rating = Rating::new(3).unwrap();
         let mut merged = document.clone();
         merge_metadata(&mut merged, &rerated);
         let read_back = read_metadata(&merged);
-        assert_eq!(read_back.rating, Rating(3));
+        assert_eq!(read_back.rating, Rating::new(3).unwrap());
         assert_eq!(read_back.raw_rating, None);
         assert_eq!(read_back.raw_label.as_deref(), Some("Select"));
     }
@@ -1275,7 +1275,7 @@ mod tests {
     fn explicitly_clearing_an_unrepresentable_rating_removes_the_property() {
         let document = preservation_document();
         let mut cleared = read_metadata(&document);
-        cleared.set_rating(Rating(0));
+        cleared.set_rating(Rating::default());
         let mut merged = document.clone();
         merge_metadata(&mut merged, &cleared);
         let serialized = serialize_document(&merged);
@@ -1292,7 +1292,7 @@ mod tests {
         merge_metadata(&mut merged, &cleared);
         let serialized = serialize_document(&merged);
         assert!(!serialized.contains("xmp:Label"));
-        assert!(serialized.contains("<xmp:Rating>-1</xmp:Rating>"));
+        assert!(serialized.contains("<xmp:Rating>7</xmp:Rating>"));
     }
 
     #[test]
@@ -1315,7 +1315,7 @@ mod tests {
         let read_back = read_metadata(&merged);
         assert_eq!(read_back.label, Some(ColorLabel::Blue));
         assert_eq!(read_back.raw_label, None);
-        assert_eq!(read_back.raw_rating, Some(-1));
+        assert_eq!(read_back.raw_rating, Some(7));
     }
 
     #[test]

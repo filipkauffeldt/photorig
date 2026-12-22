@@ -248,7 +248,7 @@ impl TemplateDraft {
             let shown = value.map_or_else(|| TemplateValue::blank_for(field), template_value);
             row.set_value(field, &shown);
         }
-        self.rating = (marks.rating.0 > 0).then_some(marks.rating.0);
+        self.rating = Some(marks.rating.stars()).filter(|&stars| stars > 0);
         self.label = marks.label.map(TemplateLabel::Color);
         self.tagged = marks.tagged.then_some(true);
     }
@@ -328,7 +328,7 @@ mod tests {
             ..MetadataFields::default()
         };
         let marks = Marks {
-            rating: Rating(3),
+            rating: Rating::new(3).unwrap(),
             label: Some(ColorLabel::Red),
             ..Marks::default()
         };

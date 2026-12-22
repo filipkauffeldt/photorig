@@ -1,3 +1,5 @@
+use photorig_core::Rating;
+
 use crate::theme::{size, type_};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -13,19 +15,21 @@ pub(crate) struct StripMetrics {
     pub(crate) memo: f32,
     pub(crate) upload: f32,
     pub(crate) stars_font: f32,
+    pub(crate) rejected: f32,
     compact_stars: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StarsShown {
     None,
+    Rejected,
     Spelled(u8),
     Compact(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MarksWanted {
-    pub(crate) rating: u8,
+    pub(crate) rating: Rating,
     pub(crate) label: bool,
     pub(crate) upload: bool,
     pub(crate) memo: bool,
@@ -64,6 +68,7 @@ impl StripMetrics {
             memo: between(size::STRIP_MEMO_MARK, crowding),
             upload: between(size::STRIP_UPLOAD_MARK, crowding),
             stars_font: between(size::STRIP_STARS, crowding),
+            rejected: between(size::STRIP_REJECTED_MARK, crowding),
             compact_stars: frame_height < size::STRIP_COMPACT_STARS_BELOW,
         }
     }
@@ -117,11 +122,14 @@ pub(crate) fn marks_that_fit(
     }
 }
 
-fn stars_wanted(metrics: &StripMetrics, rating: u8) -> StarsShown {
-    match (rating, metrics.compact_stars) {
+fn stars_wanted(metrics: &StripMetrics, rating: Rating) -> StarsShown {
+    if rating.is_rejected() {
+        return StarsShown::Rejected;
+    }
+    match (rating.stars(), metrics.compact_stars) {
         (0, _) => StarsShown::None,
-        (rating, true) => StarsShown::Compact(rating),
-        (rating, false) => StarsShown::Spelled(rating),
+        (stars, true) => StarsShown::Compact(stars),
+        (stars, false) => StarsShown::Spelled(stars),
     }
 }
 
@@ -147,7 +155,7 @@ fn width_of(metrics: &StripMetrics, shown: &MarksShown, mark_spacing: f32) -> f3
 
 pub(crate) fn stars_text(stars: StarsShown) -> Option<String> {
     match stars {
-        StarsShown::None => None,
+        StarsShown::None | StarsShown::Rejected => None,
         StarsShown::Spelled(count) => Some("★".repeat(usize::from(count))),
         StarsShown::Compact(count) => Some(format!("{count}★")),
     }
@@ -155,6 +163,9 @@ pub(crate) fn stars_text(stars: StarsShown) -> Option<String> {
 
 // Rune keeps symbol glyphs at least 1 px of ink apart, which an em ratio misses; scale 1 is the widest case.
 fn stars_width(metrics: &StripMetrics, stars: StarsShown) -> Option<f32> {
+    if stars == StarsShown::Rejected {
+        return Some(metrics.rejected);
+    }
     let content = stars_text(stars)?;
     let style = type_::strip_stars(metrics.stars_font);
     let (width, _) = rune::text::measure(&content, &[], style, None);
@@ -180,6 +191,10 @@ fn progress_between(value: f32, from: f32, to: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stars(count: u8) -> Rating {
+        Rating::new(count).unwrap()
+    }
 
     fn lengths() -> (f32, f32, f32) {
         (
@@ -234,7 +249,7 @@ mod tests {
     #[test]
     fn stars_become_one_compact_text_below_36_point_frames() {
         let wanted = MarksWanted {
-            rating: 3,
+            rating: stars(3),
             label: false,
             upload: false,
             memo: false,
@@ -254,7 +269,7 @@ mod tests {
     #[test]
     fn unrated_photos_show_no_stars() {
         let wanted = MarksWanted {
-            rating: 0,
+            rating: stars(0),
             label: false,
             upload: false,
             memo: false,
@@ -266,9 +281,23 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_frame_has_its_mark_where_the_stars_were() {
+        let wanted = MarksWanted {
+            rating: Rating::REJECTED,
+            label: true,
+            upload: false,
+            memo: false,
+        };
+
+        let fitted = marks_that_fit(&StripMetrics::for_length(size::STRIP), 60.0, wanted);
+
+        assert_eq!(fitted.shown.stars, StarsShown::Rejected);
+    }
+
+    #[test]
     fn crowded_marks_give_up_the_memo_then_the_upload_but_never_the_stars_dot_or_tag() {
         let wanted = MarksWanted {
-            rating: 5,
+            rating: stars(5),
             label: true,
             upload: true,
             memo: true,
@@ -292,7 +321,7 @@ mod tests {
             let narrowest = metrics.frame_width(0.0);
             for rating in 0..=5 {
                 let wanted = MarksWanted {
-                    rating,
+                    rating: stars(rating),
                     label: true,
                     upload: true,
                     memo: true,
@@ -322,7 +351,7 @@ mod tests {
     #[test]
     fn from_a_36_point_frame_up_the_narrowest_portrait_frame_holds_all_its_marks() {
         let wanted = MarksWanted {
-            rating: 5,
+            rating: stars(5),
             label: true,
             upload: false,
             memo: false,
@@ -338,7 +367,7 @@ mod tests {
     fn at_every_strip_length_from_a_36_point_frame_the_narrowest_frame_holds_five_stars_dot_and_tag()
      {
         let wanted = MarksWanted {
-            rating: 5,
+            rating: stars(5),
             label: true,
             upload: false,
             memo: false,
@@ -364,7 +393,7 @@ mod tests {
     #[test]
     fn the_marks_that_fit_never_measure_wider_than_the_slot_they_get() {
         let wanted = MarksWanted {
-            rating: 5,
+            rating: stars(5),
             label: true,
             upload: true,
             memo: true,
@@ -387,7 +416,7 @@ mod tests {
     #[test]
     fn roomy_frames_keep_every_mark_and_spell_the_stars() {
         let wanted = MarksWanted {
-            rating: 4,
+            rating: stars(4),
             label: true,
             upload: true,
             memo: true,

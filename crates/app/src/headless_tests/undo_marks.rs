@@ -119,13 +119,19 @@ fn a_rating_given_to_five_selected_photos_is_undone_in_one_step() {
     let ratings: Vec<Rating> = (0..5).map(|index| marks_shown(&app, index).0).collect();
     assert_eq!(
         ratings,
-        [Rating(0), Rating(2), Rating(0), Rating(0), Rating(0)]
+        [
+            Rating::default(),
+            Rating::new(2).unwrap(),
+            Rating::default(),
+            Rating::default(),
+            Rating::default()
+        ]
     );
     for (name, rating) in NAMES.iter().zip(ratings) {
         assert_eq!(marks_on_disk(&mut app, &folder, name).0, rating);
     }
     undo(&mut app);
-    assert_eq!(marks_shown(&app, 1).0, Rating(0));
+    assert_eq!(marks_shown(&app, 1).0, Rating::default());
 }
 
 #[test]
@@ -139,7 +145,7 @@ fn undo_takes_back_a_rating_before_the_caption_typed_earlier() {
     app.type_text("4");
     undo(&mut app);
 
-    assert_eq!(marks_shown(&app, 0).0, Rating(0));
+    assert_eq!(marks_shown(&app, 0).0, Rating::default());
     assert_eq!(caption_of(&app, 0), "Fans arrive");
     undo(&mut app);
     assert_eq!(caption_of(&app, 0), "");
@@ -149,7 +155,7 @@ fn undo_takes_back_a_rating_before_the_caption_typed_earlier() {
 fn marks_read_from_disk_are_not_undone() {
     let folder = five_photos();
     let rated_elsewhere = photorig_meta::PhotoMetadata {
-        rating: Rating(4),
+        rating: Rating::new(4).unwrap(),
         ..photorig_meta::PhotoMetadata::default()
     };
     photorig_meta::write_photo_metadata(&folder.path().join("b.jpg"), &rated_elsewhere).unwrap();
@@ -158,5 +164,5 @@ fn marks_read_from_disk_are_not_undone() {
 
     undo(&mut app);
 
-    assert_eq!(marks_shown(&app, 1).0, Rating(4));
+    assert_eq!(marks_shown(&app, 1).0, Rating::new(4).unwrap());
 }

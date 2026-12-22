@@ -46,7 +46,7 @@ fn captioned_jpeg_folder() -> Folder {
             description: Some("Away fans arrive".into()),
             ..MetadataFields::default()
         },
-        rating: Rating(4),
+        rating: Rating::new(4).unwrap(),
         ..PhotoMetadata::default()
     };
     write_photo_metadata(&jpeg, &metadata).unwrap();
@@ -103,7 +103,10 @@ fn a_photo_opened_in_the_background_holds_what_the_file_holds() {
 
     let fields = folder.photos.fields(PHOTO).unwrap();
     assert_eq!(fields.description.as_deref(), Some("Away fans arrive"));
-    assert_eq!(folder.photos.marks(PHOTO).unwrap().rating, Rating(4));
+    assert_eq!(
+        folder.photos.marks(PHOTO).unwrap().rating,
+        Rating::new(4).unwrap()
+    );
 }
 
 #[test]
@@ -121,12 +124,12 @@ fn a_raw_photo_opened_in_the_background_keeps_the_orientation_of_its_companion_j
         .unwrap();
     folder.wait_for_the_background_open();
 
-    let rated = super::edited_photos::MarkEdit::Rating(Rating(2));
+    let rated = super::edited_photos::MarkEdit::Rating(Rating::new(2).unwrap());
     folder.photos.save_marks(vec![(PHOTO, rated)]);
     folder.photos.wait_for_saves();
 
     let companion = read_photo_metadata(&folder.jpeg()).unwrap();
-    assert_eq!(companion.rating, Rating(2));
+    assert_eq!(companion.rating, Rating::new(2).unwrap());
     assert_eq!(companion.orientation, Some(Orientation::Rotate90));
 }
 

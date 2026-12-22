@@ -389,7 +389,7 @@ fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
     }?;
     let rating = none_if_damaged(rating_of_file(source))?;
     Ok(RawInfo {
-        in_camera_rating: rating.and_then(CameraRating::stars),
+        in_camera_rating: rating.and_then(CameraRating::mark),
         ..described
     })
 }

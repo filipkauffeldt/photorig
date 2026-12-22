@@ -153,8 +153,8 @@ fn apply_template(
             photorig_meta::apply_template(&template, &current.fields, &context, code_set.as_ref());
         let mut updated = current.clone();
         updated.fields = application.fields.clone();
-        if let Some(rating) = application.rating {
-            updated.set_rating(Rating(rating));
+        if let Some(rating) = application.rating.and_then(Rating::new) {
+            updated.set_rating(rating);
         }
         if let Some(label) = application.label {
             updated.set_label(label.color());
@@ -243,7 +243,7 @@ fn print_metadata(metadata: &PhotoMetadata) {
     }
     match metadata.raw_rating {
         Some(raw_rating) => println!("rating = {raw_rating}"),
-        None => println!("rating = {}", metadata.rating.0),
+        None => println!("rating = {}", i8::from(metadata.rating)),
     }
     let label = metadata.raw_label.clone().or_else(|| {
         metadata

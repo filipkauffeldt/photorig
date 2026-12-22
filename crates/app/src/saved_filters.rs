@@ -1,9 +1,10 @@
+use photorig_core::Rating;
 use serde::{Deserialize, Serialize};
 
 use crate::folder_views_file::SavedChecks;
 use crate::state::{
-    CheckGroup, Filter, LABEL_OPTIONS, LabelOption, MOST_STARS, MarkFilter, STAR_OPTIONS,
-    TAG_OPTIONS, TagOption, UploadMark,
+    CheckGroup, Filter, LABEL_OPTIONS, LabelOption, MarkFilter, TAG_OPTIONS, TagOption, UploadMark,
+    filterable_ratings,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,10 +86,7 @@ impl SavedFilter {
         Filter {
             marks: MarkFilter {
                 tags: CheckGroup::<TAG_OPTIONS>::restored(self.tags.enabled, &self.tags.checked),
-                stars: CheckGroup::<STAR_OPTIONS>::restored(
-                    self.stars.enabled,
-                    &self.stars.checked,
-                ),
+                stars: CheckGroup::restored_stars(self.stars.enabled, &self.stars.checked),
                 labels: CheckGroup::<LABEL_OPTIONS>::restored(
                     self.labels.enabled,
                     &self.labels.checked,
@@ -159,16 +157,29 @@ fn star_summary(marks: &MarkFilter) -> Option<String> {
     if !marks.stars.hides_something() {
         return None;
     }
-    let checked: Vec<usize> = (0..=MOST_STARS)
-        .filter(|&stars| marks.stars.is_checked(stars))
+    let checked: Vec<usize> = filterable_ratings()
+        .filter(|&rating| !rating.is_rejected() && marks.is_rating_checked(rating))
+        .map(|rating| usize::from(rating.stars()))
         .collect();
-    if checked.is_empty() {
-        return Some("No stars".to_owned());
+    let rejected = marks
+        .is_rating_checked(Rating::REJECTED)
+        .then(|| "Rejected".to_owned());
+    let shown: Vec<String> = [checked_stars_summary(&checked), rejected]
+        .into_iter()
+        .flatten()
+        .collect();
+    match shown.is_empty() {
+        true => Some("No stars".to_owned()),
+        false => Some(shown.join(", ")),
     }
-    if checked.len() >= 2 && checked[checked.len() - 1] - checked[0] == checked.len() - 1 {
-        return Some(format!("{}–{}★", checked[0], checked[checked.len() - 1]));
+}
+
+fn checked_stars_summary(checked: &[usize]) -> Option<String> {
+    let (&fewest, &most) = (checked.first()?, checked.last()?);
+    if checked.len() >= 2 && most - fewest == checked.len() - 1 {
+        return Some(format!("{fewest}–{most}★"));
     }
-    let digits: Vec<String> = checked.into_iter().map(|star| star.to_string()).collect();
+    let digits: Vec<String> = checked.iter().map(|star| star.to_string()).collect();
     Some(format!("{}★", digits.join(",")))
 }
 
@@ -223,9 +234,9 @@ mod tests {
     fn saved_filter_round_trips_through_settings_toml() {
         let mut filter = Filter::default();
         filter.marks.toggle_tag(TagOption::Untagged);
-        for stars in 0..=3 {
-            filter.marks.stars.toggle(stars);
-        }
+        filterable_ratings()
+            .filter(|rating| rating.stars() <= 3)
+            .for_each(|rating| filter.marks.toggle_rating(rating));
         filter.sent = SentFilter::Unsent;
         filter.camera = Some("NIKON Z 6".to_owned());
         filter.search_text = "derby".to_owned();
@@ -242,6 +253,26 @@ mod tests {
             saved_filter.summary(),
             "NIKON Z 6 · Tagged · 4–5★ · Unsent · \"derby\""
         );
+    }
+
+    #[test]
+    fn a_filter_saved_before_rejecting_existed_shows_the_same_photos() {
+        let older: Settings = toml::from_str(
+            "[[saved_filters]]\nname = \"Rated\"\n\
+             stars = { enabled = true, checked = [false, true, true, true, true, true] }\n\
+             [[saved_filters]]\nname = \"Unrated and best\"\n\
+             stars = { enabled = true, checked = [true, false, false, false, false, true] }\n",
+        )
+        .unwrap();
+        let shows_rejected = |index: usize| {
+            let filter = older.saved_filters[index].to_filter();
+            filter.marks.is_rating_checked(Rating::REJECTED)
+        };
+
+        assert!(!shows_rejected(0));
+        assert!(shows_rejected(1));
+        assert_eq!(older.saved_filters[0].summary(), "1–5★");
+        assert_eq!(older.saved_filters[1].summary(), "0,5★, Rejected");
     }
 
     #[test]

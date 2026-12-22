@@ -21,7 +21,7 @@ fn add_photo(folder: &TempDir, name: &str, capture_time: &str) {
 
 fn rated_by_another_program(stars: u8) -> PhotoMetadata {
     PhotoMetadata {
-        rating: Rating(stars),
+        rating: Rating::new(stars).unwrap(),
         ..PhotoMetadata::default()
     }
 }
@@ -105,12 +105,18 @@ fn f5_reads_a_rating_that_another_program_wrote_to_the_photo() {
     let folder = photo_folder(PHOTOS);
     let mut app = open(&folder);
     let photo = index_named(&app, "b.jpg");
-    assert_eq!(app.state().photos.records()[photo].rating, Rating(0));
+    assert_eq!(
+        app.state().photos.records()[photo].rating,
+        Rating::default()
+    );
 
     write_photo_metadata(&folder.path().join("b.jpg"), &rated_by_another_program(4)).unwrap();
     app.refresh_with_f5();
 
-    assert_eq!(app.state().photos.records()[photo].rating, Rating(4));
+    assert_eq!(
+        app.state().photos.records()[photo].rating,
+        Rating::new(4).unwrap()
+    );
 }
 
 #[test]
@@ -127,7 +133,10 @@ fn f5_reads_a_sidecar_that_another_program_changed_beside_a_raw_file() {
     app.press(Key::Function(5));
     app.wait_until("the refresh", |state| !state.is_refreshing_folder());
 
-    assert_eq!(app.state().photos.records()[0].rating, Rating(2));
+    assert_eq!(
+        app.state().photos.records()[0].rating,
+        Rating::new(2).unwrap()
+    );
 }
 
 fn caption_saved_beside(folder: &TempDir, name: &str) -> Option<String> {
@@ -262,9 +271,12 @@ fn a_rating_not_yet_written_to_disk_survives_the_refresh() {
     app.refresh_with_f5();
 
     let photo = index_named(&app, "b.jpg");
-    assert_eq!(app.state().photos.records()[photo].rating, Rating(3));
+    assert_eq!(
+        app.state().photos.records()[photo].rating,
+        Rating::new(3).unwrap()
+    );
     let on_disk = read_photo_metadata(&folder.path().join("b.jpg")).unwrap();
-    assert_eq!(on_disk.rating, Rating(3));
+    assert_eq!(on_disk.rating, Rating::new(3).unwrap());
 }
 
 #[test]
@@ -279,7 +291,10 @@ fn the_refresh_button_does_what_f5_does() {
 
     assert_eq!(app.visible_names(), ["b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
     let rated = index_named(&app, "c.jpg");
-    assert_eq!(app.state().photos.records()[rated].rating, Rating(5));
+    assert_eq!(
+        app.state().photos.records()[rated].rating,
+        Rating::new(5).unwrap()
+    );
 }
 
 #[test]

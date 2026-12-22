@@ -175,7 +175,7 @@ impl State {
 
 fn marks_after(now: Marks, applied: &TemplateApplication) -> Marks {
     Marks {
-        rating: applied.rating.map_or(now.rating, Rating),
+        rating: applied.rating.and_then(Rating::new).unwrap_or(now.rating),
         label: applied.label.map_or(now.label, TemplateLabel::color),
         tagged: applied.tagged.unwrap_or(now.tagged),
         ..now
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn a_template_sets_the_marks_it_ticks_and_leaves_the_others() {
         let now = Marks {
-            rating: Rating(2),
+            rating: Rating::new(2).unwrap(),
             label: Some(ColorLabel::Green),
             ..Marks::default()
         };
@@ -258,7 +258,7 @@ mod tests {
 
         let after = marks_after(now, &template);
 
-        assert_eq!(after.rating, Rating(4));
+        assert_eq!(after.rating, Rating::new(4).unwrap());
         assert_eq!(after.label, Some(ColorLabel::Green));
         assert!(after.tagged);
     }

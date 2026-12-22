@@ -197,7 +197,7 @@ fn pane_caption(
             truncation,
         ))
         .child(spacer())
-        .children((record.rating.0 > 0).then(|| rating_stars(record.rating.0)))
+        .children(rating_stars(record.rating))
         .children(record.label.map(label_dot))
         .child(tag_square(record.tagged))
 }

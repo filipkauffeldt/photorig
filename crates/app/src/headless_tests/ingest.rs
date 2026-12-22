@@ -293,7 +293,7 @@ fn a_photo_captioned_while_others_copy_keeps_the_template_and_the_edits() {
         Some("Kickoff. NIKON D5 frame 1")
     );
     assert!(raw.tagged);
-    assert_eq!(raw.rating, Rating(3));
+    assert_eq!(raw.rating, Rating::new(3).unwrap());
     let jpeg = saved("a2.jpg");
     assert_eq!(jpeg.fields.city.as_deref(), Some("Leipzig"));
     assert_eq!(
@@ -1028,7 +1028,7 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
 
     let first = index_of(app.state(), "a1.NEF");
     let landed = &app.state().photos.records()[first];
-    assert_eq!(landed.rating, Rating(4));
+    assert_eq!(landed.rating, Rating::new(4).unwrap());
     assert_eq!(landed.label, Some(photorig_core::ColorLabel::Red));
     assert!(!app.state().photos.records()[first].tagged);
     app.type_text("t");
@@ -1045,7 +1045,7 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
     for name in ["a1.NEF", "a2.jpg", "a3.NEF"] {
         let metadata = saved(name);
         assert_eq!(metadata.fields.city.as_deref(), Some("Degerfors"), "{name}");
-        assert_eq!(metadata.rating, Rating(4), "{name}");
+        assert_eq!(metadata.rating, Rating::new(4).unwrap(), "{name}");
         assert!(
             metadata
                 .creator_contact_info
@@ -1077,12 +1077,17 @@ fn the_rating_set_in_the_camera_reaches_the_sidecar_and_the_grid_without_any_tem
     wait_until_idle(&mut app);
     app.runtime.update(|state, _| state.save_before_closing());
 
-    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(3));
-    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(0));
-    assert_eq!(rating_on_disk(&app, "a3.NEF"), Rating(5));
+    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating::new(3).unwrap());
+    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating::default());
+    assert_eq!(rating_on_disk(&app, "a3.NEF"), Rating::new(5).unwrap());
     app.wait_until("the camera ratings in the grid", |state| {
         let shown = |name: &str| state.photos.records()[index_of(state, name)].rating;
-        (shown("a1.NEF"), shown("a2.NEF"), shown("a3.NEF")) == (Rating(3), Rating(0), Rating(5))
+        (shown("a1.NEF"), shown("a2.NEF"), shown("a3.NEF"))
+            == (
+                Rating::new(3).unwrap(),
+                Rating::default(),
+                Rating::new(5).unwrap(),
+            )
     });
 }
 
@@ -1094,7 +1099,7 @@ fn a_rating_the_card_sidecar_already_holds_beats_the_one_set_in_the_camera() {
     std::fs::write(
         on_card,
         photorig_meta::packet_for(&PhotoMetadata {
-            rating: Rating(1),
+            rating: Rating::new(1).unwrap(),
             ..PhotoMetadata::default()
         }),
     )
@@ -1106,8 +1111,8 @@ fn a_rating_the_card_sidecar_already_holds_beats_the_one_set_in_the_camera() {
     start_ingest(&mut app);
     wait_until_idle(&mut app);
 
-    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(1));
-    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(3));
+    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating::new(1).unwrap());
+    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating::new(3).unwrap());
 }
 
 #[test]
@@ -1121,7 +1126,7 @@ fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() 
     wait_for_photos(&mut app, 1);
     let first = index_of(app.state(), "a1.NEF");
     app.wait_until("the camera rating of the first photo", |state| {
-        state.photos.records()[first].rating == Rating(3)
+        state.photos.records()[first].rating == Rating::new(3).unwrap()
     });
 
     app.type_text("5");
@@ -1129,9 +1134,12 @@ fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() 
     wait_until_idle(&mut app);
     app.runtime.update(|state, _| state.save_before_closing());
 
-    assert_eq!(app.state().photos.records()[first].rating, Rating(5));
-    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating(5));
-    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating(3));
+    assert_eq!(
+        app.state().photos.records()[first].rating,
+        Rating::new(5).unwrap()
+    );
+    assert_eq!(rating_on_disk(&app, "a1.NEF"), Rating::new(5).unwrap());
+    assert_eq!(rating_on_disk(&app, "a2.NEF"), Rating::new(3).unwrap());
 }
 
 fn wait_for_first_file_of_every_card(app: &mut Harness) {

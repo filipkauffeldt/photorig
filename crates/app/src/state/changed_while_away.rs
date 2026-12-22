@@ -221,6 +221,6 @@ mod tests {
             &mut Tx::default(),
         );
 
-        assert_eq!(state.photos.records()[0].rating, Rating(3));
+        assert_eq!(state.photos.records()[0].rating, Rating::new(3).unwrap());
     }
 }

@@ -18,7 +18,8 @@ pub(crate) fn belongs_to_a_text_field(event: &KeyEvent, action: Action) -> bool 
         | Action::Rate2
         | Action::Rate3
         | Action::Rate4
-        | Action::Rate5 => !is_alt_chord(event),
+        | Action::Rate5
+        | Action::ToggleReject => !is_alt_chord(event),
         _ => !is_shortcut_chord(event) || is_text_editing_command(event),
     }
 }

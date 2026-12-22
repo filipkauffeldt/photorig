@@ -1177,7 +1177,7 @@ fn two_sessions_into_one_destination_never_lose_a_shot() {
     }
 }
 
-fn jpeg_stating(stars: Option<u8>) -> Vec<u8> {
+fn jpeg_stating(stars: Option<i8>) -> Vec<u8> {
     let Some(stars) = stars else {
         return vec![0xFF, 0xD8, 0xFF, 0xD9];
     };
@@ -1193,7 +1193,7 @@ fn jpeg_stating(stars: Option<u8>) -> Vec<u8> {
 }
 
 // A TIFF header and one IFD whose only entry is the XMP packet, tag 0x02BC.
-fn raw_stating(stars: u8) -> Vec<u8> {
+fn raw_stating(stars: i8) -> Vec<u8> {
     const PACKET_POSITION: u32 = 26;
     let packet = format!("<xmp:Rating>{stars}</xmp:Rating>");
     [
@@ -1227,6 +1227,8 @@ fn rated_only_copies_the_shots_the_survey_counted_and_never_one_it_cannot_tell()
         ("DSC_0007.HEIC", b"a format not read".to_vec()),
         ("DSC_0008.MOV", b"clip".to_vec()),
         ("DSC_0009.JPG", jpeg_stating(Some(4))),
+        ("DSC_0010.NEF", raw_stating(-1)),
+        ("DSC_0011.JPG", jpeg_stating(Some(-1))),
     ] {
         write_file(&card.join("DCIM/100").join(name), &content);
     }
@@ -1276,10 +1278,10 @@ fn rated_only_copies_the_shots_the_survey_counted_and_never_one_it_cannot_tell()
     assert!(first_landing.ends_with("DSC_0001.NEF"));
     let selection = survey.selection(&filters);
     assert_eq!(selection.count.kept, run.totals().0);
-    assert_eq!(selection.count.total, 16);
+    assert_eq!(selection.count.total, 18);
     let rated_jpeg = run
         .records()
         .into_iter()
         .find(|record| record.path.ends_with("DSC_0009.JPG"));
-    assert_eq!(rated_jpeg.map(|record| record.rating.0), Some(4));
+    assert_eq!(rated_jpeg.map(|record| record.rating.stars()), Some(4));
 }

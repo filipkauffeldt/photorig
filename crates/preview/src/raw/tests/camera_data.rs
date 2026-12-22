@@ -123,7 +123,7 @@ fn the_record_receives_the_shooting_values_with_the_lens() {
         orientation: Orientation::Normal,
         file_size: 5,
         tagged: false,
-        rating: Rating(0),
+        rating: Rating::default(),
         label: None,
         shooting: Default::default(),
     };

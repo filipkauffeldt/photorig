@@ -74,7 +74,9 @@ fn mark_everything(app: &mut Harness, rating: u8) {
     app.runtime.update(|state, transaction| {
         for index in 0..state.photos.image_count() {
             let label = Some(ColorLabel::Red);
-            state.photos.stage_marks(index, Rating(rating), label, true);
+            state
+                .photos
+                .stage_marks(index, Rating::new(rating).unwrap(), label, true);
             state.photos.stage_voice_memo(index, "memo.m4a".into());
         }
         transaction.instant();
