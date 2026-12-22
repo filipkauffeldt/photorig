@@ -78,6 +78,9 @@ fn metadata_inside(blocks: &DngBlocks) -> PhotoMetadata {
     if let Some(iim_fields) = blocks.iim_fields() {
         fill_fields_missing_in_xmp(&mut metadata.fields, &iim_fields);
     }
+    if blocks.previews_are_already_cropped() {
+        metadata.crop = None;
+    }
     metadata
 }
 

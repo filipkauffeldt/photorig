@@ -24,41 +24,65 @@ fn iim_block() -> Vec<u8> {
     })
 }
 
-// A header, one IFD holding a width, the packet as BYTE and the IIM block as LONG, then the values.
-fn dng(byte_order: Endian, xmp: &str, iim: &[u8]) -> Vec<u8> {
-    let short = |value: u16| match byte_order {
-        Endian::Little => value.to_le_bytes(),
-        Endian::Big => value.to_be_bytes(),
-    };
-    let long = |value: u32| match byte_order {
-        Endian::Little => value.to_le_bytes(),
-        Endian::Big => value.to_be_bytes(),
-    };
-    let mut padded_iim = iim.to_vec();
-    padded_iim.resize(iim.len().next_multiple_of(4), 0);
-    let entry_count = 3;
-    let values_start = 8 + 2 + entry_count * 12 + 4;
+fn short(byte_order: Endian, value: u16) -> Vec<u8> {
+    match byte_order {
+        Endian::Little => value.to_le_bytes().to_vec(),
+        Endian::Big => value.to_be_bytes().to_vec(),
+    }
+}
+
+fn long(byte_order: Endian, value: u32) -> Vec<u8> {
+    match byte_order {
+        Endian::Little => value.to_le_bytes().to_vec(),
+        Endian::Big => value.to_be_bytes().to_vec(),
+    }
+}
+
+// A header and one IFD of (tag, type, value bytes); values past four bytes follow it.
+fn tiff_holding(byte_order: Endian, entries: &[(u16, u16, Vec<u8>)]) -> Vec<u8> {
+    let values_start = 8 + 2 + entries.len() * 12 + 4;
     let mut file = match byte_order {
         Endian::Little => b"II".to_vec(),
         Endian::Big => b"MM".to_vec(),
     };
-    file.extend(short(TIFF_MAGIC));
-    file.extend(long(8));
-    file.extend(short(entry_count as u16));
-    for (tag, type_code, count, value) in [
-        (0x0100, 3, 1, 0),
-        (XMP_TAG, 1, xmp.len(), values_start),
-        (IPTC_TAG, 4, padded_iim.len() / 4, values_start + xmp.len()),
-    ] {
-        file.extend(short(tag));
-        file.extend(short(type_code));
-        file.extend(long(count as u32));
-        file.extend(long(value as u32));
+    file.extend(short(byte_order, TIFF_MAGIC));
+    file.extend(long(byte_order, 8));
+    file.extend(short(byte_order, entries.len() as u16));
+    let mut values: Vec<u8> = Vec::new();
+    for (tag, type_code, value) in entries {
+        let type_bytes = match type_code {
+            3 => 2,
+            4 => 4,
+            _ => 1,
+        };
+        file.extend(short(byte_order, *tag));
+        file.extend(short(byte_order, *type_code));
+        file.extend(long(byte_order, (value.len() / type_bytes) as u32));
+        if value.len() <= 4 {
+            file.extend(value);
+            file.resize(file.len() + 4 - value.len(), 0);
+        } else {
+            file.extend(long(byte_order, (values_start + values.len()) as u32));
+            values.extend(value);
+        }
     }
-    file.extend(long(0));
-    file.extend(xmp.as_bytes());
-    file.extend(padded_iim);
+    file.extend(long(byte_order, 0));
+    file.extend(values);
     file
+}
+
+// A width, the packet as BYTE and the IIM block as LONG.
+fn dng(byte_order: Endian, xmp: &str, iim: &[u8]) -> Vec<u8> {
+    let mut padded_iim = iim.to_vec();
+    padded_iim.resize(iim.len().next_multiple_of(4), 0);
+    tiff_holding(
+        byte_order,
+        &[
+            (0x0100, 3, short(byte_order, 0)),
+            (XMP_TAG, 1, xmp.as_bytes().to_vec()),
+            (IPTC_TAG, 4, padded_iim),
+        ],
+    )
 }
 
 fn dng_beside(file: &[u8], sidecar: Option<&str>) -> (tempfile::TempDir, PathBuf) {
@@ -165,6 +189,34 @@ fn a_dng_shows_the_crop_and_capture_time_inside_it_until_the_sidecar_states_othe
         xmp_capture_time(&path).unwrap().to_string(),
         "2022-01-02 03:04:05"
     );
+}
+
+#[test]
+fn only_a_sidecar_crops_a_dng_whose_previews_adobe_rendered() {
+    let cropped = "<crs:HasCrop>True</crs:HasCrop><crs:CropLeft>0.1</crs:CropLeft><crs:CropTop>0.1</crs:CropTop><crs:CropRight>0.9</crs:CropRight><crs:CropBottom>0.9</crs:CropBottom>";
+    let cases = [
+        ("Adobe Photoshop Lightroom Classic", None, None),
+        ("Adobe DNG Converter", Some(packet(cropped)), Some(0.1)),
+        ("Another Developer 2.1", None, Some(0.1)),
+    ];
+    for (application, sidecar, left) in cases {
+        let file = tiff_holding(
+            Endian::Little,
+            &[
+                (XMP_TAG, 1, packet(cropped).into_bytes()),
+                (
+                    PREVIEW_APPLICATION_NAME_TAG,
+                    2,
+                    format!("{application}\0").into_bytes(),
+                ),
+            ],
+        );
+        let (_folder, path) = dng_beside(&file, sidecar.as_deref());
+
+        let read = read_photo_metadata(&path).unwrap();
+
+        assert_eq!(read.crop.map(|crop| crop.left), left, "{application}");
+    }
 }
 
 fn read_ignoring_damage(file: &[u8]) {

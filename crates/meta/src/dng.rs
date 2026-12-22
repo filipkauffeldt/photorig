@@ -25,6 +25,9 @@ const INLINE_VALUE_BYTES: u64 = 4;
 // Adobe DNG Specification, "XMP Metadata" and "IPTC Metadata": both are tags of the first IFD.
 const XMP_TAG: u16 = 0x02BC;
 const IPTC_TAG: u16 = 0x83BB;
+// Adobe DNG Specification, "PreviewApplicationName": who rendered the previews.
+const PREVIEW_APPLICATION_NAME_TAG: u16 = 0xC716;
+const ADOBE_APPLICATION_PREFIX: &[u8] = b"Adobe";
 // Camera Raw packets with masks run to a few megabytes; this bounds what one file makes us hold.
 const LARGEST_BLOCK_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -32,9 +35,17 @@ const LARGEST_BLOCK_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) struct DngBlocks {
     xmp_packet: Option<Vec<u8>>,
     iim_block: Option<Vec<u8>>,
+    preview_application: Option<Vec<u8>>,
 }
 
 impl DngBlocks {
+    // why: Adobe software bakes the crop into the previews it renders, which are what we show
+    pub(crate) fn previews_are_already_cropped(&self) -> bool {
+        self.preview_application
+            .as_deref()
+            .is_some_and(|name| name.starts_with(ADOBE_APPLICATION_PREFIX))
+    }
+
     pub(crate) fn xmp_document(&self) -> Option<XmlElement> {
         let packet = self.xmp_packet.as_deref()?;
         parse_xmp(&String::from_utf8_lossy(packet)).ok()
@@ -64,6 +75,12 @@ fn blocks_of(dng: &mut (impl Read + Seek)) -> io::Result<DngBlocks> {
     Ok(DngBlocks {
         xmp_packet: read_value_of_tag(dng, byte_order, &entries, XMP_TAG)?,
         iim_block: read_value_of_tag(dng, byte_order, &entries, IPTC_TAG)?,
+        preview_application: read_value_of_tag(
+            dng,
+            byte_order,
+            &entries,
+            PREVIEW_APPLICATION_NAME_TAG,
+        )?,
     })
 }
 
