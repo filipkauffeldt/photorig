@@ -103,6 +103,7 @@ pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
             histogram: Box::new(histogram),
             kind: request.kind,
         }),
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
         Err(error) => shared.publish(LoaderEvent::Failed {
             index,
             reason: describe(&error),

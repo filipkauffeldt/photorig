@@ -236,6 +236,7 @@ fn publish_outcome(shared: &Shared, index: usize, outcome: Result<Shown, AppErro
             bounds,
         }),
         Ok(Shown::Preview) => shared.publish(LoaderEvent::PictureShapeChanged),
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
         Err(error) => shared.publish(LoaderEvent::Failed {
             index,
             reason: describe(&error),

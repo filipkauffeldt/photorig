@@ -67,6 +67,7 @@ struct Shared {
     items: RwLock<Vec<Item>>,
     previews: Mutex<previews::Previews>,
     unreadable: Mutex<HashSet<usize>>,
+    hevc_pictures: Mutex<HashSet<usize>>,
     video_lengths: Mutex<HashMap<usize, Duration>>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
@@ -106,7 +107,16 @@ impl Shared {
     }
 
     fn clear_unreadable(&self, index: usize) -> bool {
+        lock(&self.hevc_pictures).remove(&index);
         lock(&self.unreadable).remove(&index)
+    }
+
+    // A picture that is HEVC cannot be shown, which is no failure to report.
+    fn mark_hevc_picture(&self, index: usize) {
+        lock(&self.hevc_pictures).insert(index);
+        if self.mark_unreadable(index) {
+            self.publish(LoaderEvent::UnreadableChanged);
+        }
     }
 
     fn publish_thumbnail_shape_changed_once_per_drain(&self) {
@@ -177,6 +187,7 @@ impl Loader {
             items: RwLock::new(items.to_vec()),
             previews: Mutex::default(),
             unreadable: Mutex::default(),
+            hevc_pictures: Mutex::default(),
             video_lengths: Mutex::default(),
             thumbnails: thumbnails::Queue::default(),
             loupe: loupe::Queue::default(),
@@ -208,6 +219,10 @@ impl Loader {
 
     pub(crate) fn is_unreadable(&self, index: usize) -> bool {
         lock(&self.shared.unreadable).contains(&index)
+    }
+
+    pub(crate) fn is_hevc_picture(&self, index: usize) -> bool {
+        lock(&self.shared.hevc_pictures).contains(&index)
     }
 
     pub(crate) fn forget_unreadable(&self, index: usize) {

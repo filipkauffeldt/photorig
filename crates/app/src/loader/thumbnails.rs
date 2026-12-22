@@ -142,6 +142,7 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
                 shared.publish(LoaderEvent::UnreadableChanged);
             }
         }
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
         Err(error) => {
             shared.failed.fetch_add(1, Ordering::Relaxed);
             eprintln!("thumbnail {}: {}", item.name(), describe(&error));
