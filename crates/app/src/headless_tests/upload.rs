@@ -1822,6 +1822,45 @@ fn canceling_a_retry_that_is_still_preparing_stops_the_waiting_upload_too() {
 }
 
 #[test]
+fn a_retry_sends_a_prepared_copy_with_what_the_photo_says_now() {
+    let folder = two_photo_library();
+    let mut app = open(&folder);
+    app.wait_for_the_current_fields();
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let options = SendOptions {
+        transmit: Transmit::SavedAsJpeg,
+        ..SendOptions::default()
+    };
+    app.runtime.update(|state, _| {
+        state.send_selection(password_destination(address), "agency", options, false);
+    });
+    let is_waiting =
+        |state: &State| (state.uploads.jobs().iter()).any(|job| job.phase == UploadPhase::Waiting);
+    app.wait_until("the wait", is_waiting);
+    app.press(Key::Text("3".into()));
+
+    let job = app.state().uploads.jobs()[0].job;
+    app.runtime.update(|state, _| state.retry_upload_job(job));
+    app.wait_until("the wait with the new copy", is_waiting);
+    let server_root = tempfile::tempdir().unwrap();
+    let _server = super::ftp_server::ScriptedFtpServer::spawn_on(
+        address,
+        server_root.path(),
+        super::ftp_server::ServerBehavior::default(),
+    );
+    app.wait_until("the send", |state| {
+        state.uploads.view_of(job).map(|view| view.phase) == Some(UploadPhase::Succeeded)
+    });
+
+    let received = server_root.path().join("incoming/a.jpg");
+    let sent = photorig_meta::read_photo_metadata(&received).unwrap();
+    assert_eq!(sent.rating, Rating::new(3).unwrap());
+}
+
+#[test]
 fn a_photo_whose_metadata_cannot_be_read_fails_and_is_sent_by_a_retry_once_it_reads() {
     let folder = two_photo_library();
     let mut app = open(&folder);

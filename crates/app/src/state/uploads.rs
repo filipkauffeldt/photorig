@@ -183,11 +183,13 @@ impl Recipe {
         PrepareUpload {
             photo: self.upload.photo.clone(),
             planned: self.upload.planned.clone(),
+            // The photo may have been captioned since, so a copy is made again. Only a photo that is
+            // out of reach, on an ejected card, goes out as the earlier one.
             already_prepared: self
                 .upload
                 .temporary_file
                 .clone()
-                .filter(|file| file.exists()),
+                .filter(|file| file.exists() && !self.upload.planned.source.exists()),
             copy_folder: self.upload.copy_folder.clone(),
             target: UploadTarget {
                 destination: self.upload.job.destination.clone(),
@@ -318,13 +320,13 @@ impl Uploads {
         attempts: u32,
     ) {
         self.remember_the_copy_to_save(job_id, &upload);
-        match &upload.temporary_file {
-            Some(path) => {
-                self.temporary_files.insert(job_id, path.clone());
-            }
-            None => {
-                self.temporary_files.remove(&job_id);
-            }
+        let replaced_copy = match &upload.temporary_file {
+            Some(path) => (self.temporary_files.insert(job_id, path.clone()))
+                .filter(|earlier| earlier != path),
+            None => self.temporary_files.remove(&job_id),
+        };
+        if let Some(replaced_copy) = replaced_copy {
+            std::fs::remove_file(replaced_copy).ok();
         }
         self.show_in_the_list(job_id, &upload, phase, failure);
         self.recipes.insert(job_id, Recipe { upload, attempts });
