@@ -17,12 +17,24 @@ pub(crate) struct WatchedFolder {
     pub(crate) progress: WatchProgress,
 }
 
+impl WatchedFolder {
+    pub(crate) fn end_batch(&mut self) -> Option<FileBatch> {
+        let waiting = self.progress.end_batch();
+        // No later batch holds the files of a rejected one.
+        if self.progress.forget_rejection() {
+            self.watcher.offer_everything_again();
+        }
+        waiting
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct WatchProgress {
     pub(crate) run: Option<CardRun>,
     next_batch: Option<FileBatch>,
     ingested: u32,
     failures: Vec<FailedFile>,
+    rejection: Option<FailedFile>,
     pub(crate) incomplete: Vec<PathBuf>,
     pub(crate) is_waiting: bool,
 }
@@ -55,12 +67,17 @@ impl WatchProgress {
 
     pub(crate) fn abandon_batches(&mut self) {
         self.next_batch = None;
+        self.rejection = None;
         self.ingested += self.run.take().map_or(0, |run| run.copied());
     }
 
     pub(crate) fn reject_batch(&mut self, rejection: FailedFile) -> Option<FileBatch> {
-        self.failures.push(rejection);
+        self.rejection = Some(rejection);
         self.end_batch()
+    }
+
+    pub(crate) fn forget_rejection(&mut self) -> bool {
+        self.rejection.take().is_some()
     }
 
     pub(crate) fn ingested_text(&self) -> String {
@@ -97,7 +114,7 @@ impl WatchProgress {
 
     fn all_failures(&self) -> impl Iterator<Item = &FailedFile> {
         let running = self.run.iter().flat_map(CardRun::failures);
-        self.failures.iter().chain(running)
+        self.failures.iter().chain(&self.rejection).chain(running)
     }
 
     fn forget_failures_tried_again(&mut self, batch: &FileBatch) {

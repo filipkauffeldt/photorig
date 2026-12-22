@@ -133,7 +133,7 @@ impl State {
         let Some(folder) = self.ingest.watched_folder_mut(card) else {
             return;
         };
-        let waiting = folder.progress.end_batch();
+        let waiting = folder.end_batch();
         self.start_waiting_batch(card, waiting);
     }
 

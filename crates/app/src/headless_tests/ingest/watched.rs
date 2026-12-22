@@ -9,7 +9,10 @@ const UNHURRIED_ENOUGH_FOR_A_TEST: WatchPace = WatchPace {
 };
 
 fn app_with_a_watched_folder(folder: PathBuf, destination: PathBuf) -> Harness {
-    let mut app = synthetic(5);
+    watch_folder_in(synthetic(5), folder, destination)
+}
+
+fn watch_folder_in(mut app: Harness, folder: PathBuf, destination: PathBuf) -> Harness {
     app.runtime.update(|state, _| {
         state.settings.ingest.destination = Some(destination);
         state.ingest.watch_pace_for_tests = Some(UNHURRIED_ENOUGH_FOR_A_TEST);
@@ -81,6 +84,34 @@ fn photos_stay_in_the_grid_when_a_watched_folder_comes_back() {
     wait_for_the_row(&mut app, "2 ingested", None);
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
+}
+
+#[test]
+fn a_batch_rejected_while_the_ledger_is_away_is_ingested_after_the_next_one() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+    let config = tempfile::tempdir().unwrap();
+    let ledger = config.path().join("ingest-ledger.sqlite");
+    let mut app = watch_folder_in(
+        synthetic_with_config(5, config),
+        card.clone(),
+        shoot.destination(),
+    );
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "1 ingested", None);
+
+    let kept = ledger.with_extension("kept");
+    app.wait_until("the ledger to be closed", |_| {
+        std::fs::rename(&ledger, &kept).is_ok()
+    });
+    std::fs::create_dir(&ledger).unwrap();
+    arrive(&card, "a2.NEF", 2);
+    wait_for_the_row(&mut app, "1 ingested", Some("1 failed"));
+    std::fs::remove_dir(&ledger).unwrap();
+    std::fs::rename(&kept, &ledger).unwrap();
+    arrive(&card, "a3.NEF", 3);
+
+    wait_for_the_row(&mut app, "3 ingested", None);
 }
 
 #[test]
