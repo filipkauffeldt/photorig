@@ -10,8 +10,8 @@ pub use decode::{Backend, RgbaImage, decode_jpeg, decode_jpeg_with, encode_jpeg,
 pub use error::{Error, Result};
 pub use orient::orient;
 pub use raw::{
-    CameraColorSpace, CameraRating, FocusArea, FocusPoints, MovieInfo, Preview, PreviewFormat,
-    PreviewKind, RawFile, RawInfo, data_end, is_readable_raw, jpeg_embedded_preview,
+    CameraColorSpace, CameraRating, FocusArea, FocusPoints, HevcPicture, MovieInfo, Preview,
+    PreviewFormat, PreviewKind, RawFile, RawInfo, data_end, is_readable_raw, jpeg_embedded_preview,
     jpeg_frame_size, read_camera_rating, render_from_bytes,
 };
 

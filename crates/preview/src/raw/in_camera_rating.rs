@@ -5,6 +5,7 @@ use photorig_core::Rating;
 
 use super::canon_cr3::locate_xmp_box;
 use super::fujifilm::read_jpeg_range;
+use super::heif::locate_xmp_item;
 use super::jpeg_markers::{find_xmp_in_jpeg, open_exif_in_jpeg, starts_a_jpeg};
 use super::maker_note::VendorNote;
 use super::{Container, container_of, read_directories, tag};
@@ -75,6 +76,10 @@ pub(super) fn rating_of_file(source: &mut impl Source) -> Result<CameraRating> {
         Container::FujifilmRaf => {
             let jpeg = read_jpeg_range(source)?;
             rating_in_jpeg(source, jpeg.start, jpeg.end - jpeg.start)
+        }
+        Container::Heif => {
+            let packet = locate_xmp_item(source)?;
+            rating_in_xmp(source, packet)?.or_else(|| Ok(CameraRating::NotStated))
         }
         Container::Tiff if starts_a_jpeg(source)? => {
             rating_in_jpeg(source, 0, source.byte_length())

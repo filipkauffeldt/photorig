@@ -76,6 +76,50 @@ pub(crate) fn resize_to_optional_edge(
     }
 }
 
+const RGBA_CHANNELS: usize = 4;
+// Shapes closer than this differ by rounding alone.
+const SHAPE_TOLERANCE: f64 = 0.01;
+
+/// The middle of `image` in the shape of `width` by `height`; the whole of it where its shape
+/// already is that.
+pub(crate) fn crop_to_shape(image: RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
+    if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
+        return image;
+    }
+    let shape = f64::from(width) / f64::from(height);
+    let stored_shape = f64::from(image.width) / f64::from(image.height);
+    if (stored_shape / shape - 1.0).abs() <= SHAPE_TOLERANCE {
+        return image;
+    }
+    let (kept_width, kept_height) = match stored_shape > shape {
+        true => (
+            (f64::from(image.height) * shape).round() as u32,
+            image.height,
+        ),
+        false => (image.width, (f64::from(image.width) / shape).round() as u32),
+    };
+    let kept_width = kept_width.clamp(1, image.width);
+    let kept_height = kept_height.clamp(1, image.height);
+    let left = (image.width - kept_width) / 2;
+    let top = (image.height - kept_height) / 2;
+    let row_bytes = image.width as usize * RGBA_CHANNELS;
+    let pixels = image
+        .pixels
+        .chunks_exact(row_bytes)
+        .skip(top as usize)
+        .take(kept_height as usize)
+        .flat_map(|row| {
+            &row[left as usize * RGBA_CHANNELS..(left + kept_width) as usize * RGBA_CHANNELS]
+        })
+        .copied()
+        .collect();
+    RgbaImage {
+        width: kept_width,
+        height: kept_height,
+        pixels,
+    }
+}
+
 pub fn resize_to_fit(image: RgbaImage, edge: u32) -> Result<RgbaImage> {
     let (width, height) = fitted_size(image.width, image.height, edge.max(1));
     if (width, height) == (image.width, image.height) {

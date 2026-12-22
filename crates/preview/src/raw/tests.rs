@@ -707,6 +707,7 @@ mod camera_data;
 mod canon_cr3;
 mod formats;
 mod fujifilm;
+mod heif;
 mod in_camera_rating;
 mod movie;
 mod mpf;

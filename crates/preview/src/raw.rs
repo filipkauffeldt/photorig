@@ -6,7 +6,7 @@ use std::path::Path;
 use chrono::NaiveDateTime;
 use photorig_core::{CameraInfo, GpsFix, ImageRecord, Orientation, Rating, ShootingData};
 
-use crate::decode::resize_to_optional_edge;
+use crate::decode::{crop_to_shape, resize_to_optional_edge};
 use crate::tiff::{
     Ifd, Magic, PagedSource, SliceSource, Source, Tiff, TiffHeader, none_if_damaged,
 };
@@ -18,6 +18,7 @@ use color_space::read_color_space;
 use focus::read_focus_points;
 use fujifilm::{is_fujifilm_raf, read_fujifilm_raf};
 use gps::read_gps_fix;
+use heif::{is_heif, read_heif};
 use in_camera_rating::rating_of_file;
 use jpeg_markers::{open_exif_in_jpeg, read_jpeg_frame_size};
 use maker_note::{MakerNote, VendorNote, read_vendor_note};
@@ -40,6 +41,7 @@ mod data_end;
 mod focus;
 mod fujifilm;
 mod gps;
+mod heif;
 mod in_camera_rating;
 mod iso_boxes;
 mod jpeg_markers;
@@ -124,6 +126,8 @@ pub enum PreviewKind {
     FirstTrack,
     MultiPictureThumbnail,
     RafHeaderJpeg,
+    /// A picture's small stored copy, with black bars where its shape is not the picture's.
+    LetterboxedStamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,6 +223,14 @@ pub struct RawInfo {
     pub in_camera_rating: Option<Rating>,
     pub pixel_size: Option<(u32, u32)>,
     pub previews: Vec<Preview>,
+    /// Set where the file's picture is HEVC, which is not decoded. It then has no previews.
+    pub hevc_picture: Option<HevcPicture>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HevcPicture {
+    /// A small JPEG copy of the picture, where the file holds one.
+    pub stamp: Option<Preview>,
 }
 
 impl RawInfo {
@@ -239,6 +251,19 @@ impl RawInfo {
 
     pub fn full_jpeg(&self) -> Option<&Preview> {
         self.jpeg_previews().next_back()
+    }
+
+    /// [`preview_for`](Self::preview_for), saying why where there is none.
+    pub fn require_preview_for(&self, long_edge: u32) -> Result<&Preview> {
+        self.preview_for(long_edge)
+            .ok_or_else(|| self.missing_preview())
+    }
+
+    fn missing_preview(&self) -> Error {
+        match self.hevc_picture {
+            Some(_) => Error::HevcPicture,
+            None => Error::NoPreview,
+        }
     }
 
     pub fn apply_to(&self, record: &mut ImageRecord) {
@@ -307,12 +332,27 @@ impl RawFile {
         preview.read(&mut self.file)
     }
 
+    /// For a file whose picture is HEVC this is its stamp, however large a picture is asked for.
     pub fn render(&mut self, long_edge: u32) -> Result<RgbaImage> {
+        if let Some(hevc) = self.info.hevc_picture {
+            return self.render_stamp(hevc, long_edge);
+        }
         let file = &mut self.file;
         let stored_image = decode_best_available_preview(&self.info, long_edge, |preview| {
             let preview_bytes = preview.read(file)?;
             preview.decode(&preview_bytes, Some(long_edge))
         })?;
+        Ok(orient(stored_image, self.info.orientation))
+    }
+
+    fn render_stamp(&mut self, hevc: HevcPicture, long_edge: u32) -> Result<RgbaImage> {
+        let stamp = hevc.stamp.ok_or(Error::HevcPicture)?;
+        let bytes = self.read(&stamp)?;
+        let letterboxed = stamp.decode(&bytes, Some(long_edge))?;
+        let stored_image = match self.info.pixel_size {
+            Some(shape) => crop_to_shape(letterboxed, shape),
+            None => letterboxed,
+        };
         Ok(orient(stored_image, self.info.orientation))
     }
 }
@@ -350,7 +390,7 @@ fn decode_best_available_preview(
     long_edge: u32,
     mut decode: impl FnMut(&Preview) -> Result<RgbaImage>,
 ) -> Result<RgbaImage> {
-    let preferred = *info.preview_for(long_edge).ok_or(Error::NoPreview)?;
+    let preferred = *info.require_preview_for(long_edge)?;
     match decode(&preferred) {
         Ok(decoded_image) => Ok(decoded_image),
         Err(preferred_failure) => info
@@ -394,6 +434,7 @@ fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
     let described = match container_of(source)? {
         Container::CanonCr3 => read_canon_cr3(source),
         Container::FujifilmRaf => read_fujifilm_raf(source),
+        Container::Heif => read_heif(source),
         Container::Tiff => parse_tiff_based_raw(source),
     }?;
     let rating = none_if_damaged(rating_of_file(source))?;
@@ -406,12 +447,16 @@ fn parse_header(source: &mut impl Source) -> Result<RawInfo> {
 enum Container {
     CanonCr3,
     FujifilmRaf,
+    Heif,
     Tiff,
 }
 
 fn container_of(source: &mut impl Source) -> Result<Container> {
     if is_canon_cr3(source)? {
         return Ok(Container::CanonCr3);
+    }
+    if is_heif(source)? {
+        return Ok(Container::Heif);
     }
     Ok(match is_fujifilm_raf(source)? {
         true => Container::FujifilmRaf,
@@ -461,6 +506,7 @@ fn describe(
         camera,
         lens,
         previews,
+        hevc_picture: None,
     })
 }
 

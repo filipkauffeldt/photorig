@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::maker_note::{MakerNote, VendorNote};
 use super::previews::{jpeg_preview_spanning, sort_smallest_first_without_duplicates};
-use super::{Directories, ExifDirectory, Preview, PreviewKind, RawInfo, describe};
+use super::{Directories, ExifDirectory, HevcPicture, Preview, PreviewKind, RawInfo, describe};
 use crate::Result;
 use crate::tiff::{Source, Tiff, none_if_damaged};
 
@@ -30,6 +30,9 @@ const PREVIEW_BOX: &str = "PRVW";
 const THUMBNAIL_JPEG_LENGTH_POSITION: u64 = 8;
 const PREVIEW_JPEG_LENGTH_POSITION: u64 = 12;
 const BOXED_JPEG_POSITION: u64 = 16;
+// Observed in EOS R5 Mark II and R8 files.
+const HEVC_BOX_KIND: &[u8; 4] = b"CISZ";
+const HEVC_BOX_KIND_POSITION: u64 = BOXED_JPEG_POSITION + 4;
 
 // ISO/IEC 14496-12 box type codes and sample table fields.
 const MOVIE_BOX: &str = "moov";
@@ -71,7 +74,28 @@ pub(super) fn read_canon_cr3(source: &mut impl Source) -> Result<RawInfo> {
     let canon_boxes = locate_canon_boxes(source)?;
     let directories = read_metadata_directories(source, &canon_boxes.tiffs)?;
     let previews = read_embedded_jpegs(source, &canon_boxes)?;
-    describe(source, &directories, previews)
+    let hevc_picture = match previews.is_empty() {
+        true => find_hevc_picture(source, canon_boxes.thumbnail.as_ref())?,
+        false => None,
+    };
+    Ok(RawInfo {
+        hevc_picture,
+        ..describe(source, &directories, previews)?
+    })
+}
+
+// A raw shot in HDR PQ holds its pictures as HEVC: where a JPEG would be, the thumbnail box
+// holds a box of this kind.
+fn find_hevc_picture(
+    source: &mut impl Source,
+    thumbnail: Option<&IsoBox>,
+) -> Result<Option<HevcPicture>> {
+    let Some(thumbnail) = thumbnail.filter(|thumbnail| thumbnail.holds(HEVC_BOX_KIND_POSITION, 4))
+    else {
+        return Ok(None);
+    };
+    let kind = thumbnail.read_u32(source, HEVC_BOX_KIND_POSITION)?;
+    Ok((kind.to_be_bytes() == *HEVC_BOX_KIND).then_some(HevcPicture { stamp: None }))
 }
 
 pub(super) fn read_canon_movie(
