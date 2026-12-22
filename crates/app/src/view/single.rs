@@ -4,6 +4,7 @@ use super::crop::crop_outline;
 use super::filmstrip::filmstrip;
 use super::focus::focus_frames;
 use super::marks::cover;
+use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
 use super::unreadable;
@@ -40,6 +41,9 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
                 !zoomed,
             )
         });
+    let unreadable = pictures
+        .has_nothing_to_show_of(cursor)
+        .then_some(unreadable::LABEL);
     let stage = el()
         .key("stage")
         .w_full()
@@ -54,6 +58,10 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
             state.open_photo_menu(state.browsing.cursor(), press, transaction);
         })
         .child(picture);
+    let stage = match state.photos.record(cursor) {
+        Some(record) => stage.label(photo_accessible_name(record, &state.uploads, unreadable)),
+        None => stage,
+    };
     match zoomed {
         true => stage
             .on_drag(State::drag_zoomed_picture)

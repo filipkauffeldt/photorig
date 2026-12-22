@@ -10,6 +10,7 @@ use crate::state::{
     folders_removed_with_the_subfolders_of_the_menu_target,
 };
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view::photo_name::{color_label_name, stars_in_words};
 
 const SORTS_BY_PHOTO_DATA: usize = 2;
 
@@ -380,6 +381,7 @@ fn rating_swatch(shared: Option<Rating>, rating: u8) -> El {
         .center()
         .hover_fill(colors().hover)
         .hit()
+        .label(stars_in_words(rating))
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.menus.close_photo_menu();
@@ -423,6 +425,7 @@ fn label_swatch(shared: Option<ColorLabel>, label: ColorLabel) -> El {
         .center()
         .hover_fill(colors().hover)
         .hit()
+        .label(color_label_name(label))
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.menus.close_photo_menu();
@@ -450,6 +453,7 @@ fn clear_label_swatch(shared: Option<ColorLabel>) -> El {
         .center()
         .hover_fill(colors().hover)
         .hit()
+        .label("No label")
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.menus.close_photo_menu();

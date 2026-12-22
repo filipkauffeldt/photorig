@@ -3,16 +3,19 @@ use rune::{Color, El, Tx, col, el, row, spacer, text};
 
 use super::marks::{label_dot, rating_stars, tag_square};
 use super::name_cut::cut_to;
+use super::photo_name::photo_accessible_name;
 use super::picture::{fitted_size, shown_aspect};
 use super::single::{detail_layer, layered_picture, pan_cursor, photo_layers};
 use super::unreadable;
 use crate::loader::ThumbnailCache;
 use crate::settings::{NameKind, NameTruncation};
-use crate::state::{PictureSources, QuarterTurns, State, ZoomedPicture};
+use crate::state::{PictureSources, QuarterTurns, Selection, State, Uploads, ZoomedPicture};
 use crate::theme::{colors, size, space, type_};
 
 struct PaneParts<'a> {
     pictures: PictureSources<'a>,
+    uploads: &'a Uploads,
+    selection: &'a Selection,
     cursor: usize,
     file_name_truncation: NameTruncation,
     zoom_is_grabbed: bool,
@@ -22,6 +25,8 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
     let pane_size = state.compare_pane_size();
     let parts = PaneParts {
         pictures: state.picture_sources(),
+        uploads: &state.uploads,
+        selection: state.browsing.selection(),
         cursor: state.browsing.cursor(),
         file_name_truncation: state.settings.general.truncation_of(NameKind::File),
         zoom_is_grabbed: state.browsing.zoom_is_grabbed(),
@@ -64,6 +69,8 @@ fn pane(
         Color::TRANSPARENT
     };
     let is_zoomed = zoomed.is_some();
+    let state =
+        (!is_zoomed && parts.pictures.has_nothing_to_show_of(index)).then_some(unreadable::LABEL);
     let stage = el()
         .key(format!("pane-stage{index}"))
         .size(width, height)
@@ -109,7 +116,9 @@ fn pane(
         .on_double_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_single_view();
-        });
+        })
+        .label(photo_accessible_name(record, parts.uploads, state))
+        .a11y_selected(parts.selection.contains(index));
     match is_zoomed {
         true => pane
             .on_drag(State::drag_zoomed_picture)
