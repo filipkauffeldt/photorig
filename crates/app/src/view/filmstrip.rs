@@ -8,6 +8,7 @@ use super::crop::crop_outline;
 use super::grid::selection_outline;
 use super::marks::{cover, speaker_mark, upload_mark_of};
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
+use super::unreadable;
 use crate::loader::Loader;
 use crate::settings::PanelEdge;
 use crate::state::{Browsing, FILMSTRIP, PictureSources, State, Uploads, filmstrip_frame_key};
@@ -183,6 +184,15 @@ fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
         .w(width)
         .h(frame_height)
         .radius(size::IMAGE_RADIUS);
+    if parts.loader.is_unreadable(index) {
+        return frame.child(unreadable::placeholder(
+            parts.pictures,
+            index,
+            width,
+            frame_height,
+            format!("strip-unreadable{index}"),
+        ));
+    }
     let texture = parts.pictures.thumbnails.any_texture(index, parts.loader);
     let turns = parts.pictures.photos.turns_of(index);
     let picture = match texture.size() {

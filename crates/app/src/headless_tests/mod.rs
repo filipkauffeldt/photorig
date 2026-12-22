@@ -44,6 +44,7 @@ mod open_with_subfolders;
 mod paging;
 mod panel_scrollbars;
 mod panels;
+mod preview_zoom;
 mod problem_details;
 mod raw_formats;
 mod refresh;
@@ -66,6 +67,7 @@ mod template_editor;
 mod undo_marks;
 mod undo_shows_photos;
 mod unplugged_folders;
+mod unreadable;
 mod updates;
 mod upload;
 mod upload_marks;
@@ -164,6 +166,23 @@ fn open(folder: &TempDir) -> Harness {
     });
     harness.wait_for_the_capture_facts();
     harness
+}
+
+fn open_listed_folder(folder: &TempDir, photo_count: usize) -> Harness {
+    let mut app = launch(Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    });
+    app.wait_until("the photos are listed", |state| {
+        state.photos.image_count() == photo_count
+    });
+    app
+}
+
+fn index_of_named_photo(app: &Harness, name: &str) -> usize {
+    (0..app.state().photos.image_count())
+        .find(|&index| app.state().photos.image_name(index) == name)
+        .unwrap_or_else(|| panic!("no photo {name}"))
 }
 
 fn rect_of(app: &Harness, key: &str) -> [f32; 4] {

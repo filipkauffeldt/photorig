@@ -5,6 +5,7 @@ mod loupe;
 mod previews;
 mod thumbnails;
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
@@ -38,6 +39,7 @@ pub(crate) enum LoaderEvent {
         index: usize,
         reason: String,
     },
+    UnreadableChanged,
     FactsRead(Vec<ReadFacts>),
     PictureShapeChanged,
     HistogramComputed {
@@ -63,6 +65,7 @@ pub(crate) struct ThumbnailStats {
 struct Shared {
     items: RwLock<Vec<Item>>,
     previews: Mutex<previews::Previews>,
+    unreadable: Mutex<HashSet<usize>>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
     histograms: histograms::Queue,
@@ -93,6 +96,14 @@ impl Shared {
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         );
+    }
+
+    fn mark_unreadable(&self, index: usize) -> bool {
+        lock(&self.unreadable).insert(index)
+    }
+
+    fn clear_unreadable(&self, index: usize) -> bool {
+        lock(&self.unreadable).remove(&index)
     }
 
     fn publish_thumbnail_shape_changed_once_per_drain(&self) {
@@ -162,6 +173,7 @@ impl Loader {
         let shared = Arc::new(Shared {
             items: RwLock::new(items.to_vec()),
             previews: Mutex::default(),
+            unreadable: Mutex::default(),
             thumbnails: thumbnails::Queue::default(),
             loupe: loupe::Queue::default(),
             histograms: histograms::Queue::default(),
@@ -187,6 +199,14 @@ impl Loader {
 
     pub(crate) fn append(&self, item: Item) {
         self.shared.change_items(|items| items.push(item));
+    }
+
+    pub(crate) fn is_unreadable(&self, index: usize) -> bool {
+        lock(&self.shared.unreadable).contains(&index)
+    }
+
+    pub(crate) fn forget_unreadable(&self, index: usize) {
+        self.shared.clear_unreadable(index);
     }
 
     pub(crate) fn replace(&self, index: usize, replacement: Item) {

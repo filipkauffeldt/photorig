@@ -6,9 +6,14 @@ use crate::facts::{CaptureFacts, is_jpeg, jpeg_exif, read_jpeg_header};
 use crate::inbox::Post;
 use crate::latest_request_worker::LatestRequestWorker;
 
+// Real raw samples: smaller embedded previews are at most 73.6% of the recorded long edge;
+// camera-border differences are 99.2% or more.
+const PREVIEW_TO_RECORDED_LONG_EDGE: f64 = 0.9;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ShootingInfo {
     pub(crate) size: Option<(u32, u32)>,
+    pub(crate) only_a_preview: bool,
     pub(crate) camera_time: Option<NaiveDateTime>,
     pub(crate) camera: Option<String>,
     pub(crate) shooting: ShootingData,
@@ -77,7 +82,8 @@ fn read_raw_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
     record.capture_time = corrected_or_camera_time(&record.path, raw.info.capture_time);
     record.camera = raw.info.camera.clone();
     record.shooting = raw.info.shooting.clone();
-    describe(&raw.info, raw_picture_size(&raw.info))
+    let size = raw_picture_size(&raw.info);
+    describe(&raw.info, size, shows_only_a_preview(&raw.info, size))
 }
 
 fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
@@ -92,17 +98,28 @@ fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
     };
     record.shooting = info.shooting.clone();
     let size = jpeg_frame_size(&header).map(|stored| upright(stored, &info));
-    describe(&info, size)
+    describe(&info, size, false)
 }
 
-fn describe(info: &RawInfo, size: Option<(u32, u32)>) -> ShootingInfo {
+fn describe(info: &RawInfo, size: Option<(u32, u32)>, only_a_preview: bool) -> ShootingInfo {
     ShootingInfo {
         size,
+        only_a_preview,
         camera_time: info.capture_time,
         camera: info.camera.model.clone(),
         shooting: info.shooting.clone(),
         focus: info.focus.clone(),
     }
+}
+
+fn shows_only_a_preview(info: &RawInfo, recorded_size: Option<(u32, u32)>) -> bool {
+    let (Some((width, height)), Some(showable)) = (recorded_size, info.preview_for(u32::MAX))
+    else {
+        return false;
+    };
+    let recorded_long_edge = f64::from(width.max(height));
+    let showable_long_edge = f64::from(showable.long_edge());
+    showable_long_edge < recorded_long_edge * PREVIEW_TO_RECORDED_LONG_EDGE
 }
 
 fn corrected_or_camera_time(
@@ -159,6 +176,9 @@ pub(crate) mod tests {
     const ORIENTATION: u16 = 0x0112;
     const JPEG_OFFSET: u16 = 0x0201;
     const JPEG_LENGTH: u16 = 0x0202;
+    const PIXEL_X_DIMENSION: u16 = 0xA002;
+    const PIXEL_Y_DIMENSION: u16 = 0xA003;
+    const LONG_TYPE: u16 = 4;
 
     fn exif_tiff_with_exposure(orientation: u16) -> Vec<u8> {
         let lens = b"NIKKOR Z 24-70mm f/2.8 S\0";
@@ -321,6 +341,105 @@ pub(crate) mod tests {
         let info = read_shooting_info(&mut record);
 
         assert_eq!(info.size, Some((32, 48)));
+    }
+
+    const IFD_WITH_TWO_ENTRIES: u32 = 2 + 2 * 12 + 4;
+
+    fn push_ifd(bytes: &mut Vec<u8>, entries: &[(u16, u16, u32)], next: u32) {
+        bytes.extend((entries.len() as u16).to_le_bytes());
+        for &(tag, kind, value) in entries {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(1u32.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(next.to_le_bytes());
+    }
+
+    pub(crate) fn raw_with_recorded_size_and_previews(
+        orientation: u16,
+        recorded_size: (u32, u32),
+        previews: &[&[u8]],
+    ) -> Vec<u8> {
+        let exif_start = 8 + 2 + 4 * 12 + 4;
+        let extra_start = exif_start + IFD_WITH_TWO_ENTRIES;
+        let data_start = extra_start + (previews.len() as u32 - 1) * IFD_WITH_TWO_ENTRIES;
+        let mut offsets = Vec::new();
+        let mut cursor = data_start;
+        for preview in previews {
+            offsets.push(cursor);
+            cursor += preview.len() as u32;
+        }
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        let next = match previews.len() > 1 {
+            true => extra_start,
+            false => 0,
+        };
+        push_ifd(
+            &mut tiff,
+            &[
+                (ORIENTATION, 3, u32::from(orientation)),
+                (EXIF_IFD, LONG_TYPE, exif_start),
+                (JPEG_OFFSET, LONG_TYPE, offsets[0]),
+                (JPEG_LENGTH, LONG_TYPE, previews[0].len() as u32),
+            ],
+            next,
+        );
+        push_ifd(
+            &mut tiff,
+            &[
+                (PIXEL_X_DIMENSION, LONG_TYPE, recorded_size.0),
+                (PIXEL_Y_DIMENSION, LONG_TYPE, recorded_size.1),
+            ],
+            0,
+        );
+        for (index, preview) in previews.iter().enumerate().skip(1) {
+            let next = match index + 1 < previews.len() {
+                true => extra_start + index as u32 * IFD_WITH_TWO_ENTRIES,
+                false => 0,
+            };
+            push_ifd(
+                &mut tiff,
+                &[
+                    (JPEG_OFFSET, LONG_TYPE, offsets[index]),
+                    (JPEG_LENGTH, LONG_TYPE, preview.len() as u32),
+                ],
+                next,
+            );
+        }
+        assert_eq!(tiff.len(), data_start as usize);
+        for preview in previews {
+            tiff.extend(*preview);
+        }
+        tiff
+    }
+
+    #[test]
+    fn a_raw_reads_as_a_preview_only_when_its_largest_picture_is_much_smaller() {
+        let info = |(width, height)| RawInfo {
+            previews: vec![photorig_preview::Preview {
+                kind: photorig_preview::PreviewKind::ChainedIfdThumbnail,
+                format: photorig_preview::PreviewFormat::Jpeg,
+                file_offset: 0,
+                byte_length: 0,
+                width,
+                height,
+            }],
+            ..RawInfo::default()
+        };
+        let cases = [
+            ((6000, 4000), (192, 128), true),
+            ((6000, 4000), (4416, 2944), true),
+            ((600, 400), (608, 400), false),
+            ((4000, 6000), (192, 128), true),
+        ];
+        for (recorded_size, preview_size, expected) in cases {
+            assert_eq!(
+                shows_only_a_preview(&info(preview_size), Some(recorded_size)),
+                expected,
+                "{recorded_size:?} from {preview_size:?}"
+            );
+        }
     }
 
     fn raw_with_a_jpeg_preview(orientation: u16) -> Vec<u8> {

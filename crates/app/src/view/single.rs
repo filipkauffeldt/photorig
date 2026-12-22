@@ -6,6 +6,7 @@ use super::focus::focus_frames;
 use super::marks::cover;
 use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
+use super::unreadable;
 use crate::loader::ThumbnailCache;
 use crate::settings::PanelEdge;
 use crate::state::{PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture};
@@ -122,16 +123,25 @@ fn fitted_picture(
         height,
         "stage-crop".to_owned(),
     );
-    let picture = photo_layers(pictures, index, area, width, height)
-        .children(outline)
-        .children(focus_frames(
-            show_focus_point,
+    let picture = match pictures.has_nothing_to_show_of(index) {
+        true => area.child(unreadable::placeholder(
             pictures,
             index,
             width,
             height,
-        ))
-        .on_double_press(State::double_click_fitted_picture);
+            "stage-unreadable".to_owned(),
+        )),
+        false => photo_layers(pictures, index, area, width, height)
+            .children(outline)
+            .children(focus_frames(
+                show_focus_point,
+                pictures,
+                index,
+                width,
+                height,
+            )),
+    }
+    .on_double_press(State::double_click_fitted_picture);
     match draggable_out {
         true => picture.drag_out(move |state: &State| state.drag_out_of_photo(index)),
         false => picture,

@@ -39,6 +39,7 @@ pub(crate) mod stops;
 mod template_editor;
 mod template_picker;
 mod toast;
+mod unreadable;
 mod update_notice;
 mod update_question;
 pub(crate) mod update_status;

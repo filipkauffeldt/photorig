@@ -12,6 +12,7 @@ use super::marks::grouped_thousands;
 use super::marks::{cover, earned_stars, label_dot, speaker_mark, tag_square, upload_mark_of};
 use super::name_cut::cut_to;
 use super::picture::turned_picture;
+use super::unreadable;
 use crate::loader::{Loader, ThumbnailCache};
 use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
 use crate::state::{
@@ -276,6 +277,7 @@ impl<'a> CellParts<'a> {
             photos: self.photos,
             loupe: self.loupe,
             thumbnails: self.thumbnails,
+            loader: self.loader,
         }
     }
 }
@@ -338,6 +340,17 @@ fn picture_frame(parts: &CellParts, index: usize) -> El {
             .key(format!("placeholder{index}"))
             .fill(colors().raised)
             .radius(size::PLACEHOLDER_RADIUS),
+        false if parts.loader.is_unreadable(index) => {
+            frame
+                .radius(size::IMAGE_RADIUS)
+                .child(unreadable::placeholder(
+                    parts.pictures(),
+                    index,
+                    layout.cell_width,
+                    layout.frame_height,
+                    format!("unreadable{index}"),
+                ))
+        }
         false => {
             let texture = parts
                 .thumbnails

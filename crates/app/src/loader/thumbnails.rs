@@ -8,7 +8,7 @@ use photorig_preview::{RgbaImage, decode_jpeg, orient};
 use rune::Pixels;
 
 use super::previews::IngestPreview;
-use super::{Loader, Shared, lock};
+use super::{Loader, LoaderEvent, Shared, lock};
 use crate::display_color::DisplayColors;
 use crate::error::describe;
 
@@ -132,10 +132,16 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
             if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
                 shared.publish_thumbnail_shape_changed_once_per_drain();
             }
+            if shared.clear_unreadable(index) {
+                shared.publish(LoaderEvent::UnreadableChanged);
+            }
         }
         Err(error) => {
             shared.failed.fetch_add(1, Ordering::Relaxed);
             eprintln!("thumbnail {}: {}", item.name(), describe(&error));
+            if shared.mark_unreadable(index) {
+                shared.publish(LoaderEvent::UnreadableChanged);
+            }
         }
     }
 }
