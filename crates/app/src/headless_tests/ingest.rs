@@ -1155,6 +1155,34 @@ fn a_video_on_the_card_lands_as_a_tile_with_the_template_in_its_own_sidecar() {
     assert_eq!(written.fields.city.as_deref(), Some("Leipzig"));
 }
 
+#[test]
+fn a_video_whose_sidecar_cannot_be_written_still_lands_and_is_reported() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    std::fs::write(card.join("DCIM/100NCZ_6/a2.MOV"), movie_of(75)).unwrap();
+    std::fs::create_dir_all(shoot.destination()).unwrap();
+    let in_the_way = shoot.destination().join("a2.MOV.xmp");
+    std::fs::write(&in_the_way, "another file's").unwrap();
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    let template = shoot.template(LEIPZIG_TEMPLATE);
+    app.runtime.update(|state, _| {
+        state.set_metadata_template(Some(template));
+    });
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    wait_for_photos(&mut app, 2);
+
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.MOV"]);
+    assert!(app.shows_text("Metadata not applied: a2.MOV"));
+    assert_eq!(
+        std::fs::read_to_string(in_the_way).unwrap(),
+        "another file's"
+    );
+}
+
 fn rating_on_disk(app: &Harness, name: &str) -> Rating {
     let path = app.state().photos.records()[index_of(app.state(), name)]
         .path
