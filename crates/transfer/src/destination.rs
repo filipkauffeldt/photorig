@@ -4,9 +4,26 @@ use crate::{Protocol, Result, Secret, TransferError};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Credential {
-    Keychain { account: String },
+    Keychain {
+        account: String,
+    },
     Password(Secret),
-    KeyFile { path: PathBuf },
+    KeyFile {
+        path: PathBuf,
+        passphrase: KeyPassphrase,
+    },
+    /// The SSH agent. `socket` names another agent than the user's own.
+    Agent {
+        socket: Option<PathBuf>,
+    },
+}
+
+/// Where the passphrase of an encrypted key file comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyPassphrase {
+    NotGiven,
+    Keychain { account: String },
+    Typed(Secret),
 }
 
 #[derive(Debug, Clone, PartialEq)]

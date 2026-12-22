@@ -40,10 +40,26 @@ pub enum TransferError {
     PresetFileInvalid { path: String, message: String },
     #[error("the preset {name} is missing a {field}")]
     PresetIncomplete { name: String, field: &'static str },
-    #[error("the preset {name} uses a key file, which only SFTP supports")]
+    #[error("the preset {name} signs in with SSH, which only SFTP supports")]
     PresetAuthUnsupported { name: String },
-    #[error("a key file cannot authenticate {protocol}")]
-    KeyFileUnsupported { protocol: &'static str },
+    #[error("{protocol} takes only a password")]
+    SshSignInUnsupported { protocol: &'static str },
+    #[error("the private key {path} needs its passphrase")]
+    KeyPassphraseMissing { path: String },
+    #[error("wrong passphrase for the private key {path}")]
+    KeyPassphraseWrong { path: String },
+    #[error("no SSH agent is running")]
+    AgentNotRunning,
+    #[error("the SSH agent has no keys")]
+    AgentHasNoKeys,
+    #[error("the SSH agent did not answer")]
+    AgentSilent,
+    #[error("the SSH agent did not sign")]
+    AgentDidNotSign,
+    #[error("{host} accepted none of the SSH agent's keys for {username}")]
+    AgentKeysRefused { username: String, host: String },
+    #[error("{host} closed the connection after {tried} keys from the SSH agent")]
+    AgentKeysCutOff { host: String, tried: usize },
     #[error("cannot create the remote directory {path}: {message}")]
     RemoteDirectoryUncreatable { path: String, message: String },
     #[error("cannot rename the remote file {from} to {to}: {message}")]

@@ -58,7 +58,7 @@ fn preset_the_job_was_sent_with<'a>(
 mod tests {
     use std::path::PathBuf;
 
-    use photorig_transfer::{AuthMethod, Protocol};
+    use photorig_transfer::{AuthMethod, KeyPassphrase, Protocol};
 
     use super::*;
 
@@ -191,6 +191,7 @@ mod tests {
         };
         key_job.destination.credential = Credential::KeyFile {
             path: PathBuf::from("/keys/mistyped"),
+            passphrase: KeyPassphrase::NotGiven,
         };
 
         refresh(&mut password_job, &[preset()]).unwrap();

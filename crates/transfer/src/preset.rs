@@ -7,7 +7,7 @@ use photorig_core::file_replacement::replace_file;
 use serde::{Deserialize, Serialize};
 
 use crate::destination::split_host_and_port;
-use crate::{Credential, ResolvedDestination, Result, TransferError, keychain};
+use crate::{Credential, KeyPassphrase, ResolvedDestination, Result, TransferError, keychain};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +43,7 @@ pub enum AuthMethod {
     KeyFile {
         path: String,
     },
+    SshAgent,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,9 +88,15 @@ impl DestinationPreset {
                 });
             }
         }
-        if self.protocol != Protocol::Sftp && matches!(self.auth, AuthMethod::KeyFile { .. }) {
+        if self.protocol != Protocol::Sftp && self.auth != AuthMethod::Password {
             return Err(TransferError::PresetAuthUnsupported {
                 name: self.name.clone(),
+            });
+        }
+        if matches!(&self.auth, AuthMethod::KeyFile { path } if path.trim().is_empty()) {
+            return Err(TransferError::PresetIncomplete {
+                name: self.name.clone(),
+                field: "key file",
             });
         }
         if let Some(fingerprint) = &self.pinned_certificate
@@ -126,7 +133,11 @@ impl DestinationPreset {
             },
             AuthMethod::KeyFile { path } => Credential::KeyFile {
                 path: expand_home_directory(path),
+                passphrase: KeyPassphrase::Keychain {
+                    account: self.keychain_account().to_owned(),
+                },
             },
+            AuthMethod::SshAgent => Credential::Agent { socket: None },
         };
         Ok(ResolvedDestination {
             protocol: self.protocol,
@@ -609,7 +620,10 @@ mod tests {
         assert_eq!(
             destination.credential,
             Credential::KeyFile {
-                path: PathBuf::from("/home/photographer/keys/id_ed25519")
+                path: PathBuf::from("/home/photographer/keys/id_ed25519"),
+                passphrase: KeyPassphrase::Keychain {
+                    account: "newsroom-id".into()
+                },
             }
         );
     }
@@ -638,6 +652,52 @@ mod tests {
         assert!(matches!(
             failure,
             TransferError::PresetAuthUnsupported { .. }
+        ));
+    }
+
+    #[test]
+    fn the_ssh_agent_sign_in_round_trips_and_is_only_for_sftp() {
+        let preset = DestinationPreset {
+            protocol: Protocol::Sftp,
+            auth: AuthMethod::SshAgent,
+            ..wire_preset()
+        };
+        let file = PresetFile {
+            presets: vec![preset.clone()],
+        };
+
+        let reloaded = PresetFile::from_toml(&file.to_toml()).unwrap();
+
+        assert!(file.to_toml().contains("type = \"ssh-agent\""));
+        assert_eq!(reloaded, file);
+        assert_eq!(
+            preset.resolve().unwrap().credential,
+            Credential::Agent { socket: None }
+        );
+        let over_ftp = DestinationPreset {
+            protocol: Protocol::Ftp,
+            ..preset
+        };
+        assert!(matches!(
+            over_ftp.validate(),
+            Err(TransferError::PresetAuthUnsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn a_key_file_sign_in_without_a_key_file_is_incomplete() {
+        let preset = DestinationPreset {
+            protocol: Protocol::Sftp,
+            auth: AuthMethod::KeyFile { path: " ".into() },
+            ..wire_preset()
+        };
+
+        assert!(matches!(
+            preset.validate(),
+            Err(TransferError::PresetIncomplete {
+                field: "key file",
+                ..
+            })
         ));
     }
 
@@ -676,10 +736,10 @@ mod tests {
         };
         let credential = preset.resolve().unwrap().credential;
         match (credential, dirs::home_dir()) {
-            (Credential::KeyFile { path }, Some(home)) => {
+            (Credential::KeyFile { path, .. }, Some(home)) => {
                 assert_eq!(path, home.join(".ssh/id_ed25519"));
             }
-            (Credential::KeyFile { path }, None) => {
+            (Credential::KeyFile { path, .. }, None) => {
                 assert_eq!(path, PathBuf::from("~/.ssh/id_ed25519"));
             }
             other => panic!("expected a key file credential, got {other:?}"),

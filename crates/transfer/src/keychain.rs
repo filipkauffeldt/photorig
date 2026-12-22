@@ -2,21 +2,23 @@ use std::sync::{Arc, LazyLock};
 
 use keyring_core::{CredentialStore, Entry};
 
-use crate::{Result, TransferError};
+use crate::{Result, Secret, TransferError};
 
 const SERVICE: &str = "photorig";
+// A service of its own, so that a destination keeps both secrets under its one account.
+const PASSPHRASE_SERVICE: &str = "photorig-passphrase";
 
 static NATIVE_STORE_INSTALLATION: LazyLock<std::result::Result<(), String>> =
     LazyLock::new(install_native_store);
 
 pub fn store_password(account: &str, password: &str) -> Result<()> {
-    entry_of(account)?
+    entry_of(SERVICE, account)?
         .set_password(password)
         .map_err(unavailable)
 }
 
 pub fn password(account: &str) -> Result<String> {
-    match entry_of(account)?.get_password() {
+    match entry_of(SERVICE, account)?.get_password() {
         Ok(password) => Ok(password),
         Err(keyring_core::Error::NoEntry) => Err(TransferError::KeychainPasswordMissing {
             account: account.into(),
@@ -26,10 +28,26 @@ pub fn password(account: &str) -> Result<String> {
 }
 
 pub fn delete_password(account: &str) -> Result<()> {
-    match entry_of(account)?.delete_credential() {
-        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+    delete_entry(SERVICE, account)
+}
+
+/// The passphrase of a destination's key file.
+pub fn store_passphrase(account: &str, passphrase: &str) -> Result<()> {
+    entry_of(PASSPHRASE_SERVICE, account)?
+        .set_password(passphrase)
+        .map_err(unavailable)
+}
+
+pub fn passphrase(account: &str) -> Result<Option<Secret>> {
+    match entry_of(PASSPHRASE_SERVICE, account)?.get_password() {
+        Ok(passphrase) => Ok(Some(passphrase.into())),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
         Err(failure) => Err(unavailable(failure)),
     }
+}
+
+pub fn delete_passphrase(account: &str) -> Result<()> {
+    delete_entry(PASSPHRASE_SERVICE, account)
 }
 
 pub fn move_password(from_account: &str, to_account: &str) -> Result<()> {
@@ -55,9 +73,16 @@ pub fn use_in_memory_store() {
     });
 }
 
-fn entry_of(account: &str) -> Result<Entry> {
+fn delete_entry(service: &str, account: &str) -> Result<()> {
+    match entry_of(service, account)?.delete_credential() {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+        Err(failure) => Err(unavailable(failure)),
+    }
+}
+
+fn entry_of(service: &str, account: &str) -> Result<Entry> {
     ensure_a_default_store()?;
-    Entry::new(SERVICE, account).map_err(unavailable)
+    Entry::new(service, account).map_err(unavailable)
 }
 
 fn ensure_a_default_store() -> Result<()> {
@@ -143,6 +168,22 @@ mod tests {
         use_in_memory_store();
 
         assert!(move_password("nothing-here", "preset-id").is_ok());
+    }
+
+    #[test]
+    fn a_destination_keeps_a_passphrase_beside_its_password() {
+        use_in_memory_store();
+        store_password("keyed", "the password").unwrap();
+        store_passphrase("keyed", "the passphrase").unwrap();
+
+        delete_password("keyed").unwrap();
+
+        assert_eq!(
+            passphrase("keyed").unwrap(),
+            Some(Secret::from("the passphrase"))
+        );
+        delete_passphrase("keyed").unwrap();
+        assert_eq!(passphrase("keyed").unwrap(), None);
     }
 
     #[test]

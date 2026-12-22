@@ -1,6 +1,7 @@
 pub mod keychain;
 pub mod known_hosts;
 
+mod agent;
 mod commit;
 mod destination;
 mod error;
@@ -8,15 +9,17 @@ mod fingerprint;
 mod ftp;
 mod identity;
 mod job;
+mod key_file;
 mod placement;
 mod preset;
 mod queue;
 mod secret;
 mod server_wait;
 mod sftp;
+mod sign_in;
 mod transport;
 
-pub use destination::{Credential, ResolvedDestination};
+pub use destination::{Credential, KeyPassphrase, ResolvedDestination};
 pub use error::{Result, TransferError};
 pub use ftp::{ftps_certificate_fingerprint, ftps_server_identity};
 pub use identity::{ServerIdentity, TrustProblem, fingerprint_in_groups};

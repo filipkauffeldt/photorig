@@ -337,7 +337,9 @@ impl PresetDraft {
     ) -> Self {
         let key_file_path = match &preset.auth {
             photorig_transfer::AuthMethod::KeyFile { path } => path.clone(),
-            photorig_transfer::AuthMethod::Password => String::new(),
+            photorig_transfer::AuthMethod::Password | photorig_transfer::AuthMethod::SshAgent => {
+                String::new()
+            }
         };
         Self {
             id: preset.keychain_account().to_owned(),

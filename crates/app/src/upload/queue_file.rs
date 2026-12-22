@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use photorig_transfer::{Credential, IfExists, Protocol, ResolvedDestination};
+use photorig_transfer::{Credential, IfExists, KeyPassphrase, Protocol, ResolvedDestination};
 use serde::{Deserialize, Serialize};
 
 use crate::config_files;
@@ -132,7 +132,10 @@ enum SavedCredential {
     KeyFile {
         #[serde(with = "crate::saved_path")]
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passphrase_account: Option<String>,
     },
+    SshAgent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,7 +151,15 @@ impl SavedDestination {
             Credential::Keychain { account } => SavedCredential::Keychain {
                 account: account.clone(),
             },
-            Credential::KeyFile { path } => SavedCredential::KeyFile { path: path.clone() },
+            Credential::KeyFile { path, passphrase } => SavedCredential::KeyFile {
+                path: path.clone(),
+                passphrase_account: match passphrase {
+                    KeyPassphrase::Keychain { account } => Some(account.clone()),
+                    KeyPassphrase::NotGiven => None,
+                    KeyPassphrase::Typed(_) => return None,
+                },
+            },
+            Credential::Agent { .. } => SavedCredential::SshAgent,
             Credential::Password(_) => return None,
         };
         Some(Self {
@@ -166,7 +177,16 @@ impl SavedDestination {
     pub(crate) fn resolve(self) -> ResolvedDestination {
         let credential = match self.credential {
             SavedCredential::Keychain { account } => Credential::Keychain { account },
-            SavedCredential::KeyFile { path } => Credential::KeyFile { path },
+            SavedCredential::KeyFile {
+                path,
+                passphrase_account,
+            } => Credential::KeyFile {
+                path,
+                passphrase: passphrase_account.map_or(KeyPassphrase::NotGiven, |account| {
+                    KeyPassphrase::Keychain { account }
+                }),
+            },
+            SavedCredential::SshAgent => Credential::Agent { socket: None },
         };
         ResolvedDestination {
             protocol: self.protocol,
