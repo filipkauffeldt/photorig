@@ -2216,6 +2216,45 @@ fn contents_changed_between_two_attempts_go_out_whole_and_alone() {
     }
 }
 
+#[test]
+fn a_file_written_to_in_place_while_it_is_sent_goes_out_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("a.jpg");
+    std::fs::write(&source, b"raw data").unwrap();
+    // Holds the confirmation back, so the file is certain to change before it is moved into place.
+    let behavior = ServerBehavior {
+        delay_before_confirmation: Duration::from_millis(300),
+        ..ServerBehavior::default()
+    };
+    let (address, _) = ScriptedFtpServer::spawn(temp.path(), behavior);
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    while !matches!(
+        next_event(&event_receiver),
+        UploadEvent::Progress { bytes_sent: 8, .. }
+    ) {}
+
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&source)
+        .and_then(|mut file| file.write_all(b", new pointer"))
+        .unwrap();
+
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+    assert_succeeded(&collected, job);
+    assert!(
+        collected
+            .iter()
+            .all(|event| !matches!(event, UploadEvent::Retrying { .. }))
+    );
+    assert_eq!(
+        std::fs::read(temp.path().join("incoming/a.jpg")).unwrap(),
+        b"raw data, new pointer"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn the_file_is_not_held_open_between_attempts() {

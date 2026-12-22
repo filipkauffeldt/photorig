@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::commit::{
     Unsettled, move_part_file_into_place, settle_earlier_attempt, settle_old_file_moved_aside,
@@ -87,6 +87,12 @@ enum UploadOutcome {
 enum Delivery {
     Sent { remote_file_name: String },
     Skipped,
+}
+
+enum Attempted {
+    Delivered(Delivery),
+    // Written to in place while it was being sent, so what the server got may mix old and new.
+    SourceChanged,
 }
 
 impl UploadQueue {
@@ -617,7 +623,8 @@ fn upload_with_retries(
             &mut drops,
         );
         let failure = match attempted {
-            Ok(delivery) => break Ok(delivery),
+            Ok(Attempted::Delivered(delivery)) => break Ok(delivery),
+            Ok(Attempted::SourceChanged) => continue,
             Err(failure) => failure,
         };
         if must_make_way(signals, &unsettled) {
@@ -766,7 +773,7 @@ fn attempt_upload(
     progress: &mut ProgressReporter,
     unsettled: &mut Unsettled,
     drops: &mut DropRecord,
-) -> Result<Delivery> {
+) -> Result<Attempted> {
     let destination = &input.job.destination;
     // A file that cannot be read fails at once, not when the server gets round to answering. An old
     // file renamed aside on the server still has to be settled first.
@@ -785,7 +792,7 @@ fn attempt_upload(
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
     settle_old_file_moved_aside(transport.as_mut(), unsettled)?;
-    let source = read_source(&input.job.local_path)?;
+    let mut source = read_source(&input.job.local_path)?;
     if drops.start_over_if_the_contents_changed(&source.fingerprint) {
         unsettled.forget_unanswered_rename();
     }
@@ -801,7 +808,7 @@ fn attempt_upload(
         source.total_bytes,
         unsettled,
     )? {
-        return Ok(Delivery::Sent { remote_file_name });
+        return Ok(Attempted::Delivered(Delivery::Sent { remote_file_name }));
     }
     let placement = choose_placement(
         transport.as_mut(),
@@ -811,27 +818,31 @@ fn attempt_upload(
         &source.fingerprint,
     )?;
     let Some(placement) = placement else {
-        return Ok(Delivery::Skipped);
+        return Ok(Attempted::Delivered(Delivery::Skipped));
     };
     send_into_part_file(
         input,
         transport.as_mut(),
-        source,
+        &mut source,
         &placement,
         progress,
         trace,
         drops,
     )?;
+    if source.has_changed_since_it_was_opened(&input.job.local_path)? {
+        return Ok(Attempted::SourceChanged);
+    }
+    drop(source);
     move_part_file_into_place(transport.as_mut(), &placement, unsettled)?;
-    Ok(Delivery::Sent {
+    Ok(Attempted::Delivered(Delivery::Sent {
         remote_file_name: placement.file_name,
-    })
+    }))
 }
 
 fn send_into_part_file(
     input: &AttemptInput,
     transport: &mut dyn Transport,
-    mut source: Source,
+    source: &mut Source,
     placement: &Placement,
     progress: &mut ProgressReporter,
     trace: &mut AttemptTrace,
@@ -862,24 +873,37 @@ fn send_into_part_file(
 struct Source {
     content: File,
     total_bytes: u64,
+    modified: Option<SystemTime>,
     fingerprint: SourceFingerprint,
 }
 
-fn open_source(local_path: &Path) -> Result<(File, u64)> {
+impl Source {
+    // A file replaced by a rename leaves the open one as it was, complete.
+    fn has_changed_since_it_was_opened(&self, local_path: &Path) -> Result<bool> {
+        let now = self
+            .content
+            .metadata()
+            .map_err(|failure| unreadable(local_path, failure))?;
+        Ok(now.len() != self.total_bytes || now.modified().ok() != self.modified)
+    }
+}
+
+fn open_source(local_path: &Path) -> Result<(File, Metadata)> {
     let content = File::open(local_path).map_err(|failure| unreadable(local_path, failure))?;
     let metadata = content
         .metadata()
         .map_err(|failure| unreadable(local_path, failure))?;
-    Ok((content, metadata.len()))
+    Ok((content, metadata))
 }
 
 fn read_source(local_path: &Path) -> Result<Source> {
-    let (content, total_bytes) = open_source(local_path)?;
+    let (content, metadata) = open_source(local_path)?;
     let fingerprint = SourceFingerprint::of_content(&content)
         .map_err(|failure| unreadable(local_path, failure))?;
     Ok(Source {
         content,
-        total_bytes,
+        total_bytes: metadata.len(),
+        modified: metadata.modified().ok(),
         fingerprint,
     })
 }
