@@ -52,7 +52,7 @@ pub(crate) fn metadata_after_template(
         metadata.tagged = tagged;
     }
     if let Some(contact_info) = applied.preserved_xmp {
-        metadata.creator_contact_info = Some(contact_info);
+        metadata.unshown_contact_info = Some(contact_info);
     }
     metadata
 }

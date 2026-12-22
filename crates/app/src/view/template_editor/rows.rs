@@ -9,6 +9,7 @@ use crate::state::{State, TemplateEditor};
 use crate::template_draft::DraftRow;
 use crate::theme::{colors, field_kit, kit, quiet_kit, size, space, type_};
 use crate::view::chips::{chip_row, removable_chip};
+use crate::view::source_type_choice::source_type_select;
 
 const NOTHING_TO_SHOW: &str = "—";
 
@@ -48,7 +49,7 @@ fn field_row(
         .grow(1.0)
         .min_w(0.0)
         .gap(space::XXS)
-        .child(value_box(state, field, row))
+        .child(value_box(state, editor, field, row, popups))
         .children(preview.map(|expanded| preview_line(field, expanded)));
     let mode = mode_select(editor, field, row, popups);
     editor_row(included, row_label(field), !row.included, value, Some(mode))
@@ -70,7 +71,13 @@ fn placeholder(field: Field) -> &'static str {
     }
 }
 
-fn value_box(state: &State, field: Field, row: &DraftRow) -> El {
+fn value_box(
+    state: &State,
+    editor: &TemplateEditor,
+    field: Field,
+    row: &DraftRow,
+    popups: &mut Vec<El>,
+) -> El {
     let boxed = col()
         .key(format!("value-{}", field_slug(field)))
         .w_full()
@@ -84,6 +91,17 @@ fn value_box(state: &State, field: Field, row: &DraftRow) -> El {
         true => boxed,
         false => boxed.opacity(size::DISABLED),
     };
+    if field == Field::DigitalSourceType {
+        return boxed.child(source_type_select(
+            &format!("value-choice-{}", field_slug(field)),
+            row_label(field),
+            &row.input.text,
+            editor.source_type_menu_open,
+            popups,
+            |state, open| state.set_template_source_type_menu(open),
+            State::choose_template_source_type,
+        ));
+    }
     match (field.takes_a_list(), is_multiline(field)) {
         (true, _) => boxed.child(list_input(state, field, row)),
         (false, true) => boxed.child(multi_line_input(state, field, row)),

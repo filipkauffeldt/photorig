@@ -29,10 +29,23 @@ pub enum FieldName {
     Urgency,
     Event,
     PersonsShown,
+    UsageTerms,
+    WebStatement,
+    DigitalSourceType,
+    CreatorAddress,
+    CreatorCity,
+    CreatorRegion,
+    CreatorPostalCode,
+    CreatorCountry,
+    CreatorEmail,
+    CreatorPhone,
+    CreatorWebsite,
+    AltText,
+    ExtendedDescription,
 }
 
 impl FieldName {
-    pub const ALL: [FieldName; 23] = [
+    pub const ALL: [FieldName; 36] = [
         FieldName::Headline,
         FieldName::Description,
         FieldName::DescriptionWriter,
@@ -56,6 +69,19 @@ impl FieldName {
         FieldName::Urgency,
         FieldName::Event,
         FieldName::PersonsShown,
+        FieldName::UsageTerms,
+        FieldName::WebStatement,
+        FieldName::DigitalSourceType,
+        FieldName::CreatorAddress,
+        FieldName::CreatorCity,
+        FieldName::CreatorRegion,
+        FieldName::CreatorPostalCode,
+        FieldName::CreatorCountry,
+        FieldName::CreatorEmail,
+        FieldName::CreatorPhone,
+        FieldName::CreatorWebsite,
+        FieldName::AltText,
+        FieldName::ExtendedDescription,
     ];
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -83,6 +109,19 @@ impl FieldName {
             "urgency" => Some(FieldName::Urgency),
             "event" => Some(FieldName::Event),
             "persons_shown" => Some(FieldName::PersonsShown),
+            "usage_terms" => Some(FieldName::UsageTerms),
+            "web_statement" => Some(FieldName::WebStatement),
+            "digital_source_type" => Some(FieldName::DigitalSourceType),
+            "creator_address" => Some(FieldName::CreatorAddress),
+            "creator_city" => Some(FieldName::CreatorCity),
+            "creator_region" => Some(FieldName::CreatorRegion),
+            "creator_postal_code" => Some(FieldName::CreatorPostalCode),
+            "creator_country" => Some(FieldName::CreatorCountry),
+            "creator_email" => Some(FieldName::CreatorEmail),
+            "creator_phone" => Some(FieldName::CreatorPhone),
+            "creator_website" => Some(FieldName::CreatorWebsite),
+            "alt_text" => Some(FieldName::AltText),
+            "extended_description" => Some(FieldName::ExtendedDescription),
             _ => None,
         }
     }
@@ -112,13 +151,30 @@ impl FieldName {
             FieldName::Urgency => "urgency",
             FieldName::Event => "event",
             FieldName::PersonsShown => "persons_shown",
+            FieldName::UsageTerms => "usage_terms",
+            FieldName::WebStatement => "web_statement",
+            FieldName::DigitalSourceType => "digital_source_type",
+            FieldName::CreatorAddress => "creator_address",
+            FieldName::CreatorCity => "creator_city",
+            FieldName::CreatorRegion => "creator_region",
+            FieldName::CreatorPostalCode => "creator_postal_code",
+            FieldName::CreatorCountry => "creator_country",
+            FieldName::CreatorEmail => "creator_email",
+            FieldName::CreatorPhone => "creator_phone",
+            FieldName::CreatorWebsite => "creator_website",
+            FieldName::AltText => "alt_text",
+            FieldName::ExtendedDescription => "extended_description",
         }
     }
 
     pub fn supports_append(self) -> bool {
         !matches!(
             self,
-            FieldName::Urgency | FieldName::DateCreated | FieldName::CountryCode
+            FieldName::Urgency
+                | FieldName::DateCreated
+                | FieldName::CountryCode
+                | FieldName::WebStatement
+                | FieldName::DigitalSourceType
         )
     }
 
@@ -195,6 +251,19 @@ pub fn value(fields: &MetadataFields, name: FieldName) -> Option<FieldValue> {
         FieldName::Urgency => fields.urgency.map(FieldValue::Number),
         FieldName::Event => fields.event.clone().map(FieldValue::Text),
         FieldName::PersonsShown => list_or_none(&fields.persons_shown),
+        FieldName::UsageTerms => fields.usage_terms.clone().map(FieldValue::Text),
+        FieldName::WebStatement => fields.web_statement.clone().map(FieldValue::Text),
+        FieldName::DigitalSourceType => fields.digital_source_type.clone().map(FieldValue::Text),
+        FieldName::CreatorAddress => fields.creator_address.clone().map(FieldValue::Text),
+        FieldName::CreatorCity => fields.creator_city.clone().map(FieldValue::Text),
+        FieldName::CreatorRegion => fields.creator_region.clone().map(FieldValue::Text),
+        FieldName::CreatorPostalCode => fields.creator_postal_code.clone().map(FieldValue::Text),
+        FieldName::CreatorCountry => fields.creator_country.clone().map(FieldValue::Text),
+        FieldName::CreatorEmail => fields.creator_email.clone().map(FieldValue::Text),
+        FieldName::CreatorPhone => fields.creator_phone.clone().map(FieldValue::Text),
+        FieldName::CreatorWebsite => fields.creator_website.clone().map(FieldValue::Text),
+        FieldName::AltText => fields.alt_text.clone().map(FieldValue::Text),
+        FieldName::ExtendedDescription => fields.extended_description.clone().map(FieldValue::Text),
     }
 }
 
@@ -223,6 +292,19 @@ pub fn set(fields: &mut MetadataFields, name: FieldName, new_value: Option<Field
         FieldName::Urgency => fields.urgency = number(new_value),
         FieldName::Event => fields.event = text(new_value),
         FieldName::PersonsShown => fields.persons_shown = list(new_value),
+        FieldName::UsageTerms => fields.usage_terms = text(new_value),
+        FieldName::WebStatement => fields.web_statement = text(new_value),
+        FieldName::DigitalSourceType => fields.digital_source_type = text(new_value),
+        FieldName::CreatorAddress => fields.creator_address = text(new_value),
+        FieldName::CreatorCity => fields.creator_city = text(new_value),
+        FieldName::CreatorRegion => fields.creator_region = text(new_value),
+        FieldName::CreatorPostalCode => fields.creator_postal_code = text(new_value),
+        FieldName::CreatorCountry => fields.creator_country = text(new_value),
+        FieldName::CreatorEmail => fields.creator_email = text(new_value),
+        FieldName::CreatorPhone => fields.creator_phone = text(new_value),
+        FieldName::CreatorWebsite => fields.creator_website = text(new_value),
+        FieldName::AltText => fields.alt_text = text(new_value),
+        FieldName::ExtendedDescription => fields.extended_description = text(new_value),
     }
 }
 

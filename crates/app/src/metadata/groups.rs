@@ -15,13 +15,21 @@ pub(crate) enum FoldedGroup {
     Credits,
     Location,
     EventAndJob,
+    Categories,
+    Rights,
+    Contact,
+    Accessibility,
 }
 
 impl FoldedGroup {
-    pub(crate) const ALL: [FoldedGroup; 3] = [
+    pub(crate) const ALL: [FoldedGroup; 7] = [
         FoldedGroup::Credits,
         FoldedGroup::Location,
         FoldedGroup::EventAndJob,
+        FoldedGroup::Categories,
+        FoldedGroup::Rights,
+        FoldedGroup::Contact,
+        FoldedGroup::Accessibility,
     ];
 
     pub(crate) fn title(self) -> &'static str {
@@ -29,6 +37,10 @@ impl FoldedGroup {
             FoldedGroup::Credits => "Credits",
             FoldedGroup::Location => "Location",
             FoldedGroup::EventAndJob => "Event / job",
+            FoldedGroup::Categories => "Categories",
+            FoldedGroup::Rights => "Rights",
+            FoldedGroup::Contact => "Contact",
+            FoldedGroup::Accessibility => "Accessibility",
         }
     }
 
@@ -51,10 +63,32 @@ impl FoldedGroup {
             ],
             FoldedGroup::EventAndJob => &[
                 Field::Event,
+                Field::PersonsShown,
                 Field::JobId,
                 Field::Instructions,
                 Field::DateCreated,
             ],
+            FoldedGroup::Categories => &[
+                Field::Category,
+                Field::SupplementalCategories,
+                Field::Urgency,
+            ],
+            FoldedGroup::Rights => &[
+                Field::UsageTerms,
+                Field::WebStatement,
+                Field::DigitalSourceType,
+            ],
+            FoldedGroup::Contact => &[
+                Field::CreatorAddress,
+                Field::CreatorCity,
+                Field::CreatorRegion,
+                Field::CreatorPostalCode,
+                Field::CreatorCountry,
+                Field::CreatorEmail,
+                Field::CreatorPhone,
+                Field::CreatorWebsite,
+            ],
+            FoldedGroup::Accessibility => &[Field::AltText, Field::ExtendedDescription],
         }
     }
 }

@@ -19,6 +19,9 @@ use crate::theme::size;
 const VIEWS_KEPT_BEYOND_THE_LISTED_FOLDERS: usize = 8;
 pub(crate) const FEWEST_FOLDERS_FOR_ALL: usize = 2;
 const MOST_RECENT_TEMPLATES: usize = 8;
+// PhotoRig 0.x rejects a whole settings file whose `copy_fields` names a field it does not know,
+// so that key holds only the fields it knows: the first of `FieldName::ALL`.
+const FIELDS_UNDER_THE_FIRST_COPY_KEY: usize = 23;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -31,6 +34,7 @@ pub(crate) struct Settings {
     )]
     pub(crate) metadata_template: Option<PathBuf>,
     pub(crate) caption_start: CaptionStartRules,
+    #[serde(flatten)]
     pub(crate) copy_fields: CopyFields,
     #[serde(with = "crate::saved_path::list")]
     pub(crate) recent_templates: Vec<PathBuf>,
@@ -94,8 +98,50 @@ pub(crate) struct UploadPreferences {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(from = "SavedCopyFields", into = "SavedCopyFields")]
 pub(crate) struct CopyFields(Vec<FieldName>);
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct SavedCopyFields {
+    copy_fields: Vec<FieldName>,
+    copy_added_fields: Option<Vec<FieldName>>,
+}
+
+impl Default for SavedCopyFields {
+    fn default() -> Self {
+        Self {
+            copy_fields: FieldName::ALL[..FIELDS_UNDER_THE_FIRST_COPY_KEY].to_vec(),
+            copy_added_fields: None,
+        }
+    }
+}
+
+impl From<SavedCopyFields> for CopyFields {
+    fn from(saved: SavedCopyFields) -> Self {
+        let (first, added) = FieldName::ALL.split_at(FIELDS_UNDER_THE_FIRST_COPY_KEY);
+        // Without the second key, whoever had every field checked gets the new ones too.
+        let checked_added = saved.copy_added_fields.unwrap_or_else(|| {
+            let had_every_field = first.iter().all(|field| saved.copy_fields.contains(field));
+            match had_every_field {
+                true => added.to_vec(),
+                false => Vec::new(),
+            }
+        });
+        Self([saved.copy_fields, checked_added].concat())
+    }
+}
+
+impl From<CopyFields> for SavedCopyFields {
+    fn from(fields: CopyFields) -> Self {
+        let first = &FieldName::ALL[..FIELDS_UNDER_THE_FIRST_COPY_KEY];
+        let (copy_fields, added) = (fields.0.into_iter()).partition(|field| first.contains(field));
+        Self {
+            copy_fields,
+            copy_added_fields: Some(added),
+        }
+    }
+}
 
 impl Default for CopyFields {
     fn default() -> Self {
@@ -1732,6 +1778,18 @@ mod tests {
         assert!(fields.contains(FieldName::Headline) && !fields.contains(FieldName::City));
         assert_eq!(read_back.copy_fields, CopyFields::none());
         assert_eq!(read_back.copy_fields.selection(), FieldSelection::default());
+        let everything = Settings::default().to_toml().unwrap();
+        let first_key = everything.split("copy_added_fields").next().unwrap();
+        assert!(first_key.contains("persons_shown") && !first_key.contains("alt_text"));
+        let before_the_second_key: Settings =
+            toml::from_str(&first_key.replace("persons_shown", "headline")).unwrap();
+        assert!(
+            !before_the_second_key
+                .copy_fields
+                .contains(FieldName::AltText)
+        );
+        let had_everything: Settings = toml::from_str(first_key).unwrap();
+        assert_eq!(had_everything.copy_fields, CopyFields::all());
     }
 
     #[test]

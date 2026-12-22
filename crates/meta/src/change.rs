@@ -38,7 +38,7 @@ impl MetadataPart {
             MetadataPart::Tagged => one.tagged != other.tagged,
             MetadataPart::Orientation => one.orientation != other.orientation,
             MetadataPart::CreatorContactInfo => {
-                one.creator_contact_info != other.creator_contact_info
+                one.unshown_contact_info != other.unshown_contact_info
             }
         }
     }
@@ -59,8 +59,8 @@ impl MetadataPart {
             MetadataPart::Tagged => to.tagged = from.tagged,
             MetadataPart::Orientation => to.orientation = from.orientation,
             MetadataPart::CreatorContactInfo => {
-                to.creator_contact_info
-                    .clone_from(&from.creator_contact_info);
+                to.unshown_contact_info
+                    .clone_from(&from.unshown_contact_info);
             }
         }
     }

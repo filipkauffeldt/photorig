@@ -1,14 +1,14 @@
 use std::path::Path;
 
+use crate::contact::{replace_unshown_members, unshown_contact_members};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName, FieldValue};
 use crate::template::{FieldMode, MetadataTemplate, TemplateEntry, TemplateLabel, TemplateValue};
 use crate::xml::{XmlElement, serialize_document};
 use crate::xmp::{
-    CONTACT_INFO_PROPERTY, LABEL_PROPERTY, PHOTOMECHANIC_NAMESPACE, PhotoMetadata, PropertySpec,
-    RATING_PROPERTY, TAGGED_PROPERTY, color_label_name, has_property, merge_preserved_fragment,
-    new_document, parse_xmp, preserved_creator_contact_info, property_of, property_texts,
-    read_metadata, replace_property, serialize_packet, simple,
+    LABEL_PROPERTY, PHOTOMECHANIC_NAMESPACE, PhotoMetadata, PropertySpec, RATING_PROPERTY,
+    TAGGED_PROPERTY, color_label_name, has_property, new_document, parse_xmp, property_of,
+    property_texts, read_metadata, replace_property, serialize_packet, simple,
 };
 
 const PHOTORIG_NAMESPACE: &str = "http://photorig.app/ns/1.0/";
@@ -45,7 +45,7 @@ pub fn photomechanic_template_from_packet(
     let cleared = cleared_keys(&document);
     let mut template = MetadataTemplate {
         entries: read_entries(&document, &metadata, &cleared, default_mode),
-        preserved_xmp: preserved_creator_contact_info(&document),
+        preserved_xmp: unshown_contact_members(&document),
         ..MetadataTemplate::default()
     };
     read_marks(&document, &metadata, &cleared, &mut template);
@@ -63,7 +63,7 @@ pub fn photomechanic_template_packet(
     write_entries(&mut document, template);
     write_marks(&mut document, template);
     write_photorig_properties(&mut document, template);
-    write_contact_info(&mut document, template)?;
+    write_contact_info(&mut document, template);
     let is_wrapped = original_packet.is_some_and(|packet| packet.contains("<?xpacket"));
     Ok(match is_wrapped {
         true => serialize_packet(&document),
@@ -281,14 +281,9 @@ fn joined(words: &[String]) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-fn write_contact_info(document: &mut XmlElement, template: &MetadataTemplate) -> Result<()> {
-    if preserved_creator_contact_info(document) == template.preserved_xmp {
-        return Ok(());
-    }
-    replace_property(document, CONTACT_INFO_PROPERTY, None);
-    match &template.preserved_xmp {
-        Some(fragment) => merge_preserved_fragment(document, fragment),
-        None => Ok(()),
+fn write_contact_info(document: &mut XmlElement, template: &MetadataTemplate) {
+    if unshown_contact_members(document) != template.preserved_xmp {
+        replace_unshown_members(document, template.preserved_xmp.as_deref());
     }
 }
 

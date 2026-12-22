@@ -4,12 +4,14 @@ use photorig_core::{ColorLabel, MetadataFields};
 use serde::{Deserialize, Serialize};
 
 use crate::codes::CodeReplacementSet;
+use crate::contact::{shown_members_of, without_shown_members};
 use crate::error::{MetaError, Result};
 use crate::expand::expand_codes_then_variables;
 use crate::fields::{self, FieldName, FieldValue};
 use crate::paths::is_xmp_path;
 use crate::photomechanic::import_photomechanic_template;
 use crate::variables::ExpansionContext;
+use crate::xmp::property_of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -96,6 +98,7 @@ pub struct MetadataTemplate {
     pub label: Option<TemplateLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tagged: Option<bool>,
+    /// The members of `CreatorContactInfo` that are no [`FieldName`], as that structure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preserved_xmp: Option<String>,
 }
@@ -137,11 +140,39 @@ impl MetadataTemplate {
     }
 
     pub fn from_toml(text: &str) -> Result<Self> {
-        toml::from_str(text).map_err(|failure| MetaError::TemplateInvalid {
-            path: String::new(),
-            message: failure.to_string(),
-        })
+        let mut template: Self =
+            toml::from_str(text).map_err(|failure| MetaError::TemplateInvalid {
+                path: String::new(),
+                message: failure.to_string(),
+            })?;
+        template.lift_contact_fields_out_of_preserved_xmp();
+        Ok(template)
     }
+
+    // Templates used to keep the whole contact structure in `preserved_xmp`.
+    fn lift_contact_fields_out_of_preserved_xmp(&mut self) {
+        let Some(structure) = self.preserved_xmp.take() else {
+            return;
+        };
+        for (member, text) in shown_members_of(&structure) {
+            let field = contact_field(member);
+            if self.entries.iter().all(|entry| entry.field != field) {
+                self.entries.push(TemplateEntry {
+                    field,
+                    mode: FieldMode::Replace,
+                    value: TemplateValue::Text(text),
+                });
+            }
+        }
+        self.preserved_xmp = without_shown_members(&structure);
+    }
+}
+
+fn contact_field(member: &str) -> FieldName {
+    FieldName::ALL
+        .into_iter()
+        .find(|&field| property_of(field).local_name() == member)
+        .expect("every shown contact member is a field")
 }
 
 pub fn load_template_file(path: &Path) -> Result<MetadataTemplate> {

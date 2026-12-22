@@ -4,8 +4,7 @@ use anyhow::{Context, Result};
 use photorig_core::{ColorLabel, MetadataFields, Rating};
 use photorig_meta::{
     CodeReplacementSet, ExpansionContext, FieldMode, FieldName, FieldValue, MetadataTemplate,
-    PhotoMetadata, expand_codes_then_variables, fields, read_photo_metadata,
-    write_photo_metadata_with_preserved_xmp,
+    PhotoMetadata, expand_codes_then_variables, fields, read_photo_metadata, write_photo_metadata,
 };
 
 #[derive(clap::Args)]
@@ -117,7 +116,7 @@ fn write(file: &Path, sets: &[String], clears: &[String]) -> Result<()> {
         );
         changes.push(field);
     }
-    write_photo_metadata_with_preserved_xmp(file, &metadata, None)
+    write_photo_metadata(file, &metadata)
         .with_context(|| format!("writing metadata of {}", file.display()))?;
     for field in changes {
         println!(
@@ -162,12 +161,11 @@ fn apply_template(
         if let Some(tagged) = application.tagged {
             updated.tagged = tagged;
         }
-        write_photo_metadata_with_preserved_xmp(
-            file,
-            &updated,
-            application.preserved_xmp.as_deref(),
-        )
-        .with_context(|| format!("writing metadata of {}", file.display()))?;
+        if application.preserved_xmp.is_some() {
+            updated.unshown_contact_info = application.preserved_xmp;
+        }
+        write_photo_metadata(file, &updated)
+            .with_context(|| format!("writing metadata of {}", file.display()))?;
         print!("{}", file.display());
         if application.unresolved.is_empty() {
             println!();
@@ -220,9 +218,9 @@ fn field_of(key: &str) -> Result<FieldName> {
 
 fn parse_value(field: FieldName, value: &str) -> Result<FieldValue> {
     if field == FieldName::Urgency {
-        let urgency = value
-            .parse()
-            .with_context(|| format!("{value:?} is not a number for urgency"))?;
+        let urgency = (value.parse().ok())
+            .filter(|urgency| (1..=8).contains(urgency))
+            .with_context(|| format!("{value:?} is not an urgency from 1 to 8"))?;
         return Ok(FieldValue::Number(urgency));
     }
     if field.takes_a_list() {

@@ -14,6 +14,8 @@ use crate::template_draft::EditorTab;
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 
+const TABS_IN_A_ROW: usize = 5;
+
 pub(super) fn editor_dialog(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>) -> El {
     let (width, height) = size::TEMPLATE_EDITOR;
     row()
@@ -82,19 +84,29 @@ fn header(editor: &TemplateEditor) -> El {
 }
 
 fn tabs(editor: &TemplateEditor) -> El {
-    let titles = EditorTab::ALL.map(EditorTab::title);
-    let shown = EditorTab::ALL.iter().position(|&tab| tab == editor.tab);
+    let rows = (const { &EditorTab::ALL }.chunks(TABS_IN_A_ROW).enumerate())
+        .map(|(position, tabs)| tab_row(editor, position, tabs));
+    col()
+        .key("editor-tabs")
+        .w_full()
+        .gap(space::XS)
+        .children(rows)
+}
+
+fn tab_row(editor: &TemplateEditor, position: usize, tabs: &'static [EditorTab]) -> El {
+    let titles: Vec<&str> = tabs.iter().map(|tab| tab.title()).collect();
+    let shown = tabs.iter().position(|&tab| tab == editor.tab);
     let sections = SegmentedControl::new(&titles, shown)
         .label("Section")
         .fit()
-        .on_pick(|state: &mut State, picked, transaction: &mut Tx| {
+        .on_pick(move |state: &mut State, picked, transaction: &mut Tx| {
             transaction.instant();
-            if let Some(&tab) = EditorTab::ALL.get(picked) {
+            if let Some(&tab) = tabs.get(picked) {
                 state.show_editor_tab(tab);
             }
         })
         .build(theme::segmented_kit())
-        .key("editor-tabs");
+        .key(format!("editor-tabs-{position}"));
     row().w_full().child(sections)
 }
 

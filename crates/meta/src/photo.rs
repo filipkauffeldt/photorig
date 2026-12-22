@@ -13,8 +13,7 @@ use crate::jpeg::{JpegMetadataEmbed, JpegSegments, embed_metadata, read_jpeg_met
 use crate::paths::{MetadataTarget, is_jpeg_path, metadata_target, sidecar_path_for};
 use crate::xml::XmlElement;
 use crate::xmp::{
-    PhotoMetadata, merge_metadata, merge_preserved_fragment, new_document, parse_xmp,
-    read_metadata, serialize_packet,
+    PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,
 };
 
 const JPEG_READ_BUFFER_BYTES: usize = 64 * 1024;
@@ -28,22 +27,10 @@ pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
 }
 
 pub fn write_photo_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
-    write_photo_metadata_with_preserved_xmp(path, metadata, None)
-}
-
-pub fn write_photo_metadata_with_preserved_xmp(
-    path: &Path,
-    metadata: &PhotoMetadata,
-    preserved_xmp: Option<&str>,
-) -> Result<()> {
     match metadata_target(path) {
-        MetadataTarget::Embedded if is_jpeg_path(path) => {
-            write_jpeg_metadata(path, metadata, preserved_xmp)
-        }
-        MetadataTarget::Embedded => write_xmp_file_metadata(path, metadata, preserved_xmp),
-        MetadataTarget::Sidecar(sidecar) => {
-            write_xmp_file_metadata(&sidecar, metadata, preserved_xmp)
-        }
+        MetadataTarget::Embedded if is_jpeg_path(path) => write_jpeg_metadata(path, metadata),
+        MetadataTarget::Embedded => write_xmp_file_metadata(path, metadata),
+        MetadataTarget::Sidecar(sidecar) => write_xmp_file_metadata(&sidecar, metadata),
     }
 }
 
@@ -76,14 +63,9 @@ fn read_xmp_file_metadata(path: &Path) -> Result<PhotoMetadata> {
     Ok(read_metadata(&document))
 }
 
-fn write_xmp_file_metadata(
-    path: &Path,
-    metadata: &PhotoMetadata,
-    preserved_xmp: Option<&str>,
-) -> Result<()> {
+fn write_xmp_file_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
     let mut merged = read_xmp_file_document(path)?;
     merge_metadata(&mut merged, metadata);
-    merge_preserved_xmp_into(&mut merged, preserved_xmp)?;
     replace_file_with_bytes(path, serialize_packet(&merged).as_bytes())
 }
 
@@ -104,13 +86,6 @@ fn merge_change(document: &mut XmlElement, change: &MetadataChange) {
     let mut changed = read_metadata(document);
     change.apply_to(&mut changed);
     merge_metadata(document, &changed);
-}
-
-fn merge_preserved_xmp_into(document: &mut XmlElement, preserved_xmp: Option<&str>) -> Result<()> {
-    match preserved_xmp {
-        Some(preserved_xmp) => merge_preserved_fragment(document, preserved_xmp),
-        None => Ok(()),
-    }
 }
 
 fn read_jpeg_metadata(path: &Path) -> Result<PhotoMetadata> {
@@ -150,17 +125,12 @@ fn fill_fields_missing_in_xmp(xmp_fields: &mut MetadataFields, iim_fields: &Meta
     }
 }
 
-fn write_jpeg_metadata(
-    path: &Path,
-    metadata: &PhotoMetadata,
-    preserved_xmp: Option<&str>,
-) -> Result<()> {
+fn write_jpeg_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
     let existing_segments = read_existing_jpeg_segments(path)?;
     let mut document = existing_packet_document(&existing_segments);
     let existing_date = read_metadata(&document).fields.date_created;
     reject_a_new_unparseable_date(&metadata.fields, existing_date.as_deref())?;
     merge_metadata(&mut document, metadata);
-    merge_preserved_xmp_into(&mut document, preserved_xmp)?;
     let existing_iim = concatenated_iim_blocks(&existing_segments)?;
     let embed = JpegMetadataEmbed {
         xmp_packet: serialize_packet(&document).into_bytes(),
@@ -306,12 +276,13 @@ mod tests {
                 urgency: Some(3),
                 event: Some("La Liga".to_owned()),
                 persons_shown: vec!["Lewandowski".to_owned()],
+                ..MetadataFields::default()
             },
             rating: Rating::new(4).unwrap(),
             label: Some(ColorLabel::Green),
             tagged: true,
             orientation: Some(Orientation::Rotate270),
-            creator_contact_info: None,
+            unshown_contact_info: None,
             crop: None,
             raw_rating: None,
             raw_label: None,

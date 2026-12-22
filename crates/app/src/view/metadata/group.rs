@@ -7,7 +7,7 @@ use crate::metadata::{Field, FoldedGroup, Shared};
 use crate::state::State;
 use crate::theme::{colors, size, space, type_};
 
-pub(super) fn folded_group(panel: &Panel, group: FoldedGroup) -> El {
+pub(super) fn folded_group(panel: &Panel, group: FoldedGroup, popups: &mut Vec<El>) -> El {
     let open = panel.sidebar_layout.open_groups.contains(&group);
     let body = col()
         .w_full()
@@ -18,7 +18,7 @@ pub(super) fn folded_group(panel: &Panel, group: FoldedGroup) -> El {
             group
                 .fields()
                 .iter()
-                .map(|&field| labelled_field(panel, field)),
+                .map(|&field| labelled_field(panel, field, popups)),
         ),
         false => body,
     }

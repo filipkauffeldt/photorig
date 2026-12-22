@@ -6,6 +6,7 @@ use chrono::{Datelike, NaiveDateTime, Timelike};
 use photorig_core::{MetadataFields, ShootingData};
 
 use crate::codes::ReplacedRange;
+use crate::digital_source::digital_source_type_name;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExpansionContext {
@@ -281,6 +282,42 @@ fn resolve_variable(name: &str, context: &ExpansionContext) -> Option<String> {
         })),
         "captionwriter" | "cwrt" => Some(iptc_scalar_of(context, |fields| {
             fields.description_writer.clone()
+        })),
+        "usageterms" => Some(iptc_scalar_of(context, |fields| fields.usage_terms.clone())),
+        "webstatement" => Some(iptc_scalar_of(context, |fields| {
+            fields.web_statement.clone()
+        })),
+        "digitalsourcetype" => Some(iptc_scalar_of(context, |fields| {
+            (fields.digital_source_type.as_deref())
+                .map(|uri| digital_source_type_name(uri).to_owned())
+        })),
+        "creatoraddress" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_address.clone()
+        })),
+        "creatorcity" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_city.clone()
+        })),
+        "creatorregion" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_region.clone()
+        })),
+        "creatorpostalcode" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_postal_code.clone()
+        })),
+        "creatorcountry" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_country.clone()
+        })),
+        "creatoremail" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_email.clone()
+        })),
+        "creatorphone" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_phone.clone()
+        })),
+        "creatorwebsite" => Some(iptc_scalar_of(context, |fields| {
+            fields.creator_website.clone()
+        })),
+        "alttext" => Some(iptc_scalar_of(context, |fields| fields.alt_text.clone())),
+        "extendeddescription" => Some(iptc_scalar_of(context, |fields| {
+            fields.extended_description.clone()
         })),
         _ => None,
     }
@@ -626,6 +663,7 @@ mod tests {
                 urgency: None,
                 event: Some("Event".to_owned()),
                 persons_shown: Vec::new(),
+                ..MetadataFields::default()
             }),
             sequence: Some(7),
             ..ExpansionContext::default()

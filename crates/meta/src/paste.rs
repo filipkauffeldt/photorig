@@ -51,6 +51,7 @@ mod tests {
             keywords: vec!["football".to_owned()],
             city: Some("Barcelona".to_owned()),
             urgency: Some(3),
+            creator_email: Some("desk@example.com".to_owned()),
             ..MetadataFields::default()
         }
     }

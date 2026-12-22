@@ -647,6 +647,7 @@ mod tests {
             urgency: Some(3),
             event: Some("La Liga".to_owned()),
             persons_shown: vec!["Lewandowski".to_owned()],
+            ..MetadataFields::default()
         }
     }
 

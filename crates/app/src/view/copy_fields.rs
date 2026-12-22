@@ -1,7 +1,7 @@
 use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Placement, popover};
 
-use crate::metadata::{Field, field_label, field_slug};
+use crate::metadata::{Field, field_slug, full_field_label};
 use crate::settings::CopyFields;
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
@@ -63,7 +63,7 @@ fn everything_or_nothing() -> El {
 
 fn field_row(state: &State, field: Field) -> El {
     let checked = state.settings.copy_fields.contains(field);
-    let label = field_label(field);
+    let label = full_field_label(field);
     let checkbox = Checkbox::new(checked)
         .label(label.to_owned())
         .hide_label()

@@ -2,14 +2,18 @@ use rune::{El, KeyEvent, Tx, col, edit_access, row, text};
 use rune_kit::{TextArea, TextInput};
 
 use super::{Panel, keywords};
-use crate::metadata::{Field, Shared, field_label, field_slug, is_multiline};
+use crate::metadata::{Field, Shared, field_label, field_slug, full_field_label, is_multiline};
 use crate::state::{Inspector, State};
 use crate::theme::{colors, field_kit, size, space, type_};
+use crate::view::source_type_choice::source_type_select;
 
-pub(super) fn labelled_field(panel: &Panel, field: Field) -> El {
+pub(super) fn labelled_field(panel: &Panel, field: Field, popups: &mut Vec<El>) -> El {
     let control = match (field, panel.edits_one_photo()) {
         (Field::Keywords, true) => keywords::keyword_editor(panel),
         (Field::Keywords, false) => keywords::shared_keyword_chips(panel),
+        (Field::DigitalSourceType, true) => {
+            input_box(panel.inspector, field).child(source_type_choice(panel.inspector, popups))
+        }
         (_, true) => editable_box(panel.inspector, field),
         (_, false) => read_only_box(panel, field),
     };
@@ -20,6 +24,19 @@ pub(super) fn labelled_field(panel: &Panel, field: Field) -> El {
         .child(control)
         .children(replaced_code_hint(panel, field))
         .children(unresolved_tokens(panel, field))
+}
+
+fn source_type_choice(inspector: &Inspector, popups: &mut Vec<El>) -> El {
+    let field = Field::DigitalSourceType;
+    source_type_select(
+        "source-type",
+        field_label(field),
+        &inspector.editor(field).text.text,
+        inspector.source_type_menu_open,
+        popups,
+        |state, open| state.inspector.source_type_menu_open = open,
+        State::choose_source_type,
+    )
 }
 
 fn replaced_code_hint(panel: &Panel, field: Field) -> Option<El> {
@@ -84,7 +101,7 @@ fn multi_line_input(inspector: &Inspector, field: Field) -> El {
         .plain()
         .width(None)
         .auto_grow(fewest_lines, most_lines)
-        .label(field_label(field))
+        .label(full_field_label(field))
         .reveal_caret_on_focus(true)
         .on_edit(edit_access(move |state: &mut State| {
             &mut state.inspector.editor_mut(field).text
@@ -116,7 +133,7 @@ pub(super) fn single_line_input(inspector: &Inspector, field: Field) -> El {
         .height(size::FIELD)
         .text_style(type_::SECONDARY)
         .placeholder(placeholder)
-        .label(field_label(field))
+        .label(full_field_label(field))
         .reveal_caret_on_focus(true)
         .on_edit(edit_access(move |state: &mut State| {
             &mut state.inspector.editor_mut(field).text
