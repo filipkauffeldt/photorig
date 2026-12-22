@@ -18,6 +18,10 @@ pub(super) fn general_settings(state: &State) -> El {
             "Show focus point",
             show_focus_point_switch(state),
         ))
+        .child(setting_row(
+            "Show focus peaking",
+            show_focus_peaking_switch(state),
+        ))
         .child(sort_setting(state))
         .child(setting_row("Reverse order", reverse_order_switch(state)))
         .child(setting_row("Version", version_text()))
@@ -63,6 +67,17 @@ fn show_focus_point_switch(state: &State) -> El {
         state.toggle_show_focus_point();
     };
     switch_stop("show-focus-point-switch", switch, toggle)
+}
+
+fn show_focus_peaking_switch(state: &State) -> El {
+    let switch = Switch::new(state.settings.general.show_focus_peaking)
+        .label("Show focus peaking")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_show_focus_peaking();
+    };
+    switch_stop("show-focus-peaking-switch", switch, toggle)
 }
 
 fn auto_advance_switch(state: &State) -> El {

@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use photorig_preview::RgbaImage;
 use rune::Pixels;
 
+use super::peaking::{MarksJob, MarksPriority, MarksWanted, PeakingMarks};
 use super::{LoaderEvent, Shared, lock};
 use crate::decode;
 use crate::detail_region::{PixelBounds, Region, cropped, cropped_to_shape, pixel_bounds};
@@ -21,6 +22,8 @@ pub(crate) struct LoupeTextures {
     pub(crate) screen: Pixels,
     pub(crate) full: Pixels,
     screen_awaits_the_render: Arc<AtomicBool>,
+    pub(crate) screen_marks: PeakingMarks,
+    pub(crate) detail_marks: PeakingMarks,
 }
 
 impl LoupeTextures {
@@ -31,6 +34,11 @@ impl LoupeTextures {
     fn show_screen(&self, colors: &DisplayColors, picture: RgbaImage) {
         colors.show(&self.screen, picture);
         self.screen_awaits_the_render.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn release_marks(&self) {
+        self.screen_marks.release();
+        self.detail_marks.release();
     }
 
     fn show_screen_until_the_render(&self, colors: &DisplayColors, preview: RgbaImage) {
@@ -60,6 +68,7 @@ pub(crate) struct LoupeRequest {
     pub(crate) textures: LoupeTextures,
     pub(crate) resolution: LoupeResolution,
     pub(crate) is_new: bool,
+    pub(crate) marks: Option<MarksPriority>,
 }
 
 #[derive(Clone)]
@@ -74,6 +83,8 @@ struct Pending {
     in_priority_order: Vec<LoupeRequest>,
     latest_wanted: HashMap<usize, LoupeResolution>,
     decoded_full: HashMap<usize, DecodedFull>,
+    marks: MarksWanted,
+    being_decoded: Vec<usize>,
     closed: bool,
 }
 
@@ -83,12 +94,19 @@ impl Pending {
             .iter()
             .map(|request| (request.index, request.resolution))
             .collect();
+        self.marks.replace(requests);
         let (kept, evicted): (HashMap<_, _>, HashMap<_, _>) =
             std::mem::take(&mut self.decoded_full)
                 .into_iter()
                 .partition(|(index, _)| self.wants_detail_of(*index));
         self.decoded_full = kept;
         evicted.into_values().collect()
+    }
+
+    fn next_marks_job(&self) -> Option<MarksJob> {
+        let waiting = self.in_priority_order.iter().map(|request| request.index);
+        self.marks
+            .next_job(self.being_decoded.iter().copied().chain(waiting))
     }
 
     fn wants_detail_of(&self, index: usize) -> bool {
@@ -165,13 +183,54 @@ impl Queue {
                 return None;
             }
             if !pending.in_priority_order.is_empty() {
-                return Some(pending.in_priority_order.remove(0));
+                let request = pending.in_priority_order.remove(0);
+                pending.being_decoded.push(request.index);
+                return Some(request);
             }
             pending = self
                 .ready
                 .wait(pending)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
+    }
+
+    fn finish_decoding(&self, index: usize) {
+        let mut pending = lock(&self.pending);
+        let decoding = pending.being_decoded.iter().position(|&held| held == index);
+        if let Some(position) = decoding {
+            pending.being_decoded.swap_remove(position);
+        }
+        drop(pending);
+        self.ready.notify_all();
+    }
+
+    pub(super) fn wait_for_marks_job(&self) -> Option<MarksJob> {
+        let mut pending = lock(&self.pending);
+        loop {
+            if pending.closed {
+                return None;
+            }
+            if let Some(job) = pending.next_marks_job() {
+                return Some(job);
+            }
+            pending = self
+                .ready
+                .wait(pending)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    pub(super) fn next_marks_job(&self) -> Option<MarksJob> {
+        lock(&self.pending).next_marks_job()
+    }
+
+    pub(super) fn while_still_wanted(&self, job: &MarksJob, keep: impl FnOnce()) -> bool {
+        let pending = lock(&self.pending);
+        let is_still_wanted = !pending.closed && pending.marks.includes(job);
+        if is_still_wanted {
+            keep();
+        }
+        is_still_wanted
     }
 
     fn a_newer_request_replaced(&self, request: &LoupeRequest) -> bool {
@@ -199,6 +258,7 @@ impl Queue {
 pub(super) fn work(shared: &Shared) {
     while let Some(request) = shared.loupe.take_first() {
         decode_into(shared, &request);
+        shared.loupe.finish_decoding(request.index);
     }
 }
 
@@ -404,8 +464,50 @@ mod tests {
             textures: textures.clone(),
             resolution,
             is_new: true,
+            marks: None,
         };
         (request, textures)
+    }
+
+    fn want_marked(index: usize, priority: MarksPriority) -> (LoupeRequest, LoupeTextures) {
+        let (mut request, textures) = want(index, LoupeResolution::Stage);
+        request.marks = Some(priority);
+        (request, textures)
+    }
+
+    fn give_a_screen_picture(textures: &LoupeTextures) {
+        textures.screen.set(1, 1, vec![0; 4]);
+    }
+
+    #[test]
+    fn marks_wait_for_every_picture_on_screen_but_not_for_a_prefetched_one() {
+        let queue = Queue::default();
+        let (shown, shown_textures) = want_marked(0, MarksPriority::UnderCursor);
+        let (prefetched, _) = want_marked(1, MarksPriority::Prefetched);
+        queue.replace(&[shown.clone(), prefetched]);
+        assert!(queue.next_marks_job().is_none());
+        queue.take_first().unwrap();
+        give_a_screen_picture(&shown_textures);
+        assert!(queue.next_marks_job().is_none());
+
+        queue.finish_decoding(0);
+
+        assert!(queue.next_marks_job().unwrap().is_for(&shown));
+    }
+
+    #[test]
+    fn marks_of_a_photo_that_was_left_are_not_kept() {
+        let queue = Queue::default();
+        let (left, textures) = want_marked(0, MarksPriority::UnderCursor);
+        queue.replace(std::slice::from_ref(&left));
+        queue.take_first().unwrap();
+        give_a_screen_picture(&textures);
+        queue.finish_decoding(0);
+        let job = queue.next_marks_job().unwrap();
+
+        queue.replace(&[want_marked(1, MarksPriority::UnderCursor).0]);
+
+        assert!(!queue.while_still_wanted(&job, || panic!("kept")));
     }
 
     fn zoom_into(loader: &Loader, index: usize, region: Region) -> LoupeTextures {
@@ -433,6 +535,7 @@ mod tests {
             textures: textures.clone(),
             resolution,
             is_new: true,
+            marks: None,
         }]);
         let mut events = Vec::new();
         wait_until("the loupe decode", || {
@@ -505,6 +608,7 @@ mod tests {
                 bottom: 1.0,
             }),
             is_new: true,
+            marks: None,
         };
         loader.shared.loupe.replace(&[detail_of(0.5)]);
 

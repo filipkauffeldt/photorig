@@ -80,6 +80,8 @@ fn up_and_down_go_between_rows_and_left_and_right_along_a_row() {
     app.press(Key::Up);
     assert!(ring_is_on(&app, "show-crop-switch"));
     press_all(&mut app, &[Key::Down, Key::Down]);
+    assert!(ring_is_on(&app, "show-focus-peaking-switch"));
+    app.press(Key::Down);
     let on_the_sort_row = ring(&app).unwrap_or_default();
     assert!(
         on_the_sort_row.starts_with("sort-choice-segment"),
@@ -161,7 +163,10 @@ fn enter_and_space_flip_a_switch() {
 fn enter_and_space_pick_a_segment_without_moving_picking_it() {
     let mut app = open_settings();
     let sort = |app: &Harness| app.state().settings.general.sort;
-    press_all(&mut app, &[Key::Right, Key::Down, Key::Down, Key::Down]);
+    press_all(
+        &mut app,
+        &[Key::Right, Key::Down, Key::Down, Key::Down, Key::Down],
+    );
     for _ in 0..20 {
         if ring_is_on(&app, "sort-choice-segment0") {
             break;

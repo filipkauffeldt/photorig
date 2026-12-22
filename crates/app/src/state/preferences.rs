@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use rune::{TextEdit, Tx};
 
-use super::State;
+use super::{State, ViewMode};
 use crate::info_rows::InfoRow;
 use crate::settings::{
     MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, SortOrder, SwitcherLimit,
@@ -67,6 +67,14 @@ impl State {
     pub(crate) fn toggle_show_focus_point(&mut self) {
         self.settings.general.show_focus_point = !self.settings.general.show_focus_point;
         self.save_settings();
+    }
+
+    pub(crate) fn toggle_show_focus_peaking(&mut self) {
+        self.settings.general.show_focus_peaking = !self.settings.general.show_focus_peaking;
+        self.save_settings();
+        if self.browsing.view_mode() != ViewMode::Grid {
+            self.load_loupe_window();
+        }
     }
 
     pub(crate) fn toggle_info_row(&mut self, row: InfoRow) {

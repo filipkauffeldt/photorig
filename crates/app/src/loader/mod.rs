@@ -2,6 +2,7 @@ mod facts_scan;
 mod folder_covers;
 mod histograms;
 mod loupe;
+mod peaking;
 mod previews;
 mod thumbnails;
 
@@ -23,6 +24,7 @@ use crate::work_gate::WorkGate;
 pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers, KnownCaptureTimes};
 pub(crate) use histograms::HistogramRequest;
 pub(crate) use loupe::{LoupeRequest, LoupeResolution, LoupeTextures, SCREEN_EDGE};
+pub(crate) use peaking::MarksPriority;
 pub(crate) use thumbnails::{ThumbnailCache, thumbnail_edge_covering};
 
 const LOUPE_WORKERS: usize = 3;
@@ -41,6 +43,7 @@ pub(crate) enum LoaderEvent {
     },
     UnreadableChanged,
     VideoLengthRead,
+    MarksMade,
     FactsRead(Vec<ReadFacts>),
     PictureShapeChanged,
     HistogramComputed {
@@ -288,6 +291,9 @@ impl Loader {
             for request in requests.iter().filter(|request| request.is_new) {
                 loupe::decode_into(&self.shared, request);
             }
+            while let Some(job) = self.shared.loupe.next_marks_job() {
+                peaking::make_marks(&self.shared, &job);
+            }
             return;
         }
         self.shared.loupe.replace(requests);
@@ -351,6 +357,8 @@ fn start_workers(shared: &Arc<Shared>) -> Result<(), AppError> {
     for number in 0..LOUPE_WORKERS {
         spawn_worker(format!("loupe-{number}"), shared, loupe::work)?;
     }
+    // One, so that only one full-size picture is in memory for marking at a time.
+    spawn_worker("focus-peaking".into(), shared, peaking::work)?;
     spawn_worker("histogram".into(), shared, histograms::work)?;
     spawn_worker("capture-facts".into(), shared, facts_scan::scan)
 }

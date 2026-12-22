@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use photorig_core::{Orientation, is_video_path};
 use photorig_preview::{
-    Preview, RawFile, RawInfo, RgbaImage, decode_jpeg, is_readable_raw, orient,
+    LumaImage, Preview, PreviewFormat, RawFile, RawInfo, RgbaImage, decode_jpeg, decode_jpeg_luma,
+    is_readable_raw, orient,
 };
 
 use crate::display_color::DisplayColors;
@@ -147,6 +148,20 @@ impl Item {
         match self {
             Item::File { path, .. } if !is_jpeg(path) => read_render_shape(path, longest_edge).ok(),
             _ => None,
+        }
+    }
+
+    pub(crate) fn full_luma(&self) -> Result<(LumaImage, Orientation), AppError> {
+        match self {
+            Item::Synthetic(index) => {
+                let photo = synthetic_photo(*index, synthetic::FULL_EDGES);
+                let luma = LumaImage::from_rgba(photo.width, photo.height, &photo.pixels);
+                Ok((luma, Orientation::Normal))
+            }
+            Item::File { path, .. } if is_jpeg(path) => decode_jpeg_file_luma(path),
+            Item::File { path, .. } => {
+                read_full_preview_luma(path).map_err(|source| preview_error(path, source))
+            }
         }
     }
 
@@ -369,13 +384,38 @@ pub(crate) fn preview_error(path: &Path, source: photorig_preview::Error) -> App
 }
 
 fn decode_full_jpeg_file(path: &Path) -> Result<RgbaImage, AppError> {
+    let (bytes, orientation) = read_jpeg_file(path)?;
+    let stored = decode_jpeg(&bytes, None).map_err(|source| preview_error(path, source))?;
+    Ok(orient(stored, orientation))
+}
+
+fn decode_jpeg_file_luma(path: &Path) -> Result<(LumaImage, Orientation), AppError> {
+    let (bytes, orientation) = read_jpeg_file(path)?;
+    let stored = decode_jpeg_luma(&bytes).map_err(|source| preview_error(path, source))?;
+    Ok((stored, orientation))
+}
+
+fn read_jpeg_file(path: &Path) -> Result<(Vec<u8>, Orientation), AppError> {
     let bytes = std::fs::read(path).map_err(|source| AppError::ReadFile {
         path: path.to_owned(),
         source,
     })?;
     let orientation = jpeg_exif(&bytes).map_or(Orientation::Normal, |info| info.orientation);
-    let stored = decode_jpeg(&bytes, None).map_err(|source| preview_error(path, source))?;
-    Ok(orient(stored, orientation))
+    Ok((bytes, orientation))
+}
+
+fn read_full_preview_luma(path: &Path) -> photorig_preview::Result<(LumaImage, Orientation)> {
+    let mut file = RawFile::open(path)?;
+    let full = *preview_of(&file.info, u32::MAX)?;
+    let bytes = file.read(&full)?;
+    let stored = match full.format {
+        PreviewFormat::Jpeg => decode_jpeg_luma(&bytes)?,
+        PreviewFormat::UncompressedRgb => {
+            let picture = full.decode(&bytes, None)?;
+            LumaImage::from_rgba(picture.width, picture.height, &picture.pixels)
+        }
+    };
+    Ok((stored, file.info.orientation))
 }
 
 fn read_screen_preview(path: &Path) -> photorig_preview::Result<Option<RgbaImage>> {
@@ -417,6 +457,34 @@ fn decode_upright(file: &mut RawFile, preview: &Preview) -> photorig_preview::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
+
+    #[test]
+    fn a_raws_brightness_is_read_from_its_full_size_preview() {
+        let folder = tempfile::tempdir().unwrap();
+        let grey_jpeg = |width: u32, height: u32| {
+            let picture = RgbaImage {
+                width,
+                height,
+                pixels: vec![90; (width * height * 4) as usize],
+            };
+            photorig_preview::encode_jpeg(&picture, 60).unwrap()
+        };
+        let (small, full) = (grey_jpeg(160, 120), grey_jpeg(600, 400));
+        let path = folder.path().join("turned.ARW");
+        let raw = raw_with_recorded_size_and_previews(6, (600, 400), &[&small, &full]);
+        std::fs::write(&path, raw).unwrap();
+        let item = Item::File {
+            path,
+            companion: None,
+            voice_memo: None,
+        };
+
+        let (luma, orientation) = item.full_luma().unwrap();
+
+        assert_eq!((luma.width, luma.height), (600, 400));
+        assert_eq!(orientation, Orientation::Rotate90);
+    }
 
     #[test]
     fn lists_raws_and_lone_jpegs_by_name_and_keeps_the_pair() {

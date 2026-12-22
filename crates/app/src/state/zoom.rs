@@ -26,12 +26,14 @@ pub(crate) struct ZoomedPicture {
     pub(crate) origin: [f32; 2],
     pub(crate) size: [f32; 2],
     pub(crate) texture: Pixels,
+    pub(crate) marks: Option<Pixels>,
     pub(crate) detail: Option<ZoomedDetail>,
 }
 
 pub(crate) struct ZoomedDetail {
     pub(crate) shown: Region,
     pub(crate) texture: Pixels,
+    pub(crate) marks: Option<Pixels>,
 }
 
 fn next_zoom_step(current: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
@@ -341,6 +343,10 @@ fn zoomed_frame(
         origin: picture_origin(spot, size, frame.viewport),
         size,
         texture: image.textures.screen.clone(),
+        // Past the screen picture's size its marks would be magnified, not those of the pixels.
+        marks: (image.detail_requested().is_none())
+            .then(|| image.textures.screen_marks.over(&image.textures.screen))
+            .flatten(),
         detail: zoomed_detail_of(pictures.photos, pictures.loupe, frame.index),
     })
 }
