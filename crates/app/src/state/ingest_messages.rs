@@ -8,7 +8,7 @@ use crate::problem::Problem;
 
 impl State {
     pub(crate) fn dismiss_ingest_summary(&mut self) {
-        if self.ingest.is_idle() {
+        if self.ingest.cards_are_idle() {
             self.ingest.runs.clear();
         }
     }
@@ -75,6 +75,7 @@ impl State {
                 self.ingest.available.remove_volume(card);
                 self.check_the_listed_folders(transaction);
             }
+            IngestMessage::Folder { serial, event } => self.apply_folder_event(serial, event),
             IngestMessage::CardEjected {
                 card,
                 label,
@@ -94,7 +95,9 @@ impl State {
 
     fn reject_card(&mut self, card: CardId, problem: Problem) {
         self.notices.show_failure(problem.clone());
-        if let Some(run) = self.ingest.run_mut(card) {
+        if self.ingest.watched_folder(card).is_some() {
+            self.reject_watched_batch(card, problem);
+        } else if let Some(run) = self.ingest.run_mut(card) {
             run.status = CardStatus::Rejected(problem);
         }
     }
@@ -134,6 +137,7 @@ impl State {
                     FailedFile {
                         name,
                         reason: error,
+                        copied_anyway: false,
                     },
                 );
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Failed);
@@ -190,6 +194,7 @@ impl State {
         let failure = FailedFile {
             name,
             reason: format!("metadata not applied: {reason}"),
+            copied_anyway: true,
         };
         self.record_card_failure(card, failure);
     }
@@ -213,19 +218,29 @@ impl State {
     }
 
     fn finish_card(&mut self, card: CardId) {
+        let was_stopped = self.ingest.run_mut(card).is_none();
         if let Some(run) = self.ingest.run_mut(card) {
             run.finish();
         }
         self.withdraw_unfinished(card);
+        if was_stopped && self.ingest.is_idle() {
+            self.ingest.retire_finished_sessions();
+        }
+        if self.ingest.watched_folder(card).is_some() {
+            return self.end_watched_batch(card);
+        }
         self.eject_finished_card_if_asked(card);
         self.survey_finished_card_if_on_the_open_sheet(card);
     }
 
     fn remove_card(&mut self, card: CardId) {
+        self.withdraw_unfinished(card);
+        if self.ingest.watched_folder(card).is_some() {
+            return self.offer_watched_files_again(card);
+        }
         if let Some(run) = self.ingest.run_mut(card) {
             run.status = CardStatus::Removed;
+            self.notices.show_notice("Card removed".to_owned());
         }
-        self.notices.show_notice("Card removed".to_owned());
-        self.withdraw_unfinished(card);
     }
 }

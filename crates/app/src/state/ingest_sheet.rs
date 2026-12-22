@@ -161,6 +161,7 @@ impl State {
 
     pub(crate) fn remove_card_folder(&mut self, card: CardId) {
         self.ingest.available.remove_added_folder(card);
+        self.stop_watching(card);
     }
 
     pub(super) fn offer_card(&mut self, card: Card, media: Media, origin: CardOrigin) {
@@ -220,7 +221,9 @@ impl State {
             .iter()
             .map(|known| known.card.clone())
             .filter(|card| {
-                !self.ingest.is_copying(card.id()) && !self.ingest.ejecting.contains(&card.id())
+                !self.ingest.is_copying(card.id())
+                    && !self.ingest.ejecting.contains(&card.id())
+                    && self.ingest.watched_folder(card.id()).is_none()
             })
             .collect()
     }
@@ -321,15 +324,17 @@ impl State {
     }
 
     pub(crate) fn can_start_ingest(&self) -> bool {
-        self.order_for_new_cards().is_ok() && !self.cards_to_ingest().is_empty()
+        self.order_for_new_cards().is_ok()
+            && !(self.cards_to_ingest().is_empty() && self.card_folders_to_watch().is_empty())
     }
 
     pub(crate) fn start_ingest(&mut self, transaction: &mut Tx) {
         let cards = self.cards_to_ingest();
-        if cards.is_empty() {
+        let folders = self.card_folders_to_watch();
+        if cards.is_empty() && folders.is_empty() {
             return;
         }
-        if let Err(error) = self.try_start_ingest(cards, transaction) {
+        if let Err(error) = self.try_start_ingest(cards, folders, transaction) {
             self.ingest.problem = Some(error.problem());
         }
     }
@@ -337,16 +342,22 @@ impl State {
     fn try_start_ingest(
         &mut self,
         cards: Vec<Card>,
+        folders: Vec<Card>,
         transaction: &mut Tx,
     ) -> Result<(), OrderError> {
-        let order = prepare_destination(self.order_for_new_cards()?, &cards)?;
+        let order = self.order_for_new_cards()?;
+        self.refuse_overlapping_watches(&order, &folders)?;
+        let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
         self.ingest.engine()?;
+        self.start_watching(&order, folders)?;
         self.ingest.remember_session_order(order.clone());
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
         self.begin_card_runs(&order, &cards);
-        self.ingest.engine()?.ingest(order, cards);
+        if !cards.is_empty() {
+            self.ingest.engine()?.ingest(order, cards);
+        }
         Ok(())
     }
 

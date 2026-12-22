@@ -1,28 +1,109 @@
+use std::time::Instant;
+
 use rune::{El, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{IconButton, IconButtonVariant, Progress};
 use rune_theme_opencode::icons;
 
 use super::problem::{details_button, problem_line};
-use crate::ingest::{CardProgress, CardRun, IngestState, cards_in_progress, summary_of};
+use crate::ingest::{
+    CardProgress, CardRun, IngestState, WatchedFolder, cards_in_progress, summary_of,
+};
 use crate::problem::Problem;
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) fn card_section(ingest: &IngestState, title: El) -> Vec<El> {
+    if ingest.runs.is_empty() && ingest.watched.is_empty() {
+        return Vec::new();
+    }
+    let watched = ingest
+        .watched
+        .iter()
+        .enumerate()
+        .map(|(position, folder)| watched_row(position, folder));
+    std::iter::once(title)
+        .chain(card_run_rows(ingest))
+        .chain(watched)
+        .collect()
+}
+
+fn card_run_rows(ingest: &IngestState) -> Vec<El> {
     if ingest.runs.is_empty() {
         return Vec::new();
     }
-    if ingest.is_idle() {
-        return vec![title, summary_line(ingest)];
+    if ingest.cards_are_idle() {
+        return vec![summary_line(ingest)];
     }
-    std::iter::once(title)
-        .chain(
-            cards_in_progress(&ingest.runs)
-                .iter()
-                .enumerate()
-                .map(|(position, card)| card_progress(position, card)),
-        )
+    cards_in_progress(&ingest.runs)
+        .iter()
+        .enumerate()
+        .map(|(position, card)| card_progress(position, card))
         .collect()
+}
+
+fn watched_row(position: usize, folder: &WatchedFolder) -> El {
+    let batch = folder
+        .progress
+        .run
+        .as_ref()
+        .map(|run| run.progress(Instant::now()));
+    let id = folder.card.id();
+    let stop = IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Stop watching")
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.stop_watching(id);
+        })
+        .build(kit())
+        .key(format!("stop-watching{position}"));
+    let title = row()
+        .w_full()
+        .h(size::CARD_CANCEL)
+        .gap(space::M)
+        .center_y()
+        .child(icon(&icons::FOLDER, size::ICON).color(colors().muted))
+        .child(
+            text(folder.card.label().to_owned())
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(type_::BODY)
+                .color(colors().text),
+        )
+        .child(stop);
+    let copying = batch
+        .as_ref()
+        .map(|batch| progress_line(batch.done as f32 / batch.total.max(1) as f32));
+    let details = folder
+        .progress
+        .has_problem_details()
+        .then(|| details_button(ProblemSource::Card(id)));
+    let time_left = batch.map(|batch| dim_mono(batch.time_left));
+    col()
+        .key(format!("watched{position}"))
+        .w_full()
+        .px(space::L)
+        .py(space::S)
+        .gap(space::S)
+        .child(title)
+        .children(copying)
+        .child(
+            row()
+                .w_full()
+                .gap(space::S)
+                .center_y()
+                .child(
+                    text(folder.progress.status_text())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap()
+                        .font(type_::MONO)
+                        .color(colors().dim),
+                )
+                .children(time_left)
+                .children(details),
+        )
 }
 
 fn summary_line(ingest: &IngestState) -> El {

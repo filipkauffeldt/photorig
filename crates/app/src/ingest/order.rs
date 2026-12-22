@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use photorig_ingest::{IngestFilters, IngestPlan, Layout, TemplateError};
+use photorig_ingest::{IngestError, IngestFilters, IngestPlan, Layout, TemplateError};
 use photorig_meta::{CodeReplacementSet, MetaError, MetadataTemplate, load_template};
 
 use crate::error::describe;
@@ -34,6 +34,10 @@ pub(crate) enum OrderError {
     NoLedger,
     #[error("Destination is on a card")]
     DestinationOnCard,
+    #[error("Destination and watched folder overlap")]
+    WatchOverlaps(#[source] IngestError),
+    #[error("Cannot watch the folder")]
+    Watch(#[source] std::io::Error),
     #[error("Cannot create the destination")]
     CreateDestination(#[source] std::io::Error),
     #[error("Cannot start ingest")]

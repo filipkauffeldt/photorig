@@ -15,12 +15,13 @@ pub(crate) enum CardStatus {
     Rejected(Problem),
 }
 
-const MOST_FAILURES_LISTED: usize = 20;
+pub(super) const MOST_FAILURES_LISTED: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FailedFile {
     pub(crate) name: String,
     pub(crate) reason: String,
+    pub(crate) copied_anyway: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +81,18 @@ impl CardRun {
 
     pub(crate) fn is_copying(&self) -> bool {
         self.status == CardStatus::Copying
+    }
+
+    pub(crate) fn copied(&self) -> u32 {
+        self.counts.copied
+    }
+
+    pub(crate) fn failures(&self) -> &[FailedFile] {
+        &self.failures
+    }
+
+    pub(crate) fn into_failures(self) -> Vec<FailedFile> {
+        self.failures
     }
 
     pub(crate) fn finished_with_every_file_present(&self) -> bool {
@@ -237,7 +250,9 @@ fn rejection_line(run: &CardRun) -> Option<String> {
     Some(format!("{}: {reason}", run.name))
 }
 
-fn failure_paragraphs<'a>(failures: impl IntoIterator<Item = &'a FailedFile>) -> Vec<String> {
+pub(super) fn failure_paragraphs<'a>(
+    failures: impl IntoIterator<Item = &'a FailedFile>,
+) -> Vec<String> {
     let mut remaining = failures.into_iter();
     let mut paragraphs: Vec<String> = remaining
         .by_ref()
@@ -251,7 +266,7 @@ fn failure_paragraphs<'a>(failures: impl IntoIterator<Item = &'a FailedFile>) ->
     paragraphs
 }
 
-fn paragraphs_of(paragraphs: Vec<String>) -> Option<String> {
+pub(super) fn paragraphs_of(paragraphs: Vec<String>) -> Option<String> {
     (!paragraphs.is_empty()).then(|| paragraphs.join("\n\n"))
 }
 
@@ -348,6 +363,7 @@ mod tests {
         copied.record_failure(FailedFile {
             name: "_DSC0001.NEF".into(),
             reason: "cannot read it".into(),
+            copied_anyway: false,
         });
         copied.finish();
         let mut pulled = run();

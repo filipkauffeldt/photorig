@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use photorig_core::{CardId, IngestEvent};
-use photorig_ingest::{Card, CardSurvey, IngestHistory};
+use photorig_ingest::{Card, CardSurvey, FolderEvent, IngestHistory};
 
 use super::eject::EjectError;
 use super::media::Media;
@@ -23,6 +23,10 @@ pub(crate) enum IngestMessage {
         media: Media,
     },
     VolumeDisappeared(CardId),
+    Folder {
+        serial: u64,
+        event: FolderEvent,
+    },
     CardSurveyed {
         card: CardId,
         history: Option<IngestHistory>,

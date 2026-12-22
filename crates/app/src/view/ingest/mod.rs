@@ -80,7 +80,8 @@ fn card_list(state: &State) -> El {
 fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
     let id = known.card.id();
     let is_copying = state.ingest.is_copying(id);
-    let checkbox = Checkbox::new(known.checked && !is_copying)
+    let is_watched = state.ingest.watched_folder(id).is_some();
+    let checkbox = Checkbox::new(known.checked && !is_copying && !is_watched)
         .label(known.card.label().to_owned())
         .hide_label()
         .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
@@ -90,10 +91,13 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
         .build(kit())
         .pr(size::CHECKBOX_TRAILING_GAP)
         .key(format!("card-check{position}"));
-    let amount = match is_copying {
-        true => Some(status_text("copying")),
-        false => card_amount(state, position, known),
+    let amount = match (is_watched, is_copying) {
+        (true, _) => Some(status_text("watching")),
+        (false, true) => Some(status_text("copying")),
+        (false, false) => card_amount(state, position, known),
     };
+    let watch = (known.origin == CardOrigin::AddedFolder)
+        .then(|| watch_checkbox(position, known, is_watched, is_copying));
     let remove = match (known.origin, is_copying) {
         (CardOrigin::AddedFolder, false) => Some(
             IconButton::new(&icons::CLOSE_SMALL)
@@ -123,6 +127,7 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
                 .font(type_::BODY)
                 .color(colors().text),
         )
+        .children(watch)
         .children(remove)
         .child(
             el().w(size::SETTINGS_LABEL).child(
@@ -133,6 +138,24 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
         )
         .child(row().w(size::CARD_AMOUNT).justify_end().children(amount))
         .child(eject_slot(position, known, state))
+}
+
+fn watch_checkbox(
+    position: usize,
+    known: &AvailableCard,
+    is_watched: bool,
+    is_copying: bool,
+) -> El {
+    let id = known.card.id();
+    Checkbox::new(is_watched || known.watch)
+        .label("Watch".to_owned())
+        .disabled(is_copying)
+        .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_watch(id);
+        })
+        .build(kit())
+        .key(format!("watch{position}"))
 }
 
 fn card_amount(state: &State, position: usize, known: &AvailableCard) -> Option<El> {

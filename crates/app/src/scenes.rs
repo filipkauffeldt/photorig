@@ -843,6 +843,7 @@ fn show_ingest_failures(state: &mut State) {
         run.record_failure(FailedFile {
             name: name.into(),
             reason: reason.into(),
+            copied_anyway: false,
         });
     }
     run.finish();

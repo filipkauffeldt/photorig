@@ -1,0 +1,95 @@
+use photorig_ingest::WatchPace;
+
+use super::*;
+
+const UNHURRIED_ENOUGH_FOR_A_TEST: WatchPace = WatchPace {
+    poll_every: Duration::from_millis(5),
+    steady_for: Duration::ZERO,
+    incomplete_after: Duration::ZERO,
+};
+
+fn app_with_a_watched_folder(folder: PathBuf, destination: PathBuf) -> Harness {
+    let mut app = synthetic(5);
+    app.runtime.update(|state, _| {
+        state.settings.ingest.destination = Some(destination);
+        state.ingest.watch_pace_for_tests = Some(UNHURRIED_ENOUGH_FOR_A_TEST);
+        state.voice_memos.speaker = Speaker::Silent;
+    });
+    app.command_key('g');
+    add_folder_as_card(&mut app, folder);
+    app.click("watch0");
+    app
+}
+
+fn arrive(card: &Path, name: &str, second: u32) {
+    let taken = format!("2026:12:01 14:00:{second:02}");
+    let contents = exif_tiff("NIKON D5", &taken, 1);
+    std::fs::write(card.join("DCIM/100NCZ_6").join(name), contents).unwrap();
+}
+
+fn wait_for_the_row(app: &mut Harness, status: &str) {
+    app.wait_until(status, |state| {
+        let watched = &state.ingest.watched[0].progress;
+        state.ingest.is_idle() && watched.status_text() == status
+    });
+}
+
+#[test]
+fn a_watched_folder_ingests_what_arrives_until_it_is_stopped() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+    let mut app = app_with_a_watched_folder(card.clone(), shoot.destination());
+
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "1 ingested");
+    arrive(&card, "a2.NEF", 2);
+    wait_for_the_row(&mut app, "2 ingested");
+
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
+    assert!(app.shows_text("2 ingested") && !app.state().ingest_settings_are_locked());
+    std::fs::write(card.join("DCIM/100NCZ_6/a3.NEF"), [0; 64]).unwrap();
+    wait_for_the_row(&mut app, "2 ingested · 1 incomplete");
+    let watched = app.state().ingest.watched[0].card.id();
+    app.click(&format!("card{}-details", watched.0));
+    assert!(shown_details(&app).is_some_and(|details| details.ends_with("a3.NEF")));
+    app.press(Key::Escape);
+    app.command_key('g');
+    assert!(app.shows_text("watching") && app.is_disabled("start-ingest"));
+    app.press(Key::Escape);
+    app.click("stop-watching0");
+    assert!(app.state().ingest.watched.is_empty() && !app.shows_text("1 incomplete"));
+}
+
+#[test]
+fn photos_stay_in_the_grid_when_a_watched_folder_comes_back() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+    let mut app = app_with_a_watched_folder(card.clone(), shoot.destination());
+    app.runtime.update(|state, _| {
+        state.settings.ingest.folder_template = "{date}".into();
+    });
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "1 ingested");
+
+    let unplugged = card.with_file_name("unplugged");
+    std::fs::rename(&card, &unplugged).unwrap();
+    wait_for_the_row(&mut app, "waiting · 1 ingested");
+    arrive(&unplugged, "a2.NEF", 2);
+    std::fs::rename(&unplugged, &card).unwrap();
+    wait_for_the_row(&mut app, "2 ingested");
+
+    assert_eq!(app.visible_names(), ["a1.NEF", "a2.NEF"]);
+}
+
+#[test]
+fn a_destination_inside_the_watched_folder_is_refused_before_it_is_made() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+    let inside = card.join("sorted");
+    let mut app = app_with_a_watched_folder(card, inside.clone());
+
+    app.click("start-ingest");
+
+    assert!(app.shows_text("Destination and watched folder overlap"));
+    assert!(app.state().ingest.watched.is_empty() && !inside.exists());
+}

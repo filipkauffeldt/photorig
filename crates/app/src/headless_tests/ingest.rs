@@ -20,6 +20,7 @@ use crate::state::{Overlay, Placeholder};
 use crate::voice_memo::{Speaker, wav_of};
 
 mod presence;
+mod watched;
 
 const LONGEST_HELD: Duration = Duration::from_secs(20);
 

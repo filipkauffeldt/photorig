@@ -16,6 +16,7 @@ pub(crate) struct AvailableCard {
     pub(crate) origin: CardOrigin,
     pub(crate) survey: Option<CardSurvey>,
     pub(crate) checked: bool,
+    pub(crate) watch: bool,
 }
 
 impl AvailableCard {
@@ -57,6 +58,7 @@ impl AvailableCards {
             origin,
             survey: None,
             checked: true,
+            watch: false,
         });
         true
     }
@@ -80,6 +82,19 @@ impl AvailableCards {
     pub(crate) fn toggle(&mut self, id: CardId) {
         if let Some(known) = self.find_mut(id) {
             known.checked = !known.checked;
+        }
+    }
+
+    pub(crate) fn toggle_watch(&mut self, id: CardId) {
+        if let Some(known) = self.find_mut(id) {
+            known.watch = !known.watch;
+            known.checked |= known.watch;
+        }
+    }
+
+    pub(crate) fn stop_watching(&mut self, id: CardId) {
+        if let Some(known) = self.find_mut(id) {
+            known.watch = false;
         }
     }
 
