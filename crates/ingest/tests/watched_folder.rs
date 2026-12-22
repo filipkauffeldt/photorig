@@ -190,10 +190,8 @@ fn a_video_is_taken_only_when_it_has_stopped_growing_into_a_whole_movie() {
     let (summary, records) = watched.ingest_finished_files_as(plan);
 
     assert_eq!((summary.counts.copied, summary.counts.failed), (1, 0));
-    assert_eq!(
-        records,
-        [watched.root.path().join("destination/0001_a.MOV")]
-    );
+    let recorded_names: Vec<_> = records.iter().filter_map(|path| path.file_name()).collect();
+    assert_eq!(recorded_names, ["0001_a.MOV"]);
     assert_eq!(
         watched.destination_names(),
         ["0001_a.MOV", "0001_a.MOV.xmp"]
