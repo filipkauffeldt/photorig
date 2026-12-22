@@ -86,8 +86,10 @@ pub fn dng_states_a_rating(path: &Path) -> bool {
 }
 
 pub(crate) fn read_dng_metadata(dng: &Path, sidecar: &Path) -> Result<PhotoMetadata> {
+    // why: a save writes the DNG and then the sidecar, so reading the other way round loses nothing
+    let beside = read_xmp_file_document(sidecar)?;
     let mut metadata = metadata_inside(&read_dng_blocks(dng)?);
-    overlay_sidecar(&mut metadata, &read_xmp_file_document(sidecar)?);
+    overlay_sidecar(&mut metadata, &beside);
     Ok(metadata)
 }
 
