@@ -14,6 +14,7 @@ use super::failed_saves::{
     open_with_an_unsaved_rating, press_button, press_retry_and_wait_for_the_save, rate_three,
     rating_on_disk, repair, view,
 };
+use super::videos::{label_of, movie_of};
 use super::*;
 use crate::facts::tests::exif_tiff;
 use crate::metadata::{EditedPhotos, SidecarStore};
@@ -311,6 +312,42 @@ fn the_other_photos_of_a_step_can_still_be_undone() {
 
     assert_eq!(rating_on_disk(&saved), Rating::default());
     assert_eq!(rating_on_disk(&jpeg), Rating::default());
+}
+
+#[test]
+fn a_video_is_discarded_and_counted_beside_the_photo_of_its_name() {
+    let folder = one_jpeg();
+    let jpeg = folder.path().join("a.jpg");
+    let video = folder.path().join("a.MOV");
+    std::fs::write(&video, movie_of(75)).unwrap();
+    write_on_disk(&video, 1, "");
+    let video_sidecar = folder.path().join("a.MOV.xmp");
+    let mut app = open_listed_folder(&folder, 2);
+    app.key_with(Key::Command('a'), command());
+    app.wait_for_the_current_fields();
+    let original = make_unreadable(&jpeg);
+    let sidecar = make_unreadable(&video_sidecar);
+    rate_three(&mut app);
+    assert!(app.shows_text("2 files not saved"));
+    repair(&jpeg, &original);
+    repair(&video_sidecar, &sidecar);
+
+    ask_to_discard(&mut app);
+    let Overlay::ConfirmDiscard(question) = &app.state().overlay else {
+        unreachable!();
+    };
+    assert_eq!(question.subject(), "2 files");
+    confirm_and_wait_for_the_photos(&mut app);
+
+    assert!(app.state().metadata.unsaved().is_empty());
+    assert_eq!(shown_rating(&app, "a.MOV"), Rating::new(1).unwrap());
+    let video = index_of_named_photo(&app, "a.MOV");
+    app.wait_until("the length of the video", |state| {
+        state.loader.video_length(video).is_some()
+    });
+    app.settle();
+    let tile = format!("unreadable{video}");
+    assert_eq!(label_of(&app, &tile).as_deref(), Some("MOV · 1:15"));
 }
 
 #[test]

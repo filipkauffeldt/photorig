@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use photorig_core::is_video_path;
 use photorig_core::path::display_path;
 use photorig_meta::{MetadataChange, PhotoMetadata};
 
@@ -253,7 +254,7 @@ impl SaveCheck {
 pub(crate) fn one_file_per_photo(files: &[PathBuf]) -> Vec<PathBuf> {
     let other_than_jpeg: HashSet<(Option<&Path>, String)> = files
         .iter()
-        .filter(|file| !is_jpeg(file))
+        .filter(|file| !is_jpeg(file) && !is_video_path(file))
         .map(|file| folder_and_stem(file))
         .collect();
     files
@@ -277,10 +278,32 @@ fn made_later(failed: MetadataChange, discarded: &MetadataChange) -> MetadataCha
 }
 
 fn is_of_the_photo(file: &Path, photo: &Path) -> bool {
-    file == photo || (is_jpeg(file) && folder_and_stem(file) == folder_and_stem(photo))
+    file == photo
+        || (is_jpeg(file)
+            && !is_video_path(photo)
+            && folder_and_stem(file) == folder_and_stem(photo))
 }
 
 fn folder_and_stem(file: &Path) -> (Option<&Path>, String) {
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     (file.parent(), stem.to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_video_is_not_held_back_by_the_unsaved_jpeg_of_its_name() {
+        let unsaved = UnsavedChanges::default();
+        let failure = SaveFailure {
+            change: MetadataChange::default(),
+            reason: "read only".to_owned(),
+        };
+        unsaved.keep(PathBuf::from("a.jpg"), failure);
+        let check = SaveCheck::after(SaveFence::already_passed(), unsaved);
+
+        assert!(check.refuse_unsaved(Path::new("a.MOV")).is_ok());
+        assert!(check.refuse_unsaved(Path::new("a.NEF")).is_err());
+    }
 }
