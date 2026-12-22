@@ -10,6 +10,9 @@ const OPTION_FILE_ADOBE_RGB: &str = "R03";
 const DEFAULT_FILE_SRGB: &str = "R98";
 const NIKON_SRGB: u32 = 1;
 const NIKON_ADOBE_RGB: u32 = 2;
+// https://exiftool.org/TagNames/Canon.html#Main
+const CANON_SRGB: u32 = 1;
+const CANON_ADOBE_RGB: u32 = 2;
 const OLYMPUS_SRGB: u32 = 0;
 // Olympus E-M1 ORF samples.
 const OLYMPUS_ADOBE_RGB: u32 = 1;
@@ -89,10 +92,10 @@ fn read_maker_note_color_space(
     match &directories.vendor_note {
         Some(VendorNote::Nikon(note)) => read_nikon_color_space(source, note),
         Some(VendorNote::Olympus(note)) => read_olympus_color_space(source, note),
+        Some(VendorNote::Canon(note)) => read_canon_color_space(source, note),
         Some(
             VendorNote::Pentax(_)
             | VendorNote::Panasonic(_)
-            | VendorNote::Canon(_)
             | VendorNote::Sony(_)
             | VendorNote::Fujifilm(_),
         )
@@ -110,6 +113,20 @@ fn read_nikon_color_space(
     Ok(match stated {
         Some(NIKON_SRGB) => Some(CameraColorSpace::Srgb),
         Some(NIKON_ADOBE_RGB) => Some(CameraColorSpace::AdobeRgb),
+        _ => None,
+    })
+}
+
+fn read_canon_color_space(
+    source: &mut impl Source,
+    note: &MakerNote,
+) -> Result<Option<CameraColorSpace>> {
+    let stated = note
+        .tiff
+        .first_unsigned_value(source, &note.ifd, tag::CANON_COLOR_SPACE)?;
+    Ok(match stated {
+        Some(CANON_SRGB) => Some(CameraColorSpace::Srgb),
+        Some(CANON_ADOBE_RGB) => Some(CameraColorSpace::AdobeRgb),
         _ => None,
     })
 }
