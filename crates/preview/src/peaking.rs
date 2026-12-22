@@ -12,7 +12,8 @@ const SMALLEST_AXIS_STEP: u8 =
 const REACH: usize = 3;
 const BORDER: usize = REACH + 1;
 const ROWS_HELD: usize = 2 * REACH + 1;
-// A lone marked pixel among four or more is far more often noise than an edge, which runs on.
+// A lone marked pixel among nine or more is far more often noise than an edge, which runs on. A
+// cell of four is too small for that: an edge at a slant often has only one pixel in it.
 const MARKS_THAT_SHOW_A_SHRUNK_CELL: u8 = 2;
 
 /// Where a picture is in focus, for the picture shown at `shown_size`: one entry per shown pixel.
@@ -200,9 +201,9 @@ impl ShrunkMarks {
     }
 
     fn into_mask(self) -> Vec<bool> {
-        let every_cell_holds_four_pixels =
-            self.size.0 >= 2 * self.shown_size.0 && self.size.1 >= 2 * self.shown_size.1;
-        let least = match every_cell_holds_four_pixels {
+        let every_cell_holds_nine_pixels =
+            self.size.0 >= 3 * self.shown_size.0 && self.size.1 >= 3 * self.shown_size.1;
+        let least = match every_cell_holds_nine_pixels {
             true => MARKS_THAT_SHOW_A_SHRUNK_CELL,
             false => 1,
         };
@@ -337,10 +338,10 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_mark_is_dropped_only_where_every_shown_pixel_covers_four() {
+    fn a_lone_mark_is_dropped_only_where_every_shown_pixel_covers_nine() {
         let shown_marks = |shown_side: u32| {
-            let mut marks = ShrunkMarks::new((8, 8), (shown_side, shown_side));
-            for (column, row) in [(0, 0), (6, 6), (7, 6)] {
+            let mut marks = ShrunkMarks::new((9, 9), (shown_side, shown_side));
+            for (column, row) in [(0, 0), (7, 7), (8, 7)] {
                 marks.add(column, row);
             }
             marks
@@ -350,8 +351,8 @@ mod tests {
                 .count()
         };
 
-        assert_eq!(shown_marks(8), 3);
-        assert_eq!(shown_marks(5), 3);
-        assert_eq!(shown_marks(4), 1);
+        assert_eq!(shown_marks(9), 3);
+        assert_eq!(shown_marks(4), 2);
+        assert_eq!(shown_marks(3), 1);
     }
 }

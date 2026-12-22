@@ -36,11 +36,12 @@ impl std::fmt::Debug for LumaImage {
 }
 
 impl LumaImage {
-    pub fn of(picture: &RgbaImage) -> LumaImage {
-        let (pixels, _) = picture.pixels.as_chunks::<4>();
+    pub fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> LumaImage {
+        debug_assert_eq!(rgba.len(), width as usize * height as usize * 4);
+        let (pixels, _) = rgba.as_chunks::<4>();
         LumaImage {
-            width: picture.width,
-            height: picture.height,
+            width,
+            height,
             // The luma weights of JPEG (JFIF), in 256ths.
             pixels: pixels
                 .iter()
@@ -400,7 +401,7 @@ mod tests {
     fn decodes_the_brightness_alone_on_every_backend() {
         let colour_picture = gradient(640, 424);
         let jpeg = encode_jpeg(&colour_picture, 95).unwrap();
-        let expected = LumaImage::of(&colour_picture);
+        let expected = LumaImage::from_rgba(640, 424, &colour_picture.pixels);
         for &backend in Backend::available() {
             let luma = decode_jpeg_luma_with(backend, &jpeg).unwrap();
 
