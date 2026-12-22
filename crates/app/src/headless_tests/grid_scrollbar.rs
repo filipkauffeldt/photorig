@@ -38,7 +38,7 @@ fn wait_for_the_thumbnails_to_settle(app: &mut Harness) {
     app.settle();
 }
 
-fn wheel_grid(app: &mut Harness, delta_y: f32) {
+pub(super) fn wheel_grid(app: &mut Harness, delta_y: f32) {
     let [left, top, width, height] = grid_rect(app);
     let (x, y) = (left + width / 2.0, top + height / 2.0);
     app.runtime

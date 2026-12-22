@@ -520,6 +520,37 @@ fn ingest_leaves_the_user_where_they_went_when_photos_land_in_a_subfolder() {
 }
 
 #[test]
+fn a_scrolled_grid_is_not_left_for_the_subfolder_that_receives_photos() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let destination = shoot.destination();
+    std::fs::create_dir_all(&destination).unwrap();
+    for number in 0..200 {
+        let contents = jpeg_taken_with("NIKON D5", "2026:11:01 10:00:00", 1);
+        std::fs::write(destination.join(format!("x{number:03}.jpg")), contents).unwrap();
+    }
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    app.runtime.update(|state, _| {
+        state.settings.ingest.folder_template = "{date}".into();
+    });
+    start_ingest(&mut app);
+    super::grid_scrollbar::wheel_grid(&mut app, -400.0);
+
+    gate.release_everything();
+    wait_until_idle(&mut app);
+
+    assert!(
+        app.state()
+            .folder
+            .path
+            .as_ref()
+            .unwrap()
+            .ends_with("match day")
+    );
+}
+
+#[test]
 fn navigation_and_selection_pass_over_photos_still_copying() {
     let shoot = Shoot::new();
     let card = shoot.card("A", &[("a1.NEF", 1), ("a2.NEF", 2), ("a3.NEF", 3)]);
