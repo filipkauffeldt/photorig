@@ -18,6 +18,7 @@ mod metadata;
 mod name_probe;
 mod naming;
 mod no_replace_rename;
+mod overlap;
 mod presence;
 mod rating;
 mod read_back;
@@ -41,6 +42,7 @@ pub use ledger::default_ledger_path;
 pub use metadata::{FileForMetadata, MetadataOutput, MetadataWriter};
 pub use naming::{Layout, TemplateError};
 pub use no_replace_rename::rename_without_replacing;
+pub use overlap::folders_overlap;
 pub use presence::Standing;
 pub use session::{IngestPlan, IngestSession, MAX_CONCURRENT_CARDS, RejectedCard};
 pub use survey::{
