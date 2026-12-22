@@ -90,3 +90,20 @@ fn rotating_a_selection_leaves_its_videos_as_they_are() {
     assert!(app.state().photos.turns_of(photo).swaps_sides());
     assert!(!app.state().photos.turns_of(video).swaps_sides());
 }
+
+#[test]
+fn the_upload_dialog_says_videos_go_unchanged_when_photos_are_saved_as_jpeg() {
+    let folder = folder_with_a_photo_and_a_video();
+    let mut app = open_listed_folder(&folder, 2);
+    app.command_key('a');
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::OpenUploadDialog, transaction);
+    });
+    app.settle();
+    assert!(app.shows("upload-dialog"));
+    assert!(!app.shows("upload-videos"));
+
+    app.click_view("JPEG");
+
+    assert!(app.shows("upload-videos"));
+}

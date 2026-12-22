@@ -5,6 +5,7 @@ use super::dialog_header;
 use super::send_options::{
     group_title, if_exists_row, labelled_row, operations_rows, transmit_rows,
 };
+use crate::send::Transmit;
 use crate::state::{DraftSlot, State, UploadDialog};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
@@ -32,6 +33,7 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .child(if_exists_row(&dialog.options, SLOT))
         .child(group_title("Transmit"))
         .children(transmit_rows(&dialog.options, SLOT))
+        .children(videos_row(state, dialog))
         .child(group_title("Operations"))
         .children(operations_rows(&dialog.options, SLOT));
     col()
@@ -93,6 +95,21 @@ fn destination_choice(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>
         })
         .build(kit(), popups);
     el().grow(1.0).min_w(0.0).child(select)
+}
+
+// Resizing and watermarking come with saving as JPEG, which leaves videos out.
+fn videos_row(state: &State, dialog: &UploadDialog) -> Option<El> {
+    let selects_a_video = (state.browsing.action_targets().into_iter())
+        .any(|index| state.picture_sources().is_video(index));
+    (dialog.options.transmit == Transmit::SavedAsJpeg && selects_a_video).then(|| {
+        labelled_row(
+            "Videos",
+            text("Sent unchanged")
+                .key("upload-videos")
+                .font(type_::BODY)
+                .color(colors().muted),
+        )
+    })
 }
 
 fn selection_count(state: &State) -> El {

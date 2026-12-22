@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use photorig_core::{ImageRecord, MetadataFields, Orientation};
+use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
 use photorig_meta::{
-    CodeReplacementSet, Crop, ExpansionContext, expand_variables, sidecar_path_for,
+    CodeReplacementSet, Crop, ExpansionContext, existing_sidecar_of, expand_variables,
+    sidecar_path_for,
 };
 
 use super::metadata::TemplateUse;
@@ -73,10 +74,11 @@ fn photo_files_to_send(record: &ImageRecord, options: &SendOptions) -> Vec<PathB
 }
 
 fn plan_photo_file(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
-    match (request.options.saves_as_jpeg(), is_jpeg(&source)) {
-        (true, _) => vec![rendered_jpeg(request, source)],
-        (false, true) => vec![original_jpeg(request, source)],
-        (false, false) => raw_with_its_sidecar(request, source),
+    let saves_as_jpeg = request.options.saves_as_jpeg();
+    match (is_video_path(&source), saves_as_jpeg, is_jpeg(&source)) {
+        (true, ..) | (false, false, false) => original_with_its_sidecar(request, source),
+        (false, true, _) => vec![rendered_jpeg(request, source)],
+        (false, false, true) => vec![original_jpeg(request, source)],
     }
 }
 
@@ -120,8 +122,8 @@ fn pair_metadata_source(record: &ImageRecord, planned_source: &Path) -> Option<P
     is_the_companion.then(|| record.path.clone())
 }
 
-fn raw_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
-    let sidecar_name = remote_name(request, &source, "xmp");
+fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
+    let sidecar_name = remote_sidecar_name(request, &source);
     let sidecar = match (template_use(request), request.include_sidecar) {
         (Some(template), _) => Some(PlannedFile {
             source: source.clone(),
@@ -129,21 +131,32 @@ fn raw_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFi
             content: Content::TemplatedSidecar(template),
             remote_file_name: sidecar_name,
         }),
-        (None, true) if sidecar_path_for(&source).is_file() => Some(PlannedFile {
-            source: sidecar_path_for(&source),
+        (None, true) => existing_sidecar_of(&source).map(|sidecar| PlannedFile {
+            source: sidecar,
             metadata_source: None,
             content: Content::Original,
             remote_file_name: sidecar_name,
         }),
-        _ => None,
+        (None, false) => None,
     };
-    let raw = PlannedFile {
+    let original = PlannedFile {
         metadata_source: None,
         remote_file_name: remote_name(request, &source, &extension_of(&source)),
         content: Content::Original,
         source,
     };
-    std::iter::once(raw).chain(sidecar).collect()
+    std::iter::once(original).chain(sidecar).collect()
+}
+
+// A video's own `name.mov.xmp` keeps that name, or it would land on the sidecar of the picture of
+// its name.
+fn remote_sidecar_name(request: &SendRequest, source: &Path) -> String {
+    let is_own = sidecar_path_for(source).file_stem() == source.file_name();
+    let extension = match is_own {
+        true => format!("{}.xmp", extension_of(source)),
+        false => "xmp".to_owned(),
+    };
+    remote_name(request, source, &extension)
 }
 
 fn plan_voice_memo(request: &SendRequest) -> Option<PlannedFile> {
@@ -374,6 +387,29 @@ mod tests {
             .into_iter()
             .map(|planned| planned.remote_file_name)
             .collect()
+    }
+
+    #[test]
+    fn a_video_goes_as_it_is_and_its_own_sidecar_keeps_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a.NEF", "a.MOV", "a.MOV.xmp"] {
+            std::fs::write(folder.path().join(name), b"").unwrap();
+        }
+        let mut video = scenario();
+        video.record.path = folder.path().join("a.MOV");
+        video.include_sidecar = true;
+        video.options.transmit = Transmit::SavedAsJpeg;
+        video.options.watermark = Some(a_watermark());
+
+        assert!(
+            planned_contents(&video)
+                .iter()
+                .all(|content| matches!(content, Content::Original))
+        );
+        assert_eq!(planned_names(&video), ["a.MOV", "a.MOV.xmp"]);
+
+        video.options.rename_template = "match".into();
+        assert_eq!(planned_names(&video), ["match.MOV", "match.MOV.xmp"]);
     }
 
     fn paired(mut scenario: Scenario) -> Scenario {
