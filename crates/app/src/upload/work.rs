@@ -107,6 +107,7 @@ pub(crate) enum WorkNotice {
 pub(crate) struct UploadTarget {
     pub(crate) destination: ResolvedDestination,
     pub(crate) destination_name: String,
+    pub(crate) preset_id: Option<String>,
     pub(crate) if_exists: IfExists,
     pub(crate) log_folder: Option<PathBuf>,
 }
@@ -682,6 +683,7 @@ mod tests {
                 pinned_certificate: None,
             },
             destination_name: "agency".into(),
+            preset_id: None,
             if_exists: IfExists::default(),
             log_folder: None,
         }

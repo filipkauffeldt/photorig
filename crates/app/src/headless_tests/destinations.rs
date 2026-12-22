@@ -4,11 +4,13 @@ use photorig_transfer::{
 use rune_kit::NumberFieldState;
 
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
+use super::ftps_server::SelfSignedFtpsServer;
 use super::problem_details::shown_details;
 use super::ssh_server::HostKeyOnlySshServer;
 use super::*;
 use crate::problem::Problem;
-use crate::state::{ConnectionTest, Overlay, QueuedUpload};
+use crate::send::SendOptions;
+use crate::state::{ConnectionTest, Overlay, QueuedUpload, UploadPhase};
 use crate::upload::connection_test::{TestOutcome, TrustAction, TrustPrompt};
 use crate::upload::work::WorkNotice;
 
@@ -770,4 +772,56 @@ fn a_review_opening_over_the_template_editor_keeps_the_unsaved_edit() {
     app.settle();
 
     assert!(app.shows("unsaved-prompt"));
+}
+
+#[test]
+fn a_retry_after_trust_connects_with_the_certificate_that_was_pinned() {
+    let server = SelfSignedFtpsServer::spawn_refusing_the_login();
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let mut app = open(&folder);
+    let preset = DestinationPreset {
+        id: "agency-id".into(),
+        name: "agency".into(),
+        protocol: Protocol::Ftps,
+        host: "127.0.0.1".into(),
+        port: Some(server.port),
+        user: "photographer".into(),
+        remote_directory: String::new(),
+        passive_mode: true,
+        auth: AuthMethod::Password,
+        pinned_certificate: None,
+        auto_send_tagged: false,
+        include_xmp_sidecar: false,
+        default_destination: false,
+    };
+    keychain::store_password(&preset.id, PASSWORD).unwrap();
+    let destination = preset.resolve().unwrap();
+    app.runtime.update(move |state, _| {
+        state.uploads_ui.stage_presets(vec![preset]);
+        state.send_selection(destination, "agency", SendOptions::default(), false);
+    });
+    app.wait_until("the review of the certificate", |state| {
+        matches!(
+            state.preset_draft().map(|draft| &draft.test),
+            Some(ConnectionTest::Untrusted(_))
+        )
+    });
+    scroll_to_the_bottom_of_the_upload_settings(&mut app);
+    app.click("preset-trust");
+    wait_for_the_test_to_finish(&mut app);
+    app.runtime.update(|state, _| state.close_every_dialog());
+    app.settle();
+
+    let job = app.state().uploads.jobs()[0].job;
+    app.click("nav-uploads");
+    app.click(&format!("job{}-retry", job.0));
+
+    app.wait_until("the retry to fail", move |state| {
+        state.uploads.view_of(job).map(|view| view.phase) == Some(UploadPhase::Failed)
+    });
+    let failure = app.state().uploads.view_of(job).unwrap().failure.clone();
+    assert_eq!(
+        failure.as_deref(),
+        Some("login refused for photographer on 127.0.0.1")
+    );
 }

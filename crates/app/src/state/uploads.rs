@@ -1,12 +1,16 @@
+mod saved_destinations;
+mod send_history;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
 use photorig_meta::CodeReplacementSet;
-use photorig_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
+use photorig_transfer::{DestinationPreset, JobId, UploadEvent, UploadJob, UploadQueue};
 use rune::Waker;
 
+use self::send_history::SendHistory;
 use crate::file_ops::MovedFile;
 use crate::metadata::SaveCheck;
 use crate::send::{PlannedFile, restore_planned_file, save_planned_file};
@@ -135,6 +139,7 @@ pub(crate) struct QueuedUpload {
     pub(crate) job: UploadJob,
     pub(crate) planned: PlannedFile,
     pub(crate) destination_name: String,
+    pub(crate) preset_id: Option<String>,
     pub(crate) temporary_file: Option<PathBuf>,
     pub(crate) log_folder: Option<PathBuf>,
     pub(crate) copy_folder: Option<PathBuf>,
@@ -166,6 +171,7 @@ impl QueuedUpload {
             job,
             planned,
             destination_name: destination_name.to_owned(),
+            preset_id: None,
             temporary_file: None,
             log_folder: None,
             copy_folder: None,
@@ -175,7 +181,7 @@ impl QueuedUpload {
 
 struct Recipe {
     upload: QueuedUpload,
-    attempts: u32,
+    send_history: SendHistory,
 }
 
 impl Recipe {
@@ -194,6 +200,7 @@ impl Recipe {
             target: UploadTarget {
                 destination: self.upload.job.destination.clone(),
                 destination_name: self.upload.destination_name.clone(),
+                preset_id: self.upload.preset_id.clone(),
                 if_exists: self.upload.job.if_exists,
                 log_folder: self.upload.log_folder.clone(),
             },
@@ -302,7 +309,8 @@ impl Uploads {
 
     fn enqueue_as(&mut self, job_id: JobId, upload: QueuedUpload) {
         let job = upload.job.clone();
-        self.register(job_id, upload, UploadPhase::Queued, None, 0);
+        let send_history = SendHistory::default();
+        self.register(job_id, upload, UploadPhase::Queued, None, send_history);
         self.hand_to_the_queue(job_id, job);
     }
 
@@ -317,7 +325,7 @@ impl Uploads {
         upload: QueuedUpload,
         phase: UploadPhase,
         failure: Option<String>,
-        attempts: u32,
+        send_history: SendHistory,
     ) {
         self.remember_the_copy_to_save(job_id, &upload);
         let replaced_copy = match &upload.temporary_file {
@@ -329,7 +337,13 @@ impl Uploads {
             std::fs::remove_file(replaced_copy).ok();
         }
         self.show_in_the_list(job_id, &upload, phase, failure);
-        self.recipes.insert(job_id, Recipe { upload, attempts });
+        self.recipes.insert(
+            job_id,
+            Recipe {
+                upload,
+                send_history,
+            },
+        );
         self.unsaved_changes = true;
     }
 
@@ -467,7 +481,8 @@ impl Uploads {
     pub(crate) fn start_preparing(&mut self, upload: QueuedUpload) -> Result<JobId, String> {
         debug_assert!(upload.needs_preparing());
         let job_id = self.queue.reserve_job_id();
-        self.register(job_id, upload, UploadPhase::Preparing, None, 0);
+        let send_history = SendHistory::default();
+        self.register(job_id, upload, UploadPhase::Preparing, None, send_history);
         let request = self.recipes[&job_id].prepare_request(job_id);
         match self.prepare(request, SaveCheck::not_needed()) {
             Ok(()) => Ok(job_id),
@@ -495,18 +510,25 @@ impl Uploads {
             job,
             planned: prepared.planned,
             destination_name: prepared.target.destination_name,
+            preset_id: prepared.target.preset_id,
             temporary_file: prepared.is_temporary.then_some(prepared.local_path),
             log_folder: prepared.target.log_folder,
             copy_folder: prepared.copy_folder,
         };
-        let attempts = self.attempts_of(job_id);
-        self.register(job_id, upload.clone(), UploadPhase::Queued, None, attempts);
+        let send_history = self.send_history_of(job_id);
+        self.register(
+            job_id,
+            upload.clone(),
+            UploadPhase::Queued,
+            None,
+            send_history,
+        );
         self.hand_to_the_queue(job_id, upload.job);
         Some(job_id)
     }
 
-    fn attempts_of(&self, job: JobId) -> u32 {
-        self.recipes.get(&job).map_or(0, |recipe| recipe.attempts)
+    fn send_history_of(&self, job: JobId) -> SendHistory {
+        (self.recipes.get(&job)).map_or_else(SendHistory::default, |recipe| recipe.send_history)
     }
 
     fn prepare(&mut self, request: PrepareUpload, check: SaveCheck) -> Result<(), String> {
@@ -564,7 +586,13 @@ impl Uploads {
         !self.preparing.is_empty()
     }
 
-    pub(crate) fn retry(&mut self, job: JobId, check: SaveCheck) -> Result<(), String> {
+    pub(crate) fn retry(
+        &mut self,
+        job: JobId,
+        check: SaveCheck,
+        presets: &[DestinationPreset],
+    ) -> Result<(), String> {
+        self.take_the_presets_current_settings(job, presets)?;
         let is_waiting = (self.view_of(job)).is_some_and(|view| view.phase == UploadPhase::Waiting);
         match (self.unplanned.get(&job).cloned(), self.recipes.get(&job)) {
             (Some(photo), _) => {
@@ -925,12 +953,9 @@ impl Uploads {
             UploadEvent::Canceled { .. } => view.phase = UploadPhase::Canceled,
         }
         let phase = view.phase;
-        if counts_as_an_attempt(event)
-            && let Some(recipe) = self.recipes.get_mut(&job)
-        {
-            recipe.attempts = recipe.attempts.saturating_add(1);
-            self.unsaved_changes = true;
-        }
+        let history_grew =
+            (self.recipes.get_mut(&job)).is_some_and(|recipe| recipe.send_history.note(event));
+        self.unsaved_changes |= history_grew;
         // A server waited for reports again and again, and the queue file has nothing new to say.
         if saved_phase_of(phase) != saved_phase_of(phase_before) {
             self.unsaved_changes = true;
@@ -995,6 +1020,7 @@ impl Uploads {
             photo: upload.photo.clone(),
             planned: save_planned_file(&upload.planned),
             destination_name: upload.destination_name.clone(),
+            preset_id: upload.preset_id.clone(),
             destination: SavedDestination::of(&upload.job.destination)?,
             if_exists: upload.job.if_exists,
             log_folder: upload.log_folder.clone(),
@@ -1003,7 +1029,8 @@ impl Uploads {
             is_temporary: upload.temporary_file.is_some(),
             phase,
             failure: view.failure.clone().filter(|_| phase == SavedPhase::Failed),
-            attempts: recipe.attempts,
+            attempts: recipe.send_history.attempts,
+            has_sent_bytes: recipe.send_history.has_sent_bytes,
         })
     }
 
@@ -1041,16 +1068,21 @@ impl Uploads {
             },
             planned,
             destination_name: saved.destination_name,
+            preset_id: saved.preset_id,
             temporary_file: saved.is_temporary.then_some(saved.local_path),
             log_folder: saved.log_folder,
             copy_folder: saved.copy_folder,
         };
         let job_id = self.queue.reserve_job_id();
+        let send_history = SendHistory {
+            attempts: saved.attempts,
+            has_sent_bytes: saved.has_sent_bytes,
+        };
         match saved.phase {
             SavedPhase::Failed => {
-                self.restore_as_failed(job_id, upload, saved.failure, saved.attempts)
+                self.restore_as_failed(job_id, upload, saved.failure, send_history)
             }
-            _ => self.resume(job_id, upload, saved.attempts),
+            _ => self.resume(job_id, upload, send_history),
         }
     }
 
@@ -1059,7 +1091,7 @@ impl Uploads {
         job_id: JobId,
         upload: QueuedUpload,
         failure: Option<String>,
-        attempts: u32,
+        send_history: SendHistory,
     ) {
         self.clear_sending_mark(&upload.photo);
         if !self.has_sends(&upload.photo) {
@@ -1070,24 +1102,24 @@ impl Uploads {
             );
         }
         self.queue.restore_failed(job_id, upload.job.clone());
-        self.register(job_id, upload, UploadPhase::Failed, failure, attempts);
+        self.register(job_id, upload, UploadPhase::Failed, failure, send_history);
     }
 
-    fn resume(&mut self, job_id: JobId, upload: QueuedUpload, attempts: u32) {
+    fn resume(&mut self, job_id: JobId, upload: QueuedUpload, send_history: SendHistory) {
         if !upload.planned.source.exists() {
             let failure = Some(SOURCE_MISSING.to_owned());
-            self.restore_as_failed(job_id, upload, failure, attempts);
+            self.restore_as_failed(job_id, upload, failure, send_history);
             return;
         }
         self.mark_sending(upload.photo.clone());
         match upload.needs_preparing() {
             false => {
-                self.register(job_id, upload, UploadPhase::Queued, None, attempts);
+                self.register(job_id, upload, UploadPhase::Queued, None, send_history);
                 let job = self.recipes[&job_id].upload.job.clone();
                 self.hand_to_the_queue(job_id, job);
             }
             true => {
-                self.register(job_id, upload, UploadPhase::Preparing, None, attempts);
+                self.register(job_id, upload, UploadPhase::Preparing, None, send_history);
                 self.prepare_again(job_id);
             }
         }
@@ -1139,13 +1171,6 @@ fn saved_phase_of(phase: UploadPhase) -> Option<SavedPhase> {
         UploadPhase::Failed => Some(SavedPhase::Failed),
         UploadPhase::Succeeded | UploadPhase::Skipped | UploadPhase::Canceled => None,
     }
-}
-
-fn counts_as_an_attempt(event: &UploadEvent) -> bool {
-    matches!(
-        event,
-        UploadEvent::Started { .. } | UploadEvent::Retrying { .. }
-    )
 }
 
 impl Drop for Uploads {
@@ -1232,6 +1257,7 @@ mod tests {
             target: UploadTarget {
                 destination: upload.job.destination.clone(),
                 destination_name: upload.destination_name.clone(),
+                preset_id: None,
                 if_exists: Default::default(),
                 log_folder: None,
             },
@@ -1321,7 +1347,7 @@ mod tests {
             .unwrap();
         uploads.cancel_preparing(job);
 
-        uploads.retry(job, SaveCheck::not_needed()).unwrap();
+        uploads.retry(job, SaveCheck::not_needed(), &[]).unwrap();
 
         assert_eq!(uploads.view_of(job).unwrap().phase, UploadPhase::Preparing);
         let works = uploads.take_held_back_work();

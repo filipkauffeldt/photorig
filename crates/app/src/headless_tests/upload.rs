@@ -428,6 +428,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
                 target: crate::upload::work::UploadTarget {
                     destination,
                     destination_name: "agency".into(),
+                    preset_id: None,
                     if_exists: IfExists::Skip,
                     log_folder: None,
                 },
@@ -2070,4 +2071,83 @@ fn retry_all_starts_the_failed_jobs_oldest_first_and_leaves_canceled_and_waiting
     let phase_of = |job| app.state().uploads.view_of(job).unwrap().phase;
     assert_eq!(phase_of(waiting), UploadPhase::Waiting);
     assert_eq!(phase_of(canceled), UploadPhase::Canceled);
+}
+
+#[test]
+fn retry_all_does_not_redirect_a_half_sent_photo_to_the_server_its_destination_now_names() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ]);
+    let mut app = open(&folder);
+    let server_root = tempfile::tempdir().unwrap();
+    let refusing = super::ftp_server::ScriptedFtpServer::spawn(
+        server_root.path(),
+        super::ftp_server::ServerBehavior {
+            refuse_login: true,
+            ..super::ftp_server::ServerBehavior::default()
+        },
+    );
+    app.click("nav-uploads");
+    let half_sent = enqueue_untouched(&mut app, "a.jpg", refusing.address);
+    let unsent = enqueue_untouched(&mut app, "b.jpg", refusing.address);
+    wait_for_phase(&mut app, half_sent, UploadPhase::Failed);
+    wait_for_phase(&mut app, unsent, UploadPhase::Failed);
+    deliver_upload_event(
+        &mut app,
+        photorig_transfer::UploadEvent::Progress {
+            job: half_sent,
+            bytes_sent: 1,
+            bytes_total: 2,
+        },
+    );
+    deliver_upload_event(
+        &mut app,
+        photorig_transfer::UploadEvent::Failed {
+            job: half_sent,
+            file_name: "a.jpg".into(),
+            reason: "the connection to 127.0.0.1 was dropped".into(),
+            trust_problem: None,
+        },
+    );
+    app.runtime.update(|state, _| {
+        state.uploads_ui.stage_presets(vec![DestinationPreset {
+            id: "agency-id".into(),
+            name: "agency".into(),
+            protocol: Protocol::Ftp,
+            host: "elsewhere.invalid".into(),
+            port: None,
+            user: "photographer".into(),
+            remote_directory: String::new(),
+            passive_mode: true,
+            auth: AuthMethod::Password,
+            pinned_certificate: None,
+            auto_send_tagged: false,
+            include_xmp_sidecar: false,
+            default_destination: false,
+        }]);
+        state.uploads.hold_back_preparation();
+    });
+    app.settle();
+
+    app.click("panel-retry-all");
+
+    let started: Vec<(JobId, String)> = (app.state().uploads.take_held_back_work().iter())
+        .map(|work| match work {
+            PrepareWork::PrepareFile(file) => (
+                file.request.job,
+                file.request.target.destination.host.clone(),
+            ),
+            PrepareWork::PlanPhoto(plan) => {
+                (plan.placeholder, plan.photo.target.destination.host.clone())
+            }
+        })
+        .collect();
+    assert_eq!(started, [(unsent, "elsewhere.invalid".to_owned())]);
+    let toast = app.state().notices.toast().expect("a failure notice");
+    assert_eq!(toast.message, "Upload failed");
+    assert_eq!(
+        toast.detail.as_deref(),
+        Some("a.jpg: agency now points at another server; send the photo again")
+    );
 }

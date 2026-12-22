@@ -51,6 +51,10 @@ fn current_version() -> u32 {
     FORMAT_VERSION
 }
 
+fn taken_to_have_sent_bytes() -> bool {
+    true
+}
+
 impl QueueFile {
     pub(crate) fn new(jobs: Vec<SavedJob>, sent: Vec<SentRecord>) -> Self {
         Self {
@@ -67,6 +71,8 @@ pub(crate) struct SavedJob {
     pub(crate) photo: PathBuf,
     pub(crate) planned: SavedPlannedFile,
     pub(crate) destination_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) preset_id: Option<String>,
     pub(crate) destination: SavedDestination,
     pub(crate) if_exists: IfExists,
     #[serde(
@@ -90,6 +96,9 @@ pub(crate) struct SavedJob {
     pub(crate) failure: Option<String>,
     #[serde(default)]
     pub(crate) attempts: u32,
+    // A file from before this was kept may hold a half-sent job.
+    #[serde(default = "taken_to_have_sent_bytes")]
+    pub(crate) has_sent_bytes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,6 +237,7 @@ mod tests {
             photo: PathBuf::from("/photos/a.NEF"),
             planned: save_planned_file(&planned),
             destination_name: "agency".into(),
+            preset_id: Some("agency-id".into()),
             destination: SavedDestination {
                 protocol: Protocol::Ftp,
                 host: "ftp.example".into(),
@@ -248,6 +258,7 @@ mod tests {
             phase,
             failure: (phase == SavedPhase::Failed).then(|| "login refused".to_owned()),
             attempts: 3,
+            has_sent_bytes: false,
         }
     }
 

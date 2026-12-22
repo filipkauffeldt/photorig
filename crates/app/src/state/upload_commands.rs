@@ -301,9 +301,11 @@ impl State {
         options: SendOptions,
         include_sidecar: bool,
     ) {
+        let preset = self.uploads_ui.presets().find(destination_name);
         let target = UploadTarget {
             destination,
             destination_name: destination_name.to_owned(),
+            preset_id: preset.map(|preset| preset.keychain_account().to_owned()),
             if_exists: options.if_exists,
             log_folder: options.upload_log_folder.clone(),
         };
@@ -709,7 +711,8 @@ impl State {
         let check = self.metadata.retry_unsaved_then_check();
         let mut not_started = Vec::new();
         for &job in jobs {
-            match self.uploads.retry(job, check.clone()) {
+            let presets = &self.uploads_ui.presets().presets;
+            match self.uploads.retry(job, check.clone(), presets) {
                 Ok(()) => self.uploads.mark_sending_again(job),
                 Err(reason) => not_started.push(upload_not_started(&self.uploads, job, reason)),
             }
@@ -762,6 +765,7 @@ fn queued_upload_of(
         },
         planned,
         destination_name: target.destination_name.clone(),
+        preset_id: target.preset_id.clone(),
         temporary_file: None,
         log_folder: target.log_folder.clone(),
         copy_folder,
