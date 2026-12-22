@@ -86,6 +86,9 @@ fn entry_of(service: &str, account: &str) -> Result<Entry> {
 }
 
 fn ensure_a_default_store() -> Result<()> {
+    // Only test builds have the in-memory store, and no test may reach the machine's keychain.
+    #[cfg(any(test, feature = "in-memory-keychain"))]
+    use_in_memory_store();
     if keyring_core::get_default_store().is_some() {
         return Ok(());
     }
