@@ -103,7 +103,11 @@ fn job_state(job: &UploadJobView) -> El {
         UploadPhase::Canceled => "canceled".to_owned(),
         UploadPhase::Failed => "failed".to_owned(),
     };
-    text(shown).font(type_::SMALL).color(colors().dim)
+    let ink = match job.phase {
+        UploadPhase::Failed => colors().text,
+        _ => colors().dim,
+    };
+    text(shown).font(type_::SMALL).color(ink)
 }
 
 fn job_failure_details(job: &UploadJobView) -> Option<El> {

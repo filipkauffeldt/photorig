@@ -101,11 +101,11 @@ fn a_failed_send_shows_failed_above_an_earlier_send() {
 }
 
 #[test]
-fn a_photo_that_only_failed_shows_failed_on_its_dim_arrow() {
+fn a_photo_that_only_failed_shows_failed_on_its_mark() {
     let mut app = synthetic(40);
     record_send(&mut app, 6, KeptMark::Failed, LATER, "TT Bild FTP");
 
-    let card = rest_the_pointer_on(&mut app, "upload-arrow6");
+    let card = rest_the_pointer_on(&mut app, "upload-failed6");
 
     assert_eq!(card, Some(format!("Failed {}\nTT Bild FTP", minute(LATER))));
 }
