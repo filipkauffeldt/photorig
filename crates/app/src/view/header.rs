@@ -9,11 +9,10 @@ use rune_theme_opencode::icons;
 use super::folded_filters::filter_button;
 use super::glyphs;
 use super::mark_filters::mark_filters;
-use super::marks::grouped_thousands;
 use super::name_cut::cut_to;
 use super::sidebar::sidebar_toggle;
 use super::{giving_way_first, greyed_out_without_photos};
-use crate::settings::{NameTruncation, SortOrder};
+use crate::settings::{NameTruncation, Sorting};
 use crate::state::{
     Browsing, Crumb, Filter, Folder, FolderList, Overlay, Photos, Refresh, State, ViewMode,
     folders_above_the_open_folder, header_folds_its_filters, is_refreshing_folder,
@@ -55,7 +54,7 @@ pub(super) fn sheet_header(state: &State) -> El {
         &state.photos,
         state.browsing.filter(),
         &state.overlay,
-        general.sort,
+        general.sorting(),
         state.menus.sort_menu_is_open(),
     );
     let controls = [
@@ -99,14 +98,14 @@ fn filters_and_sort(
     photos: &Photos,
     filter: &Filter,
     overlay: &Overlay,
-    sort: SortOrder,
+    sorting: Sorting,
     sort_menu_is_open: bool,
 ) -> [El; 2] {
     match folds_filters {
-        true => [filter_button(filter, overlay), sort_icon_button(sort)],
+        true => [filter_button(filter, overlay), sort_icon_button(sorting)],
         false => [
             mark_filters(photos, filter),
-            sort_button(sort, sort_menu_is_open),
+            sort_button(sorting, sort_menu_is_open),
         ],
     }
 }
@@ -297,30 +296,6 @@ fn search_field(edit: &TextEdit) -> El {
         .child(close)
 }
 
-pub(super) fn pill(label: &str, count: Option<usize>, active: bool) -> Button {
-    let ink = if active {
-        colors().text
-    } else {
-        colors().muted
-    };
-    let shown = label.to_owned();
-    Button::new(label)
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Regular)
-        .pressed(active)
-        .label_with(move |style, _| {
-            row()
-                .gap(space::S)
-                .center_y()
-                .child(text(shown).font(style).color(ink))
-                .children(count.map(|count| {
-                    text(grouped_thousands(count))
-                        .font(type_::MONO)
-                        .color(colors().dim)
-                }))
-        })
-}
-
 fn sent_filter(filter: &Filter) -> Option<El> {
     if !filter.filters_sent() {
         return None;
@@ -374,9 +349,25 @@ fn removable_pill(name: &str) -> Button {
         })
 }
 
-fn sort_button(sort: SortOrder, sort_menu_is_open: bool) -> El {
-    let button = pill(sort.name(), None, false)
+fn sort_button(sorting: Sorting, sort_menu_is_open: bool) -> El {
+    let ink = colors().muted;
+    let name = sorting.order.name();
+    let reversed = sorting.reversed;
+    let button = Button::new(name)
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Regular)
         .expanded(sort_menu_is_open)
+        .label_with(move |style, _| {
+            row()
+                .gap(space::XS)
+                .center_y()
+                .child(text(name).font(style).color(ink))
+                .children(reversed.then(|| {
+                    icon(&glyphs::ARROW_DOWN, size::SORT_ARROW)
+                        .color(ink)
+                        .key("sort-reversed")
+                }))
+        })
         .on_press(open_sort_menu)
         .build(kit())
         .key("sort")
@@ -384,11 +375,16 @@ fn sort_button(sort: SortOrder, sort_menu_is_open: bool) -> El {
     sort_menu_anchor(button)
 }
 
-fn sort_icon_button(sort: SortOrder) -> El {
+fn sort_icon_button(sorting: Sorting) -> El {
+    let name = sorting.order.name();
+    let help = match sorting.reversed {
+        true => format!("{name}, reversed"),
+        false => name.to_owned(),
+    };
     let button = IconButton::new(&glyphs::SORT)
         .variant(IconButtonVariant::GhostMuted)
         .label("Sort")
-        .help(sort.name())
+        .help(help)
         .on_press(open_sort_menu)
         .build(kit())
         .key("sort");

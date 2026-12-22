@@ -11,7 +11,7 @@ use super::thumbnails::BASE_THUMBNAIL_EDGE;
 use crate::error::{AppError, describe};
 use crate::facts::read_capture_facts;
 use crate::library::{self, Item};
-use crate::settings::SortOrder;
+use crate::settings::Sorting;
 use crate::state::compare_in_sort_order;
 
 const TILES_PER_COVER: usize = 4;
@@ -26,7 +26,7 @@ type Serve = Arc<dyn Fn(&CoverJob) + Send + Sync>;
 pub(crate) struct CoverRequest {
     pub(crate) folder: PathBuf,
     pub(crate) photo_count: usize,
-    pub(crate) sort: SortOrder,
+    pub(crate) sorting: Sorting,
 }
 
 struct CoverJob {
@@ -213,7 +213,7 @@ impl FolderCovers {
         known_capture_times_of: &impl Fn(&Path) -> KnownCaptureTimes,
     ) -> HeldCover {
         let held = HeldCover::new();
-        let known_capture_times = match request.sort.needs_capture_times() {
+        let known_capture_times = match request.sorting.order.needs_capture_times() {
             true => known_capture_times_of(&request.folder),
             false => KnownCaptureTimes::default(),
         };
@@ -238,7 +238,7 @@ impl FolderCovers {
 fn decode_into_the_tiles(job: &CoverJob) {
     let photos = first_photos_in_sort_order(
         &job.request.folder,
-        job.request.sort,
+        job.request.sorting,
         &job.known_capture_times,
         || job.is_cancelled(),
     );
@@ -254,7 +254,7 @@ fn decode_into_the_tiles(job: &CoverJob) {
 
 fn first_photos_in_sort_order(
     folder: &Path,
-    sort: SortOrder,
+    sorting: Sorting,
     known_capture_times: &KnownCaptureTimes,
     is_cancelled: impl Fn() -> bool,
 ) -> Result<Vec<Item>, AppError> {
@@ -264,7 +264,7 @@ fn first_photos_in_sort_order(
             return Ok(Vec::new());
         }
         let path = photo.path();
-        let capture_time = match sort.needs_capture_times() {
+        let capture_time = match sorting.order.needs_capture_times() {
             true => capture_time_of(&path, known_capture_times),
             false => None,
         };
@@ -272,7 +272,11 @@ fn first_photos_in_sort_order(
     }
     photos.sort_by(
         |(first_path, first_time, _), (second_path, second_time, _)| {
-            compare_in_sort_order((first_path, *first_time), (second_path, *second_time), sort)
+            compare_in_sort_order(
+                (first_path, *first_time),
+                (second_path, *second_time),
+                sorting,
+            )
         },
     );
     Ok(photos
@@ -308,6 +312,7 @@ mod tests {
     use super::*;
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::facts::tests::jpeg_taken_with;
+    use crate::settings::SortOrder;
     use crate::work_gate::WorkGate;
 
     const PATIENCE: Duration = Duration::from_secs(30);
@@ -326,16 +331,23 @@ mod tests {
         KnownCaptureTimes::default()
     }
 
-    fn cover_names(folder: &Path, sort: SortOrder) -> Vec<String> {
-        cover_names_knowing(folder, sort, &nothing_known(folder))
+    fn forward(sort: SortOrder) -> Sorting {
+        Sorting {
+            order: sort,
+            reversed: false,
+        }
+    }
+
+    fn cover_names(folder: &Path, sorting: Sorting) -> Vec<String> {
+        cover_names_knowing(folder, sorting, &nothing_known(folder))
     }
 
     fn cover_names_knowing(
         folder: &Path,
-        sort: SortOrder,
+        sorting: Sorting,
         known_capture_times: &KnownCaptureTimes,
     ) -> Vec<String> {
-        let photos = first_photos_in_sort_order(folder, sort, known_capture_times, || false);
+        let photos = first_photos_in_sort_order(folder, sorting, known_capture_times, || false);
         photos.unwrap().iter().map(Item::name).collect()
     }
 
@@ -343,7 +355,7 @@ mod tests {
         CoverRequest {
             folder: folder.to_owned(),
             photo_count: 1,
-            sort: SortOrder::CaptureTime,
+            sorting: forward(SortOrder::CaptureTime),
         }
     }
 
@@ -358,13 +370,26 @@ mod tests {
         ]);
 
         assert_eq!(
-            cover_names(folder.path(), SortOrder::CaptureTime),
+            cover_names(folder.path(), forward(SortOrder::CaptureTime)),
             ["e.jpg", "d.jpg", "c.jpg", "b.jpg"]
         );
         assert_eq!(
-            cover_names(folder.path(), SortOrder::Filename),
+            cover_names(folder.path(), forward(SortOrder::Filename)),
             ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
         );
+        assert_eq!(
+            cover_names(
+                folder.path(),
+                Sorting {
+                    order: SortOrder::CaptureTime,
+                    reversed: true,
+                },
+            ),
+            ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+        );
+        let mut reversed_request = request_for(folder.path());
+        reversed_request.sorting.reversed = true;
+        assert_ne!(request_for(folder.path()), reversed_request);
     }
 
     #[test]
@@ -383,7 +408,7 @@ mod tests {
             ("c.jpg".into(), taken(10)),
         ]));
 
-        let names = cover_names_knowing(folder.path(), SortOrder::CaptureTime, &known);
+        let names = cover_names_knowing(folder.path(), forward(SortOrder::CaptureTime), &known);
 
         assert_eq!(names, ["c.jpg", "b.jpg", "a.jpg"]);
     }
@@ -393,7 +418,7 @@ mod tests {
         let folder = folder_of(&[("a.jpg", 1), ("b.jpg", 2), ("c.jpg", 3)]);
         let known: KnownCaptureTimes = Arc::new(HashMap::from([("a.jpg".into(), None)]));
 
-        let names = cover_names_knowing(folder.path(), SortOrder::CaptureTime, &known);
+        let names = cover_names_knowing(folder.path(), forward(SortOrder::CaptureTime), &known);
 
         assert_eq!(names, ["b.jpg", "c.jpg", "a.jpg"]);
     }
@@ -404,7 +429,7 @@ mod tests {
 
         let photos = first_photos_in_sort_order(
             folder.path(),
-            SortOrder::CaptureTime,
+            forward(SortOrder::CaptureTime),
             &KnownCaptureTimes::default(),
             || true,
         );
@@ -462,7 +487,7 @@ mod tests {
         let requests = [
             request_for(by_time.path()),
             CoverRequest {
-                sort: SortOrder::Filename,
+                sorting: forward(SortOrder::Filename),
                 ..request_for(by_name.path())
             },
         ];

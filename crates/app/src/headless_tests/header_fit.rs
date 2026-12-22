@@ -502,6 +502,12 @@ fn the_folded_sort_button_names_the_current_sort_on_hover_and_opens_the_sort_men
 
     assert_eq!(tooltip_over(&mut app, sort).as_deref(), Some("Filename"));
     assert!(app.saved_settings().contains("sort = \"filename\""));
+
+    app.choose_sort("sort-reverse-order");
+    assert_eq!(
+        tooltip_over(&mut app, sort).as_deref(),
+        Some("Filename, reversed")
+    );
 }
 
 #[test]
@@ -510,7 +516,9 @@ fn switching_the_sort_order_moves_nothing_in_the_folded_header() {
     let by_capture_time = rects(&app, &FOLDED_HEADER);
 
     app.choose_sort("sort-filename");
+    assert_eq!(rects(&app, &FOLDED_HEADER), by_capture_time);
 
+    app.choose_sort("sort-reverse-order");
     assert_eq!(rects(&app, &FOLDED_HEADER), by_capture_time);
 }
 

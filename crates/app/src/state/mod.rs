@@ -463,7 +463,7 @@ impl State {
             self.browsing.filter(),
             &self.metadata,
             &self.uploads,
-            self.settings.general.sort,
+            self.settings.general.sorting(),
             &self.folder_ranks(),
         )
     }

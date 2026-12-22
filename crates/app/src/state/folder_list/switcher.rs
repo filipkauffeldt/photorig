@@ -10,7 +10,7 @@ use super::list::{ALL_FOLDERS, names_of};
 use super::{FolderList, FolderRow};
 use crate::folder_identity::{ViewedFolders, same_folder};
 use crate::loader::{CoverRequest, CoverTiles, KnownCaptureTimes};
-use crate::settings::SortOrder;
+use crate::settings::Sorting;
 
 const FEWEST_FOLDERS_TO_SWITCH_BETWEEN: usize = 2;
 pub(crate) const FOLDER_SWITCHER: &str = "folder-switcher";
@@ -247,11 +247,11 @@ impl State {
     }
 
     fn cards_for_views(&self, views: Vec<ViewedFolders>) -> Vec<SwitcherCard> {
-        let sort = self.settings.general.sort;
+        let sorting = self.settings.general.sorting();
         (views.into_iter())
             .map(|viewed| {
                 let rows = self.folder_list.rows_in(&viewed);
-                card_of(viewed, &rows, sort)
+                card_of(viewed, &rows, sorting)
             })
             .collect()
     }
@@ -290,7 +290,7 @@ fn selection_after_taking(selected: usize, taken: usize, cards_left: usize) -> u
     }
 }
 
-fn card_of(folders: ViewedFolders, rows: &[FolderRow], sort: SortOrder) -> SwitcherCard {
+fn card_of(folders: ViewedFolders, rows: &[FolderRow], sorting: Sorting) -> SwitcherCard {
     let name = match (&folders, rows) {
         (ViewedFolders::All, _) => ALL_FOLDERS.to_owned(),
         (ViewedFolders::These(_), [only]) => only.name_with_parent(),
@@ -304,16 +304,16 @@ fn card_of(folders: ViewedFolders, rows: &[FolderRow], sort: SortOrder) -> Switc
         photo_count: rows.iter().map(|row| row.photo_count).sum(),
         folders,
         tiles: None,
-        cover: cover_request_of(rows, sort),
+        cover: cover_request_of(rows, sorting),
     }
 }
 
-fn cover_request_of(rows: &[FolderRow], sort: SortOrder) -> Option<CoverRequest> {
+fn cover_request_of(rows: &[FolderRow], sorting: Sorting) -> Option<CoverRequest> {
     let first = rows.first()?;
     Some(CoverRequest {
         folder: first.path.clone(),
         photo_count: first.photo_count.unwrap_or_default(),
-        sort,
+        sorting,
     })
 }
 

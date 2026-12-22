@@ -45,6 +45,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::ToggleAutoAdvance, "Auto-advance"),
     (Action::ToggleShowCrop, "Show crop"),
     (Action::ToggleFocusPoint, "Show focus point"),
+    (Action::ReverseSortOrder, "Reverse sort order"),
     (Action::PlayVoiceMemo, "Play voice memo"),
     (Action::SelectAll, "Select all"),
     (Action::SelectNone, "Select none"),

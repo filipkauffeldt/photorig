@@ -258,9 +258,11 @@ fn general_settings_change_auto_advance_and_sort() {
 
     app.click("auto-advance-switch");
     app.click_text("Filename");
+    app.click("reverse-order-switch");
 
     assert!(app.state().settings.general.auto_advance);
     assert_eq!(app.state().settings.general.sort, SortOrder::Filename);
+    assert!(app.state().settings.general.reverse_sort);
 }
 
 #[test]

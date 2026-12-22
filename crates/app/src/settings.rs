@@ -419,6 +419,7 @@ pub(crate) struct General {
     pub(crate) show_crop: bool,
     pub(crate) show_focus_point: bool,
     pub(crate) sort: SortOrder,
+    pub(crate) reverse_sort: bool,
     pub(crate) thumbnails_per_row: ThumbnailsPerRow,
     pub(crate) multiple_folders: MultipleFolders,
     pub(crate) file_name_truncation: NameTruncation,
@@ -436,6 +437,7 @@ impl Default for General {
             show_crop: true,
             show_focus_point: false,
             sort: SortOrder::default(),
+            reverse_sort: false,
             thumbnails_per_row: ThumbnailsPerRow::default(),
             multiple_folders: MultipleFolders::default(),
             file_name_truncation: NameTruncation::End,
@@ -449,6 +451,13 @@ impl Default for General {
 }
 
 impl General {
+    pub(crate) fn sorting(&self) -> Sorting {
+        Sorting {
+            order: self.sort,
+            reversed: self.reverse_sort,
+        }
+    }
+
     pub(crate) fn truncation_of(&self, names: NameKind) -> NameTruncation {
         match names {
             NameKind::File => self.file_name_truncation,
@@ -599,6 +608,12 @@ fn limit_named_by_an_older_version(name: &str) -> Option<SwitcherLimit> {
         _ => return None,
     };
     SwitcherLimit::new(views)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Sorting {
+    pub(crate) order: SortOrder,
+    pub(crate) reversed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1228,6 +1243,7 @@ mod tests {
         let settings: Settings = toml::from_str("[general]\nthumbnails_per_row = 40.0\n").unwrap();
 
         assert_eq!(settings.general.thumbnails_per_row.count(), 6.0);
+        assert!(!settings.general.reverse_sort);
         assert_eq!(settings.panels, Panels::default());
         assert_eq!(settings.editor.arguments, "{files}");
     }

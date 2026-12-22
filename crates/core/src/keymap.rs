@@ -85,6 +85,7 @@ pub enum Action {
     ToggleAutoAdvance,
     ToggleShowCrop,
     ToggleFocusPoint,
+    ReverseSortOrder,
     PlayVoiceMemo,
     DeleteSelection,
     RenameSelection,

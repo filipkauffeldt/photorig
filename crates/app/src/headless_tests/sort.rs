@@ -53,12 +53,14 @@ fn turn_on_auto_advance(app: &mut Harness) {
 fn items_with_a_check(app: &Harness) -> Vec<&'static str> {
     MENU_ITEMS
         .into_iter()
-        .filter(|(key, _)| {
+        .map(|(key, _)| key)
+        .chain(["sort-reverse-order"])
+        .filter(|key| {
             let item_path = app
                 .runtime
                 .elements()
                 .into_iter()
-                .find(|element| element.key.as_deref() == Some(key))
+                .find(|element| element.key.as_deref() == Some(*key))
                 .map(|element| element.path)
                 .unwrap_or_else(|| panic!("no menu item {key}"));
             let check_mark = format!("{item_path}/indicator/");
@@ -68,7 +70,6 @@ fn items_with_a_check(app: &Harness) -> Vec<&'static str> {
                     && element.opacity > 0.5
             })
         })
-        .map(|(key, _)| key)
         .collect()
 }
 
@@ -97,6 +98,8 @@ fn the_sort_menu_lists_capture_time_and_filename_before_a_separator_and_the_mark
     assert!(top("sort-menu-sep") < top("sort-rating"));
     assert!(top("sort-rating") < top("sort-label"));
     assert!(top("sort-label") < top("sort-tagged"));
+    assert!(top("sort-tagged") < top("sort-menu-reverse-sep"));
+    assert!(top("sort-menu-reverse-sep") < top("sort-reverse-order"));
 }
 
 #[test]
@@ -118,6 +121,38 @@ fn picking_an_order_in_the_menu_sorts_closes_the_menu_and_remembers_it() {
     assert!(app.saved_settings().contains("sort = \"filename\""));
     app.click("sort");
     assert_eq!(items_with_a_check(&app), ["sort-filename"]);
+}
+
+#[test]
+fn picking_reverse_order_reverses_the_grid_keeps_the_active_photo_and_saves_the_flag() {
+    let folder = five_photos_taken_in_reverse_name_order();
+    let mut app = open(&folder);
+    go_to(&mut app, "a.jpg");
+    assert_eq!(cursor_name(&app), "a.jpg");
+
+    app.choose_sort("sort-reverse-order");
+
+    assert_eq!(
+        app.visible_names(),
+        ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
+    );
+    assert_eq!(cursor_name(&app), "a.jpg");
+    assert_eq!(app.selected(), [index_of(&app, "a.jpg")]);
+    assert!(app.state().settings.general.reverse_sort);
+    assert!(app.saved_settings().contains("reverse_sort = true"));
+    assert!(!app.shows("sort-reverse-order"));
+    app.click("sort");
+    assert_eq!(
+        items_with_a_check(&app),
+        ["sort-capture-time", "sort-reverse-order"]
+    );
+    app.click("sort-filename");
+    assert!(!app.shows("sort-filename"));
+    assert!(app.state().settings.general.reverse_sort);
+    assert_eq!(
+        app.visible_names(),
+        ["e.jpg", "d.jpg", "c.jpg", "b.jpg", "a.jpg"]
+    );
 }
 
 #[test]
@@ -380,17 +415,35 @@ fn the_pill_is_wide_enough_for_the_longest_order_name() {
     let mut app = synthetic(12);
     let pill = rect_of(&app, "sort");
 
-    for (key, sort) in MENU_ITEMS {
-        app.choose_sort(key);
-        let name = app
-            .runtime
-            .elements()
-            .into_iter()
-            .find(|element| element.text.as_deref() == Some(sort.name()))
-            .unwrap_or_else(|| panic!("no pill text {}", sort.name()));
+    for reversed in [false, true] {
+        for (key, sort) in MENU_ITEMS {
+            app.choose_sort(key);
+            if app.state().settings.general.reverse_sort != reversed {
+                app.choose_sort("sort-reverse-order");
+            }
+            let name = app
+                .runtime
+                .elements()
+                .into_iter()
+                .find(|element| element.text.as_deref() == Some(sort.name()))
+                .unwrap_or_else(|| panic!("no pill text {}", sort.name()));
 
-        assert_eq!(rect_of(&app, "sort"), pill);
-        assert!(name.rect[0] >= pill[0] && name.rect[0] + name.rect[2] <= pill[0] + pill[2]);
+            assert_eq!(rect_of(&app, "sort"), pill);
+            assert!(name.rect[0] >= pill[0] && name.rect[0] + name.rect[2] <= pill[0] + pill[2]);
+            assert!(!name.text_cut, "{}", sort.name());
+            if reversed {
+                let arrow = app
+                    .runtime
+                    .elements()
+                    .into_iter()
+                    .find(|element| element.key.as_deref() == Some("sort-reversed"))
+                    .unwrap_or_else(|| panic!("no arrow beside {}", sort.name()));
+                assert!(
+                    arrow.rect[0] >= pill[0] && arrow.rect[0] + arrow.rect[2] <= pill[0] + pill[2]
+                );
+                assert!(name.rect[0] + name.rect[2] <= arrow.rect[0]);
+            }
+        }
     }
 }
 

@@ -63,6 +63,7 @@ impl State {
             Action::ToggleAutoAdvance => self.toggle_auto_advance(),
             Action::ToggleShowCrop => self.toggle_show_crop(),
             Action::ToggleFocusPoint => self.toggle_show_focus_point(),
+            Action::ReverseSortOrder => self.toggle_reverse_sort(transaction),
             Action::CloseLoupe if self.browsing.search().is_open() => {
                 self.close_search(transaction)
             }
