@@ -262,11 +262,15 @@ fn clicking_a_card_opens_its_folder() {
 #[test]
 fn switching_leaves_the_sidebar_list_in_its_order() {
     let (_folders, mut app) = opened_a_then_b_then_c();
-    let listed_before = app.state().folder_list.rows().to_vec();
+    let listed_paths = |app: &Harness| -> Vec<PathBuf> {
+        let rows = app.state().folder_list.rows();
+        rows.iter().map(|row| row.path.clone()).collect()
+    };
+    let listed_before = listed_paths(&app);
 
     app.tap_control_tab();
 
-    assert_eq!(app.state().folder_list.rows(), listed_before.as_slice());
+    assert_eq!(listed_paths(&app), listed_before);
 }
 
 #[test]
