@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rune::Mods;
 
@@ -35,15 +36,24 @@ impl Drive {
     }
 
     fn unplug(&self, name: &str) {
-        std::fs::rename(self.folder(name), self.set_aside(name)).unwrap();
+        rename_once_released(&self.folder(name), &self.set_aside(name));
     }
 
     fn plug_in(&self, name: &str) {
-        std::fs::rename(self.set_aside(name), self.folder(name)).unwrap();
+        rename_once_released(&self.set_aside(name), &self.folder(name));
     }
 
     fn set_aside(&self, name: &str) -> PathBuf {
         self.root.path().join(format!("{name}.{UNPLUGGED}"))
+    }
+}
+
+// Windows refuses to rename a folder while a background reader still has one of its files open.
+fn rename_once_released(from: &Path, to: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while let Err(refusal) = std::fs::rename(from, to) {
+        assert!(Instant::now() < deadline, "{}: {refusal}", from.display());
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
