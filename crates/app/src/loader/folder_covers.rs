@@ -8,6 +8,7 @@ use chrono::NaiveDateTime;
 use rune::Pixels;
 
 use super::thumbnails::BASE_THUMBNAIL_EDGE;
+use crate::contained_panic::contain_a_panic;
 use crate::error::{AppError, describe};
 use crate::facts::read_capture_facts;
 use crate::library::{self, Item};
@@ -156,7 +157,8 @@ fn spawn_worker(queue: &Arc<Queue>, serve: &Serve) -> bool {
 fn serve_until_closed(queue: &Queue, serve: &(dyn Fn(&CoverJob) + Send + Sync)) {
     while let Some(job) = queue.take_next() {
         if !job.is_cancelled() {
-            serve(&job);
+            // Its tiles stay empty, as for a folder that cannot be listed.
+            let _ = contain_a_panic(|| serve(&job));
         }
     }
 }
@@ -574,6 +576,25 @@ mod tests {
             slow.started.recv_timeout(PATIENCE).unwrap();
         }
         assert_eq!(slow.running_at_most.load(Ordering::SeqCst), COVER_WORKERS);
+    }
+
+    #[test]
+    fn a_cover_that_panics_leaves_its_workers_serving_the_next_ones() {
+        let (served, results) = mpsc::channel();
+        let served = Mutex::new(served);
+        let mut covers = FolderCovers::serving_with(move |job| {
+            let folder = job.request.folder.clone();
+            assert!(!folder.starts_with("/bad"), "covering fails");
+            served.lock().unwrap().send(folder).unwrap();
+        });
+        let requests = requests_for_folders(&["/bad/a", "/bad/b", "/good"]);
+
+        covers.tiles_for(&requests, false, nothing_known);
+
+        assert_eq!(
+            results.recv_timeout(PATIENCE).unwrap(),
+            PathBuf::from("/good")
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use rune::Pixels;
 
 use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, lock};
+use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
 use crate::error::describe;
 use crate::facts::read_movie_info;
@@ -104,7 +105,10 @@ impl Queue {
 
 pub(super) fn work(shared: &Shared) {
     while let Some((index, job)) = shared.thumbnails.take_most_urgent() {
-        decode_into(shared, index, &job);
+        if contain_a_panic(|| decode_into(shared, index, &job)).is_err() {
+            shared.failed.fetch_add(1, Ordering::Relaxed);
+            shared.show_as_unreadable(index);
+        }
         shared.thumbnails.finish_one();
     }
 }
@@ -284,6 +288,26 @@ mod tests {
 
         wait_until("thumbnail", || texture.size() == (320, 213));
         assert_eq!(cache.usage().bytes, 320 * 213 * 4);
+    }
+
+    #[test]
+    fn a_thumbnail_that_panics_is_unreadable_and_the_next_one_is_decoded() {
+        let loader = Loader::new(synthetic_items(2), false);
+        let cache = ThumbnailCache::default();
+        loader.release_thumbnail_decodes_into_a_panic();
+
+        cache.any_texture(0, &loader);
+        wait_until("the failed thumbnail", || {
+            loader.thumbnails_outstanding() == 0
+        });
+        let next = cache.any_texture(1, &loader);
+
+        wait_until("the next thumbnail", || next.size() == (320, 213));
+        assert!(loader.is_unreadable(0) && !loader.is_unreadable(1));
+        assert!(
+            (loader.take_events().iter())
+                .any(|event| matches!(event, LoaderEvent::UnreadableChanged))
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ use std::time::Duration;
 use photorig_core::Orientation;
 use rune::Waker;
 
+use crate::contained_panic::StoppedUnexpectedly;
 use crate::detail_region::PixelBounds;
 use crate::error::{AppError, describe};
 use crate::facts::CaptureFacts;
@@ -79,6 +80,7 @@ struct Shared {
     facts_gate: WorkGate,
     thumbnail_gate: WorkGate,
     loupe_render_gate: WorkGate,
+    histogram_gate: WorkGate,
     waker: OnceLock<Waker>,
     closed: AtomicBool,
     decoded: AtomicUsize,
@@ -106,6 +108,20 @@ impl Shared {
 
     fn mark_unreadable(&self, index: usize) -> bool {
         lock(&self.unreadable).insert(index)
+    }
+
+    fn show_as_unreadable(&self, index: usize) {
+        if self.mark_unreadable(index) {
+            self.publish(LoaderEvent::UnreadableChanged);
+        }
+    }
+
+    fn report_a_stopped_decode(&self, index: usize, stopped: StoppedUnexpectedly) {
+        self.show_as_unreadable(index);
+        self.publish(LoaderEvent::Failed {
+            index,
+            reason: stopped.to_string(),
+        });
     }
 
     fn clear_unreadable(&self, index: usize) -> bool {
@@ -189,6 +205,7 @@ impl Loader {
             facts_gate: facts_gate.clone(),
             thumbnail_gate: WorkGate::default(),
             loupe_render_gate: WorkGate::default(),
+            histogram_gate: WorkGate::default(),
             waker: OnceLock::new(),
             closed: AtomicBool::new(false),
             decoded: AtomicUsize::new(0),
@@ -269,6 +286,11 @@ impl Loader {
     #[cfg(test)]
     pub(crate) fn release_loupe_renders(&self) {
         self.shared.loupe_render_gate.release();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_thumbnail_decodes_into_a_panic(&self) {
+        self.shared.thumbnail_gate.release_into_a_panic();
     }
 
     #[cfg(test)]
