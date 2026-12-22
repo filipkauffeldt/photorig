@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use photorig_core::CardId;
-use photorig_ingest::{Card, CardSurvey, survey_card};
+use photorig_ingest::{Card, CardSurvey, IngestHistory, survey_card};
 use rune::{TextEdit, Tx};
 
 use super::{DialogPlace, Overlay, State, ViewMode, canonical, titled};
@@ -50,7 +50,10 @@ impl State {
                 self.settings.ingest.destination = path;
                 self.survey_cards_on_the_sheet();
             }
-            IngestPath::Backup => self.settings.ingest.backup = path,
+            IngestPath::Backup => {
+                self.settings.ingest.backup = path;
+                self.survey_cards_on_the_sheet();
+            }
             IngestPath::Template => return self.set_active_template_from_ingest(path),
         }
         self.save_ingest_settings();
@@ -83,6 +86,11 @@ impl State {
 
     pub(crate) fn toggle_ingest_skip(&mut self) {
         self.settings.ingest.skip_ingested = !self.settings.ingest.skip_ingested;
+        self.save_ingest_settings();
+    }
+
+    pub(crate) fn toggle_ingest_copy_missing(&mut self) {
+        self.settings.ingest.copy_missing = !self.settings.ingest.copy_missing;
         self.save_ingest_settings();
     }
 
@@ -210,8 +218,7 @@ impl State {
     }
 
     fn survey_card_in_background(&mut self, card: &Card) {
-        let destination = self.settings.ingest.destination.clone();
-        let history = self.ingest.history_of(destination.as_deref());
+        let history = self.ingest.history_of(&self.settings.ingest);
         let post = self.ingest.inbox.post();
         let card = card.clone();
         let surveying = std::thread::Builder::new()
@@ -219,7 +226,7 @@ impl State {
             .spawn(move || match survey_card(&card, history.as_ref()) {
                 Ok(survey) => post.send(IngestMessage::CardSurveyed {
                     card: card.id(),
-                    destination,
+                    history,
                     survey,
                 }),
                 Err(error) => eprintln!("card survey: {}", error),
@@ -232,10 +239,10 @@ impl State {
     pub(super) fn record_survey_for(
         &mut self,
         card: CardId,
-        destination: Option<&Path>,
+        surveyed_against: Option<IngestHistory>,
         survey: CardSurvey,
     ) {
-        if self.settings.ingest.destination.as_deref() == destination {
+        if self.ingest.history_of(&self.settings.ingest) == surveyed_against {
             self.ingest.available.record_survey(card, survey);
         }
     }
@@ -279,7 +286,24 @@ impl State {
             Ok(_) | Err(OrderError::NoDestination) => None,
             Err(error) => Some(error.problem()),
         };
-        self.ingest.problem.clone().or(from_settings)
+        let unchecked = || self.unchecked_copies_problem();
+        self.ingest
+            .problem
+            .clone()
+            .or(from_settings)
+            .or_else(unchecked)
+    }
+
+    fn unchecked_copies_problem(&self) -> Option<Problem> {
+        let filters = self.settings.ingest.ingest_filters();
+        let failure = self
+            .ingest
+            .sources_to_copy()
+            .find_map(|source| source.check_failure(&filters))?;
+        Some(Problem::new(
+            "Cannot check ingested files",
+            failure.to_owned(),
+        ))
     }
 
     pub(crate) fn can_start_ingest(&self) -> bool {

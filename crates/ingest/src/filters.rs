@@ -46,6 +46,7 @@ pub struct IngestFilters {
     pub file_types: FileTypes,
     pub lock: LockFilter,
     pub skip_ingested: bool,
+    pub copy_missing: bool,
 }
 
 impl Default for IngestFilters {
@@ -54,6 +55,7 @@ impl Default for IngestFilters {
             file_types: FileTypes::All,
             lock: LockFilter::All,
             skip_ingested: true,
+            copy_missing: true,
         }
     }
 }

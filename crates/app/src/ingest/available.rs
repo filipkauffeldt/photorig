@@ -26,6 +26,10 @@ impl AvailableCard {
     pub(crate) fn first_file(&self, filters: &IngestFilters) -> Option<&FirstFile> {
         self.survey.as_ref()?.first_file(filters)
     }
+
+    pub(crate) fn check_failure(&self, filters: &IngestFilters) -> Option<&str> {
+        self.survey.as_ref()?.check_failure(filters)
+    }
 }
 
 #[derive(Debug, Default)]

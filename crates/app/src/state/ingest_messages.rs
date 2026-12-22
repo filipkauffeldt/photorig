@@ -1,4 +1,4 @@
-use photorig_core::{CardId, IngestEvent};
+use photorig_core::{CardId, FileCounts, IngestEvent};
 use rune::Tx;
 
 use super::grid::PlaceInGrid;
@@ -67,10 +67,6 @@ impl State {
                     self.reject_card(card, problem.clone());
                 }
             }
-            IngestMessage::TemplateSkipped { photo, reason } => {
-                let summary = format!("Template not applied: {photo}");
-                self.notices.show_failure(Problem::new(summary, reason));
-            }
             IngestMessage::VolumeAppeared { card, media } => {
                 self.offer_card(card, media, CardOrigin::MountedVolume);
                 self.check_the_listed_folders(transaction);
@@ -86,9 +82,9 @@ impl State {
             } => self.apply_card_ejected(card, &label, result),
             IngestMessage::CardSurveyed {
                 card,
-                destination,
+                history,
                 survey,
-            } => self.record_survey_for(card, destination.as_deref(), survey),
+            } => self.record_survey_for(card, history, survey),
             IngestMessage::FreeSpaceMeasured { folder, available } => {
                 self.ingest.record_free_space(folder, available)
             }
@@ -153,12 +149,18 @@ impl State {
                 files_total,
                 bytes_done,
                 bytes_total,
+                counts,
             } => {
                 self.record_card_progress(
                     card,
                     (files_done, files_total),
                     (bytes_done, bytes_total),
+                    counts,
                 );
+                return false;
+            }
+            IngestEvent::MetadataSkipped { card, name, reason } => {
+                self.report_skipped_metadata(card, name, reason);
                 return false;
             }
             IngestEvent::CardFinished { card } => self.finish_card(card),
@@ -181,6 +183,17 @@ impl State {
         }
     }
 
+    fn report_skipped_metadata(&mut self, card: CardId, name: String, reason: String) {
+        let summary = format!("Metadata not applied: {name}");
+        self.notices
+            .show_failure(Problem::new(summary, reason.clone()));
+        let failure = FailedFile {
+            name,
+            reason: format!("metadata not applied: {reason}"),
+        };
+        self.record_card_failure(card, failure);
+    }
+
     fn record_card_timing(&mut self, card: CardId, timing: &photorig_core::FileTiming) {
         if let Some(run) = self.ingest.run_mut(card) {
             run.record_timing(timing);
@@ -192,9 +205,10 @@ impl State {
         card: CardId,
         (files_done, files_total): (u32, u32),
         (bytes_done, bytes_total): (u64, u64),
+        counts: FileCounts,
     ) {
         if let Some(run) = self.ingest.run_mut(card) {
-            run.record_progress(files_done, files_total, bytes_done, bytes_total);
+            run.record_progress(files_done, files_total, bytes_done, bytes_total, counts);
         }
     }
 

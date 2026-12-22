@@ -11,7 +11,6 @@ use super::inbox::{IngestMessage, Post};
 use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_file};
 use super::order::{IngestOrder, OrderError, load_codes};
 use crate::error::{AppError, describe};
-use crate::library::file_name;
 use crate::problem::Problem;
 
 const EVENT_QUEUE_LENGTH: usize = 64;
@@ -152,7 +151,7 @@ impl Driver {
         for error in unreadable {
             eprintln!("code replacements: {}", describe(&error));
         }
-        Ok(writer_applying(template, codes, self.post.clone()))
+        Ok(writer_applying(template, codes))
     }
 
     fn cancel_card(&self, card: CardId) {
@@ -181,38 +180,12 @@ fn rejection_problem(reason: &IngestError) -> Problem {
 fn writer_applying(
     template: Option<MetadataTemplate>,
     codes: CodeReplacementSet,
-    post: Post,
 ) -> MetadataWriter {
     Box::new(move |file: FileForMetadata| {
-        let Some(template) = &template else {
-            return Ok(in_camera_rating_or_unchanged_copy(file));
+        let written = match &template {
+            Some(template) => apply_template_to_file(file, template, &codes),
+            None => write_in_camera_rating_to_file(file),
         };
-        Ok(template_or_unchanged_copy(file, template, &codes, &post))
-    })
-}
-
-fn in_camera_rating_or_unchanged_copy(file: FileForMetadata) -> MetadataOutput {
-    write_in_camera_rating_to_file(file).unwrap_or_else(|error| {
-        eprintln!(
-            "in-camera rating: {}: {}",
-            file_name(file.destination),
-            describe(&error)
-        );
-        MetadataOutput::Unchanged
-    })
-}
-
-fn template_or_unchanged_copy(
-    file: FileForMetadata,
-    template: &MetadataTemplate,
-    codes: &CodeReplacementSet,
-    post: &Post,
-) -> MetadataOutput {
-    apply_template_to_file(file, template, codes).unwrap_or_else(|error| {
-        post.send(IngestMessage::TemplateSkipped {
-            photo: file_name(file.destination),
-            reason: describe(&error),
-        });
-        MetadataOutput::Unchanged
+        Ok(written.unwrap_or_else(|error| MetadataOutput::Skipped(describe(&error))))
     })
 }

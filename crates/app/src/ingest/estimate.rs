@@ -6,6 +6,8 @@ use super::available::AvailableCard;
 pub(crate) struct AmountToCopy {
     pub(crate) files: u32,
     pub(crate) bytes: u64,
+    pub(crate) destination_bytes: u64,
+    pub(crate) backup_bytes: u64,
 }
 
 pub(crate) fn amount_to_copy<'a>(
@@ -26,5 +28,13 @@ fn sum_of(selections: &[CopySelection]) -> AmountToCopy {
             .map(|selection| selection.count.kept)
             .sum(),
         bytes: selections.iter().map(|selection| selection.bytes).sum(),
+        destination_bytes: selections
+            .iter()
+            .map(|selection| selection.destination_bytes)
+            .sum(),
+        backup_bytes: selections
+            .iter()
+            .map(|selection| selection.backup_bytes)
+            .sum(),
     }
 }

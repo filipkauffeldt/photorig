@@ -14,7 +14,7 @@ mod timing_log;
 mod watch;
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use photorig_core::CardId;
@@ -22,6 +22,7 @@ use photorig_ingest::{CardWatcher, IngestHistory};
 use rune::{TextEdit, Waker};
 
 use crate::problem::Problem;
+use crate::settings::IngestDefaults;
 use crate::state::State;
 
 pub(crate) use arrivals::{Arrival, ArrivalKey, ArrivalState, Arrivals};
@@ -85,10 +86,11 @@ impl IngestState {
         self.ledger = ledger;
     }
 
-    pub(crate) fn history_of(&self, destination: Option<&Path>) -> Option<IngestHistory> {
+    pub(crate) fn history_of(&self, chosen: &IngestDefaults) -> Option<IngestHistory> {
         Some(IngestHistory {
             ledger_path: self.ledger.clone()?,
-            destination: destination?.to_owned(),
+            destination: chosen.destination.clone()?,
+            backup: chosen.backup.clone(),
         })
     }
 

@@ -1,4 +1,5 @@
 use std::io;
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -9,6 +10,8 @@ use crate::capture::CaptureFacts;
 use crate::claim::{claim_free_stem, retry_while_name_is_taken, stem_key};
 use crate::copy::{CopyContext, CopyMeasures, DestinationName, PendingShot, destination_name};
 use crate::destination::{Content, PartFiles, WritePhases, inspect_file_name};
+use crate::ledger::WrittenFile;
+use crate::presence::{BACKUP, DESTINATION};
 use crate::{Card, IngestError};
 
 pub(crate) enum Chunk {
@@ -26,9 +29,9 @@ pub(crate) fn copy_streamed_file(
     chunks: Chunks,
 ) -> Result<CopyMeasures, IngestError> {
     let name = destination_name(context, card, pending, &CaptureFacts::default());
-    let roots = &context.settings.roots;
+    let roots = roots_to_write(context, pending);
     let final_file_name = format!("{}.{}", name.wanted_stem, pending.shot.primary.extension());
-    let mut parts = PartFiles::create(roots, &name.folder, &final_file_name)?;
+    let mut parts = PartFiles::create(&roots, &name.folder, &final_file_name)?;
     let streamed = write_every_chunk(&mut parts, chunks, pending)?;
     let durable = parts.make_durable(
         pending.shot.primary.modified,
@@ -97,6 +100,15 @@ fn write_every_chunk(
     })
 }
 
+fn roots_to_write(context: &CopyContext, pending: &PendingShot) -> Vec<PathBuf> {
+    let work = pending.work[0];
+    let roots = context.settings.roots.iter().enumerate();
+    roots
+        .filter(|(position, _)| work.writes_to(*position))
+        .map(|(_, root)| root.clone())
+        .collect()
+}
+
 fn publish_under_a_free_name(
     context: &CopyContext,
     pending: &PendingShot,
@@ -104,25 +116,34 @@ fn publish_under_a_free_name(
     name: &DestinationName,
     content: Content,
 ) -> Result<WritePhases, IngestError> {
-    let roots = &context.settings.roots;
+    let roots = roots_to_write(context, pending);
     let extension = pending.shot.primary.extension();
-    let claim = claim_free_stem(
-        context,
-        &pending.keys,
-        &name.wanted_stem,
-        |stem| stem_key(&roots[0], &name.folder, &format!("{stem}.{extension}")),
-        |stem| {
-            let state = inspect_file_name(roots, &name.folder, stem, &extension, content)?;
-            Ok((state, WritePhases::default()))
-        },
-    )?;
+    let key_for = |stem: &str| {
+        let file_name = format!("{stem}.{extension}");
+        stem_key(
+            &context.settings.roots[DESTINATION],
+            &name.folder,
+            &file_name,
+        )
+    };
+    let claim = claim_free_stem(context, &pending.keys, &name.wanted_stem, key_for, |stem| {
+        let state = inspect_file_name(&roots, &name.folder, stem, &extension, content)?;
+        Ok((state, WritePhases::default()))
+    })?;
     let published = parts
-        .publish_where_missing(roots, &name.folder, &claim.stem, &extension, content)
+        .publish_where_missing(&roots, &name.folder, &claim.stem, &extension, content)
         .and_then(|phases| {
-            let hashed_keys = [(pending.keys[0].clone(), content.hash)];
+            let work = pending.work[0];
+            let has_backup = context.settings.roots.len() > BACKUP;
+            let written = WrittenFile {
+                key: pending.keys[0].clone(),
+                hash: content.hash,
+                to_destination: work.to_destination,
+                backup_size: (has_backup && work.to_backup).then_some(content.length),
+            };
             context
                 .ledger
-                .record_ingested(&hashed_keys, &claim.key)
+                .record_written(&pending.keys, &claim.key, &[written])
                 .map(|()| phases)
         });
     if published.is_err() {

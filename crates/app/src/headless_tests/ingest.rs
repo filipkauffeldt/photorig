@@ -19,6 +19,8 @@ use crate::settings::IngestFileTypes;
 use crate::state::{Overlay, Placeholder};
 use crate::voice_memo::{Speaker, wav_of};
 
+mod presence;
+
 const LONGEST_HELD: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
@@ -234,7 +236,7 @@ fn placeholders_appear_at_once_and_fill_in_filename_order_per_card() {
             .path
             .starts_with(crate::state::canonical(&shoot.destination()))
     );
-    assert!(app.shows_text("2 cards · 6 files"));
+    assert!(app.shows_text("2 cards · 6 copied"));
     app.click("ingest-summary");
     assert!(!app.shows_text("Cards"));
 }
@@ -681,7 +683,7 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
     assert!(app.shows_text("Subfolder") && app.state().can_start_ingest());
     let saved = app.saved_settings();
     assert!(
-        saved.contains("verify = true") && saved.contains("match day"),
+        saved.contains("verify = false") && saved.contains("match day"),
         "{saved}"
     );
     app.click("card-check0");
@@ -1384,7 +1386,7 @@ fn the_summary_reads_the_count_and_keeps_each_failed_file_and_its_reason_behind_
     wait_until_idle(&mut app);
     app.settle();
 
-    assert!(app.shows_text("1 card · 3 files · 2 failed"));
+    assert!(app.shows_text("1 card · 1 copied · 2 failed"));
     assert_eq!(shown_details(&app), None);
     app.click("ingest-summary-details");
 

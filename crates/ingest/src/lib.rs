@@ -18,6 +18,7 @@ mod metadata;
 mod name_probe;
 mod naming;
 mod no_replace_rename;
+mod presence;
 mod read_back;
 mod session;
 mod source;
@@ -39,5 +40,8 @@ pub use ledger::default_ledger_path;
 pub use metadata::{FileForMetadata, MetadataOutput, MetadataWriter};
 pub use naming::{Layout, TemplateError};
 pub use no_replace_rename::rename_without_replacing;
+pub use presence::Standing;
 pub use session::{IngestPlan, IngestSession, MAX_CONCURRENT_CARDS, RejectedCard};
-pub use survey::{CardSurvey, CopySelection, IngestHistory, SurveyedShot, survey_card};
+pub use survey::{
+    CardSurvey, CopySelection, IngestHistory, SurveyedFile, SurveyedShot, survey_card,
+};

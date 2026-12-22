@@ -848,6 +848,7 @@ pub(crate) struct IngestDefaults {
     pub(crate) file_types: IngestFileTypes,
     pub(crate) locks: IngestLocks,
     pub(crate) skip_ingested: bool,
+    pub(crate) copy_missing: bool,
     pub(crate) verify: bool,
     pub(crate) eject_when_done: bool,
     pub(crate) apply_template: bool,
@@ -870,7 +871,8 @@ impl Default for IngestDefaults {
             file_types: IngestFileTypes::default(),
             locks: IngestLocks::default(),
             skip_ingested: true,
-            verify: false,
+            copy_missing: true,
+            verify: true,
             eject_when_done: false,
             apply_template: true,
             retired_ingest_template: None,
@@ -892,6 +894,7 @@ impl IngestDefaults {
                 IngestLocks::Unlocked => photorig_ingest::LockFilter::UnlockedOnly,
             },
             skip_ingested: self.skip_ingested,
+            copy_missing: self.copy_missing,
         }
     }
 }
@@ -1198,17 +1201,26 @@ mod tests {
         settings.code_replacement_files = vec!["/codes.txt".into()];
         settings.metadata_template = Some("/template.toml".into());
         settings.ingest.destination = Some("/photos".into());
-        settings.ingest.verify = true;
+        settings.ingest.verify = false;
         settings.ingest.eject_when_done = true;
         settings.ingest.folder_template = "{date}".into();
         settings.ingest.rename = true;
         settings.ingest.file_types = IngestFileTypes::Raw;
         settings.ingest.locks = IngestLocks::Unlocked;
         settings.ingest.skip_ingested = false;
+        settings.ingest.copy_missing = false;
 
         let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
         assert_eq!(read_back, settings);
+    }
+
+    #[test]
+    fn ingest_verifies_unless_a_saved_choice_says_otherwise() {
+        let verifies = |toml_text| toml::from_str::<Settings>(toml_text).unwrap().ingest.verify;
+
+        assert!(verifies("[ingest]\nrename = true\n"));
+        assert!(!verifies("[ingest]\nverify = false\n"));
     }
 
     #[test]

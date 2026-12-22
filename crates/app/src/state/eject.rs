@@ -21,11 +21,11 @@ impl State {
     }
 
     pub(super) fn eject_finished_card_if_asked(&mut self, card: CardId) {
-        let finished_cleanly = self
+        let is_safe_to_remove = self
             .ingest
             .run_mut(card)
-            .is_some_and(|run| run.finished_without_failures());
-        if finished_cleanly && self.settings.ingest.eject_when_done {
+            .is_some_and(|run| run.finished_with_every_file_present());
+        if is_safe_to_remove && self.settings.ingest.eject_when_done {
             self.eject_card_in_background(card);
         }
     }

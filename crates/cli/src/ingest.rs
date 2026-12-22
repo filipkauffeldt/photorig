@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use photorig_core::{CardId, ImageId, IngestEvent};
+use photorig_core::{CardId, FileCounts, ImageId, IngestEvent};
 use photorig_ingest::{
     Card, CardOutcome, CardSummary, FileTypes, IngestFilters, IngestPlan, IngestSession, Layout,
     LockFilter, default_ledger_path, watch_cards,
@@ -89,6 +89,12 @@ pub struct Args {
     reingest: bool,
     #[arg(
         long,
+        conflicts_with = "reingest",
+        help = "Do not copy ingested files that are gone from the destination again"
+    )]
+    skip_missing: bool,
+    #[arg(
+        long,
         help = "Print a timing line per copied file and a summary at the end"
     )]
     timings: bool,
@@ -164,6 +170,7 @@ fn filters_of(arguments: &Args) -> IngestFilters {
             LocksArgument::Unlocked => LockFilter::UnlockedOnly,
         },
         skip_ingested: !arguments.reingest,
+        copy_missing: !arguments.skip_missing,
     }
 }
 
@@ -266,6 +273,7 @@ fn describe_event(
             files_total,
             bytes_done,
             bytes_total,
+            counts: _,
         } => {
             let done = megabytes(bytes_done);
             let total = megabytes(bytes_total);
@@ -273,6 +281,9 @@ fn describe_event(
                 card,
                 format!("progress  {files_done} / {files_total}, {done:.0} / {total:.0} MB"),
             )
+        }
+        IngestEvent::MetadataSkipped { card, name, reason } => {
+            (card, format!("metadata  {name} not applied: {reason}"))
         }
         IngestEvent::CardFinished { card } => (card, "finished".to_owned()),
         IngestEvent::CardRemoved { card } => (card, "REMOVED".to_owned()),
@@ -290,12 +301,10 @@ fn print_summaries(
     println!();
     for summary in summaries {
         println!(
-            "{}: {}, {} copied, {} skipped, {} failed, {}",
+            "{}: {}, {}{}",
             label_of(labels, summary.card),
             outcome_name(summary.outcome),
-            summary.files_copied,
-            summary.files_skipped,
-            summary.files_failed,
+            counts_text(summary.counts),
             throughput(summary.bytes_copied, summary.elapsed),
         );
     }
@@ -318,6 +327,13 @@ fn print_summaries(
     }
 }
 
+fn counts_text(counts: FileCounts) -> String {
+    counts
+        .non_zero()
+        .map(|(number, what)| format!("{number} {what}, "))
+        .collect()
+}
+
 fn megabytes_per_second_text(bytes: u64, elapsed: Duration) -> String {
     match elapsed.as_secs_f64() > 0.0 {
         true => format!("{:.0} MB/s", bytes as f64 / elapsed.as_secs_f64() / 1e6),
@@ -330,7 +346,7 @@ fn milliseconds_text(elapsed: Duration) -> String {
 }
 
 fn fail_unless_every_file_is_safe(summaries: &[CardSummary], rejected_count: usize) -> Result<()> {
-    let failed_files: u32 = summaries.iter().map(|summary| summary.files_failed).sum();
+    let failed_files: u32 = summaries.iter().map(|summary| summary.counts.failed).sum();
     let unfinished_cards = summaries
         .iter()
         .filter(|summary| summary.outcome != CardOutcome::Completed)

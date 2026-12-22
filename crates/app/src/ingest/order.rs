@@ -169,6 +169,7 @@ mod tests {
                 file_types: photorig_ingest::FileTypes::Raw,
                 lock: photorig_ingest::LockFilter::All,
                 skip_ingested: false,
+                copy_missing: true,
             }
         );
     }

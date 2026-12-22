@@ -4,11 +4,11 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use photorig_core::{CardId, FileTiming, IngestEvent};
+use photorig_core::{CardId, FileCounts, FileTiming, IngestEvent};
 
 use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;
-use crate::copy::{CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_shot};
+use crate::copy::{CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_shot, file_name_of};
 use crate::stream::copy_streamed_file;
 use crate::{Card, IngestError};
 
@@ -24,10 +24,7 @@ pub struct CardSummary {
     pub card: CardId,
     pub outcome: CardOutcome,
     pub files_total: u32,
-    pub files_copied: u32,
-    pub files_skipped: u32,
-    pub files_failed: u32,
-    pub files_verified_from_cache: u32,
+    pub counts: FileCounts,
     pub bytes_copied: u64,
     pub timing: FileTiming,
     pub elapsed: Duration,
@@ -87,8 +84,9 @@ fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, ta
         if matches!(staged.outcome, ShotOutcome::Failed(IngestError::Cancelled)) {
             continue;
         }
-        tally.record(staged.pending, &staged.outcome, staged.measures);
+        tally.record(staged.readable_shot(), &staged.outcome, staged.measures);
         let timing = timing_event(job, staged.pending, &staged.outcome, staged.measures.timing);
+        report_skipped_metadata(job, &staged.outcome, tally);
         if let Some(event) = shot_event(job.card.id(), staged.pending, staged.outcome) {
             job.emit(event);
         }
@@ -110,11 +108,21 @@ struct FinishedShot<'a> {
     unread_voice_memo: Option<Box<UnreadVoiceMemo>>,
 }
 
+impl FinishedShot<'_> {
+    fn readable_shot(&self) -> &PendingShot {
+        self.unread_voice_memo
+            .as_ref()
+            .map_or(self.pending, |memo| &memo.shot_without_it)
+    }
+}
+
 fn copy_staged_shot<'a>(job: &CardJob, staged: StagedShot<'a>) -> FinishedShot<'a> {
     match staged {
-        StagedShot::AlreadyIngested(pending) => {
-            FinishedShot::without_voice_memo(pending, ShotOutcome::Skipped, CopyMeasures::default())
-        }
+        StagedShot::NothingToCopy(pending) => FinishedShot::without_voice_memo(
+            pending,
+            outcome_without_copying(pending),
+            CopyMeasures::default(),
+        ),
         StagedShot::InMemory(pending, Ok(read)) => copy_photo(job, pending, read),
         StagedShot::InMemory(pending, Err(failure)) => FinishedShot::without_voice_memo(
             pending,
@@ -172,6 +180,27 @@ impl<'a> FinishedShot<'a> {
     }
 }
 
+fn outcome_without_copying(pending: &PendingShot) -> ShotOutcome {
+    match pending.check.failure() {
+        Some(failure) => ShotOutcome::Failed(failure),
+        None => ShotOutcome::Skipped,
+    }
+}
+
+fn report_skipped_metadata(job: &CardJob, outcome: &ShotOutcome, tally: &mut Tally) {
+    let ShotOutcome::CopiedPhoto(copied) = outcome else {
+        return;
+    };
+    for skipped in &copied.skipped_metadata {
+        tally.record_skipped_metadata();
+        job.emit(IngestEvent::MetadataSkipped {
+            card: job.card.id(),
+            name: skipped.file_name.clone(),
+            reason: skipped.reason.clone(),
+        });
+    }
+}
+
 fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestEvent {
     IngestEvent::FileFailed {
         card,
@@ -184,23 +213,37 @@ fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestE
 fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Option<IngestEvent> {
     let id = pending.id;
     match outcome {
-        ShotOutcome::CopiedPhoto(copied) => Some(IngestEvent::FileCopied {
-            card,
-            record: copied.record,
-            preview_jpeg: copied.preview_jpeg,
-        }),
+        ShotOutcome::CopiedPhoto(copied) => match copied.record {
+            Some(record) => Some(IngestEvent::FileCopied {
+                card,
+                record,
+                preview_jpeg: copied.preview_jpeg,
+            }),
+            None => Some(skipped_event(card, pending)),
+        },
         ShotOutcome::CopiedFile => None,
-        ShotOutcome::Skipped => pending.shot.is_photo().then(|| IngestEvent::FileSkipped {
-            card,
-            id,
-            reason: "already ingested".to_owned(),
-        }),
+        ShotOutcome::Skipped => pending
+            .shot
+            .is_photo()
+            .then(|| skipped_event(card, pending)),
         ShotOutcome::Failed(failure) => Some(IngestEvent::FileFailed {
             card,
             id,
             name: file_name_of(&pending.shot.primary.path),
             error: failure.to_string(),
         }),
+    }
+}
+
+fn skipped_event(card: CardId, pending: &PendingShot) -> IngestEvent {
+    let reason = match pending.has_missing_files() {
+        true => "missing",
+        false => "already ingested",
+    };
+    IngestEvent::FileSkipped {
+        card,
+        id: pending.id,
+        reason: reason.to_owned(),
     }
 }
 
@@ -219,13 +262,6 @@ fn timing_event(
         name: file_name_of(&pending.shot.primary.path),
         timing,
     })
-}
-
-fn file_name_of(path: &std::path::Path) -> String {
-    path.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
 }
 
 fn emit_card_listed(job: &CardJob) {
@@ -256,47 +292,55 @@ struct Tally {
     bytes_total: u64,
     bytes_done: u64,
     bytes_copied: u64,
-    files_copied: u32,
-    files_skipped: u32,
-    files_failed: u32,
-    files_verified_from_cache: u32,
+    counts: FileCounts,
     timing: FileTiming,
 }
 
 impl Tally {
     fn new(job: &CardJob) -> Self {
         Self {
-            files_total: job.shots.len() as u32,
+            files_total: job.shots.iter().map(file_count).sum(),
             files_done: 0,
             bytes_total: total_bytes(&job.shots),
             bytes_done: 0,
             bytes_copied: 0,
-            files_copied: 0,
-            files_skipped: 0,
-            files_failed: 0,
-            files_verified_from_cache: 0,
+            counts: FileCounts::default(),
             timing: FileTiming::default(),
         }
     }
 
     fn record(&mut self, pending: &PendingShot, outcome: &ShotOutcome, measures: CopyMeasures) {
-        let shot_bytes = pending.shot.total_bytes();
-        self.bytes_done += shot_bytes;
-        self.files_done += 1;
-        match outcome {
-            ShotOutcome::CopiedPhoto(_) | ShotOutcome::CopiedFile => {
-                self.files_copied += 1;
-                self.bytes_copied += shot_bytes;
-                self.timing = self.timing + measures.timing;
-                self.files_verified_from_cache += measures.files_verified_from_cache;
-            }
-            ShotOutcome::Skipped => self.files_skipped += 1,
-            ShotOutcome::Failed(_) => self.files_failed += 1,
+        self.bytes_done += pending.shot.total_bytes();
+        self.files_done += file_count(pending);
+        if pending.check.failure().is_some() {
+            self.counts.failed += file_count(pending);
+            return;
         }
+        for (file, work) in pending.shot.files().zip(&pending.work) {
+            if work.is_missing {
+                self.counts.missing += 1;
+            }
+            match (work.writes(), outcome) {
+                (true, ShotOutcome::Failed(_)) => self.counts.failed += 1,
+                (true, _) => {
+                    self.counts.copied += 1;
+                    self.bytes_copied += file.size;
+                }
+                (false, _) if work.is_missing => {}
+                (false, _) => self.counts.already_there += 1,
+            }
+        }
+        self.timing = self.timing + measures.timing;
+        self.counts.verified_from_cache += measures.files_verified_from_cache;
+    }
+
+    fn record_skipped_metadata(&mut self) {
+        self.counts.without_metadata += 1;
     }
 
     fn record_unread_voice_memo(&mut self) {
-        self.files_failed += 1;
+        self.files_done += 1;
+        self.counts.failed += 1;
     }
 
     fn progress_event(&self, card: CardId) -> IngestEvent {
@@ -306,6 +350,7 @@ impl Tally {
             files_total: self.files_total,
             bytes_done: self.bytes_done,
             bytes_total: self.bytes_total,
+            counts: self.counts,
         }
     }
 
@@ -314,15 +359,16 @@ impl Tally {
             card,
             outcome,
             files_total: self.files_total,
-            files_copied: self.files_copied,
-            files_skipped: self.files_skipped,
-            files_failed: self.files_failed,
-            files_verified_from_cache: self.files_verified_from_cache,
+            counts: self.counts,
             bytes_copied: self.bytes_copied,
             timing: self.timing,
             elapsed,
         }
     }
+}
+
+fn file_count(pending: &PendingShot) -> u32 {
+    pending.shot.files().count() as u32
 }
 
 fn total_bytes(shots: &[PendingShot]) -> u64 {

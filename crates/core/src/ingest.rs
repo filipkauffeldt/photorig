@@ -32,6 +32,46 @@ impl std::ops::Add for FileTiming {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CardId(pub u32);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileCounts {
+    pub copied: u32,
+    pub already_there: u32,
+    pub missing: u32,
+    pub failed: u32,
+    pub without_metadata: u32,
+    pub verified_from_cache: u32,
+}
+
+impl FileCounts {
+    pub fn non_zero(&self) -> impl Iterator<Item = (u32, &'static str)> {
+        [
+            (self.copied, "copied"),
+            (self.already_there, "already there"),
+            (self.missing, "missing"),
+            (self.failed, "failed"),
+            (self.without_metadata, "without metadata"),
+            (self.verified_from_cache, "verified from cache"),
+        ]
+        .into_iter()
+        .filter(|(number, _)| *number > 0)
+    }
+}
+
+impl std::ops::Add for FileCounts {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        Self {
+            copied: self.copied + other.copied,
+            already_there: self.already_there + other.already_there,
+            missing: self.missing + other.missing,
+            failed: self.failed + other.failed,
+            without_metadata: self.without_metadata + other.without_metadata,
+            verified_from_cache: self.verified_from_cache + other.verified_from_cache,
+        }
+    }
+}
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum IngestEvent {
@@ -73,6 +113,13 @@ pub enum IngestEvent {
         files_total: u32,
         bytes_done: u64,
         bytes_total: u64,
+        #[serde(default)]
+        counts: FileCounts,
+    },
+    MetadataSkipped {
+        card: CardId,
+        name: String,
+        reason: String,
     },
     CardFinished {
         card: CardId,

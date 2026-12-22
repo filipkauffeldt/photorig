@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::IngestError;
 use crate::listing::SourceFile;
@@ -24,6 +24,8 @@ const SCHEMA: &str = "
         sequence_number INTEGER NOT NULL,
         destination_stem TEXT,
         hash TEXT,
+        backup_size INTEGER,
+        displaced INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (card, destination, relative_path, size, modified_nanos)
     );
     CREATE INDEX IF NOT EXISTS files_by_destination_stem ON files (destination_stem);
@@ -31,22 +33,6 @@ const SCHEMA: &str = "
 
 pub fn default_ledger_path() -> Option<PathBuf> {
     dirs::data_dir().map(|data| data.join("photorig").join("ingest-ledger.sqlite"))
-}
-
-pub(crate) fn read_which_shots_are_ingested(
-    path: &Path,
-    destination: &Path,
-    shots: &[Vec<FileKey>],
-) -> Result<Vec<bool>, IngestError> {
-    let Some(mut connection) = open_existing_ledger(path)? else {
-        return Ok(vec![false; shots.len()]);
-    };
-    let destination = destination.to_string_lossy();
-    let transaction = connection.transaction()?;
-    shots
-        .iter()
-        .map(|keys| is_every_file_ingested(&transaction, &destination, keys))
-        .collect()
 }
 
 pub(crate) fn read_next_sequence_number(path: &Path) -> Result<u32, IngestError> {
@@ -69,6 +55,7 @@ fn open_existing_ledger(path: &Path) -> Result<Option<Connection>, IngestError> 
     if has_files_before_destinations(&connection)? {
         keep_files_per_destination(&mut connection)?;
     }
+    add_presence_columns(&mut connection)?;
     Ok(Some(connection))
 }
 
@@ -110,10 +97,20 @@ pub(crate) struct ShotToEnlist {
     pub(crate) takes_sequence_number: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Enlistment {
-    pub(crate) sequence_number: u32,
-    pub(crate) already_ingested: bool,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IngestedFile {
+    pub(crate) destination_stem: String,
+    pub(crate) backup_size: Option<u64>,
+    // Another file has since been written under its name.
+    pub(crate) is_displaced: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WrittenFile {
+    pub(crate) key: FileKey,
+    pub(crate) hash: u64,
+    pub(crate) to_destination: bool,
+    pub(crate) backup_size: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -137,10 +134,25 @@ impl Ledger {
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         keep_files_per_destination(&mut connection)?;
         connection.execute_batch(SCHEMA)?;
+        add_presence_columns(&mut connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
             destination: destination.to_string_lossy().into_owned(),
         })
+    }
+
+    pub(crate) fn open_existing(
+        path: &Path,
+        destination: &Path,
+    ) -> Result<Option<Self>, IngestError> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let connection = open_existing_ledger(path)?;
+        Ok(connection.map(|connection| Self {
+            connection: Mutex::new(connection),
+            destination: destination.to_string_lossy().into_owned(),
+        }))
     }
 
     pub(crate) fn highest_sequence_number(&self) -> Result<Option<u32>, IngestError> {
@@ -156,47 +168,83 @@ impl Ledger {
         &self,
         shots: &[ShotToEnlist],
         next_sequence_number: &mut u32,
-        skip_ingested: bool,
-    ) -> Result<Vec<Enlistment>, IngestError> {
+    ) -> Result<Vec<u32>, IngestError> {
         let mut connection = self.connection();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut enlistments = Vec::with_capacity(shots.len());
+        let mut sequence_numbers = Vec::with_capacity(shots.len());
         for shot in shots {
-            let enlistment = enlist_shot(
-                &transaction,
-                &self.destination,
-                shot,
-                next_sequence_number,
-                skip_ingested,
-            )?;
-            enlistments.push(enlistment);
+            let sequence_number =
+                enlist_shot(&transaction, &self.destination, shot, next_sequence_number)?;
+            sequence_numbers.push(sequence_number);
         }
         transaction.commit()?;
-        Ok(enlistments)
+        Ok(sequence_numbers)
     }
 
-    pub(crate) fn record_ingested(
+    pub(crate) fn find_ingested(&self, key: &FileKey) -> Result<Option<IngestedFile>, IngestError> {
+        let connection = self.connection();
+        let row = match find_row(&connection, &self.destination, key)? {
+            Some(row) => Some(row),
+            None => find_row_from_before_destinations(&connection, &self.destination, key)?,
+        };
+        Ok(row.and_then(|row| {
+            Some(IngestedFile {
+                destination_stem: row.destination_stem?,
+                backup_size: row.backup_size,
+                is_displaced: row.is_displaced,
+            })
+        }))
+    }
+
+    pub(crate) fn record_written(
         &self,
-        files: &[(FileKey, u64)],
+        shot_keys: &[FileKey],
         destination_stem: &str,
+        files: &[WrittenFile],
     ) -> Result<(), IngestError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        for (key, hash) in files {
+        let reaches_destination = files.iter().any(|file| file.to_destination);
+        if reaches_destination {
+            transaction.execute(
+                "UPDATE files SET displaced = 1 WHERE destination_stem = ?1",
+                [destination_stem],
+            )?;
+        }
+        for file in files {
             let mut statement = transaction.prepare_cached(
-                "UPDATE files SET destination_stem = ?5, hash = ?6
+                "UPDATE files SET backup_size = COALESCE(?6, backup_size),
+                     hash = CASE WHEN ?7 THEN ?8 ELSE hash END,
+                     destination_stem = CASE WHEN ?7 THEN ?9 ELSE destination_stem END
                  WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
-                   AND destination = ?7",
+                   AND destination = ?5",
             )?;
             statement.execute(params![
-                key.card,
-                key.relative_path,
-                key.size as i64,
-                key.modified_nanos,
-                destination_stem,
-                format!("{hash:016x}"),
+                file.key.card,
+                file.key.relative_path,
+                file.key.size as i64,
+                file.key.modified_nanos,
                 self.destination,
+                file.backup_size.map(|size| size as i64),
+                file.to_destination,
+                format!("{:016x}", file.hash),
+                destination_stem,
             ])?;
+        }
+        for key in shot_keys.iter().filter(|_| reaches_destination) {
+            transaction.execute(
+                "UPDATE files SET displaced = 0
+                 WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
+                   AND destination = ?5 AND destination_stem = ?6",
+                params![
+                    key.card,
+                    key.relative_path,
+                    key.size as i64,
+                    key.modified_nanos,
+                    self.destination,
+                    destination_stem
+                ],
+            )?;
         }
         transaction.commit()?;
         Ok(())
@@ -210,7 +258,7 @@ impl Ledger {
         let connection = self.connection();
         let mut statement = connection.prepare_cached(
             "SELECT card, relative_path, size, modified_nanos FROM files
-             WHERE destination_stem = ?1",
+             WHERE destination_stem = ?1 AND NOT displaced",
         )?;
         let owners = statement.query_map([destination_stem], |row| {
             Ok(FileKey {
@@ -237,7 +285,18 @@ impl Ledger {
 
 struct LedgerRow {
     sequence_number: u32,
-    is_ingested: bool,
+    destination_stem: Option<String>,
+    backup_size: Option<u64>,
+    is_displaced: bool,
+}
+
+fn read_row(row: &Row) -> Result<LedgerRow, rusqlite::Error> {
+    Ok(LedgerRow {
+        sequence_number: row.get(0)?,
+        destination_stem: row.get(1)?,
+        backup_size: row.get::<_, Option<i64>>(2)?.map(|size| size as u64),
+        is_displaced: row.get(3)?,
+    })
 }
 
 fn enlist_shot(
@@ -245,17 +304,12 @@ fn enlist_shot(
     destination: &str,
     shot: &ShotToEnlist,
     next_sequence_number: &mut u32,
-    skip_ingested: bool,
-) -> Result<Enlistment, IngestError> {
+) -> Result<u32, IngestError> {
     let keys = &shot.keys;
     let mut rows = Vec::with_capacity(keys.len());
     for key in keys {
         rows.push(find_or_adopt_row(connection, destination, key)?);
     }
-    let already_ingested = skip_ingested
-        && rows
-            .iter()
-            .all(|row| row.as_ref().is_some_and(|row| row.is_ingested));
     let sequence_number = match rows.iter().flatten().next() {
         Some(row) => row.sequence_number,
         None if shot.takes_sequence_number => {
@@ -270,10 +324,7 @@ fn enlist_shot(
             insert_pending_row(connection, destination, key, sequence_number)?;
         }
     }
-    Ok(Enlistment {
-        sequence_number,
-        already_ingested,
-    })
+    Ok(sequence_number)
 }
 
 fn find_or_adopt_row(
@@ -293,7 +344,7 @@ fn find_row(
     key: &FileKey,
 ) -> Result<Option<LedgerRow>, IngestError> {
     let mut statement = connection.prepare_cached(
-        "SELECT sequence_number, destination_stem IS NOT NULL FROM files
+        "SELECT sequence_number, destination_stem, backup_size, displaced FROM files
          WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
            AND destination = ?5",
     )?;
@@ -306,12 +357,7 @@ fn find_row(
                 key.modified_nanos,
                 destination
             ],
-            |row| {
-                Ok(LedgerRow {
-                    sequence_number: row.get(0)?,
-                    is_ingested: row.get(1)?,
-                })
-            },
+            read_row,
         )
         .optional()?;
     Ok(row)
@@ -334,33 +380,13 @@ fn find_row_from_before_destinations(
     destination: &str,
     key: &FileKey,
 ) -> Result<Option<LedgerRow>, IngestError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT sequence_number, destination_stem FROM files
-         WHERE card = ?1 AND relative_path = ?2 AND size = ?3 AND modified_nanos = ?4
-           AND destination = ?5",
-    )?;
-    let legacy: Option<(u32, Option<String>)> = statement
-        .query_row(
-            params![
-                key.card,
-                key.relative_path,
-                key.size as i64,
-                key.modified_nanos,
-                LEGACY_DESTINATION
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let belongs_here = |(_, stem): &(u32, Option<String>)| {
-        stem.as_deref()
+    let legacy = find_row(connection, LEGACY_DESTINATION, key)?;
+    let belongs_here = |row: &LedgerRow| {
+        row.destination_stem
+            .as_deref()
             .is_none_or(|stem| is_written_below(stem, destination))
     };
-    Ok(legacy
-        .filter(belongs_here)
-        .map(|(sequence_number, stem)| LedgerRow {
-            sequence_number,
-            is_ingested: stem.is_some(),
-        }))
+    Ok(legacy.filter(belongs_here))
 }
 
 fn move_row_to_destination(
@@ -382,31 +408,6 @@ fn move_row_to_destination(
         ],
     )?;
     Ok(())
-}
-
-fn is_every_file_ingested(
-    connection: &Connection,
-    destination: &str,
-    keys: &[FileKey],
-) -> Result<bool, IngestError> {
-    for key in keys {
-        if !is_file_ingested(connection, destination, key)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn is_file_ingested(
-    connection: &Connection,
-    destination: &str,
-    key: &FileKey,
-) -> Result<bool, IngestError> {
-    let row = match find_row(connection, destination, key)? {
-        Some(row) => Some(row),
-        None => find_row_from_before_destinations(connection, destination, key)?,
-    };
-    Ok(row.is_some_and(|row| row.is_ingested))
 }
 
 fn is_written_below(destination_stem: &str, destination: &str) -> bool {
@@ -452,6 +453,26 @@ fn keep_files_per_destination(connection: &mut Connection) -> Result<(), IngestE
     Ok(())
 }
 
+fn add_presence_columns(connection: &mut Connection) -> Result<(), IngestError> {
+    if !lacks_presence_columns(connection)? {
+        return Ok(());
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if lacks_presence_columns(&transaction)? {
+        transaction.execute_batch(
+            "ALTER TABLE files ADD COLUMN backup_size INTEGER;
+             ALTER TABLE files ADD COLUMN displaced INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+fn lacks_presence_columns(connection: &Connection) -> Result<bool, IngestError> {
+    let columns = file_columns(connection)?;
+    Ok(!columns.is_empty() && !columns.iter().any(|column| column == "displaced"))
+}
+
 fn has_files_before_destinations(connection: &Connection) -> Result<bool, IngestError> {
     let columns = file_columns(connection)?;
     Ok(!columns.is_empty() && !columns.iter().any(|column| column == "destination"))
@@ -492,6 +513,22 @@ mod tests {
         }
     }
 
+    fn record(ledger: &Ledger, name: &str, destination_stem: &str) {
+        let file = WrittenFile {
+            key: key(name),
+            hash: 5,
+            to_destination: true,
+            backup_size: None,
+        };
+        ledger
+            .record_written(&[key(name)], destination_stem, &[file])
+            .unwrap();
+    }
+
+    fn is_ingested(ledger: &Ledger, name: &str) -> bool {
+        ledger.find_ingested(&key(name)).unwrap().is_some()
+    }
+
     #[test]
     fn an_unfinished_file_keeps_its_sequence_number_across_runs() {
         let folder = tempfile::tempdir().unwrap();
@@ -499,45 +536,21 @@ mod tests {
         let mut next = 1;
         let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
         ledger
-            .enlist_shots(&[numbered("a"), numbered("b")], &mut next, true)
+            .enlist_shots(&[numbered("a"), numbered("b")], &mut next)
             .unwrap();
-        ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
+        record(&ledger, "a", "stem-a");
         drop(ledger);
 
         let reopened = Ledger::open(&path, Path::new("/photos")).unwrap();
         assert_eq!(reopened.highest_sequence_number().unwrap(), Some(2));
         let mut next = 3;
         let again = reopened
-            .enlist_shots(
-                &[numbered("a"), numbered("b"), numbered("c")],
-                &mut next,
-                true,
-            )
+            .enlist_shots(&[numbered("a"), numbered("b"), numbered("c")], &mut next)
             .unwrap();
 
-        let summary: Vec<(u32, bool)> = again
-            .iter()
-            .map(|enlisted| (enlisted.sequence_number, enlisted.already_ingested))
-            .collect();
-        assert_eq!(summary, [(1, true), (2, false), (3, false)]);
-    }
-
-    #[test]
-    fn a_run_without_skip_ingested_treats_recorded_files_as_pending() {
-        let folder = tempfile::tempdir().unwrap();
-        let ledger =
-            Ledger::open(&folder.path().join("ledger.sqlite"), Path::new("/photos")).unwrap();
-        ledger.enlist_shots(&[numbered("a")], &mut 1, true).unwrap();
-        ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
-
-        let again = ledger
-            .enlist_shots(&[numbered("a")], &mut 2, false)
-            .unwrap();
-
-        assert_eq!(
-            (again[0].sequence_number, again[0].already_ingested),
-            (1, false)
-        );
+        assert_eq!(again, [1, 2, 3]);
+        assert!(is_ingested(&reopened, "a"));
+        assert!(!is_ingested(&reopened, "b"));
     }
 
     #[test]
@@ -545,8 +558,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let ledger =
             Ledger::open(&folder.path().join("ledger.sqlite"), Path::new("/photos")).unwrap();
-        ledger.enlist_shots(&[numbered("a")], &mut 1, true).unwrap();
-        ledger.record_ingested(&[(key("a"), 5)], "stem").unwrap();
+        ledger.enlist_shots(&[numbered("a")], &mut 1).unwrap();
+        record(&ledger, "a", "stem");
 
         assert!(
             !ledger
@@ -565,10 +578,8 @@ mod tests {
     }
 
     fn already_ingested(ledger: &Ledger, name: &str) -> (u32, bool) {
-        let enlisted = ledger
-            .enlist_shots(&[numbered(name)], &mut 100, true)
-            .unwrap();
-        (enlisted[0].sequence_number, enlisted[0].already_ingested)
+        let sequence_numbers = ledger.enlist_shots(&[numbered(name)], &mut 100).unwrap();
+        (sequence_numbers[0], is_ingested(ledger, name))
     }
 
     #[test]
@@ -576,18 +587,14 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("ledger.sqlite");
         let first = ledger_for(&path, "/photos/monday");
-        first.enlist_shots(&[numbered("a")], &mut 1, true).unwrap();
-        first
-            .record_ingested(&[(key("a"), 5)], "/photos/monday/a")
-            .unwrap();
+        first.enlist_shots(&[numbered("a")], &mut 1).unwrap();
+        record(&first, "a", "/photos/monday/a");
 
         let second = ledger_for(&path, "/photos/tuesday");
 
         assert_eq!(already_ingested(&first, "a"), (1, true));
         assert_eq!(already_ingested(&second, "a"), (100, false));
-        second
-            .record_ingested(&[(key("a"), 5)], "/photos/tuesday/a")
-            .unwrap();
+        record(&second, "a", "/photos/tuesday/a");
         assert_eq!(already_ingested(&second, "a"), (100, true));
         assert_eq!(already_ingested(&first, "a"), (1, true));
     }
@@ -656,22 +663,21 @@ mod tests {
         let path = folder.path().join("ledger.sqlite");
         let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
         ledger
-            .enlist_shots(&[numbered("a"), numbered("b")], &mut 1, true)
+            .enlist_shots(&[numbered("a"), numbered("b")], &mut 1)
             .unwrap();
-        ledger.record_ingested(&[(key("a"), 5)], "stem-a").unwrap();
+        record(&ledger, "a", "stem-a");
         let mut writing = ledger.connection();
         let _held = writing
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
         let started = std::time::Instant::now();
 
-        let ingested = read_which_shots_are_ingested(
-            &path,
-            Path::new("/photos"),
-            &[vec![key("a")], vec![key("b")]],
-        );
+        let reading = Ledger::open_existing(&path, Path::new("/photos"))
+            .unwrap()
+            .unwrap();
 
-        assert_eq!(ingested.unwrap(), [true, false]);
+        assert!(is_ingested(&reading, "a"));
+        assert!(!is_ingested(&reading, "b"));
         assert!(started.elapsed() < BUSY_TIMEOUT);
     }
 }

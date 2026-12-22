@@ -16,6 +16,7 @@ pub enum MetadataOutput {
     Unchanged,
     Sidecar(Vec<u8>),
     RewrittenFile(Vec<u8>),
+    Skipped(String),
 }
 
 pub type MetadataWriter =

@@ -57,10 +57,7 @@ pub(crate) fn ingest_fields(state: &State) -> El {
         .child(field_row("Rename", rename_row(state, locked)))
         .child(field_row("Types", file_types_choice(state)))
         .child(field_row("Lock", locks_choice(state)))
-        .child(field_row(
-            "Skip ingested",
-            skip_ingested_switch(state, locked),
-        ))
+        .child(field_row("Skip ingested", skip_row(state, locked)))
         .child(field_row("Template", template_choice(state, locked)))
         .child(field_row("Verify", verify_switch(state, locked)))
         .child(field_row("Eject when done", eject_when_done_switch(state)))
@@ -158,7 +155,10 @@ fn path_choice(
 
 fn free_space_label(state: &State, which: IngestPath, folder: Option<&Path>) -> Option<El> {
     let available = *state.ingest.free_space.get(folder?)?;
-    let needed = state.amount_to_copy().map(|amount| amount.bytes);
+    let needed = state.amount_to_copy().map(|amount| match which {
+        IngestPath::Backup => amount.backup_bytes,
+        IngestPath::Destination | IngestPath::Template => amount.destination_bytes,
+    });
     let note = free_space_note(available, needed);
     let ink = match note.warns {
         true => colors().text,
@@ -294,6 +294,25 @@ fn locks_choice(state: &State) -> El {
         .key("ingest-locks")
 }
 
+fn skip_row(state: &State, locked: bool) -> El {
+    let disabled = locked || !state.settings.ingest.skip_ingested;
+    let label = text("Copy missing files")
+        .font(type_::BODY)
+        .color(if disabled {
+            colors().dim
+        } else {
+            colors().muted
+        });
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::L)
+        .center_y()
+        .child(skip_ingested_switch(state, locked))
+        .child(el().pl(space::XXL).child(label))
+        .child(copy_missing_switch(state, disabled))
+}
+
 fn skip_ingested_switch(state: &State, locked: bool) -> El {
     let switch = Switch::new(state.settings.ingest.skip_ingested)
         .label("Skip ingested")
@@ -303,6 +322,17 @@ fn skip_ingested_switch(state: &State, locked: bool) -> El {
         state.toggle_ingest_skip();
     };
     lockable_switch("skip-ingested", switch, toggle, locked)
+}
+
+fn copy_missing_switch(state: &State, disabled: bool) -> El {
+    let switch = Switch::new(state.settings.ingest.copy_missing)
+        .label("Copy missing files")
+        .hide_label();
+    let toggle = |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.toggle_ingest_copy_missing();
+    };
+    lockable_switch("copy-missing", switch, toggle, disabled)
 }
 
 fn template_choice(state: &State, locked: bool) -> El {

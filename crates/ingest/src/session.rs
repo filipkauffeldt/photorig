@@ -13,8 +13,9 @@ use crate::card_slots::CardSlots;
 use crate::claim::ReservedStems;
 use crate::copy::{CopyContext, CopySettings, PendingShot};
 use crate::filters::IngestFilters;
-use crate::ledger::{Enlistment, FIRST_SEQUENCE_NUMBER, FileKey, Ledger, ShotToEnlist};
+use crate::ledger::{FIRST_SEQUENCE_NUMBER, FileKey, Ledger, ShotToEnlist};
 use crate::listing::{Shot, list_shots_in_filename_order};
+use crate::presence::{CopyCheck, FileWork, ShotCheck};
 use crate::read_back::Verification;
 use crate::{Card, IngestError, Layout, MetadataWriter};
 
@@ -158,12 +159,41 @@ impl IngestSession {
                 takes_sequence_number: shot.primary.kind.takes_template_name(),
             })
             .collect();
-        let enlistments = self.context.ledger.enlist_shots(
-            &shots_to_enlist,
-            &mut self.next_sequence_number,
-            filters.skip_ingested,
-        )?;
-        Ok(pending_shots(kept_shots, shots_to_enlist, enlistments))
+        let sequence_numbers = self
+            .context
+            .ledger
+            .enlist_shots(&shots_to_enlist, &mut self.next_sequence_number)?;
+        let keys: Vec<Vec<FileKey>> = shots_to_enlist
+            .into_iter()
+            .map(|to_enlist| to_enlist.keys)
+            .collect();
+        let checks = self.check_what_is_already_there(&kept_shots, &keys)?;
+        Ok(pending_shots(
+            kept_shots,
+            keys,
+            sequence_numbers,
+            checks,
+            filters,
+        ))
+    }
+
+    fn check_what_is_already_there(
+        &self,
+        shots: &[Shot],
+        keys: &[Vec<FileKey>],
+    ) -> Result<Vec<ShotCheck>, IngestError> {
+        if !self.context.settings.filters.skip_ingested {
+            return Ok(keys
+                .iter()
+                .map(|keys| ShotCheck::unchecked(keys.len()))
+                .collect());
+        }
+        let mut copy_check = CopyCheck::new(&self.context.ledger, &self.context.settings.roots);
+        shots
+            .iter()
+            .zip(keys)
+            .map(|(shot, keys)| copy_check.check(shot, keys))
+            .collect()
     }
 
     fn reject_running_card(&self, card: CardId) -> Result<(), IngestError> {
@@ -255,19 +285,30 @@ fn reject_destination_on_card(roots: &[PathBuf], card: &Card) -> Result<(), Inge
 
 fn pending_shots(
     shots: Vec<Shot>,
-    enlisted: Vec<ShotToEnlist>,
-    enlistments: Vec<Enlistment>,
+    keys: Vec<Vec<FileKey>>,
+    sequence_numbers: Vec<u32>,
+    checks: Vec<ShotCheck>,
+    filters: &IngestFilters,
 ) -> Vec<PendingShot> {
+    let work_for = |check: &ShotCheck| {
+        check
+            .files
+            .iter()
+            .map(|file| FileWork::of(file.standing, filters))
+            .collect()
+    };
     shots
         .into_iter()
-        .zip(enlisted)
-        .zip(enlistments)
-        .map(|((shot, to_enlist), enlistment)| PendingShot {
-            id: image_id(&to_enlist.keys[0]),
+        .zip(keys)
+        .zip(sequence_numbers)
+        .zip(checks)
+        .map(|(((shot, keys), sequence_number), check)| PendingShot {
+            id: image_id(&keys[0]),
             shot,
-            keys: to_enlist.keys,
-            sequence_number: enlistment.sequence_number,
-            already_ingested: enlistment.already_ingested,
+            keys,
+            sequence_number,
+            work: work_for(&check),
+            check,
         })
         .collect()
 }
@@ -292,10 +333,11 @@ mod tests {
     use super::*;
     use crate::read_back::open_through_the_cache;
 
-    fn card_with_a_photo_and_a_clip(root: &Path) -> Card {
+    fn card_with_a_pair_and_a_clip(root: &Path) -> Card {
         let folder = root.join("card/DCIM/100NCZ_6");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("_DSC0001.NEF"), vec![1; 100_000]).unwrap();
+        fs::write(folder.join("_DSC0001.JPG"), vec![3; 1_000]).unwrap();
         fs::write(folder.join("_DSC0002.MOV"), vec![2; 300_000]).unwrap();
         Card::open(&root.join("card")).unwrap()
     }
@@ -306,7 +348,7 @@ mod tests {
         with_backup: bool,
     ) -> u32 {
         let root = tempfile::tempdir().unwrap();
-        let card = card_with_a_photo_and_a_clip(root.path());
+        let card = card_with_a_pair_and_a_clip(root.path());
         let plan = IngestPlan {
             verify,
             backup: with_backup.then(|| root.path().join("backup")),
@@ -321,8 +363,8 @@ mod tests {
         assert!(session.add_cards(vec![card]).is_empty());
         let summaries = session.finish();
         collector.join().unwrap();
-        assert_eq!(summaries[0].files_copied, 2);
-        summaries[0].files_verified_from_cache
+        assert_eq!(summaries[0].counts.copied, 3);
+        summaries[0].counts.verified_from_cache
     }
 
     #[test]
@@ -336,14 +378,14 @@ mod tests {
     fn counts_each_copied_file_whose_cache_bypass_was_refused() {
         let verification = Verification::ReadBack(open_through_the_cache);
 
-        assert_eq!(files_verified_from_cache_when(true, verification, false), 2);
+        assert_eq!(files_verified_from_cache_when(true, verification, false), 3);
     }
 
     #[test]
     fn a_file_copied_to_a_backup_too_is_counted_once() {
         let verification = Verification::ReadBack(open_through_the_cache);
 
-        assert_eq!(files_verified_from_cache_when(true, verification, true), 2);
+        assert_eq!(files_verified_from_cache_when(true, verification, true), 3);
     }
 
     #[test]
