@@ -21,7 +21,7 @@ use suppaftp::tokio_rustls::rustls::{
 use suppaftp::types::FileType;
 use suppaftp::{FtpError, Mode, Status};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, ToSocketAddrs};
 
 use crate::identity::identity_of_certificate;
 use crate::keychain;
@@ -372,8 +372,8 @@ fn greeted_stream<T: TokioTlsStream + Send>(
     destination: &ResolvedDestination,
     server_wait: &ServerWait,
 ) -> Result<ImplAsyncFtpStream<T>> {
-    let socket_address = resolve_socket_address(destination, server_wait)?;
-    let socket = server_wait.connection(TcpStream::connect(socket_address))?;
+    let address = (destination.host.as_str(), destination.port);
+    let (socket, socket_address) = connect_to_first_answering(address, server_wait)?;
     let greeted = server_wait.reply(
         "the greeting",
         ImplAsyncFtpStream::<T>::connect_with_stream(socket),
@@ -397,6 +397,18 @@ fn greeted_stream<T: TokioTlsStream + Send>(
         socket_address,
         server_wait.idle_limit(),
     ))
+}
+
+// Returns the address that answered: passive data connections have to go to that one.
+fn connect_to_first_answering(
+    addresses: impl ToSocketAddrs,
+    server_wait: &ServerWait,
+) -> Result<(TcpStream, SocketAddr)> {
+    server_wait.connection(async {
+        let socket = TcpStream::connect(addresses).await?;
+        let address = socket.peer_addr()?;
+        Ok((socket, address))
+    })
 }
 
 fn greets_with_ssh(socket_address: SocketAddr, server_wait: &ServerWait) -> Result<bool> {
@@ -423,21 +435,6 @@ fn protocol_name(protocol: Protocol) -> &'static str {
         Protocol::Ftps => "ftps",
         Protocol::Sftp => "sftp",
     }
-}
-
-fn resolve_socket_address(
-    destination: &ResolvedDestination,
-    server_wait: &ServerWait,
-) -> Result<SocketAddr> {
-    server_wait
-        .connection(tokio::net::lookup_host((
-            destination.host.as_str(),
-            destination.port,
-        )))?
-        .next()
-        .ok_or(TransferError::HostUnreachable {
-            host: destination.host.clone(),
-        })
 }
 
 fn parse_sha256_fingerprint(fingerprint: &str) -> Option<[u8; 32]> {
@@ -848,5 +845,28 @@ fn map_ftp_error(failure: FtpError, host: &str) -> TransferError {
         FtpError::DataConnectionAlreadyOpen => {
             TransferError::ConnectionDropped { host: host.into() }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[test]
+    fn an_address_that_refuses_is_passed_over_for_the_next_one() {
+        let listening = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listening_address = listening.local_addr().unwrap();
+        let refusing_address = {
+            let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+            closed.local_addr().unwrap()
+        };
+        let server_wait = ServerWait::not_cancelable("agency.example", Duration::from_secs(30));
+        let addresses = [refusing_address, listening_address];
+
+        let (_socket, answered) = connect_to_first_answering(&addresses[..], &server_wait).unwrap();
+
+        assert_eq!(answered, listening_address);
     }
 }
