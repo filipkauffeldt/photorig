@@ -709,3 +709,20 @@ fn closing_with_the_cross_keeps_the_keyword_draft_and_returns_to_it() {
     assert_eq!(keywords(&app), keywords_before);
     assert_eq!(app.state().focused_field(), Some(Field::Keywords));
 }
+
+#[test]
+fn a_hot_code_is_listed_with_the_photos_value_and_choosing_it_pastes_its_name() {
+    let mut app = synthetic(5);
+    let _files = load_code_files(
+        &mut app,
+        &[("codes.txt", "//##\tdesk\n//??\tSports desk\n")],
+    );
+    start_typing_a_caption(&mut app, "");
+
+    show_codes(&mut app);
+    let listed = app.shows_text("[desk]") && app.shows_text("Sports desk");
+    app.press(Key::Enter);
+
+    assert!(listed);
+    assert_eq!(caption(&app), "[desk]");
+}

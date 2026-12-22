@@ -5,7 +5,9 @@ use std::sync::Arc;
 use rune::{El, GrowthSpec, Shadow, Span, Tx, col, el, row, text};
 use rune_kit::TextInput;
 
-use crate::metadata::{CodeLine, CodeRow, CodeSection, ShownCodes, ranges_ignoring_case};
+use crate::metadata::{
+    CodeLine, CodeRow, CodeSection, SectionKind, ShownCodes, ranges_ignoring_case,
+};
 use crate::state::{CodeViewer, State, code_cell_key, code_row_key};
 use crate::theme::{colors, field_kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
@@ -200,21 +202,25 @@ struct TableLine {
 }
 
 fn heading(section: &CodeSection, search: &str) -> El {
+    let (singular, delimiter) = match section.kind {
+        SectionKind::CodeFile { delimiter } => ("code", format!(" · delimiter {delimiter}")),
+        SectionKind::HotCodes => ("name", String::new()),
+    };
     let count = match search.is_empty() {
-        true if section.total == 1 => "1 code".to_owned(),
-        true => format!("{} codes", section.total),
-        false => format!("{} of {} codes", section.rows.len(), section.total),
+        true if section.total == 1 => format!("1 {singular}"),
+        true => format!("{} {singular}s", section.total),
+        false => format!("{} of {} {singular}s", section.rows.len(), section.total),
     };
     row()
         .gap(space::S)
         .center_y()
         .child(
-            text(section.file_name.clone())
+            text(section.title.clone())
                 .font(type_::MONO)
                 .color(colors().muted),
         )
         .child(
-            text(format!("· {count} · delimiter {}", section.delimiter))
+            text(format!("· {count}{delimiter}"))
                 .font(type_::MONO)
                 .color(colors().dim),
         )
@@ -222,12 +228,21 @@ fn heading(section: &CodeSection, search: &str) -> El {
 
 fn header_row(section: &CodeSection, code_width: f32) -> El {
     let title = |title: String| text(title).font(type_::SMALL).color(colors().dim);
+    let code_title = match section.kind {
+        SectionKind::CodeFile { .. } => "Code",
+        SectionKind::HotCodes => "Name",
+    };
     let code = pinned(
-        cell_frame(0, code_width, title("Code".to_owned())),
+        cell_frame(0, code_width, title(code_title.to_owned())),
         colors().sheet,
     );
-    let variations = (1..=section.columns)
-        .map(|number| cell_frame(number, code_width, title(format!("#{number}"))));
+    let variations = (1..=section.columns).map(|number| {
+        let column_title = match section.kind {
+            SectionKind::CodeFile { .. } => format!("#{number}"),
+            SectionKind::HotCodes => "Value".to_owned(),
+        };
+        cell_frame(number, code_width, title(column_title))
+    });
     let titles = row()
         .w_full()
         .h(size::CODE_ROW)

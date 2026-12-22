@@ -4,7 +4,7 @@ use std::sync::Arc;
 use rune::{TextEdit, Tx};
 
 use super::{Overlay, State};
-use crate::metadata::{CodeTables, Field, ShownCodes};
+use crate::metadata::{CodeRow, CodeTables, Field, ShownCodes, expansion_context, hot_code_rows};
 
 pub(crate) const COPIED_NOTICE: &str = "Copied";
 
@@ -22,6 +22,7 @@ pub(crate) struct CodeViewer {
     pub(crate) row: usize,
     pub(crate) column: usize,
     paste_into: Option<Field>,
+    hot_codes: Vec<CodeRow>,
     shown: RefCell<Option<Arc<ShownCodes>>>,
 }
 
@@ -32,6 +33,7 @@ impl Default for CodeViewer {
             row: 0,
             column: FIRST_VARIATION,
             paste_into: None,
+            hot_codes: Vec::new(),
             shown: RefCell::new(None),
         }
     }
@@ -40,9 +42,10 @@ impl Default for CodeViewer {
 const FIRST_VARIATION: usize = 1;
 
 impl CodeViewer {
-    fn opened_from(field: Option<Field>) -> Self {
+    fn opened_from(field: Option<Field>, hot_codes: Vec<CodeRow>) -> Self {
         let mut viewer = Self {
             paste_into: field,
+            hot_codes,
             ..Self::default()
         };
         viewer.search.focused = true;
@@ -53,7 +56,11 @@ impl CodeViewer {
         let mut cached = self.shown.borrow_mut();
         let shown = match cached.as_ref() {
             Some(shown) if shown.answers(tables, &self.search.text) => Arc::clone(shown),
-            _ => Arc::new(ShownCodes::filtered(tables, &self.search.text)),
+            _ => Arc::new(ShownCodes::filtered(
+                tables,
+                &self.hot_codes,
+                &self.search.text,
+            )),
         };
         *cached = Some(Arc::clone(&shown));
         shown
@@ -67,8 +74,28 @@ impl State {
         }
         let typing_in = self.focused_field();
         self.reload_code_tables();
-        self.overlay = Overlay::CodeViewer(Box::new(CodeViewer::opened_from(typing_in)));
+        let hot_codes = self.hot_codes_of_the_current_photo();
+        let viewer = CodeViewer::opened_from(typing_in, hot_codes);
+        self.overlay = Overlay::CodeViewer(Box::new(viewer));
         true
+    }
+
+    fn hot_codes_of_the_current_photo(&mut self) -> Vec<CodeRow> {
+        if self
+            .metadata_tools
+            .codes()
+            .set()
+            .hot_code_names()
+            .is_empty()
+        {
+            return Vec::new();
+        }
+        self.open_metadata(self.browsing.cursor());
+        let fields = self.current_fields().cloned().unwrap_or_default();
+        let context = (self.photos.record(self.browsing.cursor()))
+            .map(|record| expansion_context(record, &fields))
+            .unwrap_or_default();
+        hot_code_rows(self.metadata_tools.codes().set(), &context)
     }
 
     pub(crate) fn code_viewer(&self) -> Option<&CodeViewer> {
@@ -149,7 +176,8 @@ impl State {
         let Some(chosen) = shown.row_at(viewer.row) else {
             return;
         };
-        let Some(text) = chosen.row.cell(viewer.column).map(str::to_owned) else {
+        let chosen_text = chosen.section.text_to_paste(chosen.row, viewer.column);
+        let Some(text) = chosen_text.map(str::to_owned) else {
             return;
         };
         let target = viewer.paste_into;
