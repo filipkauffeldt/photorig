@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
@@ -171,6 +172,7 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
     let mut raw_stems = HashSet::new();
     let mut jpeg_stems = HashSet::new();
     let file_names = (read_folder(folder)?.flatten())
+        .filter(|entry| !is_dot_file_name(&entry.file_name()))
         .filter(is_not_a_folder)
         .map(|entry| entry.file_name());
     for file_name in file_names {
@@ -212,6 +214,7 @@ pub(crate) fn file_name(path: &Path) -> String {
 
 fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShown), AppError> {
     let paths: Vec<PathBuf> = (read_folder(folder)?.flatten())
+        .filter(|entry| !is_dot_file_name(&entry.file_name()))
         .filter(is_not_a_folder)
         .map(|entry| entry.path())
         .collect();
@@ -230,7 +233,7 @@ fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShow
         if is_wav(&path) {
             voice_memos.push(path.clone());
         }
-        if is_hidden_file(&path) || is_heif_with_a_shown_photo(&path, &shown_stems) {
+        if is_heif_with_a_shown_photo(&path, &shown_stems) {
             continue;
         }
         if let Some(file_type) = not_shown_type(&path) {
@@ -244,9 +247,8 @@ fn is_shown_photo(path: &Path) -> bool {
     is_jpeg(path) || is_readable_raw(path)
 }
 
-fn is_hidden_file(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+fn is_dot_file_name(name: &OsStr) -> bool {
+    name.to_string_lossy().starts_with('.')
 }
 
 fn is_heif_with_a_shown_photo(path: &Path, shown_stems: &HashSet<String>) -> bool {
@@ -543,6 +545,36 @@ mod tests {
         let names: Vec<String> = items.iter().map(Item::name).collect();
         assert_eq!(names, ["top.jpg"]);
         assert_eq!(items[0].voice_memo(), None);
+    }
+
+    #[test]
+    fn skips_dot_prefixed_files_as_photos_voice_memos_and_folder_counts() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "._DSC0001.NEF",
+            "._DSC0001.WAV",
+            ".hidden.jpg",
+            ".hidden.WAV",
+            "._DSC0001.HEIC",
+            ".hidden.MOV",
+            "DSC0001.NEF",
+            "DSC0001.WAV",
+            "DSC0002.NEF",
+        ] {
+            touch(folder.path(), name);
+        }
+
+        let listed = items_in_folder(folder.path()).unwrap();
+
+        let names: Vec<String> = listed.items.iter().map(Item::name).collect();
+        assert_eq!(names, ["DSC0001.NEF", "DSC0002.NEF"]);
+        assert_eq!(
+            listed.items[0].voice_memo(),
+            Some(folder.path().join("DSC0001.WAV"))
+        );
+        assert_eq!(listed.items[1].voice_memo(), None);
+        assert_eq!(listed.files_not_shown.total(), 0);
+        assert_eq!(photo_count_in_folder(folder.path()).unwrap(), 2);
     }
 
     #[test]
